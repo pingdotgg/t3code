@@ -1,3 +1,4 @@
+import { reviewGitSectionId } from "@t3tools/client-runtime/state/review-repositories";
 import { parsePatchFiles } from "@pierre/diffs/utils/parsePatchFiles";
 import type { ChangeTypes, FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThreadCheckpointSummary } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -15,7 +16,6 @@ export type ReviewSectionKind = "turn" | "working-tree" | "branch-range";
 export type ReviewGitSectionKind = Exclude<ReviewSectionKind, "turn">;
 type ReviewGitSource = ReviewDiffPreviewSource & { readonly kind: ReviewGitSectionKind };
 
-const CHANGES_SECTION_ID = "git:branch-range";
 const GIT_SECTION_KINDS = ["working-tree", "branch-range"] as const;
 const GIT_PLACEHOLDER_TITLES = {
   "working-tree": msg({ context: "diff section: working tree" })`Uncommitted`,
@@ -588,6 +588,7 @@ export function reviewTurnDiffsBySectionId(
 }
 
 export function buildReviewSectionItems(input: {
+  readonly repositoryPath?: string;
   readonly checkpoints: ReadonlyArray<ThreadCheckpointSummary>;
   readonly gitSections: ReadonlyArray<ReviewDiffPreviewSource>;
   readonly turnDiffById: Readonly<Record<string, string | undefined>>;
@@ -618,13 +619,14 @@ export function buildReviewSectionItems(input: {
   );
 
   const gitItems = GIT_SECTION_KINDS.flatMap<ReviewSectionItem>((kind) => {
+    const id = reviewGitSectionId(kind, input.repositoryPath);
     const section = input.gitSections.find(
       (candidate): candidate is ReviewGitSource => candidate.kind === kind,
     );
     if (section) {
       return [
         {
-          id: `git:${kind}`,
+          id,
           kind,
           title: section.title,
           subtitle: gitSubtitle(section, resolve),
@@ -641,7 +643,7 @@ export function buildReviewSectionItems(input: {
       ? []
       : [
           {
-            id: `git:${kind}`,
+            id,
             kind,
             title: resolve(GIT_PLACEHOLDER_TITLES[kind]),
             subtitle: null,
@@ -652,50 +654,6 @@ export function buildReviewSectionItems(input: {
   });
 
   return [...turnItems, ...gitItems];
-}
-
-/** The section kind picked last; a thread without its own pick opens on it. */
-export type ReviewDefaultSection = "branch-range" | "working-tree" | "latest-turn";
-
-export function getDefaultReviewSectionId(
-  sections: ReadonlyArray<ReviewSectionItem>,
-  preferred: ReviewDefaultSection = "branch-range",
-): string | null {
-  const kind = preferred === "latest-turn" ? "turn" : preferred;
-  return (
-    (
-      sections.find((section) => section.kind === kind) ??
-      sections.find((section) => section.id === CHANGES_SECTION_ID) ??
-      sections[0]
-    )?.id ?? null
-  );
-}
-
-/** Sections are newest turn first, so the first turn is the latest one. */
-export function reviewDefaultSectionFor(
-  sections: ReadonlyArray<ReviewSectionItem>,
-  sectionId: string,
-): ReviewDefaultSection | null {
-  const section = sections.find((item) => item.id === sectionId);
-  if (section?.kind === "branch-range" || section?.kind === "working-tree") return section.kind;
-  return section !== undefined && section === sections.find((item) => item.kind === "turn")
-    ? "latest-turn"
-    : null;
-}
-
-/**
- * The store holds only the user's pick. While that section is missing (still loading, or the
- * working tree went clean) the default shows, and the pick returns once the section does: the
- * thread-feed entry relies on this, as it selects a section before the sections have loaded.
- */
-export function resolveReviewSelectedSectionId(
-  sections: ReadonlyArray<ReviewSectionItem>,
-  storedSectionId: string | null,
-  preferred?: ReviewDefaultSection,
-): string | null {
-  return storedSectionId !== null && sections.some((section) => section.id === storedSectionId)
-    ? storedSectionId
-    : getDefaultReviewSectionId(sections, preferred);
 }
 
 export function buildReviewParsedDiff(

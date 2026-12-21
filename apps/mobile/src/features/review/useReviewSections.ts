@@ -1,3 +1,11 @@
+import {
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+  reviewGitSectionId,
+  reviewRepositoryDiscoveryVisibility,
+  resolveReviewRepository,
+  reviewGitPreviewInput,
+} from "@t3tools/client-runtime/state/review-repositories";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
@@ -29,10 +37,6 @@ import {
   buildReviewSectionItems,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
-  resolveReviewSelectedSectionId,
-  reviewDefaultSectionFor,
-  reviewGitSectionId,
-  reviewRepositoryDiscoveryVisibility,
   reviewTurnDiffsBySectionId,
   type ReviewGitSectionKind,
   type ReviewSectionItem,
@@ -88,40 +92,30 @@ export function useReviewSections(input: {
       : null,
   );
   const { selectedThreadProject } = useThreadSelection();
-  const repositories = (repositoriesQuery.data?.repositories ?? []).map((repo) =>
-    repo.path ? repo : { ...repo, name: selectedThreadProject?.title || repo.name },
-  );
   const requestedCwd =
     repositoryChoice?.threadKey === reviewCache.threadKey ? repositoryChoice.cwd : undefined;
-  const requestedRepository = repositories.find((repo) => repo.cwd === requestedCwd);
-  const repositoryUnavailable =
-    requestedCwd !== undefined && requestedCwd !== selectedThreadCwd && !requestedRepository;
-  const repositoryPartial = repositoriesQuery.data?.truncated === true;
-  const repositoryMissing =
-    repositoryUnavailable && repositoriesQuery.successResult !== null && !repositoryPartial;
-  if (repositoryMissing) {
-    setRepositoryChoice(null);
-  }
-  const repositoryUnresolved = repositoryUnavailable && !repositoryMissing;
-  const selectedRepository = repositoryUnresolved
-    ? undefined
-    : (requestedRepository ?? repositories[0]);
-  const reviewCwd = repositoryUnresolved
-    ? null
-    : selectedRepository?.path
-      ? selectedRepository.cwd
-      : selectedThreadCwd;
-  const repositoryPath = selectedRepository?.path ?? "";
+  const {
+    repositories,
+    selectedRepository,
+    repositoryPartial,
+    repositoryMissing,
+    repositoryUnresolved,
+    reviewCwd,
+    repositoryPath,
+  } = resolveReviewRepository({
+    threadCwd: selectedThreadCwd,
+    requestedCwd,
+    projectName: selectedThreadProject?.title,
+    discovery: repositoriesQuery.data,
+    settledSuccess: repositoriesQuery.successResult !== null,
+  });
+  if (repositoryMissing) setRepositoryChoice(null);
   const atomRegistry = useContext(RegistryContext);
   const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
     canReadFiles && enabled && environmentId !== undefined && reviewCwd !== null
       ? reviewEnvironment.diffPreview({
           environmentId,
-          input: {
-            cwd: reviewCwd,
-            sourceKind,
-            ...(repositoryPath ? { requireRepositoryRoot: true } : {}),
-          },
+          input: reviewGitPreviewInput(reviewCwd, sourceKind, repositoryPath),
         })
       : null;
   const gitStatus = useEnvironmentQuery(
@@ -255,11 +249,7 @@ export function useReviewSections(input: {
       for (const sourceKind of refreshedKinds) {
         reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
           environmentId,
-          input: {
-            cwd: reviewCwd,
-            sourceKind,
-            ...(repositoryPath ? { requireRepositoryRoot: true } : {}),
-          },
+          input: reviewGitPreviewInput(reviewCwd, sourceKind, repositoryPath),
         });
       }
     }
@@ -283,13 +273,19 @@ export function useReviewSections(input: {
 
   const selectRepository = (cwd: string | null) => {
     const repository = cwd === null ? undefined : repositories.find((repo) => repo.cwd === cwd);
-    if (cwd !== null && ((requestedCwd ?? selectedThreadCwd) === cwd || repository === undefined))
+    if (
+      cwd !== null &&
+      (((requestedCwd ?? selectedThreadCwd) === cwd && selectedSection?.kind !== "turn") ||
+        repository === undefined)
+    )
       return;
-    setRepositoryChoice(cwd === null ? null : { threadKey: reviewCache.threadKey, cwd });
+    setRepositoryChoice(
+      repository?.path ? { threadKey: reviewCache.threadKey, cwd: repository.cwd } : null,
+    );
     if (reviewCache.threadKey) {
       const sectionId =
-        defaultSection === "latest-turn" && repository
-          ? reviewGitSectionId("branch-range", repository.path)
+        defaultSection === "latest-turn"
+          ? reviewGitSectionId("branch-range", repository?.path)
           : null;
       setReviewSelectedSectionId(reviewCache.threadKey, sectionId);
     }

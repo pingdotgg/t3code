@@ -1,6 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
-import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
+import {
+  repositoryInlineComment,
+  resolveReviewRepository,
+  resolveReviewSelectedSectionId,
+  reviewDefaultSectionFor,
+  reviewGitPreviewInput,
+  reviewGitSectionId,
+  reviewRepositoryDiscoveryVisibility,
+  reviewRepositoryLabel,
+} from "@t3tools/client-runtime/state/review-repositories";
+import {
+  repositoryFilePath,
+  reviewTurnDiffText,
+} from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
 import {
   branchChangesStatusRevision,
@@ -65,19 +78,18 @@ import {
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
-  resolveReviewSelectedSectionId,
-  reviewDefaultSectionFor,
 } from "./reviewModel.ts";
 import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /**
- * A git preview of the thread's folder, or nothing while it cannot be read. It follows Git
+ * A Git preview of the selected repository, or nothing while it cannot be read. It follows Git
  * status too: a checkout, pull or reset outside a turn moves no workspace mutation id.
  */
 function useGitPreview(
   environmentId: EnvironmentId,
   cwd: string | null,
+  repositoryPath: string,
   sourceKind: ReviewGitSectionKind,
   status: VcsStatusResult | null,
 ) {
@@ -89,7 +101,10 @@ function useGitPreview(
     cwd === null
       ? null
       : revisionedQuery(
-          reviewEnvironment.diffPreview({ environmentId, input: { cwd, sourceKind } }),
+          reviewEnvironment.diffPreview({
+            environmentId,
+            input: reviewGitPreviewInput(cwd, sourceKind, repositoryPath),
+          }),
           null,
           detail === undefined ? {} : { detail },
         );
@@ -126,13 +141,37 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   }));
   const { thread, cwd, projectName } = useThreadWorkspace(threadRef);
   const access = useFilesystemReadAccess(environmentId);
-  const gitCwd = access.canReadFiles ? cwd : null;
+  const [requestedCwd, setRequestedCwd] = useState<string>();
+  const discoveryAtom =
+    access.canReadFiles && cwd !== null
+      ? reviewEnvironment.repositories({ environmentId, input: { cwd } })
+      : null;
+  const discovery = useOptionalAtomValue(discoveryAtom);
+  const {
+    repositories,
+    selectedRepository,
+    repositoryMissing,
+    repositoryPartial,
+    repositoryUnresolved,
+    repositoryPath,
+    reviewCwd,
+  } = resolveReviewRepository({
+    threadCwd: cwd,
+    requestedCwd,
+    projectName,
+    discovery: discovery === null ? null : AsyncResult.getOrElse(discovery, () => null),
+    settledSuccess: discovery?._tag === "Success" && !discovery.waiting,
+  });
+  if (repositoryMissing) setRequestedCwd(undefined);
+  const gitCwd = access.canReadFiles ? reviewCwd : null;
   const statusResult = useOptionalAtomValue(
-    gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
+    gitCwd === null
+      ? null
+      : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd, includeRemote: false } }),
   );
   const status = statusResult === null ? null : AsyncResult.getOrElse(statusResult, () => null);
-  const workingTree = useGitPreview(environmentId, gitCwd, "working-tree", status);
-  const branch = useGitPreview(environmentId, gitCwd, "branch-range", status);
+  const workingTree = useGitPreview(environmentId, gitCwd, repositoryPath, "working-tree", status);
+  const branch = useGitPreview(environmentId, gitCwd, repositoryPath, "branch-range", status);
   const previewFor = (kind: ReviewGitSectionKind) =>
     kind === "working-tree" ? workingTree : branch;
   const gitSections = [workingTree, branch].flatMap(
@@ -162,6 +201,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       : getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount }),
   );
   const baseSections = buildReviewSectionItems({
+    repositoryPath,
     checkpoints,
     gitSections,
     turnDiffById: {},
@@ -203,7 +243,9 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     baseSection?.kind === "turn" && turnText !== null
       ? { ...baseSection, diff: turnText }
       : baseSection;
-  const sectionKey = `${cwd ?? ""}:${section?.id ?? "none"}`;
+  const isTurn = section?.kind === "turn";
+  const commentRepositoryPath = isTurn ? "" : repositoryPath;
+  const sectionKey = `${(isTurn ? cwd : gitCwd) ?? ""}:${section?.id ?? "none"}`;
   const diffText = section?.diff;
   const files = section?.files;
   const truncated = section?.truncated;
@@ -220,8 +262,8 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
   // Pending comments live in an app atom; a refreshed diff moves the lines they quote.
   useEffect(() => {
     if (sectionId === undefined || parsed.kind !== "files") return;
-    relocateReviewComments(threadRef, sectionId, parsed.files);
-  }, [parsed, sectionId, threadRef]);
+    relocateReviewComments(threadRef, sectionId, parsed.files, commentRepositoryPath);
+  }, [parsed, sectionId, threadRef, commentRepositoryPath]);
   const comments = useMemo(
     () =>
       pending
@@ -229,8 +271,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           (comment) =>
             comment.record.sectionId === section?.id && comment.record.text.trim().length > 0,
         )
-        .map(inlineReviewComment),
-    [pending, section?.id],
+        .map((comment) =>
+          repositoryInlineComment(inlineReviewComment(comment), commentRepositoryPath),
+        ),
+    [pending, section?.id, commentRepositoryPath],
   );
   const data = useMemo(
     () => getCachedNativeReviewDiffData({ parsedDiff: parsed, comments }),
@@ -301,7 +345,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     const base = {
       sectionId: section.id,
       sectionTitle: section.title,
-      filePath: target.filePath,
+      filePath: repositoryFilePath(commentRepositoryPath, target.filePath),
       lines: target.lines,
     };
     if (gesture === "longPress") {
@@ -313,7 +357,7 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       return;
     }
     const pendingRange = selection.pending;
-    if (pendingRange !== null && pendingRange.filePath === target.filePath) {
+    if (pendingRange !== null && pendingRange.filePath === base.filePath) {
       appAtomRegistry.set(reviewCommentSelectionAtom, {
         scope,
         target: buildReviewCommentTarget(pendingRange, pendingRange.lineIndex, target.lineIndex),
@@ -329,6 +373,18 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     openComment();
   };
 
+  const { showRecovery, showError } = reviewRepositoryDiscoveryVisibility(
+    section,
+    storedSectionId,
+    repositoryUnresolved,
+  );
+  const discoveryError = !showError
+    ? null
+    : discovery?._tag === "Failure"
+      ? formatQueryError(discovery.cause)
+      : repositoryPartial
+        ? m(msg("Repository discovery is incomplete."))
+        : null;
   const loading =
     section?.kind === "turn"
       ? turnResult === null || turnResult._tag === "Initial" || turnResult.waiting
@@ -356,7 +412,9 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           }
         : section === null && cwd === null
           ? { icon: "ellipsis", title: m(msg("Loading the thread's folder")), detail: "" }
-          : loading || (section === null && access.isPending)
+          : loading ||
+              (showRecovery && discovery?.waiting) ||
+              (section === null && access.isPending)
             ? { icon: "ellipsis", title: m(msg("Loading changes")), detail: "" }
             : section === null
               ? { icon: "checkmark.circle", title: m(msg("No changes")), detail: "" }
@@ -422,7 +480,18 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           ],
         };
 
+  const selectRepository = (repository: typeof selectedRepository) => {
+    if (repository && repository.cwd === (requestedCwd ?? cwd) && !isTurn) return;
+    clearSelection();
+    setRequestedCwd(repository?.path ? repository.cwd : undefined);
+    setStoredSectionId(
+      defaultSection === "latest-turn"
+        ? reviewGitSectionId("branch-range", repository?.path)
+        : null,
+    );
+  };
   const refresh = () => {
+    if (discoveryAtom !== null) appAtomRegistry.refresh(discoveryAtom);
     if (section?.kind === "turn") {
       if (turnAtom !== null) appAtomRegistry.refresh(turnAtom);
       return;
@@ -433,6 +502,9 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
 
   const commentCount = pending.length;
   const subtitle = [
+    repositories.length > 1 && !isTurn && selectedRepository
+      ? reviewRepositoryLabel(selectedRepository)
+      : null,
     section?.subtitle,
     commentCount > 0
       ? m(
@@ -472,6 +544,26 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
             else jumpToFile();
           },
         }}
+        androidMenuButtons
+        menus={
+          repositories.length > 1
+            ? [
+                {
+                  id: "repository",
+                  title: m(msg("Select Git repository")),
+                  icon: "folder",
+                  items: repositories.map((repo) => ({
+                    id: repo.cwd,
+                    title: reviewRepositoryLabel(repo),
+                    subtitle: repo.path || m(msg("Workspace repository")),
+                    icon: "folder",
+                    selected: repo.cwd === selectedRepository?.cwd,
+                    onPress: () => selectRepository(repo),
+                  })),
+                },
+              ]
+            : []
+        }
         filters={{
           items: [
             ...baseSections.map((option) => ({
@@ -504,8 +596,29 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           },
         }}
       />
+      {discoveryError ? (
+        <View layout={{ gap: 8, padding: 12 }}>
+          <Text fontSize={14} color={theme.secondary}>
+            {discoveryError}
+          </Text>
+          {showRecovery ? (
+            <Button
+              compact
+              tone="secondary"
+              label={m(msg("Review the thread's repository"))}
+              onPress={() => selectRepository(undefined)}
+            />
+          ) : null}
+          <Button compact tone="text" label={m(msg("Retry"))} onPress={refresh} />
+        </View>
+      ) : null}
       {empty ? (
-        <ListMessage {...empty} />
+        <ListMessage
+          {...empty}
+          {...(!loading && !discoveryError && discoveryAtom !== null
+            ? { actionLabel: m(msg("Refresh current diff")), onAction: refresh }
+            : {})}
+        />
       ) : (
         <ReviewDiffView
           data={data}

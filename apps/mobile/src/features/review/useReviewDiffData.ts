@@ -1,3 +1,4 @@
+import { repositoryInlineComment } from "@t3tools/client-runtime/state/review-repositories";
 import { msg, useLocale, useMessages } from "gt-react-native";
 import { useCallback, useContext, useEffect, useMemo, useState } from "react";
 import { formatDiffCount } from "@t3tools/client-runtime/diff-count";
@@ -339,16 +340,11 @@ export function useReviewDiffData(input: {
     if (!selectedSectionId || inlineReviewComments.length === 0) {
       return EMPTY_INLINE_REVIEW_COMMENTS;
     }
-    const prefix = repositoryPath ? repositoryPath + "/" : "";
     return inlineReviewComments
       .filter(
         (comment) => comment.sectionId === selectedSectionId && comment.text.trim().length > 0,
       )
-      .map((comment) =>
-        prefix && comment.filePath.startsWith(prefix)
-          ? { ...comment, filePath: comment.filePath.slice(prefix.length) }
-          : comment,
-      );
+      .map((comment) => repositoryInlineComment(comment, repositoryPath ?? ""));
   }, [inlineReviewComments, selectedSectionId, repositoryPath]);
   const { includePath } = input;
   const shownDiff = useMemo(

@@ -1,3 +1,4 @@
+import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   COMPOSER_CONTEXT_MAX_RECORDS,
@@ -247,6 +248,7 @@ export function relocateReviewComments(
     readonly path: string;
     readonly rows: Parameters<typeof relocateReviewComment>[1];
   }>,
+  repositoryPath = "",
 ): void {
   const key = threadKey(ref);
   const current = readPending(key);
@@ -255,7 +257,9 @@ export function relocateReviewComments(
     if (comment.record.sectionId !== sectionId || comment.record.pullRequest !== undefined) {
       return comment;
     }
-    const file = files.find((candidate) => candidate.path === comment.record.filePath);
+    const file = files.find(
+      (candidate) => repositoryFilePath(repositoryPath, candidate.path) === comment.record.filePath,
+    );
     const record = file && relocateReviewComment(comment.record, file.rows);
     if (!record) return comment;
     moved = true;

@@ -5,67 +5,8 @@ import {
   buildReviewParsedDiff,
   buildReviewSectionItems,
   filterReviewParsedDiffToFolder,
-  resolveReviewSelectedSectionId,
-  reviewRepositoryDiscoveryVisibility,
-  reviewDefaultSectionFor,
   type ReviewRenderableFile,
-  type ReviewSectionItem,
 } from "./reviewModel";
-
-function makeSection(id: string): ReviewSectionItem {
-  return {
-    id,
-    kind: id.startsWith("turn:") ? "turn" : "branch-range",
-    title: id,
-    subtitle: null,
-    diff: null,
-    isLoading: false,
-  };
-}
-
-it.each([
-  ["git:branch-range", null, false, { showRecovery: false, showError: true }],
-  ["turn:2", "turn:2", true, { showRecovery: false, showError: false }],
-  ["turn:2", null, true, { showRecovery: true, showError: true }],
-  [null, null, false, { showRecovery: false, showError: true }],
-] as const)(
-  "chooses the repository discovery notice for section %s",
-  (id, saved, unresolved, expected) => {
-    expect(
-      reviewRepositoryDiscoveryVisibility(id ? makeSection(id) : null, saved, unresolved),
-    ).toEqual(expected);
-  },
-);
-
-describe("resolveReviewSelectedSectionId", () => {
-  const turn = makeSection("turn:2");
-  const changes = makeSection("git:branch-range");
-
-  it("shows Changes before anything is picked, not the first section", () => {
-    expect(resolveReviewSelectedSectionId([turn, changes], null)).toBe("git:branch-range");
-    const childChanges = { ...changes, id: "git:branch-range:packages/auth" };
-    expect(resolveReviewSelectedSectionId([turn, childChanges], null)).toBe(childChanges.id);
-    expect(
-      resolveReviewSelectedSectionId([turn, childChanges], "git:branch-range:packages/ui"),
-    ).toBe(childChanges.id);
-  });
-
-  it("shows the default while the picked section loads and returns to the pick once it does", () => {
-    expect(resolveReviewSelectedSectionId([changes], "turn:2")).toBe("git:branch-range");
-    expect(resolveReviewSelectedSectionId([turn, changes], "turn:2")).toBe("turn:2");
-  });
-
-  it("opens on the kind picked last, falling back to Changes while it is missing", () => {
-    const olderTurn = makeSection("turn:1");
-    const sections = [turn, olderTurn, changes];
-    expect(reviewDefaultSectionFor(sections, "turn:2")).toBe("latest-turn");
-    expect(reviewDefaultSectionFor(sections, "turn:1")).toBeNull();
-    expect(reviewDefaultSectionFor(sections, "git:branch-range")).toBe("branch-range");
-    expect(resolveReviewSelectedSectionId(sections, null, "latest-turn")).toBe("turn:2");
-    expect(resolveReviewSelectedSectionId([changes], null, "latest-turn")).toBe("git:branch-range");
-    expect(resolveReviewSelectedSectionId(sections, "turn:1", "latest-turn")).toBe("turn:1");
-  });
-});
 
 describe("filterReviewParsedDiffToFolder", () => {
   it("keeps the files of one folder, giving a nested repository its own", () => {

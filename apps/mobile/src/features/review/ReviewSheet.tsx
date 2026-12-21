@@ -1,3 +1,4 @@
+import { reviewRepositoryLabel } from "@t3tools/client-runtime/state/review-repositories";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import type { ReviewRepositoriesResult, EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -129,7 +130,7 @@ function ReviewHeader(
                 icon: "folder" as const,
                 items: props.repositories.map((repo) => ({
                   id: repo.cwd,
-                  title: repo.name + ": " + (repo.branch ?? "HEAD"),
+                  title: reviewRepositoryLabel(repo),
                   subtitle: repo.path || gt`Workspace repository`,
                   selected: repo.cwd === props.selectedGitRepository?.cwd,
                   onPress: () => props.onSelectGitRepository(repo.cwd),
@@ -772,7 +773,7 @@ export function ReviewSheet(props: ReviewSheetProps) {
   };
   const gitRepositoryLabel =
     repositories.length > 1 && selectedSection?.kind !== "turn" && selectedGitRepository
-      ? selectedGitRepository.name + ": " + (selectedGitRepository.branch ?? "HEAD")
+      ? reviewRepositoryLabel(selectedGitRepository)
       : null;
   const androidHeaderSubtitle = [
     gitRepositoryLabel,

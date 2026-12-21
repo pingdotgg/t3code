@@ -1,3 +1,4 @@
+import { reviewGitSectionId } from "@t3tools/client-runtime/state/review-repositories";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { diffWordsWithSpace } from "diff";
 import { AsyncResult } from "effect/reactivity";
@@ -17,7 +18,7 @@ import {
   reviewCommentComposerDraft,
   type ReviewInlineComment,
 } from "./reviewCommentSelection";
-import { buildReviewParsedDiff, reviewGitSectionId, type ReviewParsedDiff } from "./reviewModel";
+import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 vi.mock("diff", { spy: true });
 
