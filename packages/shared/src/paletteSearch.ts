@@ -1451,6 +1451,8 @@ const NON_ASCII = /[\u0080-\uffff]/;
 // A message token shorter than this must start a word: "fts" is not in "drafts".
 const MESSAGE_WORD_START_LENGTH = 4;
 const MESSAGE_PREFIX = 0.8;
+/** For a thread that holds every word, but in different messages: below any message with them all. */
+export const WORDS_APART_QUALITY = 0.2;
 
 // The last position at or before `from` that is not a combining accent, keeping
 // index 0 for leading marks as `foldSearchField` does so "Cafe\u0301Tools" splits like "CaféTools".

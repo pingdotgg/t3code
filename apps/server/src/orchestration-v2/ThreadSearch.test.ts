@@ -1581,6 +1581,69 @@ it.layer(layerTest)("ThreadSearch subagents", (it) => {
   );
 });
 
+it.layer(layerTest)("ThreadSearch words apart", (it) => {
+  it.effect("finds a thread whose messages hold the words between them", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const search = yield* ThreadSearch.ThreadSearch;
+      const project = ProjectId.make("project:words-apart");
+      const otherProject = ProjectId.make("project:words-apart-other");
+      yield* createProject(project);
+      yield* createProject(otherProject);
+      const id = (name: string) => ThreadId.make(`thread:${name}`);
+      yield* Effect.forEach(
+        [
+          thread(id("apart"), project),
+          thread(id("together"), project),
+          thread(id("half"), project),
+          thread(id("unreachable"), project),
+          thread(id("elsewhere"), otherProject),
+          thread(id("archived"), project, { archivedAt: at(5) }),
+          message(id("apart"), "apart-1", "user", "List each sandpiper, 部署 first."),
+          message(id("apart"), "apart-2", "assistant", "The api is ready."),
+          message(id("apart"), "apart-3", "assistant", "A lighthouse was rapid, 检查 done."),
+          message(id("together"), "together-1", "assistant", "A sandpiper by the lighthouse."),
+          message(id("half"), "half-1", "assistant", "One sandpiper, a rapid one."),
+          message(id("half"), "half-2", "assistant", "Another sandpiper."),
+          message(id("unreachable"), "unreachable-1", "assistant", "A sandpiper."),
+          message(id("unreachable"), "async-answer:1", "user", "The lighthouse."),
+          message(id("elsewhere"), "elsewhere-1", "assistant", "A sandpiper."),
+          message(id("elsewhere"), "elsewhere-2", "assistant", "The lighthouse."),
+          message(id("archived"), "archived-1", "assistant", "A sandpiper."),
+          message(id("archived"), "archived-2", "assistant", "The lighthouse."),
+        ],
+        projections.apply,
+        { discard: true },
+      );
+      const found = (query: string, archived = false) =>
+        search
+          .search({ query, archived, projectIds: [project] })
+          .pipe(
+            Effect.map(({ matches }) =>
+              matches.map((match): ReadonlyArray<string | undefined> => [
+                match.threadId,
+                match.messageId,
+              ]),
+            ),
+          );
+
+      // One message with every word ranks first. Else the rarest word's message is shown.
+      assert.deepEqual(yield* found("sandpiper lighthouse"), [
+        [id("together"), "together-1"],
+        [id("apart"), "apart-3"],
+      ]);
+      assert.deepEqual(yield* found("lighthouse sandpiper", true), [
+        [id("archived"), "archived-2"],
+      ]);
+      // A short word still has to start a word: "rapid" does not hold "api".
+      assert.deepEqual(yield* found("sandpiper api"), [[id("apart"), "apart-2"]]);
+      assert.deepEqual(yield* found("sandpiper 检查"), [[id("apart"), "apart-3"]]);
+      assert.deepEqual(yield* found('"sandpiper lighthouse"'), []);
+      assert.deepEqual(yield* found("sandpiper turnstone"), []);
+    }),
+  );
+});
+
 it.effect("starts snippets a few words before the match so one line shows it", () =>
   Effect.sync(() => {
     const snippet = (text: string, word: string) =>

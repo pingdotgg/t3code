@@ -30,6 +30,7 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import {
   EXACT_PHRASE_GAP,
   PHRASE_WORD_ACCENTS,
+  WORDS_APART_QUALITY,
   messageSearchTokens,
   foldSearchQuery,
   rankMessageMatches,
@@ -111,11 +112,28 @@ const SearchRequest = Schema.Struct({
   projectIds: Schema.NullOr(TokenList),
   /** Threads the caller already lists, left out before the hit limit. */
   excludedThreadIds: TokenList,
+  /** The only threads to read, when the caller already knows them. */
+  onlyThreadIds: Schema.optionalKey(TokenList),
   archived: Schema.optionalKey(Schema.Boolean),
   /** Reads subagents' messages, each for the listed thread above it, instead of the threads' own. */
   subagents: Schema.optionalKey(Schema.Boolean),
   /** Reads only messages older than this row, where the page before it stopped. */
   beforeRowid: Schema.optionalKey(Schema.Number),
+});
+/** One word of a query as its index finds it. */
+const IndexedWord = Schema.Struct({
+  word: Schema.String,
+  table: Schema.String,
+  match: Schema.String,
+  /** How many messages hold it, up to MESSAGE_CANDIDATE_LIMIT. */
+  hits: Schema.Number,
+});
+const WordsApartRequest = Schema.Struct({
+  words: Schema.Array(IndexedWord),
+  projectIds: Schema.NullOr(TokenList),
+  excludedThreadIds: TokenList,
+  archived: Schema.Boolean,
+  limit: Schema.Number,
 });
 const SearchRow = Schema.Struct({
   rowid: Schema.Number,
@@ -462,6 +480,63 @@ const messageIndexTables = (scope: {
           cjk: "orchestration_v2_message_cjk_search",
         };
 
+/** The threads one list can show: active or archived, within the caller's scope. */
+const visibleThreadsQuery = (
+  sql: SqlClient.SqlClient,
+  {
+    archived,
+    projectIds,
+    excludedThreadIds,
+    onlyThreadIds,
+  }: {
+    readonly archived: boolean | undefined;
+    readonly projectIds: string | null;
+    readonly excludedThreadIds: string;
+    readonly onlyThreadIds?: string | undefined;
+  },
+) => sql`
+  SELECT threads.thread_id, threads.project_id
+  FROM orchestration_v2_projection_threads AS threads
+  INNER JOIN projection_projects AS projects
+    ON projects.project_id = threads.project_id
+  WHERE ${archived === true ? searchableArchivedThreadCondition(sql, "threads") : searchableThreadCondition(sql, "threads")}
+    AND projects.deleted_at IS NULL
+    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
+    AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
+    ${onlyThreadIds === undefined ? sql`` : sql`AND threads.thread_id IN (SELECT value FROM json_each(${onlyThreadIds}))`}
+`;
+
+/** The threads that hold every word, in any of their messages, latest first. */
+const wordsApartThreadsQuery = (
+  sql: SqlClient.SqlClient,
+  input: typeof WordsApartRequest.Encoded,
+) => sql`
+  ${visibleThreadsQuery(sql, input)}
+    AND ${sql.and(
+      input.words.map(({ table, match, hits }) => {
+        const index = sql.literal(table);
+        // A rare word's few messages name its threads. For a common one, the thread's own
+        // index is checked instead: reading a row per hit is slow when they are not cached.
+        // The + keeps SQLite on that index rather than looking up each hit's row.
+        return hits <= HIT_THREAD_PROBE_LIMIT
+          ? sql`threads.thread_id IN (
+              SELECT messages.thread_id
+              FROM ${index}
+              CROSS JOIN orchestration_v2_projection_messages AS messages
+                ON messages.rowid = ${index}.rowid
+              WHERE ${index} MATCH ${match}
+            )`
+          : sql`EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_messages AS messages
+              WHERE messages.thread_id = threads.thread_id
+                AND +messages.rowid IN (SELECT rowid FROM ${index} WHERE ${index} MATCH ${match})
+            )`;
+      }),
+    )}
+  ORDER BY threads.updated_at DESC
+  LIMIT ${input.limit}
+`;
+
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without an index that serves the query, scan the same eligible messages;
@@ -476,6 +551,7 @@ export const messageHitsQuery = (
     hitLimit,
     projectIds,
     excludedThreadIds,
+    onlyThreadIds,
     archived,
     subagents,
     beforeRowid,
@@ -504,16 +580,12 @@ export const messageHitsQuery = (
         ELSE ${substringMissWithGlob}
       END`
     : substringMissWithGlob;
-  const visibleThreads = sql`
-    SELECT threads.thread_id, threads.project_id
-    FROM orchestration_v2_projection_threads AS threads
-    INNER JOIN projection_projects AS projects
-      ON projects.project_id = threads.project_id
-    WHERE ${isArchived ? searchableArchivedThreadCondition(sql, "threads") : searchableThreadCondition(sql, "threads")}
-      AND projects.deleted_at IS NULL
-      ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
-      AND threads.thread_id NOT IN (SELECT value FROM json_each(${excludedThreadIds}))
-  `;
+  const visibleThreads = visibleThreadsQuery(sql, {
+    archived,
+    projectIds,
+    excludedThreadIds,
+    onlyThreadIds,
+  });
   const subagentThreads = sql`
     SELECT
       threads.thread_id,
@@ -954,6 +1026,12 @@ export const make = Effect.gen(function* () {
     execute: (request) => messageHitsQuery(sql, request),
   });
 
+  const wordsApartThreads = SqlSchema.findAll({
+    Request: WordsApartRequest,
+    Result: Schema.Struct({ thread_id: ThreadId }),
+    execute: (request) => wordsApartThreadsQuery(sql, request),
+  });
+
   const threadOpens = SqlSchema.findAll({
     Request: Schema.Struct({ threadIds: TokenList }),
     Result: ThreadOpensRow,
@@ -1068,6 +1146,12 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const indexNames = (tables: ReturnType<typeof messageIndexTables>) =>
+    sql<{ readonly name: string }>`
+      SELECT name FROM sqlite_master
+      WHERE name IN (${tables.trigram}, ${tables.cjk})
+    `.pipe(Effect.map((indexes) => new Set(indexes.map(({ name }) => name))));
+
   /**
    * The threads whose messages match, one message each: the best word match, then what the user
    * wrote, since that is what they remember asking, then the newest by when it was written. Row
@@ -1077,6 +1161,7 @@ export const make = Effect.gen(function* () {
     readonly query: string;
     readonly projectIds: ReadonlyArray<ProjectId> | null;
     readonly excludedThreadIds: ReadonlyArray<ThreadId>;
+    readonly onlyThreadIds?: ReadonlyArray<ThreadId>;
     readonly archived: boolean;
     readonly subagents: boolean;
     readonly expanded: boolean;
@@ -1088,17 +1173,18 @@ export const make = Effect.gen(function* () {
     const readPage = Effect.fn("ThreadSearch.readPage")(function* (
       beforeRowid: number | undefined,
     ) {
-      const indexes = yield* sql<{ readonly name: string }>`
-        SELECT name FROM sqlite_master
-        WHERE name IN (${tables.trigram}, ${tables.cjk})
-      `;
-      const has = (name: string) => indexes.some((index) => index.name === name);
-      const messageSearch = buildMessageSearch(input.query, has(tables.trigram), has(tables.cjk));
+      const indexes = yield* indexNames(tables);
+      const messageSearch = buildMessageSearch(
+        input.query,
+        indexes.has(tables.trigram),
+        indexes.has(tables.cjk),
+      );
       if (messageSearch === null) return { rows: [], next: null };
       const rows = yield* searchRows({
         ...messageSearch,
         projectIds: input.projectIds,
         excludedThreadIds: [...input.excludedThreadIds, ...best.keys()],
+        ...(input.onlyThreadIds === undefined ? {} : { onlyThreadIds: input.onlyThreadIds }),
         archived: input.archived,
         subagents: input.subagents,
         ...(beforeRowid === undefined ? {} : { beforeRowid }),
@@ -1154,9 +1240,85 @@ export const make = Effect.gen(function* () {
       );
       for (const row of found.rows) addRow(row);
       next = found.next;
-      if (next === null || best.size > input.limit) break;
+      if (next === null || best.size > input.limit || best.size === input.onlyThreadIds?.length) {
+        break;
+      }
     }
     return { best, hasMore: next !== null };
+  });
+
+  /**
+   * The threads that hold every word of the query, but in different messages. Each shows its hit
+   * for the rarest word, which says the most about the thread. Words too short to search on their
+   * own are ignored: nearly every thread holds them somewhere.
+   */
+  const collectWordsApart = Effect.fn("ThreadSearch.collectWordsApart")(function* (input: {
+    readonly query: string;
+    readonly projectIds: ReadonlyArray<ProjectId> | null;
+    readonly excludedThreadIds: ReadonlyArray<ThreadId>;
+    readonly archived: boolean;
+    readonly limit: number;
+  }) {
+    const none = { best: new Map<ThreadId, MessageHit>(), hasMore: false };
+    const { long, exact } = messageSearchTokens(input.query);
+    const typed = [...new Set(long)];
+    if (exact || typed.length < 2) return none;
+    const tables = messageIndexTables(input);
+    const candidates = yield* read(
+      Effect.gen(function* () {
+        const indexes = yield* indexNames(tables);
+        const words: (typeof IndexedWord.Type)[] = [];
+        for (const word of typed) {
+          const search = buildMessageSearch(
+            word,
+            indexes.has(tables.trigram),
+            indexes.has(tables.cjk),
+          );
+          const match = search?.match ?? search?.cjkMatch ?? null;
+          // Without an index, each word would scan every message.
+          if (search === null || match === null) return null;
+          const table = search.match === null ? tables.cjk : tables.trigram;
+          const [counted] = yield* sql<{ readonly hits: number }>`
+            SELECT count(*) AS hits FROM (
+              SELECT 1 FROM ${sql.literal(table)}
+              WHERE ${sql.literal(table)} MATCH ${match}
+              LIMIT ${MESSAGE_CANDIDATE_LIMIT}
+            )
+          `;
+          words.push({ word, table, match, hits: counted?.hits ?? 0 });
+        }
+        words.sort((left, right) => left.hits - right.hits);
+        if (words[0]!.hits === 0) return null;
+        const threads = yield* wordsApartThreads({ ...input, words, limit: input.limit + 1 });
+        return { words, threadIds: threads.map((thread) => thread.thread_id) };
+      }),
+    );
+    if (candidates === null) return none;
+    let { threadIds } = candidates;
+    let hasMore = threadIds.length > input.limit;
+    let shown: ReadonlyMap<ThreadId, MessageHit> | undefined;
+    // The index also holds a word inside another one, or in a message no one can reach, so each
+    // word is matched as a search for it alone would be.
+    for (const { word } of candidates.words) {
+      if (threadIds.length === 0) break;
+      const found = yield* collectHits({
+        ...input,
+        query: word,
+        onlyThreadIds: threadIds,
+        subagents: false,
+        expanded: true,
+      });
+      shown ??= found.best;
+      hasMore ||= found.hasMore && found.best.size < threadIds.length;
+      threadIds = threadIds.filter((threadId) => found.best.has(threadId));
+    }
+    const best = new Map(
+      threadIds.map((threadId): [ThreadId, MessageHit] => [
+        threadId,
+        { ...shown!.get(threadId)!, quality: WORDS_APART_QUALITY },
+      ]),
+    );
+    return { best, hasMore };
   });
 
   // A project scope applies before ranking, so other projects' stronger hits
@@ -1195,6 +1357,14 @@ export const make = Effect.gen(function* () {
       });
       for (const [threadId, hit] of below.best) best.set(threadId, hit);
       hasMore ||= below.hasMore;
+    }
+    if (best.size <= limit) {
+      const apart = yield* collectWordsApart({
+        ...scope,
+        excludedThreadIds: [...excludedThreadIds, ...best.keys()],
+      });
+      for (const [threadId, hit] of apart.best) best.set(threadId, hit);
+      hasMore ||= apart.hasMore;
     }
     // Ranked as clients rank them, with picks and use, before the limit cuts:
     // a thread picked for this query must come back even when it only
