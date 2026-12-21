@@ -20,9 +20,10 @@ const ELLIPSIS = "…";
 const UNBOUNDED = 1e6;
 const XLINK_NAMESPACE = "http://www.w3.org/1999/xlink";
 const SVG_PAINT_PROPS =
-  "color fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin".split(
+  "color color-scheme fill fill-rule fill-opacity stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin".split(
     " ",
   );
+const SVG_CUSTOM_PROP_REF = /var\(\s*(--[\w-]+)/g;
 
 interface Box {
   readonly x: number;
@@ -512,7 +513,8 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
     // Sprite icons point at a shared <symbol> elsewhere in the document; carry it along.
     const defs = document.createElementNS(svg.namespaceURI, "defs");
     const copied = new Set<string>();
-    const pending = [...clone.querySelectorAll("use")];
+    const clonedUses = [...clone.querySelectorAll("use")];
+    const pending = [...clonedUses];
     for (let use = pending.pop(); use; use = pending.pop()) {
       const href = use.getAttribute("href") ?? use.getAttributeNS(XLINK_NAMESPACE, "href");
       const id = href?.startsWith("#") ? href.slice(1) : null;
@@ -524,7 +526,37 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       defs.append(copy);
       pending.push(...copy.querySelectorAll("use"));
     }
-    if (copied.size) clone.prepend(defs);
+    if (copied.size) {
+      const customProps = new Set<string>();
+      for (const match of new XMLSerializer()
+        .serializeToString(defs)
+        .matchAll(SVG_CUSTOM_PROP_REF)) {
+        if (match[1]) customProps.add(match[1]);
+      }
+      if (customProps.size) {
+        const inlineProps = (
+          target: SVGElement,
+          computed: CSSStyleDeclaration,
+          parent?: CSSStyleDeclaration,
+        ) => {
+          for (const prop of customProps) {
+            const value = computed.getPropertyValue(prop).trim();
+            if (value) target.style.setProperty(prop, value);
+            else if (parent?.getPropertyValue(prop).trim()) {
+              target.style.setProperty(prop, "initial");
+            }
+          }
+        };
+        inlineProps(clone, style);
+        const sourceUses = svg.querySelectorAll("use");
+        for (let i = 0; i < clonedUses.length; i++) {
+          const sourceUse = sourceUses[i];
+          const clonedUse = clonedUses[i];
+          if (sourceUse && clonedUse) inlineProps(clonedUse, getComputedStyle(sourceUse), style);
+        }
+      }
+      clone.prepend(defs);
+    }
     if (!clone.hasAttribute("viewBox")) {
       clone.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
     }
