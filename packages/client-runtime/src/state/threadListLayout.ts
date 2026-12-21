@@ -417,6 +417,11 @@ function resolveThreadListWokeAt(
 
 export { resolveThreadListStatus, resolveThreadListRowStatus };
 
+/** The minute snooze menus resolve their times against. */
+export function threadListMinute(now: string) {
+  return `${now.slice(0, 16)}:00.000Z`;
+}
+
 // Shared by getThreadListOrderedSection and the layout so a shell update sorts each section once.
 let sortSectionsReusingLast:
   | ReturnType<typeof createMemoizedSectionThreadSorters<EnvironmentThreadShell>>

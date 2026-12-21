@@ -27,6 +27,7 @@ import {
   hasDefaultThreadSwipes,
   type ThreadSwipePreferences,
   threadHasUnseenCompletion,
+  threadListMinute,
   threadListRowsAreEqual,
   type ThreadListMenuAction,
   type ThreadListMenuGroup,
@@ -464,11 +465,6 @@ function rowSnoozeMenu(
 
 type RowSnoozePresets = ReturnType<typeof rowSnoozeMenu>["presets"];
 const noSnoozePresets: RowSnoozePresets = [];
-
-/** Snooze menus show the minute they open in, so list minute ticks need not refresh every row. */
-function currentSnoozeMinute() {
-  return `${new Date().toISOString().slice(0, 16)}:00.000Z`;
-}
 
 type StatusEntry = {
   readonly label: string | Msg;
@@ -1301,7 +1297,7 @@ function ThreadListRowView(props: ThreadRowData) {
     });
   const resolveSnoozeMenu = (swipeActions: ReturnType<typeof resolveThreadListSwipeActions>) =>
     swipeActions.secondary === "snooze"
-      ? rowSnoozeMenu(currentSnoozeMinute(), context.snoozePresets, m)
+      ? rowSnoozeMenu(threadListMinute(new Date().toISOString()), context.snoozePresets, m)
       : null;
   // A choice is read against the presets its menu showed, even after a minute tick or a rebuild.
   const rowKey = `${thread.environmentId}:${thread.id}`;

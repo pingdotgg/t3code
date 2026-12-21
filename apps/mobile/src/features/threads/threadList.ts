@@ -88,17 +88,13 @@ export function resolveThreadListProviderStack(
 }
 
 export type { ThreadListStatus };
+export { threadListMinute } from "@t3tools/client-runtime/state/thread-list";
 
 /**
  * Presets for a row's snooze menu, read at the list's minute instead of the
  * clock: the compiler keys a row's memo on its inputs, so a clock read inside
  * it would keep the times from the row's first render.
  */
-/** The minute snooze menus resolve their times against. */
-export function threadListMinute(now: string) {
-  return `${now.slice(0, 16)}:00.000Z`;
-}
-
 export function resolveThreadListSnoozePresets(
   input: {
     readonly secondary: "snooze" | null;
