@@ -233,6 +233,16 @@ type CodexFileChangeKinds = Readonly<
   Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
 >;
 
+// Codex cannot edit a goal; setting "edit <text>" would replace the current one.
+function parseCodexGoalCommand(
+  message: Parameters<typeof parseGoalCommand>[0],
+): OrchestrationV2GoalCommand | null {
+  const command = parseGoalCommand(message);
+  return command?.type === "set" && /^edit\s/iu.test(command.objective)
+    ? { type: "show" }
+    : command;
+}
+
 // Always quoted, so whitespace in a path stays inside its token.
 function quotedPatchPath(path: string): string {
   const quoted = quoteGitPatchPath(path);
@@ -10094,7 +10104,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           startTurn: (turnInput) => {
             const continuation =
               turnInput.restartContinuationOfRunId !== undefined || turnInput.resume === true;
-            const goalCommand = !continuation ? parseGoalCommand(turnInput.message) : null;
+            const goalCommand = !continuation ? parseCodexGoalCommand(turnInput.message) : null;
             if (goalCommand !== null) return runGoalCommand(turnInput, goalCommand);
             const nativeThreadId = turnInput.providerThread.nativeThreadRef?.nativeId;
             return Effect.gen(function* () {

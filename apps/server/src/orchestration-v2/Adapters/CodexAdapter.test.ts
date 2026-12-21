@@ -7464,6 +7464,52 @@ describe("CodexAdapter native goals", () => {
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  it.effect(
+    "shows the current goal without clearing or replacing it on /goal edit with extra text",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "goal-edit-with-text",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/get") {
+                const p = params as { readonly threadId: string };
+                return Effect.succeed({ goal: codexGoal(p.threadId, "active", 42) });
+              }
+              if (method === "thread/goal/clear") {
+                return Effect.succeed({ cleared: true });
+              }
+              if (method === "thread/goal/set") {
+                const p = params as {
+                  readonly threadId: string;
+                  readonly objective?: string;
+                  readonly status?: string;
+                };
+                return Effect.succeed({
+                  goal: {
+                    ...codexGoal(p.threadId, p.status ?? "active", 0),
+                    objective: p.objective ?? objective,
+                  },
+                });
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("/goal edit Add a regression test");
+        const methods = controller.requests().map((r) => r.method);
+        assert.include(methods, "thread/goal/get");
+        assert.notInclude(methods, "thread/goal/clear");
+        assert.notInclude(methods, "thread/goal/set");
+        assert.notInclude(methods, "turn/start");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.objective,
+          objective,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter file-change approval paths", () => {
