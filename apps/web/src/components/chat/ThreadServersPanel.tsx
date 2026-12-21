@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
@@ -49,6 +50,7 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { THREAD_DETAILS_PANEL_ICON_CLASS } from "./threadDetailsPanelStyles";
 
 const SERVER_PAGE_COUNT = 4;
+const NO_PRESENTATION_ATOM = Atom.make<null>(null);
 
 const serverKey = (server: DiscoveredLocalServer) => `${server.pid}:${server.port}`;
 
@@ -59,7 +61,6 @@ interface ThreadServersPanelProps {
 
 /** Local servers the thread's terminals and agent started. Hidden while none run. */
 export function ThreadServersPanel(props: ThreadServersPanelProps) {
-  if (useThreadDiscoveredPorts(props).length === 0) return null;
   return (
     // Adjacent rows share the hover delay, so the next row's tooltip opens at once.
     <TooltipProvider>
@@ -76,7 +77,10 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const canStop = useAtomValue(
     previewEnvironment.stopLocalServer.permissionAtom(props.environmentId),
   );
-  const presentationAtom = environmentPresentations.presentationAtom(props.environmentId);
+  const presentationAtom =
+    servers.length > 0
+      ? environmentPresentations.presentationAtom(props.environmentId)
+      : NO_PRESENTATION_ATOM;
   const supportsStop = useAtomValue(
     presentationAtom,
     (p) => p?.serverConfig?.environment.capabilities.localServerStop === true,
@@ -97,6 +101,8 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
+
+  if (servers.length === 0) return null;
 
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);

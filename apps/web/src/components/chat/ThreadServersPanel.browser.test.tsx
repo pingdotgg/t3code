@@ -116,6 +116,18 @@ import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { act, render } from "../../../test/render";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 
+function setup(options?: {
+  readonly servers?: ReadonlyArray<DiscoveredLocalServer>;
+  readonly localServerStop?: boolean;
+}) {
+  mocks.servers = options?.servers ?? defaultServers;
+  appAtomRegistry.set(
+    mocks.presentationAtom!,
+    makePresentation({ localServerStop: options?.localServerStop ?? false, revision: 0 }),
+  );
+  mocks.shell.openExternal.mockClear();
+}
+
 const panel = (threadId: string) => (
   <RegistryContext.Provider value={appAtomRegistry}>
     <ThreadServersPanel environmentId={ENV_ID} threadId={ThreadId.make(threadId)} />
@@ -123,9 +135,7 @@ const panel = (threadId: string) => (
 );
 
 it("opens a remote server in the system browser through the forward a modified click starts", async () => {
-  mocks.servers = defaultServers;
-  appAtomRegistry.set(mocks.presentationAtom!, makePresentation());
-  mocks.shell.openExternal.mockClear();
+  setup();
   await using _screen = await render(panel("a"));
   await page.getByText("localhost:3000", { exact: true }).click({ modifiers: ["ControlOrMeta"] });
   await vi.waitFor(() =>
@@ -134,11 +144,7 @@ it("opens a remote server in the system browser through the forward a modified c
 });
 
 it("skips re-renders on unrelated environment config updates when servers are listed", async () => {
-  mocks.servers = defaultServers;
-  appAtomRegistry.set(
-    mocks.presentationAtom!,
-    makePresentation({ localServerStop: false, revision: 0 }),
-  );
+  setup({ localServerStop: false });
 
   let updateCommits = 0;
   await using _screen = await render(
@@ -178,11 +184,7 @@ it("skips re-renders on unrelated environment config updates when servers are li
 });
 
 it("does not subscribe to environment updates when the thread has no discovered servers", async () => {
-  mocks.servers = [];
-  appAtomRegistry.set(
-    mocks.presentationAtom!,
-    makePresentation({ localServerStop: false, revision: 0 }),
-  );
+  setup({ servers: [] });
 
   let updateCommits = 0;
   await using _screen = await render(
@@ -207,4 +209,19 @@ it("does not subscribe to environment updates when the thread has no discovered 
     });
   }
   expect(updateCommits).toBe(0);
+});
+
+it("preserves list expansion state across temporary empty server discovery results", async () => {
+  setup();
+  await using screen = await render(panel("d"));
+  await page.getByRole("button", { name: "Show 4 more" }).click();
+  await expect.element(page.getByText("localhost:3004", { exact: true })).toBeVisible();
+
+  mocks.servers = [];
+  await screen.rerender(panel("d"));
+  await expect.element(page.getByText("localhost:3004", { exact: true })).not.toBeInTheDocument();
+
+  mocks.servers = defaultServers;
+  await screen.rerender(panel("d"));
+  await expect.element(page.getByText("localhost:3004", { exact: true })).toBeVisible();
 });
