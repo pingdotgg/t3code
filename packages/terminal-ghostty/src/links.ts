@@ -136,6 +136,11 @@ const ROFF_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^(?:(?:troff|tbl|pic|eqn|refer|soelim): ?|mandoc: ))(?!\s)(?:${BARE_CHAR}|[ /])+:\d+(?::\d+)?(?=: )`,
   "u",
 );
+// GNU m4 names its input file as given, after the program, e.g. `m4:my dir/macros.m4:3: cannot open ...`.
+const M4_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^m4:)(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: )`,
+  "u",
+);
 // ChkTeX names a LaTeX file as given, after the message number, e.g. `Warning 26 in doc.tex line 3: ...`.
 const CHKTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=^(?:Warning|Error|Message) \d+ in )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+: )`,
@@ -151,6 +156,11 @@ const CPPLINT_LOCATION_PATTERN = new RegExp(
 // `a_test.cc:3: Failure`, `t.cpp:4: FAILED:`, Catch2's `t.cpp:2` and `bad.c:3: error: ...`.
 const C_SOURCE_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=:? ?$|: )`,
+  "u",
+);
+// Google Test and doctest do not quote a path with a space in a folder, e.g. `my dir/a_test.cc:3: Failure`.
+const C_TEST_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?=[^:]*\/)(?!\s|In file included from )(?:${BARE_CHAR}|[ /])+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=: (?:Failure$|ERROR: ))`,
   "u",
 );
 // pydocstyle names a Python file as given, with the definition after the line, e.g.
@@ -237,6 +247,12 @@ const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 // Bash names the failing script before `: line N:` and does not quote paths with spaces.
 const BASH_SPACED_SCRIPT_PATTERN =
   /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:|[\]"`<>\r\n]*[\\/])(?=[^:|[\]"`<>\r\n]* )[\p{L}\p{M}\p{N}._$@](?:[^\s:|[\]"`<>]| (?! ))*[^\s:\\/"'`<>|[\]]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
+// Lua does not quote a script path with spaces in an error, after the program, or in a traceback,
+// e.g. `lua: my dir/t.lua:2: boom` and `\tmy dir/t.lua:2: in main chunk`.
+const LUA_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?:luac?(?:5\.\d)?: |\s+(?=\S)(?=[^:]*\.lua:\d+: in ))((?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+)(?=: )`,
+  "du",
+);
 // Icarus Verilog does not quote paths with spaces either, e.g. `my dir/bad.v:3: syntax error`.
 const IVERILOG_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.s?vh?:\d+(?=: )`,
@@ -247,9 +263,10 @@ const CODESPELL_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
-// tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
+// tsc prints unquoted paths with spaces in both pretty and plain diagnostics, and so do the C#, F#,
+// VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal logger indents.
 const TSC_SPACED_LOCATION_PATTERN =
-  /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
+  /^\s*((?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+(?:,\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:)))/du;
 // Its error summary names the file as `Found 1 error in a b.ts:3`, or `  2  a b.ts:3` in a table.
 const TSC_SUMMARY_LOCATION_PATTERN =
   /(?<=^Found 1 error in |^Found \d+ errors in the same file, starting at: |^ *\d+  )(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+:\d+$/u;
@@ -917,6 +934,7 @@ function extractUnframedLinks(
     ? ROFF_LOCATION_PATTERN.exec(separatedLine)
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
+  const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
     continues || !separatedLine.includes(".raku line ")
@@ -931,12 +949,19 @@ function extractUnframedLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
+  const compilerLocation = TSC_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1];
+  const luaLocation = line.includes(".lua:")
+    ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
+    : undefined;
   const spaced =
-    TSC_SPACED_LOCATION_PATTERN.exec(line) ??
+    (compilerLocation
+      ? { 0: line.slice(...compilerLocation), index: compilerLocation[0] }
+      : null) ??
     (line.startsWith("Found ") || /^ *\d/u.test(line)
       ? TSC_SUMMARY_LOCATION_PATTERN.exec(line)
       : null) ??
     (line.includes(": line ") ? BASH_SPACED_SCRIPT_PATTERN.exec(line) : null) ??
+    (luaLocation ? { 0: line.slice(...luaLocation), index: luaLocation[0] } : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
@@ -944,7 +969,9 @@ function extractUnframedLinks(
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
+    (m4File?.[0].includes(" ") ? m4File : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
+    (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
@@ -952,8 +979,8 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, SWIG, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame may instead separate
-  // a build prefix or other paths, so its bare paths stay fallbacks.
+  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame
+  // may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -1051,6 +1078,7 @@ function extractUnframedLinks(
       ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
+      ...(m4File && m4File !== spaced ? [m4File] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),

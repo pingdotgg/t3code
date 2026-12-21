@@ -857,9 +857,17 @@ export function useComposerCommandMenu({
       return;
     }
     if (item.type === "slash-command" && item.command === "fork" && onForkLatest) {
-      void onForkLatest(
-        () => !!ownerKey && getComposerDraftSnapshot(ownerKey).text === text && clearTrigger(),
-      );
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      void onForkLatest(() => {
+        if (!ownerKey) return false;
+        const draft = getComposerDraftSnapshot(ownerKey);
+        return (
+          draft.text === text &&
+          draft.attachments.length === 0 &&
+          draft.context === undefined &&
+          clearTrigger()
+        );
+      });
       return;
     }
     if (item.type === "slash-command" && item.command === "clear" && onFreshSession) {
