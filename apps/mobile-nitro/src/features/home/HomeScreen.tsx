@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentProject,
@@ -975,13 +976,13 @@ function ChatsContent() {
       projectRefs === null
         ? null
         : new Set(projectRefs.map((ref) => `${ref.environmentId}:${ref.projectId}`));
-    const foldedQuery = searchQuery.toLocaleLowerCase();
+    const foldedQuery = foldSearchText(searchQuery);
     return allPendingTasks.filter(
       (task) =>
         (environmentFilter === "all" || task.environmentId === environmentFilter) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(`${task.environmentId}:${task.projectId}`)) &&
-        (foldedQuery === "" || task.title.toLocaleLowerCase().includes(foldedQuery)),
+        (foldedQuery === "" || foldSearchText(task.title).includes(foldedQuery)),
     );
   }, [allPendingTasks, environmentFilter, projectRefs, searchQuery]);
   const snoozeLabelNow = `${now.slice(0, 16)}:00.000Z`;

@@ -33,6 +33,7 @@ function getModelPickerSearchFields(
   model: ModelPickerSearchableModel,
   name: string,
   shortName: string,
+  slug: string,
 ) {
   return [
     name,
@@ -41,7 +42,7 @@ function getModelPickerSearchFields(
     normalizeOptionalField(model.driverKind),
     normalizeOptionalField(model.providerDisplayName),
     buildModelPickerSearchText(model),
-    normalizeOptionalField(model.slug),
+    slug,
   ];
 }
 
@@ -88,14 +89,16 @@ function scoreParsedModelPickerSearch(
 ): number | null {
   const name = normalizeOptionalField(model.name);
   const shortName = normalizeOptionalField(model.shortName);
+  const slug = normalizeOptionalField(model.slug);
   if (
     parsed.normalizedQuery === collapseSearchWhitespace(name) ||
-    parsed.normalizedQuery === collapseSearchWhitespace(shortName)
+    parsed.normalizedQuery === collapseSearchWhitespace(shortName) ||
+    parsed.normalizedQuery === collapseSearchWhitespace(slug)
   ) {
     return MODEL_PICKER_EXACT_NAME_SCORE;
   }
 
-  const fields = getModelPickerSearchFields(model, name, shortName);
+  const fields = getModelPickerSearchFields(model, name, shortName, slug);
   let score = 0;
 
   for (const token of parsed.tokens) {
