@@ -76,7 +76,7 @@ const ownAddresses = (networkInterfaces: () => ReturnType<typeof NodeOS.networkI
   return own;
 };
 
-export const isLocal = (
+const isLocal = (
   address: string,
   family: number,
   networkInterfaces: () => ReturnType<typeof NodeOS.networkInterfaces>,
