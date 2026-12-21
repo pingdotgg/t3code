@@ -116,18 +116,21 @@ describe("DocumentText", () => {
       const rtlZip = buildZip({
         "word/styles.xml":
           `<d:styles xmlns:d="${ns}"><d:style d:type="paragraph" d:styleId="Arabic">` +
-          "<d:rPr><d:rtl/></d:rPr></d:style></d:styles>",
+          '<d:rPr><d:rtl/></d:rPr></d:style><d:style d:type="character" d:styleId="Strong">' +
+          "<d:rPr><d:b/></d:rPr></d:style></d:styles>",
         "word/document.xml":
           `<d:document xmlns:d="${ns}"><d:body><d:p><d:pPr><d:pStyle d:val="Arabic"/></d:pPr>` +
           '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/></d:rPr><d:t>\uf061</d:t></d:r>' +
           '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:cs d:val="0"/><d:rtl d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
+          // Neither an RTL style the paragraph does not use nor a font-less character style makes it cs.
+          '</d:p><d:p><d:r><d:rPr><d:rStyle d:val="Strong"/><d:rFonts d:hAnsi="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
           "</d:p></d:body></d:document>",
       });
       NodeFS.writeFileSync(
         rtlPath,
         Buffer.concat([...rtlZip.local, ...rtlZip.central, rtlZip.end]),
       );
-      expect(yield* Effect.promise(() => extractDocumentText(rtlPath, ".docx"))).toBe("\uf061α");
+      expect(yield* Effect.promise(() => extractDocumentText(rtlPath, ".docx"))).toBe("\uf061α\nβ");
     }).pipe(Effect.provide(layer)),
   );
 

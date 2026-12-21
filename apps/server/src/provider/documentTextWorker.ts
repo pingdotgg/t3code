@@ -272,7 +272,9 @@ interface XmlNode {
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
-  wordFonts?: Partial<Record<"ok" | "main" | "csFont" | "cs" | "rtl" | "styled", boolean>>;
+  wordFonts?: Partial<Record<"main" | "csFont" | "cs" | "rtl", boolean>> & {
+    style?: string | undefined;
+  };
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -1286,7 +1288,7 @@ function xml(
   odfHiddenLayers?: Set<string>,
   partial = false,
   odfFormula?: (href: string) => XmlNode | undefined,
-  docCs = false,
+  wordComplexScript?: WordComplexScript,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1348,8 +1350,24 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
-    if (parent.wordFonts?.ok && name === "t")
-      node.odfSymbol = WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, stack) ?? "");
+    const fonts = parent.wordFonts;
+    if (
+      fonts &&
+      name === "t" &&
+      WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, stack) ?? "")
+    ) {
+      const inherited = wordComplexScript?.(fonts.style, stack) ?? { cs: false, rtl: false };
+      const cs = fonts.cs ?? inherited.cs;
+      const rtl = fonts.rtl ?? inherited.rtl;
+      // A complex-script run draws with the cs font; when a style's setting is unknown, both must be Symbol.
+      node.odfSymbol = Boolean(
+        cs || rtl
+          ? fonts.csFont
+          : cs === false && rtl === false
+            ? fonts.main
+            : fonts.csFont && fonts.main,
+      );
+    }
     if (extension === ".docx" && name === "sym") {
       const namespace = namespaceOf(tag.name, stack);
       if (namespace && WORDPROCESSINGML_NAMESPACES.has(namespace)) {
@@ -1664,15 +1682,13 @@ function xml(
           const f = (run.wordFonts ??= {});
           if (node.name === "cs" || node.name === "rtl")
             f[node.name] = value === undefined || Boolean(wordVanish({ val: value }));
-          else if (node.name === "rStyle") f.styled = Boolean(value?.trim());
+          else if (node.name === "rStyle") f.style = value?.trim() || undefined;
           else {
             const a = (k: string) => odfAttribute(tag.attributes, k, scope, namespace)?.trim();
             const sym = (k: string, t = `${k}Theme`) => !a(t) && a(k)?.toLowerCase() === "symbol";
             f.csFont = sym("cs", "cstheme");
             f.main = sym(a("hint") === "eastAsia" ? "eastAsia" : "hAnsi");
           }
-          const cs = f.cs || f.rtl || ((docCs || f.styled) && (f.cs !== false || f.rtl !== false));
-          f.ok = Boolean(cs ? f.csFont && (f.cs || f.rtl || f.main) : f.main);
         } else if (value === "superscript" || value === "subscript") run.wordScript = value;
       }
     }
@@ -2670,6 +2686,64 @@ function applyWordRunStyleScripts(
       applyWordRunStyleScripts(child, scripts);
     }
   }
+}
+
+type WordComplexScript = (
+  style: string | undefined,
+  ancestors: readonly XmlNode[],
+) => { cs: boolean | undefined; rtl: boolean | undefined };
+
+/** The cs and rtl a run inherits from its character, paragraph and default styles; undefined is unknown. */
+function wordStyleComplexScript(styles: XmlNode): WordComplexScript {
+  const definitions = childNamed(styles, "styles");
+  if (!definitions) return () => ({ cs: undefined, rtl: undefined });
+  const flags = (rPr: XmlNode | undefined) => ({
+    cs: wordVanish(childNamed(rPr, "cs")?.attrs),
+    rtl: wordVanish(childNamed(rPr, "rtl")?.attrs),
+  });
+  const defined = new Map<string, ReturnType<typeof flags> & { basedOn: string | undefined }>();
+  let defaultParagraph: string | undefined;
+  let tableSets = false;
+  for (const style of children(definitions)) {
+    const { type = "paragraph", styleId } = style.attrs;
+    if (style.name !== "style") continue;
+    // Table styles also apply cs and rtl; leave runs in tables to the editor when one does.
+    if (type === "table")
+      tableSets ||= all(style, ["cs", "rtl"], ["rPrChange"]).some((n) => wordVanish(n.attrs));
+    if (!styleId || (type !== "paragraph" && type !== "character")) continue;
+    const basedOn = childNamed(style, "basedOn")?.attrs.val;
+    defined.set(`${type}:${styleId}`, { ...flags(childNamed(style, "rPr")), basedOn });
+    if (type === "paragraph" && ["true", "1", "on"].includes(style.attrs.default?.trim() ?? ""))
+      defaultParagraph = styleId;
+  }
+  const defaults = flags(
+    childNamed(childNamed(childNamed(definitions, "docDefaults"), "rPrDefault"), "rPr"),
+  );
+  const resolve = (type: string, id: string | undefined, key: "cs" | "rtl") => {
+    const seen = new Set<string>();
+    while (id !== undefined && !seen.has(id)) {
+      seen.add(id);
+      const style = defined.get(`${type}:${id}`);
+      if (style?.[key] !== undefined) return style[key];
+      id = style?.basedOn;
+    }
+  };
+  return (style, ancestors) => {
+    const named = childNamed(
+      childNamed(
+        ancestors.findLast((ancestor) => ancestor.name === "p"),
+        "pPr",
+      ),
+      "pStyle",
+    )?.attrs.val;
+    const paragraph = named && defined.has(`paragraph:${named}`) ? named : defaultParagraph;
+    const inTable = tableSets && ancestors.some((ancestor) => ancestor.name === "tbl");
+    const value = (key: "cs" | "rtl") =>
+      resolve("character", style, key) ??
+      resolve("paragraph", paragraph, key) ??
+      (inTable ? undefined : (defaults[key] ?? false));
+    return { cs: value("cs"), rtl: value("rtl") };
+  };
 }
 
 function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
@@ -3785,7 +3859,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     const notes: string[] = [];
     const skip = (name: string) =>
       notes.push(`\n[Skipped document part: ${name} (missing or invalid XML).]\n`);
-    let docCs = false;
+    let wordComplexScript: WordComplexScript | undefined;
     const read = (
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
@@ -3805,7 +3879,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfHiddenLayers,
           partial,
           odfFormula,
-          docCs,
+          wordComplexScript,
         );
       } catch (error) {
         if (error instanceof Truncation) throw error;
@@ -3861,10 +3935,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .resolve(dir, relationTarget("styles") || "styles.xml")
         .slice(1);
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
-      docCs = has(stylesPath) && !childNamed(styles, "styles");
-      for (const s of children(childNamed(styles, "styles")))
-        if (s.attrs.type !== "character")
-          docCs ||= all(s, ["cs", "rtl"], ["rPrChange"]).some((n) => wordVanish(n.attrs));
+      if (styles) wordComplexScript = wordStyleComplexScript(styles);
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const numberingPath = NodePath.posix
         .resolve(dir, relationTarget("numbering") || "numbering.xml")
