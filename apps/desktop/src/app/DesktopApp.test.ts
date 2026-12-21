@@ -154,7 +154,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
             Ref.set(localEnvironmentEnabled, enabled).pipe(Effect.as({ changed: true })),
         } as unknown as DesktopAppSettings.DesktopAppSettings["Service"]),
         Effect.provideService(DesktopLifecycle.DesktopLifecycle, {
-          register: Effect.void,
+          register: () => Effect.void,
           relaunch: () =>
             Ref.get(localEnvironmentEnabled).pipe(
               Effect.flatMap((enabled) =>

@@ -14,6 +14,7 @@ import {
   setCloudSpeechKey,
   transcribeCloudPcm,
   transcribeEnvironmentPcm,
+  unloadEnvironmentSpeechModel,
   VoiceTranscriptionError,
 } from "@t3tools/client-runtime/voice-input";
 import {
@@ -40,7 +41,7 @@ import {
   type VoiceGrant,
   writeVoiceGrant,
 } from "../features/voice/voiceGrantStorage.ts";
-import { m } from "../i18n/messages.ts";
+import { translatableMessage } from "@t3tools/client-runtime/errors";
 import { onAppStateChange } from "../platform/deviceSignals.ts";
 import { platformFetch } from "../platform/globals.ts";
 import { randomUUID } from "../platform/native.ts";
@@ -192,7 +193,7 @@ export function runSpeech<A, E>(
             if (signal?.aborted || !canSend()) {
               throw new VoiceTranscriptionError({
                 code: "cancelled",
-                message: m(msg("Your transcription choice changed.")),
+                ...translatableMessage(msg("Your transcription choice changed.")),
               });
             }
             return platformFetch(url, { ...options, redirect: "error" });
@@ -226,7 +227,7 @@ function makeEnvironmentTranscriber(
       if (status.state === "missing-model") {
         throw new VoiceTranscriptionError({
           code: "unavailable",
-          message: m(
+          ...translatableMessage(
             msg(
               "Install a transcription model for this environment in Settings → Voice, then try again.",
             ),
@@ -361,6 +362,11 @@ export const cancelVoiceModelDownload = createRuntimeCommand(connectionAtomRunti
   label: "nitro:voice:cancel-download",
   execute: ({ prepared, modelId }: ModelTarget) =>
     cancelEnvironmentSpeechModelDownload(prepared, modelId),
+});
+
+export const unloadVoiceModel = createRuntimeCommand(connectionAtomRuntime, {
+  label: "nitro:voice:unload-model",
+  execute: (prepared: PreparedConnection) => unloadEnvironmentSpeechModel(prepared),
 });
 
 interface CloudKeyTarget {

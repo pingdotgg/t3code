@@ -178,18 +178,19 @@ const refuseOwnedHome = Effect.fn("desktop.bootstrap.refuseOwnedHome")(function*
 ) {
   const electronDialog = yield* ElectronDialog.ElectronDialog;
   const electronApp = yield* ElectronApp.ElectronApp;
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const title = m(msg("This T3 home is unavailable"));
+  const ownedMessage = DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir);
   if (Option.isNone(owner)) {
-    yield* electronDialog.showErrorBox(title, DesktopHomeOwner.homeOwnedMessage(owner));
+    yield* electronDialog.showErrorBox(title, ownedMessage);
     return yield* electronApp.quit;
   }
-  const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const home = hostShellWord(environment.platform, environment.baseDir);
   const { response } = yield* electronDialog.showMessageBox({
     type: "warning",
     title,
     message: title,
-    detail: `${DesktopHomeOwner.homeOwnedMessage(owner)}\n\n${m(
+    detail: `${ownedMessage}\n\n${m(
       msg`To keep that server running, choose Use the running server. T3 Code restarts without its own server. Then run \`t3 pair --base-dir ${{ home }}\` and open the link it prints to connect.`,
     )}`,
     buttons: [m(msg({ context: "button, quits the app" })`Quit`), m(msg("Use the running server"))],
@@ -229,8 +230,8 @@ const restartOnFeatureFlagChange = Effect.fn("desktop.restartOnFeatureFlagChange
   const state = yield* DesktopState.DesktopState;
   const shellEnvironment = yield* DesktopShellEnvironment.DesktopShellEnvironment;
   let startedWith = (yield* HostProcess.Environment).T3CODE_FEATURE_FLAGS;
+  // A fallback can change flags before the login shell settles the telemetry preference.
   yield* shellEnvironment.updates.pipe(
-    Stream.filter((snapshot) => snapshot.discovered),
     Stream.runForEach(
       Effect.fnUntraced(function* (snapshot) {
         const flags = snapshot.environment.T3CODE_FEATURE_FLAGS ?? undefined;
@@ -467,7 +468,7 @@ const startup = Effect.gen(function* () {
   }
 
   yield* appIdentity.configure;
-  yield* lifecycle.register;
+  yield* lifecycle.register(updates.isInstallActive);
   const languageReady = yield* Deferred.make<void>();
   const lifecycleContext =
     yield* Effect.context<DesktopLifecycle.DesktopLifecycleRuntimeServices>();

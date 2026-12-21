@@ -7,13 +7,13 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
-import type { AtomRegistry } from "effect/reactivity";
-import { mFallback, msg } from "gt-i18n";
+import type { Atom, AtomRegistry } from "effect/reactivity";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { errorDisplayMessage } from "../errors/translatable.ts";
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";
-import type { createEnvironmentPresentationAtoms } from "./presentation.ts";
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
 import { executeAtomQuery, runAtomCommand, squashAtomCommandFailure } from "./runtime.ts";
 import type { createServerEnvironmentAtoms } from "./server.ts";
 
@@ -64,7 +64,7 @@ export function toggleUsageProvider(
 /** The server's reason a reset credit could not be used, or a generic line when it gave none. */
 export function resetCreditFailureText(
   result: { readonly cause: Cause.Cause<unknown> },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string {
   // Squashing an interrupt-only cause invents Effect's own "All fibers interrupted" text.
   const failed = Cause.hasFails(result.cause) || Cause.hasDies(result.cause);
@@ -113,6 +113,10 @@ export async function refreshUsageLimits<A>(
   }
 }
 
+/**
+ * Rescans the window in each environment after asking it for new rates. Reads of that window
+ * wait for the rates, so a view mounted meanwhile neither asks early nor reuses a recent scan.
+ */
 export async function refreshUsage({
   registry,
   server,
@@ -123,44 +127,54 @@ export async function refreshUsage({
   registry: AtomRegistry.AtomRegistry;
   server: Pick<
     ReturnType<typeof createServerEnvironmentAtoms>,
-    "usageSummary" | "refreshUsageRates" | "usageModelFilterAtom"
+    "usageSummary" | "holdUsageSummary" | "refreshUsageRates" | "usageModelFilterAtom"
   >;
-  presentations: Pick<ReturnType<typeof createEnvironmentPresentationAtoms>, "presentationAtom">;
+  presentations: {
+    readonly presentationAtom: (
+      environmentId: EnvironmentId,
+    ) => Atom.Atom<Pick<EnvironmentPresentation, "connection"> | null>;
+  };
   environmentIds: readonly EnvironmentId[];
   input: UsageSummaryInput;
 }): Promise<void> {
   await Promise.all(
-    environmentIds.map(async (environmentId) => {
-      const query = server.usageSummary({
+    environmentIds.map((environmentId) => {
+      const target = {
         environmentId,
         input: usageSummaryInput(input, registry.get(server.usageModelFilterAtom(environmentId))),
-      });
-      const presentation = presentations.presentationAtom(environmentId);
-      const controller = new AbortController();
-      const abortWhenDisconnected = () => {
-        if (registry.get(presentation)?.connection.phase !== "connected") controller.abort();
       };
-      const unsubscribe = registry.subscribe(presentation, abortWhenDisconnected);
-      abortWhenDisconnected();
-      try {
-        const ratesResult = await runAtomCommand(
-          registry,
-          server.refreshUsageRates,
-          { environmentId, input: {} },
-          { reportFailure: false },
-        );
-        const sessionUnavailable =
-          ratesResult._tag === "Failure" &&
-          isEnvironmentRpcUnavailable(squashAtomCommandFailure(ratesResult));
-        registry.refresh(query);
-        if (sessionUnavailable || controller.signal.aborted) return;
-        await executeAtomQuery(registry, query, {
-          reportFailure: false,
-          signal: controller.signal,
-        });
-      } finally {
-        unsubscribe();
-      }
+      return server.holdUsageSummary(registry, target, async (ready) => {
+        const query = server.usageSummary(target);
+        const presentation = presentations.presentationAtom(environmentId);
+        const controller = new AbortController();
+        const abortWhenDisconnected = () => {
+          if (registry.get(presentation)?.connection.phase !== "connected") controller.abort();
+        };
+        const unsubscribe = registry.subscribe(presentation, abortWhenDisconnected);
+        abortWhenDisconnected();
+        try {
+          const ratesResult = await runAtomCommand(
+            registry,
+            server.refreshUsageRates,
+            { environmentId, input: {} },
+            { reportFailure: false, signal: controller.signal },
+          );
+          const sessionUnavailable =
+            ratesResult._tag === "Failure" &&
+            isEnvironmentRpcUnavailable(squashAtomCommandFailure(ratesResult));
+          const forced = !sessionUnavailable && !controller.signal.aborted;
+          // Restart a read mounted meanwhile while it still waits, so it never asks the server.
+          registry.refresh(query);
+          ready(forced);
+          if (!forced) return;
+          await executeAtomQuery(registry, query, {
+            reportFailure: false,
+            signal: controller.signal,
+          });
+        } finally {
+          unsubscribe();
+        }
+      });
     }),
   );
 }
