@@ -681,3 +681,87 @@ it.effect(
       expect(result.message).toContain("The original reason.");
     }).pipe(Effect.provide(layerIntakeTest)),
 );
+
+it.effect("replays an accepted queued-run.edit receipt even after its pending upload expires", () =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread-edit-replay");
+    const commandId = CommandId.make("edit-replay-pending");
+    const pendingUpload = {
+      type: "image" as const,
+      id: ChatAttachmentId.make(createPendingAttachmentId()!),
+      name: "expired.png",
+      mimeType: "image/png",
+      sizeBytes: 3,
+    };
+    const { replayed, missing } = yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      yield* threads.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-edit-replay"),
+        threadId,
+        projectId: ProjectId.make("project-edit-replay"),
+        title: "Edit replay",
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-test" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const thread = (yield* threads.getThreadRecords(threadId, [])).thread;
+      yield* sink.commitCommand({
+        commandId,
+        commandType: "queued-run.edit",
+        threadId,
+        acceptedAt: now,
+        effects: [],
+        events: [
+          {
+            id: EventId.make("intake:edit-replay:event"),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: thread,
+          },
+        ],
+      });
+      const edit = (id: CommandId) =>
+        dispatchCommand({
+          type: "queued-run.edit",
+          commandId: id,
+          threadId,
+          runId: RunId.make("queued-edit-replay"),
+          text: "edited",
+          attachments: [pendingUpload],
+        });
+      return {
+        replayed: yield* edit(commandId),
+        missing: yield* edit(CommandId.make("edit-missing-pending")).pipe(Effect.flip),
+      };
+    }).pipe(
+      Effect.provide(
+        ThreadManagementService.layer.pipe(
+          Layer.provideMerge(
+            ProviderReplayHarness.layerWithRegistry(
+              { name: "thread-message-intake-edit-replay" },
+              ProviderAdapterRegistry.layerFromAdapters([]),
+              { databaseLayer: SqlitePersistence.layerMemory, runEffectWorker: false },
+            ),
+          ),
+          Layer.provide(
+            CommandReceiptStore.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+          ),
+        ),
+      ),
+    );
+
+    expect(replayed.replayed).toBe(true);
+    expect(replayed.storedEvents.map((entry) => entry.event.id)).toEqual([
+      EventId.make("intake:edit-replay:event"),
+    ]);
+    expect(missing._tag).toBe("AttachmentClaimError");
+  }).pipe(Effect.provide(layerIntakeTest)),
+);
