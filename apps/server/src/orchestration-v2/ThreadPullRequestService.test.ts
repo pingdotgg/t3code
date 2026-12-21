@@ -1057,4 +1057,91 @@ describe("ThreadPullRequestServiceV2 reads", () => {
         expect(commands).toEqual([]);
       }),
   );
+
+  it.effect(
+    "resolves each project once per synchronize sweep across multiple active branches",
+    () =>
+      Effect.gen(function* () {
+        const project = defaultProject();
+        const branches = [
+          { id: "branch-one", branch: "feature/one", number: 101 },
+          { id: "branch-two", branch: "feature/two", number: 102 },
+          { id: "branch-three", branch: "feature/three", number: 103 },
+        ];
+        const threads = branches.map(({ id, branch }) => makeThread(id, { branch }));
+        const prByBranch = new Map(
+          branches.map(({ branch, number }) => [
+            branch,
+            {
+              number,
+              title: `PR for ${branch}`,
+              url: `https://github.com/acme/project/pull/${number}`,
+              baseRef: "main",
+              headRef: branch,
+              state: "open" as const,
+              repositoryKey: "github.com/acme/project",
+              updatedAt: "2026-09-20T00:00:00.000Z",
+            },
+          ]),
+        );
+        const activation = yield* Deferred.make<void>();
+        const sweepStarted = yield* Deferred.make<void>();
+        const resolveCalls: Array<{ readonly cwd: string; readonly refresh: boolean }> = [];
+        const resolveProjectSpans: Array<Tracer.NativeSpan> = [];
+        const resolveTracer = Tracer.make({
+          span(options) {
+            const span = new Tracer.NativeSpan(options);
+            if (span.name === "ThreadPullRequestServiceV2.resolveProject") {
+              resolveProjectSpans.push(span);
+            }
+            return span;
+          },
+        });
+        const commands: Array<OrchestrationV2ServerCommand> = [];
+        const dependencies = makeHarnessLayer({
+          projects: [project],
+          threads,
+          onPullRequestSnapshot: () =>
+            Deferred.succeed(sweepStarted, undefined).pipe(Effect.asVoid),
+          onDispatch: (command) => {
+            commands.push(command);
+          },
+          gitManager: {
+            branchPullRequest: ({ branch }) => Effect.succeed(prByBranch.get(branch) ?? null),
+          },
+          resolveRepositoryIdentity: (cwd, options) =>
+            Effect.sync(() => {
+              resolveCalls.push({ cwd, refresh: options?.refresh ?? false });
+              return acmeIdentity;
+            }),
+          backgroundPolicy: {
+            shouldRunOpportunisticWork: Effect.succeed(false),
+          },
+          activation: Deferred.await(activation),
+        });
+        yield* Effect.gen(function* () {
+          const service = yield* ThreadPullRequestService.make;
+          yield* service.start();
+          yield* Deferred.succeed(activation, undefined);
+          yield* Deferred.await(sweepStarted);
+          yield* service.drain;
+        }).pipe(Effect.provide(dependencies), Effect.withTracer(resolveTracer));
+
+        expect(resolveProjectSpans).toHaveLength(1);
+        expect(resolveCalls.filter((call) => !call.refresh)).toEqual([
+          { cwd: project.workspaceRoot, refresh: false },
+        ]);
+        const synced = commands
+          .map((command) => {
+            if (command.type !== "thread.pull-request.sync") throw new Error(command.type);
+            return [command.threadId, command.branchPullRequest?.number ?? null] as const;
+          })
+          .toSorted(([left], [right]) => left.localeCompare(right));
+        expect(synced).toEqual([
+          ["branch-one", 101],
+          ["branch-three", 103],
+          ["branch-two", 102],
+        ]);
+      }),
+  );
 });

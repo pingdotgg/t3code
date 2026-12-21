@@ -11,10 +11,12 @@ import {
 } from "@t3tools/contracts";
 import { makeDrainableWorker } from "@t3tools/shared/DrainableWorker";
 import { routineSpan } from "@t3tools/shared/observability";
+import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FiberMap from "effect/FiberMap";
 import * as FileSystem from "effect/FileSystem";
@@ -349,6 +351,15 @@ export const make = Effect.gen(function* () {
       })),
     );
 
+    const resolvedProjects = yield* Cache.make({
+      capacity: Math.max(1, projects.size),
+      timeToLive: Duration.infinity,
+      lookup: (projectId: ProjectId) =>
+        resolveProjectForPullRequestDiscovery(projects.get(projectId)!, repositoryIdentities, {
+          refresh: request.refresh,
+        }),
+    });
+
     yield* Effect.forEach(
       groups,
       ([key, group]) =>
@@ -357,10 +368,10 @@ export const make = Effect.gen(function* () {
           const project = projects.get(first.projectId);
           if (project === undefined) return finishBackfill(group);
           if (scheduled.has(key) && !scheduledLookups.has(key)) return;
-          const { project: resolvedProject, repository } =
-            yield* resolveProjectForPullRequestDiscovery(project, repositoryIdentities, {
-              refresh: request.refresh,
-            });
+          const { project: resolvedProject, repository } = yield* Cache.get(
+            resolvedProjects,
+            project.id,
+          );
           if (first.branch !== null && repository === null) return finishBackfill(group);
           const cwd = lookupCwds.get(first.id) ?? project.workspaceRoot;
           // A detected PR is confirmed against fresh git state before it is saved.
