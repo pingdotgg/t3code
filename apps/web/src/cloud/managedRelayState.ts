@@ -45,6 +45,8 @@ const managedRelayQueryManager = createManagedRelayQueryManager(managedRelayAtom
     void runAtomCommand(registry, relayEnvironmentDiscovery.refreshAfterMutation, undefined),
 });
 
+export const hostRequestPromptAtom = managedRelayQueryManager.hostRequestPromptAtom;
+
 const managedRelayMutationScheduler = createAtomCommandScheduler();
 
 export const deregisterManagedRelayEnvironmentCommand = createRuntimeCommand(

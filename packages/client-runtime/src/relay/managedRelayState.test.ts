@@ -2,16 +2,19 @@ import { EnvironmentId } from "@t3tools/contracts";
 import {
   type RelayClientDeviceRecord,
   type RelayClientEnvironmentRecord,
+  type RelayHostRequest,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
-import { AtomRegistry } from "effect/reactivity";
+import * as Layer from "effect/Layer";
+import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ManagedRelay from "./managedRelay.ts";
 import {
+  createManagedRelayQueryManager,
   createManagedRelaySession,
   deregisterManagedRelayEnvironment,
   ManagedRelaySessionError,
@@ -102,6 +105,58 @@ function clerkToken(expiresAtSeconds: number): string {
 
 describe("createManagedRelayQueryManager", () => {
   afterEach(resetRegistry);
+
+  it.effect(
+    "keeps a join prompt on the machine being verified and leaves deferred requests in Settings",
+    () =>
+      Effect.gen(function* () {
+        const first: RelayHostRequest = {
+          requestId: "hr_1234567890abcdef",
+          environmentId: environment.environmentId,
+          environmentPublicKey: "YWJj",
+          hostKeyThumbprint: "ungWv48Bz-pBQUDeXa4iI7ADYaOWF3qctBD_YfIAFa0",
+          reported: { hostName: "studio", platform: "linux", arch: "x64", version: "1" },
+          status: "pending",
+          managedTunnelsEnabled: true,
+          observed: null,
+          createdAt: environment.linkedAt,
+          lastSeenAt: environment.linkedAt,
+          expiresAt: "2099-01-01T00:00:00.000Z",
+          decidedAt: null,
+        };
+        const newer = {
+          ...first,
+          requestId: "hr_1234567890abcdef2",
+          environmentId: EnvironmentId.make("environment-2"),
+          hostKeyThumbprint: "mismatch",
+        };
+        let requests = [first];
+        const relay = createClient({ listHostRequests: () => Effect.succeed(requests) });
+        const queries = createManagedRelayQueryManager(
+          Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, relay)),
+        );
+        const prompt = () => registry.get(queries.hostRequestPromptAtom);
+        registry.mount(queries.hostRequestPromptAtom);
+        expect(prompt()).toBeNull();
+        setSession();
+        const settings = queries.hostRequestsAtom("account-1");
+        const read = AtomRegistry.getResult(registry, settings, { suspendOnWaiting: true });
+        yield* read;
+        expect(prompt()?.code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/u);
+
+        requests = [newer, { ...first }];
+        queries.refreshHostRequests(registry, "account-1");
+        yield* read;
+        expect(prompt()?.request.requestId).toBe(first.requestId);
+        prompt()?.dismiss();
+        expect(prompt()?.request.requestId).toBe(newer.requestId);
+        expect(prompt()?.code).toBeNull();
+        requests = [{ ...first }];
+        queries.refreshHostRequests(registry, "account-1");
+        expect(yield* read).toEqual(requests);
+        expect(prompt()).toBeNull();
+      }),
+  );
 
   it.effect("rejects deregistration after the account changes", () =>
     Effect.gen(function* () {

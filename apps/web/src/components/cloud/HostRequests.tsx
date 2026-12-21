@@ -1,8 +1,10 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import {
   hostRequestObservedLabel,
   verifiedHostRequestCode,
   type HostRequestDecision,
+  type HostRequestPrompt,
 } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
@@ -11,35 +13,45 @@ import {
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useState } from "react";
+import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 import {
   decideManagedRelayHostRequestCommand,
   useManagedRelayHostRequests,
+  hostRequestPromptAtom,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
+import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
+import { useWorkingThreadPopout } from "../../threadPopoutStore";
+import { DialogWindow } from "../DialogWindow";
+import {
+  AlertDialog,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogPopup,
+  AlertDialogTitle,
+} from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 
-/** Machines asking to join this account through `t3 connect --for`. Hidden when there are none. */
-export function T3ConnectHostRequests() {
+function useHostRequestDecision(accountId: string | null) {
   const gt = useGT();
   const m = useMessages();
-  const now = Date.parse(`${useNowMinute()}:00.000Z`);
-  const requests = useManagedRelayHostRequests();
   const decide = useAtomCommand(decideManagedRelayHostRequestCommand, { reportFailure: false });
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const run = async (request: RelayHostRequest, decision: HostRequestDecision) => {
-    if (!requests.accountId || pendingId) return;
-    setPendingId(request.requestId);
-    const result = await decide({ accountId: requests.accountId, request, decision });
-    setPendingId(null);
-    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+    if (!accountId || busy) return;
+    setBusy(true);
+    const result = await decide({ accountId, request, decision });
+    setBusy(false);
+    if (result._tag === "Success") return true;
+    if (isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
@@ -49,6 +61,155 @@ export function T3ConnectHostRequests() {
     });
   };
 
+  return { busy, run };
+}
+
+function HostRequestDetails({ request }: { readonly request: RelayHostRequest }) {
+  const observed = hostRequestObservedLabel(request);
+  const { platform, arch } = request.reported;
+  return (
+    <>
+      <p>
+        <T>
+          Reported: <Var>{platform}</Var> <Var>{arch}</Var>, T3 Code{" "}
+          <Var>{request.reported.version}</Var>
+        </T>
+      </p>
+      {observed ? (
+        <p>
+          <T>
+            Seen from <Var>{observed}</Var>
+          </T>
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+export function DesktopHostRequestNotice() {
+  const view = useWorkingThreadPopout()?.window;
+  const activity = useSyncExternalStore(
+    (listener) => subscribeDocumentActivity(listener, view),
+    () => getDocumentActivity(view),
+  );
+  return activity.visible ? <HostRequestWatcher /> : null;
+}
+
+function HostRequestWatcher() {
+  const prompt = useAtomValue(hostRequestPromptAtom);
+  if (!prompt) return null;
+  const { requestId, hostKeyThumbprint } = prompt.request;
+  return (
+    <HostRequestNotice
+      key={`${prompt.accountId}:${requestId}:${hostKeyThumbprint}`}
+      prompt={prompt}
+    />
+  );
+}
+
+function HostRequestNotice({ prompt }: { readonly prompt: HostRequestPrompt }) {
+  const gt = useGT();
+  const [reviewing, setReviewing] = useState(false);
+  const { hostName } = prompt.request.reported;
+  const title = gt`Add machine to T3 Connect?`;
+  const review = gt({ context: "verb, review a machine's request to join T3 Connect" })`Review`;
+  const dismiss = useEffectEvent(prompt.dismiss);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one toast until the request is reviewed, dismissed or withdrawn
+  useEffect(() => {
+    if (reviewing) return;
+    let active = true;
+    const id = toastManager.add({
+      type: "info",
+      title,
+      description: <bdi className="block truncate">{hostName}</bdi>,
+      timeout: 0,
+      actionProps: {
+        children: review,
+        "aria-haspopup": "dialog",
+        className: "static! after:absolute after:inset-0",
+        onClick: () => setReviewing(true),
+      },
+      onClose: () => {
+        if (active) dismiss();
+      },
+    });
+    return () => {
+      active = false;
+      toastManager.close(id);
+    };
+  }, [reviewing, hostName, title, review]);
+
+  return reviewing ? <HostRequestDialogContent prompt={prompt} /> : null;
+}
+
+function HostRequestDialogContent({ prompt }: { readonly prompt: HostRequestPrompt }) {
+  const { accountId, request, code, dismiss } = prompt;
+  const { busy, run } = useHostRequestDecision(accountId);
+  const decide = async (decision: HostRequestDecision) => {
+    if (await run(request, decision)) dismiss();
+  };
+  const gt = useGT();
+  return (
+    <DialogWindow onWindowClosed={dismiss}>
+      <AlertDialog
+        open
+        onOpenChange={(open) => {
+          if (!open && !busy) dismiss();
+        }}
+      >
+        <AlertDialogPopup>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{gt`Add machine to T3 Connect?`}</AlertDialogTitle>
+            <AlertDialogDescription render={<div />}>
+              <p className="text-base font-medium text-foreground">
+                <bdi>{request.reported.hostName}</bdi>
+              </p>
+              <HostRequestDetails request={request} />
+              {code ? (
+                <>
+                  <p
+                    className="mt-4 font-mono text-2xl font-semibold tracking-wider text-foreground"
+                    dir="ltr"
+                  >
+                    {code}
+                  </p>
+                  <p className="mt-1">
+                    <T>Add it only if the machine shows this code.</T>
+                  </p>
+                </>
+              ) : (
+                <p className="mt-4 text-destructive-foreground" role="alert">
+                  <T>This request's key does not match. Reject it.</T>
+                </p>
+              )}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <Button variant="ghost" disabled={busy} onClick={dismiss}>
+              <T>Not now</T>
+            </Button>
+            <Button variant="outline" disabled={busy} onClick={() => void decide("reject")}>
+              <T>Reject</T>
+            </Button>
+            {code ? (
+              <Button disabled={busy} onClick={() => void decide("approve")}>
+                <T>Add machine</T>
+              </Button>
+            ) : null}
+          </AlertDialogFooter>
+        </AlertDialogPopup>
+      </AlertDialog>
+    </DialogWindow>
+  );
+}
+
+/** Machines asking to join this account through `t3 connect --for`. Hidden when there are none. */
+export function T3ConnectHostRequests() {
+  const m = useMessages();
+  const now = Date.parse(`${useNowMinute()}:00.000Z`);
+  const requests = useManagedRelayHostRequests();
+  const { busy, run } = useHostRequestDecision(requests.accountId);
   const list = requests.data ?? [];
   if (list.length === 0 && !requests.error) return null;
   return (
@@ -67,9 +228,7 @@ export function T3ConnectHostRequests() {
       <ul className="mt-2">
         {list.map((request) => {
           const code = verifiedHostRequestCode(request);
-          const observed = hostRequestObservedLabel(request);
-          const { hostName, platform, arch, version } = request.reported;
-          const busy = pendingId !== null;
+          const { hostName } = request.reported;
           return (
             <ClerkUserProfileRow
               key={request.requestId}
@@ -78,19 +237,9 @@ export function T3ConnectHostRequests() {
               <div className="flex items-start gap-4">
                 <div className="min-w-0 flex-1 text-xs leading-4.5 text-muted-foreground">
                   <h4 className="truncate text-sm font-medium text-foreground">{hostName}</h4>
-                  <p className="mt-1">
-                    <T>
-                      Reported: <Var>{platform}</Var> <Var>{arch}</Var>, T3 Code{" "}
-                      <Var>{version}</Var>
-                    </T>
-                  </p>
-                  {observed ? (
-                    <p>
-                      <T>
-                        Seen from <Var>{observed}</Var>
-                      </T>
-                    </p>
-                  ) : null}
+                  <div className="mt-1">
+                    <HostRequestDetails request={request} />
+                  </div>
                   <p>
                     <T>
                       Requested <Var>{formatRelativeTimeLabel(request.createdAt, m, now)}</Var>

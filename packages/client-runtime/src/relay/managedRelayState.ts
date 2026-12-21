@@ -12,6 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { secondTick } from "../clock.ts";
 import { findErrorTraceId } from "../errors/errorTrace.ts";
 import * as ManagedRelay from "./managedRelay.ts";
 import { relayProtectedErrorText } from "./errorPresentation.ts";
@@ -19,6 +20,7 @@ import { relayProtectedErrorText } from "./errorPresentation.ts";
 const DEFAULT_STALE_TIME_MS = 15_000;
 const DEFAULT_IDLE_TTL_MS = 5 * 60_000;
 const HOST_REQUESTS_POLL_MS = 10_000;
+const HOST_REQUEST_DISCOVERY_MS = 60_000;
 // Allow for the host's two-minute provisioning timeout without starting a second timer.
 const HOST_LINK_FOLLOW_UP_POLLS = 120_000 / HOST_REQUESTS_POLL_MS;
 const CLERK_TOKEN_EXPIRY_SKEW_MS = 5_000;
@@ -257,6 +259,13 @@ export const unlinkManagedRelayT3Chat = Effect.fn("clientRuntime.managedRelaySes
 
 export type HostRequestDecision = "approve" | "reject";
 
+export interface HostRequestPrompt {
+  readonly accountId: string;
+  readonly request: RelayHostRequest;
+  readonly code: string | null;
+  readonly dismiss: () => void;
+}
+
 /**
  * The code to compare with the one the machine prints, computed here so the relay cannot pick
  * it. `null` when the key does not hash to the thumbprint an approval would send.
@@ -438,11 +447,14 @@ export function createManagedRelayQueryManager(
   );
 
   const rejectedRequests = new WeakSet<RelayHostRequest>();
-  const hostRequestsAtom = Atom.family((accountId: string) => {
+  const dismissedHostRequests = Atom.family((_accountId: string) =>
+    Atom.make(new Set<string>()).pipe(Atom.keepAlive),
+  );
+  const hostRequestListAtom = Atom.family((accountId: string) => {
     let lastListed: ReadonlyArray<RelayHostRequest> = [];
     const pollsLeft = new Map<EnvironmentId, number>();
 
-    return runtime
+    const list = runtime
       .atom((get) =>
         Effect.gen(function* () {
           const base = { operation: "host-requests" as const, accountId };
@@ -481,12 +493,63 @@ export function createManagedRelayQueryManager(
         }).pipe(logListingFailure("host request")),
       )
       .pipe(
-        Atom.swr({ staleTime, revalidateOnMount: true }),
         Atom.setIdleTTL(idleTtl),
-        Atom.withRefresh(HOST_REQUESTS_POLL_MS),
+        Atom.swr({ staleTime, revalidateOnMount: true }),
         Atom.withLabel(`managed-relay:host-requests:${accountId}`),
       );
+
+    // Listing checks verified email addresses with Clerk. Keep the fast cadence for
+    // a visible request and the short wait for a newly approved host.
+    const fast = list.pipe(Atom.withRefresh(HOST_REQUESTS_POLL_MS));
+    const idle = list.pipe(Atom.withRefresh(HOST_REQUEST_DISCOVERY_MS));
+    return Atom.transform(list, (get) => {
+      const result = get(list);
+      if (result.waiting) return result;
+      const dismissed = get(dismissedHostRequests(accountId));
+      const active =
+        pollsLeft.size > 0 ||
+        AsyncResult.getOrElse(result, () => []).some(
+          (item) => item.status === "approved" || !dismissed.has(item.requestId),
+        );
+      return get(active ? fast : idle);
+    });
   });
+
+  // Settings also watches for the first request while the user waits there.
+  const hostRequestsAtom = Atom.family((accountId: string) =>
+    hostRequestListAtom(accountId).pipe(Atom.withRefresh(HOST_REQUESTS_POLL_MS)),
+  );
+
+  const hostRequestPromptAtom = Atom.make((get): HostRequestPrompt | null => {
+    const session = get(managedRelaySessionAtom);
+    if (!session) return null;
+    const { accountId } = session;
+    const requests = AsyncResult.getOrElse(get(hostRequestListAtom(accountId)), () => []);
+    const dismissed = get(dismissedHostRequests(accountId));
+    const now = secondTick.getSnapshot();
+    const pending = requests.filter(
+      (request) =>
+        request.status === "pending" &&
+        !dismissed.has(request.requestId) &&
+        Date.parse(request.expiresAt) > now,
+    );
+    // Do not swap a machine under the user's pointer when a newer request arrives.
+    const previous = Option.getOrNull(get.self<HostRequestPrompt | null>());
+    const request =
+      pending.find((item) => item.requestId === previous?.request.requestId) ?? pending[0];
+    if (!request) return null;
+    if (previous?.accountId === accountId && previous.request === request) return previous;
+    const registry = get.registry;
+    return {
+      accountId,
+      request,
+      code: verifiedHostRequestCode(request),
+      dismiss: () =>
+        registry.update(dismissedHostRequests(accountId), (ids) =>
+          new Set(ids).add(request.requestId),
+        ),
+    };
+  }).pipe(Atom.setIdleTTL(0), Atom.withLabel("managed-relay:host-request-prompt"));
 
   /** Approves for the exact key the user was shown, or rejects, then reloads the list. */
   const decideHostRequest = Effect.fn("clientRuntime.managedRelaySession.decideHostRequest")(
@@ -515,7 +578,7 @@ export function createManagedRelayQueryManager(
     (effect, registry, input) =>
       Effect.ensuring(
         effect,
-        Effect.sync(() => registry.refresh(hostRequestsAtom(input.accountId))),
+        Effect.sync(() => registry.refresh(hostRequestListAtom(input.accountId))),
       ),
   );
 
@@ -524,9 +587,10 @@ export function createManagedRelayQueryManager(
     devicesAtom,
     t3ChatLinkAtom,
     hostRequestsAtom,
+    hostRequestPromptAtom,
     decideHostRequest,
     refreshHostRequests(registry: AtomRegistry.AtomRegistry, accountId: string): void {
-      registry.refresh(hostRequestsAtom(accountId));
+      registry.refresh(hostRequestListAtom(accountId));
     },
     refreshEnvironments(registry: AtomRegistry.AtomRegistry, accountId: string): void {
       registry.refresh(environmentsAtom(accountId));
