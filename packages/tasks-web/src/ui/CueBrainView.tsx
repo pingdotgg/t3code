@@ -89,7 +89,6 @@ import type { TableSection } from "../planner/data/preferences.ts";
 import {
   deriveRightSidebarActivity,
   inferUserFirstName,
-  isBotThreadId,
   isSubagentThread,
   type NeedsYouThreadEntry,
   readSavedUserDisplayName,
@@ -542,7 +541,7 @@ export function CueBrainView(props: CueBrainViewProps) {
       ) {
         continue;
       }
-      if (isBotThreadId(shell.id) || isSubagentThread(shell)) continue;
+      if (isSubagentThread(shell)) continue;
       const key = `${shell.environmentId}:${shell.id}`;
       if (activity.workingThreadKeys.has(key)) continue;
       candidates.push({
@@ -582,7 +581,7 @@ export function CueBrainView(props: CueBrainViewProps) {
         const stampKey = `${candidate.environmentId}:${candidate.threadId}`;
         const stamp = `${candidate.updatedAt}|${completedReleaseStamp}`;
         try {
-          const status = await client.bots.getDeployStatus({ threadId: candidate.threadId });
+          const status = await client.releases.getDeployStatus({ threadId: candidate.threadId });
           if (controller.signal.aborted) return;
           probedDeployStampRef.current.set(stampKey, stamp);
           setThreadDeployStatus(candidate.environmentId, candidate.threadId, {
@@ -713,7 +712,7 @@ export function CueBrainView(props: CueBrainViewProps) {
     const nextEnabled = !deployStatus.autoDeploy;
     setSavingAutoDeploy(true);
     try {
-      const saved = await readTasksWebClient(props.environmentId).bots.setProjectReleasePrefs({
+      const saved = await readTasksWebClient(props.environmentId).releases.setProjectReleasePrefs({
         projectId,
         autoDeploy: nextEnabled,
       });

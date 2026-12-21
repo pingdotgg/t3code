@@ -18,9 +18,6 @@ import {
   type ExperimentalWebRightPanelSurfaceContribution,
   type ExperimentalWebRouteContribution,
   type ExperimentalWebSettingsPageContribution,
-  type ExperimentalWebThreadAccessoryProps,
-  type ExperimentalWebThreadAction,
-  type ExperimentalWebThreadActionContext,
 } from "./WebFeature";
 
 type ErasedRpcGroup = RpcGroup.RpcGroup<Rpc.Any>;
@@ -142,62 +139,6 @@ export function composeExperimentalWebFeatures(
     flags: Object.freeze({ ...(options.flags ?? UPSTREAM_PRODUCT_FLAGS) }),
     surfaces: Object.freeze({ ...(options.surfaces ?? UPSTREAM_PRODUCT_SURFACES) }),
   });
-}
-
-/**
- * The features' entries for a thread's action menu, with ids no core entry or other feature
- * uses. A feature that fails to answer adds nothing rather than breaking the menu.
- * `translate` shows a label or reason, which features give as `msg()` text, in the UI's
- * language; choices name user data and stay as they are.
- */
-export function collectExperimentalWebThreadActions(
-  composition: ExperimentalWebProductComposition,
-  thread: ExperimentalWebThreadAccessoryProps,
-  translate: (message: string) => string = (message) => message,
-) {
-  return composition.features.flatMap((feature) => {
-    if (!feature.threadActions) return [];
-    let actions: ReadonlyArray<ExperimentalWebThreadAction>;
-    try {
-      actions = feature.threadActions(thread);
-    } catch {
-      return [];
-    }
-    return actions.map((action) => {
-      const id = `feature:${feature.id}:${action.id}` as const;
-      const children =
-        action.unavailableReason !== undefined
-          ? [{ id: `${id}/` as const, label: translate(action.unavailableReason), disabled: true }]
-          : action.choices?.map((choice) => ({
-              id: `${id}/${choice.id}` as const,
-              label: choice.message === true ? translate(choice.label) : choice.label,
-            }));
-      return {
-        id,
-        label: translate(action.label),
-        ...(action.icon === undefined ? {} : { icon: action.icon }),
-        ...(children === undefined ? {} : { children }),
-        run: action.run,
-        choiceIds: new Set(
-          action.unavailableReason === undefined ? action.choices?.map((choice) => choice.id) : [],
-        ),
-      };
-    });
-  });
-}
-
-/** Runs the collected thread action, or the choice of one, a menu entry with this id stands for. */
-export function runExperimentalWebThreadAction(
-  actions: ReturnType<typeof collectExperimentalWebThreadActions>,
-  menuId: string,
-  context: ExperimentalWebThreadActionContext,
-) {
-  for (const action of actions) {
-    if (menuId === action.id && action.children === undefined) return action.run(context);
-    if (!menuId.startsWith(`${action.id}/`)) continue;
-    const choiceId = menuId.slice(action.id.length + 1);
-    if (action.choiceIds.has(choiceId)) return action.run(context, choiceId);
-  }
 }
 
 export function findExperimentalWebRoute(

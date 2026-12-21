@@ -27,7 +27,7 @@ import type { UiState } from "./uiStateSheet";
 
 /*
  * The sidebar footer's states, shared by its ui-states sheet and by the browser test that
- * checks the utility row in each of them: Settings, Bots, Usage and the bell, no text.
+ * checks the utility row in each of them: Settings, Usage and the bell, no text.
  * Both mock the same data sources to return `footerSource` (sidebarFooter.source.ts).
  */
 

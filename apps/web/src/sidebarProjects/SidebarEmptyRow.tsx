@@ -4,7 +4,7 @@ import { SidebarCompactTooltip } from "../adaptiveSidebar/adaptiveSidebar";
 import { SidebarMenuButton, SidebarMenuItem } from "../components/ui/sidebar";
 
 /**
- * The one row of an empty sidebar section (Projects, Bots, Threads): what to add
+ * The one row of an empty sidebar section (Projects, Threads): what to add
  * first, as a row like the section's others. Goes in a `SidebarMenu` under `SIDEBAR_MENU_SCOPE`.
  */
 export function SidebarEmptyRow(props: {

@@ -153,8 +153,7 @@ export type TelemetryMilestone =
   | "app.first_agent_created"
   | "app.first_agent_run"
   | "app.first_automation_created"
-  | "app.first_scheduled_task_created"
-  | "app.first_bot_chat";
+  | "app.first_scheduled_task_created";
 
 // 0.0.32 wrote this marker, so installs upgraded from it never report a second first launch.
 const FIRST_LAUNCH_MARKER_FILE = "telemetry-first-launch-v1";

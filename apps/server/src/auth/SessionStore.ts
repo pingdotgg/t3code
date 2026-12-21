@@ -485,11 +485,14 @@ export class SessionStore extends Context.Service<
     ) => Effect.Effect<number, SessionCredentialInternalError>;
     readonly markConnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
     readonly markDisconnected: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
+    /** Records that a session with no socket was used, at most once a minute. */
+    readonly markUsed: (sessionId: AuthSessionId) => Effect.Effect<void, never>;
   }
 >()("t3/auth/SessionStore") {}
 
 const SIGNING_SECRET_NAME = "server-signing-key";
 const DEFAULT_SESSION_TTL = Duration.days(30);
+const USE_RECORD_STEP = Duration.minutes(1);
 const DEFAULT_WEBSOCKET_TOKEN_TTL = Duration.minutes(5);
 
 const SessionClaims = Schema.Struct({
@@ -705,6 +708,32 @@ const make = Effect.gen(function* () {
       ),
       Effect.withSpan("SessionStore.markDisconnected"),
     );
+
+  const lastUseRecorded = new Map<AuthSessionId, number>();
+  const markUsed: SessionStore["Service"]["markUsed"] = Effect.fn("SessionStore.markUsed")(
+    function* (sessionId) {
+      const lastConnectedAt = yield* DateTime.now;
+      const recordedAt = lastUseRecorded.get(sessionId);
+      if (
+        recordedAt !== undefined &&
+        lastConnectedAt.epochMilliseconds - recordedAt < Duration.toMillis(USE_RECORD_STEP)
+      ) {
+        return;
+      }
+      lastUseRecorded.set(sessionId, lastConnectedAt.epochMilliseconds);
+      yield* authSessions.setLastConnectedAt({ sessionId, lastConnectedAt });
+      const session = yield* loadActiveSession(sessionId);
+      if (Option.isSome(session)) yield* emitUpsert(session.value);
+    },
+    (effect, sessionId) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logError("Failed to record session use.").pipe(
+            Effect.annotateLogs({ sessionId, cause }),
+          ),
+        ),
+      ),
+  );
 
   const encodeClaims = Schema.encodeEffect(Schema.fromJsonString(SessionClaims));
   const signClaims = Effect.fnUntraced(function* (claims: SessionClaims) {
@@ -1355,6 +1384,7 @@ const make = Effect.gen(function* () {
     revokeByProofKey,
     markConnected,
     markDisconnected,
+    markUsed,
   });
 });
 

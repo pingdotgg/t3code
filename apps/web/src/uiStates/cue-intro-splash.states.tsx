@@ -26,7 +26,12 @@ function makeStepState(name: string, initialStep: CueIntroSplashStep): UiState {
     render: () => (
       <div className="w-[720px] p-4">
         <div data-popup-copy="" />
-        <CueIntroSplashDialog open initialStep={initialStep} onDismiss={() => undefined} />
+        <CueIntroSplashDialog
+          open
+          initialStep={initialStep}
+          onDismiss={() => undefined}
+          onOpenBots={() => undefined}
+        />
       </div>
     ),
     setup: () => () => undefined,
@@ -45,7 +50,7 @@ function makeStepState(name: string, initialStep: CueIntroSplashStep): UiState {
 
 const states: ReadonlyArray<UiState> = [
   makeStepState("step-1-welcome", 0),
-  makeStepState("step-2-bots-grok-deploy", 1),
+  makeStepState("step-2-tasks-bots-deploy", 1),
   makeStepState("step-3-before-you-start", 2),
 ];
 

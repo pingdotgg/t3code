@@ -10,8 +10,8 @@ import {
 } from "../sidebarMetrics/sidebarMetrics";
 
 /**
- * The one-line row of the compact thread list, shared with the rows that must
- * look like it (a bot's row), so the two cannot drift apart. Each row adds its
+ * The one-line row of the compact thread list, shared by thread and
+ * draft rows so the two cannot drift apart. Each row adds its
  * own background state: `SIDEBAR_LIST_ROW_ACTIVE` or `SIDEBAR_LIST_ROW_REST`
  * unless it has a state of its own.
  */
@@ -54,18 +54,6 @@ export function sidebarListRowActionClassName(pinned: boolean) {
     "absolute inset-y-0 right-0 my-auto",
     SIDEBAR_ACTION_BUTTON,
     pinned ? "opacity-100" : SHOW_WHEN_REVEALED,
-  );
-}
-
-/**
- * A second action button, among the row's end labels right before the action button: laid
- * out only while the action button shows, so the row's labels keep their room otherwise.
- */
-export function sidebarListRowExtraActionClassName(pinned: boolean) {
-  return cn(
-    SIDEBAR_ACTION_BUTTON,
-    !pinned &&
-      "hidden group-any-hover/sidebar-row:inline-flex group-focus-visible/sidebar-row:inline-flex group-has-[:focus-visible]/sidebar-row:inline-flex",
   );
 }
 

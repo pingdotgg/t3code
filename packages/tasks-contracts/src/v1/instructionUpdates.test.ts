@@ -65,7 +65,7 @@ describe("the brief", () => {
   const [statuses] = INSTRUCTION_UPDATES;
   const brief = instructionUpdatesBrief([statuses!]);
 
-  test("asks the bot to change nothing until the user agrees, and to close the entry", () => {
+  test("asks the agent to change nothing until the user agrees, and to close the entry", () => {
     assert.include(brief, "Change nothing until the user agrees");
     assert.include(
       brief,

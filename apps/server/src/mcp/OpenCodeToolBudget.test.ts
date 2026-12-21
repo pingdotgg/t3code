@@ -10,7 +10,6 @@ import {
   openCodePermissionRules,
   openCodeT3McpHeaders,
 } from "../../../../packages/provider-opencode/src/server/adapter.ts";
-import { BotToolkit } from "../../../../packages/tasks-server/src/bots/BotToolDefinitions.ts";
 import { ParleyRemyToolkit } from "../../../../packages/tasks-server/src/parley/ParleyRemyToolDefinitions.ts";
 import { ReleaseToolkit } from "../../../../packages/tasks-server/src/releases/ReleaseToolDefinitions.ts";
 import { TASK_TOOL_SPECS } from "../../../../packages/tasks-server/src/tools/TaskToolDefinitions.ts";
@@ -77,7 +76,6 @@ const cueT3Tools = [
       ...listed(ProviderToolkit),
       ...listed(WorkspaceToolkit),
       ...TASK_TOOL_SPECS.map(({ name, description }) => ({ name, description })),
-      ...listed(BotToolkit),
       ...listed(ReleaseToolkit),
       ...listed(ParleyRemyToolkit),
       ...COMPUTER_USE_TOOLS.map(({ name, description }) => ({ name, description })),
@@ -153,7 +151,6 @@ describe("OpenCode session tools", () => {
       "t3_preview_list",
       "task_search",
       "agent_create",
-      "bot_memory",
       "automation_create",
       "instructions_update",
       "parley_ask",
@@ -195,7 +192,6 @@ describe("OpenCode session tools", () => {
         ["scheduled", "schedule_task"],
         ["task", "task_search"],
         ["agent", "agent_create"],
-        ["bot", "bot_memory"],
         ["automation", "automation_create"],
         ["instructions", "instructions_update"],
         ["parley", "parley_ask"],

@@ -46,6 +46,13 @@ export function instructionUpdateCopy(
         why: gt`Agents can now create and edit bots with bot_create and bot_update. Without this note in the agent creation guidance, a chat asked to make a bot could still create a background worker with agent_create instead.`,
         statusNotes: {},
       };
+    case "no-in-app-bots":
+      return {
+        title: gt`Agent creation guidance no longer mentions Cue bots`,
+        summary: gt`Drops the choice between a bot and a worker, because Cue only creates workers now.`,
+        why: gt`Cue no longer has bots of its own, and bot_create and bot_update are gone. With the old text, a chat asked for a bot would look for a tool that does not exist. Earlier bots are workers now.`,
+        statusNotes: {},
+      };
     default:
       return { title: entry.title, summary: entry.summary, why: entry.why, statusNotes: {} };
   }

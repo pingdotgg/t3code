@@ -103,6 +103,7 @@ export type SettingsLinkScreen =
         | "AddEnvironment"
         | "ServerSettings"
         | "SourceControlProvider"
+        | "BotSetup"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
@@ -127,6 +128,7 @@ const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "": { name: "Settings" },
   environments: { name: "Environments" },
   "environment-new": { name: "AddEnvironment" },
+  bots: { name: "Bots" },
   notifications: { name: "Notifications" },
   appearance: { name: "Appearance" },
   "thread-rows": { name: "ThreadRows" },

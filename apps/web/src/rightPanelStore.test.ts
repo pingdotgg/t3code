@@ -1343,9 +1343,9 @@ describe("rightPanelStore", () => {
 
 describe("pinned tabs", () => {
   it("adds a tab picked from the menu to every chat until it is closed", async () => {
-    const bot = ThreadId.make("bot-chat:bot:1");
+    const chat = ThreadId.make("side-chat:1");
     const store = useRightPanelStore.getState();
-    store.openThread(refA, bot, true);
+    store.openThread(refA, chat, true);
     store.openFeature(refA, "tasks.automations", true);
 
     await reloadRightPanelStore();
@@ -1354,9 +1354,9 @@ describe("pinned tabs", () => {
       selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces.map(
         (surface) => surface.id,
       ),
-    ).toEqual([`thread:${bot}`, "feature:tasks.automations"]);
+    ).toEqual([`thread:${chat}`, "feature:tasks.automations"]);
 
-    useRightPanelStore.getState().closeSurface(refB, `thread:${bot}`);
+    useRightPanelStore.getState().closeSurface(refB, `thread:${chat}`);
     expect(useRightPanelStore.getState().pinnedSurfaces.map((surface) => surface.id)).toEqual([
       "feature:tasks.automations",
     ]);

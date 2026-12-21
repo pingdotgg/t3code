@@ -1186,7 +1186,6 @@ export const BackgroundNotice = Schema.Struct({
     "updates",
     "settings",
     "tasks",
-    "bots",
     "app",
   ]),
   severity: Schema.Literals(["info", "warning", "error"]),

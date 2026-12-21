@@ -55,7 +55,6 @@ import { TaskToolService, TaskToolServiceLive } from "./tools/TaskToolService.ts
 import type { TaskToolInvocationContext } from "./tools/TaskToolTypes.ts";
 import { InboxProject } from "./inbox/InboxProject.ts";
 import { TaskScheduleService } from "./schedule/TaskScheduleService.ts";
-import { BotService } from "./bots/BotService.ts";
 import { InstructionFilesService } from "./instructions/InstructionFilesService.ts";
 import { InstructionUpdatesService } from "./instructionUpdates/InstructionUpdatesService.ts";
 
@@ -135,7 +134,6 @@ function harness() {
         Layer.succeed(TaskScheduleService, {} as never),
         Layer.succeed(InstructionFilesService, {} as never),
         Layer.succeed(InstructionUpdatesService, {} as never),
-        Layer.succeed(BotService, {} as never),
         Layer.succeed(ProjectStoreV2, {} as never),
       ),
     ),

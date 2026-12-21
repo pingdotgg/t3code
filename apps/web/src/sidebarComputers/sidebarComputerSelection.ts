@@ -59,7 +59,7 @@ const subscribe = (listener: () => void) => {
 };
 const getState = () => state;
 
-/** Shows one computer, or all of them, in the sidebar, Bots, Tasks and Workers. */
+/** Shows one computer, or all of them, in the sidebar, Tasks and Workers. */
 export function selectSidebarComputer(choice: ComputerChoice) {
   if (choice === state.saved) return;
   // A selection made on one computer can hold threads the next one hides.

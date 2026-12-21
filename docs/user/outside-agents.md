@@ -4,7 +4,7 @@ Connect external agents (Claude Code or Codex in your terminal, ChatGPT, or any 
 
 ## Quick setup
 
-Open the command palette (`Cmd/Ctrl+K`) and run **Use Cue in another app (MCP)** (or open **Settings → Sharing & access**), pick your app, and follow the prompts.
+Open [**Bots**](./bots.md) in the sidebar, pick your app, and follow the steps.
 
 - Cloud assistants (like ChatGPT or Claude) require **Cue Connect** enabled on the environment.
 - To also reach other machines through the same connection, [link them](./remote-access.md#link-another-environment).

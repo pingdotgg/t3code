@@ -24,6 +24,18 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`link machine`,
     "tailscale",
   ],
+  SettingsBots: [
+    msg({ context: "settings search keyword" })`connect a bot`,
+    msg({ context: "settings search keyword" })`disconnect`,
+    msg({ context: "settings search keyword" })`connected apps`,
+    "mcp",
+    "openclaw",
+    "hermes",
+    "grok",
+    "muse",
+    "chatgpt",
+    "claude",
+  ],
   SettingsNotifications: [
     msg({ context: "settings search keyword" })`push`,
     msg({ context: "settings search keyword" })`alerts`,

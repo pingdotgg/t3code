@@ -53,7 +53,6 @@ import {
   withTurnStartLease,
   withTurnStartReservation,
 } from "../workspace/workspaceLease.ts";
-import { deliveredTurnContextMarker, turnContextFor } from "./TurnContext.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import {
@@ -1497,120 +1496,6 @@ export const layer: Layer.Layer<
       });
       const { isCurrentAttemptInStatus } = runControls;
 
-      const deliveredMarker = deliveredTurnContextMarker({
-        providerThreadId: providerThread.id,
-        nativeThreadId: providerThread.nativeThreadRef?.nativeId ?? undefined,
-        runs: projection.runs,
-        attempts: projection.attempts,
-        providerTurns: projection.providerTurns,
-        turnItems: projection.turnItems,
-      });
-      const turnContextResult = yield* Effect.result(
-        turnContextFor({
-          threadId: projection.thread.id,
-          projectId: projection.thread.projectId,
-          messageId: message.id,
-          text: message.text,
-          createdBy: message.createdBy,
-          interactionMode: projection.thread.interactionMode,
-          ...(deliveredMarker === undefined ? {} : { deliveredMarker }),
-        }),
-      );
-      if (turnContextResult._tag === "Failure") {
-        const { refusal, message: reason } = turnContextResult.failure;
-        if (refusal === undefined && input.willRetry === true)
-          return yield* turnContextResult.failure;
-        yield* writeBeforeStart({
-          run,
-          rootNode,
-          attempt,
-          turnItems: projection.turnItems,
-          signal: "turn-context-failure",
-          status: "failed",
-          now: yield* DateTime.now,
-          providerInstanceId: run.providerInstanceId,
-          itemProviderThreadId: providerThread.id,
-          item: {
-            type: "error",
-            title: refusal?.title ?? "Message couldn't start",
-            failure: makeProviderFailure({
-              class: "validation_error",
-              code: refusal?.code ?? "turn_context_failed",
-              retryable: refusal === undefined,
-              message:
-                refusal?.message ??
-                "Cue couldn't prepare this message for the agent. Send it again.",
-              detail: refusal?.detail ?? reason,
-            }),
-          },
-        });
-        return;
-      }
-      const turnContext = turnContextResult.success;
-      if (turnContext.notice !== undefined) {
-        const now = yield* DateTime.now;
-        const { notice } = turnContext;
-        const failure = makeProviderFailure({
-          class: "validation_error",
-          code: notice.code,
-          retryable: true,
-          message: notice.message,
-          ...(notice.detail === undefined ? {} : { detail: notice.detail }),
-        });
-        const item: OrchestrationV2TurnItem = {
-          id: idAllocator.derive.runSignalTurnItem({ runId, signal: "turn-context-notice" }),
-          threadId: projection.thread.id,
-          runId,
-          nodeId: rootNode.id,
-          providerThreadId: providerThread.id,
-          providerTurnId: null,
-          nativeItemRef: null,
-          parentItemId: null,
-          ordinal:
-            Math.max(
-              0,
-              ...projection.turnItems
-                .filter((entry) => entry.runId === runId)
-                .map((entry) => entry.ordinal),
-            ) + 1,
-          // The turn still runs; "failed" makes the thread show the notice with its Retry.
-          status: "failed",
-          startedAt: now,
-          completedAt: now,
-          updatedAt: now,
-          type: "error",
-          title: notice.title,
-          failure,
-        };
-        // The notice explains the reply, so losing it must not stop the turn.
-        yield* eventSink
-          .writeIfRunCurrent({
-            threadId: projection.thread.id,
-            runId,
-            activeAttemptId: attempt.id,
-            expectedStatus: "starting",
-            events: [
-              {
-                type: "turn-item.updated",
-                payload: item,
-                id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
-                threadId: projection.thread.id,
-                runId,
-                nodeId: rootNode.id,
-                providerInstanceId: run.providerInstanceId,
-                occurredAt: now,
-              },
-            ],
-          })
-          .pipe(
-            Effect.catchCause((cause) =>
-              Effect.logWarning("Failed to record a turn context notice", {
-                runId,
-                cause: Cause.pretty(cause),
-              }),
-            ),
-          );
-      }
       const resolvedPolicy = yield* runtimePolicy
         .resolve({
           thread: projection.thread,
@@ -2274,16 +2159,10 @@ export const layer: Layer.Layer<
       const combinedTurnInstructions = [onboardingNote, studioNote]
         .filter((part) => part !== "")
         .join("\n\n");
-      // Notes go before the user text. The budget counts the full turn context, since
-      // whether the native conversation already has it is known only once it loads.
-      // Onboarding notes travel via `turnInstructions` so they never pollute CLI user history.
-      const notesWith = (turnContextText: string) =>
-        [turnContextText, restartNote, recordedNotificationsNote(recordedNotifications)]
-          .filter((part) => part !== "")
-          .join("\n\n");
-      const budgetNote = notesWith(
-        commandMessageIds.has(run.userMessageId) ? "" : turnContext.text,
-      );
+      // Notes go before the user text. Onboarding notes travel via `turnInstructions` so they never pollute CLI user history.
+      const turnNote = [restartNote, recordedNotificationsNote(recordedNotifications)]
+        .filter((part) => part !== "")
+        .join("\n\n");
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
@@ -2436,7 +2315,7 @@ export const layer: Layer.Layer<
             return handoffBudget({
               tokenCap,
               modelContextWindow,
-              userText: budgetNote === "" ? userText : `${budgetNote}\n\n${userText}`,
+              userText: turnNote === "" ? userText : `${turnNote}\n\n${userText}`,
               attachments: promptAttachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
@@ -3225,19 +3104,11 @@ export const layer: Layer.Layer<
             (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
         );
       };
-      // The marker was looked up for the native conversation before loading; a resume
-      // fallback to a fresh native session needs the full context again.
-      const turnContextText = commandMessageIds.has(run.userMessageId)
-        ? ""
-        : sameNativeThread && turnContext.update !== undefined
-          ? turnContext.update
-          : turnContext.text;
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoffForThread(loadedProviderThread) !== undefined ||
-        turnContextText !== "" ||
         noteContinuation;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
@@ -3276,10 +3147,6 @@ export const layer: Layer.Layer<
         createdAt: providerThread.createdAt,
         updatedAt: now,
       };
-      const turnContextMarker = commandMessageIds.has(run.userMessageId)
-        ? undefined
-        : turnContext.marker;
-      const turnNote = notesWith(turnContextText);
       const runningRun: OrchestrationV2Run = {
         ...run,
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
@@ -3291,7 +3158,6 @@ export const layer: Layer.Layer<
         ...(recordedNotifications.length === 0
           ? {}
           : { promptedNotificationIds: recordedNotifications.map((item) => item.id) }),
-        ...(turnContextMarker === undefined ? {} : { turnContextMarker }),
         ...(runningProviderThread.nativeThreadRef?.nativeId == null
           ? {}
           : { nativeThreadId: runningProviderThread.nativeThreadRef.nativeId }),

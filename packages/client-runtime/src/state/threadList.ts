@@ -80,15 +80,11 @@ export function createMemoizedSettledThreadSorter<
   };
 }
 
-/** Bot chats and task-agent workers, which mobile thread lists leave out. */
+/** Task-agent workers, which mobile thread lists leave out. */
 export function isHiddenFromMobileThreadList(
-  thread: Pick<EnvironmentThreadShell, "id" | "sidebarHidden">,
+  thread: Pick<EnvironmentThreadShell, "sidebarHidden">,
 ): boolean {
-  return (
-    thread.sidebarHidden === true ||
-    thread.id.startsWith("bot-chat:") ||
-    thread.id.startsWith("bot-chat-")
-  );
+  return thread.sidebarHidden === true;
 }
 
 /**

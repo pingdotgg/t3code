@@ -1374,11 +1374,10 @@ describe("thread list search filtering and multi-environment metadata", () => {
     expect(layout.items.map((item) => item.thread.id)).toEqual(["listed"]);
   });
 
-  it("hides bot chat threads and sidebarHidden threads from the mobile thread list", () => {
+  it("hides sidebarHidden threads from the mobile thread list", () => {
     const layout = buildThreadListItems({
       threads: [
         makeThread({ id: ThreadId.make("normal"), title: "Normal thread" }),
-        makeThread({ id: ThreadId.make("bot-chat:bot:companion"), title: "Cue Companion" }),
         makeThread({ id: ThreadId.make("worker-1"), title: "Hidden worker", sidebarHidden: true }),
       ],
       environmentId: null,

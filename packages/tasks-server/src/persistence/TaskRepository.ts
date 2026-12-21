@@ -391,9 +391,6 @@ export interface TaskRepositoryShape {
   readonly getAgentById: (
     input: GetTaskAgentInput,
   ) => Effect.Effect<Option.Option<TaskAgent>, TaskRepositoryError>;
-  readonly getBotAllowedProjects: (input: {
-    readonly agentId: TaskAgentId;
-  }) => Effect.Effect<Option.Option<ReadonlyArray<ProjectId>>, TaskRepositoryError>;
   readonly searchAgents: (
     input: TaskAgentSearchInput,
   ) => Effect.Effect<ReadonlyArray<TaskAgent>, TaskRepositoryError>;

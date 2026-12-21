@@ -297,13 +297,10 @@ export const ChatHeader = memo(function ChatHeader({
     </>
   ) : null;
   return (
-    // A product accessory can hide this content (a bot chat has no header).
-    // The bar around it then floats over the chat (`ChatView`): it stays the
-    // window drag region and holds the panel controls.
     <div
       ref={breadcrumbContainerRef}
       className={cn(
-        "flex min-w-0 flex-1 items-center gap-2 text-sm has-[[data-chat-header-hidden]]:hidden",
+        "flex min-w-0 flex-1 items-center gap-2 text-sm",
         rightPanelOpen ? "pr-11" : "pr-28",
       )}
       onContextMenu={handleHeaderContextMenu}

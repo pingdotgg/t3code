@@ -31,15 +31,9 @@ export {
 export { ServerSettingsService } from "./serverSettings.ts";
 export { AnalyticsService, type TelemetryMilestone } from "./telemetry/AnalyticsService.ts";
 export { registerHeartbeatCounts } from "./telemetry/HeartbeatCounts.ts";
-export { registerTurnContextResolver, TurnContextRefusal } from "./orchestration-v2/TurnContext.ts";
-export {
-  registerRuntimePolicyOverrideResolver,
-  type RuntimePolicyV2Override,
-} from "./orchestration-v2/RuntimePolicy.ts";
 export { ThreadLaunchService } from "./orchestration-v2/ThreadLaunchService.ts";
 export { PullRequestService } from "./pullRequest/PullRequestService.ts";
 export { GitWorkflowService } from "./git/GitWorkflowService.ts";
-export { registerThreadProjectMoveGate } from "./orchestration-v2/ThreadProjectMoveGate.ts";
 export { forkParked } from "./serverActivation.ts";
 export {
   CUE_PRODUCT_FLAGS,

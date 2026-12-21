@@ -19,7 +19,7 @@ import { ThreadToolkit } from "./toolkits/thread/tools.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 
-// The toolkits /mcp advertises through advertisedJsonSchema. The task, bot and computer use
+// The toolkits /mcp advertises through advertisedJsonSchema. The task and computer use
 // tools advertise their own schemas; their packages' MCP tests check those.
 const toolkits = [
   AttachmentToolkit,

@@ -1712,6 +1712,7 @@ export const make = Effect.gen(function* () {
               diagnostic: "Only MCP client sessions are accepted here.",
             });
           }
+          yield* sessions.markUsed(session.sessionId);
           const client = {
             sessionId: session.sessionId,
             label: session.client.label ?? "MCP client",

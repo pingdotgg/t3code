@@ -276,7 +276,7 @@ describe("SidebarProjectsSection", () => {
   it("keeps All projects first in an activity order, whatever was picked or active since", async () => {
     const recent = (id: string, title: string, day: number) =>
       group(id, title, undefined, `2099-02-${String(day).padStart(2, "0")}T00:00:00.000Z`);
-    // All projects used to sort by this pick time, so newer activity elsewhere (a new bot's
+    // All projects used to sort by this pick time, so newer activity elsewhere (a new Studio's
     // thread in No project) moved it down.
     window.localStorage.setItem(
       "cue:sidebar-all-projects-selected-at",
@@ -328,7 +328,7 @@ describe("SidebarProjectsSection", () => {
     expect(visibleThreadIds()).toEqual(["in-site"]);
   });
 
-  it("leaves archived projects out, as Threads and Bots read their scope as All projects", async () => {
+  it("leaves archived projects out, as Threads reads its scope as All projects", async () => {
     const archived = { ...group("old", "Old"), archived: true } as SidebarProjectSnapshot;
     await render([...PROJECTS, archived]);
     await click(rowButton("More"));
@@ -354,10 +354,10 @@ describe("SidebarProjectsSection", () => {
         archivedAt: "2099-01-02T00:00:00.000Z",
       },
     ];
-    function BotsScope() {
+    function ProjectScope() {
       return <output>{JSON.stringify(useSidebarProjectScope())}</output>;
     }
-    await act(async () => root.render(<BotsScope />));
+    await act(async () => root.render(<ProjectScope />));
     expect(container.querySelector("output")?.textContent).toBe("null");
   });
 
@@ -367,16 +367,16 @@ describe("SidebarProjectsSection", () => {
       thread("old-in-cue", "cue", [], "2099-01-01T00:00:00.000Z"),
       thread("in-site", "site"),
       thread("latest-in-cue", "cue", [], "2099-01-03T00:00:00.000Z"),
-      // Newer, but Threads lists neither a bot's chat nor a side chat.
-      thread("bot-in-cue", "cue", [], newer),
+      // Newer, but Threads lists neither a Studio's chat nor a side chat.
+      thread("studio-in-cue", "cue", [], newer),
       {
         ...thread("side-in-cue", "cue", [], newer),
         lineage: { relationshipToParent: null, sideChat: true },
       },
     ];
     app.params = { environmentId, threadId: "in-site" };
-    const release = claimSidebarThreads("bots", [
-      scopedThreadKey(scopeThreadRef(environmentId as never, "bot-in-cue" as never)),
+    const release = claimSidebarThreads("studios", [
+      scopedThreadKey(scopeThreadRef(environmentId as never, "studio-in-cue" as never)),
     ]);
     try {
       await render();

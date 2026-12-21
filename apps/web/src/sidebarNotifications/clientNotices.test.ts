@@ -7,7 +7,7 @@ const input = (id: string, detail?: string): ClientNoticeInput => ({
   id,
   environmentId: EnvironmentId.make("env-1"),
   severity: "error",
-  title: "Bots didn't load on {computer}",
+  title: "Workers didn't load on {computer}",
   message: "The list shows what it had before.",
   ...(detail ? { detail } : {}),
 });

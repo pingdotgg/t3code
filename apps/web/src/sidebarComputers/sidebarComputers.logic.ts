@@ -11,7 +11,7 @@ import { THREAD_STATUS_LABELS } from "../sidebarThreadRow/ThreadStatusLabel";
 
 /*
  * The sidebar's Computers section (Cue): which computer the sidebar,
- * Bots, Tasks and Workers show. "all" lists every computer in one list.
+ * Tasks and Workers show. "all" lists every computer in one list.
  */
 
 export type ComputerChoice = EnvironmentId | "all";

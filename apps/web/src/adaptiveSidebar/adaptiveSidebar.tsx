@@ -106,7 +106,7 @@ const compactStore = (() => {
 })();
 
 /** Whether the desktop sidebar is compact. Always false on phones and under upstream's surface. */
-export function useSidebarCompact(): boolean {
+function useSidebarCompact(): boolean {
   const compact = useSyncExternalStore(compactStore.subscribe, compactStore.get, () => false);
   return compact && isAdaptive();
 }

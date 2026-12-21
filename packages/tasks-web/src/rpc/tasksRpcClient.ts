@@ -1,6 +1,6 @@
 import {
+  RELEASES_RPC_METHODS,
   TASK_AGENTS_RPC_METHODS,
-  BOTS_RPC_METHODS,
   TASK_AUTOMATIONS_RPC_METHODS,
   TASKS_RPC_METHODS,
 } from "@t3tools/tasks-contracts/v1";
@@ -29,29 +29,16 @@ type RpcUnaryMethod<Tag extends RpcTag> =
     : never;
 
 export interface TasksWebRpcClient {
-  readonly bots: {
-    readonly extract: RpcUnaryMethod<typeof BOTS_RPC_METHODS.extract>;
-    readonly list: RpcUnaryMethod<typeof BOTS_RPC_METHODS.list>;
-    readonly save: RpcUnaryMethod<typeof BOTS_RPC_METHODS.save>;
-    readonly remove: RpcUnaryMethod<typeof BOTS_RPC_METHODS.remove>;
-    readonly memory: RpcUnaryMethod<typeof BOTS_RPC_METHODS.memory>;
-    readonly remember: RpcUnaryMethod<typeof BOTS_RPC_METHODS.remember>;
-    readonly forget: RpcUnaryMethod<typeof BOTS_RPC_METHODS.forget>;
-    readonly proposals: RpcUnaryMethod<typeof BOTS_RPC_METHODS.proposals>;
-    readonly acceptProposal: RpcUnaryMethod<typeof BOTS_RPC_METHODS.acceptProposal>;
-    readonly rejectProposal: RpcUnaryMethod<typeof BOTS_RPC_METHODS.rejectProposal>;
-    readonly assign: RpcUnaryMethod<typeof BOTS_RPC_METHODS.assign>;
-    readonly mention: RpcUnaryMethod<typeof BOTS_RPC_METHODS.mention>;
-    readonly startRelease: RpcUnaryMethod<typeof BOTS_RPC_METHODS.startRelease>;
-    readonly listReleases: RpcUnaryMethod<typeof BOTS_RPC_METHODS.listReleases>;
-    readonly dismissRelease: RpcUnaryMethod<typeof BOTS_RPC_METHODS.dismissRelease>;
-    readonly restartReleaseApp: RpcUnaryMethod<typeof BOTS_RPC_METHODS.restartReleaseApp>;
+  readonly releases: {
+    readonly startRelease: RpcUnaryMethod<typeof RELEASES_RPC_METHODS.startRelease>;
+    readonly listReleases: RpcUnaryMethod<typeof RELEASES_RPC_METHODS.listReleases>;
+    readonly dismissRelease: RpcUnaryMethod<typeof RELEASES_RPC_METHODS.dismissRelease>;
+    readonly restartReleaseApp: RpcUnaryMethod<typeof RELEASES_RPC_METHODS.restartReleaseApp>;
     readonly subscribeReleases: SubscribeReleases;
-    readonly getDeployStatus: RpcUnaryMethod<typeof BOTS_RPC_METHODS.getDeployStatus>;
-    readonly setProjectReleasePrefs: RpcUnaryMethod<typeof BOTS_RPC_METHODS.setProjectReleasePrefs>;
-    readonly saveLookAround: RpcUnaryMethod<typeof BOTS_RPC_METHODS.saveLookAround>;
-    readonly runLookAround: RpcUnaryMethod<typeof BOTS_RPC_METHODS.runLookAround>;
-    readonly startFinding: RpcUnaryMethod<typeof BOTS_RPC_METHODS.startFinding>;
+    readonly getDeployStatus: RpcUnaryMethod<typeof RELEASES_RPC_METHODS.getDeployStatus>;
+    readonly setProjectReleasePrefs: RpcUnaryMethod<
+      typeof RELEASES_RPC_METHODS.setProjectReleasePrefs
+    >;
   };
 
   readonly tasks: {
@@ -190,7 +177,7 @@ export function createTasksWebRpcClient(
     if (!options.getAccess().canReadAgents) {
       return Promise.reject(
         new TasksWebCapabilityUnavailableError({
-          operation: "bots.subscribeReleases",
+          operation: "releases.subscribeReleases",
           reason: options.getAccess().reason,
         }),
       );
@@ -202,7 +189,7 @@ export function createTasksWebRpcClient(
         else signal.addEventListener("abort", stop, { once: true });
         return Effect.sync(() => signal.removeEventListener("abort", stop));
       });
-      return client[BOTS_RPC_METHODS.subscribeReleases]({}).pipe(
+      return client[RELEASES_RPC_METHODS.subscribeReleases]({}).pipe(
         Stream.runForEach((snapshot) => Effect.sync(() => listener(snapshot))),
         Effect.raceFirst(aborted),
       );
@@ -210,54 +197,45 @@ export function createTasksWebRpcClient(
   });
 
   return {
-    bots: {
-      extract: (input) =>
-        request("bots.extract", "canMutateAgents", BOTS_RPC_METHODS.extract, input),
-      list: (input) => request("bots.list", "canReadAgents", BOTS_RPC_METHODS.list, input),
-      save: (input) => request("bots.save", "canMutateAgents", BOTS_RPC_METHODS.save, input),
-      remove: (input) => request("bots.remove", "canMutateAgents", BOTS_RPC_METHODS.remove, input),
-      memory: (input) => request("bots.memory", "canReadAgents", BOTS_RPC_METHODS.memory, input),
-      remember: (input) =>
-        request("bots.remember", "canMutateAgents", BOTS_RPC_METHODS.remember, input),
-      forget: (input) => request("bots.forget", "canMutateAgents", BOTS_RPC_METHODS.forget, input),
-      proposals: (input) =>
-        request("bots.proposals", "canReadAgents", BOTS_RPC_METHODS.proposals, input),
-      acceptProposal: (input) =>
-        request("bots.acceptProposal", "canMutateAgents", BOTS_RPC_METHODS.acceptProposal, input),
-      rejectProposal: (input) =>
-        request("bots.rejectProposal", "canMutateAgents", BOTS_RPC_METHODS.rejectProposal, input),
-      assign: (input) => request("bots.assign", "canMutateAgents", BOTS_RPC_METHODS.assign, input),
-      mention: (input) =>
-        request("bots.mention", "canMutateAgents", BOTS_RPC_METHODS.mention, input),
+    releases: {
       startRelease: (input) =>
-        request("bots.startRelease", "canMutateAgents", BOTS_RPC_METHODS.startRelease, input),
+        request(
+          "releases.startRelease",
+          "canMutateAgents",
+          RELEASES_RPC_METHODS.startRelease,
+          input,
+        ),
       listReleases: (input) =>
-        request("bots.listReleases", "canReadAgents", BOTS_RPC_METHODS.listReleases, input),
+        request("releases.listReleases", "canReadAgents", RELEASES_RPC_METHODS.listReleases, input),
       dismissRelease: (input) =>
-        request("bots.dismissRelease", "canMutateAgents", BOTS_RPC_METHODS.dismissRelease, input),
+        request(
+          "releases.dismissRelease",
+          "canMutateAgents",
+          RELEASES_RPC_METHODS.dismissRelease,
+          input,
+        ),
       restartReleaseApp: (input) =>
         request(
-          "bots.restartReleaseApp",
+          "releases.restartReleaseApp",
           "canMutateAgents",
-          BOTS_RPC_METHODS.restartReleaseApp,
+          RELEASES_RPC_METHODS.restartReleaseApp,
           input,
         ),
       subscribeReleases,
       getDeployStatus: (input) =>
-        request("bots.getDeployStatus", "canReadAgents", BOTS_RPC_METHODS.getDeployStatus, input),
-      setProjectReleasePrefs: (input) =>
         request(
-          "bots.setProjectReleasePrefs",
-          "canMutateAgents",
-          BOTS_RPC_METHODS.setProjectReleasePrefs,
+          "releases.getDeployStatus",
+          "canReadAgents",
+          RELEASES_RPC_METHODS.getDeployStatus,
           input,
         ),
-      saveLookAround: (input) =>
-        request("bots.saveLookAround", "canMutateAgents", BOTS_RPC_METHODS.saveLookAround, input),
-      runLookAround: (input) =>
-        request("bots.runLookAround", "canMutateAgents", BOTS_RPC_METHODS.runLookAround, input),
-      startFinding: (input) =>
-        request("bots.startFinding", "canMutateAgents", BOTS_RPC_METHODS.startFinding, input),
+      setProjectReleasePrefs: (input) =>
+        request(
+          "releases.setProjectReleasePrefs",
+          "canMutateAgents",
+          RELEASES_RPC_METHODS.setProjectReleasePrefs,
+          input,
+        ),
     },
     tasks: {
       create: (input) => request("tasks.create", "canMutateTasks", TASKS_RPC_METHODS.create, input),

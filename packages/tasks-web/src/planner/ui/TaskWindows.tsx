@@ -1,6 +1,3 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { useNavigate } from "@tanstack/react-router";
 import { useGT, useMessages } from "gt-react";
 import { useMemo, useState } from "react";
 import {
@@ -8,7 +5,6 @@ import {
   ArchiveRestoreIcon,
   CalendarIcon,
   CircleCheckIcon,
-  GitBranchIcon,
   ListPlusIcon,
   MoreHorizontalIcon,
   XIcon,
@@ -30,8 +26,6 @@ import {
   MenuTrigger,
 } from "../../../../../apps/web/src/components/ui/menu.tsx";
 import { toastManager } from "../../../../../apps/web/src/components/ui/toast.tsx";
-import { readTasksWebClient } from "../../environmentApi.ts";
-import { openTaskInPanel } from "../../ui/openTask.ts";
 import { useQueueInstancesByTaskId, useTaskById } from "../data/hooks.ts";
 import type { PlannerSnapshot } from "../data/plannerStore.ts";
 import { todayKey } from "../logic/dates.ts";
@@ -98,17 +92,8 @@ export function TaskDetailWindow(
 ) {
   const gt = useGT();
   const m = useMessages();
-  const navigate = useNavigate();
-  const {
-    environmentId,
-    store,
-    windows,
-    projects,
-    preferences,
-    agents,
-    openInTable,
-    openInPlanner,
-  } = usePlanner();
+  const { store, windows, projects, preferences, agents, openInTable, openInPlanner } =
+    usePlanner();
   const window = props.window;
   const viewMode = window.kind === "detail" ? window.viewMode : "description";
   const task = useTaskById(store, props.snapshot, props.taskId);
@@ -118,33 +103,7 @@ export function TaskDetailWindow(
   const [draft, updateDraft] = useDraft(draftKey);
   const [menuDelete, setMenuDelete] = useState(false);
   const [handingOff, setHandingOff] = useState(false);
-  const [startingFinding, setStartingFinding] = useState(false);
   const [fullScreen, setFullScreen] = useState(false);
-  const isLookAroundFinding =
-    task !== null &&
-    typeof task.metadata === "object" &&
-    task.metadata !== null &&
-    !Array.isArray(task.metadata) &&
-    (task.metadata as { readonly source?: unknown }).source === "look-around";
-  const startLookAroundFinding = async () => {
-    if (!task) return;
-    setStartingFinding(true);
-    try {
-      const envId = environmentId as EnvironmentId;
-      const result = await readTasksWebClient(envId).bots.startFinding({ taskId: task.id });
-      const ref = scopeThreadRef(envId, result.threadId);
-      openTaskInPanel(ref, envId, task.id);
-      close();
-      void navigate({
-        to: "/$environmentId/$threadId",
-        params: { environmentId: envId, threadId: result.threadId },
-      } as never);
-    } catch {
-      toastManager.add({ type: "error", title: gt`Couldn't start worktree thread` });
-    } finally {
-      setStartingFinding(false);
-    }
-  };
   const title = draft.title ?? task?.title ?? "";
   const description = draft.description ?? task?.description ?? "";
   // A routine counts this week, like its list row.
@@ -289,17 +248,6 @@ export function TaskDetailWindow(
               </IconAction>
             ) : (
               <>
-                {isLookAroundFinding && task.status === "Needs You" ? (
-                  <Button
-                    size="xs"
-                    variant="default"
-                    disabled={startingFinding}
-                    onClick={() => void startLookAroundFinding()}
-                  >
-                    <GitBranchIcon className="size-3.5" />
-                    {startingFinding ? gt`Starting…` : gt`Start in worktree`}
-                  </Button>
-                ) : null}
                 <IconAction
                   label={gt`Mark as done`}
                   variant="outline"

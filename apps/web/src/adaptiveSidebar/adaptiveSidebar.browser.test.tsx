@@ -25,7 +25,7 @@ import { SIDEBAR_COMPACT_WIDTH } from "./sidebarWidthMode";
 
 const SECTIONS = [
   { title: "Projects", open: true },
-  { title: "Bots", open: false },
+  { title: "Schedules", open: false },
 ] as const;
 
 /**
@@ -43,7 +43,7 @@ function SidebarSections(props: { readonly compact: boolean; readonly threadsOpe
               <SidebarSectionHeader title={section.title} open={section.open} onToggle={() => {}} />
             </div>
             {section.open ? (
-              <div data-sidebar-list-row="" className="flex">
+              <div data-sidebar="menu-button" className="flex">
                 <span data-testid={`${section.title} icon`}>I</span>
                 <span>{`${section.title} row`}</span>
                 <span>
@@ -74,12 +74,12 @@ describe("compact sidebar sections", () => {
   it("turns an open section's header into a gap and leaves out a collapsed one", async () => {
     await using screen = await render(<SidebarSections compact threadsOpen />);
     const headers = [...screen.container.querySelectorAll("[data-sidebar-section-header]")];
-    const [projects, bots] = headers;
-    expect([shown(projects), shown(bots)]).toEqual([true, false]);
+    const [projects, schedules] = headers;
+    expect([shown(projects), shown(schedules)]).toEqual([true, false]);
     expect(shown(projects?.querySelector("button"))).toBe(false);
   });
 
-  it("shows a list row as its icon in a centred 60px square, with no dot for its end", async () => {
+  it("shows a list row as its icon in a centred 40px square, with no dot for its end", async () => {
     await using screen = await render(<SidebarSections compact threadsOpen />);
     const icon = screen.getByTestId("Projects icon").element();
     const row = icon.parentElement!;
@@ -87,7 +87,7 @@ describe("compact sidebar sections", () => {
     expect(getComputedStyle(icon, "::after").content).toBe("none");
     const box = row.getBoundingClientRect();
     const column = row.parentElement!.parentElement!.getBoundingClientRect();
-    expect([box.width, box.height]).toEqual([60, 60]);
+    expect([box.width, box.height]).toEqual([40, 40]);
     expect(box.left - column.left).toBe(column.right - box.right);
   });
 
@@ -99,7 +99,7 @@ describe("compact sidebar sections", () => {
 
   it("leaves the full sidebar as it is", async () => {
     await using screen = await render(<SidebarSections compact={false} threadsOpen />);
-    await expect.element(screen.getByRole("button", { name: "Bots" })).toBeVisible();
+    await expect.element(screen.getByRole("button", { name: "Schedules" })).toBeVisible();
     await expect.element(screen.getByText("Projects row")).toBeVisible();
     await expect.element(screen.getByText("Thread list")).toBeVisible();
     expect(shown(screen.container.querySelector("[data-sidebar-compact-new-thread]"))).toBe(false);
@@ -133,12 +133,6 @@ describe("compact sidebar sections", () => {
               />
               <SidebarEmptyRow label="Add a project" onClick={() => {}} />
             </SidebarMenu>
-            <SidebarCompactTooltip label="Ada: Waiting for your answer">
-              <div role="button" tabIndex={0} data-sidebar-list-row="">
-                <span>F</span>
-                <span>Ada</span>
-              </div>
-            </SidebarCompactTooltip>
             <SidebarCompactNewThread tooltip="New thread (mod+N)" onClick={() => {}} />
             <div data-sidebar="footer">
               <SidebarMenu>
@@ -152,14 +146,7 @@ describe("compact sidebar sections", () => {
         </div>
       </SidebarProvider>,
     );
-    for (const name of [
-      "Tasks",
-      "Alpha",
-      "Add a project",
-      "Ada: Waiting for your answer",
-      "New thread",
-      "Back",
-    ]) {
+    for (const name of ["Tasks", "Alpha", "Add a project", "New thread", "Back"]) {
       await expect.element(screen.getByRole("button", { name, exact: true })).toBeVisible();
     }
   });

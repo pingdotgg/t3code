@@ -50,9 +50,7 @@ export const COMPOSER_MODEL_PICKER_TRIGGER_CLASS = `${COMPOSER_CONTROL_TEXT_TRIG
  * The footer's paperclip and send are concentric with the card's bottom
  * corners: 9px from its outer edge (at the default 16px interface size), the
  * corner radius less the 32px button's radius. The light card's 1px border is
- * part of that edge, the dark card has none. The compact row
- * (`compactComposer.ts`) is twice the radius tall, so there the buttons are
- * centred in its round ends, at the same spot.
+ * part of that edge, the dark card has none.
  */
 export const COMPOSER_FOOTER_PADDING_CLASS = "px-2 pb-2 dark:px-2.25 dark:pb-2.25";
 

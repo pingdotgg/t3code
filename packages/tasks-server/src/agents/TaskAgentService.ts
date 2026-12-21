@@ -283,13 +283,6 @@ export function nextAgentArchivedAt(
  * starts also depends on its previous runs (see `startAgent`).
  */
 export function startsForTask(agent: TaskAgent, task: Task, nowMs: number): boolean {
-  if (
-    typeof task.metadata === "object" &&
-    task.metadata !== null &&
-    "botId" in task.metadata &&
-    task.metadata.botId !== agent.id
-  )
-    return false;
   if (!agentMayTakeTask(agent, task)) return false;
   if (!agentWorks(agent) || (agent.projectId !== null && agent.projectId !== task.projectId)) {
     return false;
@@ -674,9 +667,6 @@ const make = Effect.gen(function* () {
       }
       const activeRuns = yield* repository.listAllActiveAgentRuns();
       if (activeRuns.some((active) => active.agentId === agent.id)) return;
-      const botAllowedProjects = yield* repository.getBotAllowedProjects({ agentId: agent.id });
-      const projectAllowed = (projectId: Task["projectId"]) =>
-        Option.isNone(botAllowedProjects) || botAllowedProjects.value.includes(projectId);
       const projectFilter = agent.projectId === null ? {} : { projectId: agent.projectId };
       const nowMs = Date.parse(yield* now);
       for (const status of agent.startStatuses) {
@@ -687,11 +677,7 @@ const make = Effect.gen(function* () {
           limit: 50,
         });
         for (const task of waiting) {
-          if (
-            task.id === finishedTaskId ||
-            !projectAllowed(task.projectId) ||
-            !startsForTask(agent, task, nowMs)
-          ) {
+          if (task.id === finishedTaskId || !startsForTask(agent, task, nowMs)) {
             continue;
           }
           const [previousRun] = yield* repository.searchAgentRuns({
@@ -715,7 +701,6 @@ const make = Effect.gen(function* () {
       const next = candidates.find(
         (candidate) =>
           candidate.id !== finishedTaskId &&
-          projectAllowed(candidate.projectId) &&
           startsForTask(agent, { ...candidate, status: todoStatus }, nowMs),
       );
       if (next === undefined) return;
@@ -1422,25 +1407,7 @@ const make = Effect.gen(function* () {
         ),
       );
     if (run === null) {
-      // A change committed since the checks above wins silently. A task that still
-      // matches was refused for the one rule not checked above: a bot works only in
-      // its own projects.
-      const latest = yield* repository.getById({ id: task.id });
-      if (
-        Option.isSome(latest) &&
-        startsForTask(agent, latest.value, Date.parse(yield* now)) &&
-        Option.isNone(
-          yield* repository.findActiveAgentRunForTaskAgent({
-            taskId: task.id,
-            agentId: agent.id,
-          }),
-        )
-      )
-        yield* recordNotStarted(
-          latest.value,
-          agent,
-          "This is a bot, and this task's project is not one of its projects. Add the project in the bot's settings, or create the task in one of its projects.",
-        );
+      // A change committed since the checks above wins silently.
       return;
     }
 

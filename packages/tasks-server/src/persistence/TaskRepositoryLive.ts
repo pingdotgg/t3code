@@ -478,7 +478,6 @@ const makeTaskRepository = Effect.gen(function* () {
           listChanged: batch.events.some((event) => event.listChanged),
           runsChanged: batch.events.some((event) => event.runsChanged),
           ...scheduleDatesOf(batch.events),
-          ...(batch.events.some((event) => event.agentsChanged) ? { agentsChanged: true } : {}),
         });
       return result;
     },
@@ -1316,13 +1315,6 @@ const makeTaskRepository = Effect.gen(function* () {
           AND EXISTS (
             SELECT 1 FROM task_agents
             WHERE id = ${run.agentId} AND enabled = 1 AND archived_at IS NULL
-          )
-          AND NOT EXISTS (
-            SELECT 1 FROM bots WHERE agent_id = ${run.agentId}
-            AND NOT EXISTS (
-              SELECT 1 FROM tasks, json_each(bots.allowed_projects_json) AS allowed
-              WHERE tasks.id = ${run.taskId} AND tasks.project_id = allowed.value
-            )
           )
         RETURNING id
       `,
@@ -3284,43 +3276,6 @@ const makeTaskRepository = Effect.gen(function* () {
       ),
     );
 
-  const getBotAllowedProjectsRow = SqlSchema.findOneOption({
-    Request: Schema.Struct({ agentId: TaskAgentId }),
-    Result: Schema.Struct({
-      allowedProjects: Schema.fromJsonString(Schema.Array(Task.fields.projectId)),
-    }),
-    execute: ({ agentId }) => sql`
-      SELECT allowed_projects_json AS "allowedProjects"
-      FROM bots
-      WHERE agent_id = ${agentId}
-    `,
-  });
-
-  const getBotAllowedProjects: TaskRepositoryShape["getBotAllowedProjects"] = (input) =>
-    getBotAllowedProjectsRow(input).pipe(
-      Effect.map(Option.map((row) => row.allowedProjects)),
-      Effect.mapError(
-        toSqlOrDecodeError(
-          "TaskRepository.getBotAllowedProjects:query",
-          "TaskRepository.getBotAllowedProjects:decodeRows",
-        ),
-      ),
-    );
-
-  // Agents change no task, so this change names none; it tells clients to refetch bots.
-  const agentsChanged = Effect.gen(function* () {
-    const event: PendingTaskChange = {
-      taskIds: [],
-      rootThreadIds: [],
-      listChanged: false,
-      runsChanged: false,
-      agentsChanged: true,
-    };
-    const batch = yield* TaskChangeBatch;
-    if (batch?.owner === events) batch.events.push(event);
-    else yield* publishChange(event);
-  });
-
   const upsertAgent: TaskRepositoryShape["upsertAgent"] = (input) =>
     sql
       .withTransaction(
@@ -3344,7 +3299,6 @@ const makeTaskRepository = Effect.gen(function* () {
             "TaskRepository.upsertAgent:decodeRows",
           ),
         ),
-        Effect.tap(() => agentsChanged),
       );
 
   const searchAgents: TaskRepositoryShape["searchAgents"] = (input) => {
@@ -3384,7 +3338,6 @@ const makeTaskRepository = Effect.gen(function* () {
           "TaskRepository.deleteAgent:decodeRows",
         ),
       ),
-      Effect.tap(() => agentsChanged),
     );
 
   const getAgentRunById: TaskRepositoryShape["getAgentRunById"] = (input) =>
@@ -4122,7 +4075,6 @@ const makeTaskRepository = Effect.gen(function* () {
     events: listTaskEvents,
     upsertAgent,
     getAgentById,
-    getBotAllowedProjects,
     searchAgents,
     listAllAgents,
     deleteAgent,

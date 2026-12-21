@@ -27,14 +27,13 @@ import {
 import { BranchToolbarEnvironmentSelector } from "../components/BranchToolbarEnvironmentSelector";
 import { BranchToolbarEnvModeSelector } from "../components/BranchToolbarEnvModeSelector";
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { useIsCompactComposerChat } from "../composerFooter/compactComposer";
 import { useClaimedSidebarThreadKeys } from "../product/sidebarThreadClaims";
 import { useScratchProject } from "../hooks/useScratchProject";
 import { useProject, useThreadShell } from "../state/entities";
 import { hasContextRowControls, resolveContextRowControls } from "./contextRowControls";
 import { CONTEXT_ROW_QUIET_CONTROLS_CLASS, CONTEXT_ROW_SEPARATOR_CLASS } from "./contextRowStyles";
 
-function formatBotFolderLabel(workspaceRoot: string): string {
+function formatFolderLabel(workspaceRoot: string): string {
   const trimmed = workspaceRoot.trim().replace(/[\\/]+$/, "");
   if (!trimmed) return "";
   const homeMatch = /^(?:\/(?:Users|home)\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)([\\/].*)?$/u.exec(
@@ -148,25 +147,20 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
     });
   };
 
-  const isBotChatFromHeader = useIsCompactComposerChat(environmentId, threadId);
-  const claimedSidebarThreads = useClaimedSidebarThreadKeys();
-  const isBotChat =
-    isBotChatFromHeader ||
-    threadId.startsWith("bot-chat:") ||
-    threadId.startsWith("bot-chat-") ||
-    claimedSidebarThreads.has(scopedThreadKey(threadRef));
+  // A chat its own sidebar section lists, such as a Studio's, shows its folder instead of a checkout.
+  const isSectionChat = useClaimedSidebarThreadKeys().has(scopedThreadKey(threadRef));
   const isScratch =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
-  const botFolderLabel =
-    isBotChat && !isScratch && activeProject?.workspaceRoot
-      ? formatBotFolderLabel(activeProject.workspaceRoot)
+  const folderLabel =
+    isSectionChat && !isScratch && activeProject?.workspaceRoot
+      ? formatFolderLabel(activeProject.workspaceRoot)
       : "";
   const showEnvironmentPicker = Boolean(
     availableEnvironments && availableEnvironments.length > 1 && onEnvironmentChange,
   );
   const controls = resolveContextRowControls({
-    isGitRepo: isBotChat ? false : isGitRepo,
+    isGitRepo: isSectionChat ? false : isGitRepo,
     isScratch,
     showEnvironmentIndicator: shouldShowEnvironmentIndicator({
       activeEnvironment:
@@ -176,7 +170,7 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
   });
   const showEnvironmentIndicator = controls.environment;
   const showGitControls = controls.git;
-  const showBotFolder = isBotChat && botFolderLabel.length > 0;
+  const showFolder = isSectionChat && folderLabel.length > 0;
 
   useImperativeHandle(
     ref,
@@ -200,7 +194,7 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
   if (
     (serverThread === null && draftThread === null) ||
     !activeProject ||
-    (!hasContextRowControls(controls) && !showBotFolder)
+    (!hasContextRowControls(controls) && !showFolder)
   ) {
     return null;
   }
@@ -223,16 +217,16 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker && onEnvironmentChange ? { onEnvironmentChange } : {})}
               />
-              {showGitControls || showBotFolder ? <ContextRowSeparator /> : null}
+              {showGitControls || showFolder ? <ContextRowSeparator /> : null}
             </>
           ) : null}
-          {showBotFolder ? (
+          {showFolder ? (
             <span
               className="inline-flex min-w-0 items-center gap-1.5 text-muted-foreground/85 text-xs"
-              data-bot-folder=""
+              data-thread-folder=""
             >
               <FolderIcon aria-hidden="true" className="size-3.5 shrink-0 opacity-75" />
-              <span className="truncate font-mono">{botFolderLabel}</span>
+              <span className="truncate font-mono">{folderLabel}</span>
             </span>
           ) : null}
           {showGitControls ? (

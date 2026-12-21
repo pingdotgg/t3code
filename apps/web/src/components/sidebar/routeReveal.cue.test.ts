@@ -23,7 +23,7 @@ describe("resolveSidebarRouteReveal: a scope judged once per route", () => {
       });
 
   it("keeps a scope picked later on the same route, though the thread's row never mounted", () => {
-    // A bot's chat is open: Threads lists no row for it, so its reveal stays pending.
+    // A Studio's chat is open: Threads lists no row for it, so its reveal stays pending.
     // Readiness is true even with a computer offline, since the Sidebar reads settled shells.
     for (const projectsReady of [undefined, true]) {
       const resolve = resolver({ observedKey: "environment-test:other", pendingKey: null });

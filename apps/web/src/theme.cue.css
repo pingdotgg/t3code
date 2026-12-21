@@ -216,7 +216,7 @@ html:root[data-theme-id="cue"] [data-right-panel-tabbar] {
 /* Overlaid floating frosted glass chat header pill on desktop, full-bleed overlaid bar on mobile.
  * `:root` outranks index.css's `html[data-theme-id] [data-chat-header]`, declared later. */
 @media (min-width: 768px) {
-  html:root[data-theme-id="cue"] [data-chat-header]:not(:has([data-chat-header-hidden])) {
+  html:root[data-theme-id="cue"] [data-chat-header] {
     margin: 6px 12px calc(var(--workspace-topbar-height) * -1 + 6px);
     height: 40px !important;
     min-height: 40px !important;
@@ -246,9 +246,7 @@ html:root[data-theme-id="cue"] [data-right-panel-tabbar] {
     }
   }
 
-  html:root[data-theme-id="cue"]
-    [data-chat-header]:not(:has([data-chat-header-hidden]))
-    > [data-workspace-titlebar-controls] {
+  html:root[data-theme-id="cue"] [data-chat-header] > [data-workspace-titlebar-controls] {
     top: 0;
     right: 6px;
     height: 100%;
@@ -260,21 +258,19 @@ html:root[data-theme-id="cue"] [data-right-panel-tabbar] {
       [data-sidebar-state="collapsed"]:not([data-sidebar-drag-state="expanded"]),
       [data-sidebar-drag-state="collapsed"]
     )
-    [data-chat-header]:not(:has([data-chat-header-hidden])) {
+    [data-chat-header] {
     margin-inline-start: max(12px, calc(var(--workspace-titlebar-content-left) - 8px));
     padding-inline-start: 14px;
   }
 
-  html:root[data-theme-id="cue"]
-    [data-popout-window-buttons]
-    [data-chat-header]:not(:has([data-chat-header-hidden])) {
+  html:root[data-theme-id="cue"] [data-popout-window-buttons] [data-chat-header] {
     margin-inline-start: max(12px, var(--desktop-window-controls-inset, 90px));
     padding-inline-start: 14px;
   }
 }
 
 @media (max-width: 767px) {
-  html:root[data-theme-id="cue"] [data-chat-header]:not(:has([data-chat-header-hidden])) {
+  html:root[data-theme-id="cue"] [data-chat-header] {
     margin: 0 0 calc(var(--workspace-topbar-height) * -1);
     border-radius: 0;
     background-color: rgb(250 248 244 / 80%);
@@ -294,7 +290,7 @@ html:root[data-theme-id="cue"] [data-right-panel-tabbar] {
 }
 
 html:root[data-theme-id="cue"][data-glass-solid="true"]
-  :is([data-chat-header]:not(:has([data-chat-header-hidden])), [data-right-panel-tabbar]) {
+  :is([data-chat-header], [data-right-panel-tabbar]) {
   background-color: var(--background);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -306,15 +302,7 @@ html:root[data-theme-id="cue"][data-glass-solid="true"]
   }
 }
 
-html:root[data-theme-id="cue"] [data-chat-header]:has([data-chat-header-hidden]) {
-  background-color: transparent !important;
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  border-color: transparent;
-  box-shadow: none;
-}
-
-html:root[data-theme-id="cue"] [data-chat-header]:not(:has([data-chat-header-hidden])) + * {
+html:root[data-theme-id="cue"] [data-chat-header] + * {
   --cue-header-overlay-height: var(--workspace-topbar-height);
 
   & .chat-banner-lane,

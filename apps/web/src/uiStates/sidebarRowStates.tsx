@@ -1,16 +1,10 @@
-import type { Bot } from "@t3tools/tasks-contracts/v1";
-import { BotRow } from "@t3tools/tasks-web/bots";
-
-import { SidebarMenu, SidebarMenuItem } from "../components/ui/sidebar";
-import { SIDEBAR_MENU_SCOPE } from "../sidebarMetrics/sidebarMetrics";
 import {
   SidebarCompactThreadRow,
   type SidebarCompactThreadRowProps,
 } from "../sidebarThreadRow/SidebarCompactThreadRow";
-import { ENVIRONMENT_ID, PROJECT } from "./sidebarRowFixtures";
-import type { UiState } from "./uiStateSheet";
+import { PROJECT } from "./sidebarRowFixtures";
 
-/* States of the sidebar's thread and bot rows, shared by the sheets that show them. */
+/* States of the sidebar's thread rows, shared by the sheets that show them. */
 
 export const noop = () => undefined;
 
@@ -50,31 +44,4 @@ export function threadRow(props: SidebarCompactThreadRowProps) {
 
 export async function waitForImages(cell: HTMLElement) {
   await Promise.all([...cell.querySelectorAll("img")].map((image) => image.decode()));
-}
-
-export function botState(
-  name: string,
-  shown: Bot,
-  options: { readonly active?: boolean; readonly hover?: boolean } = {},
-): UiState {
-  return {
-    name,
-    render: () => (
-      <div className={SIDEBAR_MENU_SCOPE}>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <BotRow
-              environmentId={ENVIRONMENT_ID}
-              bot={shown}
-              active={options.active ?? false}
-              onOpen={noop}
-              onSettings={noop}
-            />
-          </SidebarMenuItem>
-        </SidebarMenu>
-      </div>
-    ),
-    settle: (cell) => waitForImages(cell),
-    ...(options.hover ? { hover: "[data-sidebar-list-row]" } : {}),
-  };
 }

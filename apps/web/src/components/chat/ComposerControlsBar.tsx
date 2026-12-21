@@ -99,7 +99,6 @@ export function ComposerControlsBar(props: {
   cueFooter?: {
     readonly attach: { input: ReactNode; open: () => void } | null;
     readonly primaryActions: ReactNode;
-    readonly compact?: boolean;
     readonly className?: string | undefined;
   };
 }) {
@@ -303,7 +302,6 @@ export function ComposerControlsBar(props: {
         runtimeModeOptions={compatibleRuntimeModeOptions}
         onRuntimeModeChange={handleRuntimeModeChange}
         primaryActions={cueFooter.primaryActions}
-        compact={cueFooter.compact ?? false}
         className={cueFooter.className}
       />
     );

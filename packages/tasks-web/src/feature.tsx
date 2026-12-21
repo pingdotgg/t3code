@@ -1,6 +1,5 @@
-import type { EnvironmentId } from "@t3tools/contracts";
 import { GrokIcon } from "./ui/GrokIcon.tsx";
-import { lazy, Suspense, useCallback, useSyncExternalStore } from "react";
+import { lazy, Suspense } from "react";
 import {
   BookOpenTextIcon,
   BotIcon,
@@ -17,13 +16,10 @@ import { msg } from "gt-react";
 // may reach web state at module load. The UI below loads on first render.
 import {
   defineExperimentalWebFeature,
-  type ExperimentalWebNotificationCardProps,
-  type ExperimentalWebRightPanelThreadLauncher,
   type ExperimentalWebThreadAccessoryProps,
   type ExperimentalWebThreadRowAccessoryProps,
 } from "../../../apps/web/src/product/WebFeature.ts";
 import { TasksWebRpcGroup } from "./rpc/tasksRpcGroup.ts";
-import { RememberedBotChatsHold } from "./bots/rememberedBotChats.ts";
 
 const LazyTaskReminderNotifications = lazy(() =>
   import("./planner/reminders/TaskReminderNotifications.tsx").then((module) => ({
@@ -40,99 +36,11 @@ const LazyThreadSeen = lazy(() =>
     default: module.TaskThreadSeen,
   })),
 );
-// The thread menu asks synchronously, so its bot module loads with the headless bot-claims
-// coordinator mounted app-wide. Until then the menu simply has no bot entry.
-let botMenu: typeof import("./bots/botMenu.ts") | undefined;
-const LazyBotThreadClaims = lazy(() =>
-  Promise.all([import("./bots/Bots.tsx"), import("./bots/botMenu.ts")]).then(([bots, menu]) => {
-    botMenu = menu;
-    return { default: bots.BotThreadClaims };
-  }),
-);
-const LazySidebarBots = lazy(() =>
-  import("./bots/Bots.tsx").then((module) => ({ default: module.SidebarBots })),
-);
 const LazyReleaseBridgeCoordinator = lazy(() =>
   import("./ui/ReleaseBridgeCoordinator.tsx").then((module) => ({
     default: module.ReleaseBridgeCoordinator,
   })),
 );
-// The composer's `@` asks synchronously too; an open composer loads this module and the list.
-let botRecipients: typeof import("./bots/botRecipients.ts") | undefined;
-function subscribeBotRecipients(
-  environmentId: ExperimentalWebThreadAccessoryProps["environmentId"],
-  onChange: () => void,
-) {
-  if (botRecipients !== undefined) {
-    return botRecipients.subscribeBotRecipients(environmentId, onChange);
-  }
-  let stop: (() => void) | undefined;
-  let stopped = false;
-  void import("./bots/botRecipients.ts").then((module) => {
-    botRecipients = module;
-    if (stopped) return;
-    stop = module.subscribeBotRecipients(environmentId, onChange);
-    onChange();
-  });
-  return () => {
-    stopped = true;
-    stop?.();
-  };
-}
-// The right panel's "+" menu asks on render; its bot entries load with this module.
-let botLaunchers: typeof import("./bots/botLaunchers.ts") | undefined;
-const NO_BOT_LAUNCHERS: ReadonlyArray<ExperimentalWebRightPanelThreadLauncher> = [];
-/** The bots the right panel's "+" menu opens as tabs, once their module and list have loaded. */
-function useBotThreadLaunchers(environmentId: EnvironmentId | null) {
-  const subscribe = useCallback(
-    (onChange: () => void) => {
-      if (environmentId === null) return () => {};
-      let stop: (() => void) | undefined;
-      let stopped = false;
-      void import("./bots/botLaunchers.ts").then((module) => {
-        botLaunchers = module;
-        if (stopped) return;
-        stop = module.subscribeBotLaunchers(environmentId, onChange);
-        onChange();
-      });
-      return () => {
-        stopped = true;
-        stop?.();
-      };
-    },
-    [environmentId],
-  );
-  return useSyncExternalStore(subscribe, () =>
-    environmentId !== null && botLaunchers
-      ? botLaunchers.readBotLaunchers(environmentId)
-      : NO_BOT_LAUNCHERS,
-  );
-}
-
-/**
- * A bot's own chat, once the Bots section has loaded. It stays in its bot's working project,
- * so other features leave out moving it.
- */
-export const isBotChatThread = (thread: ExperimentalWebThreadAccessoryProps) =>
-  botMenu?.isBotChat(thread) ?? false;
-const LazyBotHeader = lazy(() =>
-  import("./bots/Bots.tsx").then((module) => ({ default: module.BotHeader })),
-);
-
-const LazyBotMentionNotificationCard = lazy(() =>
-  import("./bots/BotMentionNotificationCard.tsx").then((module) => ({
-    default: module.BotMentionNotificationCard,
-  })),
-);
-
-function BotMentionNotificationCardSlot(props: ExperimentalWebNotificationCardProps) {
-  return (
-    <Suspense fallback={null}>
-      <LazyBotMentionNotificationCard {...props} />
-    </Suspense>
-  );
-}
-
 function ThreadRowRunCounts(props: ExperimentalWebThreadRowAccessoryProps) {
   return (
     <Suspense fallback={props.fallback}>
@@ -141,24 +49,12 @@ function ThreadRowRunCounts(props: ExperimentalWebThreadRowAccessoryProps) {
   );
 }
 
-/** The Bots section in the left sidebar: each bot opens its own chat. */
-function SidebarBots() {
-  return (
-    <Suspense fallback={<RememberedBotChatsHold />}>
-      <LazySidebarBots />
-    </Suspense>
-  );
-}
-
-/** App-wide reminders, headless bot-chat thread claims, and release bridge. */
+/** App-wide reminders and release bridge. */
 function TaskCoordinators() {
   return (
     <>
       <Suspense fallback={null}>
         <LazyTaskReminderNotifications />
-      </Suspense>
-      <Suspense fallback={<RememberedBotChatsHold />}>
-        <LazyBotThreadClaims />
       </Suspense>
       <Suspense fallback={null}>
         <LazyReleaseBridgeCoordinator />
@@ -176,7 +72,6 @@ function ChatHeaderRunCounts(props: ExperimentalWebThreadAccessoryProps) {
     <Suspense fallback={null}>
       <LazyThreadRunCounts {...props} fallback={null} />
       <LazyThreadSeen {...props} />
-      <LazyBotHeader {...props} />
     </Suspense>
   );
 }
@@ -191,15 +86,6 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
   rpcGroups: [TasksWebRpcGroup],
   threadRowAccessory: ThreadRowRunCounts,
   chatHeaderAccessory: ChatHeaderRunCounts,
-  threadActions: (thread) => botMenu?.botThreadActions(thread) ?? [],
-  composerRecipients: (context) => botRecipients?.botComposerRecipients(context) ?? [],
-  subscribeComposerRecipients: subscribeBotRecipients,
-  notificationCard: {
-    kinds: ["bot_mention"],
-    component: BotMentionNotificationCardSlot,
-  },
-  sidebarSection: SidebarBots,
-  useRightPanelThreadLaunchers: useBotThreadLaunchers,
   coordinator: TaskCoordinators,
   settings: [
     {
@@ -281,7 +167,6 @@ export const TASKS_WEB_FEATURE = defineExperimentalWebFeature({
     { id: "tasks", path: "/tasks", load: () => import("./ui/TasksRoute.tsx") },
     { id: "workers", path: "/workers", load: () => import("./ui/AgentsRoute.tsx") },
     { id: "agents", path: "/agents", load: () => import("./ui/AgentsRedirectRoute.tsx") },
-    { id: "bots", path: "/bots", load: () => import("./bots/BotPage.tsx") },
     // Automations live on the Workers side of Tasks; old links redirect there.
     { id: "automations", path: "/automations", load: () => import("./ui/AutomationsRoute.tsx") },
   ],

@@ -82,7 +82,6 @@ import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import { trySendComposerRecipient } from "../../composerRecipients/composerRecipients";
 import {
   beginBackgroundDraftSubmissionByRef,
   clearBackgroundDraftSubmissionByRef,
@@ -795,21 +794,6 @@ export function useComposerSend(input: ComposerSendInput) {
       }
       return;
     }
-    const recipientHandled = await trySendComposerRecipient({
-      sendContext: sendCtx,
-      blocked: answeringQuestion || Boolean(directAnnotation) || queuedRunEdit.isEditing,
-      prompt: promptAtSend,
-      environmentId,
-      threadId: activeThread.id,
-      draftTarget: composerDraftTarget,
-      routeThreadKey,
-      currentRouteThreadKeyRef,
-      promptRef,
-      composerRef,
-      setPrompt: setComposerDraftPrompt,
-      navigate: (options) => navigate(options),
-    });
-    if (recipientHandled) return;
     if (answeringQuestion) {
       if (directAnnotation) {
         notifyDirectAnnotationAttached();

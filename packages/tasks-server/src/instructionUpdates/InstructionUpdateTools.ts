@@ -11,7 +11,6 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import type { BotService } from "../bots/BotService.ts";
 import type { TaskRepositoryShape } from "../persistence/TaskRepository.ts";
 import type { TaskToolCallResult, TaskToolInvocationContext } from "../tools/TaskToolTypes.ts";
 import type { InstructionUpdatesServiceShape } from "./InstructionUpdatesService.ts";
@@ -41,7 +40,6 @@ const json = (value: unknown) => JSON.stringify(value, null, 2);
 export interface InstructionUpdateToolDeps {
   readonly updates: InstructionUpdatesServiceShape;
   readonly repository: TaskRepositoryShape;
-  readonly bots: Pick<BotService["Service"], "forThread">;
   /** The instructions tools' guard: a task-agent run writes only when its agent lists the tool. */
   readonly writeRefusal: (
     name: string,
@@ -51,7 +49,7 @@ export interface InstructionUpdateToolDeps {
 }
 
 /**
- * The tools a bot applies an instruction update with: read the updates, rename
+ * The tools an agent applies an instruction update with: read the updates, rename
  * statuses in bulk, reorder the Tasks list's groups, switch the workflow and
  * record the decision. Instructions and workers have their own tools.
  */
@@ -116,11 +114,10 @@ export const callInstructionUpdateTool = Effect.fn("InstructionUpdateTools.call"
           text: `This install is still on workflow ${details.workflowVersion}. Call task_workflow_version_set with version ${needed} first, then mark '${request.id}' applied.`,
         };
       if (dryRun) return result({ id: request.id, state: request.state });
-      const bot = context.threadId ? yield* deps.bots.forThread(context.threadId) : null;
       const status = yield* deps.updates.decide({
         id: request.id,
         state: request.state,
-        decidedBy: { kind: "chat", name: bot?.agent.name ?? null },
+        decidedBy: { kind: "chat", name: null },
       });
       if (Option.isNone(status))
         return { isError: true, text: `Instruction update '${request.id}' was not found.` };

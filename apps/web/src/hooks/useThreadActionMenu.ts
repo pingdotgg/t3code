@@ -24,7 +24,6 @@ import { useRouter } from "@tanstack/react-router";
 import { type M, msg, useMessages } from "gt-react";
 
 import { pickSnoozePreset, resolveSnoozePresets } from "../components/Sidebar.snooze";
-import { productThreadActions, runProductThreadAction } from "../product/threadActions";
 import {
   buildThreadActionMenuItems,
   canMarkLatestRunUnread,
@@ -147,10 +146,6 @@ export function useThreadActionMenu(input: {
     };
     const isRegeneratingTitle = thread.titleRegeneration != null;
     const snoozePresets = resolveSnoozePresets(now, timestampFormat, threadRef.environmentId, m);
-    const featureActions = productThreadActions(
-      { environmentId: threadRef.environmentId, threadId: threadRef.threadId },
-      m,
-    );
     const groups = joinableGroups([thread]);
     // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
     const wasPoppedOut = isThreadPoppedOut(threadRef);
@@ -175,7 +170,6 @@ export function useThreadActionMenu(input: {
         hasCompletedRun: canMarkLatestRunUnread(thread.latestRun, thread.source),
         supports,
         snoozePresets,
-        featureActions,
         canShareWithGuest,
         canMoveWorkspace:
           thread.lineage.relationshipToParent !== "subagent" &&
@@ -202,12 +196,6 @@ export function useThreadActionMenu(input: {
           new Error(m(msg("This connection cannot change threads."))),
           m,
         );
-        return;
-      }
-      if (action.startsWith("feature:")) {
-        runProductThreadAction(featureActions, action, {
-          navigate: (options) => router.navigate(options),
-        });
         return;
       }
       if (action.startsWith("snooze:")) {

@@ -81,7 +81,6 @@ const SURFACE_SETTINGS_SEARCH_IDS: Partial<
   Record<string, readonly [ProductSurface, ProductSurfaceVariant]>
 > = {
   "thread-list": ["sidebarThreadRow", "cue"],
-  "composer-compact": ["composerFooter", "cue"],
 };
 
 export function isProductSettingsSearchItemVisible(item: { readonly id: string }): boolean {

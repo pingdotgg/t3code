@@ -4,7 +4,7 @@ import { COMPACT_FOOTER_STATES, FULL_FOOTER_STATES } from "./sidebarFooter.fixtu
 import { captureUiStateSheet } from "./uiStateSheet";
 
 /*
- * The sidebar footer: Settings, Bots, Pull requests, Usage and the notifications
+ * The sidebar footer: Settings, Pull requests, Usage and the notifications
  * button, the notices above them, in the full sidebar and the compact column.
  * SidebarChromeFooter.cue.browser.test.tsx checks the utility row in each state.
  */

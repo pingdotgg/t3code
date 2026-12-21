@@ -32,6 +32,8 @@ import { EnvironmentsScreen } from "./EnvironmentsScreen.tsx";
 import { LabsScreen } from "./LabsScreen.tsx";
 import { NavigationTabsScreen } from "./NavigationTabsScreen.tsx";
 import { NotificationsScreen } from "./NotificationsScreen.tsx";
+import { BotsScreen } from "../bots/BotsScreen.tsx";
+import { botSetupTitle, BotSetupScreen } from "../bots/BotSetupScreen.tsx";
 import { ChatScreen, GeneralScreen, KeyboardScreen, LanguageScreen } from "./PreferencePages.tsx";
 import { ProjectScreen, ProjectsScreen } from "./ProjectsScreen.tsx";
 import { ProvidersScreen } from "./ProvidersScreen.tsx";
@@ -66,6 +68,8 @@ function standardSettings<P extends object>(Component: ComponentType<P>): Compon
 }
 
 const StandardEnvironmentScreen = standardSettings(EnvironmentScreen);
+const StandardBotsScreen = standardSettings(BotsScreen);
+const StandardBotSetupScreen = standardSettings(BotSetupScreen);
 const StandardNotificationsScreen = standardSettings(NotificationsScreen);
 const StandardGeneralScreen = standardSettings(GeneralScreen);
 const StandardLanguageScreen = standardSettings(LanguageScreen);
@@ -123,6 +127,17 @@ export function SettingsTab() {
         component={AddEnvironmentScreen}
         getId={() => "AddEnvironment"}
         options={{ title: m(msg("Add Environment")) }}
+      />
+      <SettingsStack.Screen
+        name="Bots"
+        component={StandardBotsScreen}
+        getId={() => "Bots"}
+        options={{ title: m(msg("Bots")) }}
+      />
+      <SettingsStack.Screen
+        name="BotSetup"
+        component={StandardBotSetupScreen}
+        options={({ route }) => ({ title: botSetupTitle(route.params.app, m) })}
       />
       <SettingsStack.Screen
         name="Notifications"

@@ -1,4 +1,3 @@
-import type { EnvironmentId } from "@t3tools/contracts";
 import { BlocksIcon } from "lucide-react";
 import { createElement, lazy, Suspense, type ComponentType, type ReactNode } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
@@ -23,7 +22,6 @@ import {
 import { useHiddenRightPanelSurfaces } from "./rightPanelSurfaceVisibility";
 import type {
   ExperimentalWebRightPanelSurfaceContribution,
-  ExperimentalWebRightPanelThreadLauncher,
   ExperimentalWebRightPanelSurfaceProps,
   ExperimentalWebThreadAccessoryProps,
   ExperimentalWebThreadRowAccessoryProps,
@@ -176,12 +174,6 @@ export function ProductChatHeaderAccessory(props: ExperimentalWebThreadAccessory
   return chatHeaderAccessoryElements(WEB_PRODUCT, props);
 }
 
-export function ProductSidebarSections() {
-  return WEB_PRODUCT.features.flatMap((feature) =>
-    feature.sidebarSection ? [createElement(feature.sidebarSection, { key: feature.id })] : [],
-  );
-}
-
 /** Every feature's app-wide coordinator. */
 export function ProductCoordinators() {
   return WEB_PRODUCT.features.flatMap((feature) =>
@@ -233,20 +225,6 @@ export function ProductSettingsPage(props: { readonly pathname: string }) {
   return (
     <ProductPage key={props.pathname} page={settingsPages.get(props.pathname)} fallback={null} />
   );
-}
-
-/** Chats the features let the right panel's "+" menu open as tabs, in feature order. */
-export function useProductRightPanelThreadLaunchers(
-  environmentId: EnvironmentId | null,
-): ReadonlyArray<ExperimentalWebRightPanelThreadLauncher> {
-  // The feature list is fixed per build, so these hooks always run in the same order.
-  const launchers: Array<ExperimentalWebRightPanelThreadLauncher> = [];
-  for (const feature of WEB_PRODUCT.features) {
-    if (feature.useRightPanelThreadLaunchers) {
-      launchers.push(...feature.useRightPanelThreadLaunchers(environmentId));
-    }
-  }
-  return launchers;
 }
 
 /** Feature surfaces the right panel beside a thread offers after core's. */

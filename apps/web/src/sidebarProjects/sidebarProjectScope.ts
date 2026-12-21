@@ -58,8 +58,7 @@ function resolveProjectScope(input: ProjectScopeInput): ReadonlyArray<ScopedProj
 }
 
 /**
- * The projects the sidebar's Projects filter selected, for sections that follow it (Bots): null for All
- * projects, which a key of no listed or an archived project also reads as; No project selects the
+ * The projects the sidebar's Projects filter selected: null for All projects, which a key of no listed or an archived project also reads as; No project selects the
  * Scratch projects.
  * Keys resolve to groups as the Threads list resolves them.
  */

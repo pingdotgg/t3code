@@ -1,9 +1,7 @@
 import "~/index.css";
 
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId } from "@t3tools/contracts";
 import type {
-  Bot,
   InstructionUpdates,
   InstructionUpdateStatus,
   InstructionUpdatesUpdateInput,
@@ -12,26 +10,24 @@ import { InstructionUpdatesSection } from "@t3tools/tasks-web/workflowUpdates";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
-import { COMPOSER_DRAFT_STORAGE_KEY, useComposerDraftStore } from "../composerDraftStore";
+import { COMPOSER_DRAFT_STORAGE_KEY, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { SidebarMenu, SidebarProvider } from "../components/ui/sidebar";
 import { ToastProvider } from "../components/ui/toast";
 import { createWorkspaceFocusController, workspaceAreaProps } from "../lib/workspaceFocus";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { SidebarNotifications } from "../sidebarNotifications/SidebarNotifications";
-import { bot } from "../uiStates/sidebarRowFixtures";
 import { render } from "../../test/render";
 
-// The server's side, per environment: its instruction updates and bots, and what the UI saved.
+// The server's side, per environment: its instruction updates, and what the UI saved.
 const source = vi.hoisted(() => ({
   primary: null as EnvironmentId | null,
   updates: new Map<EnvironmentId, InstructionUpdates>(),
-  bots: new Map<EnvironmentId, ReadonlyArray<Bot>>(),
   saved: [] as Array<InstructionUpdatesUpdateInput>,
 }));
 
 const DECIDED_AT = "2026-11-20T10:00:00.000Z";
 
-// The Tasks server: instruction updates, bots, and the change stream's first sync.
+// The Tasks server: instruction updates and the change stream's first sync.
 vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOriginal) => {
   const { resolveTasksWebAccess } = await import("@t3tools/tasks-web/rpc");
   const access = resolveTasksWebAccess({ availability: "enabled" });
@@ -75,7 +71,6 @@ vi.mock("../../../../packages/tasks-web/src/environmentApi.ts", async (importOri
           return next;
         },
       },
-      bots: { list: async () => source.bots.get(environmentId) ?? [] },
     }),
   };
 });
@@ -83,6 +78,15 @@ vi.mock("../state/environments", async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   usePrimaryEnvironmentId: () => source.primary,
 }));
+vi.mock("../state/entities", async (importOriginal) => {
+  const { PROJECT } = await import("../uiStates/sidebarRowFixtures");
+  return {
+    ...(await importOriginal<Record<string, unknown>>()),
+    // Each environment has a project, so "Discuss in a chat" can open one.
+    useProjects: () =>
+      [...source.updates.keys()].map((environmentId) => ({ ...PROJECT, environmentId })),
+  };
+});
 
 const pending = (overrides: Partial<InstructionUpdateStatus> = {}): InstructionUpdateStatus => ({
   id: "task-statuses-v2",
@@ -93,21 +97,18 @@ const pending = (overrides: Partial<InstructionUpdateStatus> = {}): InstructionU
   ...overrides,
 });
 
-/** A fresh environment per test: the stores that hold its updates and bots outlive a render. */
+/** A fresh environment per test: the stores that hold its updates outlive a render. */
 function setup(
   name: string,
   options: {
     readonly updates: InstructionUpdates;
-    readonly bots?: ReadonlyArray<Bot>;
   },
 ): EnvironmentId {
   const environmentId = EnvironmentId.make(`environment-${name}`);
   source.primary = environmentId;
   source.updates.clear();
-  source.bots.clear();
   source.saved.length = 0;
   source.updates.set(environmentId, options.updates);
-  source.bots.set(environmentId, options.bots ?? []);
   return environmentId;
 }
 
@@ -133,7 +134,6 @@ describe("the bell's instruction updates card", () => {
   it("shows one pending update, and a dismiss saves it for later", async () => {
     setup("bell-one", {
       updates: { mode: "ask", entries: [pending()] },
-      bots: [bot("bot-penny", "Penny")],
     });
     await using screen = await render(<Bell />);
     const bell = screen.getByRole("button", { name: /1 instruction update/ });
@@ -141,7 +141,7 @@ describe("the bell's instruction updates card", () => {
 
     await userEvent.click(bell);
     await expect.element(page.getByText(TITLE)).toBeVisible();
-    await expect.element(page.getByRole("button", { name: "Discuss with Penny" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Discuss in a chat" })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "What changed" })).toBeVisible();
 
     await userEvent.click(page.getByRole("button", { name: "Dismiss" }));
@@ -171,26 +171,21 @@ function Section({ environmentId }: { readonly environmentId: EnvironmentId }) {
 }
 
 describe("Discuss", () => {
-  it("names the one bot and puts the brief in its chat's composer, unsent", async () => {
-    const penny = bot("bot-penny", "Penny");
-    const environmentId = setup("discuss-one-bot", {
+  it("opens a new chat with the brief in its composer, unsent", async () => {
+    const environmentId = setup("discuss", {
       updates: { mode: "ask", entries: [pending()] },
-      bots: [penny],
     });
-    const thread = scopeThreadRef(environmentId, penny.threadId);
     using _draft = {
-      [Symbol.dispose]: () => {
-        useComposerDraftStore.getState().clearDraftThread(thread);
-        localStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY);
-      },
+      [Symbol.dispose]: () => localStorage.removeItem(COMPOSER_DRAFT_STORAGE_KEY),
     };
     await using screen = await render(<Section environmentId={environmentId} />);
 
-    await userEvent.click(screen.getByRole("button", { name: "Discuss with Penny" }));
-    await expect
-      .poll(() => screen.router!.state.location.pathname)
-      .toBe(`/${environmentId}/${penny.threadId}`);
-    const draft = useComposerDraftStore.getState().getComposerDraft(thread);
+    await userEvent.click(screen.getByRole("button", { name: "Discuss in a chat" }));
+    await expect.poll(() => screen.router!.state.location.pathname).toMatch(/^\/draft\//);
+    const draftId = DraftId.make(screen.router!.state.location.pathname.slice("/draft/".length));
+    const readDraft = () => useComposerDraftStore.getState().getComposerDraft(draftId);
+    await expect.poll(() => readDraft()?.files.length).toBe(1);
+    const draft = readDraft();
     expect(draft?.files.map((file) => [file.name, file.mimeType])).toEqual([
       ["Task statuses update.md", "text/markdown"],
     ]);
@@ -200,26 +195,6 @@ describe("Discuss", () => {
     );
     // Placed, not sent: nothing but the reads reached the server.
     expect(source.saved).toEqual([]);
-  });
-
-  it("offers each bot and a new chat in a menu when there are several", async () => {
-    const environmentId = setup("discuss-several-bots", {
-      updates: { mode: "ask", entries: [pending()] },
-      bots: [bot("bot-penny", "Penny"), bot("bot-scout", "Scout")],
-    });
-    await using screen = await render(<Section environmentId={environmentId} />);
-    await userEvent.click(screen.getByRole("button", { name: "Discuss with a bot" }));
-    await expect.element(page.getByRole("menuitem", { name: "Penny" })).toBeVisible();
-    await expect.element(page.getByRole("menuitem", { name: "Scout" })).toBeVisible();
-    await expect.element(page.getByRole("menuitem", { name: "New chat" })).toBeVisible();
-  });
-
-  it("offers a chat without bots", async () => {
-    const environmentId = setup("discuss-no-bots", {
-      updates: { mode: "ask", entries: [pending()] },
-    });
-    await using screen = await render(<Section environmentId={environmentId} />);
-    await expect.element(screen.getByRole("button", { name: "Discuss in a chat" })).toBeVisible();
   });
 });
 

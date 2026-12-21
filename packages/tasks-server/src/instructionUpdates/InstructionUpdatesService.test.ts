@@ -31,7 +31,7 @@ import {
 } from "./InstructionUpdatesService.ts";
 
 const ENTRY = "task-statuses-v2";
-const BOT_ENTRY = "bot-vs-worker-agent-creation";
+const WORKER_ENTRY = "bot-vs-worker-agent-creation";
 const STATUSES_AGENT_CREATION = (() => {
   const change = INSTRUCTION_UPDATES[0]?.changes.find(
     (item) => item.kind === "prompt" && item.field === "agentCreation",
@@ -244,7 +244,7 @@ it.effect(
       const updates = yield* InstructionUpdatesService;
       const prompts = yield* TaskPromptSettingsStore;
       const botGuidance = Effect.map(updates.get, ({ entries }) =>
-        entries.find((item) => item.id === BOT_ENTRY),
+        entries.find((item) => item.id === WORKER_ENTRY),
       );
 
       yield* updates.update({ mode: "auto" });
@@ -277,7 +277,7 @@ it.effect(
 
       const applied = yield* botGuidance;
       const botAgentCreation = INSTRUCTION_UPDATES.find(
-        (entry) => entry.id === BOT_ENTRY,
+        (entry) => entry.id === WORKER_ENTRY,
       )?.changes.find((change) => change.kind === "prompt" && change.field === "agentCreation");
       assert.strictEqual(applied?.state, "applied");
       assert.deepStrictEqual(applied?.decidedBy, { kind: "auto", name: null });
@@ -295,7 +295,7 @@ it.effect("text the user kept or edited still makes the later entry wait", () =>
     yield* existingInstall({ ...LEGACY_TASK_PROMPT_SETTINGS, taskCreation: "My own task rules." });
     const updates = yield* InstructionUpdatesService;
     yield* updates.update({ mode: "auto", entries: [{ id: ENTRY, state: "kept" }] });
-    const kept = (yield* updates.get).entries.find((item) => item.id === BOT_ENTRY);
+    const kept = (yield* updates.get).entries.find((item) => item.id === WORKER_ENTRY);
     assert.strictEqual(kept?.state, "pending");
     assert.isTrue(kept?.touchesEditedText);
     assert.isUndefined(kept?.waitsFor);

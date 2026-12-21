@@ -36,7 +36,6 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useComposerRecipientMenu } from "../../composerRecipients/composerRecipients";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
@@ -135,7 +134,6 @@ export function useComposerMenuItems({
   const settledPullRequestTextQuery =
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
-  const recipientMenu = useComposerRecipientMenu(environmentId, activeThreadId);
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
   const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
@@ -225,10 +223,9 @@ export function useComposerMenuItems({
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
-        ...recipientMenu.items(composerTrigger.query, questionAttachmentTarget === null),
         ...matchComposerThreadItems(
           {
-            shells: recipientMenu.filterThreads(environmentThreadShells),
+            shells: environmentThreadShells,
             environmentId,
             linkedEnvironments,
             excludeThreadId: activeThreadId,

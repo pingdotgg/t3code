@@ -393,6 +393,10 @@ it.effect("signs in with a pairing code and issues a token only /mcp accepts", (
         );
         expect(client).toMatchObject({ label: "Claude Code", access: "auto" });
       }
+      const listed = (yield* auth.listSessions()).find(
+        (listedSession) => listedSession.client.label === "Claude Code",
+      );
+      expect(listed?.lastConnectedAt).not.toBeNull();
 
       const session = yield* handler(
         at("/api/auth/session", { headers: { authorization: `Bearer ${token.access_token}` } }),

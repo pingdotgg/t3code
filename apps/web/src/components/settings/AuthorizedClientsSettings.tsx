@@ -1,7 +1,8 @@
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { AUTH_SCOPE_OPTIONS as PAIRING_SCOPE_OPTIONS } from "@t3tools/shared/authScopeOptions";
 import { plainErrorSentence, thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { CheckIcon, PlugIcon, PlusIcon, QrCodeIcon } from "lucide-react";
+import { useNavigate } from "@tanstack/react-router";
+import { BotIcon, CheckIcon, PlusIcon, QrCodeIcon } from "lucide-react";
 import { type ReactNode, memo, useId, useRef, useState } from "react";
 import { msg, T, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
@@ -63,7 +64,7 @@ import { readEnvironmentScope } from "~/state/session";
 import { useManagedPolicy, usePrimaryManagedPolicy } from "~/state/managedPolicy";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ManagedControl } from "../ManagedPolicy";
-import { openUseInAnotherApp } from "../mcp/useInAnotherAppDialogStore";
+import { openBots } from "../../bots/openBots";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "./itemRows";
 import {
@@ -626,6 +627,7 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
   pairOnly = false,
 }: AuthorizedClientsHeaderActionProps) {
   const gt = useGT();
+  const navigate = useNavigate();
   const m = useMessages();
   const pairingDenial = managedCapabilityDenial(
     useManagedPolicy(environmentId),
@@ -702,10 +704,10 @@ export const AuthorizedClientsHeaderAction = memo(function AuthorizedClientsHead
             size="xs-multiline"
             className="max-w-full"
             variant="outline"
-            onClick={() => openUseInAnotherApp(environmentId)}
+            onClick={() => void openBots(navigate, { machine: environmentId })}
           >
-            <PlugIcon className="size-3" />
-            <T>Use in another app (MCP)</T>
+            <BotIcon className="size-3" />
+            <T>Connect a bot</T>
           </Button>
           <Button
             size="xs-multiline"

@@ -56,14 +56,14 @@ export interface InstructionUpdateEntry {
   /**
    * Old status to new one, as the update means them. Applying automatically
    * renames these on tasks, worker start statuses, automation templates and the
-   * saved group order; a bot asks the user what each one means to them first.
+   * saved group order; an agent asks the user what each one means to them first.
    */
   readonly statusRenames?: Readonly<Record<string, string>>;
   /** The workflow version applying the entry moves the install to. */
   readonly workflowVersion?: TaskWorkflowVersion;
-  /** How a bot looks at this user's setup before it proposes anything. */
+  /** How an agent looks at this user's setup before it proposes anything. */
   readonly look: ReadonlyArray<string>;
-  /** The exact steps a bot follows once the user agrees. */
+  /** The exact steps an agent follows once the user agrees. */
   readonly apply: ReadonlyArray<string>;
 }
 
@@ -326,6 +326,57 @@ Reviewer, started by its own tag or status:
       "For each of taskCreation, agentCreation and taskExecution: if editedFields does not list it, save the After text above with instructions_update. If the user edited it, remove only the manual queue hand-off and foreground-only command lines while keeping their edits.",
     ],
   },
+  {
+    id: "no-in-app-bots",
+    release: "0.2.9",
+    title: "Agent creation guidance no longer mentions Cue bots",
+    briefName: "Cue bots removal update",
+    summary: "Drops the choice between a bot and a worker, because Cue only creates workers now.",
+    why: "Cue no longer has bots of its own, and bot_create and bot_update are gone. With the old text, a chat asked for a bot would look for a tool that does not exist. Earlier bots are workers now.",
+    changes: [
+      {
+        kind: "prompt",
+        field: "agentCreation",
+        before: `Bot or worker: a bot has one permanent chat, its own memory and a place under Bots; create it with bot_create. A worker has no chat: it picks up tasks by its start statuses and tags and is listed under Workers; create it with agent_create. When the user asks for a bot, use bot_create.
+
+Create narrowly scoped agents with a clear role, explicit responsibilities, and trigger statuses or tags that do not overlap accidentally. Choose and explicitly pass a model appropriate for the work the agent will perform, along with appropriate runtime permissions. Project, current-thread, and server defaults are contextual fallbacks, not suitability recommendations; use modelAlias: "project" only when deliberately choosing the project default. Recommend strong models for orchestration and review, and fast or cheap ones for bulk work. Offer only providers and models that task_context reports as available; never assume one is installed.
+
+Adapt these templates for the agent's instructions.
+
+Queue worker (developer), started by its tag in its start status, e.g. To Do:
+- At start: set In Progress and read the repository's AGENTS.md or CLAUDE.md.
+- Make the smallest coherent change; verify it with tests, typecheck and lint.
+- Commit only your own files, and only if the user allowed commits.
+- Finish with a single task_update to To Verify (or Needs You / Blocked) with assigneeAgentRunId: null.
+
+Reviewer, started by its own tag or status:
+- Read the full diff and run the verification yourself.
+- Never edit; report findings by severity with file:line and evidence.
+- End with one task_update to To Verify with your trigger tag removed and assigneeAgentRunId: null.`,
+        after: `Create narrowly scoped agents with a clear role, explicit responsibilities, and trigger statuses or tags that do not overlap accidentally. Choose and explicitly pass a model appropriate for the work the agent will perform, along with appropriate runtime permissions. Project, current-thread, and server defaults are contextual fallbacks, not suitability recommendations; use modelAlias: "project" only when deliberately choosing the project default. Recommend strong models for orchestration and review, and fast or cheap ones for bulk work. Offer only providers and models that task_context reports as available; never assume one is installed.
+
+Adapt these templates for the agent's instructions.
+
+Queue worker (developer), started by its tag in its start status, e.g. To Do:
+- At start: set In Progress and read the repository's AGENTS.md or CLAUDE.md.
+- Make the smallest coherent change; verify it with tests, typecheck and lint.
+- Commit only your own files, and only if the user allowed commits.
+- Finish with a single task_update to To Verify (or Needs You / Blocked) with assigneeAgentRunId: null.
+
+Reviewer, started by its own tag or status:
+- Read the full diff and run the verification yourself.
+- Never edit; report findings by severity with file:line and evidence.
+- End with one task_update to To Verify with your trigger tag removed and assigneeAgentRunId: null.`,
+      },
+    ],
+    look: [
+      "Call instruction_updates_get to see whether the user edited agentCreation (editedFields).",
+      "Call instructions_get to read the current global agentCreation text.",
+    ],
+    apply: [
+      "If editedFields does not list agentCreation, save the After text above with instructions_update. If the user edited agentCreation, remove only the opening Bot or worker paragraph and keep the rest of their text.",
+    ],
+  },
 ];
 
 export function instructionUpdateById(id: string): InstructionUpdateEntry | undefined {
@@ -347,10 +398,10 @@ export const isPendingInstructionUpdate = (state: InstructionUpdateState) =>
 export const InstructionUpdatesMode = Schema.Literals(["ask", "auto"]);
 export type InstructionUpdatesMode = typeof InstructionUpdatesMode.Type;
 
-/** Who closed an entry: the server by itself, a person in Settings, or a chat with a bot or agent. */
+/** Who closed an entry: the server by itself, a person in Settings, or a chat with an agent. */
 export const InstructionUpdateDecider = Schema.Struct({
   kind: Schema.Literals(["auto", "person", "chat"]),
-  /** The bot's name for a bot chat. */
+  /** Set only on decisions made in a chat with an in-app bot, which Cue no longer has. */
   name: Schema.NullOr(Schema.String),
 });
 export type InstructionUpdateDecider = typeof InstructionUpdateDecider.Type;
@@ -387,7 +438,7 @@ export type InstructionUpdatesGetInput = typeof InstructionUpdatesGetInput.Type;
 
 /**
  * The Settings and bell writes. A person dismisses, keeps or reopens an entry;
- * applying it is a bot's or the server's job, so `applied` is not offered.
+ * applying it is an agent's or the server's job, so `applied` is not offered.
  */
 export const InstructionUpdatesUpdateInput = Schema.Struct({
   mode: Schema.optional(InstructionUpdatesMode),

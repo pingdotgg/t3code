@@ -302,7 +302,7 @@ import { isSidebarUtilityPage } from "./sidebar/mainAppLocation";
 import { onNavigationBlocked } from "../lib/navigationBlockers";
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
-import { ProductSidebarNavigation, ProductSidebarSections } from "../product/ProductSlots";
+import { ProductSidebarNavigation } from "../product/ProductSlots";
 import { SidebarComputersSection } from "../sidebarComputers/SidebarComputersSection";
 import { useSidebarComputerScope } from "../sidebarComputers/sidebarComputerSelection";
 import {
@@ -311,12 +311,7 @@ import {
   filterToComputerScope,
   projectKeysInComputerScope,
 } from "../sidebarComputers/sidebarComputers.logic";
-import { productThreadActions, runProductThreadAction } from "../product/threadActions";
-import {
-  holdsAllSidebarThreads,
-  isSidebarThreadClaimed,
-  useClaimedSidebarThreadKeys,
-} from "../product/sidebarThreadClaims";
+import { useClaimedSidebarThreadKeys } from "../product/sidebarThreadClaims";
 import { useDraftFirstSendPending } from "../draftFirstSend";
 import { SidebarProjectScopeMenu } from "./sidebar/SidebarProjectScopeMenu";
 import {
@@ -823,14 +818,10 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     delegatedUnderParent,
     projectLinks,
   );
-  // A bot's chat is listed under Bots, so Threads leaves it out.
+  // A Studio's chat is listed under its Studio, so Threads leaves it out.
   const claimed: EnvironmentThreadShell[] = [];
   const visible = scoped.filter((thread) => {
-    const listed = !isSidebarThreadClaimed(
-      claimedThreadKeys,
-      thread.environmentId,
-      threadShellKey(thread),
-    );
+    const listed = !claimedThreadKeys.has(threadShellKey(thread));
     if (!listed) claimed.push(thread);
     return listed;
   });
@@ -1623,7 +1614,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       workspaceSettled,
       workspaceDelivered: workspaceDelivery.delivered,
     });
-  const threadsHeldForBots = holdsAllSidebarThreads(useClaimedSidebarThreadKeys());
   const sidebarWaiting =
     sidebarEmptyState === "waiting"
       ? describeWorkspaceWaiting(
@@ -2608,7 +2598,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     showThreadList &&
     threadListShown &&
     sidebarEmptyState !== "hidden" &&
-    !threadsHeldForBots &&
     !routeDraftFirstSendPending &&
     visibleDraftSessionCount === 0 &&
     scopeHidesActiveThreads;
@@ -3518,7 +3507,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           thread.environmentId,
           messages,
         );
-        const featureActions = productThreadActions(threadRef, messages);
         // The menu item the user reads decides the action, also when the pop-out closes meanwhile.
         const wasPoppedOut = isThreadPoppedOut(threadRef);
         const clicked = await settlePromise(() =>
@@ -3563,7 +3551,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                   titleRegeneration: configLoaded,
                 },
                 snoozePresets,
-                featureActions,
                 confirmsDelete: confirmThreadDelete,
               },
               messages,
@@ -3579,12 +3566,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           !checkThreadOperations([thread], isThreadTriageAction(clicked.value), messages)
         )
           return;
-        if (clicked.value.startsWith("feature:")) {
-          runProductThreadAction(featureActions, clicked.value, {
-            navigate: (options) => router.navigate(options),
-          });
-          return;
-        }
         if (clicked.value?.startsWith("snooze:")) {
           const preset =
             clicked.value === "snooze:custom"
@@ -3970,7 +3951,6 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                 onAddProject={openAddProjectCommandPalette}
                 loaded={sidebarProjectRowsShown}
               />
-              <ProductSidebarSections />
             </>
           ) : null}
         </SidebarGroup>

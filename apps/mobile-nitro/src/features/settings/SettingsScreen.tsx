@@ -84,6 +84,9 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "Environment":
     case "AddEnvironment":
       return "environments";
+    case "Bots":
+    case "BotSetup":
+      return "bots";
     case "Notifications":
       return "notifications";
     case "General":
@@ -209,6 +212,24 @@ function settingsSections(input: {
             "tailscale",
           ],
           open: openPage("Environments"),
+        },
+        {
+          id: "bots",
+          icon: "robot",
+          title: m(msg("Bots")),
+          terms: [
+            msg({ context: "settings search keyword" })`connect a bot`,
+            msg({ context: "settings search keyword" })`disconnect`,
+            msg({ context: "settings search keyword" })`connected apps`,
+            "mcp",
+            "openclaw",
+            "hermes",
+            "grok",
+            "muse",
+            "chatgpt",
+            "claude",
+          ],
+          open: openPage("Bots"),
         },
         {
           id: "notifications",
