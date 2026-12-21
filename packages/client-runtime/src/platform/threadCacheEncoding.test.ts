@@ -90,6 +90,12 @@ function projectionWith(
   };
 }
 
+// Compact records omit visible local items, so keep the last one stored in turnItems.
+const withHiddenLocalItem = (projection: OrchestrationV2ThreadProjection) => ({
+  ...projection,
+  visibleTurnItems: projection.visibleTurnItems.slice(0, -1),
+});
+
 const stored = (projection: OrchestrationV2ThreadProjection) => ({
   environmentId,
   threadId: v2ThreadId,
@@ -241,6 +247,73 @@ describe("cooperative thread cache encoding", () => {
         });
         expect((yield* decodeStoredThreadSnapshot(legacy)).snapshot.projection).toEqual(projection);
       }
+    }),
+  );
+
+  it.effect("drops cached items of unknown types but discards malformed known ones", () =>
+    Effect.gen(function* () {
+      const projection = withHiddenLocalItem(projectionWith(6));
+      const raw = Option.getOrThrow(
+        yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(stored(projection)),
+      );
+      const record = JSON.parse(raw);
+      const { turnItems, visibleTurnItems } = record.snapshot.projection;
+      expect(turnItems.map((item: { type: string }) => item.type)).toEqual(["system_notice"]);
+      const withRows = (turnItem: unknown, visibleItem: unknown) =>
+        JSON.stringify({
+          ...record,
+          snapshot: {
+            ...record.snapshot,
+            projection: {
+              ...record.snapshot.projection,
+              turnItems: [...turnItems, turnItem],
+              visibleTurnItems: [
+                ...visibleTurnItems,
+                { ...visibleTurnItems[0], position: 999, item: visibleItem },
+              ],
+            },
+          },
+        });
+      const future = { type: "future_item" };
+      const decoded = yield* decodeStoredThreadSnapshot(withRows(future, future));
+      expect(decoded.snapshot.projection).toEqual(projection);
+      const malformed = { ...turnItems[0], message: 5 };
+      for (const raw of [withRows(malformed, future), withRows(future, malformed)]) {
+        expect((yield* Effect.exit(decodeStoredThreadSnapshot(raw)))._tag).toBe("Failure");
+      }
+    }),
+  );
+
+  it.effect("checks each cached turn item's timestamps once while decoding", () =>
+    Effect.gen(function* () {
+      const raw = Option.getOrThrow(
+        yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(
+          stored(withHiddenLocalItem(projectionWith(40))),
+        ),
+      );
+      // Schema.DateTimeUtc reads `_tag` once each time it checks a decoded timestamp.
+      const utc = Object.getPrototypeOf(v2Now);
+      let checks = 0;
+      Object.defineProperty(utc, "_tag", {
+        configurable: true,
+        get: () => {
+          checks++;
+          return "Utc";
+        },
+      });
+      yield* decodeStoredThreadSnapshot(raw).pipe(
+        Effect.ensuring(
+          Effect.sync(() =>
+            Object.defineProperty(utc, "_tag", {
+              configurable: true,
+              writable: true,
+              value: "Utc",
+            }),
+          ),
+        ),
+      );
+      const timestamps = raw.match(/"\d{4}-\d\d-\d\dT[^"]*Z"/g)!.length;
+      expect(checks, "redundant DateTime checks per cached timestamp").toBe(timestamps);
     }),
   );
 
