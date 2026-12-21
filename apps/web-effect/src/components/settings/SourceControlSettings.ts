@@ -961,7 +961,7 @@ const AppSignInCard = (
                     code: waiting.userCode,
                   }),
                 })
-                  .attr("aria-label", m(msg("Copy code")))
+                  .attr("aria-label", copied ? m(msg("Copied")) : m(msg("Copy code")))
                   .children(LucideIcon(h, copied ? Check : Copy, { size: 14 })),
               ),
               h.div.class("grid gap-2 sm:justify-items-end").children(

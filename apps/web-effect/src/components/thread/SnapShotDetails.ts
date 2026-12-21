@@ -275,7 +275,7 @@ export const SnapShotDetails = Html.component({
                             disabled: model.copied,
                             element: tip.trigger(h.button),
                           })
-                            .attr("aria-label", copyLabel)
+                            .attr("aria-label", model.copied ? m(msg("Copied")) : copyLabel)
                             .children(
                               model.copied
                                 ? LucideIcon(h, Check, { size: 12 }).attr(
