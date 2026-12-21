@@ -212,6 +212,11 @@ export interface SourceControlHostCredentials {
   readonly newTokenUrl: (host: string) => string;
   /** Signing in through the forge's own app instead of a token or CLI login. */
   readonly appSignIn?: SourceControlAppSignIn;
+  /**
+   * The CLI holds several logins per host and the server reads each repository as the one
+   * `hostAccountsFor` picks, so Settings can choose a login per owner and per repository.
+   */
+  readonly accountRules?: boolean;
 }
 
 /**
@@ -233,10 +238,42 @@ export const SourceControlHostName = TrimmedNonEmptyString.pipe(
   Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
 );
 
+/** An owner, or an `owner/name` repository, lowercased on decode: forges treat case as one. */
+const AccountRuleKey = TrimmedNonEmptyString.pipe(
+  Schema.decodeTo(Schema.String, SchemaTransformation.toLowerCase()),
+);
+
 export const HostAccountChoice = Schema.Struct({
   account: Schema.optionalKey(TrimmedNonEmptyString),
   enabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The login that reads each owner's repositories, overriding `account` for them. */
+  owners: Schema.optionalKey(Schema.Record(AccountRuleKey, TrimmedNonEmptyString)),
+  /** The login that reads one `owner/name` repository, overriding its owner's. */
+  repositories: Schema.optionalKey(Schema.Record(AccountRuleKey, TrimmedNonEmptyString)),
 });
+
+/**
+ * The logins Settings choose for a repository on a host, given as `owner/name` or just its owner,
+ * most specific first: the repository's own rule, its owner's, then the host's pinned account.
+ * None leaves the choice to the CLI; a login the CLI no longer holds gives way to the next.
+ */
+export function hostAccountsFor(
+  choice: HostAccountChoice | undefined,
+  repository: string | null | undefined,
+): ReadonlyArray<string> {
+  const key = repository?.trim().toLowerCase();
+  const owner = key?.split("/")[0];
+  const chosen = [
+    key && key.includes("/") && choice?.repositories && Object.hasOwn(choice.repositories, key)
+      ? choice.repositories[key]
+      : undefined,
+    owner && choice?.owners && Object.hasOwn(choice.owners, owner)
+      ? choice.owners[owner]
+      : undefined,
+    choice?.account,
+  ].filter((account): account is string => account !== undefined);
+  return [...new Set(chosen)];
+}
 export type HostAccountChoice = typeof HostAccountChoice.Type;
 
 /** Per-hostname settings of a host with `credentials`, keyed by lower-case hostname. */
@@ -336,10 +373,16 @@ export interface SourceControlDefinition {
   };
   /** True when the host renders a single newline in change request text as a line break. */
   readonly hardLineBreaks?: boolean;
+  /**
+   * True for a root-relative path in change request text that the host resolves against the
+   * repository's web URL rather than its origin.
+   */
+  readonly isRepositoryRelativePath?: (path: string) => boolean;
   /** True when the host's change request activity carries no review verdicts, so who approved is unknown. */
   readonly omitsReviewVerdicts?: boolean;
   /** Where the host lists a change request's checks. Absent means the change request's own page. */
   readonly changeRequestChecksUrl?: (changeRequestUrl: string) => string;
+  readonly changeRequestArtifactsUrl?: (changeRequestUrl: string) => string | null;
   /**
    * The actions a server too old to report `capabilities.actions` could still take on this host's
    * change requests. Absent means none.

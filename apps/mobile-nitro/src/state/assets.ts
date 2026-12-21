@@ -34,8 +34,7 @@ const revisionedAssetUrl = makeRevisionedAssetUrlFamily(assetEnvironment.createU
 
 /** A project's favicon URL, shared by every row that shows the project. */
 export const projectFaviconUrlAtom = createProjectFaviconUrlAtomFamily({
-  createUrl: assetEnvironment.createUrl,
-  preparedConnection: environmentSession.preparedConnectionValueAtom,
+  runtime: connectionAtomRuntime,
 });
 
 function useAssetUrlQuery(

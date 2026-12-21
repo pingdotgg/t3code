@@ -137,6 +137,10 @@ function PdfFilePreviewSession(props: {
           <FilePasswordPrompt
             incorrect={passwordPrompt.incorrect}
             onSubmit={(submitted) => {
+              if (submitted === props.password) {
+                setPasswordPrompt({ incorrect: true });
+                return;
+              }
               props.onPasswordSubmit(submitted);
               setPasswordPrompt(null);
               setLoading(true);

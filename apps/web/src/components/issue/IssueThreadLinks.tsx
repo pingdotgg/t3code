@@ -19,10 +19,10 @@ import { appAtomRegistry } from "~/rpc/atomRegistry";
 import {
   useAnyEnvironmentHiding,
   useEnvironmentThreadRefs,
-  useServerConfigs,
-  useQuietThreadShell,
+  useQuietThreadShellSelector,
 } from "~/state/entities";
 import { issueEnvironment } from "~/state/issues";
+import { environmentPresentations } from "~/state/presentation";
 import { useEnvironmentQuery } from "~/state/query";
 import { useEnvironmentScope } from "~/state/session";
 import { environmentThreadShells, threadEnvironment } from "~/state/threads";
@@ -52,21 +52,31 @@ export function IssueThreadLinks({
 }) {
   const m = useMessages();
   const gt = useGT();
-  const thread = useQuietThreadShell(threadRef?.environmentId === environmentId ? threadRef : null);
-  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
-  const listsThreads =
-    useServerConfigs().get(environmentId)?.environment.capabilities.issueLinkedThreads === true;
-  const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
-  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
-  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
-  const hidingAnywhere = useAnyEnvironmentHiding();
-  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const key = {
     tracker: reference.tracker,
     host: reference.host,
     scope: reference.scope,
     key: reference.key,
   };
+  const sameEnvThreadRef = threadRef?.environmentId === environmentId ? threadRef : null;
+  const linkState = useQuietThreadShellSelector(sameEnvThreadRef, (shell) => {
+    if (shell === null) return "missing" as const;
+    return (shell.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key))
+      ? ("linked" as const)
+      : ("unlinked" as const);
+  });
+  const threadExists = linkState !== "missing";
+  const linkedHere = linkState === "linked";
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const listsThreads = useAtomValue(
+    environmentPresentations.serverConfigsAtom,
+    (configs) => configs.get(environmentId)?.environment.capabilities.issueLinkedThreads === true,
+  );
+  const link = useAtomCommand(threadEnvironment.linkIssue, { reportFailure: false });
+  const unlink = useAtomCommand(threadEnvironment.unlinkIssue, { reportFailure: false });
+  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hidingAnywhere = useAnyEnvironmentHiding();
+  const loadedThreadRefs = useEnvironmentThreadRefs(environmentId);
   const relationsAtom = issueEnvironment.linkedThreads({ environmentId, input: key });
   const relations = useEnvironmentQuery(listsThreads ? relationsAtom : null);
   // Retain the last count while refresh temporarily clears query data.
@@ -78,7 +88,6 @@ export function IssueThreadLinks({
   const [pickerOpen, setPickerOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
-  const linkedHere = (thread?.issues ?? []).some((existing) => threadIssueKeysEqual(existing, key));
   const changeLink = async (threadId: ThreadId, remove: boolean) => {
     if (pending) return;
     setPending(true);
@@ -164,18 +173,18 @@ export function IssueThreadLinks({
               size="icon-xs"
               variant="ghost"
               aria-label={linkedHere ? gt`Unlink from thread` : gt`Link to thread`}
-              aria-pressed={thread === null ? undefined : linkedHere}
+              aria-pressed={!threadExists ? undefined : linkedHere}
               disabled={pending}
               onClick={() => {
-                if (thread === null) setPickerOpen(true);
-                else void changeLink(thread.id, linkedHere);
+                if (!threadExists || sameEnvThreadRef === null) setPickerOpen(true);
+                else void changeLink(sameEnvThreadRef.threadId, linkedHere);
               }}
             />
           }
           label={
             linkedHere ? (
               <T>Unlink from this thread</T>
-            ) : thread === null ? (
+            ) : !threadExists ? (
               gt`Link to thread`
             ) : (
               <T>Link to this thread</T>
