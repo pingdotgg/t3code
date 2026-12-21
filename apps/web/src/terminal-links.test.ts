@@ -1137,6 +1137,30 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    [
+      "my dir/a.js:2:1 lint/style/useConst  FIXABLE  ━━━━━━━━━━━━━━━━━━━━",
+      "my dir/a.js:2:1",
+      ["dir/a.js:2:1"],
+    ],
+    [
+      "/tmp/my dir/p.js:1:7 parse ━━━━━━━━━━━━━━━━━━━━",
+      "/tmp/my dir/p.js:1:7",
+      ["/tmp/my", "dir/p.js:1:7"],
+    ],
+    ["src/my dir/f.ts format ━━━━━━━━━━━━━━━━━━━━", "src/my dir/f.ts", ["src/my", "dir/f.ts"]],
+  ])(
+    "opens the spaced file of the Biome diagnostic header %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      const [link] = extractTerminalLinks(line);
+      expect([link?.text, link?.start, (link?.inner ?? []).map((path) => path.text)]).toEqual([
+        text,
+        line.indexOf(text),
+        inner,
+      ]);
+    },
+  );
+
+  it.each([
     ["./spec/my dir/a_spec.rb:2", ["./spec/my", "dir/a_spec.rb:2"]],
     ["/tmp/spec/my dir/a_spec.rb:2", ["/tmp/spec/my", "dir/a_spec.rb:2"]],
   ])("opens the spaced spec of the RSpec rerun line for %j at its line", (text, inner) => {
