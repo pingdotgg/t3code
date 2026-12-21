@@ -2012,13 +2012,13 @@ export const makeClaudeQueryRunner = (
         );
       const retry = (name: string, config: unknown) =>
         input.retryMcpInBackground?.(stdioStartupKeys?.get(name) ?? mcpStartupKey(name, config));
-      // setMcpServers waits for the entire batch. Start only previous failures in
-      // initialize. With --sdk-url the SDK uses argv even for explicit initialize delivery.
+      // Claude can block the first prompt even on an unawaited setMcpServers for late
+      // routes. With --sdk-url the SDK uses argv even for explicit initialize delivery.
       const background =
         input.retryMcpInBackground &&
         !Object.hasOwn(options.extraArgs ?? {}, "sdk-url") &&
         !options.executableArgs?.some((arg) => arg.startsWith("--sdk-url"))
-          ? Object.entries(mcpServers ?? {}).filter(
+          ? Object.entries({ ...mcpServers, ...stdio?.late }).filter(
               ([name, config]) => name !== CLAUDE_T3_MCP_SERVER && retry(name, config),
             )
           : [];
@@ -2105,8 +2105,12 @@ export const makeClaudeQueryRunner = (
                   const onStartupPhase = input.onStartupPhase ?? (() => Effect.void);
                   yield* onStartupPhase("mcp");
                   const foreground = { ...mcpServers };
+                  const late = stdio?.late && { ...stdio.late };
                   if (initialized?.mcp_servers_applied) {
-                    for (const [name] of background) delete foreground[name];
+                    for (const [name] of background) {
+                      delete foreground[name];
+                      delete late?.[name];
+                    }
                   }
                   // A resume also waits for file and plugin servers. Claude's blocking
                   // switch cannot exempt one, so check only while another is pending.
@@ -2139,11 +2143,9 @@ export const makeClaudeQueryRunner = (
                     // A timed-out registration reopens the CLI, which boots before it registers again.
                     Effect.ensuring(Effect.suspend(() => onStartupPhase(undefined))),
                   );
-                  if (stdio?.late && !processExited) {
+                  if (late && Object.keys(late).length > 0 && !processExited) {
                     // User commands normally connect without holding up the first turn.
-                    void queryRuntime
-                      .setMcpServers({ ...foreground, ...stdio.late })
-                      .catch(() => {});
+                    void queryRuntime.setMcpServers({ ...foreground, ...late }).catch(() => {});
                   }
                   if (failed.length > 0) {
                     yield* Effect.logWarning("orchestration-v2.claude-mcp-servers-unavailable", {
