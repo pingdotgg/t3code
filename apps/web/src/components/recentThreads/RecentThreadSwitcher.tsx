@@ -102,10 +102,12 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const openableThreadKeys = () => {
     const needsYouOnly = getClientSettings().recentThreadsNeedYouOnly;
     const now = new Date().toISOString();
-    const active = registry
+    const visible = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
-      .filter((t) => t.archivedAt === null && (!needsYouOnly || threadNeedsYou(t, now)));
-    const moved = movedThreadCopyKeys(active);
+      .filter((t) => t.archivedAt === null);
+    // A moved thread's copy counts even when its continuation is filtered out below.
+    const moved = movedThreadCopyKeys(visible);
+    const active = visible.filter((t) => !needsYouOnly || threadNeedsYou(t, now));
     return new Set(
       active
         .filter((t) => !moved.has(threadKey(scopeThreadRef(t.environmentId, t.id))))
