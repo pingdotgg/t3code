@@ -8,13 +8,18 @@ import { Image, Text, View } from "nitro-ui-renderer";
 
 import { useMessages } from "../../i18n/messages.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useAssetUrlState } from "../../state/assets.ts";
+import { useImageAssetUrlState } from "../../state/assets.ts";
 import { environmentThreadDetails, projectAtomOrNone } from "../../state/threads.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
+import {
+  clampImageDisplaySize,
+  viewedImageCacheKey,
+  viewedImageColumnWidth,
+} from "./embedWidth.logic.ts";
 import { TIMELINE_GUTTER, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openImagePreview } from "../files/openImagePreview.ts";
 
@@ -57,17 +62,7 @@ export function rememberImageDimensions(
 
 /** apps/mobile's resolveMarkdownImageDisplaySize, else its 16:9 placeholder. */
 export function displaySize(width: number, source: ImageDimensions | undefined) {
-  const maxWidth = Math.min(width, MAX_SIDE);
-  if (source === undefined || source.width <= 0 || source.height <= 0) {
-    return { width: maxWidth, height: Math.round((maxWidth * 9) / 16) };
-  }
-  const scale = Math.min(
-    1,
-    width / source.width,
-    MAX_SIDE / source.width,
-    MAX_SIDE / source.height,
-  );
-  return { width: Math.round(source.width * scale), height: Math.round(source.height * scale) };
+  return clampImageDisplaySize(width, source, MAX_SIDE);
 }
 
 export function ViewedImage(props: {
@@ -77,8 +72,8 @@ export function ViewedImage(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const state = useAssetUrlState(props.environmentId, props.asset.resource);
-  const cacheKey = `${props.environmentId}:${props.asset.resource.path}`;
+  const state = useImageAssetUrlState(props.environmentId, props.asset.resource);
+  const cacheKey = viewedImageCacheKey(props.environmentId, props.asset.resource);
   if (state._tag === "Success" && state.imageDimensions !== undefined) {
     rememberImageDimensions(cacheKey, state.imageDimensions);
   }
@@ -130,11 +125,16 @@ export function ViewedImages(props: {
     projectAtomOrNone(environmentId, thread?.projection.thread.projectId),
   );
   const workspaceRoot = worktreePath ?? project?.workspaceRoot ?? null;
-  const width = Math.floor((useTimelineEmbedWidth() - GAP) / 2);
-  const resolved = props.images.map((entry) => ({
-    ...entry,
-    asset: entry.pending ? null : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
-  }));
+  const width = viewedImageColumnWidth(useTimelineEmbedWidth(), GAP);
+  const resolved = props.images
+    .map((entry) => ({
+      ...entry,
+      asset: entry.pending
+        ? null
+        : resolveViewedImageAsset(entry.path, { threadId, workspaceRoot }),
+    }))
+    .filter((entry) => entry.asset !== null || entry.pending);
+  if (resolved.length === 0) return null;
   const galleryItems: ReadonlyArray<ImageGalleryItem> = resolved.flatMap((entry) =>
     entry.asset !== null && !/\.svg$/i.test(entry.path)
       ? [{ title: fileBasename(entry.path), resource: entry.asset.resource }]

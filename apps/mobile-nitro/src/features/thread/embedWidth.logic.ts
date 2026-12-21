@@ -27,3 +27,45 @@ export function computeThreadContentInsets(input: {
     contentWidth: Math.max(0, usableWidth - extra * 2),
   };
 }
+
+export function viewedImageColumnWidth(embedWidth: number, gap: number): number {
+  return Number.isFinite(embedWidth) && Number.isFinite(gap)
+    ? Math.max(0, Math.floor((embedWidth - gap) / 2))
+    : 0;
+}
+
+export function clampImageDisplaySize(
+  width: number,
+  source: { readonly width: number; readonly height: number } | undefined,
+  maxSide = 480,
+): { readonly width: number; readonly height: number } {
+  const safeWidth = Number.isFinite(width) ? Math.max(0, width) : 0;
+  const safeMaxSide = Number.isFinite(maxSide) ? Math.max(0, maxSide) : 0;
+  const maxWidth = Math.min(safeWidth, safeMaxSide);
+  if (
+    source === undefined ||
+    !Number.isFinite(source.width) ||
+    !Number.isFinite(source.height) ||
+    source.width <= 0 ||
+    source.height <= 0
+  ) {
+    return { width: maxWidth, height: Math.round((maxWidth * 9) / 16) };
+  }
+  const scale = Math.min(
+    1,
+    safeWidth / source.width,
+    safeMaxSide / source.width,
+    safeMaxSide / source.height,
+  );
+  return {
+    width: Math.round(source.width * scale),
+    height: Math.round(source.height * scale),
+  };
+}
+
+export function viewedImageCacheKey(
+  environmentId: string,
+  resource: { readonly _tag: string; readonly threadId?: string; readonly path: string },
+): string {
+  return `${environmentId}:${resource._tag}:${resource.threadId ?? ""}:${resource.path}`;
+}
