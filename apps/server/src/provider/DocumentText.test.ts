@@ -694,6 +694,11 @@ describe("DocumentText", () => {
           "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
         ],
         [
+          "encoded-cell-breaks",
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl A\u10?B\cell C\'0dD\cell\row\pard E\u10?F}`,
+          "A B\tC D\t\nE\nF",
+        ],
+        [
           "leading-empty-cell",
           String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
           "\tQ1\tQ2\t\nRevenue\t100\t200",
@@ -773,6 +778,11 @@ describe("DocumentText", () => {
         }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
+        if (name === "encoded-cell-breaks") {
+          const stale = path + "-v16.txt";
+          NodeFS.writeFileSync(stale, "A\nB\tC\rD\t\nE\nF");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
@@ -2033,6 +2043,7 @@ describe("DocumentText", () => {
             '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
             "<office:body><office:text>" +
             '<text:h text:outline-level="1"/>' +
+            '<text:h text:outline-level="-1">Report</text:h>' +
             '<text:h text:outline-level="2">Revenue</text:h>' +
             "<text:p>Q4 summary.</text:p>" +
             "</office:text></office:body></office:document-content>",
@@ -2040,7 +2051,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(odtPath, Buffer.concat([...odt.local, ...odt.central, odt.end]));
         const staleOdt = odtPath + "-v12.txt";
         NodeFS.writeFileSync(staleOdt, "# \n## Revenue\nQ4 summary.");
-        const expectedOdt = "## Revenue\nQ4 summary.";
+        const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
         expect(odtSidecar).toBe(odtPath + "-v23.txt");
