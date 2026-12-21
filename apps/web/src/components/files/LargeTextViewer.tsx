@@ -166,10 +166,21 @@ export default function LargeTextViewer(props: {
             // Keeps the painted first screen until the worker's own pages replace it.
             prefetched = false;
             pending.current.clear();
+            const stale: number[] = [];
             for (const index of [0, 1]) {
-              if (index * PREVIEW_PAGE_ROWS >= result.count) break;
-              pending.current.add(index);
-              engine.postMessage({ type: "page", index }, []);
+              if (index * PREVIEW_PAGE_ROWS >= result.count) stale.push(index);
+              else {
+                pending.current.add(index);
+                engine.postMessage({ type: "page", index }, []);
+              }
+            }
+            if (stale.length) {
+              setPages((old) => {
+                if (!stale.some((index) => old.has(index))) return old;
+                const next = new Map(old);
+                for (const index of stale) next.delete(index);
+                return next;
+              });
             }
           }
           setMeta(result);

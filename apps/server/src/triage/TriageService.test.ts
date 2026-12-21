@@ -3,6 +3,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { GitCommandError } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -130,8 +131,69 @@ it.effect("removes clean clones of earlier builds from the source cache", () =>
     const { triage } = yield* makeTriage();
 
     yield* triage.prepare({ client: {} });
+    yield* triage.drain;
 
     assert.deepEqual((yield* fs.readDirectory(source)).toSorted(), [RELEASE_COMMIT]);
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("opens triage without waiting to check or remove clones of earlier builds", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const source = `${config.baseDir}/source`;
+    yield* fs.makeDirectory(`${source}/${RELEASE_COMMIT}/.git`, { recursive: true });
+    yield* fs.makeDirectory(`${source}/24a5119/.git`, { recursive: true });
+    // Held until triage opens: on large clones this check takes seconds.
+    const staleCheckDone = yield* Deferred.make<void>();
+    const { triage } = yield* makeTriage((command) =>
+      command === "status"
+        ? Deferred.await(staleCheckDone).pipe(Effect.as(""))
+        : Effect.succeed(
+            command === "ls-remote"
+              ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
+              : command === "rev-parse"
+                ? `${RELEASE_COMMIT}\n`
+                : "",
+          ),
+    );
+
+    const { prompt } = yield* triage.prepare({ client: {} });
+    yield* Deferred.succeed(staleCheckDone, undefined);
+
+    assert.include(prompt, "triage-playbook.md");
+  }).pipe(Effect.provide(TestLayer)),
+);
+
+it.effect("keeps a clone a later session reused while the prune was checking it", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const source = `${config.baseDir}/source`;
+    const [first, second] = ["1111111", "2222222"];
+    yield* fs.makeDirectory(`${source}/${first}/.git`, { recursive: true });
+    yield* fs.makeDirectory(`${source}/${second}/.git`, { recursive: true });
+    const mains = [first, second];
+    const checking = yield* Deferred.make<void>();
+    const reused = yield* Deferred.make<void>();
+    const { triage } = yield* makeTriage((command, input) =>
+      command === "ls-remote"
+        ? Effect.succeed(`${mains.shift()}\trefs/heads/main\n`)
+        : command === "status"
+          ? Deferred.succeed(checking, undefined).pipe(
+              Effect.andThen(Deferred.await(reused)),
+              Effect.as(""),
+            )
+          : Effect.succeed(command === "rev-parse" ? `${input.cwd.split("/").at(-1)}\n` : ""),
+    );
+
+    yield* triage.prepare({ client: {} });
+    yield* Deferred.await(checking);
+    yield* triage.prepare({ client: {} });
+    yield* Deferred.succeed(reused, undefined);
+    yield* triage.drain;
+
+    assert.isTrue(yield* fs.exists(`${source}/${second}`));
   }).pipe(Effect.provide(TestLayer)),
 );
 
@@ -206,6 +268,7 @@ it.effect("keeps clones of earlier builds that hold local work", () =>
     );
 
     yield* triage.prepare({ client: {} });
+    yield* triage.drain;
 
     assert.deepEqual(
       (yield* fs.readDirectory(source)).toSorted(),
