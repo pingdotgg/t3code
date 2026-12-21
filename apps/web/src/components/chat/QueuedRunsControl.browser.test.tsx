@@ -275,3 +275,30 @@ it("shows model mentions in a queued message as chips", async () => {
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
 });
+
+it("lets a queued voice recording be played", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:voice"), userMessageId: "message:voice" },
+        text: "",
+        attachments: [
+          {
+            type: "file",
+            id: "attachment:voice",
+            name: "recording-1700000000000.wav",
+            mimeType: "audio/wav",
+            sizeBytes: 32_044,
+          },
+        ],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect.element(page.getByRole("button", { name: "Play recording" })).toBeVisible();
+});
