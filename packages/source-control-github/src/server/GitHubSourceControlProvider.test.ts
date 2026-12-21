@@ -165,6 +165,8 @@ function harness(input: {
   readonly resolved?: string;
   readonly gitFailure?: unknown;
   readonly originUrls?: string;
+  /** What `git remote get-url` prints: the remote's URL after `url.<base>.insteadOf`. */
+  readonly fetchedUrl?: string;
 }) {
   const git: Array<readonly [string, unknown]> = [];
   const graphqlCalls: Array<GraphQlCall> = [];
@@ -180,7 +182,11 @@ function harness(input: {
       Effect.sync(() => {
         git.push(["execute", args.args]);
         return processOutput(
-          args.args[0] === "config" ? (input.originUrls ?? "git@github.com:acme/web.git\n") : "",
+          args.args[0] === "config"
+            ? (input.originUrls ?? "git@github.com:acme/web.git\n")
+            : args.args[0] === "remote" && args.args[1] === "get-url"
+              ? (input.fetchedUrl ?? "")
+              : "",
         );
       }),
     resolvePrimaryRemoteName: () => Effect.succeed("origin"),
@@ -362,6 +368,58 @@ describe("GitHubSourceControlProvider repository resolution", () => {
         assert.deepStrictEqual(hosts, ["github.com repos/acme/web", "github.com repos/acme/web"]);
       }).pipe(Effect.provide(layer));
     },
+  );
+});
+
+describe("GitHubSourceControlProvider remote web host", () => {
+  const remoteUrl = "https://github.com/acme/web.git";
+  const resolveWith = (fetchedUrl: string) => {
+    const { layer } = harness({
+      remotes: remotesOutput(["origin", remoteUrl]),
+      fetchedUrl,
+      api: {
+        // Signed in to github.com and two proxies; not to the mirrors.
+        credential: (host) =>
+          ["github.com", "github.proxy.example", "git.acme.test:8443"].includes(host)
+            ? Effect.succeed({ token: Redacted.make("token"), fingerprint: `${host}:token` })
+            : Effect.fail(new GitHubCredentials.GitHubNotSignedInError({ host })),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const resolveWebHost = gh.resolveRemoteWebHost;
+      assert.ok(resolveWebHost);
+      return yield* resolveWebHost({
+        cwd: "/repo",
+        context: { ...githubContext("github.com"), remoteUrl },
+        resolveContext: () => Effect.succeed(null),
+      });
+    }).pipe(Effect.provide(layer));
+  };
+
+  it.effect("reads a remote rewritten by insteadOf through the HTTPS host git fetches from", () =>
+    Effect.gen(function* () {
+      for (const [fetched, host] of [
+        ["https://github.proxy.example/acme/web.git\n", "github.proxy.example"],
+        ["https://git.acme.test:8443/acme/web.git\n", "git.acme.test:8443"],
+        // A fetch-only mirror without a credential keeps the configured host, whatever its name.
+        ["https://mirror.acme.test/acme/web.git\n", "github.com"],
+        ["https://github.mirror.example/acme/web.git\n", "github.com"],
+      ] as const) {
+        assert.strictEqual(yield* resolveWith(fetched), host, fetched);
+      }
+    }),
+  );
+
+  it.effect("keeps the configured host when insteadOf only switches to SSH", () =>
+    Effect.gen(function* () {
+      for (const fetched of [
+        "ssh://git@ssh.github.com:443/acme/web.git\n",
+        "git+ssh://git@ssh.github.com:443/acme/web.git\n",
+      ]) {
+        assert.strictEqual(yield* resolveWith(fetched), "github.com", fetched);
+      }
+    }),
   );
 });
 
