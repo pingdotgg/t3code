@@ -20,6 +20,7 @@ import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import { useIsFocused } from "../../lib/screenState.ts";
 import { onAppStateChange } from "../../platform/deviceSignals.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import {
@@ -61,6 +62,7 @@ import { Composer } from "../thread/Composer.tsx";
 import { useNewChatContext } from "./newChatContext.ts";
 import { ProjectCloneBanner } from "./ProjectCloneBanner.tsx";
 import { useDraftGitMenu } from "./useDraftGitMenu.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const NO_SETTINGS = Atom.make<ComposerSettings>({});
@@ -135,7 +137,8 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const { draft } = props;
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const [submitting, setSubmitting] = useState(false);
   const [openingScratch, setOpeningScratch] = useState(false);
@@ -146,7 +149,21 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   // A sent draft keeps this layout until the thread replaces it, so the hero never returns.
   const editing =
     (focused || submitting) && (posture === "duo-folded" || posture === "duo-unfolded-landscape");
-  const openingScratchRef = useRef(false);
+  const pendingScratchRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      if (pendingScratchRef.current === null) return;
+      pendingScratchRef.current.abort();
+      pendingScratchRef.current = null;
+      setOpeningScratch(false);
+    };
+    const offBlur = navigation.addListener("blur", cancel);
+    return () => {
+      offBlur();
+      pendingScratchRef.current?.abort();
+      pendingScratchRef.current = null;
+    };
+  }, [navigation]);
   const context = useNewChatContext(draft);
   const {
     target,
@@ -166,15 +183,17 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
   const cloning = clone !== null && clone !== "pending" && clone.phase !== "done";
   const environmentReady = environmentId !== null && readEnvironmentReady(environmentId);
   const gitMenu = useDraftGitMenu(isScratchDraft ? null : project, navigation);
-  // The model chip and picker read the draft's project for its default model.
+  const screenFocused = useIsFocused();
+  // The model chip and picker read the draft's project for its default model. A pushed picker may
+  // be choosing No project, so the fallback waits until this screen is focused again.
   useEffect(() => {
-    if (draft.projectId === null && fallbackProject !== null) {
+    if (draft.projectId === null && fallbackProject !== null && screenFocused && !openingScratch) {
       updateNewChat({
         environmentId: fallbackProject.environmentId,
         projectId: fallbackProject.id,
       });
     }
-  }, [draft.projectId, fallbackProject]);
+  }, [draft.projectId, fallbackProject, screenFocused, openingScratch]);
 
   const projectId = project?.id;
   const draftKey = `${environmentId}:${draft.threadId}`;
@@ -243,17 +262,28 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
     navigation.push("AddProject", environmentId === null ? undefined : { environmentId });
   };
   const selectScratch = async () => {
-    if (environmentId === null || !scratchReady || openingScratchRef.current) return;
-    openingScratchRef.current = true;
+    if (
+      environmentId === null ||
+      !scratchReady ||
+      !navigation.isFocused() ||
+      pendingScratchRef.current !== null ||
+      appAtomRegistry.get(newChatDraftAtom) !== draft
+    ) {
+      return;
+    }
+    const request = new AbortController();
+    pendingScratchRef.current = request;
     setOpeningScratch(true);
     const result = await runAtomCommand(
       appAtomRegistry,
       projectEnvironment.openScratch,
       { environmentId, input: {} },
-      { reportFailure: false },
+      { reportFailure: false, signal: request.signal },
     );
-    openingScratchRef.current = false;
+    if (request.signal.aborted || pendingScratchRef.current !== request) return;
+    pendingScratchRef.current = null;
     setOpeningScratch(false);
+    if (!navigation.isFocused() || appAtomRegistry.get(newChatDraftAtom) !== draft) return;
     if (result._tag === "Failure") {
       if (!isAtomCommandInterrupted(result)) {
         const error = squashAtomCommandFailure(result);
@@ -312,6 +342,10 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       });
       if (result.failure !== null) {
         setSubmitting(false);
+        if (result.discardDraft) {
+          resetNewChat({ ...effective, environmentId: null, projectId: null });
+          return null;
+        }
         return result.failure;
       }
       if (result.queued || environmentId === null) {
@@ -610,7 +644,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       {threadRef === null || project === null ? null : (
         <Composer
           threadRef={threadRef}
-          bottomInset={insets.bottom}
+          bottomInset={bottomInset}
           placeholder={m(msg("Ask anything"))}
           accessory={accessory}
           onFocusChange={setFocused}

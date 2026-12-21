@@ -1,4 +1,5 @@
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
+import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -10,6 +11,7 @@ import {
   type ThreadTurnSubagents,
 } from "@t3tools/client-runtime/state/thread-subagents";
 import type { SubagentWorkflowGroup } from "@t3tools/client-runtime/state/subagentRuntime";
+import { threadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import {
   isOrchestrationV2WorkActive,
   type EnvironmentId,
@@ -24,7 +26,7 @@ import { deriveSubagentElapsedMs } from "@t3tools/shared/orchestrationTiming";
 import { formatDuration, formatLiveDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import * as DateTime from "effect/DateTime";
-import { Atom } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 import * as Haptics from "expo-haptics";
 import { part, plural, T, useGT, useMessages, Var } from "gt-react-native";
 import { use, useState } from "react";
@@ -229,6 +231,7 @@ const EMPTY_DESCENDANT_SUBAGENTS_ATOM = Atom.make<ReadonlyArray<OrchestrationV2T
 const EMPTY_THREAD_SHELL_ATOM = Atom.make<EnvironmentThreadShell | null>(null).pipe(
   Atom.withLabel("mobile-thread-running-subagents:empty"),
 );
+const NO_FAMILY_READ_ATOM = Atom.make(AsyncResult.initial());
 const NO_FAMILY_MOUNT_ATOM = Atom.make(null).pipe(
   Atom.withLabel("mobile-thread-family-mount:empty"),
 );
@@ -251,6 +254,12 @@ export function useThreadTurnSubagents(target: AgentsTarget | null): ThreadTurnS
 
 export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
   useMountThreadFamily(target, "badge");
+  const familySettled = useAtomValue(
+    target === null
+      ? NO_FAMILY_READ_ATOM
+      : threadFamilies.familyAtom(target.environmentId, target.threadId),
+    (result) => threadFamilyRead(result) === "settled",
+  );
   const subagentsSource = useAtomValue(
     target === null
       ? EMPTY_SUBAGENTS_SOURCE_ATOM
@@ -273,6 +282,7 @@ export function useThreadHasSubagents(target: AgentsTarget | null): boolean {
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
+    childShellsComplete: familySettled,
   });
 }
 
@@ -288,6 +298,9 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
   const messages = useMessages();
 
   useMountThreadFamily(target, "sheet");
+  const familyReadState = threadFamilyRead(
+    useAtomValue(threadFamilies.familyAtom(target.environmentId, target.threadId)),
+  );
 
   const subagentsSource = useAtomValue(environmentThreadDetails.subagentsSourceAtom(target));
   const descendantShells = useAtomValue(environmentThreadShells.descendantSubagentsAtom(target));
@@ -312,6 +325,7 @@ export function ThreadAgentsSheet(props: ThreadAgentsSheetProps) {
     currentThreadId: target.threadId,
     projection: subagentsSource,
     shells: descendantShells,
+    childShellsComplete: familyReadState === "settled",
     resolve: messages,
   });
   const reachSubagents = [
@@ -746,6 +760,7 @@ export function useSubagentElapsed(
     tickSeconds && running && timing.startedAt ? DateTime.toEpochMillis(timing.startedAt) : null,
   );
   const messages = useMessages();
+  const locale = useFormattingLocale();
   const elapsedMs = deriveSubagentElapsedMs(
     {
       status: timing.status,
@@ -755,5 +770,7 @@ export function useSubagentElapsed(
     nowMs,
   );
   if (elapsedMs === null || (!running && elapsedMs === 0)) return null;
-  return running ? formatLiveDuration(elapsedMs, messages) : formatDuration(elapsedMs, messages);
+  return running
+    ? formatLiveDuration(elapsedMs, messages, locale)
+    : formatDuration(elapsedMs, messages);
 }
