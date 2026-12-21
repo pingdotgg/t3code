@@ -11,7 +11,7 @@ import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
-import type { ProjectionStoreV2 } from "./ProjectionStore.ts";
+import type { ProjectionStoreV2, RestoreIsolationThread } from "./ProjectionStore.ts";
 import type * as ProjectStore from "./ProjectStore.ts";
 
 const UNFINISHED_RUN_STATUSES = new Set(["queued", "preparing", "starting", "running", "waiting"]);
@@ -75,13 +75,13 @@ const makePathResolver = (fileSystem: FileSystem.FileSystem, path: Path.Path) =>
 };
 
 const subagentAncestors = (
-  candidate: OrchestrationV2ThreadShell,
+  candidate: RestoreIsolationThread,
   rootThreadId: OrchestrationV2AppThread["id"],
-  threadsById: ReadonlyMap<OrchestrationV2AppThread["id"], OrchestrationV2ThreadShell>,
+  threadsById: ReadonlyMap<OrchestrationV2AppThread["id"], RestoreIsolationThread>,
 ) => {
   const ancestors: OrchestrationV2AppThread["id"][] = [];
   const seen = new Set<string>();
-  let current: OrchestrationV2ThreadShell | undefined = candidate;
+  let current: RestoreIsolationThread | undefined = candidate;
   while (current !== undefined && !seen.has(current.id)) {
     seen.add(current.id);
     if (current.lineage.relationshipToParent !== "subagent") {
@@ -230,24 +230,24 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             resolve(repository.worktreePath),
           )),
         ];
-        const shell = yield* projections.getShellSnapshot();
+        // Only threads in this exact worktree can be exempt below, so only they need full shells.
+        const { threads, peers } = yield* projections.getRestoreIsolationThreads(
+          thread.id,
+          worktreePath,
+        );
         const scopeCwds = yield* projections.getCheckpointScopeCwds();
-        const threads = [...shell.threads, ...shell.archivedThreads];
         const threadsById = new Map(threads.map((candidate) => [candidate.id, candidate]));
+        const peersById = new Map(peers.map((peer) => [peer.id, peer]));
         const ancestorProviders = new Map<
           OrchestrationV2AppThread["id"],
           ReadonlyArray<OrchestrationV2ProviderThread>
         >();
-        const checkedPaths = new Set<string>();
-        const sessionCwds = yield* projections.getLiveSessionCwds();
-        for (const otherThread of threads) {
-          if (otherThread.id === thread.id || otherThread.deletedAt !== null) continue;
+        const isStoppedPeer = Effect.fnUntraced(function* (
+          otherThread: OrchestrationV2ThreadShell,
+          ancestors: ReturnType<typeof subagentAncestors>,
+        ) {
           // An idle side chat that only answered questions never touched the shared worktree.
-          if (
-            otherThread.lineage.sideChat === true &&
-            otherThread.activeRunId === null &&
-            otherThread.worktreePath === worktreePath
-          ) {
+          if (otherThread.lineage.sideChat === true && otherThread.activeRunId === null) {
             const { turnItems } = yield* projections.getThreadRecords(
               otherThread.id,
               ["turnItems"],
@@ -255,26 +255,29 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
                 turnItemTypes: ["command_execution", "file_change", "dynamic_tool"],
               },
             );
-            if (turnItems.length === 0) continue;
+            if (turnItems.length === 0) return true;
           }
-          // Only a stopped subagent in this worktree needs its runs, so most threads skip the read.
-          if (otherThread.worktreePath === worktreePath) {
-            const { ancestors, reachesRoot } = subagentAncestors(
-              otherThread,
-              thread.id,
-              threadsById,
-            );
-            if (
-              reachesRoot &&
-              (yield* isSettledSubagent({
-                otherThread,
-                ancestors,
-                projections,
-                ancestorProviders,
-              }))
-            ) {
-              continue;
-            }
+          // Only a stopped subagent in this worktree needs its runs.
+          if (!ancestors.reachesRoot) return false;
+          return yield* isSettledSubagent({
+            otherThread,
+            ancestors: ancestors.ancestors,
+            projections,
+            ancestorProviders,
+          });
+        });
+        const checkedPaths = new Set<string>();
+        const projectRoots = new Map<RestoreIsolationThread["projectId"], string | null>();
+        const sessionCwds = yield* projections.getLiveSessionCwds();
+        for (const otherThread of threads) {
+          if (otherThread.id === thread.id) continue;
+          const peer =
+            otherThread.worktreePath === worktreePath ? peersById.get(otherThread.id) : undefined;
+          if (
+            peer !== undefined &&
+            (yield* isStoppedPeer(peer, subagentAncestors(otherThread, thread.id, threadsById)))
+          ) {
+            continue;
           }
           const paths = [
             otherThread.worktreePath,
@@ -284,9 +287,14 @@ export const isCheckpointRestoreIsolated = Effect.fn("orchestrationV2.isCheckpoi
             ...(sessionCwds.get(otherThread.id) ?? []).map((session) => session.cwd),
           ].filter((value): value is string => value !== null);
           if (otherThread.worktreePath === null) {
-            const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
-            if (Option.isNone(project)) return false;
-            paths.push(project.value.workspaceRoot);
+            let root = projectRoots.get(otherThread.projectId);
+            if (root === undefined) {
+              const project = yield* projects.get(otherThread.projectId, { includeDeleted: true });
+              root = Option.isSome(project) ? project.value.workspaceRoot : null;
+              projectRoots.set(otherThread.projectId, root);
+            }
+            if (root === null) return false;
+            paths.push(root);
           }
           for (const candidate of paths) {
             if (checkedPaths.has(candidate)) continue;

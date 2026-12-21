@@ -27,6 +27,7 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
     "Check the logs.\n[!TIP] Keep this.",
   );
+  expect(readAloudText("> \\[!NOTE\\]\n> Check the logs.", true)).toBe("[!NOTE].\nCheck the logs.");
 });
 
 it("skips unreferenced footnotes without shifting the source of the following words", () => {
@@ -78,6 +79,8 @@ it("reads file chips as they show, and bare addresses as a person would say them
         "https://github.com/pingdotgg/t3code/pull/35910",
         "https://github.com/pingdotgg/t3code/commit/7ff4ccb5231f9e0a8d6c4b2e1f0a9b8c7d6e5f4a",
         "https://github.com/pingdotgg/t3code/blob/main/apps/web/src/index.css#L4",
+        "https://github.com/o/docs/blob/main/Release%20Notes.md",
+        "https://gitlab.com/o/r/-/blob/main/a%0Ab.md",
         "https://gitlab.com/group/sub/proj/-/merge_requests/7",
         "<https://t3.codes/docs>",
         "https://example.com/api/v2/users?filter=active",
@@ -88,7 +91,7 @@ it("reads file chips as they show, and bare addresses as a person would say them
       true,
     ),
   ).toBe(
-    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
+    "t3code pull request 35910, t3code commit 7ff4ccb, index.css in t3code, Release Notes.md in docs, a b.md in r, proj merge request 7, t3.codes/docs, example.com, labeled, [::1]/settings, example.com.",
   );
   const reply = "下载 https://example.com/api/v2。不要安装旧版。";
   expect(readAloudText(reply, true)).toBe(
@@ -258,6 +261,17 @@ it("cues a file's name and lines where its path holds them, and leaves out the w
   expect(word("line", true)?.cue).toEqual({ text: "line", occurrence: 0 });
   expect(word("20", true)?.cue).toEqual({ text: "20", occurrence: 1 });
   expect(word("app.ts", true)?.cue).toEqual({ text: "app.ts", occurrence: 1 });
+  // A reference link is read from its first definition, its said words cued like an inline link's.
+  const reference = "See [app.ts][a].\n\n[a]: src/app.ts#L12\n[a]: src/app.ts#L99";
+  const referenced = readAloudSpeech(reference, false);
+  expect(referenced.text).toBe("See app.ts line 12.");
+  const cue = (text: string) => {
+    const at = referenced.text.indexOf(text);
+    return readAloudPosition(referenced, at, at + text.length)?.word.cue;
+  };
+  expect(cue("app.ts")).toEqual({ text: "app.ts", occurrence: 0 });
+  expect(cue("12")).toEqual({ text: "12", occurrence: 0 });
+  expect(cue("line")).toBeNull();
 });
 
 it("leaves rendered formulas out of the cues a renderer searches its text for", () => {
@@ -273,6 +287,38 @@ it("leaves rendered formulas out of the cues a renderer searches its text for", 
   const plain = readAloudSpeech(markdown, true);
   const tex = plain.text.indexOf("$i$");
   expect(readAloudPosition(plain, tex, tex + 3)?.word.cue).toEqual({ text: "$i$", occurrence: 0 });
+});
+
+it("cues a decoded file name by the escapes the bare address shows", () => {
+  const markdown = "See https://github.com/o/docs/blob/main/caf%C3%A9.md for details.";
+  const speech = readAloudSpeech(markdown, true);
+  expect(speech.text).toBe("See café.md in docs for details.");
+  const name = speech.text.indexOf("café.md");
+  expect(readAloudPosition(speech, name, name + "café.md".length)?.word.cue).toEqual({
+    text: "caf%C3%A9.md",
+    occurrence: 0,
+  });
+  // Every word of a name with a space is cued by the whole name, not the branch it repeats.
+  const branch =
+    "See https://github.com/o/docs/blob/main/main%20file.md, then %E6%97%A5%20%E7%89%88.";
+  const words = readAloudSpeech(branch, true);
+  expect(words.text).toBe("See main file.md in docs, then %E6%97%A5%20%E7%89%88.");
+  for (const word of ["main", "file.md"]) {
+    const at = words.text.indexOf(word);
+    expect(readAloudPosition(words, at, at + word.length)?.word.cue).toEqual({
+      text: "main%20file.md",
+      occurrence: 0,
+    });
+  }
+  const japanese = readAloudSpeech(
+    "Open https://github.com/o/docs/blob/main/%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88 now.",
+    true,
+  );
+  const last = japanese.text.indexOf("版");
+  expect(readAloudPosition(japanese, last, last + 1)?.word.cue).toEqual({
+    text: "%E6%97%A5%E6%9C%AC%E8%AA%9E%20%E7%89%88",
+    occurrence: 0,
+  });
 });
 
 it("leaves key and emoji names out of the cues, since renderers show the symbols", () => {
@@ -406,6 +452,20 @@ it("matches the words beside a formula drawn as math", () => {
   expect(word && shown.slice(word.start, word.end)).not.toBe("over");
 });
 
+it("resyncs on the first equal run ahead, however far the shown text has drifted", () => {
+  const filler = (count: number) => Array.from({ length: count }, () => "aside").join(" ");
+  const markdown = "One two three four. Five six seven eight.";
+  const shown = `${filler(300)} One two zero. ${filler(300)} One two three four. ${filler(20)} Five six seven eight. Five six seven eight.`;
+  const speech = readAloudSpeech(markdown, true);
+  const locate = readAloudShownText(markdown, shown);
+  const at = (spoken: string) => {
+    const start = speech.text.indexOf(spoken);
+    return locate(readAloudPosition(speech, start, start + spoken.length)!).word?.start;
+  };
+  expect(at("three")).toBe(shown.indexOf("three"));
+  expect(at("six")).toBe(shown.indexOf("six"));
+});
+
 it("reads from a tapped word, else from the block of the line tapped", () => {
   const markdown = "Einstein wrote $E = mc^2$.\n\nNext paragraph.";
   const shown = "Einstein wrote \uFFFC.\nNext paragraph.";
@@ -491,6 +551,22 @@ it("splits long replies without losing content or cutting surrogate pairs", () =
     "هل فشل الاختبار؟نعم كان",
     "المنفذ مشغولا",
   ]);
+  expect(splitReadAloudText("Run the check on example.com now", 25)).toEqual([
+    "Run the check on",
+    "example.com now",
+  ]);
+  expect(splitReadAloudText('He said "Done." Then we left.', 14)).toEqual([
+    "He said",
+    '"Done."',
+    "Then we left.",
+  ]);
+  expect(splitReadAloudText("هل فشل الاختبار؟نعم كان المنفذ مشغولا", 16)).toEqual([
+    "هل فشل",
+    "الاختبار؟نعم",
+    "كان المنفذ",
+    "مشغولا",
+  ]);
+  expect(splitReadAloudText("よし。次「成功！」次", 8)).toEqual(["よし。", "次「成功！」次"]);
 });
 
 it("picks speech up from the start of a word's sentence, unless that runs too long", () => {
@@ -518,4 +594,107 @@ it("picks speech up from the start of a word's sentence, unless that runs too lo
     expect(readAloudSentenceStart(spoken, spoken.indexOf(word))).toBe(spoken.indexOf(sentence));
   const long = `${"word ".repeat(100)}end`;
   expect(readAloudSentenceStart(long, long.indexOf("end"))).toBe(long.indexOf("end"));
+});
+
+it("keeps words separate across raw HTML line breaks", () => {
+  const table = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
+  expect(readAloudText(table, true)).toBe("Step, Result.\nRun tests.\nFix lint, Done.");
+  const shown = "Step\nResult\nRun tests\nFix lint\nDone";
+  expect(readAloudSourceAtShown(table, shown, shown.indexOf("Fix"))).toBe(table.indexOf("Fix"));
+  expect(readAloudText("Alpha<br />Beta", true)).toBe("Alpha.\nBeta.");
+});
+
+it("reads a bare file path in prose as the chip it shows as, cued where the path holds it", () => {
+  const markdown = "See /home/me/.t3/app.ts:42, then **/home/me/b.ts#L4-L9** and /api/users.json.";
+  const speech = readAloudSpeech(markdown, false);
+  expect(speech.text).toBe("See app.ts line 42, then b.ts lines 4 to 9 and /api/users.json.");
+  const word = (text: string) => {
+    const at = speech.text.indexOf(text);
+    return readAloudPosition(speech, at, at + text.length)?.word;
+  };
+  expect(word("app.ts")).toEqual({
+    start: markdown.indexOf("app.ts"),
+    end: markdown.indexOf(":42"),
+    cue: { text: "app.ts", occurrence: 0 },
+  });
+  // The comma after the path stays with the last word said for it.
+  expect(word("42,")).toEqual({
+    start: markdown.indexOf("42"),
+    end: markdown.indexOf("42") + 3,
+    cue: { text: "42,", occurrence: 0 },
+  });
+  expect(word("line")?.cue).toBeNull();
+  expect(word("9")?.cue).toEqual({ text: "9", occurrence: 0 });
+  // A table cell's path is a chip too.
+  expect(readAloudText("| File |\n|---|\n| /tmp/a.ts:1 |", false)).toBe("File.\na.ts line 1.");
+});
+
+it("reads a path that is a link's label as written, since the label shows as the link", () => {
+  expect(readAloudText("[/tmp/a.ts](https://example.com) then /tmp/a.ts", false)).toBe(
+    "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[`/tmp/a.ts`](https://example.com) then `/tmp/a.ts`", false)).toBe(
+    "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[see `/tmp/a.ts`][r] now\n\n[r]: https://example.com", false)).toBe(
+    "see /tmp/a.ts now.",
+  );
+  expect(readAloudText("[see /tmp/a.ts][r] now\n\n[r]: https://example.com", false)).toBe(
+    "see /tmp/a.ts now.",
+  );
+  expect(readAloudText('<a href="https://example.com">/tmp/a.ts</a> and /tmp/b.ts', false)).toBe(
+    "/tmp/a.ts and b.ts.",
+  );
+});
+
+it("reads a drive path in prose as a file only where the host shows it as one", () => {
+  const markdown = "Open C:\\Users\\me\\.t3\\shot.png and C:/work/a.ts:3 too";
+  expect(readAloudText(markdown, false)).toBe("Open shot.png and a.ts line 3 too.");
+  expect(readAloudText(markdown, false, { windowsDrivePaths: false })).toBe(
+    "Open C:\\Users\\me\\.t3\\shot.png and C:/work/a.ts:3 too.",
+  );
+});
+
+it("places a bare path a renderer shows as a chip between the words around it", () => {
+  const markdown = "See /home/me/app.ts:42 for the list.\n\nNow proceed here.";
+  // A native view shows the chip as an attachment; the web shows its name and line.
+  for (const chip of ["\uFFFC", "app.ts 42"]) {
+    const shown = `See ${chip} for the list.\nNow proceed here.`;
+    const speech = readAloudSpeech(markdown, false);
+    const at = speech.text.indexOf("line");
+    const position = readAloudPosition(speech, at, at + 4);
+    const found = position && readAloudShownText(markdown, shown)(position);
+    expect(found?.block).toEqual({ start: 0, end: shown.indexOf("\n") });
+    expect(readAloudTapAtShown(markdown, shown, shown.indexOf("proceed"))).toEqual({
+      from: markdown.indexOf("proceed"),
+      word: true,
+    });
+    expect(readAloudSourceAtShown(markdown, shown, shown.indexOf("for"))).toBe(
+      markdown.indexOf("for"),
+    );
+  }
+});
+
+it("matches a bare path to what a renderer shows without taking the prose beside it", () => {
+  const place = (markdown: string, shown: string, word: string) => {
+    const speech = readAloudSpeech(markdown, false);
+    const at = speech.text.indexOf(word);
+    const position = readAloudPosition(speech, at, at + word.length);
+    return position && readAloudShownText(markdown, shown)(position).word;
+  };
+  // A native view that shows the path whole: the same path and words come twice.
+  const twice = "See /tmp/app.ts:42, then /tmp/app.ts:42, then continue here.";
+  expect(readAloudSourceAtShown(twice, twice, twice.indexOf("then"))).toBe(twice.indexOf("then"));
+  expect(place(twice, twice, "then")).toEqual({ start: 20, end: 24 });
+  expect(place(twice, twice, "line")).toEqual({ start: 4, end: 19 });
+  // A native view that shows the chip as an attachment, before prose with the words said for it.
+  const reply = "See /tmp/app.ts:42, then read line 42.";
+  const shown = "See \uFFFC, then read line 42.";
+  expect(readAloudTapAtShown(reply, shown, shown.indexOf("read"))).toEqual({
+    from: reply.indexOf("read"),
+    word: true,
+  });
+  expect(place(reply, shown, "read")).toEqual({ start: 12, end: 16 });
+  // The chip's words land on the chip, with the lone word before it that nothing else places.
+  expect(place(reply, shown, "line")).toEqual({ start: 0, end: 6 });
 });

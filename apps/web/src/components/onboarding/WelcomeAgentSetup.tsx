@@ -1052,11 +1052,12 @@ function StepBody({
             </p>
           ) : (
             <StepText>
-              {step.status === "verifying"
-                ? gt`Checking your sign-in…`
-                : step.status === "stopped" && !starting
-                  ? gt`Sign-in stopped.`
-                  : gt`Getting the sign-in page ready…`}
+              {step.message ??
+                (step.status === "verifying"
+                  ? gt`Checking your sign-in…`
+                  : step.status === "stopped" && !starting
+                    ? gt`Sign-in stopped.`
+                    : gt`Getting the sign-in page ready…`)}
             </StepText>
           )}
           <StepActions>

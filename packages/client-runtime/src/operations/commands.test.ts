@@ -33,6 +33,7 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as TestClock from "effect/testing/TestClock";
+import { AsyncResult } from "effect/reactivity";
 import { RpcClientError } from "effect/rpc";
 
 import {
@@ -46,7 +47,9 @@ import { isLostTransportCause } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import { v2Now, v2Projection, v2ThreadId } from "../state/orchestrationV2TestFixtures.ts";
+import { isAtomCommandOutcomeUnknown } from "../state/runtime.ts";
 import {
+  confirmSideChatTurn,
   forkSideChat,
   interruptThreadTurn,
   promoteQueuedRun,
@@ -570,7 +573,15 @@ describe("V2 environment commands", () => {
       yield* TestClock.adjust("1 minute");
 
       expect(sendFiber.pollUnsafe()).toBeDefined();
-      expect((yield* Fiber.join(sendFiber))._tag).toBe("EnvironmentRpcUnavailableError");
+      const error = yield* Fiber.join(sendFiber);
+      expect(error._tag).toBe("EnvironmentRpcUnavailableError");
+      expect(isAtomCommandOutcomeUnknown(AsyncResult.fail(error))).toBe(true);
+      yield* SubscriptionRef.set(supervisor.session, Option.some(healthySession));
+      const confirmed = yield* confirmSideChatTurn({
+        threadId: v2ThreadId,
+        messageId: MessageId.make("message-unanswered"),
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(confirmed).toBe(false);
       expect(commands.map((command) => command.commandId)).toEqual(["command-unanswered"]);
     }).pipe(Effect.provide(layerTestRandom)),
   );

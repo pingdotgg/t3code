@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   collectComposerModelMentions,
+  composerModelMentionsToPlainText,
   formatComposerModelMention,
   rankComposerModelMentions,
 } from "./composerModelMentions.ts";
@@ -107,5 +108,17 @@ describe("collectComposerModelMentions", () => {
     })();
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
+  });
+});
+
+describe("composerModelMentionsToPlainText", () => {
+  it("writes known models as their labels and leaves unknown ones raw", () => {
+    const labels = new Map([["model:codex/gpt-6.1", "GPT-6.1"]]);
+    expect(
+      composerModelMentionsToPlainText(
+        "Compare model:codex/gpt-6.1. with model:pi/other",
+        (source) => labels.get(source),
+      ),
+    ).toBe("Compare GPT-6.1. with model:pi/other");
   });
 });

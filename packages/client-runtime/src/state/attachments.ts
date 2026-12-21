@@ -15,7 +15,10 @@ import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
+import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { translatableDetail } from "../errors/translatable.ts";
+import { isLostTransportCause } from "../rpc/client.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
 import {
   createEnvironmentRpcCommand,
@@ -54,6 +57,16 @@ export function isAssetAttachmentNotFoundFailure(error: unknown): boolean {
   );
 }
 
+/** Typed as transient, so a send that needs the upload keeps its message and tries again. */
+const notConnected = () =>
+  new ConnectionTransientError({
+    reason: "transport",
+    ...translatableDetail(msg("The environment is not connected.")),
+  });
+
+const requestError = (cause: Cause.Cause<unknown>): unknown =>
+  isLostTransportCause(cause) ? notConnected() : Cause.squash(cause);
+
 export type PersistedAttachmentVerification =
   | { readonly status: "verified" }
   | { readonly status: "missing" }
@@ -84,7 +97,7 @@ export function verifyPersistedAttachmentUpload<A, E>(input: {
     Effect.matchCause({
       onSuccess: (): PersistedAttachmentVerification => ({ status: "verified" }),
       onFailure: (cause): PersistedAttachmentVerification => {
-        const error = Cause.squash(cause);
+        const error = requestError(cause);
         return isAssetAttachmentNotFoundFailure(error)
           ? { status: "missing" }
           : { status: "failed", error };
@@ -157,7 +170,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
           status: "failed",
           step: "mint",
           attachmentId: null,
-          error: Cause.squash(minted.cause),
+          error: requestError(minted.cause),
         } as const;
       }
       const attachmentId = minted.value.attachmentId;
@@ -169,7 +182,7 @@ export function runAttachmentUploadCycle<E, RE, TE>(input: {
               status: "failed",
               step: "resolve-url",
               attachmentId,
-              error: new Error("The environment is not connected."),
+              error: notConnected(),
             });
           }
           return input.transport(url).pipe(
@@ -232,7 +245,10 @@ export function formatAttachmentSize(
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  if (kilobytes < 1024) return resolve(msg`${{ size: kilobytes }} KB`);
+  if (kilobytes < 1024) {
+    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
+    return resolve(msg`${{ size }} KB`);
+  }
   let format = megabyteFormats.get(locale);
   if (!format) {
     format = new Intl.NumberFormat(locale, {
