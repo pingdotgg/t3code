@@ -100,18 +100,3 @@ export function reviewerCandidateView(
     truncation,
   };
 }
-
-/** Error precedence and retry target: detail, then candidates, then search. */
-export function reviewerLoadError(
-  detailError: string | null,
-  candidatesError: string | null,
-  searchError: string | null,
-): {
-  readonly error: string | null;
-  readonly retryTarget: "detail" | "candidates" | "search" | null;
-} {
-  if (detailError !== null) return { error: detailError, retryTarget: "detail" };
-  if (candidatesError !== null) return { error: candidatesError, retryTarget: "candidates" };
-  if (searchError !== null) return { error: searchError, retryTarget: "search" };
-  return { error: null, retryTarget: null };
-}

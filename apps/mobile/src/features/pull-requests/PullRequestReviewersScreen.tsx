@@ -356,17 +356,20 @@ export function PullRequestReviewersScreen({ route }: StaticScreenProps<PullRequ
               detail.isPending ? (
                 <AppActivityIndicator />
               ) : (
-                <Text className="text-danger-foreground">
-                  {detail.error ??
-                    gt`Couldn't load this ${select(
-                      { term },
-                      {
-                        mr: "merge request",
-                        cr: "change request",
-                        other: "pull request",
-                      },
-                    )}.`}
-                </Text>
+                <>
+                  <Text className="text-danger-foreground">
+                    {detail.error ??
+                      gt`Couldn't load this ${select(
+                        { term },
+                        {
+                          mr: "merge request",
+                          cr: "change request",
+                          other: "pull request",
+                        },
+                      )}.`}
+                  </Text>
+                  <Button label={gt`Retry`} onPress={detail.refresh} />
+                </>
               )
             ) : (
               <>

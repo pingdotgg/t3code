@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   hostReviewerQuery,
   reviewerCandidateView,
-  reviewerLoadError,
   type ReviewerTruncation,
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
@@ -108,11 +107,7 @@ export function PullRequestReviewersScreen() {
     detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
   const loadError =
     result._tag === "Failure" && loaded === null ? formatQueryError(result.cause) : null;
-  const { error: queryError, retryTarget } = reviewerLoadError(
-    detailError,
-    loadError,
-    view.searchError,
-  );
+  const queryError = detailError ?? loadError ?? view.searchError;
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
 
   const latest = useRef({
@@ -172,6 +167,7 @@ export function PullRequestReviewersScreen() {
         .then(() => send(add, true))
         .then(() => {
           appAtomRegistry.refresh(pullRequests.detail(target));
+          // A search result is keyed by what was typed, so the writes do not reach it on their own.
           if (activeHostQuery !== null) {
             appAtomRegistry.refresh(
               pullRequests.reviewerSearch({
@@ -280,18 +276,17 @@ export function PullRequestReviewersScreen() {
                 <TextButton
                   label={m(msg("Retry"))}
                   onPress={() => {
-                    if (retryTarget === null) return;
-                    if (retryTarget === "detail") {
+                    if (detailError !== null) {
                       appAtomRegistry.refresh(pullRequests.detail(target));
                       return;
                     }
                     appAtomRegistry.refresh(
-                      retryTarget === "search" && hostQuery !== null
-                        ? pullRequests.reviewerSearch({
+                      loadError !== null || hostQuery === null
+                        ? pullRequests.reviewerCandidates(target)
+                        : pullRequests.reviewerSearch({
                             ...target,
                             input: { ...target.input, query: hostQuery },
-                          })
-                        : pullRequests.reviewerCandidates(target),
+                          }),
                     );
                   }}
                 />
