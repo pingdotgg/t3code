@@ -142,6 +142,20 @@ class SheetModalFragment : BottomSheetDialogFragment() {
   var owner: HybridModalScreen? = null
   private lateinit var contentContainer: FragmentContainerView
 
+  // The app's palette arrives from JS after the sheet is up again in a new Activity, and when the
+  // theme changes under an open sheet; the surface and handle strip follow it.
+  private val paletteListener: () -> Unit = { applyPalette() }
+
+  private fun applyPalette() {
+    val root = view ?: return
+    val palette = AndroidNavigationChrome.paletteFor(root.context)
+    root.setBackgroundColor(palette.screenBg)
+    contentContainer.setBackgroundColor(palette.screenBg)
+    dialog
+      ?.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet)
+      ?.let(AndroidNavigationChrome::styleSheetSurface)
+  }
+
   override fun onCreateView(
     inflater: LayoutInflater,
     container: ViewGroup?,
@@ -190,8 +204,15 @@ class SheetModalFragment : BottomSheetDialogFragment() {
     }
   }
 
+  override fun onStop() {
+    AndroidNavigationChrome.removeListener(paletteListener)
+    super.onStop()
+  }
+
   override fun onStart() {
     super.onStart()
+    AndroidNavigationChrome.removeListener(paletteListener)
+    AndroidNavigationChrome.addListener(paletteListener)
     val modal = owner ?: return
     val sheetDialog = dialog as? BottomSheetDialog ?: return
     val sheet = sheetDialog.findViewById<View>(com.google.android.material.R.id.design_bottom_sheet) ?: return
