@@ -43,6 +43,11 @@ export interface FakeTimeline {
   readonly earlier?: ReadonlyArray<FakeHistoryPage>;
   /** Work the server deferred behind an item, by the item's `deferredWork.cursor`. */
   readonly work?: Readonly<Record<string, FakeHistoryPage>>;
+  /**
+   * The newest turn's rows between its prompt and the visible ones, which a page that accepts
+   * history gaps loads on request; none unless set.
+   */
+  readonly gap?: FakeHistoryPage;
 }
 
 /** Thread detail: each thread's timeline, and the prompt the server suggests next. */
@@ -59,6 +64,7 @@ const encodeBoundedSnapshot = Schema.encodeSync(
 const encodeHistoryPage = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ThreadHistoryPage));
 const FIRST_SEQUENCE = 1;
 const pageCursor = (index: number) => `page-${index}`;
+const GAP_CURSOR = "gap";
 
 /**
  * Each thread's projection as the server holds it. A thread loads its bounded snapshot over HTTP,
@@ -91,17 +97,20 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
   let eventCount = 0;
 
   // Where the thread's older history starts, as every snapshot of it tells the page.
-  const historyOf = (threadId: string) => {
+  const historyOf = (threadId: string, acceptsGap: boolean) => {
     const earlier = timelines[threadId]?.earlier ?? [];
     return {
       historyCursor: earlier.length > 0 ? pageCursor(0) : null,
       hasMoreHistory: earlier.length > 0,
+      ...(acceptsGap && timelines[threadId]?.gap !== undefined
+        ? { historyGapCursor: GAP_CURSOR }
+        : {}),
     };
   };
 
   const loads = ctx.route(
     "/api/orchestration/threads/:threadId/bounded",
-    ({ params: { threadId = "" } }) =>
+    ({ url, params: { threadId = "" } }) =>
       Effect.sync(() => {
         const projection = projectionOf(threadId);
         if (projection === undefined) {
@@ -112,7 +121,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
           encodeBoundedSnapshot({
             snapshotSequence: sequenceOf(threadId),
             projection,
-            ...historyOf(threadId),
+            ...historyOf(threadId, url.searchParams.get("historyGap") === "1"),
             latestLocalTurnOrdinal: null,
           }),
         );
@@ -124,14 +133,17 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       Effect.sync(() => {
         const cursor = url.searchParams.get("cursor") ?? "";
         const earlier = timelines[threadId]?.earlier ?? [];
-        const work = timelines[threadId]?.work?.[cursor];
+        const gap = cursor === GAP_CURSOR ? timelines[threadId]?.gap : undefined;
+        const work = gap ?? timelines[threadId]?.work?.[cursor];
         if (work !== undefined) {
+          // A gap's cursor pages back like any other, so the older history follows it.
+          const next = gap !== undefined && earlier.length > 0 ? pageCursor(0) : null;
           return Response.json(
             encodeHistoryPage({
               snapshotSequence: sequenceOf(threadId),
               items: work.items,
-              nextCursor: null,
-              hasMoreHistory: false,
+              nextCursor: next,
+              hasMoreHistory: next !== null,
               ...(work.messages === undefined ? {} : { messages: work.messages }),
             }),
           );
@@ -157,7 +169,11 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
   const streams = subscription(
     ctx.host,
     ORCHESTRATION_V2_WS_METHODS.subscribeThread,
-    ({ threadId, afterSequence }): ReadonlyArray<OrchestrationV2ThreadStreamItem> => {
+    ({
+      threadId,
+      afterSequence,
+      acceptHistoryGap,
+    }): ReadonlyArray<OrchestrationV2ThreadStreamItem> => {
       const projection = projectionOf(threadId);
       if (projection === undefined || afterSequence === sequenceOf(threadId)) {
         return [{ kind: "synchronized" }];
@@ -167,7 +183,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
           kind: "snapshot",
           snapshotSequence: sequenceOf(threadId),
           projection,
-          ...historyOf(threadId),
+          ...historyOf(threadId, acceptHistoryGap === true),
         },
         { kind: "synchronized" },
       ];

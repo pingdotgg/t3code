@@ -7,7 +7,10 @@ import {
   BoundedThreadSnapshotLoader,
   ThreadHistoryController,
 } from "@t3tools/client-runtime/state/threads";
-import type { ConnectionPersistenceError } from "@t3tools/client-runtime/platform";
+import {
+  ClientCapabilities,
+  type ConnectionPersistenceError,
+} from "@t3tools/client-runtime/platform";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import {
   Connection,
@@ -1111,6 +1114,8 @@ export const layerOnPlatform = <A, E, R>(
       ),
     ),
     Layer.provide(SecureRandom.layerWebCrypto),
+    // The timeline draws history gaps, so a long newest turn opens on its prompt and latest rows.
+    Layer.provide(Layer.succeed(ClientCapabilities.TimelineHistoryGaps, true)),
     Layer.provide(fetch),
     // The page's own server takes its session cookie; saved environments answer CORS with `*`,
     // which a credentialed request fails, and authenticate by bearer token instead.
