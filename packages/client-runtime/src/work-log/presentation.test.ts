@@ -91,6 +91,13 @@ describe("liveThoughtLine", () => {
   it("does not stop at a quoted punctuation mark", () => {
     expect(liveThoughtLine('Split on "." and trim. Then test.')).toBe('Split on "." and trim.');
   });
+
+  it.each([
+    'Use `text.split("। ")` to separate sentences. Then test.',
+    `Use \`text.split("। ")\` to separate sentences. Then test.\n\n${"More. ".repeat(20)}`,
+  ])("does not stop at punctuation inside a code span in %j", (thought) => {
+    expect(liveThoughtLine(thought)).toBe('Use text.split("। ") to separate sentences.');
+  });
 });
 
 function commandItem(
