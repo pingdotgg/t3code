@@ -2228,6 +2228,88 @@ describe("PiAdapter", () => {
   );
 
   piTest(
+    "publishes a streamed block's running node once and each message before its turn item",
+    Effect.gen(function* () {
+      const { fake, harness, thread } = yield* openPi();
+      const turn = yield* thread.startTurn("Hello pi");
+      yield* fake.takeRequest("prompt");
+      const update = (type: string, contentIndex: number, extra: Record<string, string> = {}) => ({
+        type: "message_update",
+        assistantMessageEvent: { type, contentIndex, ...extra },
+      });
+      // Each chunk is read before the clock passes the 50ms flush.
+      let barrier = 0;
+      const flushAfter = Effect.fn("PiTest.flushAfter")(function* (
+        record: Record<string, unknown>,
+      ) {
+        const key = `barrier-${(barrier += 1)}`;
+        yield* fake.emitAll(record, pi.status(key, "done", key));
+        yield* harness.awaitEventOf("provider_session.updated", (e) =>
+          (e.providerSession.extensionStatuses ?? []).some((s) => s.key === key),
+        );
+        yield* TestClock.adjust(Duration.millis(60));
+      });
+      yield* fake.emitAll(pi.promptAck(), pi.agentStart, pi.assistantStart);
+      for (const delta of ["Let ", "me ", "think"]) {
+        yield* flushAfter(update("thinking_delta", 0, { delta }));
+      }
+      yield* fake.emit(update("thinking_end", 0, { thinking: "Let me think" }));
+      for (const delta of ["Hel", "lo"]) {
+        yield* flushAfter(update("text_delta", 1, { delta }));
+      }
+      // A restarted block completes before its next flush.
+      yield* fake.emitAll(
+        update("text_start", 1),
+        update("text_delta", 1, { delta: "Hi" }),
+        update("text_end", 1, { content: "Hi there" }),
+        pi.assistantEnd(),
+        pi.settled(),
+      );
+      yield* turn.awaitTerminal();
+
+      const nodeStatuses = harness
+        .eventsOf("node.updated")
+        .filter((e) => e.node.kind === "reasoning" || e.node.kind === "assistant_message")
+        .map((e) => `${e.node.kind}:${e.node.status}`);
+      assert.deepEqual(
+        nodeStatuses,
+        [
+          "reasoning:running",
+          "reasoning:completed",
+          "assistant_message:running",
+          "assistant_message:completed",
+        ],
+        "redundant running node updates",
+      );
+
+      const assistantEvents = harness
+        .events()
+        .filter(
+          (e) =>
+            e.type === "message.updated" ||
+            (e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"),
+        );
+      assert.isAtLeast(assistantEvents.length, 4);
+      for (let index = 0; index < assistantEvents.length; index += 2) {
+        const message = assistantEvents[index];
+        const item = assistantEvents[index + 1];
+        assert.equal(message?.type, "message.updated");
+        assert(message?.type === "message.updated");
+        assert(item?.type === "turn_item.updated" && item.turnItem.type === "assistant_message");
+        assert.equal(item.turnItem.messageId, message.message.id);
+        assert.equal(item.turnItem.nodeId, message.message.nodeId);
+        assert.equal(item.turnItem.text, message.message.text);
+        assert.equal(item.turnItem.streaming, message.message.streaming);
+        assert.equal(item.turnItem.updatedAt, message.message.updatedAt);
+      }
+      const last = assistantEvents.at(-1);
+      assert(last?.type === "turn_item.updated" && last.turnItem.type === "assistant_message");
+      assert.equal(last.turnItem.text, "Hi there");
+      assert.equal(last.turnItem.status, "completed");
+    }),
+  );
+
+  piTest(
     "does not reconcile a replacement session tree as a native rewind",
     Effect.gen(function* () {
       const { fake, harness, thread } = yield* openPi({
