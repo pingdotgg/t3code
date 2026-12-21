@@ -223,6 +223,12 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
+// ShellCheck heads each finding with the script as given, e.g. `In my dir/build.sh line 3:`. A spaced
+// path needs a folder and an extension; the unspaced tail stays as the inner fallback.
+const SHELLCHECK_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^In )(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:$)`,
+  "u",
+);
 // Terraform names a file under a folder as given, e.g. `on my dir/main.tf line 3, in resource ...:`.
 // The path runs to the line, spaces included.
 const TERRAFORM_FILE_PATTERN = new RegExp(
@@ -1071,6 +1077,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const shellcheckFile =
+    continues || !separatedLine.startsWith("In ") || !separatedLine.includes(" line ")
+      ? null
+      : SHELLCHECK_FILE_PATTERN.exec(separatedLine);
   const bibtexFile =
     continues || !separatedLine.includes("--line ")
       ? null
@@ -1133,6 +1143,7 @@ function extractUnframedLinks(
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (shellcheckFile?.[0].includes(" ") ? shellcheckFile : null) ??
     (bibtexFile?.[0].includes(" ") ? bibtexFile : null) ??
     (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
       ? kshSpacedFile
