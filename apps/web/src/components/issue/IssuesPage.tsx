@@ -499,16 +499,16 @@ export function IssuesPage() {
   const urlNamedIssueRef = useRef(false);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mirrors the URL-linked issue into the right panel store, hiding it when history clears the selection
   useEffect(() => {
-    const wasNamed = urlNamedIssueRef.current;
-    urlNamedIssueRef.current = false;
-    if (rightPanelRef === null) return;
     if (!search.tracker || !search.scope || !search.key || !search.selectedProjectId) {
-      // Back past the first selection: hide the issue, keeping its tab and any open pull request.
+      if (!urlNamedIssueRef.current) return;
+      urlNamedIssueRef.current = false;
+      // Back still hides the saved issue when every Issues environment is off.
       const store = useRightPanelStore.getState();
-      const active = selectActiveRightPanelSurface(store.byThreadKey, rightPanelRef);
-      if (wasNamed && active?.kind === "issue") store.close(rightPanelRef);
+      const active = selectActiveRightPanelSurface(store.byThreadKey, ISSUES_PANEL_REF);
+      if (active?.kind === "issue") store.close(ISSUES_PANEL_REF);
       return;
     }
+    if (rightPanelRef === null) return;
     urlNamedIssueRef.current = true;
     useRightPanelStore.getState().openIssue(rightPanelRef, {
       ...(search.selectedEnvironmentId === undefined

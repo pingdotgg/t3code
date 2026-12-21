@@ -31,6 +31,7 @@ const state = vi.hoisted(() => ({
   detailReads: [] as Array<string>,
   search: null as Record<string, string> | null,
   listTargets: [] as ReadonlyArray<{ environmentId: string }>,
+  localEnabled: true,
   remoteEnabled: false,
   listError: null as string | null,
 }));
@@ -56,7 +57,7 @@ vi.mock(import("~/state/environments"), async (original) => ({
       {
         environmentId: "env-1",
         label: "Local",
-        entry: { enabled: true },
+        entry: { enabled: state.localEnabled },
         serverConfig: { environment: { capabilities: { issues: true } } },
       },
       {
@@ -137,6 +138,7 @@ function setup() {
   state.detailReads = [];
   state.search = null;
   state.listTargets = [];
+  state.localEnabled = true;
   state.remoteEnabled = false;
   state.listError = null;
   const registry = AtomRegistry.make();
@@ -310,6 +312,23 @@ describe("IssuesPage selection", () => {
     await expect.element(row).not.toHaveAttribute("aria-current");
     expect(panelOpen()).toBe(false);
     expect(panelSurfaces()).toEqual(tabs);
+
+    state.search = selectedIssue;
+    await screen.rerender(ui());
+    await expect.element(row).toHaveAttribute("aria-current", "true");
+    expect(panelOpen()).toBe(true);
+
+    state.localEnabled = false;
+    await screen.rerender(ui());
+    state.search = listOnly;
+    await screen.rerender(ui());
+    expect(panelOpen()).toBe(false);
+    expect(panelSurfaces()).toEqual(tabs);
+
+    state.localEnabled = true;
+    await screen.rerender(ui());
+    await expect.element(row).not.toHaveAttribute("aria-current");
+    expect(panelOpen()).toBe(false);
 
     state.search = selectedIssue;
     await screen.rerender(ui());
