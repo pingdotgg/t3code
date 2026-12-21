@@ -837,11 +837,12 @@ export function visitMarkdownLines(
     code: boolean,
     boundary?: "start" | "around",
     containerLine?: number,
-  ) => void,
-) {
+  ) => boolean | void,
+): boolean {
   // Open containers, outermost first: blockquotes, indented content, and recovered list code.
   const containers: number[] = [];
   let fence: { marker: string; indented: boolean } | null = null;
+  let rawBlock = false;
   // Whether the previous line left a paragraph open, and whether indented code is still open:
   // micromark lets neither be interrupted by an empty list item or one not numbered 1.
   let paragraph = false;
@@ -857,6 +858,12 @@ export function visitMarkdownLines(
     table = undefined;
     const start = lineStart;
     lineStart += line.length + 1;
+    if (rawBlock) {
+      if (line.trim() === "") paragraph = false;
+      rawBlock = visit(line, start, false) === true;
+      if (!rawBlock) indentedCode = false;
+      continue;
+    }
     const source = expandMarkdownLine(line);
     const containerCount = containers.length;
     const prefix = matchMarkdownContainers(source, containers, emptyItemDepth - 1);
@@ -902,7 +909,10 @@ export function visitMarkdownLines(
           (!PARAGRAPH_INTERRUPTION_PATTERN.test(content) &&
             !FOOTNOTE_DEFINITION_PATTERN.test(content)))
       ) {
-        visit(line, start, false, undefined, index);
+        if (visit(line, start, false, undefined, index) === true) {
+          rawBlock = true;
+          if (content.startsWith("<!--")) paragraph = false;
+        }
         continue;
       }
       containers.length = matched;
@@ -925,8 +935,9 @@ export function visitMarkdownLines(
         if (opener && !paragraph) {
           fence = { marker: opener, indented: true };
           visit(line, start, true);
-        } else {
-          visit(line, start, !paragraph);
+        } else if (visit(line, start, !paragraph) === true && paragraph) {
+          rawBlock = true;
+          if (content.startsWith("<!--")) paragraph = false;
         }
         break;
       }
@@ -978,22 +989,23 @@ export function visitMarkdownLines(
           recoveredListStartsWithParagraph(lines, index, content, containers)
         ) {
           containers.push(RECOVERED_LIST_CODE);
-          visit(line, start, false, "start");
-          paragraph = true;
+          rawBlock = visit(line, start, false, "start") === true;
+          paragraph = !(rawBlock && content.startsWith("<!--"));
           break;
         }
         continue;
       }
       const heading =
         ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
-      visit(
-        line,
-        start,
-        false,
-        heading ? "around" : paragraph ? undefined : "start",
-        containers.length > 0 ? index : undefined,
-      );
-      if (heading) {
+      rawBlock =
+        visit(
+          line,
+          start,
+          false,
+          heading ? "around" : paragraph ? undefined : "start",
+          containers.length > 0 ? index : undefined,
+        ) === true;
+      if (heading || (rawBlock && content.startsWith("<!--"))) {
         paragraph = false;
       } else if (
         previousTable?.depth === containers.length &&
@@ -1009,6 +1021,7 @@ export function visitMarkdownLines(
       break;
     }
   }
+  return fence !== null;
 }
 
 function markdownRunEndFinder(markdown: string, delimiter: RegExp) {
@@ -1051,7 +1064,7 @@ function markdownLinkTailScanner(markdown: string) {
 // link's opening parenthesis while that parenthesis counts toward this depth.
 const MAX_BARE_DESTINATION_PAREN_DEPTH = 32;
 
-function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
+export function bareMarkdownLinkDestinationEnd(markdown: string, start: number): number | null {
   // Destinations end at ASCII spaces and controls but not NUL, which micromark reads as U+FFFD.
   const delimiter = /[\x01-\x20\x7f()\\]/g;
   delimiter.lastIndex = start;

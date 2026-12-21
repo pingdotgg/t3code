@@ -70,6 +70,63 @@ describe("markdownWithHtmlScriptNumbers", () => {
       );
     }
   });
+
+  it("preserves link destinations, titles, reference definitions, comments with fences or indented closers, and multiline HTML attributes", () => {
+    expect(
+      markdownWithHtmlScriptNumbers(
+        [
+          '[10<sup>6</sup>](https://example.com/?q=<sup>6</sup> "10<sup>6</sup>")',
+          "[search](https://example.com/ '10<sup>6</sup>') and [p](https://example.com/ (10<sup>6</sup>))",
+          '[search](\nhttps://example.com/?q=<sup>6</sup>\n"10<sup>6</sup>"\n)',
+          "[10<sup>6</sup>][<sup>6</sup>]",
+          "",
+          '[<sup>6</sup>]: https://example.com/?q=<sup>6</sup> "10<sup>6</sup>"',
+          '[ref]:\n  https://example.com/?q=<sup>6</sup>\n  "10<sup>6</sup>"',
+        ].join("\n"),
+      ),
+    ).toBe(
+      [
+        '[10⁶](https://example.com/?q=<sup>6</sup> "10<sup>6</sup>")',
+        "[search](https://example.com/ '10<sup>6</sup>') and [p](https://example.com/ (10<sup>6</sup>))",
+        '[search](\nhttps://example.com/?q=<sup>6</sup>\n"10<sup>6</sup>"\n)',
+        "[10⁶][<sup>6</sup>]",
+        "",
+        '[<sup>6</sup>]: https://example.com/?q=<sup>6</sup> "10<sup>6</sup>"',
+        '[ref]:\n  https://example.com/?q=<sup>6</sup>\n  "10<sup>6</sup>"',
+      ].join("\n"),
+    );
+
+    expect(markdownWithHtmlScriptNumbers("<!--\n```\n-->\n10<sup>6</sup>")).toBe(
+      "<!--\n```\n-->\n10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("<!--\n\n    -->\n\n10<sup>6</sup>")).toBe(
+      "<!--\n\n    -->\n\n10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("> <!--\n> ```\n> -->\n> 10<sup>6</sup>")).toBe(
+      "> <!--\n> ```\n> -->\n> 10⁶",
+    );
+    expect(markdownWithHtmlScriptNumbers("```html\n<!--\n```\n10<sup>6</sup>")).toBe(
+      "```html\n<!--\n```\n10⁶",
+    );
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<a title="\n10<sup>6</sup>\n" href="https://example.com">10<sup>6</sup></a>',
+      ),
+    ).toBe('<a title="\n10<sup>6</sup>\n" href="https://example.com">10⁶</a>');
+    expect(
+      markdownWithHtmlScriptNumbers(
+        '<a\n  title="10<sup>6</sup>"\n  href="https://example.com">10<sup>6</sup></a>',
+      ),
+    ).toBe('<a\n  title="10<sup>6</sup>"\n  href="https://example.com">10⁶</a>');
+    expect(markdownWithHtmlScriptNumbers("Compare x <a and\n10<sup>6</sup>")).toBe(
+      "Compare x <a and\n10⁶",
+    );
+    for (const nativeAutolinks of [true, false]) {
+      expect(
+        preparedMarkdown("[search](https://example.com/?q=<sup>6</sup>)", nativeAutolinks),
+      ).toBe("[search](https://example.com/?q=<sup>6</sup>)");
+    }
+  });
 });
 
 describe("markdownWithNativeAutolinks", () => {
@@ -420,6 +477,12 @@ describe("a streaming reply", () => {
     "an HTML comment an earlier block leaves open": [
       "Note <!-- open comment",
       "10<sup>6</sup> stays literal --> and 10<sup>6</sup> converts.",
+    ].join("\n\n"),
+    "a fenced comment, indented comment closer, link destination, and multiline HTML attribute": [
+      '<!--\n```\n-->\n10<sup>6</sup> and [10<sup>6</sup>](https://example.com/?q=<sup>6</sup> "10<sup>6</sup>").',
+      "<!--",
+      "    -->",
+      '<a title="\n10<sup>6</sup>\n" href="https://example.com">10<sup>6</sup></a>.',
     ].join("\n\n"),
   };
   const cases = Object.entries(replies).flatMap(([name, reply]) =>

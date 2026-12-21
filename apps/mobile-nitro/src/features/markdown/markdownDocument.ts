@@ -2,12 +2,14 @@ import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
+  bareMarkdownLinkDestinationEnd,
   decodeMarkdownString,
   extractInlineCodeSpans,
   extractMarkdownLinkHrefs,
   INLINE_CODE_FILE_LINK_REGEX,
   inlineCodeFileLinkRegexFor,
   isInlineCodeFileLink,
+  markdownLinkDestinationScanner,
   maskMultilineCodeSpans,
   normalizeMarkdownLinkDestination,
   parseMarkdownFileLink,
@@ -434,13 +436,27 @@ function decodeScriptText(value: string): string {
  * The HTML tag starting at `start`, through the `>` that closes it. A quoted attribute value
  * may hold `>`, and a quote only opens a value right after `=`: `alt=it's` is one bare value.
  */
-function htmlTagAt(text: string, start: number, open: RegExp = HTML_TAG_OPEN): string | null {
+function htmlTagAt(
+  text: string,
+  start: number,
+  open: RegExp = HTML_TAG_OPEN,
+  inBlockquote = false,
+): string | null {
   open.lastIndex = start;
   if (!open.test(text)) return null;
   let quote: string | null = null;
   let afterEquals = false;
   for (let index = open.lastIndex; index < text.length; index += 1) {
     const ch = text[index]!;
+    if (ch === "\n") {
+      if (matchSticky(BLANK_LINE_AFTER_NL, text, index + 1) !== null) return null;
+      if (quote === null) {
+        if (inBlockquote) {
+          index += matchSticky(BLOCKQUOTE_PREFIX, text, index + 1)?.[0].length ?? 0;
+        }
+        continue;
+      }
+    }
     if (quote !== null) {
       if (ch === quote) quote = null;
     } else if (ch === ">") {
@@ -449,11 +465,93 @@ function htmlTagAt(text: string, start: number, open: RegExp = HTML_TAG_OPEN): s
       return null;
     } else if ((ch === '"' || ch === "'") && afterEquals) {
       quote = ch;
-    } else if (ch !== " " && ch !== "\t") {
+    } else if (ch !== " " && ch !== "\t" && ch !== "\r") {
       afterEquals = ch === "=";
     }
   }
   return null;
+}
+
+const BLANK_LINE = /\n[ \t\r]*\n/;
+const BLANK_LINE_AFTER_NL = /[ \t\r]*\n/y;
+const BLOCKQUOTE_PREFIX = /(?: {0,3}>[ \t]?)+/y;
+const CONTAINER_PREFIX = /^(?:[ \t]*(?:>[ \t]?|(?:[-+*]|\d{1,9}[.)])[ \t]+))*[ \t]*/;
+const LINK_LABEL = /\[((?:\\[\s\S]|[^[\]\\]){1,999})\]/y;
+const ANGLE_DEST = /<(?:\\[^\r\n]|[^<>\\\r\n])*>/y;
+const LINK_TITLE = /"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\((?:\\[\s\S]|[^()\\])*\)/y;
+const REF_GAP = /[ \t]*(?:(?:\r?\n|\r)(?: {0,3}>[ \t]?)*[ \t]*)?/y;
+const REF_NEXT_LINE = /[ \t]*(?:\r?\n|\r)(?: {0,3}>[ \t]?)*[ \t]*/y;
+const HORIZ_SPACE_ONE = /[ \t]+/y;
+const HORIZ_EOL = /[ \t]*(?=\r|\n|$)/y;
+
+function matchSticky(pattern: RegExp, text: string, index: number): RegExpExecArray | null {
+  pattern.lastIndex = index;
+  return pattern.exec(text);
+}
+
+function refLinkLabelAt(
+  text: string,
+  open: number,
+): { readonly label: string; readonly end: number } | null {
+  const match = matchSticky(LINK_LABEL, text, open);
+  if (match === null || !/\S/.test(match[1]!) || BLANK_LINE.test(match[1]!)) return null;
+  return { label: match[1]!, end: open + match[0].length };
+}
+
+function refLinkTitleEnd(text: string, start: number): number | null {
+  const title = matchSticky(LINK_TITLE, text, start);
+  if (title === null || BLANK_LINE.test(title[0])) return null;
+  const eol = matchSticky(HORIZ_EOL, text, start + title[0].length);
+  return eol === null ? null : start + title[0].length + eol[0].length;
+}
+
+function refLinkDefinitionAt(
+  text: string,
+  lineStart: number,
+  line: string,
+): { readonly label: string; readonly end: number } | null {
+  const open = lineStart + CONTAINER_PREFIX.exec(line)![0].length;
+  if (text[open] !== "[" || text[open + 1] === "^") return null;
+  const label = refLinkLabelAt(text, open);
+  if (label === null || text[label.end] !== ":") return null;
+  const pos = label.end + 1 + matchSticky(REF_GAP, text, label.end + 1)![0].length;
+  const angle = text[pos] === "<" ? matchSticky(ANGLE_DEST, text, pos) : null;
+  const destEnd =
+    angle !== null ? pos + angle[0].length : bareMarkdownLinkDestinationEnd(text, pos);
+  if (destEnd === null || destEnd === pos) return null;
+  const eol = matchSticky(HORIZ_EOL, text, destEnd);
+  if (eol === null) {
+    const space = matchSticky(HORIZ_SPACE_ONE, text, destEnd);
+    const titleEnd = space === null ? null : refLinkTitleEnd(text, destEnd + space[0].length);
+    return titleEnd === null ? null : { label: label.label, end: titleEnd };
+  }
+  const next = matchSticky(REF_NEXT_LINE, text, destEnd);
+  const titleEnd = next === null ? null : refLinkTitleEnd(text, destEnd + next[0].length);
+  return { label: label.label, end: titleEnd ?? destEnd + eol[0].length };
+}
+
+function collectDefinedRefLabels(scan: string): ReadonlySet<string> {
+  const labels = new Set<string>();
+  let skipUntil = 0;
+  let afterRefDef = false;
+  visitMarkdownLines(scan, (line, start, code, boundary) => {
+    if (code) {
+      afterRefDef = false;
+      return;
+    }
+    if (skipUntil >= start + line.length) return;
+    if (skipUntil <= start && (boundary === "start" || afterRefDef)) {
+      const def = refLinkDefinitionAt(scan, start, line);
+      if (def !== null) {
+        labels.add(normalizeRefLabel(def.label));
+        skipUntil = def.end;
+        afterRefDef = true;
+        return;
+      }
+    }
+    afterRefDef = false;
+  });
+  return labels;
 }
 
 function htmlImgTagAt(text: string, start: number): string | null {
@@ -1062,22 +1160,62 @@ function htmlScriptNumbers(markdown: string): {
   readonly closed: boolean;
 } {
   if (!HTML_SCRIPT_MAYBE.test(markdown)) {
-    return { markdown, closed: !/<!--(?![\s\S]*-->)/.test(markdown) };
+    const hasComment = markdown.includes("<!--");
+    return {
+      markdown,
+      closed:
+        !hasComment ||
+        (!/<!--(?![\s\S]*-->)/.test(markdown) &&
+          !markdown.includes("```") &&
+          !markdown.includes("~~~")),
+    };
   }
   const scan = mediaScanSource(markdown);
+  const scanDestination = scan.includes("](") ? markdownLinkDestinationScanner(scan) : null;
+  const hasRefDef = scan.includes("]:");
+  let definedRefLabels: ReadonlySet<string> | null = null;
   let out = "";
   let cursor = 0;
   let inComment = false;
-  visitMarkdownLines(scan, (line, start, code) => {
-    if (code) return;
-    let pos = 0;
+  let skipUntil = 0;
+  let openBrackets = 0;
+  let afterRefDef = false;
+  const openFence = visitMarkdownLines(scan, (line, start, code, boundary) => {
+    if (code) {
+      openBrackets = 0;
+      afterRefDef = false;
+      return false;
+    }
+    if (boundary === "start" || boundary === "around") {
+      openBrackets = 0;
+      if (boundary === "around") afterRefDef = false;
+    }
+    if (skipUntil >= start + line.length) return false;
+    let pos = skipUntil > start ? skipUntil - start : 0;
     if (inComment) {
-      const commentEnd = line.indexOf("-->");
-      if (commentEnd < 0) return;
+      if (line.trim() === "") openBrackets = 0;
+      const commentEnd = line.indexOf("-->", pos);
+      if (commentEnd < 0) return true;
       inComment = false;
       pos = commentEnd + 3;
+      afterRefDef = false;
     }
-    if (pos === 0 && !HTML_SCRIPT_MAYBE.test(line) && !line.includes("<!--")) return;
+    if (pos === 0 && hasRefDef && (boundary === "start" || afterRefDef)) {
+      const def = refLinkDefinitionAt(scan, start, line);
+      if (def !== null) {
+        skipUntil = def.end;
+        afterRefDef = true;
+        openBrackets = 0;
+        return false;
+      }
+      afterRefDef = false;
+    } else if (pos === 0) {
+      afterRefDef = false;
+    }
+    if (pos === 0 && !line.includes("<") && !line.includes("[") && !line.includes("]")) {
+      return false;
+    }
+    const inBlockquote = /^[ \t]*>/.test(line);
     const source = scan === markdown ? line : markdown.slice(start, start + line.length);
     let lineOut = "";
     let lineCursor = 0;
@@ -1090,6 +1228,35 @@ function htmlScriptNumbers(markdown: string): {
         pos = close >= 0 ? close + ticks : pos + ticks;
         continue;
       }
+      if (ch === "[" && !isEscapedAt(line, pos)) {
+        openBrackets += 1;
+        pos += 1;
+        continue;
+      }
+      if (ch === "]" && !isEscapedAt(line, pos) && openBrackets > 0) {
+        openBrackets -= 1;
+        const after = start + pos + 1;
+        let skippedEnd = -1;
+        if (scanDestination !== null && scan[after] === "(") {
+          skippedEnd = scanDestination(after)?.end ?? -1;
+        } else if (hasRefDef && scan[after] === "[") {
+          const ref = refLinkLabelAt(scan, after);
+          if (ref !== null && scan[ref.end] !== "(" && HTML_SCRIPT_MAYBE.test(ref.label)) {
+            definedRefLabels ??= collectDefinedRefLabels(scan);
+            if (definedRefLabels.has(normalizeRefLabel(ref.label))) skippedEnd = ref.end;
+          }
+        }
+        if (skippedEnd >= 0) {
+          if (skippedEnd <= start + line.length) {
+            pos = skippedEnd - start;
+            continue;
+          }
+          skipUntil = skippedEnd;
+          break;
+        }
+        pos += 1;
+        continue;
+      }
       if (ch === "<" && !isEscapedAt(line, pos)) {
         if (line.startsWith("<!--", pos)) {
           const commentEnd = line.indexOf("-->", pos + 2);
@@ -1100,18 +1267,23 @@ function htmlScriptNumbers(markdown: string): {
           pos = commentEnd + 3;
           continue;
         }
-        const tag = htmlTagAt(line, pos);
+        const tag = htmlTagAt(scan, start + pos, HTML_TAG_OPEN, inBlockquote);
         if (tag !== null) {
-          const openEnd = pos + tag.length;
-          const pair = scriptPairAt(line, openEnd, tag);
-          if (pair !== null) {
-            lineOut += source.slice(lineCursor, pos) + pair.text;
-            lineCursor = pair.end;
-            pos = pair.end;
+          const tagEnd = start + pos + tag.length;
+          if (tagEnd <= start + line.length) {
+            const openEnd = pos + tag.length;
+            const pair = scriptPairAt(line, openEnd, tag);
+            if (pair !== null) {
+              lineOut += source.slice(lineCursor, pos) + pair.text;
+              lineCursor = pair.end;
+              pos = pair.end;
+              continue;
+            }
+            pos = openEnd;
             continue;
           }
-          pos = openEnd;
-          continue;
+          skipUntil = tagEnd;
+          break;
         }
       }
       pos += 1;
@@ -1120,10 +1292,11 @@ function htmlScriptNumbers(markdown: string): {
       out += markdown.slice(cursor, start) + lineOut + source.slice(lineCursor);
       cursor = start + line.length;
     }
+    return inComment;
   });
   return {
     markdown: cursor === 0 ? markdown : out + markdown.slice(cursor),
-    closed: !inComment,
+    closed: !inComment && !openFence,
   };
 }
 
