@@ -36,6 +36,12 @@ describe("scrubFeedback", () => {
       "GEMINI_API_KEY=[redacted]",
     ],
     [
+      "Google AI Studio AQ. keys after a word character, even with few digits",
+      `key_AQ.${"aBcDeFgHiJkLmNoPqRsTuVwXyZ".repeat(2).slice(0, 50)}`,
+      [],
+      "key_[redacted]",
+    ],
+    [
       "nothing that only starts like a Google AI Studio key",
       "Is the answer AQ.? AQ.abc AQ.Answers AQ.Quarterly-Planning-Notes ends with AQ.",
       [],
