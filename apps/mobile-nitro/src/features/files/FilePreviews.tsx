@@ -4,7 +4,7 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Platform } from "nitro-ui-core";
-import { useRoute } from "nitro-ui-navigation";
+import { useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
@@ -504,14 +504,26 @@ export function MediaMenu(props: {
   );
 }
 
+// ImagePreview is a fullScreenModal root, so Android's bar has no back button of its own.
+function useCloseAction() {
+  const navigation = useNavigation();
+  const m = useMessages();
+  return {
+    items: [{ id: "close", title: m(msg("Close")), systemImage: "xmark" }],
+    onSelect: () => navigation.goBack(),
+  };
+}
+
 function ImagePreview(params: { readonly title: string; readonly url: string | null }) {
   const theme = useTheme();
   const m = useMessages();
+  const close = useCloseAction();
   const { url } = params;
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <NavigationBar
         title={{ text: params.title }}
+        actions={close}
         menu={{
           title: m(msg("Image")),
           items: urlMenuItems(url, m, {
@@ -548,6 +560,7 @@ function GalleryPreview(props: {
   const m = useMessages();
   const insets = useSafeArea("left", "right", "top");
   const bottomInset = useBottomInset();
+  const close = useCloseAction();
   const clampedInitial = Math.max(0, Math.min(props.items.length - 1, props.initialIndex));
   const [page, setPage] = useState(clampedInitial);
   const [resolvedUrls, setResolvedUrls] = useState<Array<string | null>>(() =>
@@ -584,6 +597,7 @@ function GalleryPreview(props: {
           text: currentItem?.title ?? m(msg("Image")),
           ...(subtitle === undefined ? {} : { subtitle }),
         }}
+        actions={close}
         menu={{
           title: m(msg("Image")),
           items: urlMenuItems(
