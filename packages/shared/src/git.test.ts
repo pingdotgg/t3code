@@ -189,6 +189,11 @@ describe("parseOriginUrlFromGitConfig", () => {
     );
   });
 
+  it("decodes the escapes Git writes into config values", () => {
+    const config = '[remote "origin"]\n\turl = "/srv/a\\tb\\nc\\bd\\\\e\\"f.git"';
+    expect(parseOriginUrlFromGitConfig(config)).toBe('/srv/a\tb\nc\bd\\e"f.git');
+  });
+
   it("reads a remote header that follows a UTF-8 BOM", () => {
     const config = '\uFEFF[remote "origin"]\n\turl = https://github.com/acme/repo.git';
     expect(parseOriginUrlFromGitConfig(config)).toBe("https://github.com/acme/repo.git");
