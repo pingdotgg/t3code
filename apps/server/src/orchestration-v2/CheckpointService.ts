@@ -596,14 +596,30 @@ export const layer: Layer.Layer<
             : undefined;
           // Steering restarts the same run: an existing start keeps its earlier attempts' edits in
           // the diff. The start goes first, so a restart after a baseline made here still finds it.
-          const refs = [
-            ...(startRef !== undefined &&
+          const needsStart =
+            startRef !== undefined &&
             !(yield* checkpointStore.hasCheckpointRef({
               cwd: input.scope.cwd,
               checkpointRef: startRef,
-            }))
-              ? [startRef]
-              : []),
+            }));
+          // Usually nothing changed since the last completion: reuse its commit, which the turn's
+          // range resolves exactly as a fresh snapshot of the same tree, for a fraction of the Git calls.
+          const reusedStart =
+            needsStart &&
+            (exists || copied) &&
+            (yield* checkpointStore
+              .copyCheckpointRefIfUnchanged({
+                cwd: input.scope.cwd,
+                fromCheckpointRef: checkpointRef,
+                toCheckpointRef: startRef,
+                ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
+              })
+              .pipe(
+                Effect.timeout(BASELINE_CAPTURE_BUDGET),
+                Effect.orElseSucceed(() => false),
+              ));
+          const refs = [
+            ...(startRef !== undefined && needsStart && !reusedStart ? [startRef] : []),
             ...(exists || copied ? [] : [checkpointRef]),
           ];
           if (refs.length === 0) return;

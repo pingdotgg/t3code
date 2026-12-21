@@ -979,16 +979,25 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const { root } = thread;
         yield* thread.initRepository(root);
         yield* thread.turn(1, thread.write(`${root}/README.md`, "# one\n"));
+        yield* thread.takeGitCommands;
         // Counted from after the turn's edits, so only the capture itself.
         const capture = (ordinal: number, edits: Effect.Effect<void>) =>
           Effect.gen(function* () {
+            let baseline: ReadonlyArray<string> = [];
             const recorded = yield* thread.turn(
               ordinal,
-              edits.pipe(Effect.andThen(thread.takeGitCommands)),
+              thread.takeGitCommands.pipe(
+                Effect.map((commands) => {
+                  baseline = commands.map(gitSubcommand);
+                }),
+                Effect.andThen(edits),
+                Effect.andThen(thread.takeGitCommands),
+              ),
             );
             return {
               files: recorded.flatMap((entry) => entry.files ?? []),
               commands: (yield* thread.takeGitCommands).map(gitSubcommand),
+              baseline,
             };
           });
         // Turn 1 kept the scope's index, so no read-tree or ls-files rebuilds it. diff-tree
@@ -998,9 +1007,11 @@ it.layer(layerProjectionStoreTest)("CheckpointCaptureServiceV2", (it) => {
         const publish = ["log", "commit-tree", "update-ref"];
         const snapshot = [...stage, "write-tree", "diff-tree", ...publish];
 
+        // Nothing changed since turn 1, so the turn start reuses its commit with one status.
         assert.deepEqual(yield* capture(2, thread.write(`${root}/README.md`, "# two\n")), {
           files: ["README.md"],
           commands: [...snapshot, "diff"],
+          baseline: ["rev-parse", "rev-parse", "rev-parse", "config", "status", "update-ref"],
         });
         // Some Git versions invalidate the index's TREE extension even on a no-op add.
         // That costs a write-tree, but identical trees never need an attributes diff.
