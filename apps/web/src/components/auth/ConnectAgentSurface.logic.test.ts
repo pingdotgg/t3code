@@ -47,16 +47,24 @@ it("checks a typed code even in a signed-in browser, and approves without one at
 });
 
 it("follows only https or loopback http redirects to an agent", () => {
-  expect(agentRedirectUrl("https://www.cursor.com/cb?code=x")).toBe(
+  for (const url of [
     "https://www.cursor.com/cb?code=x",
-  );
-  expect(agentRedirectUrl("http://localhost:51234/callback?code=x")).toBe(
     "http://localhost:51234/callback?code=x",
-  );
+    "http://127.0.0.1:51234/callback?code=x",
+    "http://[::1]:51234/callback?code=x",
+  ]) {
+    expect(agentRedirectUrl(url), url).toBe(url);
+  }
   for (const url of [
     "javascript:alert(document.domain)",
     "data:text/html,hi",
     "http://evil.example/cb",
+    "http://0.0.0.0:51234/callback?code=x",
+    "https://user:pass@www.cursor.com/cb?code=x",
+    "https://user@www.cursor.com/cb?code=x",
+    "https://:pass@www.cursor.com/cb?code=x",
+    "http://user:pass@127.0.0.1:51234/callback?code=x",
+    "http://user@localhost:51234/callback?code=x",
     "not a url",
   ]) {
     expect(agentRedirectUrl(url), url).toBeNull();
