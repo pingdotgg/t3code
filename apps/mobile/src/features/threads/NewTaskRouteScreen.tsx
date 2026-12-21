@@ -210,17 +210,19 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
   const routeDraftId = Array.isArray(route.params?.draftId)
     ? route.params.draftId[0]
     : route.params?.draftId;
-  const routeDraft = useComposerDraft(routeDraftId ?? null);
   const rootNav = navigation.getState()?.routeNames.includes("NewTaskProject")
     ? navigation
     : navigation.getParent();
   const rootNavState = rootNav?.getState();
   const precedingThreadRoute = rootNavState?.routes[rootNavState.index - 1];
+  const draft = useComposerDraft(
+    routeDraftId ?? (isDraftThreadRoute(precedingThreadRoute) ? (flow.draftKey ?? null) : null),
+  );
   const lockedEnvironmentId =
     routeDraftId === undefined && isDraftThreadRoute(precedingThreadRoute) && flow.hasSecuredKeys
-      ? selectedEnvironmentId
-      : routeDraftId !== undefined && pastedSecretReferenceFiles(routeDraft.text).length > 0
-        ? (routeDraft.project?.environmentId ?? null)
+      ? (draft.project?.environmentId ?? selectedEnvironmentId)
+      : routeDraftId !== undefined && pastedSecretReferenceFiles(draft.text).length > 0
+        ? (draft.project?.environmentId ?? null)
         : null;
   const incomingShareSubtitle = incomingShare
     ? incomingShare.attachments.length === 0
@@ -259,6 +261,7 @@ export function NewTaskRouteScreen({ route }: StaticScreenProps<NewTaskRoutePara
           const lockedProjects = scope.projects.filter(
             (project) =>
               project.environmentId === lockedEnvironmentId &&
+              isPickableProjectMember(project) &&
               !isScratchProject(
                 project,
                 serverConfigs.get(project.environmentId)?.scratchWorkspaceRoot,

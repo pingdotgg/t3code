@@ -72,6 +72,96 @@ export function clearPendingKeysWhere(matches: (draft: string, owner: string) =>
     );
 }
 
+function runPastedSecretAttempt<InsertAt>({
+  draftKey,
+  pending,
+  insertAt,
+  begin,
+  end,
+  save,
+  savingRef,
+  setSavingKeysTargetKey,
+  queuedSave,
+  isMountedRef,
+  targetKeyRef,
+  readLatest,
+}: {
+  readonly draftKey: string;
+  readonly pending: Keys;
+  readonly insertAt: InsertAt | undefined;
+  readonly begin: ((targetKey: string) => void) | undefined;
+  readonly end: ((targetKey: string) => void) | undefined;
+  readonly save: (pending: Keys, insertAt?: InsertAt) => Promise<void>;
+  readonly savingRef: RefObject<boolean>;
+  readonly setSavingKeysTargetKey: (
+    update: string | null | ((current: string | null) => string | null),
+  ) => void;
+  readonly queuedSave: RefObject<{
+    readonly targetKey: string;
+    readonly insertAt?: InsertAt;
+  } | null>;
+  readonly isMountedRef: RefObject<boolean>;
+  readonly targetKeyRef: RefObject<string>;
+  readonly readLatest: () => {
+    readonly targetKey: string;
+    readonly canSave: boolean;
+    readonly onBegin: ((targetKey: string) => void) | undefined;
+    readonly onEnd: ((targetKey: string) => void) | undefined;
+    readonly runSave: (pending: Keys, insertAt?: InsertAt) => Promise<void>;
+  };
+}) {
+  savingRef.current = true;
+  setSavingKeysTargetKey(draftKey);
+  let began = false;
+  const finish = () => {
+    let endError: unknown;
+    let hasEndError = false;
+    if (began && end) {
+      try {
+        end(draftKey);
+      } catch (error) {
+        endError = error;
+        hasEndError = true;
+      }
+    }
+    savingRef.current = false;
+    setSavingKeysTargetKey((current) => (current === draftKey ? null : current));
+    const queued = queuedSave.current;
+    queuedSave.current = null;
+    if (queued !== null && isMountedRef.current && queued.targetKey === targetKeyRef.current) {
+      const latest = readLatest();
+      const nextPending = getPendingKeys(queued.targetKey);
+      if (latest.canSave && nextPending.length > 0 && latest.targetKey === queued.targetKey) {
+        runPastedSecretAttempt({
+          draftKey: queued.targetKey,
+          pending: nextPending,
+          insertAt: queued.insertAt,
+          begin: latest.onBegin,
+          end: latest.onEnd,
+          save: latest.runSave,
+          savingRef,
+          setSavingKeysTargetKey,
+          queuedSave,
+          isMountedRef,
+          targetKeyRef,
+          readLatest,
+        });
+      }
+    }
+    if (hasEndError) throw endError;
+  };
+  let promise: Promise<void>;
+  try {
+    begin?.(draftKey);
+    began = true;
+    promise = save(pending, insertAt);
+  } catch {
+    finish();
+    return;
+  }
+  void promise.catch(() => {}).finally(finish);
+}
+
 /**
  * Serializes secret saves across a mounted composer while isolating busy state and queued
  * follow-ups to the draft target that requested them.
@@ -116,60 +206,26 @@ export function usePastedSecretSaveQueue<InsertAt>({
     runSave,
   }));
 
-  function runAttempt(
-    draftKey: string,
-    pending: Keys,
-    insertAt: InsertAt | undefined,
-    begin: ((targetKey: string) => void) | undefined,
-    end: ((targetKey: string) => void) | undefined,
-    save: (pending: Keys, insertAt?: InsertAt) => Promise<void>,
-  ) {
-    savingRef.current = true;
-    setSavingKeysTargetKey(draftKey);
-    let began = false;
-    const finish = () => {
-      try {
-        if (began) end?.(draftKey);
-      } finally {
-        savingRef.current = false;
-        setSavingKeysTargetKey((current) => (current === draftKey ? null : current));
-        const queued = queuedSave.current;
-        queuedSave.current = null;
-        if (queued !== null && isMountedRef.current && queued.targetKey === targetKeyRef.current) {
-          const latest = readLatest();
-          const nextPending = getPendingKeys(queued.targetKey);
-          if (latest.canSave && nextPending.length > 0 && latest.targetKey === queued.targetKey) {
-            runAttempt(
-              queued.targetKey,
-              nextPending,
-              queued.insertAt,
-              latest.onBegin,
-              latest.onEnd,
-              latest.runSave,
-            );
-          }
-        }
-      }
-    };
-    let promise: Promise<void>;
-    try {
-      begin?.(draftKey);
-      began = true;
-      promise = save(pending, insertAt);
-    } catch {
-      finish();
-      return;
-    }
-    void promise.catch(() => {}).finally(finish);
-  }
-
   const secureKeys = (pending: Keys = getPendingKeys(targetKey), insertAt?: InsertAt) => {
     if (!canSave || pending.length === 0) return;
     if (savingRef.current) {
       queuedSave.current = insertAt === undefined ? { targetKey } : { targetKey, insertAt };
       return;
     }
-    runAttempt(targetKey, pending, insertAt, onBegin, onEnd, runSave);
+    runPastedSecretAttempt({
+      draftKey: targetKey,
+      pending,
+      insertAt,
+      begin: onBegin,
+      end: onEnd,
+      save: runSave,
+      savingRef,
+      setSavingKeysTargetKey,
+      queuedSave,
+      isMountedRef,
+      targetKeyRef,
+      readLatest,
+    });
   };
   const secureKeysStable = useStableCallback(secureKeys);
 

@@ -546,3 +546,82 @@ it("locks project selection and scratch targets to the draft environment when sa
   await act(async () => container.querySelector<HTMLElement>('[aria-label="app"]')!.click());
   expect(harness.setProject).toHaveBeenCalledWith(regular);
 });
+
+it("drops archived members on the locked machine from cross-machine groups and keeps draft stamp locking", async () => {
+  (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+  const archivedLocal = {
+    ...project("archived-local", "/repo/archived-local"),
+    archivedAt: "2026-10-26T00:00:00Z",
+  };
+  const openRemote = {
+    ...project("archived-local", "/remote/archived-local"),
+    environmentId: secondEnvironmentId,
+  };
+  const openLocalCopy = {
+    ...project("mixed-open", "/repo/mixed-open"),
+    title: "mixed",
+  };
+  const archivedLocalCopy = {
+    ...project("mixed-archived", "/repo/mixed-archived"),
+    title: "mixed",
+    archivedAt: "2026-10-26T00:00:00Z",
+  };
+  harness.projects = [
+    regular,
+    scratch,
+    archivedLocal,
+    openRemote,
+    openLocalCopy,
+    archivedLocalCopy,
+  ];
+  harness.projectScopes = [
+    {
+      key: "archived-on-locked",
+      title: "archived-local",
+      representative: openRemote,
+      projects: [openRemote, archivedLocal],
+      projectRefs: [],
+      pinned: false,
+      archived: false,
+    },
+    {
+      key: "mixed-on-locked",
+      title: "mixed",
+      representative: archivedLocalCopy,
+      projects: [archivedLocalCopy, openLocalCopy],
+      projectRefs: [],
+      pinned: false,
+      archived: false,
+    },
+  ];
+  // selectedEnvironmentId falls back to another machine while the live draft still stamps environmentId.
+  harness.selectedEnvironmentId = secondEnvironmentId;
+  harness.hasSecuredKeys = true;
+  harness.routeDraft = {
+    text: pastedSecretReference("API_KEY", `/state/secrets/files/${"b".repeat(32)}`),
+    attachments: [],
+    project: { environmentId, projectId: regular.id },
+  };
+  harness.setProject.mockClear();
+
+  const container = document.createElement("div");
+  const root = createRoot(container);
+  using _cleanup = {
+    [Symbol.dispose]() {
+      act(() => root.unmount());
+      harness.projects = undefined;
+      harness.projectScopes = undefined;
+      harness.selectedEnvironmentId = undefined;
+      harness.hasSecuredKeys = false;
+      harness.routeDraft = { text: "", attachments: [], project: undefined };
+    },
+  };
+
+  act(() => root.render(<NewTaskRouteScreen route={{ params: undefined } as never} />));
+  expect(container.querySelector('[aria-label="archived-local"]')).toBeNull();
+  expect(container.querySelector('[aria-label="mixed"]')).not.toBeNull();
+  expect(container.textContent).not.toContain("2 workspaces");
+
+  await act(async () => container.querySelector<HTMLElement>('[aria-label="mixed"]')!.click());
+  expect(harness.setProject).toHaveBeenCalledWith(openLocalCopy);
+});

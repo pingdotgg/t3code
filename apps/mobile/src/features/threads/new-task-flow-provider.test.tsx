@@ -18,6 +18,7 @@ import { act, useEffect, useLayoutEffect } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vite-plus/test";
 import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
+import { startComposerDraftOperation } from "../../state/composerDraftOperations";
 import type { ComposerDraft } from "../../state/use-composer-drafts";
 
 const mocks = vi.hoisted(() => ({
@@ -575,4 +576,94 @@ it("blocks cross-environment moves when the draft has saved secret references", 
     environmentId: sameEnvB.environmentId,
     projectId: sameEnvB.id,
   });
+});
+
+it("lets a newer switchEnvironment target supersede an in-flight switch on another machine", async () => {
+  using screen = setup();
+  const scratchA: EnvironmentProject = { ...project("one", "scratch-a"), isScratch: true };
+  const scratchB: EnvironmentProject = { ...project("two", "scratch-b"), isScratch: true };
+  const scratchC: EnvironmentProject = { ...project("three", "scratch-c"), isScratch: true };
+  mocks.projects.mockReturnValue([scratchA, scratchB, scratchC]);
+  const openB = Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>();
+  const openC = Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>();
+  mocks.openScratch.mockImplementation(({ environmentId }: { environmentId: EnvironmentId }) => {
+    if (environmentId === scratchB.environmentId) return openB.promise;
+    if (environmentId === scratchC.environmentId) return openC.promise;
+    return Promise.resolve({ _tag: "Success", value: scratchA });
+  });
+
+  await screen.render(true, scratchA);
+  expect(screen.current.isScratchDraft).toBe(true);
+
+  let switchB!: Promise<boolean>;
+  let duplicateB = true;
+  let switchC!: Promise<boolean>;
+  await act(async () => {
+    switchB = screen.current.switchEnvironment(scratchB.environmentId);
+  });
+  expect(screen.current.switchingToEnvironmentId).toBe(scratchB.environmentId);
+
+  await act(async () => {
+    duplicateB = await screen.current.switchEnvironment(scratchB.environmentId);
+  });
+  expect(duplicateB).toBe(false);
+
+  await act(async () => {
+    switchC = screen.current.switchEnvironment(scratchC.environmentId);
+  });
+  expect(screen.current.switchingToEnvironmentId).toBe(scratchC.environmentId);
+
+  await act(async () => {
+    openC.resolve({ _tag: "Success", value: scratchC });
+    expect(await switchC).toBe(true);
+  });
+  expect(screen.current.selectedProject).toEqual(scratchC);
+  expect(screen.current.switchingToEnvironmentId).toBeNull();
+
+  await act(async () => {
+    openB.resolve({ _tag: "Success", value: scratchB });
+    expect(await switchB).toBe(false);
+  });
+  expect(screen.current.selectedProject).toEqual(scratchC);
+});
+
+it("invalidates an in-flight switchEnvironment on setProject and aborts draft operations across environments", async () => {
+  using screen = setup();
+  const scratchA: EnvironmentProject = { ...project("one", "scratch-a"), isScratch: true };
+  const regularA = project("one", "repo");
+  const regularC = project("three", "repo");
+  mocks.projects.mockReturnValue([scratchA, regularA, regularC]);
+  const openB = Promise.withResolvers<{ _tag: "Success"; value: EnvironmentProject }>();
+  mocks.openScratch.mockReturnValue(openB.promise);
+
+  await screen.render(true, scratchA);
+  const draftKey = screen.current.draftKey!;
+  const op = startComposerDraftOperation(draftKey);
+  try {
+    let switchB!: Promise<boolean>;
+    await act(async () => {
+      switchB = screen.current.switchEnvironment(EnvironmentId.make("two"));
+    });
+    expect(screen.current.switchingToEnvironmentId).toBe(EnvironmentId.make("two"));
+
+    act(() => screen.current.setProject(regularA));
+    expect(screen.current.selectedProject).toEqual(regularA);
+    expect(screen.current.switchingToEnvironmentId).toBeNull();
+    expect(op.signal.aborted).toBe(false);
+
+    act(() => screen.current.selectEnvironment(regularC.environmentId));
+    expect(screen.current.selectedProject).toEqual(regularC);
+    expect(op.signal.aborted).toBe(true);
+
+    await act(async () => {
+      openB.resolve({
+        _tag: "Success",
+        value: { ...project("two", "scratch-b"), isScratch: true },
+      });
+      expect(await switchB).toBe(false);
+    });
+    expect(screen.current.selectedProject).toEqual(regularC);
+  } finally {
+    op.finish();
+  }
 });

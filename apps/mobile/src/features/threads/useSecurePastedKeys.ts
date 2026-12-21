@@ -46,7 +46,13 @@ export function useSecurePastedKeys(input: {
   const secure = async (paste: Paste, pasted: string) => {
     const { draftKey } = input;
     // The dialog is modal, so a changed draft means the paste is no longer where it landed.
-    if (getComposerDraftSnapshot(draftKey).text !== pasted) return;
+    const snapshot = getComposerDraftSnapshot(draftKey);
+    if (
+      snapshot.text !== pasted ||
+      (snapshot.project !== undefined && snapshot.project.environmentId !== input.environmentId)
+    ) {
+      return;
+    }
     insertComposerDraftText(draftKey, paste.text, {
       text: pasted,
       start: paste.start,
@@ -81,6 +87,8 @@ export function useSecurePastedKeys(input: {
       operation.finish();
     });
     if (operation.signal.aborted) return;
+    const currentEnvironmentId = getComposerDraftSnapshot(draftKey).project?.environmentId;
+    if (currentEnvironmentId !== undefined && currentEnvironmentId !== input.environmentId) return;
     if (references.length > 0) {
       const before = removed[caret - 1];
       const prefix = before !== undefined && !/\s/u.test(before) ? " " : "";
