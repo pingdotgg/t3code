@@ -50,11 +50,21 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
         forceKillAfter: "1 second",
       }),
     );
-    const [stdout, exitCode] = yield* Effect.all(
-      [handle.stdout.pipe(Stream.decodeText(), Stream.runHead), handle.exitCode],
+    // Drain stdout so the probe sees a prefix split across writes, but keep only that prefix.
+    const [prefix, exitCode] = yield* Effect.all(
+      [
+        handle.stdout.pipe(
+          Stream.decodeText(),
+          Stream.runFold(
+            () => "",
+            (head, text) => (head + text).slice(0, "Zed".length),
+          ),
+        ),
+        handle.exitCode,
+      ],
       { concurrency: "unbounded" },
     );
-    return exitCode === 0 && (!isZed || Option.getOrElse(stdout, () => "").startsWith("Zed"));
+    return exitCode === 0 && (!isZed || prefix === "Zed");
   },
   Effect.scoped,
   // A slow first start after an update must not hide a working Cursor.
