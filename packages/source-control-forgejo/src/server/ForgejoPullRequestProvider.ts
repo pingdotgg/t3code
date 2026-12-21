@@ -743,8 +743,9 @@ export const make = Effect.gen(function* () {
                       id: user.login,
                       kind: "user" as const,
                       isRequested:
-                        pr.requested_reviewers?.some((reviewer) => reviewer.login === user.login) ??
-                        false,
+                        pr.requested_reviewers?.some(
+                          (reviewer) => reviewer?.login === user.login,
+                        ) ?? false,
                     },
                   ]
                 : [];
