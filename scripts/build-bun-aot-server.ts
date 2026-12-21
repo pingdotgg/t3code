@@ -370,7 +370,7 @@ export const buildBunAotServer = Effect.fn("bunAot.buildBunAotServer")(function*
     "version-probe",
   );
   const actualVersion = versionProbe.stdout.trim();
-  const expectedVersionOutput = `t3 v${effectiveVersion}`;
+  const expectedVersionOutput = `mn v${effectiveVersion}`;
   if (versionProbe.exitCode !== 0 || actualVersion !== expectedVersionOutput) {
     return yield* new BunAotBuildError({
       step: "version-probe",

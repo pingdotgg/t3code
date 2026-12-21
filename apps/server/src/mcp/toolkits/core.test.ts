@@ -1253,7 +1253,7 @@ it.effect("replays an attachment send after the client loses the reply", () => {
       prefix: "",
       suffix: "",
     })})`;
-    const tooLongPrepared = yield* call("t3_attachment_prepare_upload", { upload });
+    const tooLongPrepared = yield* call("mn_attachment_prepare_upload", { upload });
     const tooLongId = (tooLongPrepared.structuredContent as { readonly attachmentId: string })
       .attachmentId;
     yield* fs.writeFile(path.join(config.attachmentsDir, `${tooLongId}.png`), new Uint8Array(4));
