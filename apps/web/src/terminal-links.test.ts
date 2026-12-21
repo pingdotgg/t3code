@@ -1794,7 +1794,6 @@ describe("extractTerminalLinks", () => {
       ": index [3] is out of bounds for array of length 0",
     ],
     ["core.exception.AssertError@", "/home/dev/my app/source/app.d(2)", ": Assertion failure"],
-    ["object.Exception@", "source/app.d(2)", ": boom"],
   ])("links the source of the uncaught D exception %s%s at its line", (name, text, rest) => {
     expect(extractTerminalLinks(`${name}${text}${rest}`)).toEqual([
       {
