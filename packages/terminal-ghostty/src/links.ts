@@ -81,11 +81,14 @@ const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
 const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
 const ROW_PREFIX =
   /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
-const FIELD =
-  /[,:] file |included from |^\s+from |^ *(?:--+>|┌─+) |^ *❯ (?:[^\s/]+ (?=\S+\/))?|\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
+const LOCATION_PREFIX =
+  /^(?:In file included from |\s+from | *(?:--+>|┌─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
+const FIELD = /[,:] file |\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
 
 function diagnosticStart(before: string, after: string) {
   if (ROOT.test(before)) return 0;
+  const prefix = LOCATION_PREFIX.exec(before);
+  if (prefix) return prefix[0].length;
   if (!after) {
     const root = / (?=(?:[A-Za-z]:|\.{1,2}|~)?[\\/])/u.exec(before);
     if (root) return root.index + 1;
@@ -128,9 +131,7 @@ function hasLineMarker(prefix: string, name: string, after: string) {
   return true;
 }
 
-function diagnosticPath(line: string, continues: boolean) {
-  // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
-  if (line.length > 4096) return;
+function diagnosticPath(line: string, continues: boolean, location: RegExpExecArray | null) {
   // A horizontal rule delimits a header with a category and optional status after the file.
   if (!continues && /[─━]$/u.test(line)) {
     const header = / [\w/-]+(?: +[A-Z]+)? +[─━]+$/u.exec(line);
@@ -148,7 +149,6 @@ function diagnosticPath(line: string, continues: boolean) {
   }
 
   const word = WORD_LOCATION.exec(line);
-  const location = LOCATION.exec(line);
   if (!continues && word && (!location || word.index < location.index)) {
     const before = line.slice(0, word.index);
     const after = line.slice(word.index);
@@ -219,7 +219,7 @@ const ESCAPED_FIRST_SEGMENT_CHAR = String.raw`(?:${BARE_CHAR}|[#,%!^~])`;
 // Shells escape spaces in unquoted POSIX paths. Keep the raw span for the terminal.
 const ESCAPED_PATH = String.raw`(?<escaped>(?:~\/|\.{1,2}\/|\/|(?<!${ESCAPED_FIRST_SEGMENT_CHAR})${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*\/)${SHELL_LINK_CHAR}+(?:(?<=\\) ${SHELL_LINK_CHAR}+)+|(?<!${ESCAPED_FIRST_SEGMENT_CHAR}|(?<!\\)\\ )${BARE_CHAR}${ESCAPED_FIRST_SEGMENT_CHAR}*(?:\\ ${ESCAPED_FIRST_SEGMENT_CHAR}*)+\/${SHELL_LINK_CHAR}*(?:(?<=\\) ${SHELL_LINK_CHAR}+)*)`;
 const FILE_PATH_PATTERN = new RegExp(
-  String.raw`${ESCAPED_PATH}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|:\(\d+,\d+\)-\(\d|${COMPILER_POSITION}|(?<=\.s[ac]ss) \d+:\d+ {2}))${PATH_LOCATION}?)`,
+  String.raw`${ESCAPED_PATH}|(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?:(?!\(\d+, \d+\)${SEVERITY})${LINK_CHAR})+(?:\(\d+, \d+\)(?=${SEVERITY}))?|(?<![\p{L}\p{M}\p{N}._$+@-]|[\p{L}\p{N}]’|${JOINER})(?:${ROUTE_GROUP}${PATH_SEGMENTS}${PATH_LOCATION}|${BARE_CHAR}+(?:${PATH_SEGMENTS}|\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=:\d+:\d|(?<reference>:\d+: )|:\(\d+,\d+\)-\(\d|${COMPILER_POSITION}|(?<=\.s[ac]ss) \d+:\d+ {2}))${PATH_LOCATION}?)`,
   "gu",
 );
 // Between its quotes a path may hold spaces: a root or `dir/` and the rest, or a spaced `name.ext`.
@@ -907,7 +907,10 @@ function extractUnframedLinks(
     folder !== undefined && /\s/u.test(folder)
       ? [...spacedFolderCandidates(line, separatedLine, folder)]
       : [];
-  const diagnostic = diagnosticPath(line, continues);
+  // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
+  const scanDiagnostics = line.length <= 4096;
+  const firstLocation = scanDiagnostics ? LOCATION.exec(line) : null;
+  const diagnostic = scanDiagnostics ? diagnosticPath(line, continues, firstLocation) : undefined;
   const spaced =
     diagnostic?.name.includes(" ") &&
     !folderPaths.some(
@@ -925,14 +928,17 @@ function extractUnframedLinks(
     ...promptMatches,
     ...urlMatches,
   ]).filter((match) => !mayIncludeProse(match) || isPath(match));
+  const candidates: LinkCandidate[] = [...folderPaths];
+  if (diagnostic && !spaced) candidates.push(diagnostic);
+  for (const match of separatedLine.matchAll(FILE_PATH_PATTERN)) {
+    // The first location needs diagnostic context. Later references can be just `name.ext:line: `.
+    if (match.groups?.reference && (!firstLocation || match.index <= firstLocation.index)) continue;
+    candidates.push(match);
+  }
   const bareMatches = collectMatches(
     line,
     "path",
-    [
-      ...folderPaths,
-      ...(diagnostic && !spaced ? [diagnostic] : []),
-      ...separatedLine.matchAll(FILE_PATH_PATTERN),
-    ],
+    candidates,
     [...promptMatches, ...urlMatches],
     continues,
   );
