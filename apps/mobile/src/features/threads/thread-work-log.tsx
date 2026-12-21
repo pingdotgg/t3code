@@ -103,6 +103,7 @@ import {
   type ThreadWorkGroupScrollPosition,
 } from "./thread-feed-scroll-position";
 import {
+  commandExecutionFoundNoMatches,
   resolveWorkEntryToolPresentation,
   toolGroupAction,
   type ToolGroupSummaryKind,
@@ -1259,7 +1260,7 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
           : expanded && shownItem.type === "web_search"
             ? toolCallLines({ args: { query: shownItem.patterns?.join(", ") } })
             : null;
-  const failedExitCode =
+  const exitCode =
     call && shownItem.type === "command_execution" && shownItem.exitCode
       ? shownItem.exitCode
       : null;
@@ -1295,9 +1296,16 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
                 : gt`Loading output…`
               : null;
   const exitLine =
-    failedExitCode === null ? null : (
-      <Text className="mt-1.5 font-mono text-2xs leading-normal text-danger-foreground">
-        exit {failedExitCode}
+    exitCode === null ? null : (
+      <Text
+        className={cn(
+          "mt-1.5 font-mono text-2xs leading-normal",
+          commandExecutionFoundNoMatches(shownItem)
+            ? "text-foreground-muted"
+            : "text-danger-foreground",
+        )}
+      >
+        exit {exitCode}
       </Text>
     );
   const toolPresentation = resolveWorkEntryToolPresentation(workEntry, undefined, messages);

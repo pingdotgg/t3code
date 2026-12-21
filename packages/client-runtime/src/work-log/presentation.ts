@@ -447,9 +447,10 @@ function commandIsLoneNoMatchSearch(command: string, insideWrapper = false): boo
   const name = programBasename(program);
   if (NO_MATCH_SEARCH_PROGRAMS.has(name)) return true;
   if (SHELL_PROGRAMS.has(name) && !insideWrapper) {
+    const isShortFlags = (word: string | undefined) => /^-[a-zA-Z]+$/u.test(word ?? "");
     let flag = index + 1;
-    while (/^-[a-zA-Z]*$/u.test(words[flag] ?? "") && !words[flag]!.includes("c")) flag += 1;
-    const script = /^-[a-zA-Z]*c[a-zA-Z]*$/u.test(words[flag] ?? "") ? words[flag + 1] : undefined;
+    while (isShortFlags(words[flag]) && !words[flag]!.includes("c")) flag += 1;
+    const script = isShortFlags(words[flag]) ? words[flag + 1] : undefined;
     return script !== undefined && commandIsLoneNoMatchSearch(script, true);
   }
   if (name !== "git") return false;

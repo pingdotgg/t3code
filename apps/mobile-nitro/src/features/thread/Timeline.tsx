@@ -41,6 +41,7 @@ import {
   userInputRequestQuestions,
 } from "@t3tools/client-runtime/work-log/user-input";
 import {
+  commandExecutionFoundNoMatches,
   resolveWorkEntryToolPresentation,
   type ToolGroupSummaryKind,
   toolGroupAction,
@@ -1407,7 +1408,12 @@ function WorkRowDetail(props: {
       ))}
       {fullDetail ? <DetailText text={fullDetail} /> : null}
       {output ? <DetailText text={output} /> : null}
-      {exitCode === null ? null : <DetailText text={`exit ${exitCode}`} tone="danger" />}
+      {exitCode === null ? null : (
+        <DetailText
+          text={`exit ${exitCode}`}
+          tone={commandExecutionFoundNoMatches(shown) ? "muted" : "danger"}
+        />
+      )}
     </View>
   );
 }
