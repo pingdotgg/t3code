@@ -358,29 +358,33 @@ describe("getFallbackThreadIdAfterDelete", () => {
     expect(fallbackThreadId).toBe(ThreadId.make("thread-visible"));
   });
 
-  it("opens a subagent the user pinned, which the sidebar lists", () => {
-    const fallbackThreadId = getFallbackThreadIdAfterDelete({
-      threads: [
-        makeThread({ id: ThreadId.make("thread-parent"), createdAt: "2026-03-09T10:01:00.000Z" }),
-        makeThread({
-          id: ThreadId.make("thread-pinned-child"),
-          createdAt: "2026-03-09T10:02:00.000Z",
-          pinnedAt: "2026-03-09T10:03:00.000Z",
-          lineage: {
-            rootThreadId: ThreadId.make("thread-parent"),
-            parentThreadId: ThreadId.make("thread-parent"),
-            relationshipToParent: "subagent",
-          },
-        }),
-        makeThread({ id: ThreadId.make("thread-active"), createdAt: "2026-03-09T10:04:00.000Z" }),
-      ],
-      deletedThreadId: ThreadId.make("thread-active"),
-      sortOrder: "created_at",
-      now: "2026-03-09T10:10:00.000Z",
-      delegatedUnderParent: new Set(),
+  it("skips a pinned subagent that is deleted with its parent", () => {
+    const pinnedChild = makeThread({
+      id: ThreadId.make("thread-pinned-child"),
+      createdAt: "2026-03-09T10:03:00.000Z",
+      pinnedAt: "2026-03-09T10:04:00.000Z",
+      lineage: {
+        rootThreadId: ThreadId.make("thread-parent"),
+        parentThreadId: ThreadId.make("thread-parent"),
+        relationshipToParent: "subagent",
+      },
     });
+    const input = {
+      threads: [
+        makeThread({ id: ThreadId.make("thread-older"), createdAt: "2026-03-09T10:01:00.000Z" }),
+        makeThread({ id: ThreadId.make("thread-parent"), createdAt: "2026-03-09T10:02:00.000Z" }),
+        pinnedChild,
+      ],
+      deletedThreadId: ThreadId.make("thread-parent"),
+      sortOrder: "created_at" as const,
+      now: "2026-03-09T10:10:00.000Z",
+      delegatedUnderParent: new Set<string>(),
+    };
 
-    expect(fallbackThreadId).toBe(ThreadId.make("thread-pinned-child"));
+    expect(getFallbackThreadIdAfterDelete(input)).toBe(pinnedChild.id);
+    expect(
+      getFallbackThreadIdAfterDelete({ ...input, deletedThreadIds: new Set([pinnedChild.id]) }),
+    ).toBe(ThreadId.make("thread-older"));
   });
 });
 

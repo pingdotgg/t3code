@@ -71,20 +71,29 @@ const isChildRunLive = (thread: Pick<OrchestrationV2ThreadShell, "activityRunSta
       thread.status === "waiting";
 
 /**
- * Whether a thread shows under its parent rather than in thread lists: a
- * subagent, a side chat, or a task a linked environment delegated here whose parent the
- * client lists (`delegatedUnderParent`, by thread key), unless the user pinned it. A task whose
- * parent the client cannot list stays in the lists, so its work is never out of reach.
+ * Whether a thread belongs under its parent (a subagent, side chat, or a task delegated here from a
+ * listed parent in `delegatedUnderParent`), pin or not. Alerts use this: the parent carries the
+ * child's requests. Thread lists use `isHiddenUnderParent`.
  */
+export function isShownUnderParent(
+  ref: ScopedThreadRef,
+  lineage: OrchestrationV2ThreadShell["lineage"],
+  delegatedUnderParent: ReadonlySet<string>,
+): boolean {
+  return (
+    !isListedThreadLineage(lineage) ||
+    (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))
+  );
+}
+
+/** Whether thread lists leave a thread to its parent's view. A child the user pinned is listed. */
 export function isHiddenUnderParent(
   ref: ScopedThreadRef,
   thread: PinnableThread & Pick<OrchestrationV2ThreadShell, "lineage">,
   delegatedUnderParent: ReadonlySet<string>,
 ): boolean {
   return (
-    (!isListedThreadLineage(thread.lineage) ||
-      (delegatedUnderParent.size > 0 && delegatedUnderParent.has(threadKey(ref)))) &&
-    !isUserPinnedChild(thread)
+    isShownUnderParent(ref, thread.lineage, delegatedUnderParent) && !isUserPinnedChild(thread)
   );
 }
 

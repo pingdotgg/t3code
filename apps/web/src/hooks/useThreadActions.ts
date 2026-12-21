@@ -756,7 +756,6 @@ export function useThreadActions() {
       });
     }
 
-    const deletedThreadIds = deletedIds ?? new Set<ThreadId>();
     const currentRouteThreadRef = getCurrentRouteThreadRef();
     const shouldNavigateToFallback =
       currentRouteThreadRef?.threadId === threadRef.threadId &&
@@ -764,7 +763,7 @@ export function useThreadActions() {
     const fallbackThreadId = getFallbackThreadIdAfterDelete({
       threads,
       deletedThreadId: threadRef.threadId,
-      deletedThreadIds,
+      deletedThreadIds: removedIds,
       sortOrder: sidebarThreadSortOrder,
       now: new Date().toISOString(),
       delegatedUnderParent: readDelegatedUnderParent(),
