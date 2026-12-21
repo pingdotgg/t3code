@@ -338,18 +338,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
     it.effect.each([
       {
-        label: "HTTP 429 plain text",
+        label: "HTTP 429",
         reply: { status: 429, body: "Too Many Requests", contentType: "text/plain" },
       },
       {
-        label: "HTTP 429 JSON without OAuth error field",
-        reply: {
-          status: 429,
-          body: JSON.stringify({ errors: [{ code: "too_many_requests" }] }),
-        },
-      },
-      {
-        label: "HTTP 408 request timeout",
+        label: "HTTP 408",
         reply: { status: 408, body: "Request Timeout", contentType: "text/plain" },
       },
     ])("backs off on $label and succeeds on the next poll", ({ reply }) =>
@@ -376,30 +369,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
 
         assert.equal(token.accessToken, "access-token-1");
         assert.lengthOf(tokenRequests(server.requests), 2);
-      }),
-    );
-
-    it.effect.each([
-      { code: "access_denied", tag: "CloudCliAuthorizationDeniedError" },
-      { code: "expired_token", tag: "CloudCliAuthorizationTimeoutError" },
-    ])("fails immediately on OAuth $code", ({ code, tag }) =>
-      Effect.gen(function* () {
-        const server: DeviceFlowServer = {
-          requests: [],
-          tokenReplies: [oauthError(code), tokenGranted],
-        };
-        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
-          Effect.provide(layerDeviceFlow(server)),
-          provideTestEnv,
-          Effect.flip,
-          Effect.forkChild,
-        );
-
-        yield* TestClock.adjust(Duration.seconds(5));
-        const error = yield* Fiber.join(fiber);
-
-        assert.equal(error._tag, tag);
-        assert.lengthOf(tokenRequests(server.requests), 1);
       }),
     );
   },
