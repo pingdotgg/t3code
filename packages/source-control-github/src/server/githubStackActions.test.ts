@@ -36,9 +36,13 @@ const fakeGit = Layer.mergeAll(
           const stdout =
             input.args[0] === "rev-parse" || input.args[0] === "merge-base" ? "new-sha\n" : "";
           const conflicts = input.args[0] === "rebase" && input.args.at(-1) === conflictingRebaseOf;
+          const unmerged =
+            conflictingRebaseOf !== undefined &&
+            input.args[0] === "ls-files" &&
+            input.args[1] === "--unmerged";
           return {
             exitCode: ChildProcessSpawner.ExitCode(conflicts ? 1 : 0),
-            stdout,
+            stdout: unmerged ? "100644 abc123 2\tindex.ts\n" : stdout,
             stderr: "",
             stdoutTruncated: false,
             stderrTruncated: false,
