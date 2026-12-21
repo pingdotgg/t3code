@@ -175,24 +175,10 @@ export function WorkspaceSidebar() {
     setDropTargetProjectKey(null);
   };
 
-  const totalWorktrees = groups.reduce(
-    (sum, g) => sum + g.workspaces.filter((w) => w.kind === "worktree").length,
-    0,
-  );
-
   return (
     <div className="flex h-full min-h-0 flex-col bg-sidebar text-sidebar-foreground select-none">
-      {/* Top header — leaves left inset for native SidebarTrigger */}
-      <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-between gap-2 border-b border-border/60 pl-11 pr-3">
-        <div className="min-w-0">
-          <div className="truncate text-xs font-semibold tracking-tight">
-            Workspaces
-          </div>
-          <div className="truncate text-[10px] text-muted-foreground">
-            {groups.length} {groups.length === 1 ? "repo" : "repos"} ·{" "}
-            {totalWorktrees} {totalWorktrees === 1 ? "worktree" : "worktrees"}
-          </div>
-        </div>
+      {/* Top header — keeps top-left clear for macOS window controls & native SidebarTrigger */}
+      <div className="flex h-[var(--workspace-topbar-height)] shrink-0 items-center justify-end gap-2 border-b border-border/60 pr-3">
         <button
           type="button"
           onClick={() => setShellUiMode("classic")}
