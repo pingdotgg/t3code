@@ -3125,6 +3125,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const cacheKey = normalizeRepositoryPathsCacheKey(cwd);
     return Cache.get(refresh ? repositoryPathsRefreshCache : repositoryPathsCache, cacheKey);
   };
+  // A project alias repointed to another checkout keeps its cached layout, so a cwd that now
+  // resolves elsewhere reads its layout again before its branch and root are paired.
+  const resolveCheckoutRepositoryPaths = Effect.fnUntraced(function* (
+    cwd: string,
+    refresh = false,
+  ) {
+    const repository = yield* resolveRepositoryPaths(cwd, refresh);
+    if (repository?.physicalCwd == null) return repository;
+    const physicalCwd = yield* fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => null));
+    if (physicalCwd === null || physicalCwd === repository.physicalCwd) return repository;
+    const cacheKey = normalizeRepositoryPathsCacheKey(cwd);
+    yield* Cache.invalidate(repositoryPathsRefreshCache, cacheKey);
+    yield* Cache.invalidate(repositoryPathsCache, cacheKey);
+    return yield* Cache.get(repositoryPathsCache, cacheKey);
+  });
 
   const readBoundedMetadataFile = Effect.fnUntraced(function* (file: string, maxBytes: number) {
     const info = yield* fileSystem.lstat(file);
@@ -3193,7 +3208,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ) {
       return null;
     }
-    const repository = yield* resolveRepositoryPaths(cwd);
+    const repository = yield* resolveCheckoutRepositoryPaths(cwd);
     if (repository?.worktreeRoot == null) return null;
     // The cached branch outlives a checkout made outside T3 Code, so it is read fresh.
     const currentBranch = needsCurrentBranch
@@ -9900,7 +9915,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
   const listRefs: GitVcsDriver.GitVcsDriver["Service"]["listRefs"] = Effect.fn("listRefs")(
     function* (input) {
-      const repositoryPaths = yield* resolveRepositoryPaths(input.cwd, input.refresh === true).pipe(
+      const repositoryPaths = yield* resolveCheckoutRepositoryPaths(
+        input.cwd,
+        input.refresh === true,
+      ).pipe(
         Effect.catchTags({
           GitCommandError: (error) =>
             isMissingGitCwdError(error) ? Effect.succeed(null) : Effect.fail(error),

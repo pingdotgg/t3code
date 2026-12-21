@@ -932,15 +932,19 @@ it.effect("follows a project alias repointed to another worktree of the same rep
       const linked = path.join(yield* makeTmpDir("git-worktrees-"), "linked");
       yield* git(cwd, ["worktree", "add", "-b", "linked-work", linked]);
       const alias = path.join(yield* makeTmpDir("git-alias-"), "link");
-      const current = Effect.map(
-        driver.listRefs({ cwd: alias }),
-        (refs) => refs.refs.find((ref) => ref.current)?.name,
-      );
+      const current = Effect.map(driver.listRefs({ cwd: alias }), (refs) => {
+        const ref = refs.refs.find((candidate) => candidate.current);
+        return [ref?.name, ref?.worktreePath && NodeFS.realpathSync(ref.worktreePath)];
+      });
       NodeFS.symlinkSync(cwd, alias, "junction");
-      assert.strictEqual(yield* current, initialBranch);
+      assert.deepStrictEqual(yield* current, [initialBranch, NodeFS.realpathSync(cwd)]);
+      yield* driver.getReviewBranchCommits({ cwd: alias });
       yield* fs.remove(alias);
       NodeFS.symlinkSync(linked, alias, "junction");
-      assert.strictEqual(yield* current, "linked-work");
+      yield* git(linked, ["commit", "--allow-empty", "-m", "linked only"]);
+      assert.deepStrictEqual(yield* current, ["linked-work", NodeFS.realpathSync(linked)]);
+      const commits = yield* driver.getReviewBranchCommits({ cwd: alias });
+      assert.include(JSON.stringify(commits), "linked only");
     }),
   ).pipe(Effect.provide(layerTest)),
 );
