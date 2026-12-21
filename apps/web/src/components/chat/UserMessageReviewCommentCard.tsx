@@ -1,9 +1,13 @@
 import { use } from "react";
 import { useMessages } from "gt-react";
 import { FileDiff } from "@pierre/diffs/react";
-import { isUserAuthoredReviewComment } from "@t3tools/shared/reviewCommentFormat";
+import {
+  isUserAuthoredReviewComment,
+  resolveReviewCommentSectionTitle,
+} from "@t3tools/shared/reviewCommentFormat";
 import { useRenderedAppearance } from "../../hooks/useTheme";
 import { DiffWorkerPoolProvider } from "../DiffWorkerPoolProvider";
+import diffThemeCss from "../../lib/diffTheme.css?inline";
 import { getRenderablePatch, useDiffThemeName, resolveFileDiffPath } from "../../lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "../../lib/syntaxHighlighting";
 import ChatMarkdown from "../ChatMarkdown";
@@ -30,6 +34,7 @@ export default function UserMessageReviewCommentCard({
   const ctx = use(TimelineRowCtx);
   const patch = buildReviewCommentRenderablePatch(comment);
   const renderablePatch = getRenderablePatch(patch, `review-comment:${comment.id}`, undefined, m);
+  const sectionTitle = resolveReviewCommentSectionTitle(comment);
 
   return (
     <div className="space-y-2 rounded-lg border border-border/70 bg-background/70 p-3">
@@ -38,7 +43,7 @@ export default function UserMessageReviewCommentCard({
           {formatWorkspaceRelativePath(comment.filePath, ctx.workspaceRoot)}
         </div>
         <div className="text-2xs text-muted-foreground">
-          {reviewCommentSectionText(comment.sectionTitle, m)} ·{" "}
+          {reviewCommentSectionText(sectionTitle, m)} ·{" "}
           {reviewCommentRangeText(comment.rangeLabel, m)}
         </div>
       </div>
@@ -74,7 +79,9 @@ export default function UserMessageReviewCommentCard({
                 collapsed: false,
                 diffStyle: "unified",
                 theme: diffThemeName,
+                themeType: renderedAppearance,
                 preferredHighlighter: PREFERRED_HIGHLIGHTER,
+                unsafeCSS: diffThemeCss,
               }}
             />
           ))}

@@ -21,7 +21,7 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "../rightPanelStore";
-import { useProject, useQuietThreadShell } from "../state/entities";
+import { useProject, useThreadWorkspace } from "../state/entities";
 import { useEnvironmentScope } from "../state/session";
 import { useKnownTerminalSessions, useTerminalDrawerSessions } from "../state/terminalSessions";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
@@ -54,6 +54,8 @@ interface PersistentThreadTerminalDrawerProps {
   active: boolean;
   composerHeight: number;
   launchContext: PersistentTerminalLaunchContext | null;
+  onTerminalOpenChange: (open: boolean) => void;
+  toggleShortcutLabel: string | undefined;
   splitShortcutLabel: string | undefined;
   splitVerticalShortcutLabel: string | undefined;
   newShortcutLabel: string | undefined;
@@ -68,6 +70,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   active,
   composerHeight,
   launchContext,
+  onTerminalOpenChange,
+  toggleShortcutLabel,
   splitShortcutLabel,
   splitVerticalShortcutLabel,
   newShortcutLabel,
@@ -78,10 +82,10 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
   const terminalActions = useThreadTerminalActions(threadRef);
-  const serverThread = useQuietThreadShell(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
-  const projectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
+  const projectRef = serverWorkspace
+    ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
@@ -142,7 +146,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     if (snapshotId === undefined) return;
     reconcileTerminalIds(threadRef, serverOrderedTerminalIds, snapshotId);
   }, [reconcileTerminalIds, serverOrderedTerminalIds, snapshotId, threadRef]);
-  const worktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
+  const worktreePath = serverWorkspace?.worktreePath ?? draftThread?.worktreePath ?? null;
   const effectiveWorktreePath = launchContext !== null ? launchContext.worktreePath : worktreePath;
   const cwd =
     launchContext?.cwd ??
@@ -209,6 +213,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   return (
     <Suspense fallback={null}>
       <div
+        inert={!visible}
         className={cn(
           "grid shrink-0 overflow-clip",
           active ? (visible ? "grid-rows-[1fr]" : "grid-rows-[0fr]") : "hidden",
@@ -237,6 +242,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
             onSplitTerminal={splitTerminal}
             onSplitTerminalVertical={splitTerminalVertical}
             onNewTerminal={createNewTerminal}
+            onHideTerminal={() => onTerminalOpenChange(false)}
+            toggleShortcutLabel={visible ? toggleShortcutLabel : undefined}
             splitShortcutLabel={visible ? splitShortcutLabel : undefined}
             splitVerticalShortcutLabel={visible ? splitVerticalShortcutLabel : undefined}
             newShortcutLabel={visible ? newShortcutLabel : undefined}
@@ -291,10 +298,10 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   closeShortcutLabel,
 }: PersistentThreadTerminalPanelProps) {
   const messages = useMessages();
-  const serverThread = useQuietThreadShell(threadRef);
+  const serverWorkspace = useThreadWorkspace(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
-  const projectRef = serverThread
-    ? scopeProjectRef(serverThread.environmentId, serverThread.projectId)
+  const projectRef = serverWorkspace
+    ? scopeProjectRef(threadRef.environmentId, serverWorkspace.projectId)
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
@@ -303,7 +310,7 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,
   });
-  const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
+  const threadWorktreePath = serverWorkspace?.worktreePath ?? draftThread?.worktreePath ?? null;
   const activeSummary =
     knownTerminalSessions?.find((session) => session.target.terminalId === surface.activeTerminalId)
       ?.state.summary ?? null;
