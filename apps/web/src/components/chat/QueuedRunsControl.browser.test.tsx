@@ -41,6 +41,32 @@ vi.mock(import("../../state/query"), async (importOriginal) => ({
   })) as never,
 }));
 
+// Model mention chips read the environment's provider models from its server config.
+vi.mock(import("../../state/server"), async (importOriginal) => {
+  const actual = await importOriginal();
+  const { Atom } = await import("effect/reactivity");
+  const config = Atom.make({
+    environment: { platform: { os: "linux" }, capabilities: {} },
+    availableEditors: [],
+    settings: { providerInstances: {} },
+    providers: [
+      {
+        instanceId: "codex",
+        driver: "codex",
+        displayName: "Codex",
+        models: [{ slug: "gpt-6.1", name: "GPT-6.1", isCustom: false, capabilities: {} }],
+      },
+    ],
+  });
+  return {
+    ...actual,
+    serverEnvironment: {
+      ...actual.serverEnvironment,
+      configValueAtom: (() => config) as never,
+    },
+  };
+});
+
 // The thread detail atoms are real, fed by one state atom the test writes.
 vi.mock(import("../../state/threads"), async (importOriginal) => {
   const { createEnvironmentThreadDetailAtoms, EMPTY_ENVIRONMENT_THREAD_STATE } =
@@ -224,4 +250,28 @@ it("shows a queued code fragment with its first line's indentation", async () =>
   const bubble = page.getByText("retries: 3", { exact: false });
   await expect.element(bubble).toBeVisible();
   expect(bubble.element().textContent).toBe(fragment);
+});
+
+it("shows model mentions in a queued message as chips", async () => {
+  setup();
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: false,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:mention"), userMessageId: "message:mention" },
+        text: "Compare with model:codex/gpt-6.1 next",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect
+    .element(page.getByRole("button", { name: "Model GPT-6.1. Show details" }))
+    .toBeVisible();
+  await expect
+    .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
+    .not.toBeInTheDocument();
 });

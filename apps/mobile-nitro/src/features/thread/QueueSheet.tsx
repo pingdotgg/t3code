@@ -1,5 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -55,6 +58,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useMentionedModels } from "./mentionLinks.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import type { DetailRoutes } from "../../routes.ts";
@@ -126,6 +130,10 @@ function ThreadQueue(props: QueueSheetProps) {
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const mentionedModels = useMentionedModels(
+    target.environmentId,
+    queuedRuns.map(({ text, message }) => message?.text ?? text).join("\n"),
+  );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -266,12 +274,15 @@ function ThreadQueue(props: QueueSheetProps) {
         const presentation = message ? resolveUserMessagePresentation(message) : null;
         const attribution = presentation?.attribution ?? null;
         const recordings = queuedVoiceRecordings(attachments);
-        const displayText = queuedDisplayText(
-          withoutVoiceReferences(
-            presentation?.text ?? text,
-            context,
-            recordings.map(({ file }) => file),
+        const displayText = composerModelMentionsToPlainText(
+          queuedDisplayText(
+            withoutVoiceReferences(
+              presentation?.text ?? text,
+              context,
+              recordings.map(({ file }) => file),
+            ),
           ),
+          (source) => mentionedModels.find((model) => model.source === source)?.label,
         );
         const title =
           displayText ||
