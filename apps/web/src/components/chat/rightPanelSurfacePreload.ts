@@ -1,10 +1,15 @@
+import { preloadChunk } from "../../lib/chunkReloadGuard";
 import { lazyPanel } from "../../lib/lazyPanel";
 import type { RightPanelSurface } from "../../rightPanelStore";
 
-export const PullRequestDetailPanel = lazyPanel(async () => ({
-  default: (await import("../pullRequest/PullRequestDetailPanel")).PullRequestDetailPanel,
-}));
-export const preloadPullRequestDetailPanel = PullRequestDetailPanel.preload;
+export const loadPullRequestDetailPanel = () =>
+  import("../pullRequest/PullRequestDetailPanel").then((module) => ({
+    default: module.PullRequestDetailPanel,
+  }));
+
+export function preloadPullRequestDetailPanel(): void {
+  preloadChunk(loadPullRequestDetailPanel);
+}
 
 export const IssueDetailPanel = lazyPanel(async () => ({
   default: (await import("../issue/IssueDetailPanel")).IssueDetailPanel,
