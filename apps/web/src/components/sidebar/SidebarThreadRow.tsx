@@ -92,7 +92,8 @@ import {
   useEnvironmentScope,
   useEnvironmentScopeDenied,
 } from "../../state/session";
-import { formatRelativeTime, parseTimestampDate } from "../../timestampFormat";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
+import { parseTimestampDate } from "../../timestampFormat";
 import type { SidebarThreadSummary } from "../../types";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { cn } from "~/lib/utils";
@@ -170,6 +171,8 @@ import {
 } from "./sidebarRowLayout";
 import { ActivityShimmerOverlay } from "../chat/TimelineRowParts";
 import { observeVisibleAnimation } from "~/lib/visibleAnimation";
+import { useOwnerWindow } from "~/lib/ownerWindow";
+import { visibleClock } from "~/lib/visibleClock";
 import { useThreadHasUnsentDraft } from "../../composerDraftStore";
 import { useThreadIntentPrefetch } from "./useThreadIntentPrefetch";
 
@@ -187,12 +190,6 @@ export type SidebarProviderEntry = Pick<
   | "acpRegistryIconUrl"
   | "models"
 >;
-function compactSidebarTimeLabel(timestamp: string, nowMs: number, resolve: MessageResolver) {
-  const parts = formatRelativeTime(timestamp, nowMs, resolve);
-  if (parts === null) return "";
-  return parts.suffix === null ? resolve(msg({ context: "relative time" })`now`) : parts.value;
-}
-
 function PendingSyncLabel() {
   return (
     <SharedTooltipTrigger
@@ -215,7 +212,7 @@ export function RelativeTimeLabel(props: { timestamp: string | null }) {
   const m = useMessages();
   return props.timestamp === null
     ? null
-    : compactSidebarTimeLabel(props.timestamp, Date.parse(`${nowMinute}:00.000Z`), m);
+    : formatCompactRelativeTime(props.timestamp, m, Date.parse(`${nowMinute}:00.000Z`));
 }
 
 export function SnoozeWakeLabel(props: { snoozedUntil: string }) {
@@ -249,7 +246,8 @@ function WorkingDurationLabel(props: { environmentId: EnvironmentId; startedMs: 
     workingDurationShownMs(
       toServerClock(props.environmentId, secondTick.getSnapshot()) - props.startedMs,
     );
-  const shownMs = useSyncExternalStore(secondTick.subscribe, readShownMs, readShownMs);
+  const clock = visibleClock(secondTick, useOwnerWindow());
+  const shownMs = useSyncExternalStore(clock.subscribe, readShownMs, readShownMs);
   const messages = useMessages();
   return <span className="tabular-nums">{formatWorkingDurationLabel(shownMs, messages)}</span>;
 }

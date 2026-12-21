@@ -1,11 +1,41 @@
 import {
+  beforeCanceledEscapes,
   stripSavedOsc,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
+// Rewrites each DCS, SOS, PM or APC string that ESC opens, across lines. One that nothing
+// ends, as in output cut off inside an image, runs to the end of the text.
+// 8-bit openers are letters in latin-1 text ("ž" is 0x9E), so they never reach past their line.
+function replaceEscStrings(
+  text: string,
+  replace: (before: string, controlString: string) => string,
+): string {
+  const start = /\u001b\0*[PX^_]/gu;
+  const end = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
+  let result = "";
+  let cursor = 0;
+  for (let match = start.exec(text); match; match = start.exec(text)) {
+    end.lastIndex = start.lastIndex;
+    const terminator = end.exec(text);
+    // A bare ESC ends the string and begins the next command.
+    const stop = !terminator
+      ? text.length
+      : terminator.index + (terminator[0] === "\u001b" ? 0 : terminator[0].length);
+    result += replace(text.slice(cursor, match.index), text.slice(match.index, stop));
+    cursor = start.lastIndex = stop;
+  }
+  return result + text.slice(cursor);
+}
+
+// Drops the string together with an unfinished escape before it, which the string canceled.
+export const notebookStripEscStrings = (text: string) =>
+  replaceEscStrings(text, (before) => beforeCanceledEscapes(before, true));
+
+export const notebookPlainText = (text: string) =>
+  terminalOutputPlainText(notebookStripEscStrings(stripSavedOsc(text)));
 
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;
@@ -22,7 +52,22 @@ export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  text = stripSavedOsc(text).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
+  // A payload that spans lines joins its first row, where replay hides it like any other.
+  text = replaceEscStrings(
+    stripSavedOsc(text),
+    (before, controlString) =>
+      beforeCanceledEscapes(before, true) + controlString.replace(/\r?\n/gu, ""),
+  );
+  let nextText = "";
+  let cursor = 0;
+  for (const match of text.matchAll(NEXT_LINE)) {
+    if (match[1] !== undefined) continue;
+    const before = text.slice(cursor, match.index);
+    // Turning ESC E into "\n" would hide the ESC that canceled an unfinished sequence before it.
+    nextText += (match[0].startsWith("\u001b") ? beforeCanceledEscapes(before) : before) + "\n";
+    cursor = match.index + match[0].length;
+  }
+  text = nextText + text.slice(cursor);
   if (!LINE_EDIT.test(text) && !CONTROL_STRING.test(text))
     return terminalOutputCollapseRedraws(stripControls(text));
 
