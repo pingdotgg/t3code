@@ -824,6 +824,17 @@ const make = Effect.gen(function* () {
       repository: target.repository,
       number: target.number,
     };
+    if (input.number === undefined && input.repository !== undefined) {
+      const requested = pullRequestSyncKey(
+        { ...ref, repository: input.repository },
+        project.repositoryIdentity,
+      );
+      if (requested === null || !threadPullRequestKeysEqual(requested, target)) {
+        return yield* new PullRequestForgeError({
+          detail: "This branch's PR is in a different repository. Pass number with repository.",
+        });
+      }
+    }
     if (input.number === undefined && opened !== undefined && opened.snapshot === null) {
       // Not synced yet, so only the host knows which branch it was opened from.
       const summary = yield* pullRequests.summary(ref).pipe(Effect.mapError(forgeFailure));

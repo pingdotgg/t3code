@@ -2050,7 +2050,14 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
             runAction: (input) => Effect.sync(() => void calls.push(["action", input.action])),
           },
         });
+        const mismatch = yield* harness
+          .call("pull_request_update", { repository: "other/repo", state: "closed" })
+          .pipe(Effect.flip);
+        expect(mismatch.message).toContain("Pass number");
+        expect(calls).toEqual([]);
+
         yield* harness.call("pull_request_update", {
+          repository: "T3Tools/T3Code",
           addLabels: ["bug"],
           removeLabels: ["wip"],
           requestReviewers: ["Octo", "acme/core"],
