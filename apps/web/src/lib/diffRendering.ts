@@ -179,7 +179,7 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
         : parseDiffFromFile(
             { name: file.name, contents: oldContents },
             { name: file.name, contents: newContents },
-            { context: Infinity },
+            { context: Infinity, preferredDiffLib: "@pierre/patches" },
           ).hunks[0];
     const next = {
       ...hunk,
