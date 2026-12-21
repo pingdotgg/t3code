@@ -2626,6 +2626,8 @@
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "c873e51e3965beb2": "Desktop control",
   "095c4015d3514e26": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
   "889c35cc22f62748": "Brama MCP",
   "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
@@ -6322,6 +6324,26 @@
       }
     ]
   ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -8559,7 +8581,6 @@
   "90e678309899f113": "Ta prośba o sekret została anulowana.",
   "bdf742d23d47f761": "Ta prośba o sekret wygasła. Poproś bota, aby poprosił ponownie.",
   "b7b2d51080f983ad": "Ta prośba o sekret została cofnięta: jej bot jest wyłączony lub usunięty.",
-  "045c9363e47784ef": "Nie udało się zapisać sekretu. Spróbuj ponownie.",
   "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",

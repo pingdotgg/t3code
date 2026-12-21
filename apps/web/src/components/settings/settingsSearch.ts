@@ -737,6 +737,14 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "tandem-memory",
+    title: msg("Tandem memory"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem memory remember learn notes mac apps shortcuts agents")],
+  },
+  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "/settings/voice",

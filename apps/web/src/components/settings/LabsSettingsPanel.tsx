@@ -32,6 +32,7 @@ import { Switch } from "../ui/switch";
 import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SecretInput } from "./SecretInput";
+import { TandemMemorySettings } from "./TandemMemorySettings";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -688,6 +689,7 @@ function DesktopControlRow() {
               </div>
             }
           />
+          <TandemMemorySettings />
         </>
       ) : null}
     </>

@@ -26,6 +26,12 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 
 With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Labs → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
 
+## Memory (optional)
+
+Turn on **Settings → Labs → Tandem → Tandem memory** and agents stop relearning your Mac every time. Each agent reads a short note about your Mac when it starts using the desktop, and adds to it when it learns something, such as which browser you use, where an app's window usually is, or a faster shortcut. Every provider reads the same note.
+
+The note is shown right under the switch: read it, fix it or delete lines there. Each line is `- key: fact`. Under **This Mac** go your apps and setup; under **Techniques** go tips that work on any Mac. Agents won't save passwords, email addresses or phone numbers, but don't type personal details in yourself either.
+
 ## What to know
 
 - **The agent has its own cursor.** While it works, your real pointer is hidden and a parked copy stays where you left it while Tandem's cursor launches out of the pill and returns when finished. Move your mouse at any moment to take control right back. Windows the agent clicks come to the front.

@@ -2412,6 +2412,8 @@
   "852caba091be79ab": "Mac では、すべてのファイルを書き込む代わりに、T3 ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
   "c873e51e3965beb2": "Desktop control",
   "095c4015d3514e26": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "バックグラウンド圧縮",
   "889c35cc22f62748": "MCP ゲートウェイ",
   "4674823505f89562": "エージェントは T3 Code を経由して HTTP MCP サーバーに接続します。T3 Code がサインインを行い、その情報をエージェントの設定に含めません。他の場所でサインインしたサーバーは、ここで改めてサインインします。開いているスレッドは、エージェントの再起動時に切り替わります。",
@@ -5759,6 +5761,26 @@
       }
     ]
   ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -7388,7 +7410,6 @@
   "90e678309899f113": "このシークレットリクエストはキャンセルされました。",
   "bdf742d23d47f761": "このシークレットリクエストは期限切れです。ボットにもう一度リクエストするよう頼んでください。",
   "b7b2d51080f983ad": "このシークレットリクエストは取り消されました：ボットがオフか削除されています。",
-  "045c9363e47784ef": "シークレットを保存できませんでした。もう一度お試しください。",
   "b4761d662bed1fc9": "最後の応答からフォークできません。",
   "7a852a806bf97a90": "このアカウントでは T3 Connect 経由でその環境に到達できませんでした。",
   "2cab5cc58b8bf952": "デバイスツールのバージョンはまだ確認されていません。",

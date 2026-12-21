@@ -103,6 +103,7 @@ import {
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
+import * as TandemMemory from "../desktopControl/TandemMemory.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -1141,6 +1142,7 @@ const isDesktopControlError = Schema.is(DesktopControlError);
 
 const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")(function* () {
   const desktop = yield* DesktopControl.DesktopControl;
+  const memory = yield* TandemMemory.TandemMemory;
   const bots = yield* BotThreads.BotThreads;
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const built = yield* decodeAsAdvertised(DesktopObserveToolkit);
@@ -1153,6 +1155,7 @@ const registerDesktopObserve = Effect.fn("McpHttpServer.registerDesktopObserve")
     (effect) =>
       effect.pipe(
         Effect.provideService(DesktopControl.DesktopControl, desktop),
+        Effect.provideService(TandemMemory.TandemMemory, memory),
         Effect.provideService(BotThreads.BotThreads, bots),
         Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
       ),
@@ -1811,7 +1814,7 @@ const layerDesktopToolkit = Layer.unwrap(
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
-        ).pipe(Layer.provide(DesktopControl.layer))
+        ).pipe(Layer.provide(Layer.mergeAll(DesktopControl.layer, TandemMemory.layer)))
       : Layer.empty,
   ),
 );

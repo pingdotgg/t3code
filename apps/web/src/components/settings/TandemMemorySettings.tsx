@@ -1,0 +1,72 @@
+import { TANDEM_MEMORY_DEFAULT } from "@t3tools/contracts";
+import { useGT } from "gt-react";
+import { useRef } from "react";
+
+import { Textarea } from "../ui/textarea";
+import { ScopedSwitch } from "./ScopedSwitch";
+import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { useSearchableSetting } from "./settingsSearch";
+import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+
+/** Shown inside Tandem's settings while desktop control is on. */
+export function TandemMemorySettings() {
+  const gt = useGT();
+  const searchableSetting = useSearchableSetting();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const edited = useRef(false);
+  return (
+    <>
+      <SettingsRow
+        serverScoped
+        {...searchableSetting("tandem-memory")}
+        settingKeys={["tandemMemoryEnabled"]}
+        description={gt`Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut.`}
+        control={
+          <ScopedSwitch
+            settingKeys={["tandemMemoryEnabled"]}
+            checked={settings.tandemMemoryEnabled}
+            onCheckedChange={(checked) => updateSettings({ tandemMemoryEnabled: Boolean(checked) })}
+            aria-label={gt`Tandem memory`}
+          />
+        }
+      />
+      {settings.tandemMemoryEnabled ? (
+        <SettingsRow
+          serverScoped
+          title={gt`What Tandem remembers`}
+          settingKeys={["tandemMemory"]}
+          description={gt`One entry per line, as "- key: fact". Agents replace an entry by its key. Keep passwords and personal details out.`}
+          resetAction={
+            settings.tandemMemory === TANDEM_MEMORY_DEFAULT ? null : (
+              <SettingResetButton
+                ariaLabel={gt`Reset Tandem memory to default`}
+                onClick={() => updateSettings({ tandemMemory: TANDEM_MEMORY_DEFAULT })}
+              />
+            )
+          }
+        >
+          <div className="mt-3 max-w-2xl pb-3.5">
+            <Textarea
+              key={settings.tandemMemory}
+              dir="auto"
+              aria-label={gt`What Tandem remembers`}
+              rows={10}
+              spellCheck={false}
+              defaultValue={settings.tandemMemory}
+              onChange={() => {
+                edited.current = true;
+              }}
+              onBlur={(event) => {
+                const value = event.target.value;
+                if (edited.current && value !== settings.tandemMemory)
+                  updateSettings({ tandemMemory: value });
+                edited.current = false;
+              }}
+            />
+          </div>
+        </SettingsRow>
+      ) : null}
+    </>
+  );
+}

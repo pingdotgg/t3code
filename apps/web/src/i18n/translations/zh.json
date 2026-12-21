@@ -1219,6 +1219,26 @@
       }
     ]
   ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -20074,6 +20094,11 @@
   "a899361f5deb3476": "任何本地文件",
   "8c92f29a2b29adb5": "未提交的更改",
   "deb572d6e83f3818": "已编辑的跟踪文件",
+  "9a5fd7f8fdb6002f": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "9eda443bc21d806e": "What Tandem remembers",
+  "8b55e1d1b39e6b02": "One entry per line, as \"- key: fact\". Agents replace an entry by its key. Keep passwords and personal details out.",
+  "031686d501d8d290": "Reset Tandem memory to default",
   "5829dae5fa2a06dd": "合规会话",
   "61eb646ce75d1dfc": "已开启",
   "0da1429ef46c0e78": ["在此设备上开放至 ", ["time"], "。会话结束时，保全和结果会关闭。"],
@@ -21370,6 +21395,7 @@
   "f64cfb78d6194173": "测试版 alpha simlock callstack 模拟器 ios android 池 租用 网关",
   "53893f6abff70b43": "测试版 快速工作树检出 克隆 apfs 写时复制 缓存 macos 速度",
   "51846c641a84ff2b": "tandem desktop control computer use screen mouse keyboard click type agents mac pill screenshot",
+  "f4fdd6fb23a33b15": "tandem memory remember learn notes mac apps shortcuts agents",
   "7980d0b2268783f3": "发送 麦克风 音频 听写 目标 语音 stt 转写 环境 机器 授权 隐私 云 OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "麦克风 输入 音频 设备 顺序 优先级 首选",
   "a2fbf8687257120c": "语音 键盘 热键 长按 切换 自动",

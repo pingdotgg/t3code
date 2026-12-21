@@ -4,18 +4,22 @@ import {
   DesktopControlError,
   DesktopObserveInput,
   DesktopObserveResult,
+  DesktopRememberInput,
+  DesktopRememberResult,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";
+import * as TandemMemory from "../../../desktopControl/TandemMemory.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   DesktopControl.DesktopControl,
+  TandemMemory.TandemMemory,
   ThreadManagementService.ThreadManagementService,
 ];
 
@@ -51,5 +55,20 @@ const DesktopActTool = Tool.make("desktop_act", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const DesktopRememberTool = Tool.make("desktop_remember", {
+  description:
+    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get from desktop_observe. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove entries that prove wrong; reuse a key over adding a near-duplicate. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
+  parameters: DesktopRememberInput,
+  success: DesktopRememberResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Remember for Tandem")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+
 export const DesktopObserveToolkit = Toolkit.make(DesktopObserveTool);
-export const DesktopActToolkit = Toolkit.make(DesktopActTool);
+export const DesktopActToolkit = Toolkit.make(DesktopActTool, DesktopRememberTool);
