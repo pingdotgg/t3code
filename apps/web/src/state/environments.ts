@@ -101,11 +101,11 @@ export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
   const presentation = useAtomValue(
-    environmentId
-      ? environmentPresentations.presentationAtom(environmentId)
-      : NO_ENVIRONMENT_PRESENTATION_ATOM,
+    environmentId === null
+      ? NO_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
   );
-  return !environmentId || presentation === null
+  return environmentId === null || presentation === null
     ? null
     : projectEnvironmentPresentation(environmentId, presentation);
 }

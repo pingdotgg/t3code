@@ -1,8 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import type {
-  EnvironmentConnectionPresentation,
-  EnvironmentPresentation,
-} from "@t3tools/client-runtime/connection";
+import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import {
   createEnvironmentPresentationAtoms,
   createEnvironmentSummaryAtoms,
@@ -79,10 +76,6 @@ export const environmentSummaries = createEnvironmentSummaryAtoms({
   presentationAtom: environmentPresentations.presentationAtom,
 });
 
-const EMPTY_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<EnvironmentPresentation | null>(null).pipe(
-  Atom.withLabel("web-environment-presentation:empty"),
-);
-
 /** The catalog has loaded without a usable connection to the environment (as `enabledEnvironmentIds` counts them). */
 export const environmentUnreachableAtom = Atom.family((environmentId: EnvironmentId | null) =>
   Atom.make((get) => {
@@ -106,19 +99,6 @@ export const environmentUnreachableAtom = Atom.family((environmentId: Environmen
 const EMPTY_ENVIRONMENT_CONNECTION_ATOM = Atom.make<EnvironmentConnectionPresentation | null>(
   null,
 ).pipe(Atom.withLabel("web-environment-connection:empty"));
-
-export function useEnvironmentPresentation(environmentId: EnvironmentId | null) {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const presentation = useAtomValue(
-    environmentId === null
-      ? EMPTY_ENVIRONMENT_PRESENTATION_ATOM
-      : environmentPresentations.presentationAtom(environmentId),
-  );
-  return {
-    isReady: catalog.isReady,
-    presentation,
-  };
-}
 
 export function useEnvironmentConnection(environmentId: EnvironmentId | null) {
   const isReady = useAtomValue(environmentCatalog.catalogValueAtom, (catalog) => catalog.isReady);

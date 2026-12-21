@@ -66,7 +66,6 @@ vi.mock(import("../../state/session"), async (importOriginal) => ({
   useEnvironmentScope: () => true,
 }));
 vi.mock(import("../../state/presentation"), async (importOriginal) => {
-  const { useAtomValue } = await import("@effect/atom-react");
   const { Atom: ReactivityAtom } = await import("effect/reactivity");
   const actual = await importOriginal();
   const presentationAtom = ReactivityAtom.make<ReturnType<typeof makePresentation> | null>(null);
@@ -82,10 +81,6 @@ vi.mock(import("../../state/presentation"), async (importOriginal) => {
       presentationAtom: (() => presentationAtom) as never,
       presentationsAtom: presentationsAtom as never,
     },
-    useEnvironmentPresentation: (() => ({
-      isReady: true,
-      presentation: useAtomValue(presentationAtom),
-    })) as never,
   };
 });
 vi.mock(import("../../state/preview"), async (importOriginal) => {
