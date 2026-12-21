@@ -1,9 +1,11 @@
 import {
   AVAILABLE_CONNECTION_STATE,
   BearerConnectionTarget,
+  ConnectionBlockedError,
   PrimaryConnectionTarget,
   type SupervisorConnectionState,
 } from "@t3tools/client-runtime/connection";
+import { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentCatalogState } from "@t3tools/client-runtime/state/connections";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId } from "@t3tools/contracts";
@@ -12,8 +14,10 @@ import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { environmentCatalog } from "../connection/catalog";
+import { relayEnvironmentDiscovery } from "./relay";
 import {
   allEnvironmentShellsBootstrappedAtom,
+  allReachableShellsLiveAtom,
   createAllEnvironmentProjectSnapshotsReadyAtom,
   environmentShell,
 } from "./shell";
@@ -181,6 +185,54 @@ describe("all environment shells bootstrapped", () => {
     vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => false } });
     try {
       expect(bootstrapped(catalogState([]))).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("all reachable shells live", () => {
+  const emptyDiscovery = Discovery.EMPTY_RELAY_ENVIRONMENT_DISCOVERY_STATE;
+
+  it("settles with an empty catalog only when no primary is expected and discovery has settled", () => {
+    const read = (
+      catalog: EnvironmentCatalogState,
+      discovery: Discovery.RelayEnvironmentDiscoveryState = emptyDiscovery,
+    ) => {
+      const registry = AtomRegistry.make({
+        initialValues: [
+          [environmentCatalog.catalogAtom, AsyncResult.success(catalog)],
+          [relayEnvironmentDiscovery.stateAtom, AsyncResult.success(discovery)],
+        ],
+      });
+      try {
+        return registry.get(allReachableShellsLiveAtom);
+      } finally {
+        registry.dispose();
+      }
+    };
+
+    expect(read(catalogState([]), { ...emptyDiscovery, listed: true })).toBe(false);
+    vi.stubGlobal("window", { desktopBridge: { getLocalEnvironmentEnabled: () => false } });
+    try {
+      expect(
+        read({ isReady: false, entries: new Map() }, { ...emptyDiscovery, listed: true }),
+      ).toBe(false);
+      expect(read(catalogState([]), emptyDiscovery)).toBe(false);
+      expect(
+        read(catalogState([]), { ...emptyDiscovery, refreshing: true, relayGeneration: 0 }),
+      ).toBe(false);
+      expect(read(catalogState([]), { ...emptyDiscovery, relayGeneration: 0 })).toBe(true);
+      expect(read(catalogState([]), { ...emptyDiscovery, listed: true })).toBe(true);
+      expect(read(catalogState([]), { ...emptyDiscovery, offline: true })).toBe(true);
+      expect(
+        read(catalogState([]), {
+          ...emptyDiscovery,
+          error: Option.some(
+            new ConnectionBlockedError({ reason: "configuration", detail: "relay unavailable" }),
+          ),
+        }),
+      ).toBe(true);
     } finally {
       vi.unstubAllGlobals();
     }

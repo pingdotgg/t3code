@@ -13,6 +13,7 @@ import {
   type EnvironmentCatalogState,
   enabledEnvironmentIds,
 } from "@t3tools/client-runtime/state/connections";
+import type { Discovery } from "@t3tools/client-runtime/relay";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import * as Option from "effect/Option";
@@ -22,6 +23,7 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
+import { relayEnvironmentDiscovery } from "./relay";
 
 export const shellEnvironment = createShellEnvironmentAtoms(connectionAtomRuntime);
 export const environmentShell = createEnvironmentShellAtoms(connectionAtomRuntime);
@@ -143,9 +145,29 @@ export function expectsPrimaryEnvironment(): boolean {
   return !isHostedStaticApp() && !isLocalEnvironmentDisabled();
 }
 
+function isRelayDiscoverySettled(discovery: Discovery.RelayEnvironmentDiscoveryState): boolean {
+  if (discovery.refreshing) return false;
+  return (
+    discovery.listed ||
+    discovery.offline ||
+    Option.isSome(discovery.error) ||
+    discovery.relayGeneration !== undefined
+  );
+}
+
+// Unlike catalogIsComplete (kept strict so sidebar filter pruning never acts on an empty
+// catalog), link waiting may settle empty once no primary is expected and discovery has run.
 export const allReachableShellsLiveAtom = Atom.make((get) => {
   const catalog = get(environmentCatalog.catalogValueAtom);
-  if (!catalogIsComplete(catalog, expectsPrimaryEnvironment())) return false;
+  if (!catalog.isReady || !catalogHasExpectedPrimary(catalog, expectsPrimaryEnvironment())) {
+    return false;
+  }
+  if (
+    catalog.entries.size === 0 &&
+    !isRelayDiscoverySettled(get(relayEnvironmentDiscovery.stateValueAtom))
+  ) {
+    return false;
+  }
   for (const environmentId of enabledEnvironmentIds(catalog)) {
     const shell = get(environmentShell.stateValueAtom(environmentId));
     if (shell.status === "live" && Option.isSome(shell.snapshot)) continue;
