@@ -1,4 +1,5 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   branchChangesStatusRevision,
@@ -6,8 +7,9 @@ import {
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { reviewGitSectionState } from "@t3tools/client-runtime/state/review";
+import * as Cause from "effect/Cause";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useContext, useMemo } from "react";
+import { useContext, useMemo, useState } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -67,7 +69,8 @@ export function useReviewSections(input: {
   const enabled = input.enabled ?? true;
   const preferences = useAtomValue(mobilePreferencesAtom);
   const savePreferences = useAtomCommand(saveMobilePreferences);
-  const refreshGitStatus = useAtomCommand(vcsEnvironment.refreshStatus, { reportFailure: false });
+  const refreshGitStatus = useAtomCommand(vcsEnvironment.refreshStatus);
+  const [gitStatusRefreshError, setGitStatusRefreshError] = useState<string | null>(null);
   const defaultSection = AsyncResult.isSuccess(preferences)
     ? preferences.value.reviewDefaultSection
     : undefined;
@@ -256,10 +259,16 @@ export function useReviewSections(input: {
       selectedGitPreview.refresh();
     } else if (environmentId !== undefined && selectedThreadCwd !== null) {
       // No Git section is listed; ask the server so a repository created since then shows up.
-      await refreshGitStatus({
+      const result = await refreshGitStatus({
         environmentId,
         input: { cwd: selectedThreadCwd, localOnly: true, omitResult: true },
       });
+      setGitStatusRefreshError(
+        AsyncResult.isFailure(result)
+          ? (errorDisplayMessage(Cause.squash(result.cause), messages) ??
+              messages(msg("Failed to refresh git status.")))
+          : null,
+      );
     }
   };
 
@@ -280,7 +289,8 @@ export function useReviewSections(input: {
         : (selectedGitPreview?.error ?? null)) ??
       (selectedSection === null && !fileAccess.isPending && !canReadFiles
         ? (fileAccess.error ?? messages(msg("This connection cannot read local diffs.")))
-        : null),
+        : null) ??
+      (selectedSection === null ? gitStatusRefreshError : null),
     isSelectedSectionPending:
       selectedSection?.kind === "turn"
         ? activeTurnDiff.isPending
