@@ -10,6 +10,7 @@ import {
   type PullRequestCompletionSupport,
 } from "@t3tools/shared/pullRequestComposerTrigger";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { Text, type TextInputRef, View } from "nitro-ui-renderer";
 
@@ -18,10 +19,6 @@ import { pullRequests } from "../../state/forge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { setFocusedTextSelection } from "../../ui/uikit.ts";
-import {
-  PULL_REQUEST_COMPLETION_COPY,
-  PULL_REQUEST_COMPLETION_STATE,
-} from "./pullRequestCompletionCopy.ts";
 import { PullRequestAvatar } from "./PullRequestListRow.tsx";
 
 const LIMIT = 6;
@@ -126,6 +123,25 @@ export function usePullRequestCompletions(input: {
   };
 }
 
+const COPY = {
+  mention: {
+    pending: msg("Searching users..."),
+    failed: msg("Couldn't search users on the host"),
+    none: msg("No matching users"),
+  },
+  reference: {
+    pending: msg("Searching..."),
+    failed: msg("Couldn't search the host"),
+    none: msg("No matching issues or change requests"),
+  },
+} as const;
+
+const STATE_LABEL = {
+  open: msg({ context: "issue or pull request state" })`Open`,
+  closed: msg({ context: "issue or pull request state" })`Closed`,
+  merged: msg({ context: "issue or pull request state" })`Merged`,
+} as const;
+
 /** The `@`, `#` and `!` suggestions for a pull request text input, shown just above it. */
 export function PullRequestCompletionSuggestions(props: {
   readonly completions: ReturnType<typeof usePullRequestCompletions>;
@@ -134,7 +150,7 @@ export function PullRequestCompletionSuggestions(props: {
   const theme = useTheme();
   const { completions } = props;
   if (completions.kind === null) return null;
-  const copy = PULL_REQUEST_COMPLETION_COPY[completions.kind];
+  const copy = COPY[completions.kind];
   return (
     <View
       layout={{ overflow: "hidden" }}
@@ -231,7 +247,7 @@ function CompletionRow(props: { readonly completion: PullRequestCompletion }) {
         {candidate.title}
       </Text>
       <Text fontSize={12} color={theme.tertiary}>
-        {m(PULL_REQUEST_COMPLETION_STATE[candidate.state])}
+        {m(STATE_LABEL[candidate.state])}
       </Text>
     </>
   );
