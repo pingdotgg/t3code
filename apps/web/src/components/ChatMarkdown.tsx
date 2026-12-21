@@ -1216,9 +1216,11 @@ function useChatMarkdownState(
     const { promise: clicked, resolve: goOn } = Promise.withResolvers<void>();
     const match = findWorkspaceFileMatch(fileLinkMeta, clicked);
     lookupAtRest.current = { link: fileLinkMeta, at: Date.now(), match, goOn };
+    if (!isSmallFile) return;
+    const found = await match;
     // The size is that of the link's own path, not of another file that the lookup finds.
-    if (!isSmallFile || (await match) !== null) return;
-    const path = resolvePanelFilePath(threadRef, panelPath, cwd);
+    if (found !== null && found !== fileLinkMeta.workspaceLookupPath) return;
+    const path = resolvePanelFilePath(threadRef, found ?? panelPath, cwd);
     const file = getProjectFileQueryAtom(threadRef.environmentId, root, path);
     void executeAtomQuery(appAtomRegistry, file, { reportFailure: false });
   };
