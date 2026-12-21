@@ -70,10 +70,17 @@ function quotedTerm(value: string): string {
 }
 
 function searchTerms(query: string): ReadonlyArray<string> {
-  return query
-    .split(/\s+/)
-    .filter((word) => word.length > 0)
-    .map(quotedTerm);
+  const terms: string[] = [];
+  for (const match of query.matchAll(/"([^"\\]*(?:\\.[^"\\]*)*)"|\S+/g)) {
+    const phrase = match[1];
+    if (phrase !== undefined) {
+      const value = phrase.replaceAll(/\\([\\"])/g, "$1");
+      if (value.trim().length > 0) terms.push(quotedTerm(value));
+    } else {
+      terms.push(quotedTerm(match[0]));
+    }
+  }
+  return terms;
 }
 
 const INVOLVEMENT_QUALIFIER: Record<Exclude<IssueInvolvement, "all">, string> = {

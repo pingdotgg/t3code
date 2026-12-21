@@ -629,6 +629,49 @@ describe("GitHubIssueTracker", () => {
     }),
   );
 
+  it.effect(
+    "keeps quoted search phrases intact while quoting qualifiers and unmatched quotes",
+    () =>
+      Effect.gen(function* () {
+        const cases = [
+          ['"pull request panel"', ' "pull request panel"'],
+          ["pull request", ' "pull" "request"'],
+          [
+            'fix "pull request" is:pr repo:other/repo author:alice',
+            ' "fix" "pull request" "is:pr" "repo:other/repo" "author:alice"',
+          ],
+          ['"is:pr repo:other/repo"', ' "is:pr repo:other/repo"'],
+          ['"say \\"hi\\" \\\\ bye"', ' "say \\"hi\\" \\\\ bye"'],
+          ['"foo bar', ' "\\"foo" "bar"'],
+          ['"foo\\"', ' "\\"foo\\\\\\""'],
+          ['"" "   " foo', ' "foo"'],
+          [
+            'repo:"other/repo" "a"repo:other/repo',
+            ' "repo:\\"other/repo\\"" "a" "repo:other/repo"',
+          ],
+        ] as const;
+        for (const [query, expected] of cases) {
+          const seen: unknown[] = [];
+          const api = yield* tracker((variables) => seen.push(variables));
+          yield* api
+            .listIssues({
+              cwd: "/w",
+              host: "github.com",
+              scope: "acme/web",
+              state: "open",
+              involvement: "all",
+              sort: "updated",
+              query,
+              limit: 10,
+            })
+            .pipe(Effect.exit);
+          expect(seen[0]).toMatchObject({
+            q: `is:issue repo:acme/web is:open sort:updated-desc${expected}`,
+          });
+        }
+      }),
+  );
+
   it.effect("offers YAML issue forms when blank issues are disabled", () =>
     Effect.gen(function* () {
       const form = {
