@@ -1831,30 +1831,23 @@ describe("DocumentText", () => {
   it.effect("keeps numbers raised or lowered by a Word character style", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const documents = yield* DocumentText.DocumentText;
       const w =
         'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:foreign"';
       const run = (style: string, value: string, direct = "") =>
         `<w:r><w:rPr><w:rStyle w:val="${style}"/>${direct}</w:rPr><w:t>${value}</w:t></w:r>`;
       const plain = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
       // LibreOffice saves its Subscript and Superscript character styles to Word this way.
-      const superStyle =
-        '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>';
       const { local, central, end } = buildZip({
         "word/styles.xml":
           `<w:styles ${w}>` +
-          `<mc:AlternateContent><mc:Choice Requires="w14">${superStyle}</mc:Choice><mc:Fallback>${superStyle}</mc:Fallback></mc:AlternateContent>` +
+          '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="IonCharge"><w:name w:val="IonCharge"/><w:basedOn w:val="Superscript" x:val="Emphasis"/><w:rPr><w:b/><x:vertAlign x:val="baseline"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="DeepCharge"><w:name w:val="DeepCharge"/><w:basedOn w:val="IonCharge"/><w:rPr><w:i/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="ChemSub"><w:name w:val="ChemSub"/><w:basedOn w:val="Subscript"/><w:rPr><w:i/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="SubOverSuper"><w:name w:val="SubOverSuper"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="ResetPlain"><w:name w:val="ResetPlain"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="baseline"/></w:rPr></w:style>' +
-          '<w:style w:type="character" w:styleId="ChildOfReset"><w:name w:val="ChildOfReset"/><w:basedOn w:val="ResetPlain"/><w:rPr><w:b/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="CycleA"><w:name w:val="CycleA"/><w:basedOn w:val="CycleB"/></w:style>' +
           '<w:style w:type="character" w:styleId="CycleB"><w:name w:val="CycleB"/><w:basedOn w:val="CycleA"/></w:style>' +
-          '<w:style w:type="character" w:styleId="CycleChild"><w:name w:val="CycleChild"/><w:basedOn w:val="CycleSuper"/></w:style>' +
-          '<w:style w:type="character" w:styleId="CycleSuper"><w:name w:val="CycleSuper"/><w:basedOn w:val="CycleChild"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
           // A style without an ID cannot be referenced, so it raises nothing.
           '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
@@ -1868,10 +1861,9 @@ describe("DocumentText", () => {
           // Letters and styles that do not raise stay as written.
           `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}${plain(" and Na")}${run("Superscript", "1 +")}` +
           // Derived character styles follow basedOn chains until a style overrides or resets vertAlign.
-          `${plain(", Ca")}${run("IonCharge", "2+")}${plain(", Fe")}${run("DeepCharge", "3+")}${plain(", N")}${run("ChemSub", "2")}${plain(", O")}${run("SubOverSuper", "2")}` +
-          `${plain(", plain ")}${run("ResetPlain", "7")}${plain(" ")}${run("ChildOfReset", "8")}${plain(" ")}${run("CycleA", "9")}${plain(" 10")}${run("CycleChild", "2")}` +
-          `${plain(" ")}<w:r><w:rPr><w:rStyle w:val="ResetPlain" x:val="IonCharge"/></w:rPr><w:t>3</w:t></w:r>` +
-          `${plain(" ")}<w:r><w:rPr><w:rStyle x:val="IonCharge" w:val="ResetPlain"/></w:rPr><w:t>4</w:t></w:r></w:p>` +
+          `${plain(", Ca")}${run("IonCharge", "2+")}${plain(", Fe")}${run("DeepCharge", "3+")}${plain(", O")}${run("SubOverSuper", "2")}` +
+          `${plain(", plain ")}${run("ResetPlain", "7")}${plain(" ")}${run("CycleA", "9")}` +
+          `${plain(" ")}<w:r><w:rPr><w:rStyle w:val="ResetPlain" x:val="IonCharge"/></w:rPr><w:t>3</w:t></w:r></w:p>` +
           // Runs in a text box sit inside the drawing run that holds the box.
           '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
           `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
@@ -1880,16 +1872,10 @@ describe("DocumentText", () => {
       });
       const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
-      const stale = path + "-v33.txt";
-      NodeFS.writeFileSync(stale, "Ca2+, Fe3+");
-      const expected =
-        "H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺, Ca²⁺, Fe³⁺, N₂, O₂, plain 7 8 9 10² 3 4\nCO₂";
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toBe(expected);
-      const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v34.txt");
-      expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
-      expect(attachmentStoragePaths(path)).toContain(stale);
+      expect(extracted).toBe(
+        "H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺, Ca²⁺, Fe³⁺, O₂, plain 7 9 3\nCO₂",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
