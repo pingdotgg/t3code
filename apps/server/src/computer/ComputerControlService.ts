@@ -1174,9 +1174,12 @@ const windowMatchesAppHint = (win: ComputerWindow, app: string): boolean => {
 };
 
 // Windows names a window's app after its executable (Win32calc), or the frame host for a UWP
-// app, so the title is often the only place the name the agent launched it by appears.
-const windowTitledAs = (win: ComputerWindow, lowerApp: string): boolean =>
-  win.title?.trim().toLowerCase() === lowerApp;
+// app, so the title ("Calculator", "Keyboard - Control Panel") is often the only place the
+// name the agent launched it by appears.
+const windowTitledAs = (win: ComputerWindow, lowerApp: string): boolean => {
+  const title = win.title.trim().toLowerCase();
+  return title === lowerApp || title.endsWith(` - ${lowerApp}`);
+};
 
 const HUMAN_KEY_NAME_MAP: Readonly<Record<string, string>> = {
   " ": "Space",
