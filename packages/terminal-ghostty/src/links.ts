@@ -280,6 +280,12 @@ const GRAPHVIZ_FILE_PATTERN = new RegExp(
   String.raw`(?<=^Error: )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
   "u",
 );
+// Octave names a script after the line, e.g. `error: parse error near line 3 of file /w/a.m`.
+// The path runs to the end of the line, spaces included.
+const OCTAVE_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^error: parse error near line \d+ of file )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*$`,
+  "u",
+);
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
 const BIBTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=--line \d+ of file )(?! )(?:(?!--line \d)(?:${BARE_CHAR}|[ /]))+\.\p{L}[\p{L}\p{M}\p{N}_-]*$`,
@@ -1218,6 +1224,10 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("Error: ")
       ? null
       : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
+  const octaveFile =
+    continues || !separatedLine.startsWith("error: parse error near line ")
+      ? null
+      : OCTAVE_FILE_PATTERN.exec(separatedLine.trimEnd());
   const gitConfigFile =
     continues ||
     !(
@@ -1262,6 +1272,7 @@ function extractUnframedLinks(
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile && swigFile !== spaced ? [swigFile] : []),
+      ...(octaveFile ? [octaveFile] : []),
       ...(bibtexFile && !bibtexFile[0].includes(" ") ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
