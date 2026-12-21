@@ -222,7 +222,7 @@ type EstablishmentEvent =
 
 export interface EnvironmentSupervisorOptions {
   readonly initiallyDesired?: boolean;
-  /** Route that connected last session; tried first on cold start in responsive mode. */
+  /** Route that connected last session; tried first on cold start in either route order. */
   readonly initialPreferredRouteId?: Option.Option<string>;
   readonly learnRoutes?: (input: {
     readonly activeRoute: ConnectionRoute;
@@ -389,7 +389,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectivity = yield* Connectivity.Connectivity;
   const driver = yield* ConnectionDriver.ConnectionDriver;
   const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
-  const { routeOrder } = driver;
   // The primary environment served this client or runs beside it on loopback,
   // so the device reporting offline (often wrongly) never parks it. The report
   // still probes its live session, like any other network change.
@@ -429,11 +428,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const currentEntry = yield* Ref.make(entry);
   const currentRoutes = Ref.get(currentEntry).pipe(Effect.map(connectionRoutes));
   const preferredRouteId = yield* Ref.make(Option.none<string>());
-  const startupRouteId = yield* Ref.make(
-    routeOrder === "responsive"
-      ? (options?.initialPreferredRouteId ?? Option.none<string>())
-      : Option.none<string>(),
-  );
+  const startupRouteId = yield* Ref.make(options?.initialPreferredRouteId ?? Option.none<string>());
   const routeCooldowns = yield* Ref.make<ReadonlyMap<string, bigint>>(new Map());
   // Outlives sessions so a reconnect shows a refusal seen earlier; a route leaves once it connects.
   const refusedRoutes = yield* Ref.make(NO_REFUSED_ROUTES);
@@ -1847,7 +1842,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               const previous = lastLive;
               if (
                 next.reason === "network-changed" &&
-                routeOrder === "saved" &&
+                driver.routeOrder === "saved" &&
                 previous?.target._tag === "BearerConnectionTarget" &&
                 usableRoutes(yield* Ref.get(currentEntry)).length > 1
               ) {

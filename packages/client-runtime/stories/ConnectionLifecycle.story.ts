@@ -511,7 +511,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   });
 
   it.effect(
-    "preserves saved route order on restart, resumes on the live relay and returns to LAN",
+    "tries the last working route on restart even in saved order and returns to LAN",
     () => {
       const box = Story.Host.define("env-route-order", {
         label: "Route Order Box",
@@ -556,17 +556,24 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           phase: "connected",
           prepared: { targetTag: "RelayConnectionTarget" },
         }),
+        Story.Client.restart(),
+        Connection.stepUntil(box, {
+          step: "50 millis",
+          maxSteps: 8,
+          connected: true,
+          preparedUrlIncludes: "https://tunnel-routes.example.test",
+        }),
         Story.advance("12 seconds"),
         Story.Host.setProbeBehavior(box, { mode: "silent" }),
         Story.Network.wakeup("application-active-long"),
         Story.advance("100 millis"),
-        Connection.expectTransport(box, { socketCount: 4 }),
+        Connection.expectTransport(box, { socketCount: 5 }),
         Story.advance("400 millis"),
         Story.advance("200 millis"),
-        Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Story.Client.awaitConnected(box, { minGeneration: 2 }),
         Connection.expectState(box, {
           phase: "connected",
-          generation: 3,
+          generation: 2,
           prepared: { targetTag: "RelayConnectionTarget" },
         }),
         Connection.setEndpoint(box, {
@@ -583,7 +590,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Network.wakeup("network-changed"),
         Story.advance("30 millis"),
         Story.Host.configure(box, "lose cellular before LAN answers", (host) => {
-          host.sockets[3]!.serverClose();
+          host.sockets[4]!.serverClose();
         }),
         Connection.stepUntil(box, {
           step: "500 millis",
@@ -593,7 +600,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Connection.expectState(box, {
           phase: "connected",
-          generation: 4,
+          generation: 3,
           prepared: { targetTag: "BearerConnectionTarget" },
         }),
       );
