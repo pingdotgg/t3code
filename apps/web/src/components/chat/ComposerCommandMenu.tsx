@@ -14,9 +14,11 @@ import {
   type ScopedThreadRef,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type SkillsShSkill,
 } from "@t3tools/contracts";
 import {
   BlocksIcon,
+  DownloadIcon,
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
@@ -39,7 +41,7 @@ import { type ComposerSlashCommand, type ComposerTriggerKind } from "../../compo
 import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { Badge } from "../ui/badge";
-import { Command, CommandGroup, CommandItem, CommandList } from "../ui/command";
+import { Command, CommandGroup, CommandGroupLabel, CommandItem, CommandList } from "../ui/command";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PierreEntryIcon } from "./PierreEntryIcon";
@@ -77,6 +79,13 @@ export type ComposerCommandItem =
       type: "skill";
       provider: ProviderDriverKind;
       skill: ServerProviderSkill;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "skills-sh-skill";
+      skill: SkillsShSkill;
       label: string;
       description: string;
     }
@@ -265,8 +274,10 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
             className="min-h-0 scroll-pb-6"
             scrollAreaClassName="max-h-72"
           >
-            <CommandGroup>
-              {props.items.map((item) => (
+            {(() => {
+              const remoteItems = props.items.filter((item) => item.type === "skills-sh-skill");
+              const localItems = props.items.filter((item) => item.type !== "skills-sh-skill");
+              const renderItem = (item: ComposerCommandItem) => (
                 <ComposerCommandMenuItem
                   key={item.id}
                   optionId={composerSuggestionOptionId(props.listId, item.id)}
@@ -279,8 +290,21 @@ export const ComposerCommandMenu = memo(function ComposerCommandMenu(props: {
                   onPointerHighlight={onPointerHighlight}
                   onSelect={props.onSelect}
                 />
-              ))}
-            </CommandGroup>
+              );
+              return (
+                <>
+                  {localItems.length > 0 ? (
+                    <CommandGroup>{localItems.map(renderItem)}</CommandGroup>
+                  ) : null}
+                  {remoteItems.length > 0 ? (
+                    <CommandGroup>
+                      <CommandGroupLabel>{gt`Available on skills.sh`}</CommandGroupLabel>
+                      {remoteItems.map(renderItem)}
+                    </CommandGroup>
+                  ) : null}
+                </>
+              );
+            })()}
           </CommandList>
         ) : (
           <div className="px-5 pt-3.5 pb-7">
@@ -316,6 +340,7 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
   onPointerHighlight: (itemId: string) => void;
   onSelect: (item: ComposerCommandItem) => void;
 }) {
+  const gt = useGT();
   const m = useMessages();
   const skillSourceKind =
     props.item.type === "skill" ? resolveProviderSkillSourceKind(props.item.skill) : null;
@@ -420,6 +445,12 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
+        {props.item.type === "skills-sh-skill" ? (
+          <Badge className="ms-auto" variant="secondary">
+            <DownloadIcon aria-hidden="true" className="text-current" />
+            {gt`Install`}
+          </Badge>
+        ) : null}
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}

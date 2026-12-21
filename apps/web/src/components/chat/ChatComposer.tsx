@@ -67,6 +67,8 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  type SkillsShInstallScope,
+  type SkillsShSkill,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import {
@@ -161,6 +163,7 @@ import { ComposerStashBadge } from "./ComposerStashBadge";
 import { ComposerStashMenu } from "./ComposerStashMenu";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
+import { SkillsShInstallDialog } from "./SkillsShInstallDialog";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
 import {
   type QueuedAttachmentContextBinding,
@@ -1151,6 +1154,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     reportFailure: false,
     reportDefect: false,
   });
+  const [pendingSkillsShSkill, setPendingSkillsShSkill] = useState<{
+    readonly skill: SkillsShSkill;
+    readonly prompt: string;
+    readonly rangeStart: number;
+    readonly rangeEnd: number;
+  } | null>(null);
+  const [installingSkillsShScope, setInstallingSkillsShScope] =
+    useState<SkillsShInstallScope | null>(null);
+  const [skillsShInstallError, setSkillsShInstallError] = useState<string | null>(null);
+  const canInstallSkillsShSkill = useAtomValue(
+    serverEnvironment.installSkillsShSkill.permissionAtom(environmentId),
+  );
+  const installSkillsShSkill = useAtomCommand(serverEnvironment.installSkillsShSkill, {
+    label: "install skills.sh skill",
+    reportFailure: false,
+  });
+  const refreshProvidersAfterSkillInstall = useAtomCommand(serverEnvironment.refreshProviders, {
+    label: "refresh providers after skill install",
+    reportFailure: false,
+  });
   const [savingKeys, setSavingKeys] = useState(false);
   const savingRef = useRef(false);
   const attachmentBlockReason =
@@ -1588,6 +1611,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : selectedProviderSkills,
     selectedProviderSlashCommands,
     showSkillsInSlashMenu: settings.showSkillsInSlashMenu,
+    // Installing inserts into the draft, so question answers only offer installed skills.
+    skillsShSearchEnabled:
+      canInstallSkillsShSkill &&
+      !activePendingProgress &&
+      composerTrigger?.kind === "skill" &&
+      prompt[composerTrigger.rangeStart] === "$",
     workspaceSkillsScanning,
     questionAttachmentTarget,
     modelMentions: { instanceEntries: providerInstanceEntries, modelOptionsByInstance },
@@ -2766,6 +2795,18 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       }
       return;
     }
+    if (item.type === "skills-sh-skill") {
+      // Installing is explicit: the dialog confirms source and scope first.
+      setSkillsShInstallError(null);
+      setPendingSkillsShSkill({
+        skill: item.skill,
+        prompt: snapshot.value,
+        rangeStart: trigger.rangeStart,
+        rangeEnd: trigger.rangeEnd,
+      });
+      setComposerHighlightedItemId(null);
+      return;
+    }
     if (item.type === "skill") {
       if (snapshot.value[trigger.rangeStart] === ":") {
         if (!environmentId || !gitCwd) return;
@@ -2892,6 +2933,64 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     }
   };
   const onSelectComposerItemStable = useStableCallback(onSelectComposerItem);
+
+  const onInstallSkillsShSkill = async (scope: SkillsShInstallScope) => {
+    const pending = pendingSkillsShSkill;
+    if (!pending || installingSkillsShScope !== null) return;
+    setInstallingSkillsShScope(scope);
+    setSkillsShInstallError(null);
+    const result = await installSkillsShSkill({
+      environmentId,
+      input: {
+        source: pending.skill.source,
+        skillId: pending.skill.skillId,
+        scope,
+        driver: selectedProvider,
+        ...(gitCwd ? { cwd: gitCwd } : {}),
+      },
+    });
+    setInstallingSkillsShScope(null);
+    if (result._tag !== "Success") {
+      const failure = squashAtomCommandFailure(result);
+      setSkillsShInstallError(
+        failure instanceof Error && failure.message.trim()
+          ? failure.message
+          : gt`Could not install ${{ name: pending.skill.name }}.`,
+      );
+      return;
+    }
+    setPendingSkillsShSkill(null);
+    // The provider rescans its skill folders, so the new skill joins `$` and `:`.
+    if (selectedProviderEntry?.instanceId) {
+      void refreshProvidersAfterSkillInstall({
+        environmentId,
+        input: {
+          instanceId: selectedProviderEntry.instanceId,
+          ...(gitCwd ? { cwd: gitCwd } : {}),
+          fresh: true,
+        },
+      });
+    }
+    if (promptRef.current === pending.prompt) {
+      const replacement = `$${pending.skill.skillId} `;
+      const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
+        pending.prompt,
+        pending.rangeEnd,
+        replacement,
+      );
+      applyPromptReplacement(pending.rangeStart, replacementRangeEnd, replacement, {
+        expectedText: pending.prompt.slice(pending.rangeStart, replacementRangeEnd),
+      });
+    }
+    toastManager.add({
+      type: "success",
+      title: gt`Installed ${{ name: pending.skill.name }}`,
+      description:
+        scope === "global"
+          ? gt`Available in every project. Restart the agent session if it does not appear.`
+          : gt`Installed to this project. Restart the agent session if it does not appear.`,
+    });
+  };
 
   const onComposerMenuItemHighlighted = (itemId: string | null) => {
     setComposerHighlightedItemId(itemId);
@@ -5257,6 +5356,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   onDismiss={onDismissComposerMenuStable}
                 />
               </DeferredComposerCommandMenuLayer>
+              <SkillsShInstallDialog
+                skill={pendingSkillsShSkill?.skill ?? null}
+                installingScope={installingSkillsShScope}
+                error={skillsShInstallError}
+                onInstall={(scope) => void onInstallSkillsShSkill(scope)}
+                onClose={() => setPendingSkillsShSkill(null)}
+              />
 
               <div className="contents" inert={speechInput.freezesEditor || undefined}>
                 {!isComposerCollapsedMobile && queuedTiles && queuedTiles.length > 0 && (

@@ -101,6 +101,13 @@ import {
   AcpRegistrySetProviderInput,
   AcpRegistrySetProviderResult,
 } from "./acpRegistry.ts";
+import {
+  SkillsShInstallInput,
+  SkillsShInstallResult,
+  SkillsShOperationError,
+  SkillsShSearchInput,
+  SkillsShSearchResult,
+} from "./skillsSh.ts";
 import { ExternalLauncherError, LaunchEditorInput } from "./editor.ts";
 import {
   AuthAccessStreamError,
@@ -679,6 +686,8 @@ export const WS_METHODS = {
   serverDiscoverSourceControl: "server.discoverSourceControl",
   serverCheckSecretSource: "server.checkSecretSource",
   serverSearchAcpRegistry: "server.searchAcpRegistry",
+  serverSearchSkillsSh: "server.searchSkillsSh",
+  serverInstallSkillsShSkill: "server.installSkillsShSkill",
   serverPrepareAcpRegistryAgent: "server.prepareAcpRegistryAgent",
   serverUninstallAcpRegistryManagedBinary: "server.uninstallAcpRegistryManagedBinary",
   serverAcceptAcpRegistryUrlAuth: "server.acceptAcpRegistryUrlAuth",
@@ -1218,6 +1227,18 @@ const WsServerSearchAcpRegistryRpc = Rpc.make(WS_METHODS.serverSearchAcpRegistry
   payload: AcpRegistrySearchInput,
   success: AcpRegistrySearchResult,
   error: Schema.Union([AcpRegistryOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerSearchSkillsShRpc = Rpc.make(WS_METHODS.serverSearchSkillsSh, {
+  payload: SkillsShSearchInput,
+  success: SkillsShSearchResult,
+  error: Schema.Union([SkillsShOperationError, EnvironmentAuthorizationError]),
+});
+
+const WsServerInstallSkillsShSkillRpc = Rpc.make(WS_METHODS.serverInstallSkillsShSkill, {
+  payload: SkillsShInstallInput,
+  success: SkillsShInstallResult,
+  error: Schema.Union([SkillsShOperationError, EnvironmentAuthorizationError]),
 });
 
 const WsServerPrepareAcpRegistryAgentRpc = Rpc.make(WS_METHODS.serverPrepareAcpRegistryAgent, {
@@ -2843,6 +2864,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
+  WsServerSearchSkillsShRpc,
+  WsServerInstallSkillsShSkillRpc,
   WsServerPrepareAcpRegistryAgentRpc,
   WsServerUninstallAcpRegistryManagedBinaryRpc,
   WsServerAcceptAcpRegistryUrlAuthRpc,

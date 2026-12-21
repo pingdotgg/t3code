@@ -32,6 +32,7 @@ import type { DraftId } from "../../composerDraftStore";
 import { basenameOfPath } from "../../pierre-icons";
 import {
   dedupeSlashMenuItems,
+  installableSkillsShSkills,
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
@@ -45,6 +46,7 @@ import {
   type EnvironmentQueryTarget,
 } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
+import { serverEnvironment } from "~/state/server";
 import { useComposerPathSearch, useDebouncedValue, useThreadSearch } from "~/state/queries";
 import {
   matchesPullRequestQuery,
@@ -93,6 +95,7 @@ export function useComposerMenuItems({
   selectedProviderSkills,
   selectedProviderSlashCommands,
   showSkillsInSlashMenu,
+  skillsShSearchEnabled,
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
@@ -116,6 +119,8 @@ export function useComposerMenuItems({
   readonly selectedProviderSkills: ServerProvider["skills"];
   readonly selectedProviderSlashCommands: ServerProvider["slashCommands"];
   readonly showSkillsInSlashMenu: boolean;
+  /** Remote skills.sh results belong to `$` invocation, never the `:` expander. */
+  readonly skillsShSearchEnabled: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
   readonly modelMentions: {
@@ -162,6 +167,36 @@ export function useComposerMenuItems({
     },
     messages,
   );
+
+  const skillTriggerQuery =
+    composerTrigger?.kind === "skill" && skillsShSearchEnabled ? composerTrigger.query.trim() : "";
+  const debouncedSkillTriggerQuery = useDebouncedValue(skillTriggerQuery, 300);
+  const settledSkillTriggerQuery =
+    skillTriggerQuery.length >= 2 && skillTriggerQuery === debouncedSkillTriggerQuery
+      ? skillTriggerQuery
+      : null;
+  const skillsShSearch = useEnvironmentQuery(
+    settledSkillTriggerQuery === null
+      ? null
+      : serverEnvironment.searchSkillsSh({
+          environmentId,
+          input: { query: settledSkillTriggerQuery, limit: 8 },
+        }),
+    messages,
+  );
+  // A failed search is silent: installed skills keep working offline.
+  const skillsShItems =
+    settledSkillTriggerQuery === null || skillsShSearch.error !== null
+      ? []
+      : installableSkillsShSkills(skillsShSearch.data?.skills ?? [], selectedProviderSkills).map(
+          (skill) => ({
+            id: `skills-sh:${skill.id}`,
+            type: "skills-sh-skill" as const,
+            skill,
+            label: skill.name,
+            description: gt`${{ source: skill.source }} · ${{ installs: formatInstallCount(skill.installs) }} installs`,
+          }),
+        );
 
   const pullRequestListTargets =
     composerTriggerKind !== "pull-request" ||
@@ -385,7 +420,10 @@ export function useComposerMenuItems({
       return dedupeSlashMenuItems(searchSlashCommandItems(slashCommandItems, query));
     }
     if (composerTrigger.kind === "skill") {
-      return searchProviderSkills(selectedProviderSkills, composerTrigger.query).map((skill) => ({
+      const installedItems = searchProviderSkills(
+        selectedProviderSkills,
+        composerTrigger.query,
+      ).map((skill) => ({
         id: `skill:${selectedProvider}:${skill.name}`,
         type: "skill" as const,
         provider: selectedProvider,
@@ -396,6 +434,7 @@ export function useComposerMenuItems({
           skill.description ??
           (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
       }));
+      return [...installedItems, ...skillsShItems];
     }
     if (
       composerTrigger.kind === "pull-request" &&
@@ -472,6 +511,9 @@ export function useComposerMenuItems({
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
+    (composerTriggerKind === "skill" &&
+      skillTriggerQuery.length >= 2 &&
+      (settledSkillTriggerQuery === null || skillsShSearch.isPending)) ||
     (composerTriggerKind === "pull-request" &&
       pullRequestProjectId !== null &&
       pullRequestRepository !== null &&
@@ -503,4 +545,11 @@ export function useComposerMenuItems({
   })();
 
   return { items, isLoading, emptyState };
+}
+
+function formatInstallCount(installs: number): string {
+  return new Intl.NumberFormat(undefined, {
+    notation: "compact",
+    maximumFractionDigits: 1,
+  }).format(installs);
 }

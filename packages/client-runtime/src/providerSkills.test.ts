@@ -14,6 +14,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   providerSkillInstructions,
+  installableSkillsShSkills,
   isProviderWorkspaceSnapshotScanning,
   resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
@@ -333,5 +334,32 @@ describe("provider workspace snapshot refresh atom", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
     unmount();
+  });
+});
+
+describe("installableSkillsShSkills", () => {
+  const remote = [
+    {
+      id: "vercel-labs/skills/find-skills",
+      source: "vercel-labs/skills",
+      skillId: "find-skills",
+      name: "find-skills",
+      installs: 100,
+    },
+    {
+      id: "other/repo/review",
+      source: "other/repo",
+      skillId: "review",
+      name: "review",
+      installs: 5,
+    },
+  ];
+
+  it("offers remote skills the provider does not have", () => {
+    expect(installableSkillsShSkills(remote, [{ name: "global" }])).toEqual(remote);
+  });
+
+  it("drops names already installed, even from another source", () => {
+    expect(installableSkillsShSkills(remote, [{ name: "Find-Skills" }])).toEqual([remote[1]]);
   });
 });

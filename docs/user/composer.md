@@ -167,6 +167,8 @@ If you stop the agent or the server restarts, queued messages pause in order. Cl
 
 Type `/` for commands or `$` for skills from the selected environment and provider.
 
+In this fork, on web and desktop, typing at least two characters after `$` (for example `$find-sk`) also searches [skills.sh](https://skills.sh) and lists matching skills you do not have yet under **Available on skills.sh**, with their source and install count. Choosing one asks first — nothing installs silently — and lets you install it to the current project or globally for the thread's provider. After installing, the skill joins the `$` picker (and the `:` expander, since it is now a local skill file); run **Restart agent session** if it does not appear. Searching needs a network connection and fails quietly offline; installed skills always work. Skills are third-party instructions your agent will follow, so check the source before installing. The mobile apps do not offer skills.sh discovery yet; skills installed from web or desktop still appear there once the provider rescans.
+
 Type `:skill-name` to use the same skill picker as a text expander on web, desktop, or mobile. Choosing a local skill inserts its instructions into your draft, without the YAML metadata. Edit or remove the text before sending; the skill file stays available for reuse. Unreadable or truncated files leave your draft unchanged. Remote-only skills still use `$` invocation.
 
 - Skills also appear in the `/` menu unless you disable **Settings → Chat → Show skills in slash menu** (under Advanced).

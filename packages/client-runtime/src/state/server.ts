@@ -1833,6 +1833,12 @@ export function createServerEnvironmentAtoms<R, E>(
         );
       },
     }),
+    searchSkillsSh: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:skills-sh:search",
+      tag: WS_METHODS.serverSearchSkillsSh,
+      // The server caches each query for a minute; the picker debounces typing.
+      staleTimeMs: 60_000,
+    }),
     searchAcpRegistry: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:acp-registry:search",
       tag: WS_METHODS.serverSearchAcpRegistry,
@@ -1987,6 +1993,15 @@ export function createServerEnvironmentAtoms<R, E>(
     }),
     updateSettings,
     mutateProviderInstance: updateSettings,
+    installSkillsShSkill: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:skills-sh:install",
+      tag: WS_METHODS.serverInstallSkillsShSkill,
+      concurrency: {
+        mode: "singleFlight",
+        key: ({ environmentId, input }) =>
+          `${environmentId}:${input.source}@${input.skillId}:${input.scope}`,
+      },
+    }),
     prepareAcpRegistryAgent: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:acp-registry:prepare",
       tag: WS_METHODS.serverPrepareAcpRegistryAgent,

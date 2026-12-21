@@ -238,6 +238,7 @@ import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
 import * as AcpRegistrySupport from "@t3tools/provider-acp-registry/server/AcpRegistrySupport";
+import * as SkillsSh from "./provider/SkillsSh.ts";
 import * as AcpRegistryRuntimeCoordinator from "@t3tools/provider-acp-registry/server/AcpRegistryRuntimeCoordinator";
 import * as ProviderMaintenanceRunner from "./provider/providerMaintenanceRunner.ts";
 import * as ProviderAuthService from "./provider/ProviderAuthService.ts";
@@ -3438,6 +3439,7 @@ const layerWsRpc = (
         const providerRegistry = yield* ProviderRegistry.ProviderRegistry;
         const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
         const acpRegistryCatalog = yield* AcpRegistrySupport.AcpRegistryCatalog;
+        const skillsSh = yield* SkillsSh.SkillsSh;
         const acpRegistryRuntimeCoordinator =
           yield* AcpRegistryRuntimeCoordinator.AcpRegistryRuntimeCoordinator;
         const acpRegistrySessions = yield* AcpRegistrySessions.AcpRegistrySessions;
@@ -4038,6 +4040,13 @@ const layerWsRpc = (
             acpRegistryCatalog
               .search(input)
               .pipe(Effect.mapError(AcpRegistrySupport.toAcpRegistryOperationError)),
+          [WS_METHODS.serverSearchSkillsSh]: (input) => skillsSh.search(input),
+          [WS_METHODS.serverInstallSkillsShSkill]: (input) =>
+            Effect.annotateCurrentSpan({
+              "skills_sh.source": input.source,
+              "skills_sh.skill_id": input.skillId,
+              "skills_sh.scope": input.scope,
+            }).pipe(Effect.andThen(skillsSh.install(input))),
           [WS_METHODS.serverPrepareAcpRegistryAgent]: (input) =>
             Effect.annotateCurrentSpan({ "acp_registry.agent_id": input.agentId }).pipe(
               Effect.andThen(

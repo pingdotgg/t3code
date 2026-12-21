@@ -8,6 +8,7 @@ import {
   type ServerProvider,
   type ServerProviderSkill,
   type ServerProviderSlashCommand,
+  type SkillsShSkill,
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
@@ -66,6 +67,24 @@ export function isProviderSkillUserInvocable(
   skill: Pick<ServerProviderSkill, "enabled" | "userInvocable">,
 ): boolean {
   return skill.enabled && skill.userInvocable !== false;
+}
+
+/**
+ * Remote skills.sh results the picker may offer to install. A name the
+ * provider already has is dropped even when it came from another source:
+ * `$name` would invoke the installed one, so offering an install beside it
+ * would promise a skill the composer cannot reach.
+ */
+export function installableSkillsShSkills(
+  remote: ReadonlyArray<SkillsShSkill>,
+  installed: ReadonlyArray<Pick<ServerProviderSkill, "name">>,
+): SkillsShSkill[] {
+  const installedNames = new Set(installed.map(skillNameKey));
+  return remote.filter(
+    (skill) =>
+      !installedNames.has(providerSkillSearchText(skill.skillId)) &&
+      !installedNames.has(providerSkillSearchText(skill.name)),
+  );
 }
 
 export function getProviderSkillsForSlashMenu(
