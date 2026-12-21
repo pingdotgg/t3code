@@ -6,11 +6,13 @@ import { watchMacSettingsWindow } from "./MacSettingsWindow.ts";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn() }));
 vi.mock("node:child_process", () => ({ spawn: mocks.spawn }));
 let child: NodeEvents.EventEmitter & {
+  stdin: { on: ReturnType<typeof vi.fn>; end: ReturnType<typeof vi.fn> };
   stdout: NodeEvents.EventEmitter & { setEncoding: ReturnType<typeof vi.fn> };
   kill: ReturnType<typeof vi.fn>;
 };
 beforeEach(() => {
   child = Object.assign(new NodeEvents.EventEmitter(), {
+    stdin: { on: vi.fn(), end: vi.fn() },
     stdout: Object.assign(new NodeEvents.EventEmitter(), { setEncoding: vi.fn() }),
     kill: vi.fn(),
   });
@@ -45,7 +47,7 @@ it("distinguishes unavailable tracking from a valid absent window", () => {
 });
 it("polls while its parent lives and stops after reparenting to launchd", () => {
   watchMacSettingsWindow(vi.fn(), vi.fn())();
-  const script = mocks.spawn.mock.lastCall?.[1][3];
+  const script = child.stdin.end.mock.lastCall?.[0];
   const imports = new Set<string>();
   const writeData = vi.fn();
   const poll = vi.fn(() => ({ count: 0 }));
