@@ -2663,8 +2663,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             withAppServerDeadline("config/read"),
           );
         const skillRootsByScope = new Map<string, ReadonlyArray<string>>();
-        const skillScopeByThread = new Map<string, string>();
+        const skillScopeByThread = new Map<
+          string,
+          { readonly scopeKey: string; readonly generation: number }
+        >();
+        const reloadClosings = new WeakSet<Deferred.Deferred<void>>();
+        const preservingSkillRoots = new Map<string, number>();
         const skillRootsPermit = yield* Semaphore.make(1);
+        let skillRootsGeneration = 0;
         let lastSentSkillRootsKey: string | undefined;
         let extraSkillRootsUnsupported = false;
         const skillRootScopeKey = (
@@ -2675,22 +2681,27 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ? `thread:${threadKey}`
             : `cwd:${pathService.resolve(runtimePolicy.cwd)}`;
         const pruneUnusedSkillRootScope = (scopeKey: string) => {
-          for (const activeScope of skillScopeByThread.values()) {
-            if (activeScope === scopeKey) return false;
+          for (const active of skillScopeByThread.values()) {
+            if (active.scopeKey === scopeKey) return false;
           }
           return skillRootsByScope.delete(scopeKey);
         };
-        const dropThreadSkillRoots = (nativeThreadId: string, appThreadId?: string | null) => {
+        const dropThreadSkillRoots = (
+          nativeThreadId: string,
+          appThreadId?: string | null,
+          maxGeneration?: number,
+        ) => {
           let changed = false;
           for (const key of [
             appThreadId ?? appThreadByNativeThread.get(nativeThreadId),
             nativeThreadId,
           ]) {
             if (key == null) continue;
-            const prevScope = skillScopeByThread.get(key);
-            if (prevScope === undefined) continue;
+            const prev = skillScopeByThread.get(key);
+            if (prev === undefined) continue;
+            if (maxGeneration !== undefined && prev.generation > maxGeneration) continue;
             skillScopeByThread.delete(key);
-            if (pruneUnusedSkillRootScope(prevScope)) changed = true;
+            if (pruneUnusedSkillRootScope(prev.scopeKey)) changed = true;
           }
           return changed;
         };
@@ -2726,6 +2737,37 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             }),
           );
         });
+        const releaseThreadSkillRoots = (
+          nativeThreadId: string,
+          appThreadId?: string | null,
+          maxGeneration?: number,
+        ) =>
+          skillRootsPermit.withPermits(1)(
+            Effect.gen(function* () {
+              if (dropThreadSkillRoots(nativeThreadId, appThreadId, maxGeneration)) {
+                yield* pushExtraSkillRoots();
+              }
+            }),
+          );
+        const withPreservedSkillRoots = <A, E, R>(
+          nativeThreadId: string,
+          effect: Effect.Effect<A, E, R>,
+        ) =>
+          Effect.acquireUseRelease(
+            Effect.sync(() => {
+              preservingSkillRoots.set(
+                nativeThreadId,
+                (preservingSkillRoots.get(nativeThreadId) ?? 0) + 1,
+              );
+            }),
+            () => effect,
+            () =>
+              Effect.sync(() => {
+                const remaining = (preservingSkillRoots.get(nativeThreadId) ?? 1) - 1;
+                if (remaining > 0) preservingSkillRoots.set(nativeThreadId, remaining);
+                else preservingSkillRoots.delete(nativeThreadId);
+              }),
+          );
         const syncExtraSkillRoots = Effect.fn("CodexAdapter.syncExtraSkillRoots")(function* (
           threadKey: string,
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
@@ -2744,10 +2786,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           const scopeKey = skillRootScopeKey(threadKey, runtimePolicy);
           yield* skillRootsPermit.withPermits(1)(
             Effect.gen(function* () {
-              const prevScope = skillScopeByThread.get(threadKey);
-              skillScopeByThread.set(threadKey, scopeKey);
-              if (prevScope !== undefined && prevScope !== scopeKey) {
-                pruneUnusedSkillRootScope(prevScope);
+              skillRootsGeneration += 1;
+              const prev = skillScopeByThread.get(threadKey);
+              skillScopeByThread.set(threadKey, { scopeKey, generation: skillRootsGeneration });
+              if (prev !== undefined && prev.scopeKey !== scopeKey) {
+                pruneUnusedSkillRootScope(prev.scopeKey);
               }
               if (skillRoots.length === 0) skillRootsByScope.delete(scopeKey);
               else skillRootsByScope.set(scopeKey, skillRoots);
@@ -6583,10 +6626,15 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const closing = threadClosings.get(payload.threadId);
             threadClosings.delete(payload.threadId);
             loadedConfig.delete(payload.threadId);
-            if (dropThreadSkillRoots(payload.threadId)) {
-              yield* skillRootsPermit
-                .withPermits(1)(pushExtraSkillRoots())
-                .pipe(Effect.ignore, Effect.forkIn(scope));
+            if (
+              !(closing !== undefined && reloadClosings.has(closing)) &&
+              !preservingSkillRoots.has(payload.threadId)
+            ) {
+              const closedAtGeneration = skillRootsGeneration;
+              yield* releaseThreadSkillRoots(payload.threadId, undefined, closedAtGeneration).pipe(
+                Effect.ignore,
+                Effect.forkIn(scope),
+              );
             }
             yield* endOrphanTurn(payload.threadId);
             if (closing !== undefined) yield* Deferred.succeed(closing, undefined);
@@ -9163,10 +9211,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         /** Completes once the native thread is unloaded; Codex refuses a resume until then. */
         const unsubscribeNativeThread = Effect.fn("CodexAdapter.unsubscribeNativeThread")(
-          function* (nativeThreadId: string) {
+          function* (nativeThreadId: string, options?: { readonly preserveSkillRoots?: boolean }) {
             // A resume may already wait on the pending entry; replacing it would strand that wait.
             const pending = threadClosings.get(nativeThreadId);
             const closing = pending ?? Deferred.makeUnsafe<void>();
+            if (options?.preserveSkillRoots) reloadClosings.add(closing);
+            else reloadClosings.delete(closing);
             threadClosings.set(nativeThreadId, closing);
             const { status } = yield* client.request("thread/unsubscribe", {
               threadId: nativeThreadId,
@@ -9233,21 +9283,26 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               (pinned.backgroundCompaction !== asyncCompaction ||
                 [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
             ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
-              // Like withLoadedThread, resume with the thread's saved model and cwd.
-              yield* unsubscribeNativeThread(threadId);
-              loadedConfig.delete(threadId);
-              yield* resumeNativeThread(threadId, mcpServerNames, {
-                excludeTurns: true,
-                ...codexThreadRuntimeParams({
-                  backgroundCompaction: asyncCompaction,
-                  lateBackgroundCompaction: supportsCompactionThreshold,
-                  threadId: turnInput.threadId,
-                  mcpSession,
-                  mcpServerNames,
-                  reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
+              yield* withPreservedSkillRoots(
+                threadId,
+                Effect.gen(function* () {
+                  // Only a fresh load drops the removed server's override or changes async compaction.
+                  // Like withLoadedThread, resume with the thread's saved model and cwd.
+                  yield* unsubscribeNativeThread(threadId, { preserveSkillRoots: true });
+                  loadedConfig.delete(threadId);
+                  yield* resumeNativeThread(threadId, mcpServerNames, {
+                    excludeTurns: true,
+                    ...codexThreadRuntimeParams({
+                      backgroundCompaction: asyncCompaction,
+                      lateBackgroundCompaction: supportsCompactionThreshold,
+                      threadId: turnInput.threadId,
+                      mcpSession,
+                      mcpServerNames,
+                      reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
+                    }),
+                  }).pipe(withAppServerDeadline("thread/resume"));
                 }),
-              }).pipe(withAppServerDeadline("thread/resume"));
+              );
             }
             const turnStartParams = yield* buildCodexTurnStartParams({
               cyberAccess: codexCyberAccess(models, turnInput.modelSelection.model),
@@ -9962,70 +10017,85 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
-              yield* syncExtraSkillRoots(appThreadId ?? nativeThreadId, threadInput.runtimePolicy);
-              const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
-              const asyncCompaction = yield* backgroundCompactionEnabled;
-              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
-                excludeTurns: true,
-                ...codexThreadRuntimeParams({
-                  backgroundCompaction: asyncCompaction,
-                  lateBackgroundCompaction: supportsCompactionThreshold,
-                  threadId: appThreadId,
-                  mcpSession: yield* readMcpSession(appThreadId),
-                  mcpServerNames,
-                  ...(threadInput.modelSelection === undefined
-                    ? {}
-                    : {
-                        modelSelection: threadInput.modelSelection,
-                        // A loaded thread runs at its load effort; a higher turn/start effort is ignored.
-                        reasoningEffort: codexReasoningEffort(
-                          adapterOptions.models === undefined ? [] : yield* adapterOptions.models,
-                          threadInput.modelSelection,
-                        ),
+              const pendingClose = threadClosings.get(nativeThreadId);
+              if (pendingClose !== undefined) reloadClosings.add(pendingClose);
+              const response = yield* withPreservedSkillRoots(
+                nativeThreadId,
+                Effect.gen(function* () {
+                  yield* syncExtraSkillRoots(
+                    appThreadId ?? nativeThreadId,
+                    threadInput.runtimePolicy,
+                  );
+                  const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
+                  const asyncCompaction = yield* backgroundCompactionEnabled;
+                  const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
+                    excludeTurns: true,
+                    ...codexThreadRuntimeParams({
+                      backgroundCompaction: asyncCompaction,
+                      lateBackgroundCompaction: supportsCompactionThreshold,
+                      threadId: appThreadId,
+                      mcpSession: yield* readMcpSession(appThreadId),
+                      mcpServerNames,
+                      ...(threadInput.modelSelection === undefined
+                        ? {}
+                        : {
+                            modelSelection: threadInput.modelSelection,
+                            // A loaded thread runs at its load effort; a higher turn/start effort is ignored.
+                            reasoningEffort: codexReasoningEffort(
+                              adapterOptions.models === undefined
+                                ? []
+                                : yield* adapterOptions.models,
+                              threadInput.modelSelection,
+                            ),
+                          }),
+                      ...(threadInput.runtimePolicy === undefined
+                        ? {}
+                        : { runtimePolicy: threadInput.runtimePolicy }),
+                    }),
+                    ...(threadInput.restartContinuationRunId === undefined ||
+                    threadInput.runtimePolicy === undefined
+                      ? {}
+                      : yield* codexLoadPermissions(threadInput.runtimePolicy)),
+                  });
+                  // Codex resumes an active goal's turns right after the response; own them before it.
+                  const previousRoot = rootProviderThreads.get(nativeThreadId);
+                  rootProviderThreads.set(nativeThreadId, threadInput.providerThread);
+                  // A Stop whose pause Codex rejected keeps its ended load through a reload of the same
+                  // thread. The goal can still be active, so no new load replaces it, and it counts
+                  // as not loaded until Codex accepts this load or starts a turn on it.
+                  const stoppedLoad = restartLoads.get(nativeThreadId);
+                  const restartLoad =
+                    stoppedLoad?.ended === true
+                      ? stoppedLoad
+                      : threadInput.restartContinuationRunId === undefined
+                        ? undefined
+                        : { runId: threadInput.restartContinuationRunId, loaded: false };
+                  if (restartLoad === undefined) restartLoads.delete(nativeThreadId);
+                  else {
+                    restartLoad.loaded = false;
+                    restartLoads.set(nativeThreadId, restartLoad);
+                  }
+                  goalUpdatesHeld.add(nativeThreadId);
+                  const resumedResponse = yield* ensureInitialized.pipe(
+                    Effect.andThen(
+                      appThreadId == null ? resume : reportingResume(appThreadId, resume),
+                    ),
+                    withAppServerDeadline("thread/resume"),
+                    Effect.flatMap(decodeCodexResumeMetadata),
+                    // Stay registered: a lost or undecodable response may still have resumed the thread.
+                    Effect.onError(() =>
+                      Effect.suspend(() => {
+                        if (previousRoot !== undefined) {
+                          rootProviderThreads.set(nativeThreadId, previousRoot);
+                        }
+                        return releaseGoalUpdates(nativeThreadId);
                       }),
-                  ...(threadInput.runtimePolicy === undefined
-                    ? {}
-                    : { runtimePolicy: threadInput.runtimePolicy }),
+                    ),
+                  );
+                  if (restartLoad !== undefined) restartLoad.loaded = true;
+                  return resumedResponse;
                 }),
-                ...(threadInput.restartContinuationRunId === undefined ||
-                threadInput.runtimePolicy === undefined
-                  ? {}
-                  : yield* codexLoadPermissions(threadInput.runtimePolicy)),
-              });
-              // Codex resumes an active goal's turns right after the response; own them before it.
-              const previousRoot = rootProviderThreads.get(nativeThreadId);
-              rootProviderThreads.set(nativeThreadId, threadInput.providerThread);
-              // A Stop whose pause Codex rejected keeps its ended load through a reload of the same
-              // thread. The goal can still be active, so no new load replaces it, and it counts
-              // as not loaded until Codex accepts this load or starts a turn on it.
-              const stoppedLoad = restartLoads.get(nativeThreadId);
-              const restartLoad =
-                stoppedLoad?.ended === true
-                  ? stoppedLoad
-                  : threadInput.restartContinuationRunId === undefined
-                    ? undefined
-                    : { runId: threadInput.restartContinuationRunId, loaded: false };
-              if (restartLoad === undefined) restartLoads.delete(nativeThreadId);
-              else {
-                restartLoad.loaded = false;
-                restartLoads.set(nativeThreadId, restartLoad);
-              }
-              goalUpdatesHeld.add(nativeThreadId);
-              const response = yield* ensureInitialized.pipe(
-                Effect.andThen(appThreadId == null ? resume : reportingResume(appThreadId, resume)),
-                withAppServerDeadline("thread/resume"),
-                Effect.flatMap(decodeCodexResumeMetadata),
-                // Stay registered: a lost or undecodable response may still have resumed the thread.
-                Effect.onError(() =>
-                  Effect.suspend(() => {
-                    if (previousRoot !== undefined) {
-                      rootProviderThreads.set(nativeThreadId, previousRoot);
-                    }
-                    return releaseGoalUpdates(nativeThreadId);
-                  }),
-                ),
               );
-              if (restartLoad !== undefined) restartLoad.loaded = true;
               const resumed = {
                 ...threadInput.providerThread,
                 providerSessionId: input.providerSessionId,
@@ -10369,9 +10439,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 const closing = yield* unsubscribeNativeThread(nativeThreadId);
                 if (unloadInput.awaitClosed === true) yield* Deferred.await(closing);
               }
-              if (dropThreadSkillRoots(nativeThreadId, unloadInput.providerThread.appThreadId)) {
-                yield* skillRootsPermit.withPermits(1)(pushExtraSkillRoots()).pipe(Effect.ignore);
-              }
+              yield* releaseThreadSkillRoots(
+                nativeThreadId,
+                unloadInput.providerThread.appThreadId,
+              ).pipe(Effect.ignore);
               // No turn/completed arrives for an unloaded thread, so a Stop Codex never
               // confirmed would otherwise keep its turn open for the life of the session.
               yield* endOrphanTurn(nativeThreadId);

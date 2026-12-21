@@ -383,7 +383,7 @@ export const make = Effect.gen(function* () {
               }
             }),
           )
-          .pipe(Effect.ignore);
+          .pipe(Effect.ignore, Effect.forkIn(scope), Effect.asVoid);
 
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
     projectId: ProjectId,

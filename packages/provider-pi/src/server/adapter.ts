@@ -3806,6 +3806,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               "Cannot switch Pi threads while native work is awaiting a turn",
             );
           }
+          const previousThreadState = threadState;
           const nextExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(
             threadInput.runtimePolicy,
           );
@@ -3984,11 +3985,18 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
                 "Cannot switch Pi threads while native work is awaiting a turn",
               );
             }
+            const preservedSuperseded =
+              previousThreadState !== null &&
+              previousThreadState.providerThread.id === providerThread.id &&
+              previousThreadState.providerThread.appThreadId === threadInput.threadId &&
+              previousThreadState.providerThread.nativeThreadRef?.nativeId === nativeId
+                ? new Set(previousThreadState.supersededSessionFiles)
+                : new Set<string>();
             threadState = {
               providerThread,
               activeTurn: null,
               settledTurn: null,
-              supersededSessionFiles: new Set(),
+              supersededSessionFiles: preservedSuperseded,
             };
           }
           const baselineEntries = yield* request({ type: "get_entries" }).pipe(
