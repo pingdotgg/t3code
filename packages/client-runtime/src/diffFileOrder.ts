@@ -1,4 +1,8 @@
 interface OrderableDiffFile {
+  readonly hunks?: ReadonlyArray<{
+    readonly additionLineIndex: number;
+    readonly deletionLineIndex: number;
+  }>;
   readonly additionLines: ReadonlyArray<string>;
   readonly deletionLines: ReadonlyArray<string>;
 }
@@ -104,7 +108,20 @@ function resolveRelative(fromPath: string, specifier: string): string | null {
   return segments.join("/");
 }
 
-const IMPORT_SPECIFIER = /(?:\bfrom|\bimport|\brequire\s*\()\s*\(?\s*["']([^"']+)["']/g;
+// Up to three short block comments may sit before the path; the bounds keep each match's scan constant.
+const COMMENT_GAP = String.raw`\s*(?:\/\*(?:[^*]|\*(?!\/)){0,256}\*\/\s*){0,3}`;
+const IMPORT_SPECIFIER = new RegExp(
+  String.raw`(?:\bfrom|\bimport|\brequire\s*\()${COMMENT_GAP}(?:\(${COMMENT_GAP})?(?:"([^"]+)"|'([^']+)')`,
+  "g",
+);
+// A `//` line, a `/*` line whose comment stays open, or a JSDoc `*` line holding an import or
+// export declaration. Any other `*` line may be code: `* as z from`, or a generator method named
+// `import`, whose name is followed by `(` or `<`.
+const COMMENT_LINE = new RegExp(
+  String.raw`^\s*(?:\/\/|\/\*(?!.*\*\/)|\*\s+(?:import|export)\b${COMMENT_GAP}[{*"'\w])`,
+);
+const QUOTED_LINE_START = /^\s*["']/;
+const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 
 function importedPaths(
   path: string,
@@ -116,10 +133,16 @@ function importedPaths(
   const imported = new Set<string>();
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
+    // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
+    if (!line.includes("from") && !line.includes("import") && !line.includes("require")) return;
+    if (COMMENT_LINE.test(line)) return;
     for (const match of line.matchAll(IMPORT_SPECIFIER)) {
       // Bundler queries such as `?worker` or `?url` name the same file.
-      const specifier = (match[1] ?? "").replace(/\?.*$/, "");
-      const isRelative = specifier.startsWith(".");
+      const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
+      const isRelative = request.startsWith(".");
+      // CommonJS treats # as part of the filename, unlike relative ES module URLs.
+      const specifier =
+        isRelative && !match[0].startsWith("require") ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
       const resolved = stripModuleExtension(resolvedPath);
@@ -134,9 +157,25 @@ function importedPaths(
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
+  // A path on the line after `import`, `from` or `} from` belongs to it, unless a new hunk starts
+  // there and the previous line is unrelated code.
+  const scanSide = (
+    file: OrderableDiffFile,
+    lines: ReadonlyArray<string>,
+    hunkStart: "additionLineIndex" | "deletionLineIndex",
+  ) => {
+    lines.forEach((line, index) => {
+      const continuesImport =
+        index > 0 &&
+        QUOTED_LINE_START.test(line) &&
+        DANGLING_IMPORT.test(lines[index - 1]!) &&
+        !file.hunks?.some((hunk) => hunk[hunkStart] === index);
+      scan(continuesImport ? `import ${line.trimStart()}` : line);
+    });
+  };
   for (const file of files) {
-    file.additionLines.forEach(scan);
-    file.deletionLines.forEach(scan);
+    scanSide(file, file.additionLines, "additionLineIndex");
+    scanSide(file, file.deletionLines, "deletionLineIndex");
   }
   return imported;
 }
@@ -286,6 +325,20 @@ function orderByImportsAndTier<F extends OrderableDiffFile>(
     byModuleName.set(name, path);
   }
   for (const name of ambiguousModuleNames) byModuleName.delete(name);
+
+  // `./z` and `@pkg/z` also name `z.d.ts` when the diff holds no real `z` module.
+  const declarationsByName = new Map<string, string | null>();
+  for (const path of sourcePaths) {
+    const typed = /^(.+)\.d\.[cm]?ts$/.exec(path)?.[1];
+    if (typed === undefined) continue;
+    if (!byModulePath.has(typed)) byModulePath.set(typed, path);
+    const name = moduleName(typed);
+    if (byModuleName.has(name) || ambiguousModuleNames.has(name)) continue;
+    declarationsByName.set(name, declarationsByName.has(name) ? null : path);
+  }
+  for (const [name, path] of declarationsByName) {
+    if (path !== null) byModuleName.set(name, path);
+  }
 
   const imports = new Map<string, ReadonlySet<string>>();
   for (const path of sourcePaths) {

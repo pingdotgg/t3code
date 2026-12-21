@@ -36,12 +36,23 @@ export function visiblePdfPages(
   scrollTop: number,
   viewportHeight: number,
 ) {
-  return ratios.flatMap((ratio, index) =>
-    offsets[index + 1]! >= scrollTop - viewportHeight &&
-    offsets[index]! <= scrollTop + viewportHeight * 3
-      ? [{ index, ratio }]
-      : [],
-  );
+  // Find the first page whose bottom touches the overscan area, then visit only that window.
+  let start = 0;
+  let end = ratios.length;
+  while (start < end) {
+    const mid = Math.floor((start + end) / 2);
+    if (offsets[mid + 1]! < scrollTop - viewportHeight) start = mid + 1;
+    else end = mid;
+  }
+  const pages: { index: number; ratio: number }[] = [];
+  for (
+    let index = start;
+    index < ratios.length && offsets[index]! <= scrollTop + viewportHeight * 3;
+    index++
+  ) {
+    pages.push({ index, ratio: ratios[index]! });
+  }
+  return pages;
 }
 
 export function pdfPageScrollTop(offsets: readonly number[], index: number) {
@@ -90,13 +101,15 @@ function foldPdfFindCharacters(text: string) {
   // NFC makes a letter and its separate accent the one character a query types. It follows the
   // lowercasing, which lets more compose (capital iota takes a diaeresis, lowercase an acute too),
   // and the dropped dot, which lets the marks behind it join the i.
+  // Limit NFKC to fullwidth letters and digits and Latin ligatures: 10² is not 102.
   return text
     .toLowerCase()
+    .replace(/[\uff10-\uff19\uff41-\uff5a\ufb00-\ufb06]/g, (char) => char.normalize("NFKC"))
     .normalize("NFC")
     .replace(/i\u0307/g, "i")
     .normalize("NFC")
     .replace(/ς/g, "σ")
-    .replace(/\u2010/g, "-")
+    .replace(/[\u2010\u2011]/g, "-")
     .replace(/[\u2018-\u201b]/g, "'")
     .replace(/[\u201c-\u201f]/g, '"')
     .replace(/¼/g, "1/4")
@@ -237,17 +250,34 @@ export function pdfFindIncludes(text: string, query: string) {
   return foldPdfFindCharacters(text)
     .replace(/(\p{L})-\n(?=\p{L})/gu, "$1")
     .replace(CJK_WRAP, "$1")
-    .replace(/(\S-)\n/gu, "$1")
+    .replace(/\S-(?:\n-)*\n/gu, (match) => match.replace(/\n/g, ""))
     .replace(/\s+/g, " ")
     .includes(needle);
 }
 
 /** Which text runs hold part of a case-insensitive match, when pdf.js splits words across spans. */
 export function pdfFindMatchRuns(runs: readonly string[], query: string) {
-  const { text, owner } = pdfFindText(runs);
   const needle = foldPdfFindCharacters(query).replace(/\s+/g, " ");
+  if (!needle.trim()) return runs.map(() => false);
+  if (!needle.includes(" ")) {
+    const page = runs.join("");
+    // ASCII folding preserves offsets. A single word can't cross collapsed whitespace.
+    if (!/[^\x00-\x7f]/.test(page) && !page.includes("-\n")) {
+      const lower = page.toLowerCase();
+      let end = 0;
+      let match = lower.indexOf(needle);
+      return runs.map((run) => {
+        const start = end;
+        end += run.length;
+        while (match !== -1 && match + needle.length <= start) {
+          match = lower.indexOf(needle, match + needle.length);
+        }
+        return run.length > 0 && match !== -1 && match < end;
+      });
+    }
+  }
+  const { text, owner } = pdfFindText(runs);
   const hits = runs.map(() => false);
-  if (!needle.trim()) return hits;
   for (
     let match = text.indexOf(needle);
     match !== -1;
