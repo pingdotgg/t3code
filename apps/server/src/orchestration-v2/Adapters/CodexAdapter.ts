@@ -101,6 +101,7 @@ import type {
   OrchestrationV2RuntimeRequest,
   OrchestrationV2Subagent,
   OrchestrationV2TurnItem,
+  OrchestrationV2UserInputQuestion,
   ProviderUserInputAnswers,
   ProviderApprovalDecision,
   ProviderApprovalOption,
@@ -161,6 +162,7 @@ import {
   persistableCodexMcpTool,
   toMcpElicitationResponse,
 } from "../../provider/CodexMcpElicitation.ts";
+import { classifyMcpElicitation } from "../../provider/McpElicitationQuestions.ts";
 import {
   codexHomeLaunchArgs,
   materializeCodexShadowHome,
@@ -2808,6 +2810,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const pendingRuntimeRequests = yield* Ref.make(
           new Map<string, PendingCodexRuntimeRequest>(),
         );
+        const mcpElicitationQuestionOrdinal = yield* Ref.make(0);
         /** Completed by thread/closed after this connection unsubscribes from the native thread. */
         const threadClosings = new Map<string, Deferred.Deferred<void>>();
         // Codex keeps a loaded thread's config overrides across an in-place thread/resume, and
@@ -5942,6 +5945,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           readonly nativeItemId: string;
           readonly nativeRequestId: string;
           readonly questions: ReadonlyArray<CodexSchema.ToolRequestUserInputParams__ToolRequestUserInputQuestion>;
+          // Questions already in T3's shape, such as an MCP form's, are shown as they are.
+          readonly mappedQuestions?: ReadonlyArray<OrchestrationV2UserInputQuestion>;
           readonly responseMode?: "message";
         }) {
           const createdAt = yield* DateTime.now;
@@ -5962,16 +5967,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               question.id,
             ]),
           );
-          const questions = input.questions.map((question, index) => ({
-            id: nonEmptyText(question.id, `question-${index + 1}`),
-            header: nonEmptyText(question.header, "Question"),
-            question: nonEmptyText(question.question, "Choose an answer."),
-            options:
-              question.options?.map((option, optionIndex) => ({
-                label: nonEmptyText(option.label, `Option ${optionIndex + 1}`),
-                description: nonEmptyText(option.description, option.label),
-              })) ?? [],
-          }));
+          const questions =
+            input.mappedQuestions ??
+            input.questions.map((question, index) => ({
+              id: nonEmptyText(question.id, `question-${index + 1}`),
+              header: nonEmptyText(question.header, "Question"),
+              question: nonEmptyText(question.question, "Choose an answer."),
+              options:
+                question.options?.map((option, optionIndex) => ({
+                  label: nonEmptyText(option.label, `Option ${optionIndex + 1}`),
+                  description: nonEmptyText(option.description, option.label),
+                })) ?? [],
+            }));
           const nodeId = idAllocator.derive.nodeFromProviderItem({
             driver: CODEX_PROVIDER,
             nativeItemId: input.nativeItemId,
@@ -7428,8 +7435,21 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerRequest("mcpServer/elicitation/request", (payload) =>
           Effect.gen(function* () {
+            // T3's own requests are always approvals, whatever their schema says.
+            const shape = CODEX_T3_MCP_SERVERS.has(payload.serverName)
+              ? ({ kind: "approval" } as const)
+              : classifyMcpElicitation({
+                  mode: payload.mode,
+                  requestedSchema:
+                    "requestedSchema" in payload ? payload.requestedSchema : undefined,
+                  message: payload.message,
+                  serverLabel: payload.serverName,
+                });
             const acceptance = toMcpElicitationResponse(payload, "accept");
-            if (acceptance.action !== "accept") {
+            if (
+              shape.kind === "unsupported" ||
+              (shape.kind === "approval" && acceptance.action !== "accept")
+            ) {
               yield* Effect.logWarning("Cancelled an unsupported MCP elicitation.", {
                 serverName: payload.serverName,
                 mode: payload.mode,
@@ -7457,6 +7477,56 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const ownRequest = CODEX_T3_MCP_SERVERS.has(payload.serverName)
               ? yield* mcpSessions.findApprovalRequest(context.input.threadId, payload.message)
               : undefined;
+            if (shape.kind === "questions") {
+              // Full access skips consent, but only the person can answer a question.
+              const nativeRequestId = `mcp-elicitation:${payload.serverName}:${yield* Ref.getAndUpdate(
+                mcpElicitationQuestionOrdinal,
+                (current) => current + 1,
+              )}`;
+              const artifacts = yield* buildUserInputRequestArtifacts({
+                context,
+                nativeItemId: nativeRequestId,
+                nativeRequestId,
+                questions: [],
+                mappedQuestions: shape.form.questions,
+              });
+              const answers = yield* Deferred.make<ProviderUserInputAnswers, never>();
+              yield* Ref.update(pendingRuntimeRequests, (current) => {
+                const updated = new Map(current);
+                updated.set(String(artifacts.request.id), { type: "user_input", answers });
+                return updated;
+              });
+              yield* emitProviderEvent({
+                type: "node.updated",
+                driver: CODEX_PROVIDER,
+                node: artifacts.node,
+              });
+              yield* emitProviderEvent({
+                type: "turn_item.updated",
+                driver: CODEX_PROVIDER,
+                turnItem: artifacts.turnItem,
+              });
+              yield* emitProviderEvent({
+                type: "runtime_request.updated",
+                driver: CODEX_PROVIDER,
+                threadId: artifacts.node.threadId,
+                runtimeRequest: artifacts.request,
+              });
+              // Codex ends this handler itself when the turn is interrupted.
+              const resolved = yield* Deferred.await(answers).pipe(
+                Effect.ensuring(
+                  Ref.update(pendingRuntimeRequests, (current) => {
+                    const updated = new Map(current);
+                    updated.delete(String(artifacts.request.id));
+                    return updated;
+                  }),
+                ),
+              );
+              return shape.form.respond(
+                resolved,
+              ) satisfies CodexSchema.McpServerElicitationRequestResponse;
+            }
+
             // T3 Code asks only when a person has to answer, so its own request is never
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
             if (

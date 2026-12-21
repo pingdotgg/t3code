@@ -1269,6 +1269,92 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   );
 
   it.effect.each([
+    { runtimeMode: "full-access" as const, answers: "complete" as const },
+    { runtimeMode: "approval-required" as const, answers: "complete" as const },
+    { runtimeMode: "full-access" as const, answers: "missing-required" as const },
+  ])(
+    "asks an MCP form that needs a choice as a question card in $runtimeMode ($answers answers)",
+    ({ runtimeMode, answers }) =>
+      Effect.gen(function* () {
+        let reply: unknown;
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: `mcp-question-${runtimeMode}-${answers}`,
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                reply = yield* controller.sendServerRequest("mcpServer/elicitation/request", {
+                  threadId,
+                  turnId,
+                  serverName: "decision",
+                  mode: "form",
+                  message: "How should we proceed?",
+                  requestedSchema: {
+                    type: "object",
+                    properties: {
+                      approach: {
+                        type: "string",
+                        title: "Approach",
+                        oneOf: [
+                          { const: "fast", title: "Fast and loose" },
+                          { const: "safe", title: "Slow and safe" },
+                        ],
+                        default: "fast",
+                      },
+                      tags: {
+                        type: "array",
+                        title: "Tags",
+                        items: { type: "string", enum: ["ui", "api", "db"] },
+                      },
+                      retries: { type: "integer", title: "Retries" },
+                    },
+                    required: ["approach"],
+                  },
+                });
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Pick an approach.", {
+          runtimePolicy: { runtimeMode },
+        });
+        const request = yield* turn.awaitRequest();
+        assert.equal(request.kind, "user_input");
+        const card = harness
+          .turnItems()
+          .findLast((item) => item.type === "user_input_request" && item.requestId === request.id);
+        assert.equal(card?.type, "user_input_request");
+        if (card?.type !== "user_input_request") return;
+        assert.deepEqual(
+          card.questions.map((question) => question.id),
+          ["approach", "tags", "retries"],
+        );
+        assert.include(card.questions[0]?.question, "decision: How should we proceed?");
+        assert.deepEqual(
+          card.questions[0]?.options.map((option) => [option.label, option.value]),
+          [
+            ["Fast and loose", "fast"],
+            ["Slow and safe", "safe"],
+          ],
+        );
+        assert.isTrue(card.questions[1]?.multiSelect);
+        yield* turn.respond({
+          requestId: request.id,
+          answers:
+            answers === "complete"
+              ? { approach: "safe", tags: ["ui", "db"], retries: "2" }
+              : { tags: ["ui"] },
+        });
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.deepEqual(
+          reply,
+          answers === "complete"
+            ? { action: "accept", content: { approach: "safe", tags: ["ui", "db"], retries: 2 } }
+            : { action: "cancel" },
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each([
     { name: "dangerous command", networkApprovalContext: undefined, asks: false },
     {
       name: "managed-network command",

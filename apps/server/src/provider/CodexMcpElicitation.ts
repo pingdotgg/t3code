@@ -106,6 +106,9 @@ function mcpElicitationFieldOptions(field: typeof McpElicitationFormField.Type) 
   }));
 }
 
+const MCP_ELICITATION_ONCE_APPROVAL =
+  /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i;
+
 function isMcpElicitationPersistenceField(
   key: string,
   field: typeof McpElicitationFormField.Type,
@@ -181,6 +184,31 @@ export function describeMcpElicitation(
       { decision: "accept", label: "Approve" },
     ],
   };
+}
+
+// A form is consent-shaped when it has no fields, or each field only grants approval: a
+// persistence toggle, or a choice among accept-like or persistence values. Anything else asks
+// the person something, and the approval card cannot carry their answer.
+export function isConsentShapedMcpElicitation(payload: McpElicitationResponseInput): boolean {
+  if (payload.mode === "url") return true;
+  const schema = payload.requestedSchema;
+  if (typeof schema !== "object" || schema === null) return true;
+  const properties: unknown = Reflect.get(schema, "properties");
+  if (properties === undefined || properties === null) return true;
+  if (typeof properties !== "object" || Array.isArray(properties)) return false;
+  if (Object.keys(properties).length === 0) return true;
+  const form = mcpElicitationFormFields(payload);
+  if (form === undefined) return false;
+  return Object.entries(form.properties ?? {}).every(([key, field]) => {
+    const options = mcpElicitationFieldOptions(field);
+    return options.length > 0
+      ? options.every(
+          (option) =>
+            mcpElicitationPersistenceDecision(option.value) !== null ||
+            MCP_ELICITATION_ONCE_APPROVAL.test(option.value.trim()),
+        )
+      : field.type === "boolean" && isMcpElicitationPersistenceField(key, field);
+  });
 }
 
 export function persistableCodexMcpTool(
@@ -332,9 +360,8 @@ export function toMcpElicitationResponse(
     const chosenOption = options.find((option) =>
       persist
         ? mcpElicitationPersistenceDecision(option.value) === decision
-        : /^(?:once|accept|approve|allow)(?:[_\s-]*(?:once(?:[_\s-]*only)?|this[_\s-]*time))?$/i.test(
-            option.value.trim(),
-          ) && mcpElicitationPersistenceDecision(option.value) === null,
+        : MCP_ELICITATION_ONCE_APPROVAL.test(option.value.trim()) &&
+          mcpElicitationPersistenceDecision(option.value) === null,
     );
     if (chosenOption) {
       content[key] = chosenOption.value;

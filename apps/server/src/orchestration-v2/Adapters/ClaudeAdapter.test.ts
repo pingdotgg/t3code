@@ -5487,7 +5487,7 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
           yield* h.runtime.respondToRuntimeRequest({ requestId: req4.id, decision: "decline" });
           assert.deepEqual(yield* Fiber.join(otherMsg), { action: "decline" });
 
-          // URL and value forms cancel immediately without a card
+          // URL forms and forms no card can ask cancel immediately without a card
           const countBeforeUnsupported = h.harness.requests().length;
           for (const unsupported of [
             { ...approvalOnly, mode: "url", url: "https://example.com/auth" },
@@ -5495,8 +5495,8 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
               ...approvalOnly,
               requestedSchema: {
                 type: "object",
-                properties: { reason: { type: "string" } },
-                required: ["reason"],
+                properties: { target: { type: "object", properties: {} } },
+                required: ["target"],
               },
             },
           ] satisfies ReadonlyArray<ElicitationRequest>) {
@@ -5525,6 +5525,104 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
             h.runtime.respondToRuntimeRequest({ requestId: req5.id, decision: "accept" }),
           );
         }).pipe(Effect.provide(layerAdapterTest)),
+    );
+
+    it.effect("asks forms that need a choice or a value as a question card", () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Pick an approach.");
+        const seenIds = new Set<string>();
+        const nextReq = () =>
+          h.harness
+            .awaitRequest((r) => !seenIds.has(r.id))
+            .pipe(Effect.tap((r) => Effect.sync(() => seenIds.add(r.id))));
+        const decision: ElicitationRequest = {
+          serverName: "decision",
+          message: "How should we proceed?",
+          mode: "form",
+          requestedSchema: {
+            type: "object",
+            properties: {
+              approach: {
+                type: "string",
+                title: "Approach",
+                oneOf: [
+                  { const: "fast", title: "Fast and loose" },
+                  { const: "safe", title: "Slow and safe" },
+                ],
+                default: "fast",
+              },
+              tags: {
+                type: "array",
+                title: "Tags",
+                items: { type: "string", enum: ["ui", "api", "db"] },
+                minItems: 1,
+              },
+              retries: { type: "integer", title: "Retries" },
+              notify: { type: "boolean", title: "Notify" },
+            },
+            required: ["approach", "tags"],
+          },
+        };
+
+        const answered = yield* h.claude.requestElicitation(decision).pipe(Effect.forkScoped);
+        const req = yield* nextReq();
+        assert.equal(req.kind, "user_input");
+        const card = yield* h.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "user_input_request",
+        );
+        assert.equal(card.turnItem.type, "user_input_request");
+        if (card.turnItem.type !== "user_input_request") return;
+        assert.deepEqual(
+          card.turnItem.questions.map((q) => q.id),
+          ["approach", "tags", "retries", "notify"],
+        );
+        const [approach, tags] = card.turnItem.questions;
+        assert.include(approach?.question, "decision: How should we proceed?");
+        assert.deepEqual(
+          approach?.options.map((o) => [o.label, o.value]),
+          [
+            ["Fast and loose", "fast"],
+            ["Slow and safe", "safe"],
+          ],
+        );
+        assert.isTrue(tags?.multiSelect);
+        assert.isUndefined(answered.pollUnsafe());
+        yield* h.runtime.respondToRuntimeRequest({
+          requestId: req.id,
+          answers: { approach: "safe", tags: ["ui", "db"], retries: "3", notify: "true" },
+        });
+        assert.deepEqual(yield* Fiber.join(answered), {
+          action: "accept",
+          content: { approach: "safe", tags: ["ui", "db"], retries: 3, notify: true },
+        });
+
+        // A required field left unanswered, or a card answered without answers, cancels.
+        for (const answers of [{ tags: ["ui"] }, undefined]) {
+          const incomplete = yield* h.claude.requestElicitation(decision).pipe(Effect.forkScoped);
+          const next = yield* nextReq();
+          yield* h.runtime.respondToRuntimeRequest({
+            requestId: next.id,
+            ...(answers === undefined ? {} : { answers }),
+          });
+          assert.deepEqual(yield* Fiber.join(incomplete), { action: "cancel" });
+        }
+
+        // Aborting the SDK request withdraws the open card.
+        // oxlint-disable-next-line effecttsgo/abort-controller-in-effect -- simulating SDK cancellation
+        const abort = new AbortController();
+        const aborted = yield* h.claude
+          .requestElicitation(decision, { signal: abort.signal })
+          .pipe(Effect.forkScoped);
+        const open = yield* nextReq();
+        abort.abort();
+        assert.deepEqual(yield* Fiber.join(aborted), { action: "cancel" });
+        yield* h.harness.awaitEventOf(
+          "runtime_request.updated",
+          (e) => e.runtimeRequest.id === open.id && e.runtimeRequest.status === "cancelled",
+        );
+      }).pipe(Effect.provide(layerAdapterTest)),
     );
 
     it.effect("shows T3 Code's own recorded approval without server name and asks every time", () =>
