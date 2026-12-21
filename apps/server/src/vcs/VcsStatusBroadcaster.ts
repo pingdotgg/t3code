@@ -467,7 +467,8 @@ export const make = Effect.gen(function* () {
   const localRefreshRequests = new Map<string, number>();
   // Upstream details the turn-end refreshLocalStatus just read, handed once to the PR lookup that
   // follows it so the same no-fetch read is not repeated. Any remote write in between drops them.
-  const upstreamReads = new Map<string, GitVcsDriver.GitRemoteStatusDetails>();
+  // `null` while it still reads them.
+  const upstreamReads = new Map<string, GitVcsDriver.GitRemoteStatusDetails | null>();
   const localRefreshResults = new Map<
     string,
     {
@@ -726,6 +727,7 @@ export const make = Effect.gen(function* () {
     const cached = yield* getCachedStatus(cwd);
     // Divergence is local Git data; a slow forge lookup must not delay turn-end updates.
     if (cached?.remote?.value?.hasUpstream) {
+      upstreamReads.set(cwd, null);
       const divergence = yield* workflow.upstreamDivergence(cwd);
       const latest = yield* getCachedStatus(cwd);
       if (divergence && latest?.remote?.value && latest.remote.branch === divergence.refName) {
@@ -1014,8 +1016,8 @@ export const make = Effect.gen(function* () {
         Effect.gen(function* () {
           const shown = yield* Ref.modify(cacheRef, (cache) => {
             const cached = cache.get(cwd);
-            // Something newer may be there by now, or the end of a turn has yet to write the older
-            // counts that it read. The next poll settles both.
+            // Something newer may be there by now, or the end of a turn has yet to write counts that
+            // may be older. The next poll settles both.
             if (cached?.remote !== before || upstreamReads.has(cwd)) return [false, cache] as const;
             const remote = { ...before, value, late: true } as const;
             return [true, retainCachedStatus(cache, cwd, { ...cached, remote })] as const;

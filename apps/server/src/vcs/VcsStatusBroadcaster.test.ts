@@ -166,7 +166,7 @@ function layerTestFor(state: {
   recheckPollStamp?: Effect.Effect<string | null>;
   lateFetch?: Fiber.Fiber<void> | undefined;
   divergenceReads?: number;
-  finishDivergenceRead?: Effect.Effect<void>;
+  finishDivergenceRead?: Effect.Effect<void> | undefined;
   digestReads?: Array<string | undefined>;
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
@@ -1247,6 +1247,18 @@ describe("VcsStatusBroadcaster", () => {
           return Deferred.succeed(landed, undefined);
         });
       });
+      const holdNextCountRead = Effect.fnUntraced(function* () {
+        const reading = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        state.finishDivergenceRead = Effect.suspend(() => {
+          state.finishDivergenceRead = undefined;
+          return Effect.andThen(Deferred.succeed(reading, undefined), Deferred.await(released));
+        });
+        return {
+          started: Deferred.await(reading),
+          finish: Deferred.succeed(released, undefined),
+        };
+      });
       const landFirst = yield* lateFetch();
       assert.deepStrictEqual(yield* pollsOverTicks(5), [true, false, false, false, true]);
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 1 };
@@ -1261,17 +1273,13 @@ describe("VcsStatusBroadcaster", () => {
       // A poll overtakes the count read of a late fetch. It finds more, and the read does not undo it.
       const landSecond = yield* lateFetch();
       assert.deepStrictEqual(yield* pollsOverTicks(1), [true]);
-      const reading = yield* Deferred.make<void>();
-      const readDone = yield* Deferred.make<void>();
-      state.finishDivergenceRead = Deferred.succeed(reading, undefined).pipe(
-        Effect.andThen(Deferred.await(readDone)),
-      );
+      const slowRead = yield* holdNextCountRead();
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 2 };
       yield* landSecond;
-      yield* Deferred.await(reading);
+      yield* slowRead.started;
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 3 };
       assert.deepStrictEqual(yield* pollsOverTicks(4), [false, false, false, true]);
-      yield* Deferred.succeed(readDone, undefined);
+      yield* slowRead.finish;
       assert.deepStrictEqual(yield* pollsOverTicks(3), [true, false, true]);
       assert.deepStrictEqual(yield* Queue.clear(shown), [1, 3]);
 
@@ -1286,18 +1294,33 @@ describe("VcsStatusBroadcaster", () => {
       assert.equal(yield* Queue.take(shown), 3);
       assert.deepStrictEqual(yield* pollsOverTicks(8), [...quiet, true]);
 
-      // The end of a turn has yet to write the older counts that it read, and would take newer ones
-      // back. So only the next poll shows them.
+      // The end of a turn would take newer counts back while it reads its own, and until the pull
+      // request lookup has written them. So only the next poll shows newer ones.
       const landFourth = yield* lateFetch();
       assert.deepStrictEqual(yield* pollsOverTicks(10), [...quiet, false, false, true]);
-      yield* broadcaster.refreshLocalStatus("/repo");
-      const read = yield* Deferred.make<void>();
-      state.finishDivergenceRead = Deferred.succeed(read, undefined);
+      const turnRead = yield* holdNextCountRead();
+      const turnEnd = yield* Effect.forkChild(broadcaster.refreshLocalStatus("/repo"));
+      yield* turnRead.started;
+      const readInTurn = yield* holdNextCountRead();
       state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 5 };
       yield* landFourth;
-      yield* Deferred.await(read);
+      yield* readInTurn.started;
+      yield* readInTurn.finish;
+      yield* turnRead.finish;
+      yield* Fiber.join(turnEnd);
       assert.deepStrictEqual(yield* pollsOverTicks(10), [...quiet, false, false, true]);
       assert.deepStrictEqual(yield* Queue.clear(shown), [5]);
+
+      const landFifth = yield* lateFetch();
+      assert.deepStrictEqual(yield* pollsOverTicks(1), [true]);
+      yield* broadcaster.refreshLocalStatus("/repo");
+      const readAfterTurn = yield* holdNextCountRead();
+      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 6 };
+      yield* landFifth;
+      yield* readAfterTurn.started;
+      yield* readAfterTurn.finish;
+      assert.deepStrictEqual(yield* pollsOverTicks(2), [false, true]);
+      assert.deepStrictEqual(yield* Queue.clear(shown), [6]);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 
