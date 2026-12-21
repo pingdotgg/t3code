@@ -1,9 +1,10 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
+const { enqueueNewChat, restoreDraftAttachments, readRefExists } = vi.hoisted(() => ({
+  readRefExists: vi.fn(async () => true),
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
@@ -68,8 +69,11 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => Atom.make(null) } }));
+vi.mock("@t3tools/client-runtime/state/vcs", () => ({ readRefExists }));
+vi.mock("./vcs.ts", () => ({ vcsEnvironment: { readRefs: {} } }));
+vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => config } }));
 vi.mock("./threadOutbox.ts", () => ({
+  readEnvironmentReady: () => true,
   enqueueNewChat,
   pendingTasksAtom: Atom.make([]),
   startThreadOutbox: vi.fn(async () => true).mockImplementationOnce(() => outboxReady.promise),
@@ -107,12 +111,14 @@ import { appAtomRegistry } from "./registry.ts";
 import { addPullRequestContext } from "./reviewComments.ts";
 
 const unsentSettings = Atom.make<object>({}).pipe(Atom.keepAlive);
+const config = Atom.make<object | null>(null).pipe(Atom.keepAlive);
 const queued = Atom.make<object | null>({}).pipe(Atom.keepAlive);
 const outboxReady = Promise.withResolvers<boolean>();
 
 const pullRequestReference = "https://github.com/acme/repo/pull/123";
 
 beforeEach(() => {
+  appAtomRegistry.set(config, null);
   enqueueNewChat.mockClear();
   beginNewChatFromPullRequest({
     environmentId: EnvironmentId.make("env"),
@@ -173,6 +179,28 @@ it("reopens only the unsent draft and leaves its content on its environment when
   ]);
   drafts.setComposerDraftText("env:unsent", " ");
   expect(pending()).toEqual([]);
+});
+
+it("keeps a missing project base editable until the user picks a different branch", async () => {
+  appAtomRegistry.set(config, {
+    settings: {
+      ...DEFAULT_SERVER_SETTINGS,
+      projectSettingsOverrides: { project: { defaultWorktreeBaseBranch: "develop" } },
+    },
+  });
+  const draft = appAtomRegistry.get(newChatDraftAtom)!;
+  const { pullRequestReference: _pr, ...worktree } = draft;
+  appAtomRegistry.set(newChatDraftAtom, {
+    ...worktree,
+    baseBranch: "develop",
+    startFromOrigin: false,
+  });
+  readRefExists.mockResolvedValueOnce(false);
+  expect((await send()).failure).toBeTruthy();
+  expect(enqueueNewChat).not.toHaveBeenCalled();
+  updateNewChat({ baseBranch: "release" });
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ branch: "release", text: "hello" });
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

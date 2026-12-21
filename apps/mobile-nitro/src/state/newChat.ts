@@ -1,4 +1,5 @@
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { readRefExists } from "@t3tools/client-runtime/state/vcs";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import {
@@ -45,10 +46,12 @@ import { takeReviewComments, waitForReviewCommentsLoaded } from "./reviewComment
 import {
   enqueueNewChat,
   pendingTasksAtom as queuedTasksAtom,
+  readEnvironmentReady,
   startThreadOutbox,
   threadPendingMessageAtom,
 } from "./threadOutbox.ts";
 import { composerSettingsAtom, environmentProjects, environmentThreadShells } from "./threads.ts";
+import { vcsEnvironment } from "./vcs.ts";
 
 /**
  * The new-thread draft, like apps/mobile's new-task flow: where it runs and on which branch. The
@@ -382,9 +385,27 @@ export async function startNewChat(input: {
     : "local";
   const branch =
     workspaceMode === "worktree" ? (draft.baseBranch ?? input.currentBranch) : input.currentBranch;
+  const projectSettings = projectSettingsOf(config, project);
   const startFromOrigin =
     input.isGitRepo !== false &&
-    (draft.startFromOrigin ?? projectSettingsOf(config, project).newWorktreesStartFromOrigin);
+    (draft.startFromOrigin ?? projectSettings.newWorktreesStartFromOrigin);
+  // Enqueueing hands the attachments and context to the outbox and closes the composer.
+  if (
+    workspaceMode === "worktree" &&
+    input.isGitRepo &&
+    !draft.pullRequestReference &&
+    branch !== null &&
+    branch === projectSettings.defaultWorktreeBaseBranch &&
+    readEnvironmentReady(environmentId)
+  ) {
+    const exists = await readRefExists(appAtomRegistry, vcsEnvironment.readRefs, {
+      environmentId,
+      cwd: project.workspaceRoot,
+      name: branch,
+      startFromOrigin,
+    });
+    if (exists === false) return { failure: mNow(msg("Base branch unavailable")) };
+  }
   // Context chips added to the draft, such as the pull request it starts from.
   const chips = takeReviewComments(
     { environmentId, threadId: draft.threadId },

@@ -503,8 +503,8 @@ export { type VcsStatusError, type VcsStatusTarget } from "./vcsStatuses.ts";
 export * as VcsStatuses from "./vcsStatuses.ts";
 
 /**
- * Whether a ref with exactly this name exists in the checkout, for a base branch a draft carries
- * to another machine. Null when the machine could not answer.
+ * Whether the checkout has the named ref. A remote start can also fetch a branch the
+ * checkout hasn't seen, so leave that case to the server along with unavailable machines.
  */
 export async function readRefExists<E>(
   registry: AtomRegistry.AtomRegistry,
@@ -513,7 +513,12 @@ export async function readRefExists<E>(
     VcsListRefsResult,
     E
   >,
-  target: { readonly environmentId: EnvironmentId; readonly cwd: string; readonly name: string },
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly cwd: string;
+    readonly name: string;
+    readonly startFromOrigin?: boolean;
+  },
 ): Promise<boolean | null> {
   const signal = AbortSignal.timeout(5_000);
   let cursor: number | undefined;
@@ -536,6 +541,7 @@ export async function readRefExists<E>(
     );
     if (page._tag !== "Success") return null;
     if (page.value.refs.some((ref) => ref.name === target.name)) return true;
+    if (target.startFromOrigin && page.value.hasPrimaryRemote) return null;
     cursor = page.value.nextCursor ?? undefined;
   } while (cursor !== undefined);
   return false;
