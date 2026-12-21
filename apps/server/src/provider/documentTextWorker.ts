@@ -380,6 +380,19 @@ function namespaceOf(tagName: string, scope: readonly XmlNode[]) {
   return scope.findLast((node) => Object.hasOwn(node.attrs, binding))?.attrs[binding];
 }
 
+// Writer saves a form time field's value as a duration, such as PT9H5M12S, and midnight as P0D.
+function formatOdfFormTime(raw: string) {
+  if (raw === "P0D") return "00:00";
+  const time = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d+))?S)?$/.exec(raw);
+  if (!time) return raw;
+  const [, hours = "0", minutes = "0", seconds, fraction = ""] = time;
+  if (Number(minutes) >= 60 || Number(seconds ?? 0) >= 60) return raw;
+  const clock = `${hours.padStart(2, "0")}:${minutes.padStart(2, "0")}`;
+  if (seconds === undefined) return clock;
+  const digits = /^\d*[1-9]/.exec(fraction)?.[0] ?? "";
+  return `${clock}:${seconds.padStart(2, "0")}${digits ? `.${digits}` : ""}`;
+}
+
 function isDecorativePicture(node: XmlNode) {
   for (const marker of all(node, "decorative"))
     if (XML_SCHEMA_TRUE.test(marker.attrs.val ?? "1")) return true;
@@ -2127,7 +2140,7 @@ function xml(
               : node.attrs["current-value"]?.trim();
         // Writer saves a cleared date field as the zero date.
         if (choice && !(node.name === "date" && choice === "0000-00-00"))
-          odtControls.set(node.attrs.id, choice);
+          odtControls.set(node.attrs.id, node.name === "time" ? formatOdfFormTime(choice) : choice);
       }
     }
     const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
