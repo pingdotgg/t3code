@@ -6490,12 +6490,14 @@ describe("CodexAdapterV2 post-settle continuation", () => {
   );
 
   it.effect.each([
-    { supportsAudioInput: true, secondWav: false, native: true },
-    { supportsAudioInput: true, secondWav: true, native: false },
-    { supportsAudioInput: undefined, secondWav: false, native: false },
+    // The largest PCM16 WAV whose data URL fits Codex's 52,428,800 characters, and the next one.
+    { supportsAudioInput: true, wavSize: 39_321_582, secondWav: false, native: true },
+    { supportsAudioInput: true, wavSize: 39_321_584, secondWav: false, native: false },
+    { supportsAudioInput: true, wavSize: 39_321_582, secondWav: true, native: false },
+    { supportsAudioInput: undefined, wavSize: 39_321_582, secondWav: false, native: false },
   ])(
-    "sends native WAV input ($native) with audio support $supportsAudioInput and second WAV $secondWav",
-    ({ supportsAudioInput, secondWav, native }) =>
+    "sends native WAV input ($native) for $wavSize bytes with audio support $supportsAudioInput and second WAV $secondWav",
+    ({ supportsAudioInput, wavSize, secondWav, native }) =>
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const attachmentsDir = yield* fs.makeTempDirectoryScoped();
@@ -6504,18 +6506,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           id: "voice",
           name: "note.WAV",
           mimeType: "application/octet-stream",
-          sizeBytes: 50 * 1024 * 1024,
+          sizeBytes: wavSize,
         } as const;
+        // Two bytes more than what the first file leaves of the 50 MiB request budget.
         const file = {
           ...wav,
           id: "other",
           name: "other.wav",
           mimeType: "audio/wav",
-          sizeBytes: 46,
+          sizeBytes: 50 * 1024 * 1024 - wavSize + 2,
         };
         const path = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const other = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
-        // Mono 16-bit PCM. Extend the file with silence without allocating 50 MiB.
+        // Mono 16-bit PCM. Extend the file with silence without allocating it.
         const header = Buffer.from(
           "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
           "hex",
