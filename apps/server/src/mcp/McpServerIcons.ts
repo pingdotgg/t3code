@@ -18,7 +18,9 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 /** Kept small: every icon travels with each listing. */
 const MAX_ICON_BYTES = 24 * 1024;
 const MAX_REDIRECTS = 2;
-const LOOKUP_TIMEOUT = "4 seconds";
+const LOOKUP_TIMEOUT_MS = 4_000;
+/** Icons after the first advertised one must leave the favicon this long. */
+const FAVICON_RESERVE_MS = 1_000;
 /** Bounds how many advertised addresses one lookup may request. */
 const MAX_ADVERTISED_ICONS = 5;
 const FOUND_TTL_MS = 6 * 60 * 60_000;
@@ -177,8 +179,20 @@ const make = Effect.gen(function* () {
   const lookUp = Effect.fn("McpServerIcons.lookUp")(
     function* (destination: URL, headers: Readonly<Record<string, string>> | undefined) {
       if (headers !== undefined) {
-        for (const source of yield* advertised(destination, headers)) {
-          const icon = yield* advertisedImage(destination, source, headers);
+        const start = yield* Clock.currentTimeMillis;
+        const sources = yield* advertised(destination, headers);
+        for (const [index, source] of sources.entries()) {
+          const attempt = advertisedImage(destination, source, headers);
+          // The first keeps the whole lookup; later ones only add requests, so they can't use the favicon's time.
+          const remaining =
+            start + LOOKUP_TIMEOUT_MS - FAVICON_RESERVE_MS - (yield* Clock.currentTimeMillis);
+          if (index > 0 && remaining <= 0) break;
+          const icon = yield* index === 0
+            ? attempt
+            : attempt.pipe(
+                Effect.timeout(remaining),
+                Effect.orElseSucceed(() => undefined),
+              );
           if (icon !== undefined) return icon;
         }
       }
@@ -189,7 +203,7 @@ const make = Effect.gen(function* () {
       return undefined;
     },
     // The whole lookup, body reads included: a server that stalls gets no icon, not a hung list.
-    Effect.timeout(LOOKUP_TIMEOUT),
+    Effect.timeout(LOOKUP_TIMEOUT_MS),
     Effect.orElseSucceed(() => undefined),
   );
 
