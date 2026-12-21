@@ -18,8 +18,9 @@
   initial-value: 0px;
 }
 
+/* Takes a percentage: while a panel transition hides the details card, it follows the live width. */
 @property --chat-lane-inset-end {
-  syntax: "<length>";
+  syntax: "<length-percentage>";
   inherits: true;
   initial-value: 0px;
 }

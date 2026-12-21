@@ -43,7 +43,16 @@ export function resolveChatCanvasLayout({
     ? detailsCard.left - DETAILS_CARD_CLEARANCE
     : container.width - padding;
   const normalWidth = Math.max(0, Math.min(centeredWidth, laneRight - padding));
-  const centerLeft = ((detailsCard?.left ?? container.width) - normalWidth) / 2;
+  // Chat centers left of the card, but leaves the canvas center by no more than the card pulls in
+  // the lane, so a stand-in card no wider than the padding leaves it centered on the canvas.
+  const centerEnd = Math.min(
+    container.width,
+    Math.max(
+      detailsCard?.left ?? container.width,
+      container.width - 2 * (container.width - padding - laneRight),
+    ),
+  );
+  const centerLeft = (centerEnd - normalWidth) / 2;
   const normalLeft = Math.max(padding, Math.min(centerLeft, laneRight - normalWidth));
   let chat = {
     left: normalLeft,

@@ -240,7 +240,7 @@ export function resolveChatCanvasModel({
     topInset: detailsCardTopInset,
   });
   const detailsCardMode: ThreadPanelPresentation = detailsCardPlacement ? "inline" : "popover";
-  // A card the preview pushed into a popover takes no room, so chat stays centered on the canvas.
+  // A card the preview pushed into a popover takes no room, so chat lays out as if it were closed.
   const popoverLayout =
     detailsCardInlineOpen && detailsCard && !detailsCardPlacement ? resolveLayout(null) : null;
   return {
@@ -371,8 +371,8 @@ function reserveWaitingCardLane(
       },
     },
     // resolveChatCanvasLayout's end inset beside the stand-in, for the live width: the chat stops
-    // at the card's clearance, a chat at full width is pushed off center by it, and its left edge
-    // stays within maxChatLeft.
-    chatLaneInsetEnd: `max(0px, min(${lane.liveCardReserve} - ${padding - DETAILS_CARD_CLEARANCE}px, 2 * ${lane.liveCardReserve} + ${DETAILS_CARD_CLEARANCE * 2 + maxChatWidth}px - 100%), 100% - ${lane.maxChatLeft * 2 + maxChatWidth}px)`,
+    // at the card's clearance and the left padding, a chat at full width centers left of the card
+    // unless one of them pushes it, and its left edge stays within maxChatLeft.
+    chatLaneInsetEnd: `max(0px, min(max(${lane.liveCardReserve} - ${padding - DETAILS_CARD_CLEARANCE}px, 100% - ${padding * 2 + maxChatWidth}px), max(0px, min(${lane.liveCardReserve}, 2 * ${lane.liveCardReserve} - ${(padding - DETAILS_CARD_CLEARANCE) * 2}px), 2 * ${lane.liveCardReserve} + ${DETAILS_CARD_CLEARANCE * 2 + maxChatWidth}px - 100%)), 100% - ${lane.maxChatLeft * 2 + maxChatWidth}px)`,
   };
 }
