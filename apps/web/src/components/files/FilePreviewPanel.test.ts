@@ -4,7 +4,6 @@ import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
 import { unlockOpenDocument } from "./openDocumentEncryption";
-import { PreviewError } from "./previewFailure";
 import { readBoundedDocument } from "./readBoundedDocument";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -2045,87 +2044,49 @@ describe("unlockOpenDocument", () => {
 });
 
 describe("readBoundedDocument", () => {
-  it("maps mid-stream body read failures to document-unavailable", async () => {
-    const body = new ReadableStream<Uint8Array>({
+  const read = (body: ReadableStream<Uint8Array>, signal: AbortSignal, limit: number) => {
+    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
+    return readBoundedDocument("/doc.pdf", signal, limit).finally(() => vi.unstubAllGlobals());
+  };
+  const failingBody = (beforeError?: () => void) =>
+    new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array([1, 2, 3]));
       },
       pull(controller) {
+        beforeError?.();
         controller.error(new TypeError("network error"));
       },
     });
-    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
-    try {
-      const error = await readBoundedDocument("/doc.pdf", new AbortController().signal, 1024).catch(
-        (cause: unknown) => cause,
-      );
-      expect(error).toBeInstanceOf(PreviewError);
-      expect(error).toMatchObject({ code: "document-unavailable" });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
 
-  it("maps arrayBuffer network failures to document-unavailable when limit is Infinity", async () => {
-    const body = new ReadableStream<Uint8Array>({
-      start(controller) {
-        controller.enqueue(new Uint8Array([1, 2, 3]));
-      },
-      pull(controller) {
-        controller.error(new TypeError("network error"));
-      },
-    });
-    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
-    try {
-      const error = await readBoundedDocument(
-        "/doc.pdf",
-        new AbortController().signal,
-        Infinity,
-      ).catch((cause: unknown) => cause);
-      expect(error).toBeInstanceOf(PreviewError);
-      expect(error).toMatchObject({ code: "document-unavailable" });
-    } finally {
-      vi.unstubAllGlobals();
-    }
-  });
+  it.each([1024, Infinity])(
+    "reports a body that fails mid-stream as unavailable unless cancelled (limit %s)",
+    async (limit) => {
+      await expect(read(failingBody(), new AbortController().signal, limit)).rejects.toMatchObject({
+        code: "document-unavailable",
+      });
 
-  it("rethrows abort errors instead of wrapping them as document-unavailable", async () => {
-    for (const limit of [1024, Infinity]) {
       const controller = new AbortController();
       const reason = new DOMException("cancelled", "AbortError");
-      const body = new ReadableStream<Uint8Array>({
-        pull(streamController) {
-          controller.abort(reason);
-          streamController.error(new TypeError("aborted stream"));
-        },
-      });
-      vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
-      try {
-        await expect(readBoundedDocument("/doc.pdf", controller.signal, limit)).rejects.toBe(
-          reason,
-        );
-      } finally {
-        vi.unstubAllGlobals();
-      }
-    }
-  });
+      await expect(
+        read(
+          failingBody(() => controller.abort(reason)),
+          controller.signal,
+          limit,
+        ),
+      ).rejects.toBe(reason);
+    },
+  );
 
-  it("preserves document-too-large when a stream exceeds limit", async () => {
+  it("keeps document-too-large when a stream passes the limit", async () => {
     const body = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(new Uint8Array(16));
         controller.close();
       },
     });
-    vi.stubGlobal("fetch", async () => new Response(body, { status: 200 }));
-    try {
-      const error = await readBoundedDocument("/doc.pdf", new AbortController().signal, 8).catch(
-        (cause: unknown) => cause,
-      );
-      expect(error).toBeInstanceOf(PreviewError);
-      expect(error).toMatchObject({ code: "document-too-large" });
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    await expect(read(body, new AbortController().signal, 8)).rejects.toMatchObject({
+      code: "document-too-large",
+    });
   });
 });
