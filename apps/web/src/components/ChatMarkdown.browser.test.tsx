@@ -10,6 +10,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../test/render";
 import "../index.css";
 
+import { appAtomRegistry } from "../rpc/atomRegistry";
 import { filesystemEnvironment } from "../state/filesystem";
 import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
@@ -149,6 +150,13 @@ vi.mock(import("../localApi"), async (original) => {
         : { contextMenu: { show: async () => contextMenuChoice.value } }) as never,
   };
 });
+const linkedFile = vi.hoisted(() => ({
+  metadata: null as { kind: "file"; byteLength: number } | null,
+}));
+vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
+  ...(await original()),
+  useFileMetadata: (() => linkedFile.metadata) as never,
+}));
 const threadWorktrees = vi.hoisted(() => new Map<string, string>());
 const projects = vi.hoisted(
   () => [] as { id: string; environmentId: string; workspaceRoot: string }[],
@@ -246,6 +254,7 @@ vi.mock(import("../speech/readAloud"), async () => {
 
 import ChatMarkdown from "./ChatMarkdown";
 import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
+import { getProjectFileQueryAtom } from "./files/projectFilesQueryState";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
@@ -586,6 +595,7 @@ function setup() {
   renderDiagram.mockReset();
   threadWorktrees.clear();
   projects.length = 0;
+  linkedFile.metadata = null;
   contextMenuChoice.value = null;
   workspaceSearch.mockReset().mockResolvedValue(AsyncResult.success({ entries: [] }));
   filesystemMetadata.mockReset().mockResolvedValue(AsyncResult.success({ entries: [null] }));
@@ -957,6 +967,7 @@ describe("ChatMarkdown workspace file opens", () => {
     setup();
     threadWorktrees.set(threadRef.threadId, "/repo");
     projects.push({ id: "b", environmentId: threadRef.environmentId, workspaceRoot: "/other" });
+    linkedFile.metadata = { kind: "file", byteLength: 10 };
     workspaceSearch.mockImplementation(async ({ input }: { input: { cwd: string } }) =>
       AsyncResult.success({
         entries: input.cwd === "/other" ? [{ path: "src/foo.ts", kind: "file" }] : [],
@@ -977,6 +988,9 @@ describe("ChatMarkdown workspace file opens", () => {
 
     // The absolute link names the same target, but opens it as written.
     await rest(absolute!);
+    // Text that is read before the click could be edited before the fresh read is back.
+    const contents = getProjectFileQueryAtom(threadRef.environmentId, "/repo", "foo.ts");
+    expect(appAtomRegistry.getNodes().has(contents)).toBe(false);
     await act(async () => relative!.click());
     expect(openFile.mock.lastCall?.slice(1)).toEqual(["/other/src/foo.ts", undefined]);
 

@@ -59,7 +59,6 @@ import {
   type ThreadPullRequestKey,
 } from "@t3tools/contracts";
 import {
-  executeAtomQuery,
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
@@ -114,7 +113,6 @@ import {
 import { ExpandedImageDialog } from "./chat/ExpandedImageDialog";
 import { markdownImageGallery } from "./chat/markdownImageGallery";
 import { type MediaActionSource } from "./media/MediaActions";
-import { getProjectFileQueryAtom } from "./files/projectFilesQueryState";
 import { useFileDownload } from "./files/useFileDownload";
 import { resolveProtocolRelativeMediaUrl } from "./media/mediaContent";
 import {
@@ -1204,25 +1202,15 @@ function useChatMarkdownState(
     lookupAtRest.current?.link === link && Date.now() - lookupAtRest.current.at < LOOKUP_AT_REST_MS
       ? lookupAtRest.current
       : null;
-  /** Starts the lookup that a click on the link needs, and the read, which the panel repeats. */
-  const prepareFileInPanel = async (
-    fileLinkMeta: MarkdownFileLinkMeta,
-    panelPath: string,
-    isSmallFile: boolean,
-  ) => {
-    const root = threadRef && threadPanelRoot(rightPanelHostRef(threadRef));
-    if (!root || recentLookup(fileLinkMeta) !== null) return;
-    if (!readEnvironmentScope(threadRef.environmentId, AuthFilesystemReadScope)) return;
+  /**
+   * Starts the lookup that a click on the link needs, but never reads the file. The panel lets
+   * people edit cached text before the fresh read is back, and a save would undo newer changes.
+   */
+  const startLookup = (link: MarkdownFileLinkMeta) => {
+    if (recentLookup(link) !== null) return;
     const { promise: clicked, resolve: goOn } = Promise.withResolvers<void>();
-    const match = findWorkspaceFileMatch(fileLinkMeta, clicked);
-    lookupAtRest.current = { link: fileLinkMeta, at: Date.now(), match, goOn };
-    if (!isSmallFile) return;
-    const found = await match;
-    // The size is that of the link's own path, not of another file that the lookup finds.
-    if (found !== null && found !== fileLinkMeta.workspaceLookupPath) return;
-    const path = resolvePanelFilePath(threadRef, found ?? panelPath, cwd);
-    const file = getProjectFileQueryAtom(threadRef.environmentId, root, path);
-    void executeAtomQuery(appAtomRegistry, file, { reportFailure: false });
+    const match = findWorkspaceFileMatch(link, clicked);
+    lookupAtRest.current = { link, at: Date.now(), match, goOn };
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
@@ -1346,7 +1334,7 @@ function useChatMarkdownState(
           markdownFileCopyPaths(fileLinkMeta, await resolveHostPath(), cwd)
         }
         onOpenInPanel={(path) => openFileInPanel(fileLinkMeta, path)}
-        onRest={(path, isSmallFile) => void prepareFileInPanel(fileLinkMeta, path, isSmallFile)}
+        onRest={() => startLookup(fileLinkMeta)}
         resolveOpenInDiff={() => resolveOpenInDiff(fileLinkMeta)}
         onOpenMedia={
           threadRef && canPreviewMedia
