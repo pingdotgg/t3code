@@ -205,19 +205,28 @@ function sameAddress(found: McpServerTransport, saved: McpServerTransport): bool
   );
 }
 
-// Variables or headers match by name, and `${NAME}` references by value too; a written value
-// is re-entered on import, so it can't be compared.
+// Variables or headers pair up one to one by name (HTTP header names ignore case), and `${NAME}`
+// references by value too; a written value is re-entered on import, so it can't be compared.
 function sameVariables(found: McpServerTransport, saved: McpServerTransport): boolean {
-  const ours = variablesOf(saved);
   const theirs = variablesOf(found);
-  return (
-    ours.length === theirs.length &&
-    theirs.every((variable) =>
-      ours.some(
-        (own) => own.name === variable.name && (variable.sensitive || own.value === variable.value),
-      ),
-    )
-  );
+  const remaining = [...variablesOf(saved)];
+  if (remaining.length !== theirs.length) return false;
+  const key = (name: string) => (found.type === "http" ? name.toLowerCase() : name);
+  // Pair exact values first so a sensitive entry, which matches any value, can't take their partner.
+  const ordered = [
+    ...theirs.filter((variable) => !variable.sensitive),
+    ...theirs.filter((variable) => variable.sensitive),
+  ];
+  return ordered.every((variable) => {
+    const match = remaining.findIndex(
+      (own) =>
+        key(own.name) === key(variable.name) &&
+        (variable.sensitive || own.value === variable.value),
+    );
+    if (match === -1) return false;
+    remaining.splice(match, 1);
+    return true;
+  });
 }
 
 /**

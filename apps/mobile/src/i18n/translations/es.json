@@ -439,6 +439,7 @@
   "434e56cd74e98446": "Pausa",
   "da538f16f19de0d3": "Cargando…",
   "c8f628c10dd40f1c": "Reproducir",
+  "55d6547d5a55c878": "No se pudo reproducir este audio. Inténtalo de nuevo o guárdalo para abrirlo en otra app.",
   "8d035762fcba998e": "La tabla se limita a las primeras 100 filas y 30 columnas. Código fuente muestra el resto.",
   "a7723be8b02333ac": "No hay vista previa para este archivo",
   "f21cba54359bc29e": "No se pudo renderizar el archivo.",
@@ -449,6 +450,7 @@
   "e415d3fa370ee1ca": "Abrir en el navegador",
   "67e986f069cdaa44": "Abrir en Safari",
   "6a46665bf291e113": "Compartir",
+  "e7f5f1c91048079e": "Ábrelo en el navegador o compártelo con otra app.",
   "aaa8d2ef5b9ce1ab": "Guardar vídeo",
   "e5d6452f7cc33d19": "Guardar imagen",
   "803b8be95bc84f86": ["Guardado en ", ["folder"]],
@@ -10198,6 +10200,40 @@
   "bd4f319919f61b8c": "Ejecución interrumpida",
   "499d4cb718be8538": "Límite de uso alcanzado",
   "257edec5a125ff6e": "Error del proveedor",
+  "8d7d4c2cb1e435e6": ["Reintentando con el proveedor (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["El proveedor se recuperó (", ["progress"], " reintento)"],
+        "other": ["El proveedor se recuperó (", ["progress"], " reintentos)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintento"],
+        "other": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Error del proveedor tras ", ["progress"], " reintento"],
+        "other": ["Error del proveedor tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Se detuvieron los reintentos con el proveedor (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Reintentando en ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Reintentando en ", ["delay"], " s."],
   "dd4c9171aa1932db": "Contexto traspasado",
   "93518930036bf744": "Hilo bifurcado",
   "680804065f42e3a9": "Hilo creado",
