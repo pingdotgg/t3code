@@ -22430,10 +22430,10 @@
   "713e62905a105d79": "Rápido",
   "b451c62a2d45932a": "Ultrarrápido",
   "bb2db27d3ed868e3": "Mapeie para outro modelo.",
-  "71d97f138542bbf4": [["field"], " é obrigatório em ", ["target"], "."],
+  "71d97f138542bbf4": [["field"], " é obrigatória em ", ["target"], "."],
   "49a7a4ee4cebf518": "Os mapeamentos de modelos não podem formar um ciclo.",
   "e54f751c41b4342b": "Use números não negativos para os preços.",
-  "479fd7841e2bcf7c": [["field"], " é obrigatório."],
+  "479fd7841e2bcf7c": [["field"], " é obrigatória."],
   "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
   "c3de9d2c72180c5a": [
     [

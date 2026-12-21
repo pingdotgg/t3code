@@ -22521,10 +22521,10 @@
   "713e62905a105d79": "Rapide",
   "b451c62a2d45932a": "Ultrarapide",
   "bb2db27d3ed868e3": "Faites correspondre à un autre modèle.",
-  "71d97f138542bbf4": [["field"], " est requis sur ", ["target"], "."],
+  "71d97f138542bbf4": [["field"], " est requise sur ", ["target"], "."],
   "49a7a4ee4cebf518": "Les correspondances de modèles ne peuvent pas former de cycle.",
   "e54f751c41b4342b": "Utilisez des nombres positifs ou nuls pour les prix.",
-  "479fd7841e2bcf7c": [["field"], " est requis."],
+  "479fd7841e2bcf7c": [["field"], " est requise."],
   "ffcc98184d347eb2": [
     "Les correspondances de modèles ne peuvent pas former de cycle sur ",
     ["target"],

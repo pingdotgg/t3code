@@ -22405,10 +22405,10 @@
   "713e62905a105d79": "Rápida",
   "b451c62a2d45932a": "Ultrarrápida",
   "bb2db27d3ed868e3": "Asígnalo a un modelo distinto.",
-  "71d97f138542bbf4": [["field"], " es obligatorio en ", ["target"], "."],
+  "71d97f138542bbf4": [["field"], " es obligatoria en ", ["target"], "."],
   "49a7a4ee4cebf518": "Las asignaciones de modelos no pueden formar un ciclo.",
   "e54f751c41b4342b": "Usa números no negativos para los precios.",
-  "479fd7841e2bcf7c": [["field"], " es obligatorio."],
+  "479fd7841e2bcf7c": [["field"], " es obligatoria."],
   "ffcc98184d347eb2": [
     "Las asignaciones de modelos no pueden formar un ciclo en ",
     ["target"],
