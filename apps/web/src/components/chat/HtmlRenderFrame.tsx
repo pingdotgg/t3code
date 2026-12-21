@@ -13,6 +13,7 @@ import {
   useRef,
   useState,
   type FocusEvent,
+  type KeyboardEvent,
   type MouseEvent,
   type ToggleEvent,
 } from "react";
@@ -30,8 +31,8 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const MAX_MEASURED_CONTENT_HEIGHTS = 200;
 
-const fullscreenSupported =
-  typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
+// Without the Popover API (Safari 16.4, Firefox 114) full screen is a fixed overlay above the app instead.
+const popoverSupported = typeof HTMLElement !== "undefined" && "popover" in HTMLElement.prototype;
 
 // The height each render's page last reported, so a remounted frame opens at it before its page loads.
 const measuredContentHeights = new Map<string, number>();
@@ -109,15 +110,39 @@ export function HtmlRenderFrame(props: {
   // The box is in the top layer exactly while the close button is mounted, so every way out closes the popover.
   const attachFullscreenChrome = () => {
     if (box === null) return;
-    if (!box.matches(":popover-open")) box.showPopover();
+    if (popoverSupported && !box.matches(":popover-open")) box.showPopover();
     frameRef.current?.focus();
     return () => {
-      if (box.matches(":popover-open")) box.hidePopover();
+      if (popoverSupported && box.matches(":popover-open")) box.hidePopover();
     };
   };
   // Light dismiss (Escape) closes the popover without React.
   const onBoxToggle = (event: ToggleEvent<HTMLDivElement>) => {
     if (event.newState === "closed") setExpanded(false);
+  };
+  // A modal keeps Tab inside: leaving the box by keyboard would otherwise close full screen.
+  const onBoxKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape" && !popoverSupported && !event.defaultPrevented) {
+      setExpanded(false);
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const stops = [
+      ...event.currentTarget.querySelectorAll<HTMLElement>("button:not(:disabled), iframe"),
+    ];
+    const first = stops[0];
+    const last = stops.at(-1);
+    const active = event.currentTarget.ownerDocument.activeElement;
+    const wrapTo = event.shiftKey
+      ? active === first
+        ? last
+        : null
+      : active === last
+        ? first
+        : null;
+    if (!wrapTo) return;
+    event.preventDefault();
+    wrapTo.focus();
   };
   const onBoxBlur = (event: FocusEvent<HTMLDivElement>) => {
     const next = event.relatedTarget;
@@ -139,7 +164,7 @@ export function HtmlRenderFrame(props: {
           <div
             ref={setBox}
             // Promote the frame's own parent: moving an iframe reloads its page and drops what the reader entered.
-            {...(fullscreenSupported
+            {...(popoverSupported
               ? { popover: "auto" as const, onToggle: onBoxToggle, onBlur: onBoxBlur }
               : {})}
             {...(expanded
@@ -148,6 +173,7 @@ export function HtmlRenderFrame(props: {
                   "aria-modal": true,
                   "aria-label": gt`Expanded ${{ title }} preview`,
                   tabIndex: -1,
+                  onKeyDown: onBoxKeyDown,
                   onClick: (event: MouseEvent<HTMLDivElement>) => {
                     if (event.target === event.currentTarget) setExpanded(false);
                   },
@@ -156,7 +182,7 @@ export function HtmlRenderFrame(props: {
             className={cn(
               "outline-none",
               expanded
-                ? "fixed inset-0 m-0 grid size-full max-h-none max-w-none place-items-center border-0 bg-black/75 px-4 pb-6 [-webkit-app-region:no-drag]"
+                ? "fixed inset-0 z-[60] m-0 grid size-full max-h-none max-w-none place-items-center border-0 bg-black/75 px-4 pb-6 [-webkit-app-region:no-drag]"
                 : "block! static! m-0 size-full border-0 bg-transparent p-0 text-inherit",
             )}
             // Keep the close button clear of the native window controls, as media dialogs do.
@@ -267,31 +293,29 @@ export function HtmlRenderFrame(props: {
               ) : null}
             </div>
           </div>
-          {fullscreenSupported ? (
-            <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
-              <SharedTooltipTrigger
-                render={
-                  <Button
-                    aria-label={gt`Open full screen`}
-                    size="icon-xs"
-                    variant="glass"
-                    onClick={() => {
-                      setZoom(1);
-                      setExpanded(true);
-                    }}
-                  />
-                }
-                label={
-                  <>
-                    <T>Open full screen</T>
-                  </>
-                }
-                side="left"
-              >
-                <Maximize2Icon className="size-3.5" />
-              </SharedTooltipTrigger>
-            </div>
-          ) : null}
+          <div className="absolute end-2 top-2 flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover/html-render:opacity-100 pointer-coarse:opacity-100">
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  aria-label={gt`Open full screen`}
+                  size="icon-xs"
+                  variant="glass"
+                  onClick={() => {
+                    setZoom(1);
+                    setExpanded(true);
+                  }}
+                />
+              }
+              label={
+                <>
+                  <T>Open full screen</T>
+                </>
+              }
+              side="left"
+            >
+              <Maximize2Icon className="size-3.5" />
+            </SharedTooltipTrigger>
+          </div>
         </>
       ) : failed ? (
         <p className="flex size-full items-center justify-center text-muted-foreground text-xs">

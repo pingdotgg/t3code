@@ -114,6 +114,10 @@ describe("HtmlRenderDocument", () => {
     await expect.element(fullScreen).toBeVisible();
     expect(fullscreenChanges).toHaveBeenLastCalledWith(true);
     await page.getByRole("button", { name: "Zoom in" }).click();
+    // Tab past the last control wraps inside full screen instead of leaving it.
+    await userEvent.keyboard("{Tab}");
+    await expect.element(page.getByRole("button", { name: "Close", exact: true })).toHaveFocus();
+    await expect.element(fullScreen).toBeVisible();
     await frame.getByRole("textbox", { name: "Note" }).fill("Full screen note");
     await vi.waitFor(() =>
       expect(reported).toHaveBeenLastCalledWith({ checked: true, note: "Full screen note" }),
