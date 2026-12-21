@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { isAtomCommandInterrupted } from "@t3tools/client-runtime/state/runtime";
+import { continuityDestinationLabel } from "@t3tools/client-runtime/state/thread-continuity";
 import {
   AuthAccessWriteScope,
   AuthOrchestrationOperateScope,
@@ -9,7 +10,7 @@ import {
   type AttentionItem,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, Var } from "gt-react";
+import { T, useGT, useMessages, Var } from "gt-react";
 import { AlertTriangleIcon, CheckCircle2Icon, PlayIcon, ShieldAlertIcon } from "lucide-react";
 import { useState } from "react";
 
@@ -398,6 +399,7 @@ function Continuity({
   readonly query: EnvironmentQueryView<ContinuitySnapshotResult>;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const navigate = useNavigate();
   const [saving, setSaving] = useState(false);
 
@@ -435,12 +437,6 @@ function Continuity({
     }
   };
 
-  const counts = [
-    { key: "needs_you", label: gt`Needs you` },
-    { key: "can_resume", label: gt`Can resume` },
-    { key: "running", label: gt`Running` },
-    { key: "waiting", label: gt`Waiting` },
-  ];
   return (
     <SettingsSection
       id="control-continuity"
@@ -465,12 +461,12 @@ function Continuity({
       ) : null}
       {snapshot ? (
         <div className="grid gap-x-3 gap-y-2 px-4 py-3 @min-[16rem]:grid-cols-2 @min-[34rem]:grid-cols-4">
-          {counts.map(({ key, label }) => (
+          {(["needs_you", "can_resume", "running", "waiting"] as const).map((key) => (
             <div key={key} className="flex items-baseline gap-1.5 text-sm wrap-anywhere">
               <span className="font-medium tabular-nums">
                 {snapshot.items.filter((item) => item.destination === key).length}
               </span>
-              <span className="text-muted-foreground">{label}</span>
+              <span className="text-muted-foreground">{m(continuityDestinationLabel(key))}</span>
             </div>
           ))}
         </div>

@@ -287,7 +287,7 @@ export function BotsListRouteScreen(props: {
 
           {botsPending ? (
             <View className="py-8">
-              <AppActivityIndicator />
+              <AppActivityIndicator accessibilityLabel={gt`Loading bots`} />
             </View>
           ) : visibleBots.length === 0 ? (
             <EmptyState

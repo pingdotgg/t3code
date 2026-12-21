@@ -106,14 +106,13 @@ import { environmentProvidersIgnoringCheckedAtAtom, serverEnvironment } from "..
 import {
   readEnvironmentScope,
   useEnvironmentScope,
-  useEnvironmentSessionPending,
   useEnvironmentsWithScope,
 } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
-import { isConfigPending } from "../settings/scopedSettings";
+import { useEnvironmentPending } from "../settings/useEnvironmentPending";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { UseLocalModelDialog } from "../settings/UseLocalModelDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
@@ -170,13 +169,8 @@ export function WelcomePage({
     gt`this computer`;
   const { readyCount } = useWelcomeAgents(environmentId);
   const agentReady = readyCount > 0;
-  const environment = useEnvironment(environmentId);
-  const sessionPending = useEnvironmentSessionPending(environmentId);
-  // Until both arrive the page would claim no agents and no permissions, then jump.
-  const pending =
-    environment !== null &&
-    (isConfigPending(environment) ||
-      (environment.connection.phase === "connected" && sessionPending));
+  // Until the computer answers, the page would claim no agents and no permissions, then jump.
+  const pending = useEnvironmentPending(useEnvironment(environmentId));
   // Projects and the phone wait for an agent, unless Settings opened the page to import projects.
   const projectsOpen = agentReady || reviewProjects;
   // The phone and `mn` on PATH belong to the primary computer, so only it offers them.
@@ -331,6 +325,21 @@ export function WelcomePage({
     return () => window.removeEventListener("keydown", cancel);
   }, [cancelable]);
 
+  const exits = (
+    <>
+      {onCancel === undefined ? null : (
+        <InlineButton tone="muted" disabled={isImporting} onClick={onCancel}>
+          <T context="verb, leaves without importing">Back</T>
+        </InlineButton>
+      )}
+      {agentReady ? null : (
+        <InlineButton tone="muted" disabled={isImporting} onClick={start}>
+          <T>Start without an agent</T>
+        </InlineButton>
+      )}
+    </>
+  );
+
   return (
     <SidebarInset
       {...workspaceAreaProps("home", 1, gt`Welcome`)}
@@ -343,11 +352,14 @@ export function WelcomePage({
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
             {pending ? (
-              <p role="status" className="text-2xl font-semibold text-muted-foreground">
-                <T>
-                  Checking <Var>{label}</Var>…
-                </T>
-              </p>
+              <>
+                <p role="status" className="text-2xl font-semibold text-muted-foreground">
+                  <T>
+                    Checking <Var>{label}</Var>…
+                  </T>
+                </p>
+                <div className="mt-6 flex items-center gap-3">{exits}</div>
+              </>
             ) : (
               <>
                 <AgentsSection
@@ -386,16 +398,7 @@ export function WelcomePage({
                     </span>
                   )}
                   <div className="flex items-center gap-3">
-                    {onCancel === undefined ? null : (
-                      <InlineButton tone="muted" disabled={isImporting} onClick={onCancel}>
-                        <T context="verb, leaves without importing">Back</T>
-                      </InlineButton>
-                    )}
-                    {agentReady ? null : (
-                      <InlineButton tone="muted" disabled={isImporting} onClick={start}>
-                        <T>Start without an agent</T>
-                      </InlineButton>
-                    )}
+                    {exits}
                     <Button disabled={!agentReady || isImporting} onClick={start}>
                       {isImporting
                         ? selected.length > 0

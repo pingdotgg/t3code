@@ -45,7 +45,7 @@ import {
 import { settingsScopeEnvironmentLabel } from "./settingsScopeAxis";
 import { useAccessEnvironment } from "./useAccessEnvironment";
 import { LoadingLine } from "../LoadingLine";
-import { isConfigPending } from "./scopedSettings";
+import { useEnvironmentPending } from "./useEnvironmentPending";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
 import { ManagedByOrganization } from "../ManagedPolicy";
 import { LocalEnvironmentSetting } from "./LocalEnvironmentSetting";
@@ -108,7 +108,6 @@ import { environmentCatalog } from "~/connection/catalog";
 import {
   readEnvironmentScope,
   useEnvironmentScope,
-  useEnvironmentSessionPending,
   useEnvironmentSessionState,
 } from "~/state/session";
 import { useEnvironmentQuery } from "~/state/query";
@@ -449,7 +448,7 @@ function ConnectionsSettingsContent({
   const setDefaultAdvertisedEndpointKey = useUiStateStore(
     (state) => state.setDefaultAdvertisedEndpointKey,
   );
-  const accessSessionPending = useEnvironmentSessionPending(accessEnvironmentId);
+  const accessPending = useEnvironmentPending(accessEnvironment);
   const canReadAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessReadScope);
   const canWriteAccess = useEnvironmentScope(accessEnvironmentId, AuthAccessWriteScope);
   const canReadRelay = useEnvironmentScope(accessEnvironmentId, AuthRelayReadScope);
@@ -1294,10 +1293,6 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
   );
 
   const accessServerConfig = accessEnvironment?.serverConfig ?? null;
-  const accessPending =
-    accessEnvironment !== null &&
-    (isConfigPending(accessEnvironment) ||
-      (accessEnvironment.connection.phase === "connected" && accessSessionPending));
   const renameDialog = renameEnvironment ? (
     <RenameEnvironmentDialog
       open

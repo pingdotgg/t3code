@@ -7,7 +7,11 @@ import { useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
 import { useEnvironments } from "../../state/environments";
-import { allReachableShellsLiveAtom, expectsPrimaryEnvironment } from "../../state/shell";
+import {
+  allReachableShellsLiveAtom,
+  anyShellFailedAtom,
+  expectsPrimaryEnvironment,
+} from "../../state/shell";
 import { LoadingLine } from "../LoadingLine";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
@@ -28,7 +32,9 @@ export function ProjectsSettings() {
   const { search: value, scope, selectScope, groups, configPending } = useSettingsScope();
   const { environments, isReady } = useEnvironments();
   const nothingConnected = isReady && environments.length === 0 && !expectsPrimaryEnvironment();
-  const projectsReady = useAtomValue(allReachableShellsLiveAtom) || nothingConnected;
+  const shellsLive = useAtomValue(allReachableShellsLiveAtom);
+  const shellFailed = useAtomValue(anyShellFailedAtom);
+  const projectsReady = shellsLive || shellFailed || nothingConnected;
   const [drawn, setDrawn] = useState(false);
   if (!drawn && !configPending && (projectsReady || groups.length > 0)) setDrawn(true);
   const unavailable =

@@ -134,7 +134,7 @@ function SettingsScopeBoundary({ pathname, children }: { pathname: string; child
       </SettingsPageContainer>
     );
   // Rows depend on the config and permissions, so drawing them early makes the page jump. Once
-  // drawn, a page stays up through a reconnect to keep its unsaved edits.
+  // drawn, permissions being read again no longer hides the page.
   if (!drawn || (scope.kind === "environment" && configPending)) {
     return (
       <SettingsPageContainer>

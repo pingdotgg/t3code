@@ -18314,6 +18314,14 @@
   "976cd3d3c8b09688": "Cliente externo",
   "958e416e95908873": "Entorno vinculado",
   "5f669cbff2d3e139": "Argumentos con datos ocultos",
+  "8a2bea1df682031d": "Límite de uso",
+  "2db84795640c7099": "Error de conexión",
+  "b993f5e0bf8da50f": "Interrumpido por un reinicio",
+  "51c683140acb2fd9": "Cancelado antes de empezar",
+  "9f6c523d5c8281ea": "En curso",
+  "d2713d1134c74a6a": "Solo el espacio de trabajo",
+  "391cc4ee5b551271": "Espacio de trabajo y red",
+  "b70bc09e8ec91a36": "Acceso completo al ordenador",
   "f1298b41206c5b45": "No se encontró el hilo. Comprueba el ID y el equipo.",
   "46112fd002da2ab2": "Uso del hilo",
   "e24c48264412f331": "Elige un hilo para ver los tokens y el coste estimado, incluidos los subagentes.",
@@ -18326,7 +18334,6 @@
   "48d5785b03c617fe": "Automatic continuity paused",
   "54cbeff4e6255218": "Automatic continuity resumed",
   "c8488994dac1fb05": "Could not update continuity settings",
-  "3f855ee6723e085b": "Pueden reanudarse",
   "9d468da2100dd80c": "Ejecución reanudada",
   "40d6186a0020ebf0": "La ejecución ya se reanudó",
   "f5a7d0bf7f408f01": "No se pudo reanudar la ejecución",
@@ -18415,8 +18422,6 @@
   "05131f793a2bbaf4": "No tienes permiso para ver el uso.",
   "3741836e4eed5d42": "La búsqueda está incompleta. Puedes introducir el ID del hilo.",
   "82d19e72f239570e": "No hay hilos coincidentes",
-  "7de6cc7b1fe0d9e6": "Hilos",
-  "78fd6b4fbfd33603": "Subagentes",
   "b451c905bf8d6b42": "Faltan datos de uso de algunos turnos o están incompletos.",
   "7d43b169865117a9": "No hay perfiles de agente",
   "e69e34d4f44d4136": "Integrado",
@@ -25151,6 +25156,16 @@
   "30337227be32fc13": "Entrada en caché",
   "d3258321044cc575": "Creación de caché",
   "943f9282ef644966": "Salida / Razonamiento",
+  "d95855c349d15cb6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " hilo"],
+        "other": [["count"], " hilos"]
+      }
+    ]
+  ],
   "8b1043da9b164f49": "Compatible",
   "19f5400af7eb10ec": "Parcial",
   "75c9bfc379dc7215": "Entrada sin caché",

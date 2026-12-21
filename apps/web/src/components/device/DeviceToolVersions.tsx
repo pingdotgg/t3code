@@ -39,7 +39,9 @@ export function DeviceToolVersions({
               ? gt`${{ tool: m(label) }}: version ${{ version }}. Show details`
               : selected
                 ? gt`${{ tool: m(label) }}: not installed. Show details`
-                : gt`${{ tool: m(label) }}: version unknown. Show details`
+                : loading
+                  ? gt`Loading ${{ label: m(label) }}…`
+                  : gt`${{ tool: m(label) }}: version unknown. Show details`
             : undefined
         }
         render={<InlineButton tone="muted" />}

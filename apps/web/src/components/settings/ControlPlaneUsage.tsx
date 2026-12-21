@@ -8,11 +8,13 @@ import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   ThreadId,
+  type AgentSandboxProfile,
+  type DerivedRunOutcome,
   type EnvironmentId,
   type TreeUsageSummary,
   type ProviderGovernanceCapabilities,
 } from "@t3tools/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { controlPlaneEnvironment } from "../../state/controlPlane";
@@ -24,7 +26,12 @@ import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { cacheHitRatioPercent, formatTokenCount, formatUsd } from "./ControlPlaneSettings.logic";
+import {
+  cacheHitRatioPercent,
+  formatIsoShort,
+  formatTokenCount,
+  formatUsd,
+} from "./ControlPlaneSettings.logic";
 import { failureDescription, OpenThread, QueryNotice, RefreshButton } from "./ControlPlaneShared";
 import { SettingsSection } from "./settingsLayout";
 
@@ -163,7 +170,7 @@ export function ControlPlaneUsage({
                       project.environmentId === environmentId && project.id === thread.projectId,
                   )?.title
                 }{" "}
-                · {new Date(thread.updatedAt).toLocaleDateString()}
+                · {formatIsoShort(thread.updatedAt)}
               </span>
             </button>
           ))}
@@ -172,6 +179,24 @@ export function ControlPlaneUsage({
     </SettingsSection>
   );
 }
+
+const OUTCOME_LABELS: Record<DerivedRunOutcome, string> = {
+  completed: msg("Completed"),
+  usage_limit: msg("Usage limit"),
+  provider_error: msg("Provider error"),
+  transport_error: msg("Connection error"),
+  restart_interrupted: msg("Interrupted by a restart"),
+  never_started_cancelled: msg("Cancelled before starting"),
+  user_interrupted: msg("Stopped"),
+  user_cancelled: msg("Cancelled"),
+  in_progress: msg("In progress"),
+};
+
+const SANDBOX_LABELS: Record<AgentSandboxProfile, string> = {
+  "workspace-isolated": msg("Workspace only"),
+  "workspace-network": msg("Workspace and network"),
+  "host-full": msg("Full computer access"),
+};
 
 function UsageBreakdown({
   environmentId,
@@ -183,6 +208,7 @@ function UsageBreakdown({
   readonly title: string;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const { totals } = summary;
   const gaps = (totals.partialTurns ?? 0) + (totals.unmeteredTurns ?? 0) > 0;
   const noData = totals.totalTokens === 0 && !totals.completeTurns;
@@ -211,12 +237,28 @@ function UsageBreakdown({
     ],
   ];
   return (
-    <div role="status" className="space-y-3 p-4 text-sm">
+    <div className="space-y-3 p-4 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="min-w-0 flex-1 basis-44 wrap-anywhere">
-          <h3 className="font-medium">{title}</h3>
+          <h3 className="font-medium">
+            <span role="status">{title}</span>
+          </h3>
           <p className="text-xs text-muted-foreground">
-            <T>Threads</T> · {summary.threadCount} · <T>Subagents</T> · {summary.subagentCount}
+            {gt`${plural(
+              { count: summary.threadCount },
+              {
+                one: part`${{ count: summary.threadCount }} thread`,
+                other: part`${{ count: summary.threadCount }} threads`,
+              },
+            )}`}
+            {" · "}
+            {gt`${plural(
+              { count: summary.subagentCount },
+              {
+                one: part`${{ count: summary.subagentCount }} subagent`,
+                other: part`${{ count: summary.subagentCount }} subagents`,
+              },
+            )}`}
           </p>
         </div>
         <OpenThread environmentId={environmentId} threadId={summary.rootThreadId} />
@@ -239,7 +281,7 @@ function UsageBreakdown({
       <div className="flex flex-wrap gap-2">
         {Object.entries(summary.outcomes).map(([name, count]) => (
           <Badge variant="secondary" size="sm" key={name}>
-            {name.replaceAll("_", " ")} · {count}
+            {m(OUTCOME_LABELS[name as DerivedRunOutcome] ?? name)} · {count}
           </Badge>
         ))}
       </div>
@@ -304,7 +346,11 @@ export function ControlPlaneAgents({ environmentId }: { readonly environmentId: 
                 <dt className="text-muted-foreground">
                   <T>Sandbox</T>
                 </dt>
-                <dd>{profile.sandboxProfile?.replaceAll("-", " ") ?? gt`Default`}</dd>
+                <dd>
+                  {profile.sandboxProfile
+                    ? messages(SANDBOX_LABELS[profile.sandboxProfile])
+                    : gt`Default`}
+                </dd>
               </div>
               <div className="flex flex-wrap justify-between gap-2">
                 <dt className="text-muted-foreground">

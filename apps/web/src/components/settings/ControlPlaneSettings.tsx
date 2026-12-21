@@ -64,12 +64,18 @@ function EnvironmentControlPlaneSettings({
     else if (target && tabs.some((tab) => tab.id === target)) setActiveTab(target);
   }
 
+  // A tab loads its data when first opened, then stays mounted to keep filters and drafts.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set([activeTab]));
+  if (!opened.has(activeTab)) setOpened(new Set([...opened, activeTab]));
+
   const [auditFilters, setAuditFilters] = useState<ControlPlaneMcpAuditListInput>({});
   const audit = useEnvironmentQuery(
-    controlPlaneEnvironment.mcpAuditList({
-      environmentId,
-      input: { limit: 50, ...auditFilters },
-    }),
+    opened.has("control-audit")
+      ? controlPlaneEnvironment.mcpAuditList({
+          environmentId,
+          input: { limit: 50, ...auditFilters },
+        })
+      : null,
   );
 
   return (
@@ -115,15 +121,19 @@ function EnvironmentControlPlaneSettings({
         </Select>
       </div>
       <Tabs.Panel keepMounted value="control-inbox">
-        <ControlPlaneInbox environmentId={environmentId} onDecision={audit.refresh} />
+        {opened.has("control-inbox") ? (
+          <ControlPlaneInbox environmentId={environmentId} onDecision={audit.refresh} />
+        ) : null}
       </Tabs.Panel>
       <Tabs.Panel keepMounted value="control-audit">
-        <ControlPlaneAudit
-          environmentId={environmentId}
-          query={audit}
-          filters={auditFilters}
-          onFilter={setAuditFilters}
-        />
+        {opened.has("control-audit") ? (
+          <ControlPlaneAudit
+            environmentId={environmentId}
+            query={audit}
+            filters={auditFilters}
+            onFilter={setAuditFilters}
+          />
+        ) : null}
       </Tabs.Panel>
       <Tabs.Panel keepMounted value="control-usage">
         <ControlPlaneUsage environmentId={environmentId} active={activeTab === "control-usage"} />
@@ -132,7 +142,7 @@ function EnvironmentControlPlaneSettings({
         <ControlPlaneAgents environmentId={environmentId} />
       </Tabs.Panel>
       <Tabs.Panel keepMounted value="control-memory">
-        <ControlPlaneMemory environmentId={environmentId} />
+        {opened.has("control-memory") ? <ControlPlaneMemory environmentId={environmentId} /> : null}
       </Tabs.Panel>
     </Tabs.Root>
   );
