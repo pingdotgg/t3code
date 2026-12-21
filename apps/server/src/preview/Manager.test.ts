@@ -249,7 +249,9 @@ it.layer(layer)("PreviewManager", (it) => {
         const closing = yield* Effect.forkChild(manager.close({ threadId }));
         yield* Deferred.await(started);
 
-        const interrupting = yield* Effect.forkChild(Fiber.interrupt(closing));
+        const interrupting = yield* Effect.forkChild(Fiber.interrupt(closing), {
+          startImmediately: true,
+        });
         yield* Deferred.succeed(release, undefined);
         yield* Fiber.join(interrupting);
 
