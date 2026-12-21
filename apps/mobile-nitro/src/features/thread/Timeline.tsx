@@ -149,6 +149,7 @@ export interface TimelineActions {
   readonly openAgents: () => void;
   readonly toggleFold: (runId: RunId, deferredWorkItemIds?: ReadonlyArray<string>) => void;
   readonly loadEarlier: () => void;
+  readonly setNearOldest: (near: boolean) => void;
 }
 
 export const TimelineContext = createContext<TimelineActions | null>(null);
@@ -2171,6 +2172,16 @@ export function PendingGuestMessageRow(props: {
       }}
     />
   );
+}
+
+/** Drawn with the oldest loaded rows. It tells when the list has come to them, and has left. */
+export function NearOldest() {
+  const { setNearOldest } = useActions();
+  useEffect(() => {
+    setNearOldest(true);
+    return () => setNearOldest(false);
+  }, [setNearOldest]);
+  return null;
 }
 
 /** apps/mobile's ThreadFeedLoadEarlierControl. */

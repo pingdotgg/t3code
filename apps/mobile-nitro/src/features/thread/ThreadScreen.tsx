@@ -149,6 +149,7 @@ import { Composer, insertComposerCitation, useComposerQuoteLocked } from "./Comp
 import { useThreadContentInsets, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { GitOverviewScreen } from "./git/GitOverviewScreen.tsx";
 import { useThreadGitMenu } from "./git/useThreadGitMenu.ts";
+import { useHistoryAutoLoad } from "./useHistoryAutoLoad.ts";
 import { useThreadTitleMenu } from "./useThreadTitleMenu.ts";
 import { LinkedThreadScreen } from "./LinkedThreadScreen.tsx";
 import { threadLinkStep } from "./messageLinks.ts";
@@ -185,6 +186,7 @@ import {
   automationRowId,
   isAutomationMessage,
   LoadEarlier,
+  NearOldest,
   PendingGuestMessageRow,
   type TimelineActions,
   TimelineContext,
@@ -246,8 +248,20 @@ type Rows = { [Type in EntryCellType]: TimelineRow } & {
   pendingGuest: { readonly guestName: string; readonly message: ThreadGuestMessage };
 };
 
-const renderEntry = ({ item }: { readonly item: { readonly data: TimelineRow } }) => (
-  <TimelineEntry row={item.data} />
+/** Android asks for the next page this many rows before the oldest loaded one, a few screens. */
+const NEAR_OLDEST_ROWS = 12;
+
+const renderEntry = ({
+  item,
+  index,
+}: {
+  readonly item: { readonly key: string; readonly data: TimelineRow };
+  readonly index: number;
+}) => (
+  <>
+    <TimelineEntry row={item.data} />
+    {Platform.OS === "android" && index < NEAR_OLDEST_ROWS ? <NearOldest key={item.key} /> : null}
+  </>
 );
 
 const sameEntryRow = (
@@ -1665,6 +1679,10 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     readonly entries: ReadonlyMap<string, string>;
   } | null>(null);
 
+  // A new key per page. Android's list holds its first visible row in place: with the button at
+  // the top, a page would go in below it and take the place of what is being read.
+  const historyKey = `history:${items[0]?.item.id ?? ""}`;
+
   // The native List owns its rows outside React; the feed builder reuses its unchanged prefix.
   useEffect(() => {
     const feed = buildThreadFeed(items, {
@@ -1778,7 +1796,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     if (hasMoreHistory || historyError !== null) {
       listed.unshift({
         type: "history",
-        key: "history",
+        key: historyKey,
         data: {
           loading: historyLoading,
           error: historyError === null ? null : threadErrorText(historyError, m),
@@ -1932,6 +1950,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
     childThreadInputs,
     hasSubagents,
     historyError,
+    historyKey,
     historyLoading,
     items,
     openAnchorKey,
@@ -1966,6 +1985,15 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
   const quoteLocked = useComposerQuoteLocked(threadRef);
   const canQuote = canQuoteBase && !quoteLocked;
 
+  const shownPage = useCallback(() => (rows.itemCount > 0 ? rows.getItem(0).key : null), [rows]);
+  const nearOldestRef = useRef<string | null>(null);
+  const setNearOldest = useCallback(
+    (near: boolean) => {
+      nearOldestRef.current = near ? shownPage() : null;
+    },
+    [shownPage],
+  );
+  const historyRequestedRef = useRef(false);
   const actions = useMemo<TimelineActions>(
     () => ({
       threadRef,
@@ -2004,19 +2032,37 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
       toggleGroup: (groupId) => setExpandedGroups((current) => toggled(current, groupId)),
       openAgents,
       toggleFold: (runId, deferredWorkItemIds) => foldExpansion.toggle(runId, deferredWorkItemIds),
-      loadEarlier: () =>
+      loadEarlier: () => {
+        // The button and the scroll ask for the same page, and a request can wait behind another.
+        if (historyRequestedRef.current) return;
+        historyRequestedRef.current = true;
         void runAtomCommand(appAtomRegistry, threadEnvironment.loadEarlierHistory, {
           environmentId,
           input: { threadId },
-        }),
+        }).then(() => {
+          historyRequestedRef.current = false;
+        });
+      },
+      setNearOldest,
     }),
-    [canQuote, cwd, environmentId, foldExpansion, openAgents, threadId, threadRef],
+    [canQuote, cwd, environmentId, foldExpansion, openAgents, setNearOldest, threadId, threadRef],
   );
+
+  const loadHistoryOnScroll = useHistoryAutoLoad({
+    page: historyKey,
+    shownPage,
+    nearOldestRef,
+    hasMoreHistory,
+    loading: historyLoading,
+    failed: historyError !== null,
+    loadEarlier: actions.loadEarlier,
+  });
 
   const timeline = useMemo(
     () => (
       <List
         dataSource={rows}
+        onScroll={loadHistoryOnScroll}
         renderers={renderers}
         estimatedItemSize={140}
         {...(openAnchorKey ? { anchorItem: { type: "user-message", key: openAnchorKey } } : {})}
@@ -2030,7 +2076,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
         layout={{ flex: 1 }}
       />
     ),
-    [rows, openAnchorKey, contentSidesLeft, contentSidesRight],
+    [rows, openAnchorKey, contentSidesLeft, contentSidesRight, loadHistoryOnScroll],
   );
 
   const showEmptyPlaceholder =
