@@ -1325,15 +1325,15 @@ describe("CloudManagedEndpointRuntime", () => {
     "falls back off post-quantum TLS after repeated TLS timeouts, rolls back on failure, and respects overrides",
     () =>
       Effect.gen(function* () {
-        const tlsTimeoutLine =
-          '2026-12-20T10:00:00Z ERR Unable to establish connection with Cloudflare edge error="dial tcp 198.41.200.233:7844: i/o timeout" connIndex=0\n';
+        const edgeHandshakeTimeout =
+          '2026-12-20T10:00:00Z ERR Failed to create new quic connection error="TLS handshake with edge error: read tcp 10.0.0.2:54321->198.41.200.233:7844: i/o timeout" connIndex=0\n';
         const fixture = yield* makeTransportSpawner();
         const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
         yield* runtime.applyConfig(tunnelConfig);
         expect(yield* Queue.take(fixture.started)).toBe(0);
         expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe("true");
 
-        yield* fixture.emit(0, tlsTimeoutLine.repeat(4));
+        yield* fixture.emit(0, edgeHandshakeTimeout.repeat(4));
         expect(yield* Queue.take(fixture.started)).toBe(1);
         expect(fixture.spawned[1]!.options.env?.TUNNEL_POST_QUANTUM).toBeUndefined();
 
@@ -1354,8 +1354,66 @@ describe("CloudManagedEndpointRuntime", () => {
         );
         yield* overriddenRuntime.applyConfig(tunnelConfig);
         expect(yield* Queue.take(overridden.started)).toBe(0);
-        yield* overridden.observe(overriddenRuntime, 0, tlsTimeoutLine.repeat(4));
+        yield* overridden.observe(overriddenRuntime, 0, edgeHandshakeTimeout.repeat(4));
         expect(overridden.spawned).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "keeps a registered connector alive during fallback handoff and resets fallback flags on restore",
+    () =>
+      Effect.gen(function* () {
+        const ipv6TimeoutLine =
+          '2026-12-20T10:00:00Z ERR Unable to establish connection with Cloudflare edge error="dial tcp [2606:4700:a0::5]:7844: i/o timeout" connIndex=1\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        yield* fixture.observe(runtime, 0);
+
+        // Registered connector stays alive while the IPv4 fallback replacement starts.
+        yield* fixture.emit(0, ipv6TimeoutLine.repeat(4));
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        expect(fixture.spawned[1]!.args).toContain("--edge-ip-version");
+        expect(fixture.killed).toEqual([]);
+
+        // If the fallback exits before registering, the original connector is restored and flags reset.
+        yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
+        yield* TestClock.adjust(Duration.zero);
+        expect(fixture.killed).not.toContain(800);
+        expect(yield* runtime.inspectConnector).toMatchObject({ pid: 800 });
+
+        // Because ipv4OnlyRef was synchronized back to false, subsequent IPv6 errors can retry fallback.
+        yield* fixture.emit(0, ipv6TimeoutLine.repeat(4));
+        expect(yield* Queue.take(fixture.started)).toBe(2);
+        expect(fixture.spawned[2]!.args).toContain("--edge-ip-version");
+        yield* fixture.observe(runtime, 2);
+        expect(fixture.killed).toContain(800);
+      }),
+  );
+
+  it.effect(
+    "still triggers classical TLS fallback on IPv6 TCP timeouts when TUNNEL_EDGE_IP_VERSION is set",
+    () =>
+      Effect.gen(function* () {
+        const ipv6TcpTimeout =
+          '2026-12-20T10:00:00Z ERR Unable to establish connection with Cloudflare edge error="dial tcp [2606:4700:a0::5]:7844: i/o timeout" connIndex=0\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(
+          fixture.spawner,
+          layerRelayClientAvailable,
+          unusedHttpClient,
+          emptySecretStoreLayer,
+          { TUNNEL_EDGE_IP_VERSION: "auto" },
+        );
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe("true");
+
+        yield* fixture.emit(0, ipv6TcpTimeout.repeat(4));
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        expect(fixture.spawned[1]!.args).not.toContain("--edge-ip-version");
+        expect(fixture.spawned[1]!.options.env?.TUNNEL_POST_QUANTUM).toBeUndefined();
       }),
   );
 

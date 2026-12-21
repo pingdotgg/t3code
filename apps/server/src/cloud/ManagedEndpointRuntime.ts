@@ -238,6 +238,7 @@ function isIpv6DialErrorOutput(line: string): boolean {
 function isTlsHandshakeTimeoutOutput(line: string): boolean {
   return (
     /\bTLS handshake timeout\b/iu.test(line) ||
+    (/\bTLS handshake with edge error\b/iu.test(line) && /\bi\/o timeout\b/iu.test(line)) ||
     (/\bdial tcp\b/iu.test(line) && /:7844\b/u.test(line) && /\bi\/o timeout\b/iu.test(line))
   );
 }
@@ -523,6 +524,12 @@ export const make = Effect.gen(function* () {
             const previous = yield* restoreSupersededConnector(connector);
             if (!previous) {
               return false;
+            }
+            if (connector.automaticClassicalTls && !previous.automaticClassicalTls) {
+              yield* rollBackClassicalTls("exited before registering");
+            }
+            if (connector.automaticIpv4 && !previous.automaticIpv4) {
+              yield* rollBackIpv4("exited before registering");
             }
             yield* Effect.logWarning(
               "Updated relay client exited before registering; keeping previous connector",
@@ -874,6 +881,15 @@ export const make = Effect.gen(function* () {
     );
   }, reconcileSemaphore.withPermits(1));
 
+  const detachForFallbackHandoff = (connector: ActiveConnector) =>
+    Deferred.isDone(connector.registered).pipe(
+      Effect.flatMap((registered) =>
+        registered
+          ? Ref.getAndSet(activeRef, null)
+          : Ref.getAndSet(connector.superseded, null).pipe(Effect.tap(() => stopActive)),
+      ),
+    );
+
   const switchToClassicalTls = Effect.fnUntraced(function* (connector: ActiveConnector) {
     const active = yield* Ref.get(activeRef);
     const desiredConfig = yield* Ref.get(desiredConfigRef);
@@ -887,10 +903,7 @@ export const make = Effect.gen(function* () {
         tunnelName: connector.config.tunnelName,
       },
     );
-    yield* handoffConnector(
-      desiredConfig,
-      Ref.getAndSet(connector.superseded, null).pipe(Effect.tap(() => stopActive)),
-    );
+    yield* handoffConnector(desiredConfig, detachForFallbackHandoff(connector));
   }, reconcileSemaphore.withPermits(1));
 
   const switchToIpv4 = Effect.fnUntraced(function* (connector: ActiveConnector) {
@@ -903,10 +916,7 @@ export const make = Effect.gen(function* () {
       tunnelId: connector.config.tunnelId,
       tunnelName: connector.config.tunnelName,
     });
-    yield* handoffConnector(
-      desiredConfig,
-      Ref.getAndSet(connector.superseded, null).pipe(Effect.tap(() => stopActive)),
-    );
+    yield* handoffConnector(desiredConfig, detachForFallbackHandoff(connector));
   }, reconcileSemaphore.withPermits(1));
 
   const noteQuicStartupFailure = Effect.fnUntraced(function* (connector: ActiveConnector) {
@@ -1073,7 +1083,7 @@ export const make = Effect.gen(function* () {
                 ),
               );
             }
-            if (isIpv6DialErrorOutput(line)) {
+            if (isIpv6DialErrorOutput(line) && !edgeIpVersionChosenByUser) {
               return noteIpv6Failure().pipe(
                 Effect.andThen(
                   Effect.logWarning("Relay client reported a transport warning", attributes),
