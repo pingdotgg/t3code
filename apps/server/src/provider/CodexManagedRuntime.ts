@@ -10,7 +10,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as ServerConfig from "../config.ts";
 import { resolveLocalOrigin } from "../startupAccess.ts";
@@ -98,6 +99,8 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
           env: environment,
           extendEnv: false,
           shell: resolved.shell,
+          stdin: "ignore",
+          forceKillAfter: "1 second",
         }),
       );
       const [, stderr, exitCode] = yield* Effect.all(
@@ -133,43 +136,49 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
         options.instanceId,
         `model-catalog-${profileKey}-${clientVersion.replace(/[^\w.-]/g, "_")}.json`,
       );
-      const writtenAt = yield* fs.stat(catalogPath).pipe(
+      const checkedAt = yield* fs.stat(catalogPath).pipe(
         Effect.map((info) => Option.getOrUndefined(info.mtime)?.getTime()),
         Effect.orElseSucceed(() => undefined),
       );
-      // Every session open resolves the runtime; a recent catalog spares it the request.
-      const age =
-        writtenAt === undefined ? undefined : (yield* Clock.currentTimeMillis) - writtenAt;
-      if (age !== undefined && age >= 0 && age < MODEL_CATALOG_MAX_AGE_MS) {
+      const now = yield* Clock.currentTimeMillis;
+      if (
+        checkedAt !== undefined &&
+        now >= checkedAt &&
+        now - checkedAt < MODEL_CATALOG_MAX_AGE_MS
+      ) {
         return catalogPath;
       }
-      const candidatePath = `${catalogPath}.candidate`;
+      const promote = Effect.fnUntraced(function* (contents: string) {
+        const directory = path.dirname(catalogPath);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        const candidatePath = path.join(
+          yield* fs.makeTempDirectoryScoped({ directory, prefix: ".model-catalog-" }),
+          "catalog.json",
+        );
+        yield* fs.writeFileString(candidatePath, contents);
+        if (yield* codexRejectsCatalog(executable.executablePath, environment, candidatePath)) {
+          return false;
+        }
+        yield* writeFileStringAtomically({ filePath: catalogPath, contents });
+        return true;
+      }, Effect.scoped);
       // Never fail runtime resolution or log tokens/bodies on catalog fetch or write errors.
       const refreshed = yield* fetchChatGptCatalog(accessToken, { clientVersion }).pipe(
         Effect.map(stripAudioFromModelCatalog),
         Effect.flatMap((catalog) =>
           catalog === null
             ? Effect.succeed(false)
-            : encodeCatalogJson(catalog).pipe(
-                Effect.flatMap((contents) =>
-                  writeFileStringAtomically({ filePath: candidatePath, contents }),
-                ),
-                Effect.andThen(
-                  codexRejectsCatalog(executable.executablePath, environment, candidatePath),
-                ),
-                Effect.flatMap((rejected) =>
-                  rejected
-                    ? Effect.succeed(false)
-                    : fs.rename(candidatePath, catalogPath).pipe(Effect.as(true)),
-                ),
-              ),
+            : encodeCatalogJson(catalog).pipe(Effect.flatMap(promote)),
         ),
         Effect.orElseSucceed(() => false),
       );
+      if (refreshed) return catalogPath;
       // Without a catalog Codex fetches its own, which brings audio back; reuse the last one.
-      const usable =
-        refreshed || (yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)));
-      return usable ? catalogPath : undefined;
+      if (!(yield* fs.exists(catalogPath).pipe(Effect.orElseSucceed(() => false)))) {
+        return undefined;
+      }
+      yield* fs.utimes(catalogPath, now / 1000, now / 1000).pipe(Effect.ignore);
+      return catalogPath;
     },
     (effect) =>
       effect.pipe(

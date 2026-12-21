@@ -47,6 +47,7 @@ it.live.each([
       yield* fs.writeFileString(path.join(sharedHome, "config.toml"), "# shared config\n");
       let renewals = 0;
       let failCatalog = false;
+      let rejectCatalog = false;
       let catalogRequests = 0;
       let leases = 0;
       const executable = {
@@ -88,7 +89,7 @@ it.live.each([
             return HttpClientResponse.fromWeb(
               request,
               Response.json({
-                catalog_version: 2,
+                catalog_version: rejectCatalog ? 3 : 2,
                 models: [
                   {
                     slug: "gpt-6.3-astra",
@@ -182,12 +183,27 @@ it.live.each([
           PATH: hostEnv.PATH,
           SystemRoot: hostEnv.SystemRoot,
         };
+        const hostSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
         const runtime = yield* makeCodexManagedRuntime({
           instanceId,
           enabled: true,
           config: decodeSettings({ setupMode: "managed", homePath: sharedHome }),
           environment: ambient,
-        });
+        }).pipe(
+          Effect.provideService(
+            ChildProcessSpawner.ChildProcessSpawner,
+            ChildProcessSpawner.make((command) =>
+              hostSpawner.spawn(
+                rejectCatalog
+                  ? ChildProcess.make(process.execPath, [
+                      "-e",
+                      "console.error('failed to parse model_catalog_json');process.exit(1)",
+                    ])
+                  : command,
+              ),
+            ),
+          ),
+        );
         yield* Effect.gen(function* () {
           const effective = yield* runtime.resolve;
           assert.strictEqual(leases, 1);
@@ -286,6 +302,16 @@ it.live.each([
             assert.equal(fallback.revision, effective.revision);
             // A failed refresh keeps the last audio-free catalog instead of Codex's own fetch.
             assert.include(codexAppServerArgs(fallback.config.launchArgs), catalogFlag);
+            // It is not retried on the next session open.
+            yield* runtime.resolve;
+            assert.equal(catalogRequests, 2);
+            yield* fs.utimes(JSON.parse(catalogFlag.slice("model_catalog_json=".length)), 0, 0);
+            rejectCatalog = true;
+            const rejected = yield* runtime.resolve;
+            rejectCatalog = false;
+            assert.equal(catalogRequests, 3);
+            // A catalog Codex cannot load never replaces the last usable one (version 2 below).
+            assert.include(codexAppServerArgs(rejected.config.launchArgs), catalogFlag);
             const replaced = yield* encodeJson({ ...saved, subject: "replacement-user" });
             yield* store.set(new TextEncoder().encode(replaced));
             const refused = yield* runHelper;
