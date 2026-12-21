@@ -1,13 +1,13 @@
 import {
+  decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
   pullRequestReviewKey,
-  ReviewDraftDocument,
   type ReviewDraft,
 } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
-import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
+import { useEffect } from "react";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
@@ -16,8 +16,6 @@ import { appAtomRegistry } from "./registry.ts";
 /** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */
 const DRAFTS_FILE = "pull-request-drafts.json";
 const SAVE_DELAY_MS = 200;
-
-const decodeDocument = Schema.decodeUnknownOption(Schema.fromJsonString(ReviewDraftDocument));
 
 const state = Atom.make<{
   readonly drafts: Readonly<Record<string, ReviewDraft>>;
@@ -36,12 +34,17 @@ let saved: Readonly<Record<string, ReviewDraft>> | undefined;
 function load() {
   loading ??= t3Platform()
     .readCacheFile(DRAFTS_FILE)
-    .catch(() => undefined)
     .then((raw) => {
-      const document = raw === undefined ? undefined : decodeDocument(raw);
-      const drafts = document?._tag === "Some" ? document.value.drafts : {};
+      const drafts = decodeReviewDrafts(raw);
       saved = drafts;
       appAtomRegistry.set(state, { drafts, ready: true, error: null });
+    })
+    .catch(() => {
+      loading = undefined;
+      appAtomRegistry.set(state, {
+        ...appAtomRegistry.get(state),
+        error: mNow(msg("Could not restore review drafts. Reopen this screen to retry.")),
+      });
     });
   return loading;
 }
@@ -78,7 +81,10 @@ function flush(): Promise<boolean> {
 
 /** The pull request's unsent summary, comment and line comments, saved across launches. */
 export function usePullRequestReviewDraft(params: Parameters<typeof pullRequestReviewKey>[0]) {
-  void load();
+  // Retry the file read on reopen, never on the render that reports a failed read.
+  useEffect(() => {
+    void load();
+  }, []);
   const snapshot = useAtomValue(state);
   const key = pullRequestReviewKey(params);
   const update = (transform: (current: ReviewDraft) => ReviewDraft) => {

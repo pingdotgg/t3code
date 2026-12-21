@@ -2,47 +2,28 @@ import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { XMLParser, XMLValidator } from "fast-xml-parser";
 import { decodeHTMLStrict as decodeEntities } from "entities";
 import { PreviewError } from "./previewFailure";
+import {
+  expandXmlName,
+  MAX_XML_DEPTH,
+  MAX_XML_NODES,
+  tryParseXmlFast,
+  type XmlNode,
+} from "@t3tools/client-runtime/xml-document";
 
-// `text` and `attrs` hold decoded values: escaped text is decoded once, CDATA stays literal.
-export type XmlNode = {
-  name: string;
-  attrs: Record<string, string>;
-  children: XmlNode[];
-  text: string;
-};
+export type { XmlNode };
+
 type OrderedXml = { [key: string]: OrderedXml[] | Record<string, string> | string };
-export const escape = (value: string) =>
-  value
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
-
-const namespacePrefixes: Record<string, string> = {
-  "urn:oasis:names:tc:opendocument:xmlns:office:1.0": "office",
-  "urn:oasis:names:tc:opendocument:xmlns:style:1.0": "style",
-  "urn:oasis:names:tc:opendocument:xmlns:table:1.0": "table",
-  "urn:oasis:names:tc:opendocument:xmlns:text:1.0": "text",
-  "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0": "draw",
-  "urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0": "fo",
-  "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0": "svg",
-  "urn:oasis:names:tc:opendocument:xmlns:presentation:1.0": "presentation",
-  "http://openoffice.org/2010/draw": "drawooo",
-  "urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0": "loext",
-  "http://www.w3.org/1999/xlink": "xlink",
-  "http://www.w3.org/1999/xhtml": "",
-  "http://www.idpf.org/2007/opf": "",
-  "http://www.daisy.org/z3986/2005/ncx/": "",
-  "http://www.w3.org/2000/svg": "svg",
-  "http://www.w3.org/1998/Math/MathML": "math",
-  "http://www.w3.org/ns/SMIL": "smil",
-  "http://www.w3.org/ns/ttml": "ttml",
-  "http://www.w3.org/2006/04/ttaf1": "ttml",
-  "http://www.w3.org/2006/10/ttaf1": "ttml",
-  "http://www.idpf.org/2007/ops": "epub",
-  "http://www.w3.org/XML/1998/namespace": "xml",
-  "urn:oasis:names:tc:opendocument:xmlns:container": "",
+const ESCAPE_TEST_RE = /[&<>"]/;
+const ESCAPE_RE = /[&<>"]/g;
+const ESCAPE_MAP: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
 };
+export const escape = (value: string) =>
+  ESCAPE_TEST_RE.test(value) ? value.replace(ESCAPE_RE, (ch) => ESCAPE_MAP[ch]!) : value;
+
 export function parseXml(source: string): XmlNode {
   // EPUB XHTML commonly declares an external DTD: discard it without resolving it. Any other
   // declaration is rejected; CDATA, comments and processing instructions pass through untouched.
@@ -54,8 +35,10 @@ export function parseXml(source: string): XmlNode {
       return externalDoctype ? " " : markup;
     },
   );
-  if (source.length > 8 * 1024 * 1024 || declares || XMLValidator.validate(source) !== true)
-    throw new PreviewError({ code: "xml-invalid" });
+  if (source.length > 8 * 1024 * 1024 || declares) throw new PreviewError({ code: "xml-invalid" });
+  const fast = tryParseXmlFast(source);
+  if (fast !== null) return fast;
+  if (XMLValidator.validate(source) !== true) throw new PreviewError({ code: "xml-invalid" });
   const parser = new XMLParser({
     preserveOrder: true,
     ignoreAttributes: false,
@@ -78,11 +61,14 @@ export function parseXml(source: string): XmlNode {
     depth: number,
     inherited: Record<string, string>,
   ): XmlNode[] {
-    if (depth > 100) throw new PreviewError({ code: "xml-too-deep" });
+    if (depth > MAX_XML_DEPTH) throw new PreviewError({ code: "xml-too-deep" });
     return items.map((item) => {
-      if (++count > 100_000) throw new PreviewError({ code: "xml-too-much-content" });
+      if (++count > MAX_XML_NODES) throw new PreviewError({ code: "xml-too-much-content" });
       const name = Object.keys(item).find((key) => key !== ":@") ?? "#text";
       const value = item[name];
+      if (name === "#text" && typeof value === "string" && !item[":@"]) {
+        return { name, attrs: {}, children: [], text: decodeEntities(value) };
+      }
       if (name === "#cdata") {
         const literal = Array.isArray(value)
           ? value.map((part) => part["#text"] ?? "").join("")
@@ -98,29 +84,20 @@ export function parseXml(source: string): XmlNode {
           return [key, decodeEntities(value)];
         }),
       );
-      const namespaces = Object.create(inherited) as Record<string, string>;
+      let namespaces = inherited;
       for (const [key, value] of Object.entries(attrs)) {
-        if (key === "xmlns") namespaces[""] = value;
-        else if (key.startsWith("xmlns:")) namespaces[key.slice(6)] = value;
+        if (key !== "xmlns" && !key.startsWith("xmlns:")) continue;
+        if (namespaces === inherited)
+          namespaces = Object.create(inherited) as Record<string, string>;
+        namespaces[key === "xmlns" ? "" : key.slice(6)] = value;
       }
-      const expanded = (name: string, attribute = false) => {
-        if (name.startsWith("#")) return name;
-        const colon = name.indexOf(":");
-        if (colon < 0 && attribute) return name;
-        const uri = namespaces[colon < 0 ? "" : name.slice(0, colon)];
-        if (!uri) return name;
-        const prefix = Object.hasOwn(namespacePrefixes, uri) ? namespacePrefixes[uri] : undefined;
-        const local = name.slice(colon + 1);
-        return prefix === undefined
-          ? "{" + uri + "}" + local
-          : prefix
-            ? prefix + ":" + local
-            : local;
-      };
       return {
-        name: expanded(name),
+        name: expandXmlName(name, namespaces, false),
         attrs: Object.fromEntries(
-          Object.entries(attrs).map(([key, value]) => [expanded(key, true), value]),
+          Object.entries(attrs).map(([key, value]) => [
+            expandXmlName(key, namespaces, true),
+            value,
+          ]),
         ),
         children: Array.isArray(value) ? convert(value, depth + 1, namespaces) : [],
         text: typeof value === "string" ? decodeEntities(value) : "",
@@ -149,7 +126,7 @@ export function find(node: XmlNode, name: string, skip?: string): XmlNode[] {
   return matches;
 }
 export function text(node: XmlNode): string {
-  if (node.name === "office:annotation") return "";
+  if (node.name === "office:annotation" || node.name === "text:script") return "";
   if (node.name === "text:s") return " ".repeat(repeat(node.attrs["text:c"], 100, 0));
   if (node.name === "text:tab") return "\t";
   if (node.name === "text:line-break") return "\n";
@@ -160,7 +137,19 @@ export function text(node: XmlNode): string {
     const reading = node.children.map(text).join("");
     return reading.trim() ? `(${reading})` : "";
   }
-  return node.name === "#text" ? node.text : node.children.map(text).join("");
+  if (node.name === "#text") return node.text;
+  if (node.children.length === 1) return text(node.children[0]!);
+  return node.children.map(text).join("");
+}
+// Not markdownClipboard's scriptNumber: its import chain decodes entities through `document`, which workers lack.
+export function scriptNumber(script: "sup" | "sub", value: string): string | undefined {
+  // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too, as in the server text.
+  if (!/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(value)) return undefined;
+  const glyphs = script === "sup" ? "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻" : "₀₁₂₃₄₅₆₇₈₉₊₋";
+  return value
+    .replace(/\+/gu, glyphs[10]!)
+    .replace(/[−-]/gu, glyphs[11]!)
+    .replace(/\d/gu, (digit) => glyphs[+digit]!);
 }
 // A plain-text title cannot place an XHTML ruby reading above its base, so keep it in
 // brackets, as an <rp> fallback would, unless the book already gives <rp> brackets.
