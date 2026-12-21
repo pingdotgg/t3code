@@ -2,7 +2,7 @@ import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -123,6 +123,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
     "opening",
   );
   const opening = state === "opening";
+  const cached = useRef<string | null>(null);
   const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
   useEffect(() => {
     if (!opening || url === null) return;
@@ -130,11 +131,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
     void (async () => {
       try {
         // Open pressed again: the first download stays cached until this screen unmounts.
-        const cached = await t3Platform()
-          .cacheFilesSize(path)
-          .catch(() => 0);
-        if (controller.signal.aborted) return;
-        if (cached > 0) {
+        if (cached.current === path) {
           previewCacheFile(path, name);
           setState("opened");
           return;
@@ -150,6 +147,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
           return;
         }
         await t3Platform().writeCacheFileBytes(path, bytes.buffer);
+        cached.current = path;
         if (controller.signal.aborted) return;
         previewCacheFile(path, name);
         setState("opened");
