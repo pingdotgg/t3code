@@ -377,6 +377,11 @@ describe("parseOriginUrlFromGitConfig", () => {
     );
   });
 
+  it("decodes the escapes Git writes into config values", () => {
+    const config = '[remote "origin"]\n\turl = "/srv/a\\tb\\nc\\bd\\\\e\\"f.git"';
+    expect(parseOriginUrlFromGitConfig(config)).toBe('/srv/a\tb\nc\bd\\e"f.git');
+  });
+
   it.each(["upstream", String.raw`team\"mirror`])(
     "falls back to the first remote when there is no origin: %s",
     (remoteName) => {
