@@ -296,7 +296,7 @@ export function CodeExcerpt(props: {
                 iosRenderer="label"
                 layout={{ flex: 1 }}
               >
-                {`${row.kind === "addition" ? "+" : row.kind === "deletion" ? "-" : " "} ${row.text}`}
+                {`${row.kind === "addition" ? "+" : row.kind === "deletion" ? "-" : " "} ${row.text.replace(/\r?\n$/, "")}`}
               </Text>
             </View>
           ))}
