@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import JSZip from "jszip";
 import { openRtf, openNotebook, openDocument } from "./extendedDocumentPreview";
 import { openEpub } from "./epubPreview";
+import { OFFICE_PREVIEW_MAX_BYTES } from "./officePreviewProtocol";
 import { unlockOpenDocument } from "./openDocumentEncryption";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -2143,6 +2144,35 @@ describe("unlockOpenDocument", () => {
       await expect(unlockOpenDocument(await buildArchive(true), "open me")).rejects.toMatchObject({
         code: "password-incorrect",
       });
+      const def = Object.defineProperty;
+      const [mf, tail] = ["META-INF/manifest.xml", "</manifest:manifest>"];
+      const rest = ["part-1.xml", "part-2.xml", "sha1-1.xml", "sha1-2.xml"];
+      const fail = (p: Promise<unknown>, code: string) => expect(p).rejects.toMatchObject({ code });
+      const [dup, big, pool] = await Promise.all([buildArchive(), buildArchive(), buildArchive()]);
+      const m = await dup.file(mf)!.async("string");
+      dup.file(mf, m.replace(tail, sha256Entry + tail));
+      await fail(unlockOpenDocument(dup, "open me"), "office-invalid");
+      const over = def(new Uint8Array(0), "length", { value: OFFICE_PREVIEW_MAX_BYTES });
+      big.file(mf, m.replace(/((?:part|sha1)-[^"]*"[^>]*manifest:size=")\d+/g, "$10"));
+      for (const p of rest) def(big.file(p)!, "async", { value: async () => over });
+      deriveSpy.mockClear();
+      await fail(unlockOpenDocument(big, "open me"), "office-too-large-expanded");
+      expect(deriveSpy).toHaveBeenCalledTimes(1);
+      const reads: string[] = [];
+      const gates: (() => void)[] = [];
+      const a = (p: string) => (pool.file(p, sha256Cipher), sha256Entry.replace("content.xml", p));
+      pool.file(mf, m.replace(tail, a("p3.xml") + a("p4.xml") + tail));
+      for (const p of [...rest, "p3.xml", "p4.xml"]) {
+        const { promise: w, resolve: r } = Promise.withResolvers<void>();
+        const v = p === "part-2.xml" ? new Uint8Array(15) : sha256Cipher;
+        gates.push(r);
+        def(pool.file(p)!, "async", { value: async () => (reads.push(p), await w, v) });
+      }
+      const run = unlockOpenDocument(pool, "open me");
+      await vi.waitFor(() => expect(reads).toHaveLength(4));
+      await (gates[1]!(), fail(run, "office-invalid"));
+      await Promise.all(gates.map((r) => r()));
+      expect(reads).toEqual(rest);
     } finally {
       importSpy.mockRestore();
       deriveSpy.mockRestore();

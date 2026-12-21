@@ -11,6 +11,7 @@ import { PreviewError } from "./previewFailure";
 
 const manifest = "{urn:oasis:names:tc:opendocument:xmlns:manifest:1.0}";
 const manifestAlgorithm = "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#";
+const MAX_UNLOCK_CONCURRENCY = 4;
 
 function unsupported(): never {
   throw new PreviewError({ code: "encryption-unsupported" });
@@ -55,6 +56,7 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
   const source = await archive.file("META-INF/manifest.xml")?.async("uint8array");
   if (!source?.length) return;
   const xml = parseXml(officeXmlDecoder(source).decode(source));
+  const seen = new Set<string>();
   const parts = find(xml, manifest + "file-entry").flatMap((entry) => {
     const encryption = find(entry, manifest + "encryption-data")[0];
     if (!encryption) return [];
@@ -88,7 +90,8 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
       unsupported();
     const iterations = Number(key[manifest + "iteration-count"]);
     if (!Number.isSafeInteger(iterations) || iterations < 1) invalid();
-    if (!path || !Number.isSafeInteger(size) || size < 0) invalid();
+    if (!path || seen.has(path) || !Number.isSafeInteger(size) || size < 0) invalid();
+    seen.add(path);
     return [
       {
         path,
@@ -132,6 +135,7 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
     }
     return entry;
   };
+  let cipherBytes = 0;
   const unlockPart = async (part: (typeof parts)[number]) => {
     const encrypted = await archive.file(part.path)?.async("uint8array");
     if (
@@ -141,6 +145,9 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
       part.salt.length > 64
     )
       invalid();
+    cipherBytes += encrypted.length;
+    if (cipherBytes > OFFICE_PREVIEW_MAX_BYTES)
+      throw new PreviewError({ code: "office-too-large-expanded" });
     const entry = keyEntry(part.startHash);
     const key = subtle
       ? new Uint8Array(
@@ -168,7 +175,21 @@ export async function unlockOpenDocument(archive: JSZip, password?: string) {
     return { path: part.path, data: await inflate(compressed, part.size) };
   };
   const [first, ...rest] = parts;
-  const results = [await unlockPart(first!)];
-  if (rest.length > 0) results.push(...(await Promise.all(rest.map(unlockPart))));
+  const results = new Array<{ path: string; data: Uint8Array<ArrayBuffer> }>(parts.length);
+  results[0] = await unlockPart(first!);
+  let next = 0;
+  let failed = false;
+  const worker = async () => {
+    while (!failed && next < rest.length) {
+      const index = next++;
+      try {
+        results[index + 1] = await unlockPart(rest[index]!);
+      } catch (error) {
+        failed = true;
+        throw error;
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(MAX_UNLOCK_CONCURRENCY, rest.length) }, worker));
   for (const { path, data } of results) archive.file(path, data, { createFolders: false });
 }
