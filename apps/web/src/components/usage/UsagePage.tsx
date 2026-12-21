@@ -121,6 +121,7 @@ import {
   lastCustomChartDay,
   makeCustomUsageWindow,
   type CustomUsageBounds,
+  withRecentCustomWindow,
 } from "@t3tools/client-runtime/state/usage-custom-window";
 import {
   readUsagePagePreferences,
@@ -296,7 +297,10 @@ export function UsagePage() {
   };
   const selectCustomWindow = (bounds: CustomUsageBounds) => {
     const nextWindow = makeCustomUsageWindow(bounds);
-    updatePreferences({ customWindow: bounds });
+    updatePreferences({
+      customWindow: bounds,
+      recentCustomWindows: withRecentCustomWindow(preferences.recentCustomWindows ?? [], bounds),
+    });
     setWindowSelection({
       days: windowDays,
       custom: bounds,
@@ -520,7 +524,11 @@ export function UsagePage() {
                 </Toggle>
               ))}
             </ToggleGroup>
-            <UsageCustomWindow bounds={customBounds} onSave={saveCustomWindow} />
+            <UsageCustomWindow
+              bounds={customBounds}
+              recent={preferences.recentCustomWindows}
+              onSave={saveCustomWindow}
+            />
           </>
         )}
         <ToggleGroup
@@ -580,7 +588,11 @@ export function UsagePage() {
                 ))}
               </SelectPopup>
             </Select>
-            <UsageCustomWindow bounds={customBounds} onSave={saveCustomWindow} />
+            <UsageCustomWindow
+              bounds={customBounds}
+              recent={preferences.recentCustomWindows}
+              onSave={saveCustomWindow}
+            />
           </>
         )}
         <Select

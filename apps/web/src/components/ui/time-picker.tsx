@@ -8,9 +8,9 @@ import { resolveHour12 } from "~/timestampFormat";
 import { Button } from "./button";
 import type { InputProps } from "./input";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "./input-group";
-import { Popover, PopoverPopup, PopoverTrigger } from "./popover";
+import { Popover, PopoverClose, PopoverPopup, PopoverTrigger } from "./popover";
 import { TimeDial, TimeLists } from "./time-picker-panels";
-import { formatTimeText, parseTimeText } from "./timePicker.logic";
+import { formatTimeText, joinTime, parseTimeText, splitTime } from "./timePicker.logic";
 
 type TimePickerProps = Pick<
   InputProps,
@@ -22,6 +22,7 @@ type TimePickerProps = Pick<
   readonly onChange: (value: string) => void;
   readonly size?: "sm" | "compact" | "default";
   readonly className?: string;
+  readonly onNow?: (() => void) | undefined;
 };
 
 export function TimePicker({
@@ -30,6 +31,7 @@ export function TimePicker({
   className,
   size = "default",
   disabled,
+  onNow,
   ...inputProps
 }: TimePickerProps) {
   const gt = useGT();
@@ -117,6 +119,20 @@ export function TimePicker({
         aria-label={gt`Choose time`}
         initialFocus={initialFocusRef}
       >
+        {onNow && (
+          <div className="mb-1 flex justify-end">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                const now = new Date();
+                change(joinTime(now.getHours(), now.getMinutes()));
+                setOpenings((count) => count + 1);
+                onNow();
+              }}
+            >{gt`Now`}</Button>
+          </div>
+        )}
         <Panel
           key={openings}
           value={value}
@@ -124,6 +140,16 @@ export function TimePicker({
           onChange={change}
           initialFocusRef={initialFocusRef}
         />
+        <div className="mt-1 flex justify-end">
+          <PopoverClose
+            render={
+              <Button
+                size="sm"
+                onClick={() => change(joinTime(splitTime(value).hour, splitTime(value).minute))}
+              />
+            }
+          >{gt`Set`}</PopoverClose>
+        </div>
       </PopoverPopup>
     </Popover>
   );

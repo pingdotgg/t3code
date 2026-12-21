@@ -178,3 +178,17 @@ export function formatUsageWindowBounds(
     end: formatUsageDateTime(untilTime, timeZone, hour12, locale, includeYear),
   };
 }
+
+const MAX_RECENT_CUSTOM_WINDOWS = 5;
+
+export function withRecentCustomWindow(
+  recent: readonly CustomUsageBounds[],
+  bounds: CustomUsageBounds,
+): readonly CustomUsageBounds[] {
+  return [
+    bounds,
+    ...recent.filter(
+      (entry) => entry.sinceTime !== bounds.sinceTime || entry.untilTime !== bounds.untilTime,
+    ),
+  ].slice(0, MAX_RECENT_CUSTOM_WINDOWS);
+}

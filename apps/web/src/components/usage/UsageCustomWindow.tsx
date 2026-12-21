@@ -4,6 +4,8 @@ import { PencilIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
+import { useClientSettings } from "../../hooks/useSettings";
+import { resolveHour12 } from "../../timestampFormat";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -13,6 +15,7 @@ import { TimePicker } from "../ui/time-picker";
 import {
   cachedFormatter,
   customUsageBoundsError,
+  formatUsageWindowBounds,
   localDay,
   localUsageInstant,
   localUsageTime,
@@ -20,9 +23,16 @@ import {
 } from "@t3tools/client-runtime/state/usage-custom-window";
 
 type Endpoint = "start" | "end";
-type Draft = Readonly<Record<Endpoint, { readonly day?: Date; readonly time: string }>>;
+interface DraftEndpoint {
+  readonly day?: Date;
+  readonly time: string;
+  /** The saved instant, seconds included, until the endpoint is edited. */
+  readonly saved?: Date;
+}
+type Draft = Readonly<Record<Endpoint, DraftEndpoint>>;
 
-const EMPTY_ENDPOINT = { time: "00:00" };
+const EMPTY_ENDPOINT: DraftEndpoint = { time: "00:00" };
+const NO_RECENT: readonly CustomUsageBounds[] = [];
 const FIRST_MONTH = new Date(2000, 0, 1);
 const ERROR_MESSAGES = {
   invalidTime: msg("Enter a valid local time."),
@@ -31,18 +41,25 @@ const ERROR_MESSAGES = {
   duration: (days: number) => msg`Choose a window of at most ${{ days }} days.`,
 };
 
-function draftEndpoint(instant: string | undefined) {
+function draftEndpoint(instant: string | undefined): DraftEndpoint {
   if (instant === undefined) return EMPTY_ENDPOINT;
   const day = new Date(instant);
   if (Number.isNaN(day.getTime())) return EMPTY_ENDPOINT;
-  return { day, time: localUsageTime(day) };
+  return { day, time: localUsageTime(day), saved: day };
+}
+
+function draftInstant({ day, time, saved }: DraftEndpoint) {
+  return saved ?? (day && localUsageInstant(day, time));
 }
 
 export function UsageCustomWindow({
   bounds,
+  recent = NO_RECENT,
   onSave,
 }: {
   readonly bounds: CustomUsageBounds | undefined;
+  /** Windows saved before, newest first. */
+  readonly recent?: readonly CustomUsageBounds[] | undefined;
   readonly onSave: (bounds: CustomUsageBounds) => void;
 }) {
   const gt = useGT();
@@ -58,8 +75,8 @@ export function UsageCustomWindow({
   const startTimeRef = useRef<HTMLInputElement>(null);
   const endTimeRef = useRef<HTMLInputElement>(null);
 
-  const start = draft.start.day && localUsageInstant(draft.start.day, draft.start.time);
-  const end = draft.end.day && localUsageInstant(draft.end.day, draft.end.time);
+  const start = draftInstant(draft.start);
+  const end = draftInstant(draft.end);
   const nextBounds =
     start && end ? { sinceTime: start.toISOString(), untilTime: end.toISOString() } : undefined;
   const error =
@@ -83,11 +100,12 @@ export function UsageCustomWindow({
   function changeOpen(nextOpen: boolean) {
     if (nextOpen) {
       const today = new Date();
-      const start = draftEndpoint(bounds?.sinceTime);
-      const end = draftEndpoint(bounds?.untilTime);
+      const initial = bounds ?? recent[0];
+      const start = draftEndpoint(initial?.sinceTime);
+      const end = draftEndpoint(initial?.untilTime);
       setDraft({ start, end });
       setEditing("start");
-      setMonth("day" in start ? start.day : today);
+      setMonth(start.day ?? today);
       setNow(today);
     }
     setOpen(nextOpen);
@@ -131,6 +149,16 @@ export function UsageCustomWindow({
             <XIcon aria-hidden />
           </PopoverClose>
         </div>
+        {open && recent.length > 0 && (
+          <RecentWindows
+            bounds={bounds}
+            recent={recent}
+            onSelect={(entry) => {
+              onSave(entry);
+              setOpen(false);
+            }}
+          />
+        )}
         <div className="mt-2 grid grid-cols-2 gap-2">
           {(["start", "end"] as const).map((endpoint) => {
             const { day, time } = draft[endpoint];
@@ -159,12 +187,13 @@ export function UsageCustomWindow({
                 <TimePicker
                   ref={endpoint === "start" ? startTimeRef : endTimeRef}
                   size="compact"
+                  onNow={endpoint === "end" ? () => setNow(new Date()) : undefined}
                   aria-label={endpoint === "start" ? gt`Start time` : gt`End time`}
                   aria-invalid={instant === null || (instant !== undefined && instant > now)}
                   value={time}
                   disabled={day === undefined}
                   onChange={(next) => {
-                    setDraft({ ...draft, [endpoint]: { day, time: next } });
+                    if (next !== time) setDraft({ ...draft, [endpoint]: { day, time: next } });
                     setNow(new Date());
                   }}
                 />
@@ -241,5 +270,58 @@ export function UsageCustomWindow({
         </div>
       </PopoverPopup>
     </Popover>
+  );
+}
+
+function RecentWindows({
+  bounds,
+  recent,
+  onSelect,
+}: {
+  readonly bounds: CustomUsageBounds | undefined;
+  readonly recent: readonly CustomUsageBounds[];
+  readonly onSelect: (bounds: CustomUsageBounds) => void;
+}) {
+  const gt = useGT();
+  const locale = useFormattingLocale();
+  const hour12 = useClientSettings((settings) => resolveHour12(settings.timestampFormat));
+  return (
+    <div className="mt-2">
+      <div className="text-xs text-muted-foreground">{gt`Recent windows`}</div>
+      {recent.map((entry) => {
+        const formatted = formatUsageWindowBounds(
+          entry.sinceTime,
+          entry.untilTime,
+          undefined,
+          hour12,
+          locale,
+        );
+        const sameDay = localDay(new Date(entry.sinceTime)) === localDay(new Date(entry.untilTime));
+        const end = sameDay
+          ? cachedFormatter(
+              locale === "en" ? "en-US" : locale,
+              hour12
+                ? { hour: "numeric", minute: "2-digit", hour12: true }
+                : { hour: "2-digit", minute: "2-digit", hourCycle: "h23" },
+            ).format(new Date(entry.untilTime))
+          : formatted.end;
+        const range = `${formatted.start} – ${end}`;
+        const active =
+          bounds?.sinceTime === entry.sinceTime && bounds.untilTime === entry.untilTime;
+        return (
+          <Button
+            key={`${entry.sinceTime}/${entry.untilTime}`}
+            variant="ghost"
+            size="micro"
+            aria-pressed={active}
+            data-pressed={active ? "" : undefined}
+            className="w-full min-w-0 justify-start"
+            onClick={() => onSelect(entry)}
+          >
+            <span className="min-w-0 truncate">{range}</span>
+          </Button>
+        );
+      })}
+    </div>
   );
 }

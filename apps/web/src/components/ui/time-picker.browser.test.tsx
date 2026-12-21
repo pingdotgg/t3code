@@ -110,3 +110,39 @@ it("closes only the picker on Escape inside a dialog", async () => {
   await expect.element(page.getByRole("dialog", { name: "Snooze" })).toBeVisible();
   await expect.element(clock()).toHaveFocus();
 });
+
+it("sets an unset time and closes the picker", async () => {
+  const onChange = setup({ timestampFormat: "24-hour" });
+  await using _screen = await render(<Example initial="" onChange={onChange} />);
+  await clock().click();
+  await page.getByRole("button", { name: "Set", exact: true }).click();
+  await expect.element(field()).toHaveValue("00:00");
+  await expect.element(dial("Hour")).not.toBeInTheDocument();
+  await expect.element(clock()).toHaveFocus();
+});
+
+it("Now updates digital selections and clears unreadable text", async () => {
+  setup({ timestampFormat: "24-hour", timePickerStyle: "digital" });
+  vi.setSystemTime(new Date(2026, 10, 15, 16, 43));
+  try {
+    function Picker() {
+      const [value, setValue] = useState("09:00");
+      return <TimePicker aria-label="Start" value={value} onChange={setValue} onNow={() => {}} />;
+    }
+    await using _screen = await render(<Picker />);
+    await userEvent.fill(field(), "nonsense");
+    await clock().click();
+    await page.getByRole("button", { name: "Now", exact: true }).click();
+    await expect.element(field()).toHaveValue("16:43");
+    await expect
+      .element(page.getByRole("listbox", { name: "Hour" }).getByRole("option", { selected: true }))
+      .toHaveTextContent("16");
+    await expect
+      .element(
+        page.getByRole("listbox", { name: "Minute" }).getByRole("option", { selected: true }),
+      )
+      .toHaveTextContent("43");
+  } finally {
+    vi.useRealTimers();
+  }
+});
