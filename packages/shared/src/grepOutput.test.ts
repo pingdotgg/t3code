@@ -139,6 +139,18 @@ describe("parseGrepOutput", () => {
     ]);
   });
 
+  it("keeps files named like a summary and skips punctuated summaries", () => {
+    expect(parseGrepOutput("Found 2 files.txt:3:needle", ".")).toEqual([
+      { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("Found 2 files.txt\n3:needle", ".")).toEqual([
+      { fileName: "Found 2 files.txt", line: 3, preview: "needle" },
+    ]);
+    expect(parseGrepOutput("Found 2 matches.\n123:4:hello", ".")).toEqual([
+      { fileName: "123", line: 4, preview: "hello" },
+    ]);
+  });
+
   it.each([
     ["a directory listing", "Contents of /repo:\n  [DIR] .git\n  [FILE] README.md"],
     ["an error", "ripgrep failed: invalid regex"],
