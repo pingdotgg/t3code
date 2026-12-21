@@ -2245,6 +2245,36 @@ describe("extractTerminalLinks", () => {
         start: 0,
         end: 22,
         fallback: { text: "./my dir/deploy.ksh:4", end: 22 },
+        inner: [
+          { kind: "path", text: "./my", start: 0, end: 4 },
+          {
+            kind: "path",
+            text: "dir/deploy.ksh[4]",
+            start: 5,
+            end: 22,
+            fallback: { text: "dir/deploy.ksh:4", end: 22 },
+          },
+        ],
+      },
+    ]);
+  });
+  it("keeps inner fallback for prefixed ksh lines and preserves escaped spaces", () => {
+    expect(extractTerminalLinks("INFO ./scripts/deploy.ksh[4]: foo")[0]?.inner).toEqual([
+      {
+        kind: "path",
+        text: "./scripts/deploy.ksh[4]",
+        start: 5,
+        end: 28,
+        fallback: { text: "./scripts/deploy.ksh:4", end: 28 },
+      },
+    ]);
+    expect(extractTerminalLinks("./my\\ dir/deploy.ksh[4]: foo")).toEqual([
+      {
+        kind: "path",
+        text: "./my dir/deploy.ksh[4]",
+        start: 0,
+        end: 23,
+        fallback: { text: "./my dir/deploy.ksh:4", end: 23 },
       },
     ]);
   });
