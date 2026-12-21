@@ -14,6 +14,7 @@ import {
   collectComposerContextReferences,
   replaceComposerContextReferences,
 } from "@t3tools/shared/composerContextReferences";
+import { QUEUED_EDIT_DRAFT_MARKER } from "@t3tools/client-runtime/state/queued-edit-draft-key";
 import { Atom } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 
@@ -60,12 +61,7 @@ export interface ComposerDraft {
 
 const EMPTY_DRAFT: ComposerDraft = { text: "", records: [] };
 
-const QUEUED_EDIT_MARKER = "~queued-edit~";
-
-/** A queued message is edited in a draft of its own, so the thread's unsent draft survives it. */
-export function queuedEditDraftKey(threadKey: string, runId: string): string {
-  return `${threadKey}${QUEUED_EDIT_MARKER}${runId}`;
-}
+export { queuedEditDraftKey } from "@t3tools/client-runtime/state/queued-edit-draft-key";
 
 /** Records only back mention chips inside `text`, so whitespace-only text has no live draft. */
 export function isEmptyComposerDraft(draft: ComposerDraft | undefined): boolean {
@@ -122,7 +118,7 @@ function load() {
       // An edit of a queued message ends with the app, so the draft it left goes back to its
       // thread's composer when that is empty and is dropped otherwise.
       for (const [key, draft] of Object.entries(saved)) {
-        const marker = key.indexOf(QUEUED_EDIT_MARKER);
+        const marker = key.indexOf(QUEUED_EDIT_DRAFT_MARKER);
         if (marker === -1 || key in current) continue;
         delete drafts[key];
         const threadKey = key.slice(0, marker);

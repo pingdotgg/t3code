@@ -15,6 +15,7 @@ import {
   verifyPersistedAttachmentUpload,
 } from "@t3tools/client-runtime/state/attachments";
 import { resolveAssetUrl } from "@t3tools/client-runtime/state/assets";
+import { threadOwnedDraftKeys } from "@t3tools/client-runtime/state/queued-edit-draft-key";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
 import { VoiceTranscriptionError } from "@t3tools/client-runtime/voice-input";
@@ -51,7 +52,7 @@ import { randomUUID, t3Platform } from "../platform/native.ts";
 import { showAlert, showCameraError } from "../ui/uikit.ts";
 import { discardAttachmentFiles } from "./attachmentCache.ts";
 import { assetEnvironment } from "./assets.ts";
-import { queuedEditDraftKey, readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
+import { readComposerDraft, setNewChatTarget } from "./composerDrafts.ts";
 import { environmentPresentations } from "./environments.ts";
 import { readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
@@ -396,17 +397,35 @@ export function clearDraftAttachments(key: string, environmentId: EnvironmentId)
   discardAttachmentFiles(attachments);
 }
 
-/** A deleted thread's draft attachments go with it, its queued edits' too, releasing their uploads. */
+/**
+ * A deleted thread's draft attachments go with it, its queued edits' too. Letting go stops a
+ * running upload and deletes its mint, but a finished one is only known here, so remove it.
+ */
 export function clearThreadDraftAttachments(
   environmentId: EnvironmentId,
   threadId: ThreadId,
 ): void {
-  const threadKey = `${environmentId}:${threadId}`;
-  const queuedEditPrefix = queuedEditDraftKey(threadKey, "");
-  for (const key of Object.keys(appAtomRegistry.get(draftsAtom))) {
-    if (key === threadKey || key.startsWith(queuedEditPrefix)) {
-      clearDraftAttachments(key, environmentId);
+  const queue = uploads();
+  const drafts = appAtomRegistry.get(draftsAtom);
+  for (const key of threadOwnedDraftKeys(Object.keys(drafts), `${environmentId}:${threadId}`)) {
+    for (const attachment of drafts[key]?.attachments ?? EMPTY) {
+      if (queue.status(uploadKey(environmentId, attachment.id))?.status !== "ready") continue;
+      const request = { environmentId, attachment };
+      const release = queue.hold(request);
+      void Effect.runPromise(queue.upload(request))
+        .then(
+          (attachmentId) =>
+            deletePendingAttachmentUpload({
+              registry: appAtomRegistry,
+              remove: attachmentCommands.remove,
+              environmentId,
+              attachmentId,
+            }),
+          () => undefined,
+        )
+        .finally(release);
     }
+    clearDraftAttachments(key, environmentId);
   }
 }
 

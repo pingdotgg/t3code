@@ -34,15 +34,21 @@ import {
   setNewChatTarget,
 } from "./composerDrafts.ts";
 
-const { registry, phaseAtoms, configAtoms, runAttachmentUploadCycle, uploadCacheFile } = vi.hoisted(
-  () => ({
-    registry: { current: undefined as unknown },
-    phaseAtoms: new Map<string, unknown>(),
-    configAtoms: new Map<string, unknown>(),
-    runAttachmentUploadCycle: vi.fn(),
-    uploadCacheFile: vi.fn(),
-  }),
-);
+const {
+  registry,
+  phaseAtoms,
+  configAtoms,
+  runAttachmentUploadCycle,
+  uploadCacheFile,
+  deletePendingAttachmentUpload,
+} = vi.hoisted(() => ({
+  registry: { current: undefined as unknown },
+  phaseAtoms: new Map<string, unknown>(),
+  configAtoms: new Map<string, unknown>(),
+  runAttachmentUploadCycle: vi.fn(),
+  uploadCacheFile: vi.fn(),
+  deletePendingAttachmentUpload: vi.fn(),
+}));
 
 vi.mock("app-t3uikit", () => ({ T3UIKit: vi.fn() }));
 vi.mock("./preferences.ts", () => ({
@@ -82,6 +88,7 @@ vi.mock("./server.ts", () => ({
 vi.mock("@t3tools/client-runtime/state/attachments", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@t3tools/client-runtime/state/attachments")>()),
   createAttachmentEnvironmentAtoms: () => ({}),
+  deletePendingAttachmentUpload,
   runAttachmentUploadCycle,
   verifyPersistedAttachmentUpload: () => Effect.succeed({ status: "verified" }),
 }));
@@ -188,22 +195,38 @@ it("sends a folded paste as pasted text, and a picked file without a source", as
   ]);
 });
 
-it("clears a deleted thread's own and queued-edit draft attachments, not a sibling's", async () => {
-  const { environmentId } = environment("thread-delete", "reconnecting", {
-    environment: { capabilities: { fileAttachments: { maxUploadBytes: 1_000_000 } } },
+it("removes a deleted thread's finished queued-edit upload from the server", async () => {
+  const { environmentId } = environment("thread-delete", "connected", {
+    environment: { capabilities: {} },
   });
-  const threadKey = `${environmentId}:thread-1`;
-  const keys = [
-    threadKey,
-    queuedEditDraftKey(threadKey, "run-1"),
-    `${environmentId}:thread-1-child`,
-    queuedEditDraftKey(`${environmentId}:thread-1-child`, "run-1"),
-  ];
-  for (const key of keys) await addPastedTextAttachment({ key, environmentId, text: key });
+  runAttachmentUploadCycle.mockReturnValue(
+    Effect.succeed({ status: "uploaded", attachmentId: "uploaded-edit" }),
+  );
+  const editKey = queuedEditDraftKey(`${environmentId}:thread-1`, "run-1");
+  restoreDraftAttachments(editKey, environmentId, [
+    {
+      id: "edit-photo",
+      kind: "image",
+      path: "composer-attachments/edit.png",
+      name: "edit.png",
+      mimeType: "image/png",
+      sizeBytes: 1,
+      width: 1,
+      height: 1,
+      thumbnailPath: "",
+    },
+  ]);
+  await uploadAttachmentsForSend(environmentId, readDraftAttachments(editKey));
+  const removed = new Promise((resolve) =>
+    deletePendingAttachmentUpload.mockImplementation(resolve),
+  );
 
   clearThreadDraftAttachments(environmentId, ThreadId.make("thread-1"));
 
-  expect(keys.map((key) => readDraftAttachments(key).length)).toEqual([0, 0, 1, 1]);
+  expect(readDraftAttachments(editKey)).toEqual([]);
+  await expect(removed).resolves.toEqual(
+    expect.objectContaining({ environmentId, attachmentId: "uploaded-edit" }),
+  );
 });
 
 it("keeps a new chat queued when its upload hits a temporary server error", async () => {

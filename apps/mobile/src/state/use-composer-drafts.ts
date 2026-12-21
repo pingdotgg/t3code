@@ -30,6 +30,7 @@ import { useEffect, useState } from "react";
 import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 import * as Option from "effect/Option";
 import { lazyScopedThreadKeySet, parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { threadOwnedDraftKeys } from "@t3tools/client-runtime/state/queued-edit-draft-key";
 import type {
   EnvironmentShellState,
   EnvironmentThreadShell,
@@ -40,7 +41,7 @@ import { writeFileAtomically } from "../lib/atomic-file";
 import { createComposerContextHistory, referencedComposerContext } from "../lib/composerContext";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { questionAttachmentDraftPrefix } from "./question-attachments";
-import { isQueuedEditDraftKey, queuedEditDraftKey } from "./queued-edit-draft-key";
+import { isQueuedEditDraftKey } from "./queued-edit-draft-key";
 import {
   collectComposerContextReferences,
   formatComposerContextReference,
@@ -2146,11 +2147,13 @@ export function clearComposerDraft(
 /** A deleted thread's drafts go with it: its own, its queued edits' and its open questions'. */
 export function clearThreadComposerDrafts(environmentId: EnvironmentId, threadId: ThreadId): void {
   const threadKey = scopedThreadKey(environmentId, threadId);
-  const queuedEditPrefix = queuedEditDraftKey(threadKey, "");
-  const questionPrefix = questionAttachmentDraftPrefix(environmentId, threadId);
   clearComposerDraft(threadKey);
-  for (const key of Object.keys(appAtomRegistry.get(composerDraftsAtom))) {
-    if (key.startsWith(queuedEditPrefix) || key.startsWith(questionPrefix)) clearComposerDraft(key);
+  for (const key of threadOwnedDraftKeys(
+    Object.keys(appAtomRegistry.get(composerDraftsAtom)),
+    threadKey,
+    [questionAttachmentDraftPrefix(environmentId, threadId)],
+  )) {
+    clearComposerDraft(key);
   }
 }
 

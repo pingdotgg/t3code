@@ -276,6 +276,10 @@
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
     },
+    "./state/queued-edit-draft-key": {
+      "types": "./src/state/queuedEditDraftKey.ts",
+      "default": "./src/state/queuedEditDraftKey.ts"
+    },
     "./state/resume-thread": {
       "types": "./src/state/resumeThread.ts",
       "default": "./src/state/resumeThread.ts"
