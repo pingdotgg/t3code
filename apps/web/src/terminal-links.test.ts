@@ -2256,6 +2256,22 @@ describe("extractTerminalLinks", () => {
     ).toEqual([["./src/my dir/a.js:5", ["./src/my", "dir/a.js"]]]);
   });
 
+  it.each([
+    ["/w/my dir/a.js:1", "/w/my dir/a.js:1"],
+    ["/w/my dir/scripts/build.cjs:12", "/w/my dir/scripts/build.cjs:12"],
+  ])("opens the spaced script of a Node uncaught error header %j at its line", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: line.length }]);
+    expect(extractTerminalLinks(line, "/w").map((link) => link.text)).toEqual([text]);
+  });
+
+  it("reads no Node error header from a spaced row the viewport cuts off", () => {
+    expect(
+      extractTerminalLinks("/w/my dir/a.js:1", undefined, true).map((link) => link.text),
+    ).toEqual(["/w/my", "dir/a.js:1"]);
+  });
+
   it("reads no webpack position from a row the viewport cuts off", () => {
     expect(extractTerminalLinks("ERROR in ./src/index.js 5:0-30", undefined, true)).toEqual([
       { kind: "path", text: "./src/index.js", start: 9, end: 23 },
