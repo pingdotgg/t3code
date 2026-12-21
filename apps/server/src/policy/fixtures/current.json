@@ -141,6 +141,8 @@
       },
       "locked": true
     },
+    "tandemMemory": { "value": "", "locked": true },
+    "tandemMemoryEnabled": { "value": false, "locked": true },
     "teamRelayGoogleClientId": { "value": "", "locked": true },
     "teamRelayTruSphereUrl": { "value": "", "locked": true },
     "teamRelayUrl": { "value": "", "locked": true },

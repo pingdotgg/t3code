@@ -42,6 +42,7 @@ type MachineBetaSetting =
   | "backgroundCompactionEnabled"
   | "enableDesktopControl"
   | "desktopControlCarefulVoice"
+  | "tandemMemoryEnabled"
   | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
@@ -266,6 +267,25 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="desktopControlCarefulVoice"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {desktopControl.length === 0 ? null : (
+        <GroupedSection
+          key="tandem-memory"
+          title={m(msg`Beta: ${{ feature: m(msg("Tandem memory")) }}`)}
+          footer={m(
+            msg(
+              "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
+            ),
+          )}
+        >
+          {desktopControl.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="tandemMemoryEnabled"
             />
           ))}
         </GroupedSection>

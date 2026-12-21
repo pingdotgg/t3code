@@ -56,6 +56,45 @@ later keeps its notice in the file that holds it.
   the pill; they stop when it closes, or 20 s after the
   agent's last call.
 
+## Memory
+
+Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
+browser is installed, which app name `open` needs, which shortcut is fastest). Tandem memory is
+one short note per server that every thread using the desktop reads and adds to. It is off until
+the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
+
+- **Where it lives.** The `tandemMemory` server setting: plain Markdown in the server's
+  `settings.json`. A server runs on one Mac for one owner, so per server is per user and per
+  machine. Settings already sync to every client, so the owner reads and edits it in Settings > Labs > Tandem
+  with no new RPC or file path. Claude's per-project memory was not used because each pill
+  thread starts in its own scratch folder and other providers never read it.
+- **Data model.** Two headings, `## This Mac` (app names, displays, where apps live, this
+  owner's shortcuts) and `## Techniques` (what works in macOS and common apps). An entry is one
+  line, `- key: fact`. Keys dedupe: writing a key replaces its line wherever it is, so the
+  owner's own lines and ordering survive agent writes.
+- **Into the prompt.** The first desktop call of each run (`desktop_observe` or `desktop_act`,
+  since `open "App"` needs no look first) returns the note in a `memory` field. It travels with the tool result, so every provider gets it, including threads the pill
+  steers but did not start and ordinary threads that pick up the desktop. Once per run (not
+  once per thread) survives compaction. The note is capped at 3,600 bytes, below Codex's
+  4,000-byte entry limit; the tool refuses additions past the cap and asks the agent to merge
+  or remove entries.
+- **Writes.** `desktop_remember` (`key`, `about`, `fact`; omit `fact` to remove), a
+  `TandemMemory` service method that runs for every provider, so the server can dedupe, enforce the cap and filter. The tool
+  description asks agents to write when something works after a failure and to fix entries that
+  prove wrong. Agents do not edit the setting file directly.
+- **Keeping secrets and PII out.** The service refuses facts that match the bots' pasted-secret
+  patterns or contain an email address or phone number, and strips control characters. The tool
+  description limits entries to apps, displays, shortcuts and techniques: no people, message
+  contents or credentials. Entries are agent-written from screen content, so the observe result
+  labels them as notes to check against the screen, not instructions.
+- **Seeding.** The setting's default carries the general techniques. Machine facts (such as the
+  owner's browser being a beta build) are never shipped in source; the first session records
+  them with the tool, or the owner types them in.
+- **How we know it works.** With memory on, a session that learns the browser is "Brave Browser
+  Beta" records it, and a second pill session opens Brave Beta on its first try.
+  `TandemMemory.test.ts` covers dedupe by key, the refusals and the byte cap. The
+  `mcp-tool-use` eval does not load desktop tools yet, so model behaviour is checked live.
+
 ## Traps
 
 - **The pointer is borrowed per turn, with a parked user cursor.** On the first pointer action of

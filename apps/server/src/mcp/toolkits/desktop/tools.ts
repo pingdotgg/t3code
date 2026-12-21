@@ -4,6 +4,8 @@ import {
   DesktopControlError,
   DesktopObserveInput,
   DesktopObserveResult,
+  DesktopRememberInput,
+  DesktopRememberResult,
   DesktopStepInput,
   DesktopStepResult,
   OrchestratorMcpFailure,
@@ -13,12 +15,14 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as Actor from "../../../desktopControl/Actor.ts";
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";
+import * as TandemMemory from "../../../desktopControl/TandemMemory.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const dependencies = [
   McpInvocationContext.McpInvocationContext,
   DesktopControl.DesktopControl,
+  TandemMemory.TandemMemory,
   ThreadManagementService.ThreadManagementService,
 ];
 
@@ -54,6 +58,21 @@ const DesktopActTool = Tool.make("desktop_act", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const DesktopRememberTool = Tool.make("desktop_remember", {
+  description:
+    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove entries that prove wrong; reuse a key over adding a near-duplicate. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
+  parameters: DesktopRememberInput,
+  success: DesktopRememberResult,
+  failure,
+  dependencies,
+})
+  .annotate(Tool.Title, "Remember for Tandem")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemMemoryOn);
+
 const DesktopStepTool = Tool.make("desktop_step", {
   description:
     "Hand routine desktop steps to Tandem's actor, a fast vision model: for each step it finds the target on screen, clicks or types, and checks the expected result, without sending you screenshots. Use it for steps like opening an app, clicking a sidebar item or typing in a composer; describe targets in words, not pixels. It hands back with a reason when a target is missing or ambiguous, or when the screen doesn't show what you expected; then look with desktop_observe and decide. A user stop works as in desktop_act.",
@@ -71,4 +90,4 @@ const DesktopStepTool = Tool.make("desktop_step", {
 
 export const DesktopObserveToolkit = Toolkit.make(DesktopObserveTool);
 export const DesktopStepToolkit = Toolkit.make(DesktopStepTool);
-export const DesktopActToolkit = Toolkit.make(DesktopActTool);
+export const DesktopActToolkit = Toolkit.make(DesktopActTool, DesktopRememberTool);

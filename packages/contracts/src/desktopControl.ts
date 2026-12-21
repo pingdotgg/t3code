@@ -62,6 +62,8 @@ export const DesktopObserveResult = Schema.Struct({
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   /** Monotonic uptime in seconds when this frame was captured. */
   monotonicSeconds: Schema.optional(Schema.Number),
+  /** Tandem memory, when this is the turn's first desktop call. */
+  memory: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
     data: Schema.String,
@@ -95,6 +97,8 @@ export const DesktopActResult = Schema.Struct({
   results: Schema.Array(DesktopActLineResult),
   /** Why the batch ended early: the user stopped desktop control. */
   stopped: Schema.optional(Schema.String),
+  /** Tandem memory, when this is the turn's first desktop call. */
+  memory: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
 
@@ -164,6 +168,7 @@ export const DesktopStepResult = Schema.Struct({
   ),
   /** Why the batch ended early: the user stopped, steered or took the mouse. */
   stopped: Schema.optional(Schema.String),
+  memory: Schema.optional(Schema.String),
 });
 export type DesktopStepResult = typeof DesktopStepResult.Type;
 
@@ -191,6 +196,42 @@ export const DesktopControlError = Schema.Union([
   DesktopCommandError,
 ]);
 export type DesktopControlError = typeof DesktopControlError.Type;
+
+/**
+ * General techniques only: facts about one person's Mac never ship in source. Agents add those
+ * with `desktop_remember`, and the owner edits all of it in Settings > Labs > Tandem.
+ */
+export const TANDEM_MEMORY_DEFAULT = `## This Mac
+
+## Techniques
+- first-click-focus: The first click on an app that isn't in front often only brings it forward. Look again, then click.
+- slack-dm: In Slack, the fastest way into a DM is cmd+k, the person's name, then Return.
+- hub-thread-search: The Hub's sidebar has a thread search box at the top; typing there is faster than scrolling.
+- readable-labels: A label on a platter can be hard to read. Draw rect X Y W H fill #000000, then the label on it.
+`;
+
+export const TandemMemoryAbout = Schema.Literals(["this-mac", "technique"]);
+export type TandemMemoryAbout = typeof TandemMemoryAbout.Type;
+
+export const DesktopRememberInput = Schema.Struct({
+  key: Schema.String.annotate({
+    description: "Lowercase id with dashes, such as `browser`. An existing key is replaced.",
+  }),
+  about: Schema.optional(TandemMemoryAbout).annotate({
+    description:
+      "`this-mac`: this Mac's apps, displays and the owner's shortcuts. `technique` (default): works on any Mac.",
+  }),
+  fact: Schema.optional(Schema.String).annotate({
+    description: "One sentence, under 300 characters. Omit to remove the entry.",
+  }),
+});
+export type DesktopRememberInput = typeof DesktopRememberInput.Type;
+
+export const DesktopRememberResult = Schema.Struct({
+  /** The whole memory after the change. */
+  memory: Schema.String,
+});
+export type DesktopRememberResult = typeof DesktopRememberResult.Type;
 
 /**
  * Ids of messages the Tandem pill writes. MCP tools mint their own ids, so only the pill makes
