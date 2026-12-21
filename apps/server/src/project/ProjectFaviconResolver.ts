@@ -131,8 +131,12 @@ const JS_EXPRESSION_KEYWORDS = new Set([
   "yield",
 ]);
 const JS_STATEMENT_HEAD_KEYWORDS = new Set(["for", "if", "while", "with"]);
-// A fragment or element name; `<T,>`, `<T = X>` and `<T extends X>` open a generic arrow instead.
-const JSX_OPEN_RE = /<(?:>|[A-Za-z_$][\w$.:-]*(?![\w$.:-])(?!\s*(?:[,=]|extends\s)))/y;
+// A fragment or element name; `<T,>`, `<T = X>`, `<T extends X>` and `<const T,>` open a generic
+// arrow instead.
+const JSX_OPEN_RE = /<(?:>|(?!const\s)[A-Za-z_$][\w$.:-]*(?![\w$.:-])(?!\s*(?:[,=]|extends\s)))/y;
+const GENERIC_PARAMETERS_RE = /<[A-Za-z_$][\w$]*\s*>\s*\(/y;
+const RETURN_TYPE_RE = /\s*(?:=>|:)/y;
+const GENERIC_PARAMETER_LIST_SCAN_CHARS = 2000;
 // https://html.spec.whatwg.org/multipage/parsing.html#numeric-character-reference-end-state
 const HTML_C1_REPLACEMENTS: Readonly<Partial<Record<number, number>>> = {
   0x80: 0x20ac,
@@ -253,6 +257,25 @@ function regexLiteralEnd(source: string, start: number): number {
   return -1;
 }
 
+// `<T>(x: T) => T` and the call signature `<T>(x: T): T` are types: TSX rejects the first as
+// an expression. The parameter list is scanned a bounded distance so a stray `(` stays cheap.
+function isGenericFunctionType(source: string, start: number): boolean {
+  GENERIC_PARAMETERS_RE.lastIndex = start;
+  if (!GENERIC_PARAMETERS_RE.test(source)) return false;
+  const open = GENERIC_PARAMETERS_RE.lastIndex - 1;
+  const limit = Math.min(source.length, open + GENERIC_PARAMETER_LIST_SCAN_CHARS);
+  let depth = 0;
+  for (let index = open; index < limit; index++) {
+    const char = source[index];
+    if (char === "(") depth++;
+    else if (char === ")" && --depth === 0) {
+      RETURN_TYPE_RE.lastIndex = index + 1;
+      return RETURN_TYPE_RE.test(source);
+    }
+  }
+  return false;
+}
+
 // Replaces JS and JSX comments with a space, so a commented-out icon is not read as declared,
 // and reports where JSX tags open in the result: a `<link>` in a string or template is text.
 // `//` and `/*` are ordinary text inside strings, templates, regex literals and JSX text, so the
@@ -371,7 +394,12 @@ function scanJsSource(source: string): {
       JSX_OPEN_RE.lastIndex = index;
       if (char === "`") {
         stack.push({ kind: "template" });
-      } else if (char === "<" && expressionNext && JSX_OPEN_RE.test(source)) {
+      } else if (
+        char === "<" &&
+        expressionNext &&
+        JSX_OPEN_RE.test(source) &&
+        !isGenericFunctionType(source, index)
+      ) {
         openTag();
       } else if (char === "}" && frame.closesOnBrace && frame.depth === 0) {
         stack.pop();

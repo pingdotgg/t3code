@@ -357,8 +357,12 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
           `const open = "<!--";
 const hydration = /<!--\\$-->/;
 export const Root = () => <head><meta content="<!--" /><link rel="icon" href="/brand.svg" /></head>;`,
-          `const example = '<link rel="icon" href="/old.svg">';
+          `type Identity = <T>(x: T) => T;
+const example = '<link rel="icon" href="/old.svg">';
 export const Head = () => <link rel="icon" href="/brand.svg" />;`,
+          `type Identity = <T>(x: T) => T;
+export const Head = ({ width }: { width: number }) =>
+  width < 768 ? <link rel="icon" href="/brand.svg" /> : null;`,
           `const page = \`<!-- \${flag ? '<link rel="icon" href="/old.svg">' : ""} -->\`;
 export const Head = () => <link rel="icon" href="/brand.svg" />;`,
           `export const Root = () => <Layout head= /* site icon */ <link rel="icon" href="/brand.svg" /> />;`,
