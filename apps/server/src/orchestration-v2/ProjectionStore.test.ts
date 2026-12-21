@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
+  type OrchestrationV2AppThread,
   EventId,
   GuestShareId,
   CommandId,
@@ -10801,6 +10802,140 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       yield* applyRun("failed", NodeId.make("new-attempt-root"));
       yield* assertSummary(null, null);
     }),
+  );
+
+  it.effect(
+    "automatic usage-limit recovery offers main threads only, not subagents or delegates",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const now = yield* DateTime.now;
+        const parentThreadId = yield* addRolledBackRecoveryCandidate("limit-main-only-parent");
+        const addLimited = Effect.fnUntraced(function* (
+          suffix: string,
+          relation: Partial<OrchestrationV2AppThread>,
+        ) {
+          const threadId = ThreadId.make(`thread:${suffix}`);
+          const runId = RunId.make(`run:${suffix}`);
+          const rootNodeId = NodeId.make(`node:${suffix}`);
+          yield* store.apply({
+            id: EventId.make(`event:${suffix}:thread-created`),
+            type: "thread.created",
+            threadId,
+            occurredAt: now,
+            payload: {
+              createdBy: "agent",
+              creationSource: "mcp",
+              id: threadId,
+              projectId: ProjectId.make("project:limit-main-only"),
+              title: suffix,
+              providerInstanceId,
+              modelSelection,
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              branch: null,
+              worktreePath: null,
+              activeProviderThreadId: null,
+              lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+              forkedFrom: null,
+              createdAt: now,
+              updatedAt: now,
+              archivedAt: null,
+              settledOverride: null,
+              settledAt: null,
+              lastVisitedAt: null,
+              deletedAt: null,
+              ...relation,
+            },
+          });
+          const run = {
+            id: runId,
+            threadId,
+            ordinal: 1,
+            providerInstanceId,
+            modelSelection,
+            providerThreadId: null,
+            userMessageId: MessageId.make(`message:${suffix}`),
+            rootNodeId,
+            activeAttemptId: null,
+            status: "failed" as const,
+            requestedAt: now,
+            startedAt: now,
+            completedAt: now,
+            checkpointId: null,
+            contextHandoffId: null,
+          };
+          yield* store.apply({
+            id: EventId.make(`event:${suffix}:run-created`),
+            type: "run.created",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver,
+            providerInstanceId,
+            occurredAt: now,
+            payload: run,
+          });
+          yield* store.apply({
+            id: EventId.make(`event:${suffix}:limit`),
+            type: "turn-item.updated",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver,
+            occurredAt: now,
+            payload: {
+              id: TurnItemId.make(`item:${suffix}:limit`),
+              threadId,
+              runId,
+              nodeId: rootNodeId,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "failed",
+              title: "Usage limit reached",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "error",
+              failure: {
+                class: "usage_limit",
+                message: "Plan limit reached.",
+                resetAt: DateTime.formatIso(DateTime.add(now, { hours: 95 })),
+                code: null,
+                retryable: null,
+              },
+            },
+          });
+          return threadId;
+        });
+        const mainThreadId = yield* addLimited("limit-main-only:main", {});
+        const subagentThreadId = yield* addLimited("limit-main-only:subagent", {
+          lineage: {
+            parentThreadId,
+            relationshipToParent: "subagent",
+            rootThreadId: parentThreadId,
+          },
+        });
+        const delegatedThreadId = yield* addLimited("limit-main-only:delegated", {
+          delegatedFrom: {
+            environmentId: EnvironmentId.make("linked-environment"),
+            threadId: ThreadId.make("linked-parent"),
+            title: "Linked parent",
+          },
+        });
+        const offered = new Set(
+          (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: true })).map(
+            (row) => row.id,
+          ),
+        );
+        assert.deepEqual(
+          [mainThreadId, subagentThreadId, delegatedThreadId].filter((id) => offered.has(id)),
+          [mainThreadId],
+        );
+      }),
   );
 
   it.effect("projects one shared provider session into multiple thread bindings", () =>
