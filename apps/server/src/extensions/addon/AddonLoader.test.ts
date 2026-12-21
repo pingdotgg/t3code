@@ -19,6 +19,7 @@ import {
   lateExtensionRpcGroup,
   type AddonExpectation,
   type AddonManifest,
+  type WorkUpdateTokenRequest,
 } from "@t3tools/contracts";
 import { resetInstalledExtensionForTest } from "../../../../../packages/contracts/src/testing/extension.ts";
 import { EXTENSION_API_VERSION } from "@t3tools/extension-api";
@@ -26,6 +27,7 @@ import type {
   RegisterServerExtension,
   ServerExtensionContext,
 } from "@t3tools/extension-api/server";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareAddonVersions } from "@t3tools/shared/semver";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
@@ -930,6 +932,43 @@ describe("the private channel", () => {
           );
           assert.include(failure, { kind: "offline", status, origin: "storage" }, `HTTP ${status}`);
         }
+      }),
+    ),
+  );
+
+  it.live("asks for a Windows token on Windows, and reads TruSphere's 400 as an outage", () =>
+    withChannelDir((dir) =>
+      Effect.gen(function* () {
+        const feedUrl = yield* serveChannel(dir, behaviour());
+        const requests: Array<WorkUpdateTokenRequest> = [];
+        const onWindows = (answer: TokenAnswer) =>
+          liveChannel(VERSION).pipe(
+            Effect.flatMap((fetch) => fetch("manifest.json")),
+            Effect.provide(
+              Layer.merge(
+                Layer.succeed(
+                  WorkUpdateToken.WorkUpdateToken,
+                  WorkUpdateToken.WorkUpdateToken.of({
+                    issue: (request) => Effect.sync(() => (requests.push(request), answer)),
+                  }),
+                ),
+                FetchHttpClient.layer,
+              ),
+            ),
+            Effect.provideService(HostProcess.Platform, "win32"),
+            Effect.provideService(HostProcess.Architecture, "x64"),
+            Effect.exit,
+          );
+        assert.isTrue(Exit.isSuccess(yield* onWindows(granted(feedUrl))));
+        assert.deepStrictEqual(requests, [
+          { platform: "windows", arch: "x64", currentVersion: VERSION },
+        ]);
+        // A TruSphere that does not know the platform yet refuses the request; that must not revoke.
+        const old = yield* onWindows(refusedWith("error", 400)());
+        assert.include(Option.getOrUndefined(Exit.findErrorOption(old)), {
+          kind: "offline",
+          status: 400,
+        });
       }),
     ),
   );

@@ -1239,6 +1239,7 @@
   "90e97e0989724756": "Confidential",
   "9bbe808997205857": "Messaging",
   "c1313596bf193018": "Messaging isn't set up here",
+  "d4ede03ac2e46b2a": "Connect to a computer running The Hub that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "4cc2660f46ce0482": "Messaging is unavailable",
   "d9fb135d348fb75b": "Couldn't start the conversation.",
   "00b9eb5bde360a7a": "New message",
@@ -2411,7 +2412,13 @@
   "eaa192350a5a77de": "高速ワークツリーチェックアウト",
   "852caba091be79ab": "Mac では、すべてのファイルを書き込む代わりに、T3 ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
   "c873e51e3965beb2": "Desktop control",
-  "095c4015d3514e26": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
+  "9692f3ee02de4e1c": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
+  "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
+  "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
+  "f612e2a6bfb53f53": "Tandem answers on screen",
+  "06334bf0d65bd424": "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "バックグラウンド圧縮",
   "889c35cc22f62748": "MCP ゲートウェイ",
   "4674823505f89562": "エージェントは T3 Code を経由して HTTP MCP サーバーに接続します。T3 Code がサインインを行い、その情報をエージェントの設定に含めません。他の場所でサインインしたサーバーは、ここで改めてサインインします。開いているスレッドは、エージェントの再起動時に切り替わります。",
@@ -5759,6 +5766,26 @@
       }
     ]
   ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -7388,7 +7415,6 @@
   "90e678309899f113": "このシークレットリクエストはキャンセルされました。",
   "bdf742d23d47f761": "このシークレットリクエストは期限切れです。ボットにもう一度リクエストするよう頼んでください。",
   "b7b2d51080f983ad": "このシークレットリクエストは取り消されました：ボットがオフか削除されています。",
-  "045c9363e47784ef": "シークレットを保存できませんでした。もう一度お試しください。",
   "b4761d662bed1fc9": "最後の応答からフォークできません。",
   "7a852a806bf97a90": "このアカウントでは T3 Connect 経由でその環境に到達できませんでした。",
   "2cab5cc58b8bf952": "デバイスツールのバージョンはまだ確認されていません。",
@@ -14092,7 +14118,6 @@
     ["title"],
     "」を選びます。"
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "1d39176684bf17b3": "スキルの指示を挿入できませんでした。読み取り可能な完全なローカルスキルファイルを選択してください。",
   "184a922d82984a2b": "このスキルの指示を挿入すると、メッセージが長すぎて送信できなくなります。下書きを短くするか、短いスキルを選んでください。",
   "0a0aefcbfebac904": [["hop"], " · 失敗"],

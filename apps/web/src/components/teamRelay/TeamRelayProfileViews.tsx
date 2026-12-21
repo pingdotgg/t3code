@@ -633,7 +633,7 @@ export function ProfilePanelView(props: ProfilePanelViewProps) {
       ) : null}
       {!profile ? (
         <p className="border-t px-6 py-5 text-messaging-muted text-sm" data-profile-relay-only="">
-          <T>More about this person shows here when TruHub is connected to TruSphere.</T>
+          <T>More about this person shows here when The Hub is connected to TruSphere.</T>
         </p>
       ) : null}
     </div>

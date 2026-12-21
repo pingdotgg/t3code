@@ -199,7 +199,7 @@ export class BotService extends Context.Service<
     readonly answerOwnerGatewayOffer: (
       input: BotAnswerOwnerGatewayOfferInput,
     ) => Effect.Effect<BotMutationResult, BotError>;
-    /** The owner lets a bot made before it configure TruHub, or turns the offer down for good. */
+    /** The owner lets a bot made before it configure The Hub, or turns the offer down for good. */
     readonly answerConfigureTruHubOffer: (
       input: BotAnswerConfigureTruHubOfferInput,
     ) => Effect.Effect<BotMutationResult, BotError>;
@@ -736,7 +736,7 @@ const make = Effect.gen(function* () {
     const fullAccessOffer =
       input.toolPolicy.fullAccessOffer ??
       (existing === undefined ? ("not-offered" as const) : existing.toolPolicy.fullAccessOffer);
-    // A new Personal bot may configure TruHub for its owner; an older one waits for the offer.
+    // A new Personal bot may configure The Hub for its owner; an older one waits for the offer.
     const configureTruHub =
       input.toolPolicy.configureTruHub ??
       (existing === undefined

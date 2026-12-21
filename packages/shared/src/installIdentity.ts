@@ -1,33 +1,57 @@
 // This fork runs beside the official T3 Code install on one machine, so every name the two
 // would otherwise share (home, app identity, URL scheme, service, CLI, port, releases) lives here.
 export const INSTALL_IDENTITY = {
-  /** The name people see; it replaced the earlier name in 2026-12. */
-  productName: "TruHub",
+  /** The name people see since 2026-12; LEGACY_INSTALL_IDENTITY has the ids from before. */
+  productName: "The Hub",
+  /** Release file names, which must not contain spaces. */
+  artifactBaseName: "TheHub",
   /** Upstream's remote-access service, as people see it. */
-  connectProductName: "TruHub Connect",
+  connectProductName: "The Hub Connect",
+  homeDirName: ".thehub",
+  cliBinName: "thehub",
+  appId: "com.trulyfree.thehub",
+  urlScheme: "thehub",
+  devUrlScheme: "thehub-dev",
+  userDataDirName: "thehub",
+  devUserDataDirName: "thehub-dev",
   /**
-   * Install ids below still say trucode: existing installs keep their home, profile, keychain
-   * item (macOS and Linux key it on serviceName, the packaged app's package name), sign-ins,
-   * links and update feed only while these stay as they are.
+   * Still trucode: macOS and Linux key the keychain item on the packaged app's package name, so
+   * saved connections stay readable. Windows names its service folders after it too.
    */
+  serviceName: "trucode",
+  launchdLabel: "com.trulyfree.thehub.service",
+  defaultPort: 4773,
+  releaseRepository: "Truly-Free-Inc/t3code",
+  /** The Hub isn't on npm, so servers update with the app from releaseRepository, never npm's `t3`. */
+  npmPackage: null as string | null,
+  /** Telemetry needs T3CODE_TELEMETRY_KEY, which The Hub's builds don't ship, so its notices stay hidden. */
+  collectsUsageData: false,
+} as const;
+
+/**
+ * Install ids from before The Hub. The desktop app moves their data on first launch and keeps
+ * answering their links and CLI name for one release cycle.
+ */
+export const LEGACY_INSTALL_IDENTITY = {
   homeDirName: ".trucode",
   cliBinName: "trucode",
   appId: "com.trulyfree.trucode",
+  /** Also the desktop page's origin scheme: it keys the page's Local Storage and IndexedDB. */
   urlScheme: "trucode",
   devUrlScheme: "trucode-dev",
   userDataDirName: "trucode",
-  devUserDataDirName: "trucode-dev",
-  serviceName: "trucode",
   launchdLabel: "com.trulyfree.trucode.service",
-  defaultPort: 4773,
-  releaseRepository: "Truly-Free-Inc/t3code",
-  /** The phone app shipped to the stores as TruHub first; store IDs are permanent. */
-  mobileProductName: "TruHub",
-  mobileAppId: "com.trulyfree.truhub",
-  /** TruHub isn't on npm, so servers update with the app from releaseRepository, never npm's `t3`. */
-  npmPackage: null as string | null,
-  /** Telemetry needs T3CODE_TELEMETRY_KEY, which TruHub builds don't ship, so its notices stay hidden. */
-  collectsUsageData: false,
+} as const;
+
+/** Schemes whose links the desktop app opens: The Hub's and the legacy one. */
+export const APP_LINK_SCHEMES = [INSTALL_IDENTITY.urlScheme, LEGACY_INSTALL_IDENTITY.urlScheme];
+
+/** The phone app is The Hub too; it shipped to the stores as TruHub first, so its store ids and scheme are permanent. */
+export const MOBILE_IDENTITY = {
+  productName: "The Hub",
+  appId: "com.trulyfree.truhub",
+  urlScheme: LEGACY_INSTALL_IDENTITY.urlScheme,
+  devUrlScheme: LEGACY_INSTALL_IDENTITY.devUrlScheme,
 } as const;
 
 /** Where this fork's users go instead of upstream's site. */
@@ -38,7 +62,7 @@ export const FORK_LINKS = {
   installPs1: `https://raw.githubusercontent.com/${INSTALL_IDENTITY.releaseRepository}/main/scripts/install.ps1`,
   // The MIT license holds the fork's warranty and liability terms.
   license: `https://github.com/${INSTALL_IDENTITY.releaseRepository}/blob/main/LICENSE`,
-  // TruHub has no public store listing and, as it sends no telemetry, no privacy policy page, so the app hides the links that would lead to upstream's.
+  // The Hub has no public store listing and, as it sends no telemetry, no privacy policy page, so the app hides the links that would lead to upstream's.
   mobileApp: null as string | null,
   privacyPolicy: null as string | null,
 } as const;
@@ -48,7 +72,7 @@ export const FORK_LINKS = {
  * attribution). `brandText` leaves it as written and the brand check allows it.
  */
 export const FORK_ATTRIBUTION =
-  "TruHub is an unofficial fork of T3 Code. Not affiliated with T3 Tools, Inc.";
+  "The Hub is an unofficial fork of T3 Code. Not affiliated with T3 Tools, Inc.";
 
 const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -71,9 +95,11 @@ function patterns() {
   const connect = escapeRegExp(["T3", "Connect"].join(" "));
   // Only the bare site: app., nightly.app. and ingest. are functional endpoints, not pages.
   const siteUrl = `https?://(?:www\\.)?${escapeRegExp(["t3", "codes"].join("."))}(?![\\w.-]*\\w)`;
-  // This fork's own former name. Install ids keep it in lower case (~/.trucode, trucode://,
-  // com.trulyfree.trucode); the Linux desktop entry com.trulyfree.TruCode follows a dot.
-  const formerName = `(?<![\\w.])${["Tru", "Code"].join("")}(?!\\w)`;
+  // This fork's former names. Legacy install ids keep TruCode in lower case (~/.trucode,
+  // trucode://, com.trulyfree.trucode); identifiers such as configureTruHub follow a letter.
+  // The old app's prompt to move to The Hub (DesktopTheHubBridge) names it on purpose; it never
+  // runs in The Hub, whose app id differs.
+  const formerName = `(?<![\\w.])(?:${["Tru", "Code"].join("")}|${["Tru", "Hub"].join("")}(?! is now The Hub\\b))(?!\\w)`;
   brandPatterns = {
     rename: new RegExp(
       [

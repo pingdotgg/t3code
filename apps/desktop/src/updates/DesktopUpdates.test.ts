@@ -101,6 +101,22 @@ describe("DesktopUpdates", () => {
     ).pipe(Effect.provide(harness.layer));
   });
 
+  it.effect("stops checking its feed once The Hub is released", () => {
+    const harness = makeHarness({ theHubVersion: "0.4.0" });
+    return Effect.scoped(
+      Effect.gen(function* () {
+        const updates = yield* DesktopUpdates.DesktopUpdates;
+        yield* updates.configure;
+        const { checked, state } = yield* updates.check("web-ui");
+        assert.isTrue(checked);
+        assert.equal(harness.checkCount(), 0);
+        assert.deepStrictEqual(state.theHub, { version: "0.4.0", installing: false });
+        yield* updates.setTheHubInstalling(true);
+        assert.isTrue((yield* updates.getState).theHub?.installing);
+      }),
+    ).pipe(Effect.provide(harness.layer));
+  });
+
   it.effect("re-checks an offered update without announcing it again", () => {
     const harness = makeHarness();
 

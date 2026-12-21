@@ -29,6 +29,7 @@ const thread = { threadId: ThreadId.make("thread-a") };
 
 const setup = (options: {
   readonly enabled?: boolean;
+  readonly carefulVoice?: boolean;
   readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
@@ -59,7 +60,9 @@ const setup = (options: {
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
   const shell = { run: RunId.make("run-1"), running: true };
-  const sentTo: Array<{ threadId: string; text: string }> = [];
+  const sentTo: Array<{ threadId: string; text: string; revises?: boolean }> = [];
+  const voices: Array<boolean> = [];
+  const nudged: Array<string> = [];
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
   const replies: Array<string> = [];
@@ -77,6 +80,7 @@ const setup = (options: {
     openLauncher: Effect.void,
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
     reply: (text) => Effect.sync(() => void replies.push(text)),
+    voice: (careful) => Effect.sync(() => void voices.push(careful)),
     act: (steps) =>
       Effect.sync(() => {
         sent.push(steps);
@@ -86,7 +90,11 @@ const setup = (options: {
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
-    send: (threadId, text) => Effect.sync(() => void sentTo.push({ threadId, text })),
+    nudge: (threadId) => Effect.sync(() => void nudged.push(threadId)),
+    send: (threadId, text, revises) =>
+      Effect.sync(
+        () => void sentTo.push(revises ? { threadId, text, revises } : { threadId, text }),
+      ),
     launch: (text, like) =>
       Effect.sync(() => {
         launched.push({ text, like });
@@ -101,7 +109,10 @@ const setup = (options: {
     Layer.provide(Layer.succeed(DesktopControl.Turns, turns)),
     Layer.provide(Layer.succeed(ClickFinder.ClickFinder, finder)),
     Layer.provide(
-      ServerSettingsService.layerTest({ enableDesktopControl: options.enabled ?? true }),
+      ServerSettingsService.layerTest({
+        enableDesktopControl: options.enabled ?? true,
+        desktopControlCarefulVoice: options.carefulVoice ?? false,
+      }),
     ),
     Layer.provide(
       ServerConfig.layerTest(process.cwd(), { prefix: "t3-desktop-control-test-" }).pipe(
@@ -109,10 +120,144 @@ const setup = (options: {
       ),
     ),
   );
-  return { sent, interrupted, shell, captures, asked, sentTo, launched, statuses, replies, layer };
+  return {
+    sent,
+    interrupted,
+    shell,
+    captures,
+    asked,
+    sentTo,
+    launched,
+    statuses,
+    replies,
+    voices,
+    nudged,
+    layer,
+  };
 };
 
 describe("DesktopControl", () => {
+  it.effect("tells the helper whether to wait for finished sentences", () => {
+    const { voices, layer } = setup({ carefulVoice: true });
+    return Effect.gen(function* () {
+      yield* DesktopControl.DesktopControl;
+      yield* Effect.yieldNow;
+      expect(voices).toEqual([true]);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("an agent waiting for the rest of a request shows nothing under the pill", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const answers = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly text: string;
+      }>();
+      const { statuses, replies, layer } = setup({ prompts, runs, answers, carefulVoice: true });
+      const session = ThreadId.make("thread-new");
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", text: "Open the local" });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(answers, { threadId: session, text: "…" });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* TestClock.adjust("200 millis");
+        expect(replies).toEqual([]);
+        expect(statuses.at(-1)).toEqual({ working: false, text: "" });
+
+        // The rest arrives; a real answer ends with the usual word.
+        yield* Queue.offer(prompts, { kind: "prompt", text: "model on the Mac mini link." });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(answers, { threadId: session, text: "Done." });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* TestClock.adjust("200 millis");
+        expect(statuses.at(-1)).toEqual({ working: false, text: "Done" });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect(
+    "an agent still waiting after a few quiet seconds is asked to clarify, unless the user talks",
+    () =>
+      Effect.gen(function* () {
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const runs = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly status: OrchestrationV2RunStatus;
+        }>();
+        const answers = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }>();
+        const { nudged, layer } = setup({ prompts, runs, answers, carefulVoice: true });
+        const session = ThreadId.make("thread-new");
+        const waited = Effect.gen(function* () {
+          yield* Queue.offer(answers, { threadId: session, text: "…" });
+          yield* Effect.yieldNow;
+          yield* Queue.offer(runs, { threadId: session, status: "completed" });
+          yield* Effect.yieldNow;
+        });
+        yield* Effect.gen(function* () {
+          yield* DesktopControl.DesktopControl;
+          yield* Queue.offer(prompts, { kind: "prompt", text: "Open the" });
+          yield* Effect.yieldNow;
+          yield* waited;
+
+          // Still talking: each sound from the pill puts the question off.
+          yield* TestClock.adjust("3 seconds");
+          yield* Queue.offer(prompts, { kind: "heard" });
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("3 seconds");
+          expect(nudged).toEqual([]);
+
+          yield* TestClock.adjust("1 second");
+          expect(nudged).toEqual(["thread-new"]);
+
+          // The rest of the request arriving in time means no question at all.
+          yield* Queue.offer(prompts, { kind: "prompt", text: "the rollout" });
+          yield* Effect.yieldNow;
+          yield* waited;
+          yield* TestClock.adjust("2 seconds");
+          yield* Queue.offer(prompts, { kind: "prompt", text: "thread." });
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("10 seconds");
+          expect(nudged).toEqual(["thread-new"]);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("sends a request the pill resent whole as a revision of the session's last one", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const { sentTo, launched, layer } = setup({ prompts });
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", text: "Open the local" });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(prompts, {
+          kind: "prompt",
+          text: "Open the local model on Mac May's link.",
+          revises: true,
+        });
+        yield* Effect.yieldNow;
+        expect(launched).toEqual([{ text: "Open the local", like: undefined }]);
+        expect(sentTo).toEqual([
+          {
+            threadId: "thread-new",
+            text: "Open the local model on Mac May's link.",
+            revises: true,
+          },
+        ]);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("maps screenshot pixels to the display's global points and reports every line", () => {
     const { sent, layer } = setup({
       act: {
@@ -363,14 +508,14 @@ describe("DesktopControl", () => {
           Effect.provide(off.layer),
         ),
       );
-      expect(turnedOff.message).toContain("turned off in TruHub Settings");
+      expect(turnedOff.message).toContain("turned off in The Hub Settings");
       const notMac = yield* Effect.flip(
         DesktopControl.DesktopControl.pipe(
           Effect.flatMap((desktop) => desktop.act({ commands: "click 1 1" }, thread)),
           Effect.provide(linux.layer),
         ),
       );
-      expect(notMac.message).toContain("only when the TruHub server runs on macOS");
+      expect(notMac.message).toContain("only when The Hub server runs on macOS");
       expect(linux.sent).toEqual([]);
     });
   });

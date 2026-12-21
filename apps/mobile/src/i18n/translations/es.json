@@ -1273,6 +1273,7 @@
   "90e97e0989724756": "Confidential",
   "9bbe808997205857": "Messaging",
   "c1313596bf193018": "Messaging isn't set up here",
+  "d4ede03ac2e46b2a": "Connect to a computer running The Hub that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "4cc2660f46ce0482": "Messaging is unavailable",
   "d9fb135d348fb75b": "Couldn't start the conversation.",
   "00b9eb5bde360a7a": "New message",
@@ -2510,7 +2511,13 @@
   "eaa192350a5a77de": "Checkout rápido de worktrees",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "c873e51e3965beb2": "Desktop control",
-  "095c4015d3514e26": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
+  "9692f3ee02de4e1c": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
+  "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
+  "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
+  "f612e2a6bfb53f53": "Tandem answers on screen",
+  "06334bf0d65bd424": "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "Compactación en segundo plano",
   "889c35cc22f62748": "Pasarela MCP",
   "4674823505f89562": "Los agentes acceden a los servidores MCP HTTP a través de T3 Code, que inicia sesión en ellos y mantiene la sesión fuera de la configuración del agente. Los servidores con sesión iniciada en otro lugar vuelven a iniciarla aquí. Los hilos abiertos cambian cuando su agente se reinicia.",
@@ -6002,6 +6009,26 @@
       }
     ]
   ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
   "8c1d2bab52241228": [
     [
       "count",
@@ -7828,7 +7855,6 @@
   "90e678309899f113": "Esta solicitud de secreto se canceló.",
   "bdf742d23d47f761": "Esta solicitud de secreto caducó. Pide al bot que la vuelva a solicitar.",
   "b7b2d51080f983ad": "Esta solicitud de secreto se revocó: su bot está apagado o ya no existe.",
-  "045c9363e47784ef": "No se pudo guardar el secreto. Inténtalo de nuevo.",
   "b4761d662bed1fc9": "No se puede bifurcar desde la última respuesta.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
@@ -14864,7 +14890,6 @@
     ["title"],
     "»."
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
   "184a922d82984a2b": "Estas instrucciones de la habilidad harían que el mensaje fuera demasiado largo para enviarlo. Acorta el borrador o elige una habilidad más corta.",
   "0a0aefcbfebac904": [["hop"], " · Falló"],

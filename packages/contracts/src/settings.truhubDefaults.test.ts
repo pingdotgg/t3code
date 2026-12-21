@@ -14,7 +14,7 @@ const encodeSettings = Schema.encodeSync(ClientSettingsSchema);
 const decode = (stored: Record<string, unknown>) =>
   decodeSettings(migrateClientSettingsDefaults(stored));
 
-describe("TruHub's defaults", () => {
+describe("The Hub's defaults", () => {
   it("turns on the Labs features and titles threads with Claude Haiku", () => {
     expect(DEFAULT_SERVER_SETTINGS.guestSharingEnabled).toBe(true);
     expect(DEFAULT_SERVER_SETTINGS.threadGroupsEnabled).toBe(true);

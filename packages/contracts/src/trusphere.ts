@@ -3,7 +3,7 @@ import * as Schema from "effect/Schema";
 import { EnvironmentId, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /**
- * TruSphere HTTP contracts TruHub codes against (`https://trusphere.trulyfreehome.com/api/v1`).
+ * TruSphere HTTP contracts The Hub codes against (`https://trusphere.trulyfreehome.com/api/v1`).
  * As built, `/auth/relay/start?nonce&state&return` POSTs a Google ID token back to a loopback
  * `return`. The sign-in types here are the remote-safe code exchange that replaces it.
  */
@@ -40,7 +40,7 @@ export const TruSphereSignInStart = Schema.Struct({
 });
 export type TruSphereSignInStart = typeof TruSphereSignInStart.Type;
 
-/** `POST /auth/relay/exchange`, sent by the TruHub server over its own connection. */
+/** `POST /auth/relay/exchange`, sent by The Hub server over its own connection. */
 export const TruSphereSignInExchange = Schema.Struct({
   code: TrimmedNonEmptyString,
   state: TrimmedNonEmptyString,
@@ -99,7 +99,7 @@ export type TruSphereStepUpEnd = typeof TruSphereStepUpEnd.Type;
 
 /**
  * Enrolls a bot host under its owner (`POST /bots/computers/register` for VMs, the bot host
- * registry for TruHub servers). The token is one-use and cleared after registration.
+ * registry for The Hub servers). The token is one-use and cleared after registration.
  */
 export const TruSphereHostEnrollment = Schema.Struct({
   hostPubkey: Pubkey,

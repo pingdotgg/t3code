@@ -24,7 +24,7 @@ describe("scanBrandLeaks", () => {
   it("reports upstream names in shipped code with file and line", () => {
     const dir = outputDir({
       "assets/main.js": `a();\nb("${UPSTREAM} updates.");`,
-      "index.html": "<title>TruHub</title>",
+      "index.html": "<title>The Hub</title>",
       "settings.json": `{"home":"~/.trucode","scheme":"trucode://","label":"${FORMER} (Beta)"}`,
     });
     expect(scanBrandLeaks([dir])).toEqual([

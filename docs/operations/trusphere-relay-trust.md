@@ -1,7 +1,7 @@
 # Relay-trusted TruSphere binding: shared contract (2026-12-15)
 
-Decision (Braden, 2026-12-15): TruSphere trusts the team relay's word for which person a TruHub
-server key belongs to, so a person signed in to Messaging is connected to TruSphere without a
+Decision (Braden, 2026-12-15): TruSphere trusts the team relay's word for which person a server key of
+The Hub belongs to, so a person signed in to Messaging is connected to TruSphere without a
 second Google sign-in. Braden heard the case against (the relay becomes a path into TruSphere) and
 chose this. The Google bind path (`POST /api/v1/kev/bind`) stays as it is.
 
@@ -11,8 +11,8 @@ trusphere: `apps/api/src/services/trucode/RELAY_TRUST.md`; t3code: `docs/operati
 ## Parties
 
 - **Relay** (Truly-Free-Inc/team-relay): knows each person's verified Google email, role and device keys.
-- **TruHub server** (Truly-Free-Inc/t3code): holds the person's relay key (`team-relay-nostr-key`).
-- **TruSphere** (Truly-Free-Inc/trusphere): issues the binding token TruHub already sends as `X-Kev-Binding`.
+- **The Hub server** (Truly-Free-Inc/t3code): holds the person's relay key (`team-relay-nostr-key`).
+- **TruSphere** (Truly-Free-Inc/trusphere): issues the binding token The Hub already sends as `X-Kev-Binding`.
 
 ## 1. Relay: attestation key
 
@@ -43,7 +43,7 @@ trusphere: `apps/api/src/services/trucode/RELAY_TRUST.md`; t3code: `docs/operati
 
 ## 3. TruSphere: `POST /api/v1/trucode/bind-relay`
 
-- Request signed with NIP-98 by the TruHub server's relay key (same signing as `/kev/bind`).
+- Request signed with NIP-98 by The Hub server's relay key (same signing as `/kev/bind`).
 - Body: `{ "attestation": <event from step 2>, "deviceLabel"?: string }`.
 - Checks, all required, else 401/403 with a stable `code`:
   1. NIP-98 valid for this URL/method/body; signer = `p` tag (`RELAY_TRUST_KEY_MISMATCH`).
@@ -57,13 +57,13 @@ trusphere: `apps/api/src/services/trucode/RELAY_TRUST.md`; t3code: `docs/operati
 - On success: create a binding in the same store `/kev/bind` uses (so `X-Kev-Binding` works everywhere it
   does today, including the Work routes), with source `relay`, the device label, and **7-day** expiry.
   Reply exactly like `/kev/bind`: `{ success: true, data: { bindingToken, expiresIn } }`.
-- Renewal: the same route with a fresh attestation (TruHub does this automatically).
+- Renewal: the same route with a fresh attestation (The Hub does this automatically).
 - Bindings from either source stay revocable through the existing `/kev/devices` listing.
 - Audit-log every bind (user, key, source `relay`, relay URL, device label, outcome). Never log tokens.
 - Check: the routes Work calls must accept a binding without requiring `kev.proxy.enabled`. If any
-  TruHub-signed route other than `/kev/bind` and `/kev/systemone` checks the Kev flag, fix that too.
+  The Hub-signed route other than `/kev/bind` and `/kev/systemone` checks the Kev flag, fix that too.
 
-## 4. TruHub server
+## 4. The Hub server
 
 - After a successful relay sign-in, at startup, and whenever the binding is missing, expired,
   for a different key/TruSphere URL, or within the renewal window (for relay-sourced bindings: last 2 days):

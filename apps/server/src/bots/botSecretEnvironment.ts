@@ -62,7 +62,7 @@ export const botSecretNameRefusal = (name: string): string | undefined => {
     return "keyName must be UPPER_SNAKE_CASE, such as GRAFANA_API_KEY.";
   }
   if (RESERVED_NAMES.has(name) || RESERVED_PREFIXES.some((prefix) => name.startsWith(prefix))) {
-    return `${name} is reserved for the shell, git or TruHub itself. Pick a name of your own, such as GITHUB_SYNC_TOKEN.`;
+    return `${name} is reserved for the shell, git or The Hub itself. Pick a name of your own, such as GITHUB_SYNC_TOKEN.`;
   }
   return undefined;
 };
@@ -225,6 +225,6 @@ export const botSecretInstructions = (
     `These are environment variables in your shell this turn: ${secrets
       .map((secret) => `\`${secret.keyName}\` (for ${secret.approvedHost})`)
       .join(", ")}.`,
-    "Use them only by name, such as `$NAME`, and only with their host. Never print, echo or write a value, and never put one in a message, file or URL. TruHub shows any value that reaches output as `[secret:NAME]`.",
+    "Use them only by name, such as `$NAME`, and only with their host. Never print, echo or write a value, and never put one in a message, file or URL. The Hub shows any value that reaches output as `[secret:NAME]`.",
     "Git over https to a listed host signs in with its secret by itself, so `git fetch` and `git push` just work. Other tools take the variable per command, such as `GH_TOKEN=$NAME gh pr list`. `bot_secrets` lists these again. A missing one is asked for with `t3_bot_request_secret`.",
   ].join("\n\n");

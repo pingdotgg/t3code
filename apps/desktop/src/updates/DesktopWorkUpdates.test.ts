@@ -162,13 +162,13 @@ describe("DesktopUpdates in a Work build", () => {
   it("counts a download's 403 as the flag only when the feed's host refused", () => {
     const refusal = (url: string) => new Error(`Cannot download "${url}", status 403: Forbidden`);
     assert.equal(
-      DesktopWorkUpdateFeed.workFeedErrorOf(refusal(`${FEED}TruHub.zip`), "download", FEED)
+      DesktopWorkUpdateFeed.workFeedErrorOf(refusal(`${FEED}TheHub.zip`), "download", FEED)
         ?.problem,
       "disabled",
     );
     assert.isUndefined(
       DesktopWorkUpdateFeed.workFeedErrorOf(
-        refusal("https://storage.googleapis.com/bucket/TruHub.zip"),
+        refusal("https://storage.googleapis.com/bucket/TheHub.zip"),
         "download",
         FEED,
       ),

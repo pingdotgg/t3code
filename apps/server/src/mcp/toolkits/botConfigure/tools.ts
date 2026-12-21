@@ -76,7 +76,7 @@ const Change = Schema.Struct({
 const SettingsReadTool = Tool.make(SETTINGS_READ_TOOL, {
   ...shared,
   description:
-    "Read this TruHub server's settings, the same ones Settings changes. A secret shows only as `set` or `unset`. Pass `keys` to read only those. Client preferences kept in the browser are not here.",
+    "Read this server's settings, the same ones Settings changes. A secret shows only as `set` or `unset`. Pass `keys` to read only those. Client preferences kept in the browser are not here.",
   parameters: Schema.Struct({
     keys: Schema.optionalKey(Schema.Array(TrimmedNonEmptyString)),
   }),
@@ -92,7 +92,7 @@ const SettingsReadTool = Tool.make(SETTINGS_READ_TOOL, {
 const SettingsUpdateTool = Tool.make(SETTINGS_UPDATE_TOOL, {
   ...shared,
   description:
-    "Change this TruHub server's settings with a patch, exactly as Settings would: same keys, same checks. Omitted keys are unchanged; in keyed collections such as `mcpServers`, `null` removes an entry. A secret field takes only `{ secretRef, prefix? }` from the owner's secret card (`request_secret`), never a value. A bot's change is logged and its owner can undo it.",
+    "Change this server's settings with a patch, exactly as Settings would: same keys, same checks. Omitted keys are unchanged; in keyed collections such as `mcpServers`, `null` removes an entry. A secret field takes only `{ secretRef, prefix? }` from the owner's secret card (`request_secret`), never a value. A bot's change is logged and its owner can undo it.",
   parameters: Schema.Struct({
     patch: Schema.Record(Schema.String, Schema.Unknown),
     providerInstanceMutation: Schema.optionalKey(ProviderInstanceMutation),
@@ -173,7 +173,7 @@ const ConnectionStatusTool = Tool.make(CONNECTION_STATUS_TOOL, {
     IssueTrackerConnections.IssueTrackerConnections,
   ],
   description:
-    "List what this TruHub server is connected to: MCP servers and their sign-ins, Messaging and TruSphere, and issue trackers.",
+    "List what this server is connected to: MCP servers and their sign-ins, Messaging and TruSphere, and issue trackers.",
   success: Schema.Struct({
     mcpServers: Schema.Array(Schema.Struct({ name: Schema.String, signIn: Schema.String })),
     messaging: Schema.Struct({ state: Schema.String, account: Schema.NullOr(Schema.String) }),
@@ -235,7 +235,7 @@ const KeybindingRuleInput = Schema.Struct({
 const KeybindingsReadTool = Tool.make(KEYBINDINGS_READ_TOOL, {
   ...shared,
   dependencies: [...shared.dependencies, Keybindings.Keybindings],
-  description: "List TruHub's keyboard shortcuts as Settings → Keybindings shows them.",
+  description: "List The Hub's keyboard shortcuts as Settings → Keybindings shows them.",
   success: Schema.Struct({
     keybindings: Schema.Array(Schema.Unknown),
     issues: Schema.Array(Schema.Unknown),

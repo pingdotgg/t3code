@@ -4,20 +4,22 @@ Let your agents use your Mac like a person at the keyboard. They look at the scr
 
 ## Turn it on
 
-Tandem lets your agents see and use your Mac. It is in beta and works in the TruHub desktop app on a Mac.
+Tandem lets your agents see and use your Mac. It is in beta and works in The Hub desktop app on a Mac.
 
-1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub, then restart TruHub.
+1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for The Hub, then restart The Hub.
 2. Check **Settings → Labs → Tandem**. It's on by default, and you can turn it off there at any time.
 
 Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
 ## Ask from the pill
 
-Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
+Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of The Hub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
 
 - **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
 - **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").
 - **Talk instead of typing:** press the microphone. Listening stays on until you press it again. What you say is sent once you stop talking; the pill waits longer when you trail off mid-sentence ("the question was for…"). Speech is turned into text on your Mac.
+- **If it sends half a sentence:** turn on **Wait for finished sentences** under Tandem in Settings > Labs. The pill then sends a request only once you've finished the sentence and paused, and waits longer after "um", "and" or a comma. Press Return or the send button to send what you've said right away. If a request still goes out before you finish and you carry on within a few seconds, the whole thing is sent again as one request. The agent is told it replaces the cut-off one, and stops work on that one if it can. The cut-off message stays in the thread. Tandem starts on its best guess at what you mean while you're still talking, and adjusts or drops that work as the rest arrives. If it can't guess yet, nothing shows under the pill; once you've been quiet for a few seconds, it asks you a short question.
+- **Ask it to tell another thread:** "tell the rollout thread to update the waypoint" goes to that thread as your own message, so its agent acts on it without asking you to confirm there. Messages that agents send each other on their own still say they came from an agent.
 - **It speaks up only when it needs to:** when Tandem just does what you asked, the pill says Done. When you ask a question, or it needs something from you, a short answer is typed out under the pill. It stays until your next request or until you close the pill.
 
 The pill stays open until you close it, showing what the agent is doing. Drag it anywhere (dropping it near the top snaps to left, centre, or right along the top rail); double-click it to put it back at top centre. The agent can move it too, and clicks pass right through it when needed.
@@ -25,6 +27,22 @@ The pill stays open until you close it, showing what the agent is doing. Drag it
 ## Click by description (optional)
 
 With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Labs → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
+
+## Answers on screen (optional)
+
+The reply under the pill is small and easy to miss. Turn on **Settings → Labs → Tandem → Answers on screen**, and when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card right beside it, without covering what you're reading, and the pill shows just a short title. Short answers to general questions stay under the pill.
+
+## Memory (optional)
+
+Turn on **Settings → Labs → Tandem → Tandem memory** and agents stop relearning your Mac every time. Each agent reads a short note about your Mac when it starts using the desktop, and adds to it when it learns something, such as which browser you use, where an app's window usually is, or a faster shortcut. Every provider reads the same note.
+
+The note is shown right under the switch: read it, fix it or delete lines there. Each line is `- key: fact`. Under **This Mac** go your apps and setup; under **Techniques** go tips that work on any Mac. Agents won't save passwords, email addresses or phone numbers, but don't type personal details in yourself either.
+
+## Hand routine steps to a fast model (optional)
+
+Looking at screenshots is the slow, costly part of Tandem. With an **Actor model** set in **Settings → Labs → Tandem**, the thread's agent describes simple steps, such as "click Sam Rivera in the sidebar" or "type in the message composer", and a fast vision model finds them on screen, does them, and checks they worked. The agent still decides what to do. The actor hands back to it only when it can't find something or the screen doesn't show what the agent expected.
+
+The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
 ## What to know
 

@@ -1209,6 +1209,7 @@
   "90e97e0989724756": "Confidential",
   "9bbe808997205857": "Messaging",
   "c1313596bf193018": "Messaging isn't set up here",
+  "d4ede03ac2e46b2a": "Connect to a computer running The Hub that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "4cc2660f46ce0482": "Messaging is unavailable",
   "d9fb135d348fb75b": "Couldn't start the conversation.",
   "00b9eb5bde360a7a": "New message",
@@ -2401,7 +2402,13 @@
   "eaa192350a5a77de": "快速创建工作树",
   "852caba091be79ab": "在 Mac 上，从缓存在 T3 主目录中的工作副本克隆新的工作树，无需逐个写入每个文件。无法使用时改为 Git 的常规检出。关闭后会删除缓存。",
   "c873e51e3965beb2": "Desktop control",
-  "095c4015d3514e26": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
+  "9692f3ee02de4e1c": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
+  "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
+  "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
+  "f612e2a6bfb53f53": "Tandem answers on screen",
+  "06334bf0d65bd424": "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "ea84f97481237e43": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
   "bfe8496c33b2169d": "后台压缩",
   "889c35cc22f62748": "MCP 网关",
   "4674823505f89562": "智能体通过 T3 Code 访问 HTTP MCP 服务器，由 T3 Code 登录，并且不把登录信息放进智能体的配置。在别处登录过的服务器需要在这里重新登录。已打开的会话会在其智能体重启后切换。",
@@ -4757,7 +4764,7 @@
   "8952c7b5414527c2": "添加到消息",
   "6ea1dcffff0db492": "此消息中已有同名的密钥。",
   "f5a4f5ff72463432": "请使用字母、数字和下划线，并以字母或下划线开头。",
-  "045c9363e47784ef": "无法保存密钥，请重试。",
+  "045c9363e47784ef": "无法保存凭据。请重试。",
   "3e18133e696d7e8c": "作为文本粘贴",
   "f68ff0d3f701cb10": "私密保存",
   "be8d454af1a073e6": "密钥已从草稿中移除。请重新粘贴以重试。",
@@ -5569,6 +5576,26 @@
       "plural",
       {
         "other": ["尝试发送 ", ["count"], " 条消息"]
+      }
+    ]
+  ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
       }
     ]
   ],
@@ -7104,7 +7131,6 @@
   "90e678309899f113": "此凭据请求已取消。",
   "bdf742d23d47f761": "此凭据请求已过期。请让机器人重新请求。",
   "b7b2d51080f983ad": "此凭据请求已被撤销：其机器人已关闭或已删除。",
-  "045c9363e47784ef": "无法保存凭据。请重试。",
   "b4761d662bed1fc9": "无法从最后一条回复分叉。",
   "7a852a806bf97a90": "无法使用此账号通过 T3 Connect 访问该环境。",
   "2cab5cc58b8bf952": "尚未检查设备工具版本。",
@@ -13685,7 +13711,6 @@
     ["title"],
     "”。"
   ],
-  "3048db76201decac": "Connect to a TruHub server that has Messaging turned on. Its relay is set in Settings → Messaging on that computer.",
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "184a922d82984a2b": "插入这些技能说明会使消息过长而无法发送。请缩短草稿或选择更短的技能。",
   "0a0aefcbfebac904": [["hop"], " · 失败"],

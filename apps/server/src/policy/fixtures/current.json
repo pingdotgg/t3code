@@ -37,8 +37,11 @@
     "defaultTheme": { "value": "", "locked": true },
     "defaultThemeSetAt": { "value": "", "locked": true },
     "defaultThreadEnvMode": { "value": "worktree", "locked": true },
+    "desktopControlActorModelSelection": { "value": null, "locked": true },
+    "desktopControlCarefulVoice": { "value": false, "locked": true },
     "desktopControlClickFinderKey": { "value": "", "locked": true },
     "desktopControlClickFinderUrl": { "value": "", "locked": true },
+    "desktopControlPlannerModelSelection": { "value": null, "locked": true },
     "deviceHosts": {
       "value": [{ "kind": "ssh", "id": "mac-1", "label": "Mac 1", "target": "ci@mac-1" }],
       "locked": true
@@ -138,6 +141,9 @@
       },
       "locked": true
     },
+    "tandemMemory": { "value": "", "locked": true },
+    "tandemAnswerOnScreen": { "value": false, "locked": true },
+    "tandemMemoryEnabled": { "value": false, "locked": true },
     "teamRelayGoogleClientId": { "value": "", "locked": true },
     "teamRelayTruSphereUrl": { "value": "", "locked": true },
     "teamRelayUrl": { "value": "", "locked": true },

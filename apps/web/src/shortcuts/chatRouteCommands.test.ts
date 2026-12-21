@@ -17,7 +17,7 @@ import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/pro
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
-// These tests are about the classic sidebar, which TruHub's defaults replace with the boring one.
+// These tests are about the classic sidebar, which The Hub's defaults replace with the boring one.
 const CLASSIC_SIDEBAR_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false };
 function project(id: string): Project {
   return {

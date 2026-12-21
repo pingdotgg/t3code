@@ -96,6 +96,7 @@ export type T3McpToolSummaryAction =
   | "html-preview"
   | "html-render"
   | "desktop"
+  | "desktop-memory"
   | "send-to-user"
   | "feedback"
   | "tool-search";
@@ -488,6 +489,8 @@ const T3_MCP_TOOL_DEFINITIONS = {
   html_render: tool(["Render", "Rendering", "Rendered", "an HTML page"], "html-render"),
   desktop_observe: tool(["Look at", "Looking at", "Looked at", "your screen"], "desktop"),
   desktop_act: tool(["Use", "Using", "Used", "your screen"], "desktop"),
+  desktop_remember: tool(["Update", "Updating", "Updated", "Tandem memory"], "desktop-memory"),
+  desktop_step: tool(["Use", "Using", "Used", "your screen"], "desktop"),
   send_to_user: tool(["Send", "Sending", "Sent", "a message"], "send-to-user"),
   t3_feedback: tool(["Write", "Writing", "Wrote", "T3 feedback"], "feedback"),
   tool_search: tool(["Search", "Searching", "Searched", "T3 tools"], "tool-search"),

@@ -77,11 +77,19 @@ function unwrap(
   return { data: object, failed };
 }
 
-/** Which desktop tool a tool name is, if either. */
+/** Which desktop tool a tool name is, if any; `desktop_step` shows as act. */
 export function desktopToolOf(toolName: string | null | undefined): "observe" | "act" | null {
   const id = resolveT3McpToolId(toolName);
-  return id === "desktop_act" ? "act" : id === "desktop_observe" ? "observe" : null;
+  return id === "desktop_act" || id === "desktop_step"
+    ? "act"
+    : id === "desktop_observe"
+      ? "observe"
+      : null;
 }
+
+// A `desktop_step` step before its result names its action and target; after, its act lines.
+const stepLabel = (step: Record<string, unknown> | null) =>
+  [text(step?.action), text(step?.target) ?? text(step?.text)].filter(Boolean).join(" ");
 
 export function parseDesktopCall(
   tool: "observe" | "act",
@@ -99,10 +107,23 @@ export function parseDesktopCall(
           .map((line) => line.trim())
           .filter((line) => line !== "")
       : [];
-  const reported = Array.isArray(data?.results) ? data.results : [];
-  const lines = commands.map((line, index): DesktopCallLine => {
+  const steps = Array.isArray(args?.steps) ? args.steps : null;
+  const reported = Array.isArray(data?.results)
+    ? data.results
+    : Array.isArray(data?.steps)
+      ? data.steps
+      : [];
+  const labels =
+    steps === null
+      ? commands
+      : steps.map(
+          (step, index) =>
+            text(record(reported[index])?.line)?.replace(/\n/g, "; ") ?? stepLabel(record(step)),
+        );
+  const lines = labels.map((line, index): DesktopCallLine => {
     const entry = record(reported[index]);
-    const status = entry?.status;
+    // A step the actor handed back shows as failed, with its reason.
+    const status = entry?.status === "escalated" ? "failed" : entry?.status;
     const found = record(entry?.found);
     const x = finite(found?.x);
     const y = finite(found?.y);

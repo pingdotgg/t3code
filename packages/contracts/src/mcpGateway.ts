@@ -4,9 +4,9 @@ import { ForwardCompatibleArray, IsoDateTime, TrimmedNonEmptyString } from "./ba
 import { BotGateway, BotId } from "./bots.ts";
 
 /**
- * Bot Abilities over the TruSphere MCP gateway, shared by the TruHub server, the Bots UI and
+ * Bot Abilities over the TruSphere MCP gateway, shared by The Hub server, the Bots UI and
  * TruSphere. Types only: `GET/PUT /api/v1/bots/:id/abilities` and `.../abilities/validate`
- * carry them; TruSphere owns the policy intersection, TruHub only shows and edits it.
+ * carry them; TruSphere owns the policy intersection, The Hub only shows and edits it.
  */
 
 /** How far a bot may go with one ability. `read` exists only where `supportsReadOnly`. */

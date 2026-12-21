@@ -45,6 +45,8 @@ export const DesktopInk = Schema.Struct({
   textStyle: Schema.optional(Schema.String),
   font: Schema.optional(Schema.String),
   bold: Schema.optional(Schema.Boolean),
+  /** Text drawn with a thick contrasting outline instead of a box. */
+  outline: Schema.optional(Schema.Boolean),
   wrap: Schema.optional(Schema.Int),
   corner: Schema.optional(Schema.Int),
 });
@@ -62,6 +64,8 @@ export const DesktopObserveResult = Schema.Struct({
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   /** Monotonic uptime in seconds when this frame was captured. */
   monotonicSeconds: Schema.optional(Schema.Number),
+  /** Tandem memory, when this is the turn's first desktop call. */
+  memory: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
     data: Schema.String,
@@ -75,7 +79,7 @@ export const DesktopActInput = Schema.Struct({
   display: Schema.optional(DisplayIndex),
   commands: Schema.String.annotate({
     description:
-      'One command per line, run in order. Coordinates are pixels of the last desktop_observe screenshot of this display. Input: click [X Y] | double-click [X Y] | right-click [X Y] | middle-click [X Y] (omit X Y to click in place; repeated clicks at the same spot within double-click interval auto-increment click count for double/triple clicks) | move X Y [MS|fast|balanced|deliberate|@SPEED] (prefix + or - on X or Y for relative offset; click/move also take a JSON description like click "the Send button" when a click finder is set up) | speed fast|balanced|deliberate | angle DEG (-360..360 cursor tilt) | drag X1 Y1 X2 Y2 | hold mouse|right-mouse|middle-mouse|KEYS, then move to drag along any path or press/click with modifiers held | release | scroll up|down|left|right [N|Npx] [X Y] (pixel-smooth scrolling, preserves held modifiers) | type "text" (JSON string; uses keyboard layout keycodes; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12 right-shift right-opt right-ctrl right-cmd; modifiers cmd shift ctrl alt fn) | hotkey NAME (macOS system shortcut: spotlight spotlight_window mission_control application_windows show_desktop space_left space_right screenshot screenshot_region screenshot_to_clipboard screenshot_region_to_clipboard character_viewer look_up_word focus_menu_bar focus_dock focus_next_window focus_application_window focus_toolbar focus_floating_window focus_status_items focus_next_control toggle_full_keyboard_access toggle_dock_autohide toggle_voice_over previous_input_source next_input_source toggle_zoom zoom_in zoom_out toggle_zoom_smoothing invert_screen increase_contrast decrease_contrast help) | open "App Name" | wait SECONDS | sleep MS | confirm SECONDS X Y ["label"] (shows a floating countdown pill with Tab-to-continue) | confirm cancel | pill X Y | pill home. Drawing (persists per display until cleared; Liquid Glass platters are draggable and hover-dismissable): point X Y ["label"] | text X Y "words" | label X Y "words" [style largeTitle|title1|title2|title3|headline|body|callout|subheadline|footnote|caption1|caption2 | size N] [font "Name"] [bold|emphasized] [wrap W] (supports \\n and inline SF Symbols [[sf:symbol.name]]) | circle X Y R [fill C] | arc X Y R START END | arrow X1 Y1 X2 Y2 | line X1 Y1 X2 Y2 | polyline X1 Y1 X2 Y2 ... | highlight X Y W H | rect|box X Y W H [fill C] | platter X Y W H [tint C|none] [radius N] | pen|pen2..pen7|marker|eraser [C] [size N] [@SPEED] X1 Y1 [X2 Y2 ...] [+] (or `pen up [X Y]` for physics-brushed freehand raster ink traced by an ink nib) | clear [#id|NAME|all]. Colours C accept named colours, semantic AppKit colours (primary, secondary, tertiary, accent, link, separator, primaryfill), #RGB, #RRGGBB, or #RRGGBBAA.',
+      'One command per line, run in order. Coordinates are pixels of the last desktop_observe screenshot of this display. Input: click [X Y] | double-click [X Y] | right-click [X Y] | middle-click [X Y] (omit X Y to click in place; repeated clicks at the same spot within double-click interval auto-increment click count for double/triple clicks) | move X Y [MS|fast|balanced|deliberate|@SPEED] (prefix + or - on X or Y for relative offset; click/move also take a JSON description like click "the Send button" when a click finder is set up) | speed fast|balanced|deliberate | angle DEG (-360..360 cursor tilt) | drag X1 Y1 X2 Y2 | hold mouse|right-mouse|middle-mouse|KEYS, then move to drag along any path or press/click with modifiers held | release | scroll up|down|left|right [N|Npx] [X Y] (pixel-smooth scrolling, preserves held modifiers) | type "text" (JSON string; uses keyboard layout keycodes; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12 right-shift right-opt right-ctrl right-cmd; modifiers cmd shift ctrl alt fn) | hotkey NAME (macOS system shortcut: spotlight spotlight_window mission_control application_windows show_desktop space_left space_right screenshot screenshot_region screenshot_to_clipboard screenshot_region_to_clipboard character_viewer look_up_word focus_menu_bar focus_dock focus_next_window focus_application_window focus_toolbar focus_floating_window focus_status_items focus_next_control toggle_full_keyboard_access toggle_dock_autohide toggle_voice_over previous_input_source next_input_source toggle_zoom zoom_in zoom_out toggle_zoom_smoothing invert_screen increase_contrast decrease_contrast help) | open "App Name" | wait SECONDS | sleep MS | confirm SECONDS X Y ["label"] (shows a floating countdown pill with Tab-to-continue) | confirm cancel | pill X Y | pill home. Drawing (persists per display until cleared; Liquid Glass platters are draggable and hover-dismissable): point X Y ["label"] | text X Y "words" | label X Y "words" [style largeTitle|title1|title2|title3|headline|body|callout|subheadline|footnote|caption1|caption2 | size N] [font "Name"] [bold|emphasized] [outline] [wrap W] (supports \\n and inline SF Symbols [[sf:symbol.name]]) | callout X Y [W H] "words" [style S|size N] [tint C] (the words on a glass card Tandem sizes and places beside the box X Y W H, never over it; for answers about something on screen) | circle X Y R [fill C] | arc X Y R START END | arrow X1 Y1 X2 Y2 | line X1 Y1 X2 Y2 | polyline X1 Y1 X2 Y2 ... | highlight X Y W H | rect|box X Y W H [fill C] | platter X Y W H [tint C|none] [radius N] | pen|pen2..pen7|marker|eraser [C] [size N] [@SPEED] X1 Y1 [X2 Y2 ...] [+] (or `pen up [X Y]` for physics-brushed freehand raster ink traced by an ink nib) | clear [#id|NAME|all]. Colours C accept named colours, semantic AppKit colours (primary, secondary, tertiary, accent, link, separator, primaryfill), #RGB, #RRGGBB, or #RRGGBBAA.',
   }),
 });
 export type DesktopActInput = typeof DesktopActInput.Type;
@@ -95,8 +99,80 @@ export const DesktopActResult = Schema.Struct({
   results: Schema.Array(DesktopActLineResult),
   /** Why the batch ended early: the user stopped desktop control. */
   stopped: Schema.optional(Schema.String),
+  /** Tandem memory, when this is the turn's first desktop call. */
+  memory: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
+
+/** What the planner asks the actor to do (docs/internals/20_tandem-planner-actor.md). */
+export const DesktopStepAction = Schema.Literals([
+  "click",
+  "double-click",
+  "right-click",
+  "type",
+  "press",
+  "scroll",
+  "open",
+]);
+export type DesktopStepAction = typeof DesktopStepAction.Type;
+
+export const DesktopStep = Schema.Struct({
+  action: DesktopStepAction,
+  target: Schema.optional(
+    Schema.String.annotate({
+      description:
+        'What to act on, in words a person would use: "Sam Rivera in the Slack sidebar". Required for clicks. For type and scroll, the actor clicks it first; leave it out to type where focus is or scroll under the pointer.',
+    }),
+  ),
+  text: Schema.optional(
+    Schema.String.annotate({
+      description:
+        "type: the text (\n presses Return). press: keys such as cmd+t. open: the app name. scroll: up, down, left or right, with an optional count such as down 5.",
+    }),
+  ),
+  expect: Schema.optional(
+    Schema.String.annotate({
+      description:
+        'What the screen should show after this step, such as "the DM with Sam Rivera is open". The actor checks it and hands back when it does not match.',
+    }),
+  ),
+});
+export type DesktopStep = typeof DesktopStep.Type;
+
+export const DesktopStepInput = Schema.Struct({
+  display: Schema.optional(DisplayIndex),
+  steps: Schema.Array(DesktopStep).check(Schema.isMinLength(1)),
+});
+export type DesktopStepInput = typeof DesktopStepInput.Type;
+
+/** Why the actor handed a step back to the planner. */
+export const DesktopEscalationReason = Schema.Literals(["not-found", "ambiguous", "unexpected"]);
+export type DesktopEscalationReason = typeof DesktopEscalationReason.Type;
+
+export const DesktopStepOutcome = Schema.Struct({
+  step: Schema.Int,
+  status: Schema.Literals(["done", "escalated", "failed", "skipped"]),
+  /** The desktop_act line the step ran as. */
+  line: Schema.optional(Schema.String),
+  detail: Schema.optional(Schema.String),
+  /** Where the target was found, in the pixels of a desktop_observe screenshot of this display. */
+  found: Schema.optional(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
+  /** What the actor saw when it checked `expect`. */
+  observed: Schema.optional(Schema.String),
+  seconds: Schema.optional(Schema.Number),
+});
+export type DesktopStepOutcome = typeof DesktopStepOutcome.Type;
+
+export const DesktopStepResult = Schema.Struct({
+  steps: Schema.Array(DesktopStepOutcome),
+  escalation: Schema.optional(
+    Schema.Struct({ step: Schema.Int, reason: DesktopEscalationReason, detail: Schema.String }),
+  ),
+  /** Why the batch ended early: the user stopped, steered or took the mouse. */
+  stopped: Schema.optional(Schema.String),
+  memory: Schema.optional(Schema.String),
+});
+export type DesktopStepResult = typeof DesktopStepResult.Type;
 
 export class DesktopControlUnavailableError extends Schema.TaggedError<DesktopControlUnavailableError>()(
   "DesktopControlUnavailableError",
@@ -122,3 +198,45 @@ export const DesktopControlError = Schema.Union([
   DesktopCommandError,
 ]);
 export type DesktopControlError = typeof DesktopControlError.Type;
+
+/**
+ * General techniques only: facts about one person's Mac never ship in source. Agents add those
+ * with `desktop_remember`, and the owner edits all of it in Settings > Labs > Tandem.
+ */
+export const TANDEM_MEMORY_DEFAULT = `## This Mac
+
+## Techniques
+- first-click-focus: The first click on an app that isn't in front often only brings it forward. Look again, then click.
+- slack-dm: In Slack, the fastest way into a DM is cmd+k, the person's name, then Return.
+- hub-thread-search: The Hub's sidebar has a thread search box at the top; typing there is faster than scrolling.
+- readable-labels: A label on a platter can be hard to read. Draw rect X Y W H fill #000000, then the label on it.
+`;
+
+export const TandemMemoryAbout = Schema.Literals(["this-mac", "technique"]);
+export type TandemMemoryAbout = typeof TandemMemoryAbout.Type;
+
+export const DesktopRememberInput = Schema.Struct({
+  key: Schema.String.annotate({
+    description: "Lowercase id with dashes, such as `browser`. An existing key is replaced.",
+  }),
+  about: Schema.optional(TandemMemoryAbout).annotate({
+    description:
+      "`this-mac`: this Mac's apps, displays and the owner's shortcuts. `technique` (default): works on any Mac.",
+  }),
+  fact: Schema.optional(Schema.String).annotate({
+    description: "One sentence, under 300 characters. Omit to remove the entry.",
+  }),
+});
+export type DesktopRememberInput = typeof DesktopRememberInput.Type;
+
+export const DesktopRememberResult = Schema.Struct({
+  /** The whole memory after the change. */
+  memory: Schema.String,
+});
+export type DesktopRememberResult = typeof DesktopRememberResult.Type;
+
+/**
+ * Ids of messages the Tandem pill writes. MCP tools mint their own ids, so only the pill makes
+ * these, and a run that carries one is acting on the user's words.
+ */
+export const TANDEM_MESSAGE_ID_PREFIX = "desktop-pill:";

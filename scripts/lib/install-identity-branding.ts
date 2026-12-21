@@ -8,7 +8,7 @@ const TEST_MODULE = /\.(?:test|spec)\.[cm]?[jt]sx?(?:\?|$)/;
 
 /**
  * Rewrites upstream's product names and site links in every first-party module of a bundle
- * (see `brandText`), so the fork's builds say TruHub without editing upstream's copy. Shared by
+ * (see `brandText`), so the fork's builds say The Hub without editing upstream's copy. Shared by
  * the web (Vite) build and the server and desktop (tsdown) packs.
  */
 export function installIdentityBrandingTransform() {

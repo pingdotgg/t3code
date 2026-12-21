@@ -1,4 +1,4 @@
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -17,11 +17,19 @@ import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
 import { proxyRequest } from "./FrontendServer.ts";
 
 export const DESKTOP_HOST = "app";
-const DESKTOP_PRODUCTION_SCHEME = INSTALL_IDENTITY.urlScheme;
-const DESKTOP_DEVELOPMENT_SCHEME = INSTALL_IDENTITY.devUrlScheme;
+// The page keeps its legacy origin, which keys its Local Storage and IndexedDB.
+const DESKTOP_PRODUCTION_SCHEME = LEGACY_INSTALL_IDENTITY.urlScheme;
+const DESKTOP_DEVELOPMENT_SCHEME = LEGACY_INSTALL_IDENTITY.devUrlScheme;
 
 export function getDesktopScheme(isDevelopment: boolean): string {
   return isDevelopment ? DESKTOP_DEVELOPMENT_SCHEME : DESKTOP_PRODUCTION_SCHEME;
+}
+
+/** Schemes the OS hands to this app: The Hub's own, then the page's legacy one. */
+export function getDesktopLinkSchemes(isDevelopment: boolean): readonly [string, string] {
+  return isDevelopment
+    ? [INSTALL_IDENTITY.devUrlScheme, DESKTOP_DEVELOPMENT_SCHEME]
+    : [INSTALL_IDENTITY.urlScheme, DESKTOP_PRODUCTION_SCHEME];
 }
 
 export function getDesktopOrigin(isDevelopment: boolean): string {

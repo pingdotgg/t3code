@@ -130,9 +130,9 @@ describe.skipIf(posixShellRunner === null)("WSL runtime install script (executed
       archivePath,
       archiveSha,
       runtimeId,
-      runtimeParent: `${work}/home/.trucode/wsl-runtime`,
-      runtimeRoot: `${work}/home/.trucode/wsl-runtime/${runtimeId}`,
-      serverEntry: `${work}/home/.trucode/wsl-runtime/${runtimeId}/t3`,
+      runtimeParent: `${work}/home/.thehub/wsl-runtime`,
+      runtimeRoot: `${work}/home/.thehub/wsl-runtime/${runtimeId}`,
+      serverEntry: `${work}/home/.thehub/wsl-runtime/${runtimeId}/t3`,
       installScript,
       install: (archive?: string, sha?: string, t3Home?: string | null) =>
         runShell(installScript(archive, sha, t3Home)),

@@ -1569,7 +1569,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       `signs in with \`agy login\`, relays its plan list (on ${planStream}), and shows the chosen plan`,
       () =>
         Effect.gen(function* () {
-          const h = yield* makeHarness();
+          // agy 1.6 `login` writes its token under $HOME whatever --gemini-dir says.
+          const userHome = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+            prefix: "t3-agy-user-home-",
+          });
+          const h = yield* makeHarness({ environment: [{ name: "HOME", value: userHome }] });
           const nodePath = yield* HostProcess.ExecutablePath;
           const mockAgentPath = yield* h.path.fromFileUrl(
             new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
@@ -1594,6 +1598,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               `  read code; echo "code:$code" >> "$log"`,
               `  printf '\nSelect a plan for person@example.com:\n  1. Google AI Pro\n  2. Gemini Enterprise (example-project, global)\nEnter plan number (1-2, or q to cancel): '${planStream === "stderr" ? " >&2" : ""}`,
               `  read plan; echo "plan:$plan" >> "$log"`,
+              `  mkdir -p "$HOME/.gemini/antigravity-cli"`,
+              `  echo signed-in > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"`,
+              `  : > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"`,
               `  echo "Signed in as person@example.com."; exit 0`,
               "fi",
               "export T3_ACP_AGENT_VERSION=1.5.30",
@@ -1657,6 +1664,19 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             "code:4/0Ab-code",
             "plan:2",
           ]);
+          // ACP reads the sign-in from the profile, and the user's own agy sign-in stays put.
+          const acpDirectory = h.path.join(h.profileDirectory, "antigravity-acp");
+          expect(
+            (yield* h.fs.readFileString(
+              h.path.join(acpDirectory, "antigravity-oauth-token-unified"),
+            )).trim(),
+          ).toBe("signed-in");
+          expect(
+            yield* h.fs.exists(
+              h.path.join(acpDirectory, "antigravity-oauth-token-unified-session"),
+            ),
+          ).toBe(true);
+          expect(yield* h.fs.exists(h.path.join(userHome, ".gemini"))).toBe(false);
           const login = h.launches.find((launch) => launch.args[0] === "login");
           expect(login?.profileDirectory).toBe(h.profileDirectory);
           expect(login?.environment.SSH_CONNECTION).toBeTruthy();

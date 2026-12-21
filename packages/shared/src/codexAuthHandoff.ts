@@ -1,6 +1,6 @@
 import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
-import { INSTALL_IDENTITY } from "./installIdentity.ts";
+import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "./installIdentity.ts";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
 
@@ -78,8 +78,11 @@ export function readCodexAuthHandoff(value: string, development: boolean) {
     const url = new URL(value);
     if (
       value.length > 32_768 ||
-      url.protocol !==
-        (development ? `${INSTALL_IDENTITY.devUrlScheme}:` : `${INSTALL_IDENTITY.urlScheme}:`) ||
+      !(
+        development
+          ? [INSTALL_IDENTITY.devUrlScheme, LEGACY_INSTALL_IDENTITY.devUrlScheme]
+          : [INSTALL_IDENTITY.urlScheme, LEGACY_INSTALL_IDENTITY.urlScheme]
+      ).some((scheme) => url.protocol === `${scheme}:`) ||
       url.host !== "auth" ||
       url.pathname !== "/codex" ||
       url.username ||

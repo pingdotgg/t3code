@@ -153,8 +153,9 @@ describe("link round trips", () => {
     const path = promptLinkAppPath(link);
     expect(path).toBe("/env-1/mcp%3A1");
     const deepLink = promptLinkDeepLink(path!);
-    expect(deepLink).toBe("trucode://threads/env-1/mcp%3A1");
+    expect(deepLink).toBe("thehub://threads/env-1/mcp%3A1");
     expect(promptLinkAppPath(deepLink)).toBe(path);
+    expect(promptLinkAppPath("trucode://threads/env-1/mcp%3A1")).toBe(path);
   });
 
   it("opens an extension page from an app-scheme link (trucode://x/work/...)", () => {

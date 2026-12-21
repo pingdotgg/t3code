@@ -7,7 +7,7 @@ new systems; keep it in step when a decision below changes.
 
 ## Boundaries
 
-- **TruHub server** (`apps/server/src/teamRelay/`) is the only party with the person's Nostr
+- **The Hub server** (`apps/server/src/teamRelay/`) is the only party with the person's Nostr
   key. It signs and sends presence, typing and receipt events, receives other people's from the
   relay, and forwards decoded state to its clients over the existing chat subscription. Clients
   never see the key or raw events.
@@ -17,7 +17,7 @@ new systems; keep it in step when a decision below changes.
   computation live in `packages/client-runtime` so mobile can use them unchanged.
 - **Team Relay** (separate repo, `Truly-Free-Inc/team-relay`) decides who may send and read each
   event. It needs the changes in [Relay work](#relay-work-not-in-this-repo) before any of this is
-  visible to anyone; until then TruHub notices the refusal and stops sending.
+  visible to anyone; until then The Hub notices the refusal and stops sending.
 - **TruSphere** owns the people directory. See [Org info](#org-info-blocked-on-trusphere).
 
 ## Event kinds
@@ -97,7 +97,7 @@ receipts and forwards none, so you can't see others' receipts either.
 
 The relay refuses every kind not in `CHANNEL_CONTENT_KINDS` (`apps/relay/src/ingest.ts`), and
 `isEphemeralKind` is defined but unused. Until the relay changes, all three features are inert
-in production; TruHub treats an `OK false` for each kind as "unsupported" for the rest of the
+in production; The Hub treats an `OK false` for each kind as "unsupported" for the rest of the
 session and sends nothing more. The relay needs:
 
 1. **Ephemeral fan-out.** For kinds 20000–29999: authenticate as today, never `insertEvent`,
@@ -116,7 +116,7 @@ session and sends nothing more. The relay needs:
 ## Org info (profile cards)
 
 Profile cards follow the shared contract with TruSphere (`trucode.people.cards`): TruSphere owns
-the directory and each person's self-edited extras; TruHub only reads them through the server's
+the directory and each person's self-edited extras; The Hub only reads them through the server's
 TruSphere binding and never gives clients a TruSphere credential.
 
 - **Server** (`apps/server/src/teamRelay/TeamRelayPeople.ts`): one batched card lookup for
@@ -135,7 +135,7 @@ TruSphere binding and never gives clients a TruSphere credential.
 
 The relay refuses kind 30315 until it adds it next to 20315/20316/31013 (stored, replaced per
 author and `d`, readable by whoever may read the author's profile, left out of compliance export).
-Until then TruHub treats the refusal like the other kinds above: statuses still show from
+Until then The Hub treats the refusal like the other kinds above: statuses still show from
 TruSphere, they just don't change live.
 
 ## How we'll know it's right

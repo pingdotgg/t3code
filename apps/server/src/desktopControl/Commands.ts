@@ -114,6 +114,8 @@ export interface InkStyle extends InkColours {
   readonly size?: number | undefined;
   readonly font?: string | undefined;
   readonly bold?: boolean | undefined;
+  /** Text and labels without a box: a thick contrasting outline, readable over anything. */
+  readonly outline?: boolean | undefined;
   readonly wrap?: number | undefined;
   /** Platters: corner radius. */
   readonly corner?: number | undefined;
@@ -143,6 +145,14 @@ export type Ink = InkStyle &
         readonly end: number;
       }
     | { readonly shape: "label"; readonly at: Point; readonly text: string }
+    | {
+        /** Words on a glass card the helper sizes and places beside the anchor, never over it. */
+        readonly shape: "callout";
+        readonly at: Point;
+        readonly width: number;
+        readonly height: number;
+        readonly text: string;
+      }
   );
 
 export interface ParsedLine {
@@ -320,6 +330,8 @@ function style(
       i++;
     } else if ((word === "bold" || word === "emphasized") && allowed.type) {
       out.bold = true;
+    } else if (word === "outline" && allowed.on) {
+      out.outline = true;
     } else {
       if (color !== undefined) return `${verb} takes one colour; "${token}" is extra.`;
       color = colour(token);
@@ -844,6 +856,22 @@ function parseLine(line: string, bounds: Bounds): DesktopCommand | string {
         return { kind: "ink", ink: { shape: "point", at, text: said, ...paint } };
       }
       return { kind: "ink", ink: { shape: verb, at, text: said!, ...paint } };
+    }
+    case "callout": {
+      const match = /^(\S+)\s+(\S+)(?:\s+(\d+(?:\.\d+)?)\s+(\d+(?:\.\d+)?))?\s+(".*)$/.exec(rest);
+      const usage =
+        'callout takes X Y, an optional W H of the thing it is about, then a JSON string, such as callout 400 220 120 24 "Waiting on review".';
+      if (!match) return usage;
+      const at = point([match[1]!, match[2]!], 0, bounds);
+      if (typeof at === "string") return at;
+      const tail = splitWords(match[5]!);
+      const said = tail?.[0] === undefined ? undefined : quoted(tail[0]);
+      if (tail === undefined || said === undefined) return usage;
+      const paint = style(tail.slice(1), verb, { type: true, tint: true, corner: true });
+      if (typeof paint === "string") return paint;
+      const width = match[3] === undefined ? 0 : Number(match[3]);
+      const height = match[4] === undefined ? 0 : Number(match[4]);
+      return { kind: "ink", ink: { shape: "callout", at, width, height, text: said, ...paint } };
     }
     case "circle":
     case "arc": {

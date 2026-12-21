@@ -15,34 +15,59 @@ const SITE = ["https://t3", "codes"].join(".");
 const FORMER = ["Tru", "Code"].join("");
 
 describe("INSTALL_IDENTITY", () => {
-  it("shows TruHub while existing installs keep their data, keychain item, links and updates", () => {
-    expect(INSTALL_IDENTITY.productName).toBe("TruHub");
+  it("installs as The Hub but keeps the keychain item and update feed", () => {
     expect(INSTALL_IDENTITY).toMatchObject({
-      homeDirName: ".trucode",
-      cliBinName: "trucode",
-      appId: "com.trulyfree.trucode",
-      urlScheme: "trucode",
-      devUrlScheme: "trucode-dev",
-      userDataDirName: "trucode",
-      devUserDataDirName: "trucode-dev",
+      productName: "The Hub",
+      artifactBaseName: "TheHub",
+      homeDirName: ".thehub",
+      cliBinName: "thehub",
+      appId: "com.trulyfree.thehub",
+      urlScheme: "thehub",
+      devUrlScheme: "thehub-dev",
+      userDataDirName: "thehub",
+      devUserDataDirName: "thehub-dev",
       serviceName: "trucode",
-      launchdLabel: "com.trulyfree.trucode.service",
+      launchdLabel: "com.trulyfree.thehub.service",
       releaseRepository: "Truly-Free-Inc/t3code",
     });
+    expect(INSTALL_IDENTITY.artifactBaseName).not.toMatch(/\s/);
+  });
+});
+
+describe("findUpstreamBrandLeaks for TruHub", () => {
+  const TRUHUB = ["Tru", "Hub"].join("");
+  it("reports the TruHub name but not identifiers that contain it", () => {
+    const leaks = findUpstreamBrandLeaks(
+      `a("Open ${TRUHUB}.");b(policy.configure${TRUHUB});c("${TRUHUB}'s card")`,
+    );
+    expect(leaks.map((leak) => leak.match)).toEqual([TRUHUB, TRUHUB]);
+  });
+
+  it("allows only the old app's prompt to move to The Hub", () => {
+    expect(
+      findUpstreamBrandLeaks(
+        `a("${TRUHUB} is now The Hub");b("${TRUHUB} is now The Hub. Install The Hub now?")`,
+      ),
+    ).toEqual([]);
+    expect(
+      findUpstreamBrandLeaks(`a("${TRUHUB} is now The Hubble");b("${TRUHUB} is now ready")`).map(
+        (leak) => leak.match,
+      ),
+    ).toEqual([TRUHUB, TRUHUB]);
   });
 });
 
 describe("brandText", () => {
   it("renames the product and its remote-access feature", () => {
     expect(brandText(`${UPSTREAM} settings. Sign in to ${UPSTREAM_CONNECT}.`)).toBe(
-      "TruHub settings. Sign in to TruHub Connect.",
+      "The Hub settings. Sign in to The Hub Connect.",
     );
   });
 
   it("lists each rewrite at its place in the original text", () => {
     const text = `x ${UPSTREAM} y ${SITE}/download`;
     expect(brandEdits(text)).toEqual([
-      { start: 2, end: 2 + UPSTREAM.length, text: "TruHub" },
+      { start: 2, end: 2 + UPSTREAM.length, text: "The Hub" },
       { start: text.indexOf(SITE), end: text.length, text: FORK_LINKS.download },
     ]);
     expect(brandEdits("nothing to brand")).toEqual([]);
@@ -59,7 +84,7 @@ describe("brandText", () => {
     );
     expect(brandText(`${SITE}/terms-of-service#liability`)).toBe(FORK_LINKS.license);
     expect(brandText(`Created in [${UPSTREAM}](${SITE}).`)).toBe(
-      `Created in [TruHub](${FORK_LINKS.repository}).`,
+      `Created in [The Hub](${FORK_LINKS.repository}).`,
     );
   });
 
@@ -75,7 +100,7 @@ describe("brandText", () => {
   it("keeps the attribution line factual", () => {
     expect(FORK_ATTRIBUTION).toContain(UPSTREAM);
     expect(brandText(`About: ${FORK_ATTRIBUTION} ${UPSTREAM}`)).toBe(
-      `About: ${FORK_ATTRIBUTION} TruHub`,
+      `About: ${FORK_ATTRIBUTION} The Hub`,
     );
   });
 });

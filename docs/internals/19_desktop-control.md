@@ -24,8 +24,10 @@ later keeps its notice in the file that holds it.
 
 - **Tools.** `desktop_observe` (a screenshot of one display, the front app, the pointer and every
   ink mark) and `desktop_act` (one command per line). They live in the server so every client and
-  every provider gets them as MCP tools. The thread's own agent plans; frames go only to the
-  provider that thread already uses.
+  every provider gets them as MCP tools. The thread's own agent plans. Frames go to the
+  provider that thread uses, and, when the person sets an actor model, to that model's provider
+  too: `desktop_step` hands routine steps to it
+  ([20_tandem-planner-actor.md](20_tandem-planner-actor.md)).
 - **Helper.** `native/desktop-control/` (`DesktopControl.swift`, `PointerEngine.swift`,
   `CaptureEngine.swift`, `CursorEngine.swift`, `InkEngine.swift`, `BlossomView.swift`,
   `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped only in
@@ -54,6 +56,56 @@ later keeps its notice in the file that holds it.
   the pill; they stop when it closes, or 20 s after the
   agent's last call.
 
+## Answers on screen
+
+With `tandemAnswerOnScreen` on, the pill's prompt asks the agent to answer questions about something
+on screen with a `callout` beside it, and only a short title under the pill. As in Skydive, the
+words sit on a Liquid Glass card. The agent gives only the box of the thing asked about; the helper
+sizes the card to the words and places it beside that box (right, left, below, above), never over
+it, because models guessed platter sizes and empty space badly. Words go in the glass's content
+view, and platters sit at `zPosition` -1: platters are AppKit subviews whose layers stack above
+hand-added ink, so a label drawn on one rendered under the glass and blurred. Unboxed words with
+the default soft shadow blend into text behind them; `outline` is the option for those.
+
+## Memory
+
+Each Tandem thread used to start from zero and relearn this Mac through failed attempts (which
+browser is installed, which app name `open` needs, which shortcut is fastest). Tandem memory is
+one short note per server that every thread using the desktop reads and adds to. It is off until
+the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
+
+- **Where it lives.** The `tandemMemory` server setting: plain Markdown in the server's
+  `settings.json`. A server runs on one Mac for one owner, so per server is per user and per
+  machine. Settings already sync to every client, so the owner reads and edits it in Settings > Labs > Tandem
+  with no new RPC or file path. Claude's per-project memory was not used because each pill
+  thread starts in its own scratch folder and other providers never read it.
+- **Data model.** Two headings, `## This Mac` (app names, displays, where apps live, this
+  owner's shortcuts) and `## Techniques` (what works in macOS and common apps). An entry is one
+  line, `- key: fact`. Keys dedupe: writing a key replaces its line wherever it is, so the
+  owner's own lines and ordering survive agent writes.
+- **Into the prompt.** The first desktop call of each run (`desktop_observe` or `desktop_act`,
+  since `open "App"` needs no look first) returns the note in a `memory` field. It travels with the tool result, so every provider gets it, including threads the pill
+  steers but did not start and ordinary threads that pick up the desktop. Once per run (not
+  once per thread) survives compaction. The note is capped at 3,600 bytes, below Codex's
+  4,000-byte entry limit; the tool refuses additions past the cap and asks the agent to merge
+  or remove entries.
+- **Writes.** `desktop_remember` (`key`, `about`, `fact`; omit `fact` to remove), a
+  `TandemMemory` service method that runs for every provider, so the server can dedupe, enforce the cap and filter. The tool
+  description asks agents to write when something works after a failure and to fix entries that
+  prove wrong. Agents do not edit the setting file directly.
+- **Keeping secrets and PII out.** The service refuses facts that match the bots' pasted-secret
+  patterns or contain an email address or phone number, and strips control characters. The tool
+  description limits entries to apps, displays, shortcuts and techniques: no people, message
+  contents or credentials. Entries are agent-written from screen content, so the observe result
+  labels them as notes to check against the screen, not instructions.
+- **Seeding.** The setting's default carries the general techniques. Machine facts (such as the
+  owner's browser being a beta build) are never shipped in source; the first session records
+  them with the tool, or the owner types them in.
+- **How we know it works.** With memory on, a session that learns the browser is "Brave Browser
+  Beta" records it, and a second pill session opens Brave Beta on its first try.
+  `TandemMemory.test.ts` covers dedupe by key, the refusals and the byte cap. The
+  `mcp-tool-use` eval does not load desktop tools yet, so model behaviour is checked live.
+
 ## Traps
 
 - **The pointer is borrowed per turn, with a parked user cursor.** On the first pointer action of
@@ -70,7 +122,7 @@ later keeps its notice in the file that holds it.
   hand a `CGColor` to a layer, and its animation callbacks crashed `osascript`. The helper also
   needs an event tap and ScreenCaptureKit.
 - **Permissions follow the responsible app.** macOS checks Screen Recording and Accessibility
-  against TruHub when the desktop app started the server, or the terminal otherwise. The helper
+  against The Hub when the desktop app started the server, or the terminal otherwise. The helper
   inherits them; it needs no grants of its own.
 - **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
   observe result also lists the marks with their ids. The pill, its sibling shadow panel, the
@@ -83,6 +135,27 @@ later keeps its notice in the file that holds it.
   the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
   stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
+- **Volatile speech is never final, and result gaps are not silence.** Apple's `SpeechTranscriber`
+  reports the whole unfinished segment again with every volatile result, so sending volatile text
+  and clearing it produces a longer copy on the next result, not the rest of the sentence. Without
+  `.fastResults` its results come in bursts about 4 s apart while the person keeps talking, so a
+  timer on result gaps fires mid-sentence. It also puts a period on the words before a pause of a
+  second or two, mid-request too. With `desktopControlCarefulVoice` on, `VoiceEndpointing.swift`
+  sends only final text, after quiet measured on the microphone level, and asks the analyzer to
+  `finalize` when volatile text outlives a pause. A request is resent whole, as a `prompt` with
+  `revises`, when speech starts again after at most 4 s of quiet, or within 8 s of a request that
+  ended unfinished; the server restarts the session's running turn with it. Orchestration cannot
+  retract a message, so the cut-off one stays in the thread, and the new one says it replaces it. The same setting tells the agent to start on its best guess and let later
+  pieces steer it, and to answer a piece it can't guess from with only "…", which the pill never
+  shows; that turn ends with no status word. The pill reports `heard` at most once a second while
+  the user talks, and the server asks a waiting agent to clarify after 4 s without one.
+  `native/desktop-control/tests/run.sh` replays recorded sessions through both rules.
+- **What the pill asks for reaches other threads as the user's.** A `t3_thread_send` from a run
+  that carries a pill message is stored as the user's, with its sender thread kept, and
+  `withMessageSenderNote` tells the target's model it is the user's own. The test is the pill's
+  message id, which no MCP tool can mint, not the Tandem group: any agent can join a group with
+  `t3_thread_group`. Every other agent send still reads "not the user". Clients show it as the
+  user's message; web keeps an Open thread link to the sender, mobile does not.
 - **Keys go to the app, not the pill.** While the user types in the pill it holds the keyboard, so
   the agent's typing is posted to the front app's process instead of the HID tap.
 - **The pill and the menu bar item need a real app.** The helper runs as an accessory app, since a

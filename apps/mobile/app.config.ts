@@ -1,6 +1,6 @@
 import type { ExpoConfig } from "expo/config";
 
-import { brandText, INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { brandText, MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 
 import { BRAND_ASSET_PATHS } from "../../scripts/lib/brand-assets.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
@@ -113,12 +113,12 @@ function resolveAppVariant(value: string | undefined): AppVariant {
   }
 }
 
-// ── TruHub identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
+// ── The Hub identity (fork): overlays upstream's VARIANT_CONFIG and `config` so merges stay easy.
 // Extension and App Group IDs derive from the bundle ID. Builds run in TruSphere, not EAS: no
 // Expo owner or project, no OTA updates. Push config (APNs, google-services.json) is injected
 // at build time; nothing secret lives here.
 const TRUCODE_APPLE_TEAM_ID = "KB5THR54XV";
-// TruHub icons: the Truly Free mark on a hub tile. Rendered by scripts/export-truhub-icons.mjs.
+// The Hub icons: the Truly Free mark on a hub tile. Rendered by scripts/export-truhub-icons.mjs.
 const truHubAssets = (
   upstream: (typeof VARIANT_CONFIG)[AppVariant]["assets"],
   tile: "production" | "preview",
@@ -135,16 +135,16 @@ const truHubAssets = (
 });
 const TRUCODE_VARIANTS = {
   development: {
-    appName: `${INSTALL_IDENTITY.mobileProductName} Dev`,
-    applicationId: `${INSTALL_IDENTITY.mobileAppId}.dev`,
+    appName: `${MOBILE_IDENTITY.productName} Dev`,
+    applicationId: `${MOBILE_IDENTITY.appId}.dev`,
   },
   preview: {
-    appName: `${INSTALL_IDENTITY.mobileProductName} Preview`,
-    applicationId: `${INSTALL_IDENTITY.mobileAppId}.preview`,
+    appName: `${MOBILE_IDENTITY.productName} Preview`,
+    applicationId: `${MOBILE_IDENTITY.appId}.preview`,
   },
   production: {
-    appName: INSTALL_IDENTITY.mobileProductName,
-    applicationId: INSTALL_IDENTITY.mobileAppId,
+    appName: MOBILE_IDENTITY.productName,
+    applicationId: MOBILE_IDENTITY.appId,
   },
 } as const satisfies Record<AppVariant, { appName: string; applicationId: string }>;
 
@@ -207,15 +207,15 @@ function withTruCodeIdentity(upstream: ExpoConfig): ExpoConfig {
     extra: { ...upstream.extra, eas },
   });
 }
-// ── end TruHub identity ────────────────────────────────────────────────────────────────────
+// ── end The Hub identity ────────────────────────────────────────────────────────────────────
 
 const variant = withTruCodeVariant(VARIANT_CONFIG[APP_VARIANT]);
-// TruHub's own scheme per variant, for TruSphere's code-only sign-in return
+// The Hub's own scheme per variant, for TruSphere's code-only sign-in return
 // (`<scheme>://auth/trusphere-return?code=&state=`). Upstream's stays first: native code reads it.
 const TRUCODE_SCHEME = {
-  development: INSTALL_IDENTITY.devUrlScheme,
-  preview: `${INSTALL_IDENTITY.urlScheme}-preview`,
-  production: INSTALL_IDENTITY.urlScheme,
+  development: MOBILE_IDENTITY.devUrlScheme,
+  preview: `${MOBILE_IDENTITY.urlScheme}-preview`,
+  production: MOBILE_IDENTITY.urlScheme,
 }[APP_VARIANT];
 // Copied thread links open the app. app.t3.codes/.well-known lists every variant's identifiers.
 const HOSTED_APP_HOST = "app.t3.codes";

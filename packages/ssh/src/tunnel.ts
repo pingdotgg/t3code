@@ -9,7 +9,7 @@ import type {
 } from "@t3tools/contracts";
 import { waitForHttpReady as waitForHttpReadyShared } from "@t3tools/shared/httpReadiness";
 import { cliReleaseDownloadBaseUrl } from "@t3tools/shared/cliRelease";
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import {
   DATABASE_MIGRATION_PROGRESS_MESSAGE,
   DATABASE_MIGRATIONS_FINISHED_MESSAGE,
@@ -802,6 +802,11 @@ managed_server_running() {
   ! ps -ww -o args= -p "$$" >/dev/null 2>&1
 }`;
 
+// A host set up before the rename keeps its data: the new home links to the legacy one.
+const REMOTE_LEGACY_HOME_LINK_SCRIPT = `if [ ! -e "$HOME/${INSTALL_IDENTITY.homeDirName}" ] && [ ! -L "$HOME/${INSTALL_IDENTITY.homeDirName}" ] && [ -d "$HOME/${LEGACY_INSTALL_IDENTITY.homeDirName}" ] && [ ! -L "$HOME/${LEGACY_INSTALL_IDENTITY.homeDirName}" ]; then
+  ln -s ${LEGACY_INSTALL_IDENTITY.homeDirName} "$HOME/${INSTALL_IDENTITY.homeDirName}" 2>/dev/null || :
+fi`;
+
 // NFS-shared homes can link ~/.trucode to a directory that does not exist yet, and
 // mkdir -p fails with EEXIST on a dangling symlink, so create its target first.
 const REMOTE_ENSURE_T3_HOME_SCRIPT = `if [ -L "$HOME/${INSTALL_IDENTITY.homeDirName}" ] && [ ! -e "$HOME/${INSTALL_IDENTITY.homeDirName}" ]; then
@@ -814,6 +819,7 @@ const REMOTE_LAUNCH_SCRIPT = `set -eu
 # taking the lock, then exit without waiting for SSH to deliver EOF.
 {
 @@T3_NODE_ENV_SCRIPT@@
+${REMOTE_LEGACY_HOME_LINK_SCRIPT}
 STATE_KEY="$1"
 LAUNCHER_ID="\${2:-}"
 STATE_DIR="$HOME/${INSTALL_IDENTITY.homeDirName}/ssh-launch/$STATE_KEY"
@@ -1332,6 +1338,7 @@ exit 0
 `;
 
 const REMOTE_PAIRING_SCRIPT = `set -eu
+${REMOTE_LEGACY_HOME_LINK_SCRIPT}
 STATE_DIR="$HOME/${INSTALL_IDENTITY.homeDirName}/ssh-launch/@@T3_STATE_KEY@@"
 DEFAULT_SERVER_HOME="$HOME/${INSTALL_IDENTITY.homeDirName}"
 RUNNER_FILE="$STATE_DIR/run-t3.sh"

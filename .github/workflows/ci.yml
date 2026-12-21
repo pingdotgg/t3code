@@ -209,7 +209,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node apps/web/scripts/verify-eager-chunks.ts
 
-      # TruHub fork: an upstream sync must not bring T3 Code's name or site links into the build.
+      # The Hub fork: an upstream sync must not bring T3 Code's name or site links into the build.
       - name: Check the build for upstream branding
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: vp run brand:check

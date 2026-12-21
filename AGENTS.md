@@ -48,7 +48,7 @@ Of note: Most T3 Code contributions will come from T3 Code itself, often control
 ## The three ways to hurt yourself
 
 1. **Killing by pattern.** Never `pkill -f`, `pgrep | kill`, or `kill` a PID you found by matching a name, path, or worktree string. Your own agent process has this worktree's path in its argv, and this machine runs several other dev servers at once. Kill only a PID you captured at spawn, or the owner of your port from `ss -H -ltnp` after confirming `/proc/<pid>/cwd` is your worktree.
-2. **Writing to the live install.** `~/.t3/userdata` and `~/.trucode/userdata` (this fork's install; see [06_trucode-fork.md](docs/operations/06_trucode-fork.md)) are the developer's real databases, in use while you work. Reading or copying from them is fine. Never start a server against them, never open them read-write, never clean them up.
+2. **Writing to the live install.** `~/.t3/userdata`, `~/.thehub/userdata` and `~/.trucode/userdata` (this fork's install, before and after its first launch as The Hub; see [06_trucode-fork.md](docs/operations/06_trucode-fork.md)) are the developer's real databases, in use while you work. Reading or copying from them is fine. Never start a server against them, never open them read-write, never clean them up.
 3. **Baking in origins.** Never set `VITE_HTTP_URL` or `VITE_WS_URL` for dev. Dev is single-origin and Vite proxies `/api`, `/ws`, `/oauth`, and `/.well-known`. Setting them bakes localhost into the bundle and silently breaks every remote browser.
 
 ## Hit every surface
@@ -63,7 +63,7 @@ The most common defect in this repo is a change that works on the path you teste
 - **Contracts.** Wire changes go in `packages/contracts` so server, web, mobile, and desktop follow.
 - **Reverse states.** Every way in needs a way out and a way to see it (snooze/unsnooze, close/reopen). A one-way door is a bug.
 - **Connection modes.** Local, remote/relay, and tunnel; multi-device and multi-environment.
-- **Languages.** TruHub ships English only. Run `vp run i18n:generate` so catalogs stay in sync, but don't translate new copy; other locales fall back to English. See [14_i18n.md](docs/internals/14_i18n.md).
+- **Languages.** The Hub ships English only. Run `vp run i18n:generate` so catalogs stay in sync, but don't translate new copy; other locales fall back to English. See [14_i18n.md](docs/internals/14_i18n.md).
 - **Docs.** Check whether the change makes existing guidance inaccurate. Follow [Documentation](#documentation).
 
 ## Dev servers and test data

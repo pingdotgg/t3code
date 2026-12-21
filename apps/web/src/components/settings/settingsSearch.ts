@@ -737,6 +737,52 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "tandem-answer-on-screen",
+    title: msg("Answers on screen"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem answers on screen ink label arrow pill reply readable")],
+  },
+  {
+    id: "desktop-control-careful-voice",
+    title: msg("Wait for finished sentences"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [
+      msg(
+        "tandem pill voice speech dictation fragments pause silence partial sentence endpointing",
+      ),
+    ],
+  },
+  {
+    id: "tandem-memory",
+    title: msg("Tandem memory"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem memory remember learn notes mac apps shortcuts agents")],
+  },
+  {
+    id: "tandem-actor-model",
+    title: msg("Actor model"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [
+      msg("tandem actor model vision click type screenshot fast model api desktop control"),
+    ],
+  },
+  {
+    id: "tandem-planner-model",
+    title: msg("Planner model"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [msg("tandem planner model pill requests default model desktop control")],
+  },
+  {
     id: "voice-transcription-destination",
     title: msg("Transcribe with"),
     to: "/settings/voice",

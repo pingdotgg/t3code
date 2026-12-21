@@ -1,4 +1,5 @@
 import { ReadAloudPreference } from "./readAloud.ts";
+import { TANDEM_MEMORY_DEFAULT } from "./desktopControl.ts";
 import { WorkspaceProfile } from "./workspaceProfile.ts";
 import { EasDeviceHostConfigs, SimlockDeviceHostConfigs, SshDeviceHostConfigs } from "./device.ts";
 import {
@@ -444,7 +445,7 @@ export const MessagingConversationNotify = Schema.Literals(["all", "mentions", "
 export type MessagingConversationNotify = typeof MessagingConversationNotify.Type;
 
 /**
- * TruHub changes some defaults after people have saved settings. A device saves every client
+ * The Hub changes some defaults after people have saved settings. A device saves every client
  * setting, so a changed default would never reach it: each revision lists the old defaults it
  * replaced, and a stored value still equal to one is dropped once so the new default applies.
  */
@@ -493,7 +494,7 @@ export function migrateClientSettingsDefaults(
 }
 
 /**
- * TruHub titles threads and writes commit text with Claude Haiku. Without Claude, the first
+ * The Hub titles threads and writes commit text with Claude Haiku. Without Claude, the first
  * available text generator is used instead.
  */
 export const DEFAULT_TEXT_GENERATION_SELECTION: ModelSelection = {
@@ -745,7 +746,7 @@ export const ClientSettingsSchema = Schema.Struct({
   workspaceProfile: Schema.NullOr(WorkspaceProfile).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  /** The TruHub defaults these settings were upgraded to; see `migrateClientSettingsDefaults`. */
+  /** The Hub defaults these settings were upgraded to; see `migrateClientSettingsDefaults`. */
   defaultsRevision: Schema.Number.pipe(
     Schema.withDecodingDefault(Effect.succeed(CLIENT_SETTINGS_DEFAULTS_REVISION)),
   ),
@@ -1618,6 +1619,10 @@ export const ServerSettings = Schema.Struct({
   keepAwakeWhileAgentsWork: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Only while the server runs with the `desktop_control` feature flag. */
   enableDesktopControl: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
+  /** The pill sends speech only once the engine has finished a sentence and the speaker pauses. */
+  desktopControlCarefulVoice: Schema.Boolean.pipe(
+    Schema.withDecodingDefault(Effect.succeed(false)),
+  ),
   /**
    * A Holo-3.1 click finder behind an OpenAI-style API, such as `http://host:8091`; empty turns
    * off clicking by description. See docs/internals/19_desktop-control.md.
@@ -1626,6 +1631,25 @@ export const ServerSettings = Schema.Struct({
   desktopControlClickFinderKey: SettingsSecretValue.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
     secretSetting,
+  ),
+  /** Shares what Tandem threads learn about this Mac with later ones. Off until the owner turns it on. */
+  tandemMemoryEnabled: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Pill answers about something on screen are also drawn beside it. Off until the owner turns it on. */
+  tandemAnswerOnScreen: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
+  /** Markdown that agents read at their first look each turn; see TANDEM_MEMORY_DEFAULT. */
+  tandemMemory: Schema.String.pipe(
+    Schema.withDecodingDefault(Effect.succeed(TANDEM_MEMORY_DEFAULT)),
+  ),
+  /**
+   * The vision model that looks and clicks for `desktop_step`; null leaves the tool off. A model
+   * API from Settings > Providers. See docs/internals/20_tandem-planner-actor.md.
+   */
+  desktopControlActorModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** The model for threads the Tandem pill starts; null uses the default model. */
+  desktopControlPlannerModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
   ),
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
@@ -2477,8 +2501,14 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
+  desktopControlCarefulVoice: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
+  tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
+  tandemAnswerOnScreen: Schema.optionalKey(Schema.Boolean),
+  tandemMemory: Schema.optionalKey(Schema.String),
+  desktopControlActorModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  desktopControlPlannerModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),

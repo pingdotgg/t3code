@@ -58,7 +58,7 @@ if (import.meta.main) {
   }
   if (leaks.length > 0) {
     console.error(
-      `\n${leaks.length} upstream or former brand references reached the build. Write TruHub in this fork's copy, route upstream's copy through brandText (packages/shared/src/installIdentity.ts), hide the link, or, for a functional endpoint, allow it there with a reason.`,
+      `\n${leaks.length} upstream or former brand references reached the build. Write The Hub in this fork's copy, route upstream's copy through brandText (packages/shared/src/installIdentity.ts), hide the link, or, for a functional endpoint, allow it there with a reason.`,
     );
     process.exit(1);
   }

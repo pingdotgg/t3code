@@ -60,6 +60,6 @@ const manifest = await buildAddon({
 });
 if (values.sign) await signAddonDirectory(NodePath.resolve(outDir), privateKey);
 process.stdout.write(
-  `Built the ${manifest.id} add-on ${manifest.addonVersion} for TruHub ${manifest.truhubVersion}` +
+  `Built the ${manifest.id} add-on ${manifest.addonVersion} for The Hub ${manifest.truhubVersion}` +
     `${values.sign ? ", signed" : ", unsigned"}, in ${outDir}.\n`,
 );

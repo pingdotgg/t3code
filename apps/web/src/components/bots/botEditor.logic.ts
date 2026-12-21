@@ -93,7 +93,7 @@ export interface BotDraft {
    * its owner changes it here, so another edit leaves the server's stored state (and offer) alone.
    */
   readonly ownerGatewayChosen: boolean;
-  /** Let the bot change TruHub (settings, connections, its own setup) in its owner's turns. */
+  /** Let the bot change The Hub (settings, connections, its own setup) in its owner's turns. */
   readonly configureTruHub: boolean;
   /** Like `ownerGatewayChosen`: an older bot's unanswered offer stays until this is set here. */
   readonly configureTruHubChosen: boolean;
@@ -412,7 +412,7 @@ export const ownerGatewayOfferShown = (bot: Bot, canOperate: boolean) =>
   // Full access includes the gateway, so its offer goes first; one card at a time.
   bot.fullAccessOffer !== true;
 
-/** Like `ownerGatewayDraft`, for whether the bot may change TruHub. */
+/** Like `ownerGatewayDraft`, for whether the bot may change The Hub. */
 export const configureTruHubDraft = (
   stored: Bot["toolPolicy"]["configureTruHub"],
 ): Pick<BotDraft, "configureTruHub" | "configureTruHubChosen"> => ({
