@@ -85,6 +85,21 @@ export class WorkflowsApi extends Context.Service<
   }
 >()("@t3tools/web-effect/services/WorkflowsApi") {}
 
+/**
+ * A call's failure, a server crash included: the server's Die reaches the client as a defect,
+ * which a Query or Command never settles on.
+ */
+const requestError =
+  (operation: WorkflowsRequestError["operation"], runId?: string) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>) => {
+    const failed = (cause: unknown) =>
+      new WorkflowsRequestError({ operation, ...(runId === undefined ? {} : { runId }), cause });
+    return self.pipe(
+      Effect.mapError(failed),
+      Effect.catchDefect((defect) => Effect.fail(failed(defect))),
+    );
+  };
+
 const make = Effect.gen(function* () {
   const rpc = yield* T3Rpc.T3Rpc;
   const client = rpc.client;
@@ -109,43 +124,41 @@ const make = Effect.gen(function* () {
   const getRun = Effect.fn("WorkflowsApi.getRun")(function* (runId: string) {
     return yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsGet]({ runId })),
-      Effect.mapError((cause) => new WorkflowsRequestError({ operation: "getRun", runId, cause })),
+      requestError("getRun", runId),
     );
   });
 
   const about = Effect.fn("WorkflowsApi.about")(function* (input: WorkflowRunsAboutInput) {
     return yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsAbout](input)),
-      Effect.mapError((cause) => new WorkflowsRequestError({ operation: "about", cause })),
+      requestError("about"),
     );
   });
 
   const answer = Effect.fn("WorkflowsApi.answer")(function* (input: WorkflowAnswer) {
     yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsAnswer](input)),
-      Effect.mapError(
-        (cause) => new WorkflowsRequestError({ operation: "answer", runId: input.runId, cause }),
-      ),
+      requestError("answer", input.runId),
     );
   });
 
   const resume = Effect.fn("WorkflowsApi.resume")(function* (runId: string) {
     yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsResume]({ runId })),
-      Effect.mapError((cause) => new WorkflowsRequestError({ operation: "resume", runId, cause })),
+      requestError("resume", runId),
     );
   });
 
   const cancel = Effect.fn("WorkflowsApi.cancel")(function* (runId: string) {
     yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsCancel]({ runId })),
-      Effect.mapError((cause) => new WorkflowsRequestError({ operation: "cancel", runId, cause })),
+      requestError("cancel", runId),
     );
   });
 
   const getDefinitions = client.pipe(
     Effect.flatMap((c) => c[WS_METHODS.workflowsGetDefinition]({})),
-    Effect.mapError((cause) => new WorkflowsRequestError({ operation: "getDefinitions", cause })),
+    requestError("getDefinitions"),
   );
 
   const saveDefinition = Effect.fn("WorkflowsApi.saveDefinition")(function* (input: {
@@ -154,16 +167,14 @@ const make = Effect.gen(function* () {
   }) {
     return yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsSaveDefinition](input)),
-      Effect.mapError((cause) => new WorkflowsRequestError({ operation: "saveDefinition", cause })),
+      requestError("saveDefinition"),
     );
   });
 
   const deleteDefinition = Effect.fn("WorkflowsApi.deleteDefinition")(function* (name: string) {
     return yield* client.pipe(
       Effect.flatMap((c) => c[WS_METHODS.workflowsDeleteDefinition]({ name })),
-      Effect.mapError(
-        (cause) => new WorkflowsRequestError({ operation: "deleteDefinition", cause }),
-      ),
+      requestError("deleteDefinition"),
     );
   });
 

@@ -307,6 +307,22 @@ it.effect("a linked run the list leaves out stays answerable after its row is pi
   ),
 );
 
+it.effect("a run link the server crashed reading says why, rather than that it is not there", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Reading the run failed on the server.")).toExist();
+    yield* play.expect(Locator.text("This environment has no run with that link.")).toBeAbsent();
+    yield* play.click(HtmlLocator.role("button", { name: "Back to the list" }));
+    yield* play.expect(Locator.text("Reading the run failed on the server.")).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      workflowsApp("/workflows?run=gone", {
+        unreadable: { gone: "Reading the run failed on the server." },
+      }),
+    ),
+  ),
+);
+
 const paneWithoutRun = JSON.stringify([{ kind: "issue", key: "demo" }]);
 
 it.effect(

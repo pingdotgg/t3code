@@ -49,9 +49,16 @@ const compile = (tag: string) => {
   };
 };
 
+/** A defect a reply dies with to answer as a server whose handler crashed with `message`. */
+export class WsDefect extends Schema.TaggedError<WsDefect>()("WsDefect", {
+  message: Schema.String,
+}) {}
+const isWsDefect = Schema.is(WsDefect);
+
 /**
  * Answers a unary RPC on `host` and returns the payloads it was sent, in order. A reply that
- * fails answers with that error, as the server's declared failure.
+ * fails answers with that error, as the server's declared failure; one that dies with a
+ * `WsDefect` answers with that defect.
  */
 export const answer = <T extends WsTag>(
   host: FakeHost,
@@ -69,6 +76,11 @@ export const answer = <T extends WsTag>(
         onSuccess: (value) => socket.sendExitSuccess(request.id, encodeSuccess(value)),
         onFailure: (error) => socket.sendExitFail(request.id, encodeError(error)),
       }),
+      Effect.catchDefect((defect) =>
+        isWsDefect(defect)
+          ? Effect.sync(() => socket.sendExitDie(request.id, defect.message))
+          : Effect.die(defect),
+      ),
     );
   });
   return received;

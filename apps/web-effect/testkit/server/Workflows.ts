@@ -7,7 +7,7 @@ import {
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
+import { answer, subscription, WsDefect } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { WorkflowsState } from "../fixtures/Workflows.ts";
 import type { ServerContext } from "./Context.ts";
@@ -16,6 +16,8 @@ import type { ServerContext } from "./Context.ts";
 export interface WorkflowsOptions {
   /** No runs and an empty definitions folder unless set. */
   readonly state?: WorkflowsState;
+  /** Runs whose read crashes the server's handler with this message. */
+  readonly unreadable?: Readonly<Record<string, string>>;
   /** Run reads wait for `releaseRuns`, as a slow server's do. */
   readonly holdRuns?: boolean;
 }
@@ -78,6 +80,8 @@ export const install = (ctx: ServerContext, options: WorkflowsOptions = {}) => {
 
   const reads = answer(ctx.host, WS_METHODS.workflowsGet, ({ runId }) =>
     Effect.andThen(Deferred.await(runsHeld), () => {
+      const crash = options.unreadable?.[runId];
+      if (crash !== undefined) return Effect.die(new WsDefect({ message: crash }));
       const detail = details.get(runId);
       return detail === undefined ? Effect.fail(notFound(runId)) : Effect.succeed(detail);
     }),
