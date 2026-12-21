@@ -142,6 +142,8 @@ const RUST_PANIC_LOCATION_PATTERN = new RegExp(
 // ` ❯ tests/my dir/a.test.ts:3:13` and ` ❯ helper tests/my dir/util.ts:2:9`.
 const VITEST_FRAME_LOCATION_PATTERN =
   /^\s+❯ (?:[^\s/:]+ )?((?=[^\s:]*\/)(?=[^:]* )[^\s:"`<>](?:[^\s:"`<>]| (?! ))*:\d+:\d+)$/du;
+// SQLFluff heads each linted file with its path as given, e.g. `== [models/my dir/a.sql] FAIL`.
+const SQLFLUFF_FILE_PATTERN = /^== \[((?! )[^\]"`<>]+)\] (?:FAIL|PASS)$/du;
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 // The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
@@ -1259,6 +1261,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("--> ")
       ? null
       : RUSTC_LOCATION_PATTERN.exec(separatedLine);
+  const sqlfluffFile =
+    continues || !separatedLine.startsWith("== [")
+      ? undefined
+      : SQLFLUFF_FILE_PATTERN.exec(separatedLine)?.indices?.[1];
   const crystalFile =
     continues || !separatedLine.includes(" from ")
       ? null
@@ -1314,6 +1320,7 @@ function extractUnframedLinks(
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(dExceptionFile ? [dExceptionFile] : []),
       ...(rustcFile ? [rustcFile] : []),
+      ...(sqlfluffFile ? [{ 0: line.slice(...sqlfluffFile), index: sqlfluffFile[0] }] : []),
       ...(crystalFile ? [crystalFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
