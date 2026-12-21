@@ -303,7 +303,7 @@ describe("BotsSection", () => {
       runtimeMode: "full-access",
       toolPolicy: {
         mcpServers: [],
-        // A new personal bot gets full access, its owner's MCP gateway, and may set up TruHub.
+        // A new personal bot gets full access, its owner's MCP gateway, and may set up The Hub.
         allow: ["*"],
         deny: [],
         ownerGateway: { inherit: true, exclude: [], shareWithOthers: false },
@@ -769,7 +769,7 @@ describe("BotsSection", () => {
     });
   });
 
-  describe("set-up-TruHub offer for a bot made before the setting", () => {
+  describe("set-up-The Hub offer for a bot made before the setting", () => {
     // The server marks a Personal bot whose stored policy has no configureTruHub.
     const legacyBot: Bot = { ...personalBot, configureTruHubOffer: true };
     const answered = (accept: boolean): Bot => {
@@ -782,8 +782,8 @@ describe("BotsSection", () => {
         },
       };
     };
-    const offer = () => page.getByRole("region", { name: "Change TruHub offer" });
-    const theSwitch = () => page.getByRole("switch", { name: "Can set up TruHub for me" });
+    const offer = () => page.getByRole("region", { name: "Change The Hub offer" });
+    const theSwitch = () => page.getByRole("switch", { name: "Can set up The Hub for me" });
     const openAbilities = async () => {
       await userEvent.click(page.getByRole("button", { name: "Edit Scribe" }));
       await userEvent.click(page.getByRole("button", { name: "What it can use" }));

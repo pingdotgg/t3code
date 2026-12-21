@@ -42,6 +42,10 @@ import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
+import {
+  resolveProviderStatusCachePath,
+  writeProviderStatusCache,
+} from "../providerStatusCache.ts";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ModelCatalog from "@t3tools/provider-core/server/ModelCatalog";
@@ -547,10 +551,34 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             elicitation: { form: {} },
           },
         ]);
+      }),
+  );
 
+  it.effect.skipIf(windowsHost)(
+    "references linked global skills without widening permissions in any runtime mode",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped();
+        const skillSource = path.join(userHome, "dotfiles", "skills", "review");
+        const configSkills = path.join(userHome, ".gemini", "config", "skills");
+        yield* fs.makeDirectory(skillSource, { recursive: true });
+        yield* fs.writeFileString(path.join(skillSource, "SKILL.md"), "---\nname: review\n---\n");
+        yield* fs.makeDirectory(configSkills, { recursive: true });
+        yield* fs.symlink(skillSource, path.join(configSkills, "review"));
+        const h = yield* makeHarness({ environment: [{ name: "HOME", value: userHome }] });
+        const workspace = yield* fs.makeTempDirectoryScoped();
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
         // The agy CLI rejects `yolo` and `auto_edit`; it stays in `default` and T3 answers its requests.
         h.controls.selected = yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" });
-        for (const runtimeMode of ["full-access", "auto-accept-edits"] as const) {
+        for (const runtimeMode of [
+          "full-access",
+          "auto-accept-edits",
+          "auto",
+          "approval-required",
+        ] as const) {
           const requestsBefore = (yield* h.readRequests).length;
           const cliThreadId = ThreadId.make(`thread-antigravity-cli-${runtimeMode}`);
           const cliPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
@@ -569,12 +597,29 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             modelSelection,
             runtimePolicy: cliPolicy,
           });
+          // agy denies skill reads through profile config links that point outside --gemini-dir.
+          expect(
+            yield* decodeJson(
+              yield* fs.readFileString(path.join(h.profileDirectory, "config", "skills.json")),
+            ),
+          ).toEqual({
+            entries: [{ path: configSkills }],
+          });
+          expect(
+            yield* decodeJson(
+              yield* fs.readFileString(
+                path.join(h.profileDirectory, "antigravity-acp", "settings.json"),
+              ),
+            ),
+          ).not.toHaveProperty("permissions");
           expect(h.launches.at(-1)?.args).toEqual([
             "acp",
             "--gemini-dir",
             h.profileDirectory,
             "--app-data-dir",
             "antigravity-acp",
+            "--log-file",
+            expect.stringMatching(/[/\\]antigravity-acp[/\\]log[/\\]acp-server-t3-[^/\\]+\.log$/),
           ]);
           expect(
             (yield* h.readRequests)
@@ -821,6 +866,58 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
           status: "current",
           latestVersion: "1.5.18",
         });
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "a disabled instance does not pair the remembered PATH version with the managed runtime's update (#59214)",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const managedBehind: ProviderInstallState = {
+          ...outdatedManagedRuntime,
+          installedVersion: "1.5.26",
+          version: "1.6.0",
+        };
+        const h = yield* makeHarness({ installState: managedBehind });
+        h.controls.selected = {
+          ...(yield* h.makeExecutable("path-agy", { agentVersion: "1.6.0" })),
+          source: "path",
+          version: "1.6.0",
+          managedVersionDirectory: null,
+        };
+        yield* h.instance.snapshot.refresh;
+        const enabled = yield* h.instance.snapshot.getSnapshot;
+        expect(enabled.version).toBe("1.6.0");
+        expect(enabled.versionAdvisory?.status).not.toBe("behind_latest");
+        yield* writeProviderStatusCache({
+          filePath: yield* resolveProviderStatusCachePath({
+            cacheDir: config.providerStatusCacheDir,
+            instanceId: h.instance.instanceId,
+          }),
+          provider: enabled,
+        });
+
+        const disabled = yield* AntigravityDriver.create({
+          instanceId: h.instance.instanceId,
+          displayName: "Google test account",
+          enabled: false,
+          config: AntigravityDriver.defaultConfig(),
+          environment: [],
+        }).pipe(
+          Effect.provideService(
+            AntigravityInstallation.AntigravityInstallation,
+            makeTestInstallation(config.stateDir, {
+              state: Effect.succeed(managedBehind),
+              latestVersion: Effect.succeed("1.6.0"),
+            }),
+          ),
+        );
+        const snapshot = yield* disabled.snapshot.getSnapshot;
+        // The provider card draws the update arrow beside `snapshot.version`, so both must
+        // describe the same installation.
+        expect(snapshot.versionAdvisory?.currentVersion ?? snapshot.version).toBe(snapshot.version);
+        yield* h.assertClosed;
       }),
   );
 
@@ -1472,7 +1569,11 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       `signs in with \`agy login\`, relays its plan list (on ${planStream}), and shows the chosen plan`,
       () =>
         Effect.gen(function* () {
-          const h = yield* makeHarness();
+          // agy 1.6 `login` writes its token under $HOME whatever --gemini-dir says.
+          const userHome = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
+            prefix: "t3-agy-user-home-",
+          });
+          const h = yield* makeHarness({ environment: [{ name: "HOME", value: userHome }] });
           const nodePath = yield* HostProcess.ExecutablePath;
           const mockAgentPath = yield* h.path.fromFileUrl(
             new URL("../../../scripts/acp-mock-agent.ts", import.meta.url),
@@ -1497,6 +1598,9 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               `  read code; echo "code:$code" >> "$log"`,
               `  printf '\nSelect a plan for person@example.com:\n  1. Google AI Pro\n  2. Gemini Enterprise (example-project, global)\nEnter plan number (1-2, or q to cancel): '${planStream === "stderr" ? " >&2" : ""}`,
               `  read plan; echo "plan:$plan" >> "$log"`,
+              `  mkdir -p "$HOME/.gemini/antigravity-cli"`,
+              `  echo signed-in > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified"`,
+              `  : > "$HOME/.gemini/antigravity-cli/antigravity-oauth-token-unified-session"`,
               `  echo "Signed in as person@example.com."; exit 0`,
               "fi",
               "export T3_ACP_AGENT_VERSION=1.5.30",
@@ -1560,6 +1664,19 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
             "code:4/0Ab-code",
             "plan:2",
           ]);
+          // ACP reads the sign-in from the profile, and the user's own agy sign-in stays put.
+          const acpDirectory = h.path.join(h.profileDirectory, "antigravity-acp");
+          expect(
+            (yield* h.fs.readFileString(
+              h.path.join(acpDirectory, "antigravity-oauth-token-unified"),
+            )).trim(),
+          ).toBe("signed-in");
+          expect(
+            yield* h.fs.exists(
+              h.path.join(acpDirectory, "antigravity-oauth-token-unified-session"),
+            ),
+          ).toBe(true);
+          expect(yield* h.fs.exists(h.path.join(userHome, ".gemini"))).toBe(false);
           const login = h.launches.find((launch) => launch.args[0] === "login");
           expect(login?.profileDirectory).toBe(h.profileDirectory);
           expect(login?.environment.SSH_CONNECTION).toBeTruthy();

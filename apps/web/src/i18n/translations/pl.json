@@ -1,6 +1,4 @@
 {
-  "b8121b7a84d31032": "Bot zespołowy",
-  "8446f1c8af494108": "Bot osobisty",
   "a412efdadf33bfca": "Ten model obsługuje dźwięk. W ustawieniach głosu możesz włączyć oryginalne audio.",
   "86e2b95d33827ca8": "Ustawienia głosu",
   "fb3692e31c480e22": "Nagraj dźwięk",
@@ -1576,6 +1574,26 @@
         "many": ["Próbowano wysłać ", ["count"], " wiadomości"],
         "one": ["Próbowano wysłać ", ["count"], " wiadomość"],
         "other": ["Próbowano wysłać ", ["count"], " wiadomości"]
+      }
+    ]
+  ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
       }
     ]
   ],
@@ -3832,6 +3850,7 @@
   "bdf742d23d47f761": "Ta prośba o sekret wygasła. Poproś bota, aby poprosił ponownie.",
   "b7b2d51080f983ad": "Ta prośba o sekret została cofnięta: jej bot jest wyłączony lub usunięty.",
   "045c9363e47784ef": "Nie udało się zapisać sekretu. Spróbuj ponownie.",
+  "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
   "faf9a54c3da0cfa0": "Hub urządzeń",
@@ -4370,10 +4389,6 @@
   "b194c0c461e28712": ["Opinia wysłana do OpenAI.\n\nIdentyfikator wątku: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać opinii do OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Wystąpił błąd.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " d."],
   "99176868269d7231": "Więcej",
   "768276567a03861e": "Dokończ",
   "9d8419ae066f8832": "Zmień kolejność",
@@ -7471,8 +7486,8 @@
   "abd95723403df0ca": ["Nowy wątek w ", ["project"]],
   "7ad1ff3a368cfe88": "Nowy wątek w...",
   "571ffaa4bc0b1432": "Nowy wątek bez projektu",
-  "4527960dfc3ee113": "Ask TruHub on this Mac",
-  "0ae8d138dfebf651": "Opens the pill to type or talk to an agent that uses your Mac",
+  "38273cccd8d34b87": "Ask Tandem",
+  "9085b9054403e38d": "Opens the pill to type or talk to Tandem, an agent that uses your Mac",
   "9a9813c9ac981d18": "Klasyfikuj zgłoszenie",
   "e11e974339bb75ad": "Agent bada problem z T3 Code i pomaga utworzyć zgłoszenie",
   "f6386ab1adfc0f0a": "Znajdź w bieżącym wątku",
@@ -8775,6 +8790,7 @@
   "58be89b53188dea6": "To trwale czyści historię konwersacji tego wątku.",
   "2713f967f437f01d": "Nie udało się usunąć wątku",
   "2a75a0477e58f02c": ["Projekty: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Szukaj projektów",
   "c5411f9b4e5753a8": "Szukaj projektów...",
   "a39800db88f2d5c6": ["Ustawienia projektu dla ", ["project"]],
@@ -10531,6 +10547,8 @@
   "cd4d7b3556bc9fdf": "Wklejony obraz nie został jeszcze w pełni skopiowany. Wklej go ponownie za chwilę.",
   "3a630343c380cc91": "Wyjścia terminala nie można dodać do odpowiedzi na pytanie.",
   "f18898795b277134": "Najpierw odpowiedz na pytanie albo je odrzuć, a następnie dodaj je do czatu.",
+  "f375755981ab2e2b": "Przed wysłaniem usuń duplikaty nazw kluczy.",
+  "32137d14e14a2f21": "Przed wysłaniem zabezpiecz lub usuń oczekujące klucze.",
   "8178a60ae9696668": "Zaktualizuj ten serwer, aby wysyłać pliki z odpowiedziami na pytania",
   "ed9c6eb7c5321dcf": "Załącz ponownie przerwany plik albo usuń go",
   "9c1fd8d1616cfe23": "Załącz ponownie przerwane pliki albo usuń je",
@@ -10552,6 +10570,8 @@
   "bbe74fb72b580e54": "Nie udało się dodać folderu",
   "3d8f1885a3a44cc6": "Foldery można przywoływać tylko na serwerze działającym na tym komputerze",
   "06b27eebdd3f33be": "Nie udało się otworzyć wyboru folderu",
+  "107939c6a1f8b95e": "Ta odpowiedź wymaga wyboru. Po udzieleniu odpowiedzi sprawdź wklejone klucze w wersji roboczej.",
+  "ceb38970ff933095": "Nie udało się zabezpieczyć wszystkich kluczy. Spróbuj ponownie.",
   "e09777ac514010b6": "Wczytywanie kontekstu wątku…",
   "479375e8d537cea3": [
     [
@@ -10586,6 +10606,8 @@
   "dda50387fe076103": "Wybierz projekt powyżej, aby rozpocząć wątek",
   "94722bcbd8fb621e": "Włącz dostawcę w Ustawieniach, aby wysłać wiadomość",
   "aa043d5d3cbc027c": "Użyj sugerowanego promptu",
+  "6f4555929091e289": "Zabezpiecz klucz",
+  "c26bcadea290b1d5": ["Zabezpiecz wszystkie (", ["count"], ")"],
   "f8f53a7be3e36bb7": [
     "Przełącz na",
     " ",
@@ -10706,7 +10728,6 @@
   "0ebf9046d78c81e0": "Załącz pliki lub folder",
   "3e04fb123bbf31b4": "Nie udało się zapisać załącznika szkicu lokalnie; może zostać utracony przy nawigacji.",
   "81709882b9996586": "Załącz pliki",
-  "4b560e8031503fc3": "Załącz pliki lub folder",
   "5f1018e6ac1d0b37": "Pliki…",
   "5170ee5a3814cc69": "Folder…",
   "7f8baa751c911108": "Szczegóły informacji",
@@ -11171,7 +11192,6 @@
   "1b701d046029f013": "Nie można otworzyć pliku w przeglądarce",
   "e302f2ff8b95e12b": "Nie udało się skopiować ścieżki względnej",
   "62464c2e857ca14f": "Nie udało się skopiować pełnej ścieżki",
-  "b0f0eb1ac68d5dc8": "Clipboard API jest niedostępne.",
   "c0da2587fc795ced": "Podejrzyj multimedia",
   "ca22903258f8a238": "Otwórz w zintegrowanej przeglądarce",
   "46377bad527326ed": "Pobierz",
@@ -11281,42 +11301,6 @@
   "af6bc7ae73374c91": "Wczytywanie historii pracy",
   "015a485547489ae6": "Nie ma jeszcze wiadomości",
   "70267e0b78c1df51": "Wyślij wiadomość, aby rozpocząć rozmowę.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokenów"
-  ],
-  "1ef62b9636671aea": [
-    "Skompaktowano kontekst ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokenów"
-  ],
   "5e304d3afa0b58f1": "Ucięte przez sterowanie",
   "a060187e70ab99ff": "Nowy model",
   "9c02cb24883723b8": "Nowy",
@@ -11401,6 +11385,11 @@
   "c49793ad30124210": "Zmaksymalizuj panel",
   "624adfca6a962529": ["Przywróć rozmiar panelu (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maksymalizuj panel (", ["shortcut"], ")"],
+  "e899a947a2091ee6": "Nazwa klucza",
+  "0754bbb9be3c7dbc": "Wklej bez zmian",
+  "9b20df3e21a3d401": "Zmień nazwę",
+  "8cbef9d49220e19b": "Powtórzona nazwa klucza",
+  "8322e484448eb9c1": "Zastąp istniejący",
   "6235ffd3f9e6e53e": "Clipboard API jest niedostępne podczas kopiowania planu.",
   "b2087513c8c98673": "Nie udało się skopiować planu do schowka.",
   "4ec45d8f95fdcfe2": "Nie udało się skopiować planu",
@@ -11549,6 +11538,7 @@
   "9d4dd7d1d3c2c1bf": "Zgłoszenia niedostępne",
   "c9036646186708d6": "Zaktualizuj serwer T3 Code tego środowiska, aby przeglądać zgłoszenia.",
   "d11234c744676a1e": ["Pokaż ", ["label"]],
+  "fe7cbb7c366db384": "Cały klucz pojawi się w wersji roboczej, a po wysłaniu również w historii czatu.",
   "993dcd04611f9571": "Zapisz bezpiecznie",
   "c4e024a0269050de": ["Usuń czat boczny \\\"", ["title"], "\\\"?"],
   "a64b88f40d61fcbb": "To trwale wyczyści jego historię rozmowy.",
@@ -11727,7 +11717,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "Praca czeka na wolny procesor lub na dysk, więc agenci działają wolno.",
   "74e11fa4858279e7": "Pamięć",
   "1c528b5b00db717f": ["Dostępne: ", ["available"]],
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
@@ -12706,6 +12695,7 @@
   "9b9e4718603d7ee4": "Zmień model odpowiedzi dla tego wątku",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
+  "18617c48ad63b6fb": "Forkuj z ostatniej odpowiedzi",
   "cdba0f49a3696806": "Rozpocznij nową sesję; wcześniejsze wiadomości pozostają widoczne",
   "5b64e8bec77304dd": "Uruchom polecenie dostawcy",
   "e9be2b28ba668425": ["umiejętność ", ["scope"]],
@@ -12784,6 +12774,7 @@
   "742ce4cd7cd769fd": "Część załączników nie została przywrócona",
   "6ca648b265e746d8": "Wpis w schowku może wrócić",
   "989a6088ad746efc": "Pamięć przeglądarki odrzuciła usunięcie, więc ten prompt może ponownie się pojawić po odświeżeniu.",
+  "fca93266dde179b4": "Przed odłożeniem szkicu zabezpiecz lub usuń oczekujące klucze.",
   "b345a9b725d6628f": "Odłóż ponownie, gdy jego kafelek się rozwiąże.",
   "eb62502ae9bd9efb": "Nadal trwa kompresowanie wklejonego obrazu.",
   "007822d7fd32df98": "Odłóż ponownie, gdy skończy się kompresować.",
@@ -13820,6 +13811,7 @@
   "18a3325d685dfc87": "Komputer przeszedł w stan uśpienia.",
   "1e5e68c109b91ae4": "Ktoś jest w prywatnej konfiguracji. Spróbuj ponownie, gdy skończy.",
   "d3d88da7e0448872": "Ekran został zamknięty.",
+  "9239924be22529b4": "TruSphere's screen stream doesn't match this version of The Hub.",
   "ab1c223c1557d6d5": "Strumień przeniesiono do innego panelu.",
   "4e8dace9af66d503": "Ścieżka nawigacji sekcji Boty",
   "e52bbe291ca87175": "Ktoś inny korzysta teraz z komputera.",
@@ -14275,6 +14267,7 @@
   "df5572b5037fcc00": "Ten link wygasł",
   "b9c414af6d2a3ed0": "Właściciel zakończył udostępnianie tego wątku.",
   "f6edcb17e2af24fe": "Twoje imię",
+  "04251538afa1eaf4": "Właściciel",
   "f5506b73a24c8877": "Ty",
   "9133aab202ae40be": ["Model: ", ["model"]],
   "d850daf1b6b2ef12": "Załączone pliki",
@@ -14700,6 +14693,9 @@
   "aba29e77e52bca46": "Usuń",
   "5e3e5810bcd20d03": "Łączenie z ekranem…",
   "e0b6c90207125566": "Ktoś jest w prywatnej konfiguracji. Ekran jest ukryty, dopóki nie skończy.",
+  "8b20dd6825a56ddf": "Change The Hub offer",
+  "fe242eb468d96bdf": "Can set up The Hub for me",
+  "3187c29b41dbdc59": "Let this bot set up The Hub for you?",
   "dc9e9177c1c0f4c7": "Szczegóły bota",
   "1eab148610f26116": ["Bot: ", ["name"]],
   "fdb07d6509f37d90": "Bot",
@@ -14754,11 +14750,22 @@
   "334f545e31230af8": "Inne sposoby logowania",
   "082d6b5048cbd8b4": "Użyj terminala",
   "73a2a94f15a16dfc": "Nie udało się zapisać priorytetu",
+  "3b6dc531262ff308": [
+    "Signed in as ",
+    ["name"],
+    ". This picks where The Hub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General."
+  ],
+  "19c1360e4839b5cb": "This picks where The Hub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.",
   "44888971c37fc2c8": "Priorytet obszaru roboczego",
   "288bd2ea6f3d8b37": "Wymaga roli administratora organizacji w Wiadomościach Twojej organizacji.",
   "7dec3501dea8f40a": "Wymaga uprawnienia inspektora zgodności w Wiadomościach Twojej organizacji.",
   "0e201382d5de21a4": "Na tym serwerze nie skonfigurowano jeszcze logowania do TruSphere. Możesz zalogować się później w Ustawienia → Wiadomości.",
   "5502344c6dbe8544": ["Konfiguracja: ", ["focus"]],
+  "a5821e230ce9cdd1": "The Hub opens on Messaging. Your channels and direct messages are there.",
+  "36325b6bc501fa25": "The Hub opens on Bots, where you build bots, run them on this computer or on TruSphere, and watch them work.",
+  "0e0f52341f6e564a": "The Hub opens on Messaging → People, with invites and team bot approvals.",
+  "8c728613207bd068": "The Hub opens on Messaging → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.",
+  "5ad80fff695402f2": "What will you do most in The Hub?",
   "b297c8f600f1b9d7": "Zaloguj się do swojej organizacji",
   "8630d25e1a6e6a01": "Wiadomości pozwalają rozmawiać z członkami zespołu i botami zespołowymi organizacji.",
   "3766e16fba431170": "Serwer",
@@ -14970,6 +14977,7 @@
   ],
   "f77d000c0710f066": "Włącz",
   "40d6ad3430798ce8": "Nie, dziękuję",
+  "fc8595ca0eb8ef7d": "Can set up The Hub for me",
   "24b2ae212a759825": "Odstęp musi wynosić co najmniej minutę.",
   "5f96fdd99c8cf3f9": "Wpisz godzinę w formacie HH:MM (24-godzinnym).",
   "b50f971f593355a5": "Wybierz prawidłową datę i godzinę.",
@@ -15496,6 +15504,12 @@
     " ",
     "aktywności"
   ],
+  "8ee720af9d54a762": "Podgląd niedostępny",
+  "21143872c444ccc5": "Nie udało się wczytać artefaktów",
+  "8a1f9bbe21d7c3c8": "Wstecz",
+  "5eb8c8980296dbfb": "Dalej",
+  "c317fa79a76d4963": "Źródło",
+  "552a619e54d5a384": "Brak artefaktów dla tej wersji",
   "92bb23bf0e906311": ["Ta gałąź jest nieaktualna względem ", ["baseBranch"], "."],
   "03183bdbc98d63e5": [
     [
@@ -15934,6 +15948,7 @@
   "024ec064a9f0b185": "Przewodnik",
   "74e3163daa24f352": "Oś czasu",
   "260d3f90ee2189e8": "Kod",
+  "fbbc0fcfaa7c13a2": "Artefakty",
   "2b93a48530141456": "Nie udało się skopiować polecenia checkout",
   "3024842038c65a19": [
     "Clipboard API jest niedostępne podczas kopiowania referencji ",
@@ -17903,8 +17918,11 @@
   "8945d4f46f6f548f": "Przywróć domyślne wyświetlanie poziomu rozumowania",
   "ed11c79aa6b8865d": "Wyświetlanie poziomu rozumowania",
   "09e3374ce6e149d0": "Słowo (domyślnie)",
+  "45b09710cf223ed7": "Ukryj na ekranie wykryte adresy e-mail, adresy IP i klucze API. Niektóre dane mogą pozostać widoczne. Wysyłany i kopiowany tekst pozostaje bez zmian.",
   "b39959839820cb3f": "Składaj matematykę LaTeX, taką jak $x^2$ albo \\[x^2\\], w wiadomościach i podglądach Markdown. Edytor zachowuje edytowalne źródło TeX.",
   "fbf55f7b88a7ed01": "Przywróć domyślne renderowanie matematyki",
+  "a81738c75c1f0847": "Tryb transmisji",
+  "2b918a120ee107fa": "streaming udostępnianie ekranu prywatność sekrety",
   "742e09370bcf1022": "Renderowanie matematyki",
   "d63c0bde4186681f": "Ustaw, jak szybko panele się otwierają i zamykają.",
   "a7bf434e6b31c8fd": "Czas trwania animacji paneli",
@@ -17946,6 +17964,7 @@
   "592abc7f118cff9e": "Brama",
   "79a3bb38dfb8aee8": "Wyłącznik awaryjny",
   "76620658313bf20e": "Decision engine check",
+  "fa9cf0116ef030fc": "Changed The Hub",
   "4b6cfd03e03a8b83": "Bot",
   "48d29b5c4448d820": "Rutyny",
   "e3e339dbd773b29e": "Slack",
@@ -18390,6 +18409,25 @@
     "Inne t3 w ",
     ["path"],
     " uruchamia się pierwsze w nowym terminalu. Usuń je, aby korzystać z wersji T3 Code."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala w WSL (",
+    ["distro"],
+    ")."
+  ],
+  "985671631c3dd1db": [
+    "Zainstalowano w WSL (",
+    ["distro"],
+    ") w ",
+    ["path"],
+    ". Otwórz nowy terminal WSL, aby z niego korzystać."
+  ],
+  "b5de56eab5cea1d8": [
+    "Zainstalowano w WSL (",
+    ["distro"],
+    ") w ",
+    ["path"],
+    ", ale ten katalog nie jest jeszcze w Twoim PATH. Dodaj jego folder do PATH, aby uruchamiać `t3`."
   ],
   "003d296d65c98d09": "Uruchamiaj CLI T3 Code jako `t3` z dowolnego terminala.",
   "497204e7b2dfae2d": [
@@ -18965,6 +19003,7 @@
   "ba2773577c0b84a6": "CPU",
   "943e8f73326031c1": "Całkowite CPU wszystkich aktywnych procesów potomnych bieżącego procesu serwera. Shell pulpitu i pozostałe procesy nadrzędne nie są uwzględniane.",
   "9a7160012020a576": "Pamięć",
+  "c43e66c854e86a20": "Each person who talks to this bot gets a memory of their own. Only you, from The Hub, can change the notes every conversation shares.",
   "d4aaa1b2076ec9b3": "Dziennik aktywności",
   "4c6c4dd365a789ee": "Co zrobił bot i dla kogo. Nie zawiera treści wiadomości.",
   "113c4a07758298cc": ["Wyświetlane są najnowsze wpisy: ", ["count"], "."],
@@ -19822,8 +19861,10 @@
   "a9a30551ce8c448f": "Hosty urządzeń Simlock",
   "852caba091be79ab": "Na Macu nowe worktree są klonowane z checkoutu przechowywanego w folderze katalogu domowego T3, zamiast zapisywać każdy plik po kolei. Gdy nie jest to możliwe, używany jest zwykły checkout gita. Wyłączenie usuwa ten cache.",
   "eaa192350a5a77de": "Szybki checkout worktree",
-  "a45240807aa5b528": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.",
-  "c873e51e3965beb2": "Desktop control",
+  "cbf4de933b901508": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.",
+  "fd523d076a159897": "Tandem",
+  "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
+  "ad13a8f20140850b": "Wait for finished sentences",
   "ccf627a7ff271d53": "Click finder URL",
   "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
   "2653cc8bdd5727ea": "Click finder key",
@@ -21553,7 +21594,6 @@
     " i zarządzaj jego dostawcami sekretów."
   ],
   "13d4f258e93f1dc1": "Połącz środowisko, aby zarządzać dostawcami sekretów, które odczytują jego zmienne dostawcy.",
-  "88466f5a03be2419": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
   "086f5a6d6476d383": [
     "Usunąć ",
     {
@@ -21684,7 +21724,9 @@
   "3bd99f4244a51051": "Sprawdzenie aktualizacji nie powiodło się.",
   "a2574f8f3909bcee": "Pobierz",
   "4785cb44c3a35f8c": "Aktualne",
+  "fa0722177684b792": "Install The Hub",
   "93a0de7f3ff8287b": "Sprawdź aktualizacje",
+  "2c417c9eb95f7183": "TruHub is now The Hub. Install it to keep getting updates; your threads, settings and sign-ins move over.",
   "68898ceffcc969e0": "Dostępna aktualizacja.",
   "074d225fd9ccdd66": "Bieżąca wersja aplikacji.",
   "57c78e9c8d07f649": [
@@ -22957,6 +22999,21 @@
   "a899361f5deb3476": "Dowolne lokalne pliki",
   "8c92f29a2b29adb5": "Niezacommitowane zmiany",
   "deb572d6e83f3818": "Edytowane pliki śledzone",
+  "06334bf0d65bd424": "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
+  "c2f8be148ec62c78": "Answers on screen",
+  "9a5fd7f8fdb6002f": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "9eda443bc21d806e": "What Tandem remembers",
+  "8d316d664d633de4": "Each machine keeps its own note. Choose one machine above to read or edit it.",
+  "8b55e1d1b39e6b02": "One entry per line, as \"- key: fact\". Agents replace an entry by its key. Keep passwords and personal details out.",
+  "031686d501d8d290": "Reset Tandem memory to default",
+  "d5b77beb97508555": "A fast vision model that finds things on screen and clicks and types for your agents, so they send it screenshots instead of reading them. Screenshots also go to this model's provider. Pick a model API from Settings → Providers. Off keeps agents looking for themselves.",
+  "5d2ad05fb25a20c8": "Actor model",
+  "d5dca2c54190b991": "Actor model not saved",
+  "4084f0a9a9e06ff8": "Add a model API in Settings → Providers to choose an actor model.",
+  "651a10bc396301bd": "The model that handles requests from the Tandem pill and decides what to do. Off uses your default model.",
+  "9e587f71b046ef83": "Planner model",
+  "83451526d47041d5": "Planner model not saved",
   "5829dae5fa2a06dd": "Sesja zgodności",
   "61eb646ce75d1dfc": "Otwarta",
   "0da1429ef46c0e78": [
@@ -23748,6 +23805,9 @@
   "7d18906752214fc4": "Użyj bramy",
   "87f675585aa3c65e": "Nazwa serwera",
   "c7f2031ce7732568": "Nazwy narzędzi mają format mcp__<name>__*",
+  "1ed037385c0ab77b": "Serwery tego projektu",
+  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
+  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
   "87fb3f6be3f8e816": ["Cofnij zgodę na użycie ", ["tool"]],
   "f0636125267e255b": ["Nie udało się wylogować z ", ["server"]],
   "7f29049c25857579": ["Wylogowano z ", ["server"]],
@@ -23786,8 +23846,10 @@
   "56f2dbd498ad43c7": "Nie udało się z nim połączyć, aby sprawdzić logowanie.",
   "6e26e63dc5feafca": "Używa nagłówków",
   "f32721eb9465ffc3": "Używa ustawionych tu nagłówków. Każdy agent go dostaje.",
+  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
   "599789f783e8fee1": "Bez logowania",
   "9eac33b5dfe37339": "Nie wymaga logowania. Każdy agent go dostaje.",
+  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
   "df44fd2648fe2216": "Działa na tym komputerze; agenci uruchamiają go sami.",
   "9707bea3eb79cb1a": "Nieszyfrowane HTTP do innego komputera; T3 Code nie wyśle tam logowania.",
   "87f474254f5564fe": "Wyłączony w ustawieniach.",
@@ -23798,13 +23860,7 @@
   "dd2e77252c30ab9d": "W tym środowisku nie skonfigurowano żadnych serwerów MCP.",
   "d2186474e9a34805": "Serwer",
   "e0f1789c4964d62c": "Adres lub polecenie",
-  "27e7ad8e58037a82": "Brama MCP jest wyłączona, więc nie możesz się tu zalogować.",
-  "19eb5d33bba23381": "Brama MCP jest wyłączona, więc agenci nie korzystają z tych logowań.",
-  "412211be51fc42c1": "Brama MCP jest wyłączona. Włącz ją w Laboratorium, aby korzystać tu z logowań.",
   "96a93da2b0cbb58c": "Otwórz Laboratorium",
-  "1513719fec2eab1c": "Zalogowane",
-  "09699211838572a5": "Wymagają logowania",
-  "4cfc9c05b5b568d7": "Inne serwery",
   "ce3e67b64d87bb9c": "Wylogowywanie…",
   "1982fcdabf3508e7": "T3 Code wyloguje Cię, chyba że inna konfiguracja korzysta z tego logowania.",
   "e1c877654d08f0ac": "Agenci przestają go dostawać od T3 Code.",
@@ -23918,6 +23974,7 @@
   "d810ec7c6078968a": ["Usuń ", ["name"]],
   "a660ea3e1824308b": "Zatrzymuje trwające tury i usuwa bota. Dotychczasowe wątki pozostają w archiwum z ograniczeniami dostępu.",
   "bbe0206d49272e4b": ["Usunąć „", ["name"], "”?"],
+  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "07eef13e9bd59a25": "Dodaj słowa oddzielone przecinkami",
   "79bd76f73cb78738": ["Dodaj słowo lub frazę do ", ["label"]],
   "77c7740b0f77268b": ["Alias dla ", ["term"]],
@@ -24065,6 +24122,7 @@
   "625f25278bc683ba": "Wybrane środowisko (niedostępne)",
   "e69e34d4f44d4136": "Wbudowane",
   "c5a52704929406cd": "Nie wybrano",
+  "32a4574c0546a0dd": "Picks where The Hub opens and what first run suggests. Code, Messaging and Bots stay in the switcher whatever you pick.",
   "c6479cf6a1745c07": "Uruchom ponownie pierwszą konfigurację",
   "cddc988a3dec56bf": "Używa najnowszego commita gałęzi zdalnej śledzonej przez gałąź bazową, nawet gdy jej nazwa się różni. W przeciwnym razie używa gałęzi o tej samej nazwie na origin. Jeśli takiej gałęzi zdalnej nie ma, używa Twojej gałęzi lokalnej.",
   "16c4d5f3c37666d0": "Zresetuj początek nowych worktree od zdalnego repo do domyślnego",
@@ -24277,7 +24335,6 @@
   "e84e6c201ab89df1": "Zresetuj do wartości dziedziczonej",
   "ee3a7b625ec7399d": "To połączenie nie ma uprawnień do zmiany ustawień w głównym środowisku.",
   "68449937bfdab97c": "Połącz ponownie wybrane środowisko, aby zmienić to ustawienie.",
-  "2e31de228d8d4aa6": "Ustawienie dla całego środowiska. Wybierz środowisko, aby je zmienić.",
   "ef28651b439c7ef2": "Zapisane na tym urządzeniu. Wybierz Wszystkie projekty, aby to zmienić.",
   "4bec371d2bc40155": "Mieszane na wybranych środowiskach",
   "3e5dfaef8d5cc08a": "Nadpisane dla tego projektu",
@@ -24377,7 +24434,12 @@
   "6c09c8eca7fa5da8": "Host urządzeń Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack symulator emulator ios android pula dzierżawa brama",
   "53893f6abff70b43": "beta szybki worktree checkout klon apfs copy-on-write pamięć podręczna macos szybkość",
-  "3694b29d688f4f17": "computer use screen mouse keyboard click type agents control mac desktop screenshot",
+  "51846c641a84ff2b": "tandem desktop control computer use screen mouse keyboard click type agents mac pill screenshot",
+  "dd3b283527d90efa": "tandem answers on screen ink label arrow pill reply readable",
+  "d599e0b946765296": "tandem pill voice speech dictation fragments pause silence partial sentence endpointing",
+  "f4fdd6fb23a33b15": "tandem memory remember learn notes mac apps shortcuts agents",
+  "2ec5ad540edd8013": "tandem actor model vision click type screenshot fast model api desktop control",
+  "bcb8511aa1a07498": "tandem planner model pill requests default model desktop control",
   "7980d0b2268783f3": "wyślij mikrofon audio dyktowanie cel mowa głos stt transkrypcja środowisko maszyna zgoda prywatność chmura OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "mikrofon wejście urządzenie audio kolejność priorytet preferowany",
   "a2fbf8687257120c": "mowa głos klawiatura skrót przytrzymaj przełącz auto",
@@ -24637,7 +24699,7 @@
   "2fbd421139ce3c29": "Wstecz",
   "c4828c33d09ed09c": "Do przodu",
   "18600b36873c0a35": "Strona główna T3 Code",
-  "a76a8c7445f19626": "Ask TruHub on this Mac (hold Control, press Shift twice)",
+  "e51eaf8b423ab6f7": "Ask Tandem (hold Control, press Shift twice)",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -24696,6 +24758,7 @@
       }
     ]
   ],
+  "5941295d99a5750d": ["Oczekiwanie na operacje dyskowe na ", ["count"], " maszynach"],
   "363c45212a7c270b": [
     [
       "count",
@@ -24712,6 +24775,8 @@
   "17cd422cc04c96ad": [["name"], " ma mało pamięci"],
   "73c1c19ec2b2398d": "Prawie brak miejsca na dysku",
   "ac73cf5a2fe2e009": ["Na ", ["name"], " prawie brak miejsca na dysku"],
+  "761dcc4ab9495a43": "Oczekiwanie na operacje dyskowe",
+  "7a223883fd320bba": ["Oczekiwanie na operacje dyskowe na ", ["name"]],
   "d931ea4a823c5243": "Maszyna przeciążona",
   "20de429f218cecde": [["name"], " jest przeciążona"],
   "cc68f10e6c5a1150": "Agenci ciągle czekają, aż system zwolni pamięć, więc mogą przestać odpowiadać. Zatrzymanie największego agenta pomoże pozostałym.",
@@ -24721,8 +24786,8 @@
     ["free"],
     " tam, gdzie T3 Code trzyma dane i worktree. Gdy miejsce się skończy, agenci przestaną działać. Usuń niepotrzebne worktree."
   ],
-  "79c1175191d93fb9": "Praca przez większość czasu czeka na wolny procesor, więc agenci i kompilacje działają wolno.",
-  "a6932d527b6e3772": "Praca przez większość czasu czeka na odczyty i zapisy dysku, więc agenci działają wolno.",
+  "a2ef71d438eccb33": "Niektóre zadania czekają na wolny procesor.",
+  "17fa2f20e4ca5c3f": "Niektóre zadania czekają na odczyt lub zapis danych na dysku.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -25633,6 +25698,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Filtruj środowiska",
   "05df841368f3c7ec": "Niektóre środowiska nie mogły raportować użycia",
   "d66fb5526257009b": "Skanowanie…",
   "9e0cde6ba449c59f": "Gotowe",
@@ -26779,6 +26845,9 @@
   "dad537d19fd2b20d": [["free"], " wolne z ", ["total"]],
   "5e392fe6184a9cfd": ["Zajęto ", ["percent"], "%"],
   "41301931ddd142c7": ["Zajęto ", ["used"], " z ", ["total"], ", ", ["free"], " wolne"],
+  "1e8399e4f616e26d": "Operacje dysku",
+  "e8b1eff0331c7115": "Długi czas oczekiwania",
+  "4c87b38125336ea7": "Wydłużony czas oczekiwania",
   "8c4d63afc3ec27fc": "Mało miejsca na dysku",
   "efe351f7ec99eea8": "Nie udało się odczytać tej odpowiedzi.",
   "15dd6ee655517763": "Nie udało się wznowić mowy.",
@@ -27167,12 +27236,14 @@
   "214e9602ebee16fc": "Pliki do wysłania",
   "19a46ea01ee394da": ["Przesyłanie: ", ["name"], "…"],
   "683da537f0a81080": ["Powiadomienie otrzymają: ", ["bots"]],
+  "a1005f4177fd2e4c": "Add files or a thread from The Hub",
   "80e5c813c05a385f": ["Załącz pliki (do ", ["size"], " MB każdy)"],
   "523ff2bcfc74408e": "Ukryj formatowanie",
   "bc985337afd11fc7": "Pokaż formatowanie",
   "a6ea2b12be3f46ee": "Formatowanie",
   "b37bf7ce082664a6": "Wspomnij kogoś",
   "9e48958a2ba3a77d": ["Dodać ", ["bots"], " do kanału ", ["channel"], "?"],
+  "1e8e73cb0761d633": "Invite to The Hub thread…",
   "73c1111f41ede975": "Bot musi być w kanale, aby odpowiadać. Wszyscy w kanale zobaczą jego odpowiedzi, a bot będzie mógł czytać historię kanału. Twoja wiadomość zostanie tutaj, jeśli anulujesz.",
   "c2d903a8359d6989": "Dodaj i wyślij",
   "f04700434c174637": "Pogrubienie",
@@ -27526,14 +27597,12 @@
       ]
     }
   ],
-  "79ed53baf4d54a07": "TruSphere's screen stream doesn't match this version of TruHub.",
   "3788f9f6ee1662b7": "This is the bot's main model.",
   "51241d6cb3fef6d3": "Remove fallback",
   "25f9f734de1769a7": "Add fallback model",
   "6ba4f6b5741e9bdd": "Fallback models",
   "4b685aeb50c39a05": "When the model hits a usage or rate limit, the bot switches to your other signed-in providers and continues. Add models to choose the order.",
   "fee701d19f0b94dc": "When the model hits a limit, the bot tries these in order, then switches back once the limit resets.",
-  "befaa929e5d89b2b": "Each person who talks to this bot gets a memory of their own. Only you, from TruHub, can change the notes every conversation shares.",
   "bcc05c1a419de8c4": "Search bots and chats",
   "6dd17c94bc219819": "Stop and switch",
   "682ebad678d9bf14": [["named"], " and ", ["more"], " more"],
@@ -27549,17 +27618,6 @@
     ["work"],
     ". The new model is told what stopped so it can rerun it. Switch anyway?"
   ],
-  "bc24febd13ae93c3": [
-    "Signed in as ",
-    ["name"],
-    ". This picks where TruHub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General."
-  ],
-  "7d25d4764a35b181": "This picks where TruHub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.",
-  "6902a6f1a09c769a": "TruHub opens on Messaging. Your channels and direct messages are there.",
-  "576be88b68a873c2": "TruHub opens on Bots, where you build bots, run them on this computer or on TruSphere, and watch them work.",
-  "95733cf7160a873e": "TruHub opens on Messaging → People, with invites and team bot approvals.",
-  "da058b7f3fdaa5af": "TruHub opens on Messaging → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.",
-  "bd4f698bea2789d4": "What will you do most in TruHub?",
   "370728e32b14242e": "Source code",
   "e92f555886630980": "Switch provider automatically when a limit is hit",
   "5cd74e15a7c8ae4b": "When a thread's provider hits a usage, rate or credit limit, or its sign-in expires, the thread continues on the next provider with its context, and switches back once the limit resets.",
@@ -27573,7 +27631,6 @@
   "7a2394f3102ed2b1": "No Work update published yet.",
   "c80e800b7541d0ad": "Couldn't reach the Work update channel.",
   "b58755f6830a49eb": "Open TruSphere connection",
-  "4c652e03a503e29f": "Picks where TruHub opens and what first run suggests. Code, Messaging and Bots stay in the switcher whatever you pick.",
   "2004fabb2875ce1d": "Switch provider automatically",
   "75171c7ea2883a13": "failover fallback usage rate limit quota credits sign in expired switch provider order",
   "0d058cb9a05dd9f7": "View profile",
@@ -27666,7 +27723,7 @@
   "ac6cf0952af4f0b8": "Work",
   "fd62bfc4f842c78b": "Assigned assets",
   "a1fc9d7c79d4202a": "Open tickets they requested",
-  "c0c989e08e18481b": "More about this person shows here when TruHub is connected to TruSphere.",
+  "d86e7837fd59b549": "More about this person shows here when The Hub is connected to TruSphere.",
   "6e1a616627ff3af9": "Edit your profile",
   "76c8dcbb6c5cdf56": "Pronouns",
   "5318d34c4e68d5e8": "Name pronunciation",
@@ -27682,13 +27739,8 @@
   "18a492033d775ebc": "Show as Do Not Disturb",
   "6a471a5e03884fa4": "Coworkers see you'd rather not be interrupted, and Messaging doesn't notify you, while this status lasts.",
   "892a7867bad364da": "Clear status",
-  "1ed037385c0ab77b": "Serwery tego projektu",
-  "c05d6d0dace18dc4": "Dostają je tylko agenci pracujący w tym projekcie.",
-  "a9a28873cfcc18bd": "Te serwery dotyczą całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
-  "2c61b7165fa9c4bb": "Używa ustawionych tu nagłówków. Każdy agent w tym projekcie go dostaje.",
-  "c81395b5770debd2": "Nie wymaga logowania. Każdy agent w tym projekcie go dostaje.",
-  "929573e3cfc82ae9": "Jednocześnie można pobierać lub zmieniać tylko jeden model. Poczekaj na zakończenie bieżącej operacji i spróbuj ponownie.",
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
+  "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
   "215ec8bfe5df602c": "Nadal trwa wstawianie instrukcji umiejętności do tej wiadomości.",
   "3f03e263cdc77407": "Wyślij ponownie, gdy pojawią się w wersji roboczej.",
   "34f9d6a0ce6eb3e7": "Add a message (optional)",
@@ -27716,37 +27768,30 @@
       }
     ]
   ],
-  "e78eb9cd6dd79d4d": "Change TruHub offer",
-  "e7bbcd47dbeb1a3b": "Can set up TruHub for me",
-  "e956e3978cb9d098": "Let this bot set up TruHub for you?",
   "001238faeeb83ac8": "When you ask it to, it can change your settings, connect accounts and set up MCP servers. Each change shows in your chat with an Undo button. It never sees your passwords or keys.",
-  "6f492e7d185d6ee4": "Can set up TruHub for me",
   "48ae1ea545af4281": "In conversations you start and your routines, it can change your settings, connect accounts and set up MCP servers. Each change shows in the chat with Undo.",
-  "41b3452946dc8223": "Changed TruHub",
   "c1e34dbee6fcc5d3": "Undone",
   "26535339061aafcc": ["Undone, except ", ["keys"]],
   "5762aeb76ebe9b60": "Undo this change",
   "f510356291976f4f": "Undo",
-  "478cfe51627b69b9": "Add files or a TruHub thread",
-  "27dc24a884b04ab1": "Invite to TruHub thread…",
   "8f473a9ede503528": "Właściciel usunął ten wątek.",
-  "a1a72942bd772993": "The owner's TruHub is online.",
-  "b4465822ed715b8c": "The owner's TruHub is offline.",
+  "d073f3951bd393f0": "The owner's copy of The Hub is online.",
+  "cdfae78c201060b8": "The owner's copy of The Hub is offline.",
   "b8cc94e7f4d2ed3a": "Opuścić ten udostępniony wątek?",
   "5708585070a76245": "Zniknie z Udostępnionych wątków. Możesz dołączyć ponownie przez wciąż otwarte zaproszenie.",
   "0f6a98e9f9e3f359": "Opuść udostępniony wątek",
   "cdbe78d40f11a118": "Niedostępne w poufnych wiadomościach prywatnych",
   "3d4a22a21aeb7de7": "Właściciel usunął ten wątek. Jego historia zostaje w zapisach Twojej organizacji.",
-  "5b7ed3dacb83d18a": "The owner's TruHub is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.",
+  "66534b6f0987ee8e": "The owner's copy of The Hub is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.",
   "8eae1e2fd8ca3b93": "Bez wygaśnięcia",
   "3cc2694575681fb2": ["Wygasa: ", ["when"]],
-  "8b9f64245472adbd": "TruHub thread invite",
-  "d15e553390dd8f91": "TruHub thread",
+  "6ad1d6bb7d996093": "The Hub thread invite",
+  "f3b97f07a86c5f8e": "The Hub thread",
   "7b1f2817dd9c4e59": "Zaproszono tę rozmowę.",
   "e3a998cbdb860d84": ["Zaproszono osoby: ", ["count"], "."],
   "fada0b77968c96e6": ["Dołączyło: ", ["joined"], "."],
   "08a0ddadfc6d74a3": "Wycofano je.",
-  "50c7a4e8de240822": ["Asked to join. ", ["owner"], "'s TruHub lets you in when it's online."],
+  "39736f5e9d47ea3d": ["Asked to join. ", ["owner"], "'s The Hub lets you in when it's online."],
   "993c8ba8ff696f12": ["Nie udało się dołączyć: ", ["reason"]],
   "e049167caaacec35": "Nie udało się dołączyć. Możesz poprosić ponownie.",
   "142c596b1d8cd8bb": "Udostępniono niektórym osobom w tej rozmowie.",
@@ -27801,12 +27846,252 @@
   "c02262bdf4551355": "24 godziny",
   "c7e43bbfea0fd611": ["Dni: ", ["days"]],
   "05b9dbb5cb6fdd2d": ["Godziny: ", ["hours"]],
-  "b84450dd32152671": "Invite to TruHub thread",
+  "0471336042dc17c5": "Invite to The Hub thread",
   "72495d72d794e38d": "Wyślij zaproszenie",
   "a357230feb338d61": "Tylko podgląd",
   "ce4c9e57d042bfc8": "Podgląd i komentarze",
   "3413487636951654": "Może pisać do agenta",
   "459108ee167cefd1": "Czytać wątek i pracę jego agenta.",
   "7f248c0425495f72": "Czytać wątek i go komentować.",
-  "dd1d4677280e3617": "Comment and send its agent prompts. The agent runs in your TruHub, on your plan."
+  "0a730d95fb8cbe7c": "Comment and send its agent prompts. The agent runs in your copy of The Hub, on your plan.",
+  "1774ab1bf4f8947d": "Wspólna szerokość panelu",
+  "0a29678f5952bd2d": "prawy boczny panel diff zmiany przeglądarka zmiana rozmiaru rozmiar każdy wszystkie wątki",
+  "b782e83d7a9d58a7": "Używaj jednej szerokości prawego panelu w każdym wątku. Po wyłączeniu każdy wątek zachowuje własną szerokość.",
+  "73002d07c97d5cdf": "Przywróć domyślną wspólną szerokość panelu",
+  "7617d40445b3d64c": "Używaj tej samej szerokości prawego panelu w każdym wątku",
+  "ecc1823f3b7b99dc": ["Konto ", ["label"], " dla ", ["owner"], " na ", ["host"]],
+  "371d90deafc56de4": ["Konto ", ["label"], " dla ", ["repository"], " na ", ["host"]],
+  "54603e12d94d2b7d": ["Konto ", ["label"], " · ", ["environment"]],
+  "d9d03bb9f1e156ab": ["Konto ", ["label"]],
+  "639231705b9eebf8": "Wybrany login nie jest już zalogowany, więc używane jest konto domyślne.",
+  "cdea84304882e4b6": [
+    "Login, jako który odczytywane i zapisywane są pull requesty w ",
+    ["repository"],
+    ". Domyślne podąża za właścicielem ",
+    ["owner"],
+    " w ustawieniach Kontroli wersji."
+  ],
+  "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Domyślne",
+  "9074ac3bf0bf490a": [
+    "Ten login nie jest już zalogowany, więc ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " używa konta domyślnego."
+  ],
+  "4e1b110c75783939": "Usuń nadpisanie",
+  "8c55d525001ecbb6": "Właściciele repozytoriów",
+  "4e15e440ba9dc3f5": "Repozytoria",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " jest ustawione na serwerze, więc zastępuje ten wybór, dopóki nie zostanie usunięte."
+  ],
+  "aaa9c9ba42349d8f": ["Usuń nadpisanie dla ", ["name"]],
+  "a53fb5c2c4ea1862": "Konto domyślne",
+  "db7510b9fd01d062": "Nadpisania",
+  "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
+  "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
+  "d474542c17ada902": "Dodaj nadpisanie",
+  "b8121b7a84d31032": "Bot zespołowy",
+  "8446f1c8af494108": "Bot osobisty",
+  "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
+  "95f6e6eb39eb739a": "Nie potwierdzono dostarczenia wiadomości. Pierwotna wiadomość może jeszcze dotrzeć.",
+  "5862b59a59f2ffb3": "Wersja robocza zostanie tutaj. Jeśli zapomnisz tę próbę, ponowne wysłanie rozpocznie osobny czat boczny.",
+  "9934be8a15d616f3": [["amount"], " (częściowo)"],
+  "2f138fe15b316411": "Wczytywanie sum",
+  "2c9a9539e606d4fd": "Brak wątków w wybranych środowiskach",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "few": ["Odepnąć ", ["count"], " wątki?"],
+        "many": ["Odepnąć ", ["count"], " wątków?"],
+        "one": ["Odepnąć ", ["count"], " wątek?"],
+        "other": ["Odepnąć ", ["count"], " wątków?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "To przeniesie te wątki poza sekcję przypiętych.",
+  "34cd7ecdba15034c": "Kontekst skompaktowany",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " tokenów)"
+  ],
+  "08e4f118ba567126": "Oczekiwanie na ponowną próbę",
+  "fd0322cdd77dacec": "Przygotowywanie pobierania pliku…",
+  "ddadb39f4b251309": [["count"], "+ plików"],
+  "7baeba88b961ec4c": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "613ad09677b05c45": "Ustawienie dla całego środowiska. Wybierz Wszystkie projekty, aby je zmienić.",
+  "8077d6efcae6cf94": "Wczytywanie zgłoszeń",
+  "cd87cdd348f8dc82": "Nie udało się wczytać zgłoszeń",
+  "cbf47c59b0ae22c4": "Zalogowano",
+  "a41f942a5d5544d7": "Wymagają logowania",
+  "c7b3ae5f93e6f973": "Inne serwery",
+  "e68dd637d9cfef4e": "Brama MCP jest wyłączona, więc nie możesz się tu zalogować.",
+  "ebdbdde697bb064d": "Brama MCP jest wyłączona, więc agenci nie korzystają z tych logowań.",
+  "8fe865d8891b046f": "Brama MCP jest wyłączona. Włącz ją w Laboratorium, aby korzystać tu z logowań.",
+  "b2df1f5aabfaddb7": "Dodaj do wiadomości",
+  "27418c5d14b935cf": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
+  "706af922fb7e59d9": "Ta wiadomość ma już klucz o tej nazwie.",
+  "cabc718fa1a5c436": "Wartość",
+  "34aabf4a37fed1e5": "Dodaj sekret",
+  "6b9a9acebe42c1e4": "Załącz",
+  "e5c66582b2bd9e12": "Załącz pliki lub sekret",
+  "faa1b39d65f7cb62": "Sekret…",
+  "d081e3732b61a373": "Dodaj klucz lub hasło, trzymane poza czatem",
+  "652e3e4292197762": "Tylko gdy wątek Cię potrzebuje",
+  "80a5a5cada75eaa6": "Zatwierdzenia, pytania i niepowodzenia. Zakończone tury nie wysyłają powiadomień.",
+  "0aa70bdc67e51816": "powiadomienie dźwięk cisza zakończenie zakończone zatwierdzenie wejście niepowodzenie",
+  "8d152cc8a5489b5d": "Wartość",
+  "9f42ea1a264a99bd": [
+    "Otwarto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Zamknięto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Zaktualizowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Żądanie ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "zapytano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "odpowiedziano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "przez ciebie, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "przez ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · uruchomiono ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Gość wysłał wiadomość do tego wątku. Przejrzyj ją, zanim uśpisz wątek.",
+  "1e7db752035af50b": "Ten wątek wciąż rozpoczyna turę. Spróbuj ponownie, gdy będzie działał.",
+  "0a3aced20df43c2c": "Dodać maszynę do T3 Connect?",
+  "a45e9ac0fee48bf8": "Sprawdź",
+  "c92bbabf1eecd3d7": "Prośby o dołączenie do T3 Connect",
+  "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
+  "01a419e11bbdf6df": "Dodaj maszynę",
+  "db97f5806fa2df30": "Zgłoszona nazwa"
 }

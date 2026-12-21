@@ -1183,6 +1183,29 @@ export function summarizeT3ToolCalls(
       break;
     }
     // In on-request mode the user still decides whether to send, so this says "wrote", not "sent".
+    case "desktop-memory": {
+      const count = selected.length;
+      label = done
+        ? resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Updated Tandem memory ${{ count }} time`,
+                other: part`Updated Tandem memory ${{ count }} times`,
+              },
+            )}`,
+          )
+        : resolve(
+            msg`${plural(
+              { count },
+              {
+                one: part`Tried to update Tandem memory ${{ count }} time`,
+                other: part`Tried to update Tandem memory ${{ count }} times`,
+              },
+            )}`,
+          );
+      break;
+    }
     case "feedback": {
       const count = selected.length;
       label = done

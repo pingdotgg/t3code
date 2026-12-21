@@ -490,7 +490,7 @@ const make = Effect.gen(function* () {
   const NOT_LISTED =
     "Not listed: not linked yet. Call t3_environment_link with a hint from the user's words.";
   const BOT_NOT_LISTED =
-    "If the owner's private machine is missing, have them connect it in TruHub. Use other links only when the owner explicitly selects them. Never ask for a pairing code or credentials in chat.";
+    "If the owner's private machine is missing, have them connect it in The Hub. Use other links only when the owner explicitly selects them. Never ask for a pairing code or credentials in chat.";
 
   const listLinks: PeerForwarding["Service"]["links"] = Effect.fn("PeerForwarding.listLinks")(
     function* (scope) {

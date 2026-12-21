@@ -69,6 +69,10 @@ const TRUSPHERE_SIGN_IN_MILLIS = 10 * 60_000;
 const MAX_PENDING_TRUSPHERE_SIGN_INS = 16;
 /** Automatic relay-trust binds wait this long after one fails; Connect doesn't wait. */
 const RELAY_TRUST_BACKOFF_MILLIS = 10 * 60_000;
+/** How long one relay-trust bind may take: it attests and binds, 15 s each, and stores in 5 s. */
+const RELAY_TRUST_WAIT = "45 seconds";
+/** How long a relay-trust bind waits for the one before it, which gives up within its own bound. */
+const RELAY_TRUST_LOCK_WAIT = "1 minute";
 /** The relay's refusal codes for `teamrelay.attest` (relay-trust contract, section 2). */
 const ATTEST_CODE = /\bATTEST_[A-Z_]{1,40}\b/u;
 /** TruSphere's answers that mean relay trust is off there, so Connect uses Google instead. */
@@ -756,10 +760,24 @@ const make = Effect.gen(function* () {
     };
   };
 
+  /** `effect` alone under `relayTrustLock`; None when the lock or `effect` passed its bound. */
+  const oneRelayTrust = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.uninterruptibleMask((restore) =>
+      restore(relayTrustLock.take(1).pipe(Effect.timeoutOption(RELAY_TRUST_LOCK_WAIT))).pipe(
+        Effect.flatMap((taken) =>
+          Option.isNone(taken)
+            ? Effect.succeedNone
+            : restore(effect.pipe(Effect.timeoutOption(RELAY_TRUST_WAIT))).pipe(
+                Effect.ensuring(relayTrustLock.release(1)),
+              ),
+        ),
+      ),
+    );
+
   /**
    * Asks the relay to vouch for this key to TruSphere (`teamrelay.attest`), then binds with it.
    * Null when nothing was tried: no binding service or relay URL, the binding is fine, or an
-   * automatic try is still backing off.
+   * automatic try is still backing off. None when it gave up after its bound.
    */
   const relayTrust = Effect.fn("TeamRelay.relayTrust")(
     function* (options: { readonly force: boolean; readonly ignoreBackoff: boolean }) {
@@ -767,7 +785,13 @@ const make = Effect.gen(function* () {
       const binding = kevBinding.value;
       const url = yield* relayUrl;
       if (url === null) return null;
-      if (!options.force && !(yield* binding.needsRelayBind)) return null;
+      // An automatic bind is stored only while the binding is still the one judged here.
+      let onlyIf: number | undefined;
+      if (!options.force) {
+        const due = yield* binding.needsRelayBind;
+        if (Option.isNone(due)) return null;
+        onlyIf = due.value;
+      }
       const now = yield* Clock.currentTimeMillis;
       if (
         !options.ignoreBackoff &&
@@ -775,22 +799,29 @@ const make = Effect.gen(function* () {
         now - relayTrustFailedAt < RELAY_TRUST_BACKOFF_MILLIS
       )
         return null;
-      const outcome = yield* binding.bindRelay((audience) =>
-        call(url, "teamrelay.attest", [audience]).pipe(
-          Effect.mapError((error) =>
-            isTeamRelayError(error)
-              ? attestFailure(error)
-              : { reason: "failed" as const, step: "relay" as const },
+      const outcome = yield* binding.bindRelay(
+        (audience) =>
+          call(url, "teamrelay.attest", [audience]).pipe(
+            Effect.mapError((error) =>
+              isTeamRelayError(error)
+                ? attestFailure(error)
+                : { reason: "failed" as const, step: "relay" as const },
+            ),
           ),
-        ),
+        onlyIf,
       );
-      relayTrustFailedAt = outcome._tag === "bound" ? null : yield* Clock.currentTimeMillis;
+      relayTrustFailedAt = outcome._tag === "failed" ? yield* Clock.currentTimeMillis : null;
       return outcome;
     },
-    (effect) => relayTrustLock.withPermits(1)(effect),
+    (effect) => oneRelayTrust(effect),
   );
 
   const renewTruSphereRelayTrust = relayTrust({ force: false, ignoreBackoff: false }).pipe(
+    Effect.tap((ran) =>
+      Option.isNone(ran)
+        ? Effect.logWarning("renewing this server's TruSphere binding through the relay timed out")
+        : Effect.void,
+    ),
     Effect.catchCause((cause) =>
       Effect.logWarning("renewing this server's TruSphere binding through the relay failed", {
         cause,
@@ -801,9 +832,15 @@ const make = Effect.gen(function* () {
   );
 
   const connectWithRelayTrust = Effect.gen(function* () {
-    const outcome = yield* relayTrust({ force: true, ignoreBackoff: true });
+    const ran = yield* relayTrust({ force: true, ignoreBackoff: true });
+    if (Option.isNone(ran))
+      return yield* new TeamRelayError({
+        reason: "unreachable",
+        detail: "Connecting to TruSphere took too long. Try again.",
+      });
+    const outcome = ran.value;
     if (outcome === null) return { connected: false };
-    if (outcome._tag === "bound") return { connected: true };
+    if (outcome._tag !== "failed") return { connected: true };
     const { failure } = outcome;
     const fallback =
       (failure.step === "relay" && failure.reason === "refused") ||
@@ -839,7 +876,7 @@ const make = Effect.gen(function* () {
         detail: "This server can't connect to TruSphere.",
       });
     const outcome = yield* kevBinding.value.bind(idToken);
-    if (outcome._tag === "bound") return;
+    if (outcome._tag !== "failed") return;
     const { failure } = outcome;
     return yield* new TeamRelayError({
       reason: failure.reason === "unreachable" ? "unreachable" : "refused",
@@ -1255,9 +1292,19 @@ const make = Effect.gen(function* () {
 
   const rotateKey = Effect.gen(function* () {
     yield* relayUrl;
-    yield* secrets
+    const remove = secrets
       .remove(TEAM_RELAY_KEY_SECRET)
       .pipe(Effect.mapError(failed("The old key could not be removed")));
+    // The binding is for the old key: it ends before the key goes and can't be read until it has.
+    const settled = yield* Option.match(kevBinding, {
+      onNone: () => remove.pipe(Effect.as(true)),
+      onSome: (binding) => binding.replaceKey(remove),
+    });
+    if (!settled)
+      return yield* new TeamRelayError({
+        reason: "failed",
+        detail: "The old key was not removed in time. Try again.",
+      });
     return yield* status;
   }).pipe(Effect.withSpan("TeamRelay.rotateKey"));
 

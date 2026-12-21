@@ -1,7 +1,7 @@
 /**
  * Secrets pasted into messages. Team Relay and Slack keep messages forever for eDiscovery, so a
  * pasted secret is already exposed: the bot never uses it, and tells the person to rotate it and
- * use TruHub's secret card instead. Matching errs toward known token shapes and labelled values,
+ * use The Hub's secret card instead. Matching errs toward known token shapes and labelled values,
  * so ordinary text passes through.
  */
 
@@ -55,4 +55,4 @@ export const removePastedSecrets = (text: string): PastedSecretScan => {
 
 /** What the bot reads in place of the secret, so it can warn the person. */
 export const pastedSecretNotice = (askerName: string) =>
-  `[TruHub removed what looks like a secret from this message before you saw it. Messages here are kept forever, so it is exposed. Don't use or repeat any part of it. Tell ${askerName} to rotate it now, and to never paste secrets in messages: you ask for credentials with t3_bot_request_secret, and the owner gives them in TruHub's secret card.]`;
+  `[The Hub removed what looks like a secret from this message before you saw it. Messages here are kept forever, so it is exposed. Don't use or repeat any part of it. Tell ${askerName} to rotate it now, and to never paste secrets in messages: you ask for credentials with t3_bot_request_secret, and the owner gives them in The Hub's secret card.]`;

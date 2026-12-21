@@ -134,7 +134,7 @@ describe("verifyAddonManifest", () => {
     }
   });
 
-  it("refuses another TruHub version, API version or add-on id, even when signed", async () => {
+  it("refuses another version of The Hub, API version or add-on id, even when signed", async () => {
     const key = await makeKey();
     const cases: ReadonlyArray<[Partial<AddonManifest>, string]> = [
       [{ truhubVersion: "0.4.1" }, "wrong-truhub-version"],

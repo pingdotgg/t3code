@@ -22,12 +22,19 @@ export class TextGeneratorRequestError extends Schema.TaggedError<TextGeneratorR
   { detail: Schema.String, cause: Schema.optional(Schema.Defect()) },
 ) {}
 
+/** A base64 image sent with the prompt, such as a Tandem screenshot. */
+export interface TextGeneratorImage {
+  readonly mimeType: string;
+  readonly data: string;
+}
+
 export interface TextGeneratorDriver {
   readonly kind: TextGeneratorKind;
   readonly generate: (
     connection: TextGeneratorConnection,
     model: string,
     prompt: string,
+    images?: ReadonlyArray<TextGeneratorImage>,
   ) => Effect.Effect<string, TextGeneratorRequestError, HttpClient.HttpClient>;
   readonly listModels: (
     connection: TextGeneratorConnection,
@@ -130,7 +137,7 @@ const withTimeout =
 const sortModels = (models: Iterable<TextGeneratorModel>) =>
   [...models].sort((left, right) => left.id.localeCompare(right.id));
 
-const readModel = (entry: { readonly id: string; readonly name?: string | undefined }) => {
+const readModel = (entry: { readonly id: string; readonly name?: string | null | undefined }) => {
   const id = entry.id.trim();
   return id ? { id, name: entry.name?.trim() || id } : undefined;
 };
@@ -144,15 +151,27 @@ const ChatCompletion = Schema.Struct({
   ),
 });
 const OpenAIModelList = Schema.Struct({
-  data: Schema.Array(Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.String) })),
+  data: Schema.Array(
+    Schema.Struct({ id: Schema.String, name: Schema.optional(Schema.NullOr(Schema.String)) }),
+  ),
 });
 
 const openAICompatible: TextGeneratorDriver = {
   kind: "openaiCompatible",
-  generate: (connection, model, prompt) => {
+  generate: (connection, model, prompt, images = []) => {
     const { label } = connection;
+    const content =
+      images.length === 0
+        ? prompt
+        : [
+            ...images.map((image) => ({
+              type: "image_url",
+              image_url: { url: `data:${image.mimeType};base64,${image.data}` },
+            })),
+            { type: "text", text: prompt },
+          ];
     let request = HttpClientRequest.post(endpoint(connection, "/chat/completions")).pipe(
-      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content: prompt }] }),
+      HttpClientRequest.bodyJsonUnsafe({ model, messages: [{ role: "user", content }] }),
     );
     if (connection.apiKey) request = HttpClientRequest.bearerToken(request, connection.apiKey);
     return sendJson(label, request, ChatCompletion).pipe(
@@ -186,12 +205,15 @@ const ANTHROPIC_VERSION = "2023-06-01";
 const AnthropicMessage = Schema.Struct({
   stop_reason: Schema.optional(Schema.NullOr(Schema.String)),
   content: Schema.Array(
-    Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.String) }),
+    Schema.Struct({ type: Schema.String, text: Schema.optional(Schema.NullOr(Schema.String)) }),
   ),
 });
 const AnthropicModelPage = Schema.Struct({
   data: Schema.Array(
-    Schema.Struct({ id: Schema.String, display_name: Schema.optional(Schema.String) }),
+    Schema.Struct({
+      id: Schema.String,
+      display_name: Schema.optional(Schema.NullOr(Schema.String)),
+    }),
   ),
   has_more: Schema.optional(Schema.Boolean),
   last_id: Schema.optional(Schema.NullOr(Schema.String)),
@@ -205,14 +227,24 @@ const anthropicRequest = (request: HttpClientRequest.HttpClientRequest, apiKey: 
 
 const anthropic: TextGeneratorDriver = {
   kind: "anthropic",
-  generate: (connection, model, prompt) => {
+  generate: (connection, model, prompt, images = []) => {
     const { label } = connection;
+    const content =
+      images.length === 0
+        ? prompt
+        : [
+            ...images.map((image) => ({
+              type: "image",
+              source: { type: "base64", media_type: image.mimeType, data: image.data },
+            })),
+            { type: "text", text: prompt },
+          ];
     const request = anthropicRequest(
       HttpClientRequest.post(endpoint(connection, "/messages")).pipe(
         HttpClientRequest.bodyJsonUnsafe({
           model,
           max_tokens: 8192,
-          messages: [{ role: "user", content: prompt }],
+          messages: [{ role: "user", content }],
         }),
       ),
       connection.apiKey,

@@ -211,7 +211,7 @@ it("offers full access to whoever may change a bot the server marks, before the 
   expect(ownerGatewayOfferShown(rest, true)).toBe(true);
 });
 
-it("lets a new Personal bot set up TruHub, and asks once for an older one", () => {
+it("lets a new Personal bot set up The Hub, and asks once for an older one", () => {
   const fresh = { ...EMPTY_BOT_DRAFT, name: "New" };
   expect(botUpsertInput(fresh, selection).toolPolicy.configureTruHub).toEqual({ enabled: true });
   const team = { ...fresh, kind: "team" as const };

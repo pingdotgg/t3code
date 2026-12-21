@@ -47,7 +47,7 @@ for (const app of APPS) {
   }
 }
 
-// TruHub ships English only: untranslated keys fall back to English, so they warn, not fail.
+// The Hub ships English only: untranslated keys fall back to English, so they warn, not fail.
 const untranslated = await untranslatedWebMessages();
 if (untranslated.length > 0) {
   console.warn(`apps/web: ${untranslated.length} message(s) show in English in other locales.`);

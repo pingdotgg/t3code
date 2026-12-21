@@ -234,7 +234,7 @@ const make = Effect.gen(function* () {
       model: selection.model,
       ...(selection.options === undefined ? {} : { options: selection.options }),
     }).pipe(
-      Effect.mapError(() => invalid("This bundle's model selection isn't one TruHub reads.")),
+      Effect.mapError(() => invalid("This bundle's model selection isn't one The Hub reads.")),
     );
     const { bot } = yield* bots.upsert({
       name: bundle.bot.name,

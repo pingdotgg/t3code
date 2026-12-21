@@ -3,7 +3,6 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentServerConfig } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
-  type AgentFeedbackMode,
   AuthSettingsWriteScope,
   type EnvironmentId,
   isManagedSettingPath,
@@ -26,10 +25,10 @@ import { serverEnvironment, useEnvironmentScope } from "../../state/server.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
-import { useSafeArea } from "../../ui/safeArea.ts";
+import { useFloatingBottom } from "../../ui/bottomInsets.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ChoiceRow, Note, SettingsPage, ToggleRow } from "./controls.tsx";
+import { Note, SettingsPage, ToggleRow } from "./controls.tsx";
 
 interface LabsEnvironment {
   readonly environmentId: EnvironmentId;
@@ -41,25 +40,11 @@ type MachineBetaSetting =
   | "fastWorktreeCheckout"
   | "threadGroupsEnabled"
   | "backgroundCompactionEnabled"
-  | "enableDesktopControl";
-
-const AGENT_FEEDBACK_CHOICES: ReadonlyArray<{
-  readonly mode: AgentFeedbackMode;
-  readonly title: string;
-  readonly description: string;
-}> = [
-  { mode: "off", title: msg("Off"), description: msg("Agents send no feedback to the T3 team.") },
-  {
-    mode: "on-request",
-    title: msg("When I ask"),
-    description: msg("When you ask, you see a short report and send it if you approve."),
-  },
-  {
-    mode: "auto",
-    title: msg("Automatic"),
-    description: msg("Agents also report T3 Code problems they hit on their own."),
-  },
-];
+  | "enableDesktopControl"
+  | "desktopControlCarefulVoice"
+  | "tandemMemoryEnabled"
+  | "tandemAnswerOnScreen"
+  | "mcpGatewayEnabled";
 
 const updateSettings = (environmentId: EnvironmentId, patch: ServerSettingsPatch) =>
   void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
@@ -94,7 +79,7 @@ export function LabsScreen() {
 function LabsWarning() {
   const m = useMessages();
   const theme = useTheme();
-  const insets = useSafeArea("bottom");
+  const footerBottom = useFloatingBottom(6, 18);
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.screen }}>
       <ScrollPage gap={36} paddingTop={32} paddingBottom={24} paddingHorizontal={32}>
@@ -135,7 +120,7 @@ function LabsWarning() {
           paddingTop: 12,
           paddingLeft: 24,
           paddingRight: 24,
-          paddingBottom: Math.max(insets.bottom, 18) + 6,
+          paddingBottom: footerBottom,
         }}
       >
         <Button
@@ -172,6 +157,7 @@ function LabsWarningPoint(props: {
 
 function LabsSettings() {
   const m = useMessages();
+  const groupTint = useAtomValue(preferencesAtom, (prefs) => prefs.sidebarThreadGroupTint);
   const boringSidebarEnabled = useAtomValue(preferencesAtom, (prefs) => prefs.boringSidebarEnabled);
   const environments = useConnectedEnvironments();
   const threadGroups = environments.filter(
@@ -180,12 +166,10 @@ function LabsSettings() {
   const fastCheckout = environments.filter(
     (entry) => entry.config.environment.capabilities.fastWorktreeCheckout === true,
   );
-  const feedback = environments.filter(
-    (entry) => entry.config.environment.capabilities.agentFeedback === true,
-  );
   const desktopControl = environments.filter(
     (entry) => entry.config.featureFlags?.desktopControl === true,
   );
+  const tandemOn = desktopControl.filter((entry) => entry.config.settings.enableDesktopControl);
   return (
     <SettingsPage>
       <GroupedSection
@@ -201,6 +185,11 @@ function LabsSettings() {
           title={m(msg("Boring sidebar (group by project)"))}
           value={boringSidebarEnabled}
           onChange={(value) => void savePreferences({ boringSidebarEnabled: value })}
+        />
+        <ToggleRow
+          title={m(msg("Group color background"))}
+          value={groupTint}
+          onChange={(value) => void savePreferences({ sidebarThreadGroupTint: value })}
         />
       </GroupedSection>
       {threadGroups.length === 0 ? null : (
@@ -251,7 +240,7 @@ function LabsSettings() {
           title={m(msg`Beta: ${{ feature: m(msg("Desktop control")) }}`)}
           footer={m(
             msg(
-              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
+              "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description and the actor and planner models in Settings on web or desktop.",
             ),
           )}
         >
@@ -260,6 +249,63 @@ function LabsSettings() {
               key={entry.environmentId}
               environment={entry}
               setting="enableDesktopControl"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {tandemOn.length === 0 ? null : (
+        <GroupedSection
+          key="desktop-control-careful-voice"
+          title={m(msg("Tandem: wait for finished sentences"))}
+          footer={m(
+            msg(
+              'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you\'re still talking and adjusts as the rest arrives. If it can\'t guess yet, it waits quietly, and asks a short question once you\'ve been quiet for a few seconds.',
+            ),
+          )}
+        >
+          {tandemOn.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="desktopControlCarefulVoice"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {desktopControl.length === 0 ? null : (
+        <GroupedSection
+          key="tandem-answer-on-screen"
+          title={m(msg`Beta: ${{ feature: m(msg("Tandem answers on screen")) }}`)}
+          footer={m(
+            msg(
+              "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
+            ),
+          )}
+        >
+          {desktopControl.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="tandemAnswerOnScreen"
+            />
+          ))}
+        </GroupedSection>
+      )}
+      {desktopControl.length === 0 ? null : (
+        <GroupedSection
+          key="tandem-memory"
+          title={m(msg`Beta: ${{ feature: m(msg("Tandem memory")) }}`)}
+          footer={m(
+            msg(
+              "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut. Read and edit the note in Settings on web or desktop.",
+            ),
+          )}
+        >
+          {desktopControl.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="tandemMemoryEnabled"
             />
           ))}
         </GroupedSection>
@@ -279,21 +325,24 @@ function LabsSettings() {
           ))}
         </GroupedSection>
       )}
-      {feedback.map((entry) => (
-        <AgentFeedbackSection
-          key={`feedback:${entry.environmentId}`}
-          environment={entry}
-          single={feedback.length === 1}
-        />
-      ))}
-      {feedback.length === 0 ? null : (
-        <Note key="feedback-note">
-          {m(
+      {environments.length === 0 ? null : (
+        <GroupedSection
+          key="mcp-gateway"
+          title={m(msg`Beta: ${{ feature: m(msg("MCP gateway")) }}`)}
+          footer={m(
             msg(
-              "Reports go to the T3 team. A report you ask for is shown to you first in a card, with an outline of recent turns. Turn on Include the conversation there to add the messages of the turns the report is about.",
+              "Agents reach HTTP MCP servers through T3 Code, which signs them in and keeps the sign-in out of the agent's config. Servers signed in elsewhere sign in again here. Open threads switch over when their agent restarts.",
             ),
           )}
-        </Note>
+        >
+          {environments.map((entry) => (
+            <MachineBetaRow
+              key={entry.environmentId}
+              environment={entry}
+              setting="mcpGatewayEnabled"
+            />
+          ))}
+        </GroupedSection>
       )}
       {environments.length === 0 ? (
         <Note key="empty">{m(msg("Connect an environment to try its betas."))}</Note>
@@ -323,42 +372,5 @@ function MachineBetaRow(props: {
       disabled={managed || !writable}
       onChange={(value) => updateSettings(environment.environmentId, { [setting]: value })}
     />
-  );
-}
-
-function AgentFeedbackSection(props: {
-  readonly environment: LabsEnvironment;
-  readonly single: boolean;
-}) {
-  const { environment } = props;
-  const m = useMessages();
-  const writable = useEnvironmentScope(environment.environmentId, AuthSettingsWriteScope);
-  const policy = environment.config.managedPolicy;
-  const managed = isManagedSettingPath(policy, "agentFeedback");
-  const mode = environment.config.settings.agentFeedback.mode;
-  return (
-    <GroupedSection
-      title={
-        props.single
-          ? m(msg("Beta: Agent feedback"))
-          : m(msg`Beta: Agent feedback · ${{ label: environment.label }}`)
-      }
-      {...(managed
-        ? { footer: m(msg`Managed by ${{ organization: policy?.organization }}.`) }
-        : {})}
-    >
-      {AGENT_FEEDBACK_CHOICES.map((choice) => (
-        <ChoiceRow
-          key={choice.mode}
-          title={m(choice.title)}
-          description={m(choice.description)}
-          selected={mode === choice.mode}
-          disabled={managed || !writable}
-          onPress={() =>
-            updateSettings(environment.environmentId, { agentFeedback: { mode: choice.mode } })
-          }
-        />
-      ))}
-    </GroupedSection>
   );
 }

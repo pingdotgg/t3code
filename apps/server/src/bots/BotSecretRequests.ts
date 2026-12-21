@@ -238,7 +238,7 @@ const make = Effect.gen(function* () {
         return yield* new BotError({
           reason: "not-allowed",
           message:
-            "Only this bot's owner can give it secrets, from TruHub's secret card. Ask them in T3 Code; never ask anyone to paste a secret in a message.",
+            "Only this bot's owner can give it secrets, from The Hub's secret card. Ask them in T3 Code; never ask anyone to paste a secret in a message.",
           botId: input.botId,
         });
       }

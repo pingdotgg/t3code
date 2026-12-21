@@ -12,7 +12,7 @@ import { Switch } from "../ui/switch";
 import { configureTruHubDraft, configureTruHubOfferShown, type BotDraft } from "./botEditor.logic";
 
 /**
- * The one-time offer to let a bot made before the setting change TruHub for its owner. Either
+ * The one-time offer to let a bot made before the setting change The Hub for its owner. Either
  * answer is stored with the bot on the server, so the offer never comes back for it.
  */
 export function BotConfigureTruHubOffer({
@@ -30,7 +30,7 @@ export function BotConfigureTruHubOffer({
 }) {
   const gt = useGT();
   const answer = useAtomCommand(botsEnvironment.answerConfigureTruHubOffer, {
-    label: "answer bot configure TruHub offer",
+    label: "answer bot configure The Hub offer",
     reportFailure: false,
   });
   const [busy, setBusy] = useState(false);
@@ -55,13 +55,13 @@ export function BotConfigureTruHubOffer({
     <div className={className}>
       <section
         className="rounded-lg border border-border bg-card p-3 text-sm"
-        aria-label={gt`Change TruHub offer`}
+        aria-label={gt`Change The Hub offer`}
       >
         <div className="flex items-start gap-2">
           <SlidersHorizontalIcon className="mt-0.5 size-4 shrink-0 text-icon-muted" aria-hidden />
           <div className="min-w-0 flex-1">
             <p className="font-medium">
-              <T>Let this bot set up TruHub for you?</T>
+              <T>Let this bot set up The Hub for you?</T>
             </p>
             <p className="mt-0.5 text-pretty text-muted-foreground">
               <T>
@@ -120,7 +120,7 @@ export function BotConfigureTruHub({
         <span className="min-w-0 space-y-1">
           <span className="flex items-center gap-1.5 text-sm font-medium text-foreground">
             <SlidersHorizontalIcon className="size-3.5 text-muted-foreground" aria-hidden />
-            <T>Can set up TruHub for me</T>
+            <T>Can set up The Hub for me</T>
           </span>
           <span className="block max-w-2xl text-pretty text-xs leading-normal text-muted-foreground">
             <T>
@@ -135,7 +135,7 @@ export function BotConfigureTruHub({
           onCheckedChange={(checked) =>
             set({ configureTruHub: Boolean(checked), configureTruHubChosen: true })
           }
-          aria-label={gt`Can set up TruHub for me`}
+          aria-label={gt`Can set up The Hub for me`}
         />
       </label>
     </div>

@@ -1718,6 +1718,7 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         const environment = McpProviderSession.withAgentDeviceEnvironment(
           {
             ...options.environment,
+            ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             T3CODE_THREAD_ID: input.threadId,
           },
@@ -2161,7 +2162,8 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
                 ],
                 displayText: turnInput.message.text || "Image attachment",
                 // Resumed sessions retain old roots; pin edits to the current checkouts.
-                workspaceRoots: [workspaceRoot, ...extraWorkspaceRoots],
+                // Extra roots list a junction and its target; both resolve to one root.
+                workspaceRoots: [...new Set([workspaceRoot, ...extraWorkspaceRoots])],
                 ifBusy: "queue",
                 ...(effort ? { reasoningEffort: effort } : {}),
               },

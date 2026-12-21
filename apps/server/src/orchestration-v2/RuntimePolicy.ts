@@ -36,6 +36,7 @@ import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TeamRelay from "../teamRelay/TeamRelay.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -96,11 +97,11 @@ export class RuntimePolicyBotRefusedError extends Schema.TaggedError<RuntimePoli
       case "provider-cannot-enforce-tool-policy":
         return BotThreads.UNFENCED_BOT_REFUSAL;
       case "owner-dm-account-mismatch":
-        return "This queued Messaging owner request could not run because TruHub is now signed in to a different TruSphere account. Switch back to the original account in Settings → Messaging or send a new message from the current account.";
+        return "This queued Messaging owner request could not run because The Hub is now signed in to a different TruSphere account. Switch back to the original account in Settings → Messaging or send a new message from the current account.";
       case "owner-dm-signed-out":
         return "This queued Messaging owner request could not run because TruSphere Messaging is not signed in. Sign in under Settings → Messaging and send your message again.";
       case "owner-dm-unverified":
-        return "This queued Messaging owner request could not run because TruHub could not verify your TruSphere identity right now. Check Settings → Messaging and try sending your message again.";
+        return "This queued Messaging owner request could not run because The Hub could not verify your TruSphere identity right now. Check Settings → Messaging and try sending your message again.";
     }
   }
 }
@@ -261,7 +262,7 @@ const botInstructions = (
   const allowed = (tool: string) =>
     botToolAllowed(bot.toolPolicy, mcpToolName(T3_MCP_SERVER_NAME, tool));
   const identity = [
-    `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in TruHub, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
+    `${bot.name.trim() === "" ? "You are a" : `You are ${bot.name.trim()}, a`} ${bot.kind} bot running in The Hub, not a general coding session unless your standing instructions make you one. Take on your name and the persona your instructions give you. Don't report repository, git or branch status unless asked or your instructions call for it.`,
     BotWorkspace.operatingGuide(allowed, bot.kind),
     currentIdentity,
     `${fenced ? "You run in a fenced thread: only your configured tools are available, and actions that need approval go to the person who asked. " : ""}You can propose new or updated skills for yourself with t3_bot_skill_propose; your owner reviews them before they take effect.${allowed("t3_bot_message_owner") ? " When running outside your main chat with your owner (such as a bot-to-bot message, routine, or proactive check), use t3_bot_message_owner whenever you need to message your owner or take action directly in your main chat with them." : ""}${fleetSentence(allowed)}`,
@@ -291,7 +292,7 @@ const botInstructions = (
         ];
   const standing = bot.instructions.trim();
   return [
-    "## You are a TruHub bot",
+    "## You are a bot in The Hub",
     ...identity,
     ...(memory.length === 0
       ? []
@@ -506,14 +507,17 @@ export const layerFromProjectStore: Layer.Layer<
   | ProviderInstanceRegistry.ProviderInstanceRegistry
   | ServerSettings.ServerSettingsService
   | WorkspaceFolders.WorkspaceFolders
+  | AgentSourceControlEnvironment.AgentSourceControlEnvironment
 > = Layer.effect(
   RuntimePolicyV2,
   Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
+    const agentEnvironment = yield* AgentSourceControlEnvironment.AgentSourceControlEnvironment;
     const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
     const providerInstances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
     // The same ceiling the orchestrator enforces, fixed for the server's life.
-    const { managedPolicy } = yield* ServerSettings.ServerSettingsService;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
+    const { managedPolicy } = serverSettings;
     const maxRuntimeMode = managedPolicy?.limits?.maxRuntimeMode;
     return RuntimePolicyV2.of({
       resolve: Effect.fn("RuntimePolicyV2.resolve")(function* (input) {
@@ -569,9 +573,20 @@ export const layerFromProjectStore: Layer.Layer<
               ),
             ),
           );
+        // A GitHub token set on the provider instance itself names who that agent is.
+        const instanceSetsToken = yield* serverSettings.getSettings.pipe(
+          Effect.map((settings) =>
+            (settings.providerInstances[input.modelSelection.instanceId]?.environment ?? []).some(
+              (variable) => variable.name === "GH_TOKEN" || variable.name === "GITHUB_TOKEN",
+            ),
+          ),
+          Effect.orElseSucceed(() => false),
+        );
+        const environment = instanceSetsToken ? {} : yield* agentEnvironment.forCheckout(cwd);
         return ProviderAdapter.ProviderAdapterRuntimePolicy.make({
           ...policy,
           ...(workspace === undefined || workspace.folders.length === 0 ? {} : { workspace }),
+          ...(Object.keys(environment).length === 0 ? {} : { environment }),
         });
       }),
     });

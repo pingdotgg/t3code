@@ -15,7 +15,7 @@ export function configuredHostedAppUrl(): string {
 }
 
 /**
- * The hosted app this fork's build names, or null. TruHub has no hosted app of its own, so links
+ * The hosted app this fork's build names, or null. The Hub has no hosted app of its own, so links
  * it hands out go to the server or the desktop app rather than upstream's app.t3.codes.
  */
 export function forkHostedAppUrl(): string | null {

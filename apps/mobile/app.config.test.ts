@@ -30,13 +30,14 @@ it.each(["prod"])("rejects APP_VARIANT=%j before selecting production IDs", asyn
   );
 });
 
-// The phone app ships to TestFlight and Play internal testing as TruHub, under Truly Free's identity.
+// The phone app shows as The Hub but keeps the store ids it shipped with as TruHub, which
+// TruSphere's release workflow checks and the stores cannot change.
 it.each([
-  [undefined, "TruHub", "com.trulyfree.truhub"],
-  ["production", "TruHub", "com.trulyfree.truhub"],
-  ["preview", "TruHub Preview", "com.trulyfree.truhub.preview"],
-  ["development", "TruHub Dev", "com.trulyfree.truhub.dev"],
-])("resolves only TruHub identity for APP_VARIANT=%j", async (value, name, identifier) => {
+  [undefined, "The Hub", "com.trulyfree.truhub"],
+  ["production", "The Hub", "com.trulyfree.truhub"],
+  ["preview", "The Hub Preview", "com.trulyfree.truhub.preview"],
+  ["development", "The Hub Dev", "com.trulyfree.truhub.dev"],
+])("resolves only The Hub identity for APP_VARIANT=%j", async (value, name, identifier) => {
   const config = await loadConfig(value);
   expect(config.name).toBe(name);
   expect(config.ios?.bundleIdentifier).toBe(identifier);
@@ -67,9 +68,14 @@ it.each([
     "u.expo.dev",
     "d763fcb8",
     "com.trulyfree.trucode",
+    "com.trulyfree.thehub",
   ]) {
     expect(resolved).not.toContain(stale);
   }
+  // The former name survives only in ids: the bundle ids, URL schemes and asset folder.
+  expect(resolved.replace(/com\.trulyfree\.truhub[\w.]*|assets\/truhub\//g, "")).not.toMatch(
+    /truhub/i,
+  );
 });
 
 it.each([
@@ -127,12 +133,12 @@ it.each([
   },
 );
 
-// TruHub's OS-facing copy names itself, never upstream.
+// The OS-facing copy names The Hub, never upstream or the former name.
 it("brands permission prompts and widget descriptions", async () => {
   const config = await loadConfig("production");
   const upstreamName = ["T3", "Code"].join(" ");
   expect(JSON.stringify(config)).not.toContain(upstreamName);
   expect(config.ios?.infoPlist?.NSLocalNetworkUsageDescription).toBe(
-    "Allow TruHub to connect to TruHub servers on your local network or tailnet.",
+    "Allow The Hub to connect to The Hub servers on your local network or tailnet.",
   );
 });

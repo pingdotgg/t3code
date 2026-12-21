@@ -16,6 +16,7 @@ import {
   NodeId,
   ORCHESTRATOR_MCP_RUNNING_TASK_NEXT,
   type OrchestratorMcpCapabilitiesResult,
+  type OrchestratorMcpThreadListResult,
   type Project,
   OrchestratorMcpTarget,
   type OrchestrationV2ContextTransfer,
@@ -37,6 +38,7 @@ import {
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  TANDEM_MESSAGE_ID_PREFIX,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -1341,6 +1343,91 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("sends as the user only from a run the Tandem pill started or steered", () =>
+    Effect.gen(function* () {
+      const senderId = ThreadId.make("thread:tandem-sender");
+      const targetId = ThreadId.make("thread:tandem-target");
+      const runId = RunId.make("run:tandem-sender");
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:tandem"),
+        requestNamespace: "provider-session:tandem",
+        thread: {
+          threadId: senderId,
+          providerSessionId: "provider-session:tandem",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const sendAs = (trigger: { readonly id: string; readonly createdBy: "user" | "agent" }) =>
+        Effect.gen(function* () {
+          const sent = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
+          const sender = makeThreadProjection(senderId, {
+            runs: [makeRun({ id: runId, threadId: senderId, status: "running" })],
+            messages: [
+              makeMessage({
+                id: MessageId.make(trigger.id),
+                threadId: senderId,
+                runId,
+                role: "user",
+                createdBy: trigger.createdBy,
+                creationSource: "server",
+                text: "Tell the rollout thread to fix the waypoint",
+              }),
+            ],
+          });
+          const target = makeThreadProjection(targetId, { thread: { title: "Rollout" } });
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            yield* service.sendToThread(scope, { threadId: targetId, message: "Fix it" });
+          }).pipe(
+            Effect.provide(
+              layerOrchestratorMcp({
+                wrapThreads: (real) =>
+                  ThreadManagementService.ThreadManagementService.of({
+                    ...real,
+                    getThreadRecords: (threadId) =>
+                      Effect.succeed(threadId === senderId ? sender : target),
+                    getProjectThreadRecords: () => Effect.succeed(target),
+                    getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+                    sendToThread: (input) =>
+                      Ref.update(sent, (all) => [...all, input]).pipe(
+                        Effect.as({
+                          dispatch: emptyDispatchResult,
+                          message: makeMessage({
+                            id: input.messageId,
+                            threadId: targetId,
+                            text: input.text,
+                          }),
+                          run: makeRun({ id: RunId.make("run:tandem-target"), threadId: targetId }),
+                          turnItem: null,
+                          delivery: "started" as const,
+                        }),
+                      ),
+                  }),
+              }),
+            ),
+          );
+          const [input] = yield* Ref.get(sent);
+          return { createdBy: input?.createdBy, senderThreadId: input?.senderThreadId };
+        });
+
+      assert.deepEqual(yield* sendAs({ id: `${TANDEM_MESSAGE_ID_PREFIX}1`, createdBy: "user" }), {
+        createdBy: "user",
+        senderThreadId: senderId,
+      });
+      assert.deepEqual(yield* sendAs({ id: "message:ordinary", createdBy: "user" }), {
+        createdBy: "agent",
+        senderThreadId: senderId,
+      });
+      assert.deepEqual(yield* sendAs({ id: `${TANDEM_MESSAGE_ID_PREFIX}2`, createdBy: "agent" }), {
+        createdBy: "agent",
+        senderThreadId: senderId,
+      });
     }),
   );
 
@@ -2869,6 +2956,116 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ThreadLaunchService.ThreadLaunchService.of({
                     ...real,
                     isNonGitProject: () => Effect.succeed(false),
+                    childWorktreeRepositories: () => Effect.undefined,
+                  }),
+              }),
+            ),
+          );
+        }),
+      ),
+  );
+
+  // Past TASK_FOLDER_DEFAULT_REPOSITORIES_MAX the launch's default selection takes none,
+  // and delegate_task cannot name repositories, so a Git-root project must pass them itself.
+  it.effect(
+    "a worktree child of a Git-root project with more than 8 nested repositories gets them",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const workspaceRoot = yield* fileSystem.realPath(
+            yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-delegate-nested-" }),
+          );
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "delegate@example.test"],
+            ["config", "user.name", "Delegate"],
+            ["commit", "--allow-empty", "-m", "root"],
+          ]) {
+            yield* git.execute({ operation: "delegate-nested-test", cwd: workspaceRoot, args });
+          }
+          const nested = Array.from({ length: 9 }, (_, index) => ({
+            path: `${workspaceRoot}/nested${index + 1}`,
+          }));
+          const commands: Array<OrchestrationV2ServerCommand> = [];
+          const task = makeSubagent({
+            id: taskId,
+            threadId: parentThreadId,
+            childThreadId,
+            providerInstanceId: codexInstanceId,
+            model: "gpt-5.4",
+            status: "running",
+          });
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            const result = yield* service
+              .delegateTask(scope, {
+                task: "List your folder.",
+                isolation: "worktree",
+                mode: "async",
+                clientRequestId: "worktree-git-root-many-nested",
+              })
+              .pipe(Effect.result);
+            // Refusing with a reason is also acceptable; launching silently without them is not.
+            if (Result.isFailure(result)) return;
+            const workspaceStrategy = (commands[0] as { workspaceStrategy?: object })
+              .workspaceStrategy;
+            assert.deepInclude(
+              workspaceStrategy,
+              { repositories: nested, discoveredOptional: true },
+              `the child launched without the project's nested repositories: ${JSON.stringify(workspaceStrategy)}`,
+            );
+          }).pipe(
+            Effect.provide(
+              layerOrchestratorMcp({
+                providers: [
+                  providerSnapshot({
+                    instanceId: codexInstanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    model: "gpt-5.4",
+                  }),
+                ],
+                adapterInstanceIds: [codexInstanceId],
+                wrapThreads: (real) =>
+                  ThreadManagementService.ThreadManagementService.of({
+                    ...real,
+                    hasReceipt: () => Effect.succeed(false),
+                    getThreadRecords: (threadId) =>
+                      Effect.succeed(
+                        threadId === parentThreadId
+                          ? (() => {
+                              const parent = parentProjection(commands.length > 0 ? [task] : []);
+                              return {
+                                ...parent,
+                                thread: { ...parent.thread, worktreePath: null, branch: "main" },
+                              };
+                            })()
+                          : childProjection,
+                      ),
+                    dispatch: (command) =>
+                      Effect.sync(() => {
+                        commands.push(command);
+                        return {
+                          sequence: 1,
+                          storedEvents: [subagentUpdatedEvent(1, task)],
+                        };
+                      }),
+                  }),
+                wrapProjects: (real) =>
+                  ProjectService.ProjectService.of({
+                    ...real,
+                    getById: () =>
+                      Effect.succeedSome(
+                        makeProject({ id: projectId, title: "parent", workspaceRoot }),
+                      ),
+                  }),
+                wrapThreadLaunch: (real) =>
+                  ThreadLaunchService.ThreadLaunchService.of({
+                    ...real,
+                    isNonGitProject: () => Effect.succeed(false),
+                    // What the project's task-folder plan offers for its 9 tracked repositories.
+                    childWorktreeRepositories: () => Effect.succeed(nested),
                   }),
               }),
             ),
@@ -6088,6 +6285,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       activityRunStatus: null,
       pendingBackgroundTasks: [{ taskId: "sleep-600", kind: "command", awaited: true }],
     },
+    {
+      ...shell("thread:a-archived", "project:a", false),
+      archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
+    },
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorMcp({
@@ -6099,15 +6300,22 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
             shells.filter(
               (thread) =>
                 (input.projectId === undefined || thread.projectId === input.projectId) &&
+                (thread.archivedAt !== null) === (input.archived === true) &&
                 (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
             ),
           ),
         getShellSnapshot: (options) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
           shellRequests.push(threadIds);
-          return Effect.succeed(
-            makeShellSnapshot(shells.filter((thread) => threadIds.includes(thread.id))),
-          );
+          const requested = shells.filter((thread) => threadIds.includes(thread.id));
+          // As the store does, archived shells come back in `archivedThreads`.
+          return Effect.succeed({
+            ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
+            archivedThreads:
+              options?.location === "active"
+                ? []
+                : requested.filter((thread) => thread.archivedAt !== null),
+          });
         },
       }),
     wrapProjects: (real) =>
@@ -6161,6 +6369,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
     }).pipe(Effect.provide(service)),
   );
 
+  it.effect("lists archived threads only when asked", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const archived = yield* mcp.listThreads(client, { allProjects: true, archived: true });
+      assert.equal(archived.total, 1);
+      assert.deepStrictEqual(
+        archived.threads.map((thread) => [thread.threadId, thread.archivedAt]),
+        [["thread:a-archived", "2026-01-03T00:00:00.000Z"]],
+      );
+      const active = yield* mcp.listThreads(client, { allProjects: true });
+      assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
+    }).pipe(Effect.provide(service)),
+  );
+
   it.effect("counts a thread holding awaited background work as live in the status filter", () =>
     Effect.gen(function* () {
       const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -6189,6 +6411,88 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       );
       assert.deepStrictEqual(shellRequests, [[ThreadId.make("thread:a-snoozed")]]);
     }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("keeps a page within the result budget and resumes at the thread left out", () => {
+    // One page by `limit`, so only the size cap can split it.
+    const threads = Array.from({ length: 100 }, (_, index) =>
+      shell(`thread:paged-${index}`, "project:paged", false),
+    );
+    // The first thread has no shell, so the cursor runs one ahead of the rows listed.
+    const withShells = threads.slice(1);
+    const paged = layerOrchestratorMcp({
+      wrapThreads: (real) =>
+        ThreadManagementService.ThreadManagementService.of({
+          ...real,
+          listProjectThreads: () => Effect.succeed(threads),
+          getShellSnapshot: (options) => {
+            const threadIds = options?.threadIds ?? [];
+            return Effect.succeed(
+              makeShellSnapshot(withShells.filter((thread) => threadIds.includes(thread.id))),
+            );
+          },
+        }),
+    });
+    return Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const listed: Array<ThreadId> = [];
+      let pages = 0;
+      let cursor: number | null = 0;
+      while (cursor !== null) {
+        const page: OrchestratorMcpThreadListResult = yield* mcp.listThreads(client, {
+          allProjects: true,
+          limit: 100,
+          cursor,
+        });
+        // Claude Code saves MCP results over ~25k tokens to a file instead of showing them.
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(page), "utf8"), 30_000);
+        listed.push(...page.threads.map((thread) => thread.threadId));
+        pages += 1;
+        cursor = page.nextCursor;
+      }
+      assert.isAbove(pages, 1);
+      assert.deepStrictEqual(
+        listed,
+        withShells.map((thread) => thread.id),
+      );
+    }).pipe(Effect.provide(paged));
+  });
+
+  it.effect(
+    "keeps a page within the result budget when one row's background command is long",
+    () => {
+      const threads = [
+        {
+          ...shell("thread:long-command", "project:long", false),
+          pendingBackgroundTasks: [
+            { taskId: "shell-1", kind: "command" as const, description: "x".repeat(40_000) },
+          ],
+        },
+        shell("thread:after-long-command", "project:long", false),
+      ];
+      const long = layerOrchestratorMcp({
+        wrapThreads: (real) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...real,
+            listProjectThreads: () => Effect.succeed(threads),
+            getShellSnapshot: (options) => {
+              const threadIds = options?.threadIds ?? [];
+              return Effect.succeed(
+                makeShellSnapshot(threads.filter((thread) => threadIds.includes(thread.id))),
+              );
+            },
+          }),
+      });
+      return Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const page = yield* mcp.listThreads(client, { allProjects: true, limit: 1 });
+        assert.deepStrictEqual(
+          [page.threads.map((thread) => thread.threadId), page.nextCursor],
+          [["thread:long-command"], 1],
+        );
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(page), "utf8"), 30_000);
+      }).pipe(Effect.provide(long));
+    },
   );
 });
 

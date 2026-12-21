@@ -435,7 +435,7 @@ const make = Effect.gen(function* () {
       if (response._tag === "Failure") {
         const failure = response.failure;
         if (failure.code !== undefined && KevBinding.DEAD_BINDING_CODES.has(failure.code)) {
-          yield* binding.forget;
+          yield* binding.forget(headers, failure.code);
         }
         if (failure.code === "KEV_RATE_LIMITED" || failure.status === 429) {
           // Only this bot stops asking for a while; its wakes go on as usual meanwhile.

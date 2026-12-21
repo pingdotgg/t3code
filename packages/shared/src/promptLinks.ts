@@ -1,6 +1,6 @@
 import { DEFAULT_HOSTED_APP_URL } from "./connectAuth.ts";
 import { trimMessageText } from "./model.ts";
-import { INSTALL_IDENTITY } from "./installIdentity.ts";
+import { APP_LINK_SCHEMES, INSTALL_IDENTITY } from "./installIdentity.ts";
 import { parseUrl } from "./url.ts";
 
 export const PROMPT_LINK_MAX_PROMPT_LENGTH = 8_000;
@@ -85,7 +85,7 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
 
 // `owner/name` and `owner/name/123` (or `#123`) are short for GitHub.
 const SHORT_FORM_HOST = "github.com";
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
 function shortFormRepositoryUrl(owner: string, name: string): string | null {
@@ -231,10 +231,10 @@ export function buildNewThreadLink(input: {
   return url.toString();
 }
 
-const APP_SCHEME = new RegExp(`^${INSTALL_IDENTITY.urlScheme}(?:-[a-z]+)?:$`);
+const APP_SCHEME = new RegExp(`^(?:${APP_LINK_SCHEMES.join("|")})(?:-[a-z]+)?:$`);
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
 /**
- * An extension page (`trucode://x/work/tickets/4821` opens `/x/work/tickets/4821`): a lowercase
+ * An extension page (`thehub://x/work/tickets/4821` opens `/x/work/tickets/4821`): a lowercase
  * extension id, then path segments of URL-safe characters (percent escapes allowed). Nothing that
  * decodes to a dot segment or a slash, so a link can't climb out of the extension.
  */

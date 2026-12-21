@@ -1,6 +1,6 @@
 import type { SVGProps } from "react";
 
-// TruHub's mark (the Truly Free bird), kept under upstream's export name so its call sites need
+// The Hub's mark (the Truly Free bird), kept under upstream's export name so its call sites need
 // no change. .gitattributes keeps this file through upstream syncs.
 export function T3Wordmark(props: SVGProps<SVGSVGElement>) {
   return (

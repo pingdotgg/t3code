@@ -4,6 +4,7 @@
 import * as NodeFSP from "node:fs/promises";
 import * as NodeCrypto from "node:crypto";
 import * as NodeModule from "node:module";
+import { macOfficeUnpackPatterns } from "./lib/mac-update-assets.ts";
 // plist is CommonJS; Node cannot load its named exports from an ES module.
 import Plist from "plist";
 
@@ -16,7 +17,11 @@ import {
 } from "@electron/asar";
 
 import { fromYaml } from "@t3tools/shared/schemaYaml";
-import { INSTALL_IDENTITY, brandText } from "@t3tools/shared/installIdentity";
+import {
+  INSTALL_IDENTITY,
+  LEGACY_INSTALL_IDENTITY,
+  brandText,
+} from "@t3tools/shared/installIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { clerkFrontendApiHostnameFromPublishableKey } from "@t3tools/shared/relayAuth";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -68,6 +73,13 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 // Forks signing with their own Apple team set their own bundle ID.
 const DESKTOP_APP_ID = process.env.T3CODE_DESKTOP_APP_ID?.trim() || INSTALL_IDENTITY.appId;
+// trucode:// keeps working for one release cycle, and the page still loads from it.
+const DESKTOP_LINK_SCHEMES = [
+  INSTALL_IDENTITY.urlScheme,
+  INSTALL_IDENTITY.devUrlScheme,
+  LEGACY_INSTALL_IDENTITY.urlScheme,
+  LEGACY_INSTALL_IDENTITY.devUrlScheme,
+];
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
@@ -1020,6 +1032,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/desktop-control",
   "!apps/desktop/prod-resources/desktop-control/**/*",
+  "!apps/desktop/prod-resources/the-hub",
+  "!apps/desktop/prod-resources/the-hub/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1153,6 +1167,10 @@ export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
 ] as const;
 export const MAC_DESKTOP_CONTROL_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/desktop-control", to: "desktop-control" },
+] as const;
+/** scripts/the-hub/install-the-hub.sh, which moves a TruHub install to The Hub. */
+export const THE_HUB_INSTALLER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/the-hub", to: "the-hub" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -2979,12 +2997,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     | undefined,
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
+  officeUnpack: readonly string[] = [],
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
-    artifactName: `${INSTALL_IDENTITY.productName}-\${version}-\${arch}.\${ext}`,
+    artifactName: `${INSTALL_IDENTITY.artifactBaseName}-\${version}-\${arch}.\${ext}`,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
     // binary as Node, and that mode still accepts inspector flags.
@@ -3012,7 +3031,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
             "**/node_modules/@transcribe-cpp/**/*.{dylib,so,so.*}",
             // Independent ZIP entries let the Mac updater reuse these assets across ASAR changes.
             ...(platform === "mac"
-              ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}"]
+              ? ["apps/server/dist/client/assets/*.{otf,ttf,woff,woff2,glb}", ...officeUnpack]
               : []),
           ],
         }),
@@ -3022,6 +3041,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_DESKTOP_CONTROL_EXTRA_RESOURCES : []),
+      ...(platform === "mac" || platform === "linux" ? THE_HUB_INSTALLER_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -3048,6 +3068,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   if (platform === "mac") {
     const path = yield* Path.Path;
     const repoRoot = yield* RepoRoot;
+    buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
       icon: "icon.icns",
@@ -3087,7 +3108,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: INSTALL_IDENTITY.productName,
-          schemes: [INSTALL_IDENTITY.urlScheme, INSTALL_IDENTITY.devUrlScheme],
+          schemes: DESKTOP_LINK_SCHEMES,
         },
         {
           name: "Web site URL",
@@ -3143,13 +3164,13 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       protocols: [
         {
           name: INSTALL_IDENTITY.productName,
-          schemes: [INSTALL_IDENTITY.urlScheme, INSTALL_IDENTITY.devUrlScheme],
+          schemes: DESKTOP_LINK_SCHEMES,
         },
       ],
       desktop: {
         entry: {
           // Match Electron's WM_CLASS from setDesktopName so docks use this launcher.
-          StartupWMClass: "com.trulyfree.TruCode",
+          StartupWMClass: "com.trulyfree.TheHub",
         },
       },
     };
@@ -3158,8 +3179,8 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       buildConfig.appImage = {
         artifactName:
           updateChannel === "nightly"
-            ? `${INSTALL_IDENTITY.productName}-Nightly-\${arch}.\${ext}`
-            : `${INSTALL_IDENTITY.productName}-\${arch}.\${ext}`,
+            ? `${INSTALL_IDENTITY.artifactBaseName}-Nightly-\${arch}.\${ext}`
+            : `${INSTALL_IDENTITY.artifactBaseName}-\${arch}.\${ext}`,
       };
     }
     buildConfig.deb = {
@@ -4191,6 +4212,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  if (options.platform === "mac" || options.platform === "linux") {
+    yield* fs.makeDirectory(path.join(stageResourcesDir, "the-hub"), { recursive: true });
+    yield* fs.copyFile(
+      path.join(repoRoot, "scripts/the-hub/install-the-hub.sh"),
+      path.join(stageResourcesDir, "the-hub", "install-the-hub.sh"),
+    );
+  }
 
   yield* assertPlatformBuildResources(
     options.platform,
@@ -4305,6 +4333,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
         : undefined,
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
+      options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
     ),
     dependencies: stageDependencies,
     devDependencies: {
@@ -4383,6 +4412,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   const buildEnv: NodeJS.ProcessEnv = {
     ...process.env,
   };
+  // 7-Zip encodes DOS timestamps in local time, including for assets with a fixed mtime.
+  if (options.platform === "mac") buildEnv.TZ = "UTC";
   buildEnv.npm_config_user_agent = resolvePackageManagerUserAgent(rootPackageJson.packageManager);
   for (const [key, value] of Object.entries(buildEnv)) {
     if (value === "") {

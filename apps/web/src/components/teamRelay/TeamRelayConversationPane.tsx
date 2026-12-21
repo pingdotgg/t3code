@@ -168,7 +168,7 @@ export function TeamRelayConversationPane({
   const archived = channel?.archived === true;
   const level = thread ? (thread.owner ? "full" : (thread.level ?? "view")) : null;
   const pages = newest.data ? [newest.data, ...older] : older;
-  // Someone else's thread is driven by their TruHub: while it's offline, only comments wait.
+  // Someone else's thread is driven by their copy of The Hub: while it's offline, only comments wait.
   const hostOnline = thread
     ? threadHostOnline({
         channel: thread,
@@ -596,7 +596,7 @@ export function TeamRelayConversationPane({
               className="border-b bg-warning-surface px-3 py-1.5 text-xs @md/pane:px-5"
               role="status"
             >
-              {gt`The owner's TruHub is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.`}
+              {gt`The owner's copy of The Hub is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.`}
             </p>
           ) : null}
           <section
@@ -810,7 +810,9 @@ export function TeamRelayConversationPane({
                             type="button"
                             size="sm"
                             disabled={hostOffline}
-                            title={hostOffline ? gt`The owner's TruHub is offline.` : undefined}
+                            title={
+                              hostOffline ? gt`The owner's copy of The Hub is offline.` : undefined
+                            }
                             variant={prompting ? "default" : "outline"}
                             aria-pressed={prompting}
                             onClick={() => setPromptMode(!prompting)}

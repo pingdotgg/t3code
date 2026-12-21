@@ -48,7 +48,7 @@ const issue = (reply: () => Response, options: { readonly bound?: boolean } = {}
                 options.bound === false ? Option.none() : Option.some({ "x-kev-binding": "b" }),
               ),
             isDeadCredentialCode: (code) => code === "KEV_BINDING_REVOKED",
-            forget: Effect.void,
+            forget: () => Effect.void,
           }),
         ),
         Layer.succeed(

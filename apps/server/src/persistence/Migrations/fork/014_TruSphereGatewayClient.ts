@@ -3,7 +3,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  // TruSphere provisions one personal gateway client per TruHub server, not one per bot, so
+  // TruSphere provisions one personal gateway client per The Hub server, not one per bot, so
   // the per-bot rows of migration 13 never described a real client.
   yield* sql`DROP TABLE IF EXISTS bot_trusphere_gateway`;
   // The one client, for the TruSphere at `base_url`. Its secret is in the secret store only.

@@ -1,35 +1,53 @@
-# Desktop control (beta)
+# Tandem (beta)
 
-Let your agents use your Mac like a person at the keyboard. They look at the screen, then click, type, scroll, drag, press shortcuts and open apps, using their own cursor. They can also draw on your screen, such as arrows, circles, highlights and labels, to show you where things are. They don't ask before each action.
+Let your agents use your Mac like a person at the keyboard. They look at the screen, then click, type, scroll, drag along any path, hold keys, press shortcuts (including macOS ones such as Spotlight and Mission Control, with the keys you've set) and open apps, using their own cursor. They can also draw on your screen, such as arrows, lines, circles, highlights, panels and labels in any size, to show you where things are or write an answer where you're looking. They don't ask before each action, though they can point at a spot and pause first so you can stop them.
 
 ## Turn it on
 
-Desktop control is in beta. It works in the TruHub desktop app on a Mac.
+Tandem lets your agents see and use your Mac. It is in beta and works in The Hub desktop app on a Mac.
 
-1. Start TruHub with the `desktop_control` feature flag, for example `T3CODE_FEATURE_FLAGS=desktop_control`.
-2. Check **Settings → Labs → Desktop control**. It's on by default once the flag is set, and you can turn it off there at any time.
-3. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub, then restart TruHub.
+1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for The Hub, then restart The Hub.
+2. Check **Settings → Labs → Tandem**. It's on by default, and you can turn it off there at any time.
 
 Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
 ## Ask from the pill
 
-Hold Control and press Shift twice, anywhere on your Mac, to open TruHub's pill, then type what you want and press Return. You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask TruHub on this Mac"), or from TruHub's icon in the menu bar.
+Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of The Hub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
 
-- **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread.
+- **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
 - **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").
-- **Talk instead of typing:** press the microphone. Listening stays on until you press it again, and each thing you say is sent when you pause. Speech is turned into text on your Mac.
+- **Talk instead of typing:** press the microphone. Listening stays on until you press it again. What you say is sent once you stop talking; the pill waits longer when you trail off mid-sentence ("the question was for…"). Speech is turned into text on your Mac.
+- **If it sends half a sentence:** turn on **Wait for finished sentences** under Tandem in Settings > Labs. The pill then sends a request only once you've finished the sentence and paused, and waits longer after "um", "and" or a comma. Press Return or the send button to send what you've said right away. If a request still goes out before you finish and you carry on within a few seconds, the whole thing is sent again as one request. The agent is told it replaces the cut-off one, and stops work on that one if it can. The cut-off message stays in the thread. Tandem starts on its best guess at what you mean while you're still talking, and adjusts or drops that work as the rest arrives. If it can't guess yet, nothing shows under the pill; once you've been quiet for a few seconds, it asks you a short question.
+- **Ask it to tell another thread:** "tell the rollout thread to update the waypoint" goes to that thread as your own message, so its agent acts on it without asking you to confirm there. Messages that agents send each other on their own still say they came from an agent.
+- **It speaks up only when it needs to:** when Tandem just does what you asked, the pill says Done. When you ask a question, or it needs something from you, a short answer is typed out under the pill. It stays until your next request or until you close the pill.
 
-The pill stays open until you close it, showing what the agent is doing. Drag it anywhere; it keeps that spot and follows your pointer to whichever screen it's on. Double-click it to put it back above the window you're working in. The agent can move it too, for example when it covers something it needs.
+The pill stays open until you close it, showing what the agent is doing. Drag it anywhere (dropping it near the top snaps to left, centre, or right along the top rail); double-click it to put it back at top centre. The agent can move it too, and clicks pass right through it when needed.
 
 ## Click by description (optional)
 
-With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Labs → Desktop control**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
+With a click finder set up, agents can click things by name, such as "the Send button in Slack", instead of guessing where to click from a screenshot. It is faster and more accurate on big or crowded screens. In **Settings → Labs → Tandem**, enter the **Click finder URL** and **Click finder key** your admin gave you. Without them, agents still click by looking at screenshots.
+
+## Answers on screen (optional)
+
+The reply under the pill is small and easy to miss. Turn on **Settings → Labs → Tandem → Answers on screen**, and when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card right beside it, without covering what you're reading, and the pill shows just a short title. Short answers to general questions stay under the pill.
+
+## Memory (optional)
+
+Turn on **Settings → Labs → Tandem → Tandem memory** and agents stop relearning your Mac every time. Each agent reads a short note about your Mac when it starts using the desktop, and adds to it when it learns something, such as which browser you use, where an app's window usually is, or a faster shortcut. Every provider reads the same note.
+
+The note is shown right under the switch: read it, fix it or delete lines there. Each line is `- key: fact`. Under **This Mac** go your apps and setup; under **Techniques** go tips that work on any Mac. Agents won't save passwords, email addresses or phone numbers, but don't type personal details in yourself either.
+
+## Hand routine steps to a fast model (optional)
+
+Looking at screenshots is the slow, costly part of Tandem. With an **Actor model** set in **Settings → Labs → Tandem**, the thread's agent describes simple steps, such as "click Sam Rivera in the sidebar" or "type in the message composer", and a fast vision model finds them on screen, does them, and checks they worked. The agent still decides what to do. The actor hands back to it only when it can't find something or the screen doesn't show what the agent expected.
+
+The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
 ## What to know
 
-- **The agent has its own cursor.** While it works, your pointer is hidden and parked. When the agent finishes, your pointer comes back where you left it, or wherever you moved it in the meantime. Windows the agent clicks come to the front.
-- **Stop it any time.** Press Escape twice, press Stop on the pill, or press Control-Option-Escape. The agent's turn ends and it can't use the desktop again until you send it a message.
-- **Drawings stay until they're cleared.** They're indigo unless you ask for a colour, such as "circle it in red". Clear them from TruHub's icon in the menu bar, ask the agent, or turn desktop control off in Settings.
+- **The agent has its own cursor.** While it works, your real pointer is hidden and a parked copy stays where you left it while Tandem's cursor launches out of the pill and returns when finished. Move your mouse at any moment to take control right back. Windows the agent clicks come to the front.
+- **Stop it any time.** Press Escape twice, press Stop on the pill, or press **Command-Shift-Period** (or Control-Option-Escape). The agent's turn ends and it can't use the desktop again until you send it a message. When the agent pauses with a countdown pill, press **Tab** to let it proceed immediately.
+- **Drawings stay per display until cleared.** Platters use Liquid Glass and can be dragged; hover any drawing and click its × to dismiss it on screen, clear from Tandem's menu bar icon, ask the agent, or turn Tandem off in Settings.
 - **Screenshots go to your model provider.** Each time the agent looks, it sends a picture of one display, including its own cursor and drawings, to the provider the thread uses.
 - **Only your own threads can use it,** from any device you drive them from.

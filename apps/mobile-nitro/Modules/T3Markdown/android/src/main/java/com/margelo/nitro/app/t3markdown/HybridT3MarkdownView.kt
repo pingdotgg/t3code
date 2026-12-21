@@ -141,6 +141,15 @@ private constructor(
     onLinkMenuActionListener = listener
   }
 
+  override fun citationText(): String = container.citationText()
+
+  override fun setOnCite(label: String, listener: Callback<(text: String, start: Double, end: Double) -> Unit>?) {
+    container.callbacks.citeLabel = label
+    container.callbacks.onCite = listener?.let { callback ->
+      { text, start, end -> callback.callAndForget(text, start.toDouble(), end.toDouble()) }
+    }
+  }
+
   override fun setOnImagePress(listener: Callback<(url: String) -> Unit>?) {
     onImagePressListener = listener
   }
@@ -1251,6 +1260,7 @@ private constructor(
             itemMargin = itemIndent + context.dp(if (task != null) TASK_MARKER_DP else 16f)
             val body = task?.groupValues?.get(2) ?: bodyRaw
             sb.append(marker)
+            sb.setSpan(ListMarkerSpan(), itemStart, sb.length, EXCLUSIVE)
             sb.setSpan(
               if (task != null) {
                 TaskCheckboxSpan(
@@ -2419,11 +2429,30 @@ internal class MarkdownTextView(context: Context) : View(context) {
   private var activeLinkUrl: String? = null
   private var activeImageUrl: String? = null
   private var activeTask: TaskCheckboxSpan? = null
-  // Armed only while a finger rests on a link; a move past the slop, a lift or a cancel disarms it.
+  private var pressingText = false
+
+  /** A selection drawn over this run draws its text instead. */
+  var covered = false
+    set(value) {
+      if (field == value) return
+      field = value
+      invalidate()
+    }
+
+  /** The selection a long press here started, until that touch ends. */
+  var touchForward: View? = null
+  // Armed while a finger rests on a link or on plain text; a move past the slop, a lift or a cancel disarms it.
   private val linkLongPress = Runnable {
-    val url = activeLinkUrl ?: return@Runnable
-    activeLinkUrl = null
-    callbacks?.onLinkLongClick?.invoke(url, this, downX, downY)
+    val url = activeLinkUrl
+    if (url != null) {
+      activeLinkUrl = null
+      callbacks?.onLinkLongClick?.invoke(url, this, downX, downY)
+    } else if (pressingText) {
+      pressingText = false
+      val pressed = segment ?: return@Runnable
+      val style = boundStyle ?: return@Runnable
+      callbacks?.onTextLongClick?.invoke(this, pressed, style, downX, downY)
+    }
   }
 
   fun bind(segment: TextSegment, style: MarkdownStyle, callbacks: MarkdownCallbacks) {
@@ -2463,7 +2492,7 @@ internal class MarkdownTextView(context: Context) : View(context) {
   }
 
   override fun onDraw(canvas: Canvas) {
-    renderedLayout?.draw(canvas)
+    if (!covered) renderedLayout?.draw(canvas)
   }
 
   override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
@@ -2474,11 +2503,20 @@ internal class MarkdownTextView(context: Context) : View(context) {
   override fun onDetachedFromWindow() {
     removeCallbacks(linkLongPress)
     activeLinkUrl = null
+    pressingText = false
     super.onDetachedFromWindow()
   }
 
   override fun onTouchEvent(event: MotionEvent): Boolean {
     val spanned = segment?.text as? Spanned ?: return false
+    val forward = touchForward
+    if (forward != null && event.actionMasked != MotionEvent.ACTION_DOWN) {
+      if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+        touchForward = null
+      }
+      forward.dispatchTouchEvent(event)
+      return true
+    }
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         downX = event.x
@@ -2488,16 +2526,19 @@ internal class MarkdownTextView(context: Context) : View(context) {
         activeTask = null
         findTargetAt(spanned, event.x, event.y)
         removeCallbacks(linkLongPress)
-        if (activeLinkUrl != null) {
+        // A press on plain text is held on to as well: a long one starts a selection there.
+        pressingText = !hasTarget() && callbacks?.onTextLongClick != null
+        if (activeLinkUrl != null || pressingText) {
           postDelayed(linkLongPress, ViewConfiguration.getLongPressTimeout().toLong())
         }
-        return hasTarget()
+        return hasTarget() || pressingText
       }
       MotionEvent.ACTION_MOVE -> {
-        if (hasTarget() && (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)) {
+        val held = hasTarget() || pressingText
+        if (held && (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop)) {
           clearTarget()
         }
-        return hasTarget()
+        return hasTarget() || pressingText
       }
       MotionEvent.ACTION_UP -> {
         removeCallbacks(linkLongPress)
@@ -2531,6 +2572,7 @@ internal class MarkdownTextView(context: Context) : View(context) {
 
   private fun clearTarget() {
     removeCallbacks(linkLongPress)
+    pressingText = false
     activeLinkUrl = null
     activeImageUrl = null
     activeTask = null

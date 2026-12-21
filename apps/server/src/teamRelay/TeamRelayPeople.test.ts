@@ -102,7 +102,7 @@ const harness = (world: World, settings?: Settings) =>
                       world.credential ? Option.some({ authorization: "signed" }) : Option.none(),
                     ),
                   isDeadCredentialCode: () => false,
-                  forget: Effect.void,
+                  forget: () => Effect.void,
                 }),
               ),
               Layer.succeed(

@@ -69,6 +69,8 @@ const babel: {
   ) => Promise<{ code?: string | null; map?: object | null } | null>;
 } = require("@babel/core");
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
+// Tests assert upstream's copy as written, as the web build's branding does not apply in tests.
+const brandCopyPlugin = require("./plugins/babelBrandCopy.cjs");
 const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
 
 export default defineConfig({
@@ -110,6 +112,9 @@ export default defineConfig({
               }
               const result = await babel.transformAsync(code, {
                 ...babelConfig,
+                plugins: babelConfig.plugins.filter(
+                  (plugin: unknown) => plugin !== brandCopyPlugin,
+                ),
                 presets: babelConfig.presets.map(([name, options]: [string, object]) => [
                   require.resolve(name),
                   // Vite runs in Node; inline Babel helpers instead of Metro runtime imports.

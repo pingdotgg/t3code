@@ -76,6 +76,7 @@ import * as RoutineOutputs from "../routineTriggers/RoutineOutputs.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
+import * as AgentSourceControlEnvironment from "../sourceControl/AgentSourceControlEnvironment.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -93,6 +94,7 @@ const layerRuntimePolicyProvided = RuntimePolicy.layerEnforcingBotPolicy.pipe(
   Layer.provide(
     RuntimePolicy.layerFromProjectStore.pipe(
       Layer.provide(layerWorkspaceFoldersProvided),
+      Layer.provide(AgentSourceControlEnvironment.layer),
       Layer.provide(ProjectStore.layer),
     ),
   ),
@@ -457,6 +459,7 @@ export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));
 export const layerScheduledTask = layerScheduledTaskProvided.pipe(Layer.provide(layerLeaves));
 
 export const layerProduction = Layer.mergeAll(
+  layerCommandReceiptStoreProvided,
   WorktreeBranchSync.layer.pipe(Layer.provide(layerThreadManagementProvided)),
   layerCore,
   layerManagedProjectFoldersProvided,

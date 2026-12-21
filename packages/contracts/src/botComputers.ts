@@ -4,7 +4,7 @@ import { TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 /**
  * Bot Computers: a Google Cloud Compute Engine VM per bot, created and run by TruSphere
- * (`/api/v1/bots/:id/computer`). TruHub only reads status, asks for actions and opens the
+ * (`/api/v1/bots/:id/computer`). The Hub only reads status, asks for actions and opens the
  * noVNC viewer through TruSphere's proxy. Times are milliseconds since the epoch.
  */
 export const BotComputerState = Schema.Literals([

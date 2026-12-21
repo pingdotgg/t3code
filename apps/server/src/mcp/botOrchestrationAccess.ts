@@ -23,7 +23,7 @@ import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 
 // Covers remote hosts and alternate local profiles where ServerConfig.baseDir differs.
-const BUILTIN_BOTS_ROOT_PATTERN = /(^|[\\/])(?:\.trucode|\.t3)[\\/]bots(?:[\\/]|$)/iu;
+const BUILTIN_BOTS_ROOT_PATTERN = /(^|[\\/])(?:\.thehub|\.trucode|\.t3)[\\/]bots(?:[\\/]|$)/iu;
 
 const normalizeCrossPlatformPath = (raw: string): string | undefined => {
   const trimmed = raw.trim();

@@ -1,13 +1,14 @@
 import * as Schema from "effect/Schema";
 
 /**
- * TruHub Work builds update from a private, authenticated channel instead of GitHub. The desktop
+ * The Hub Work builds update from a private, authenticated channel instead of GitHub. The desktop
  * app asks its own server for a short-lived feed token; the server gets it from TruSphere through
  * the account binding. See docs/operations/06_trucode-fork.md (Work updates).
  */
 export const WORK_UPDATE_TOKEN_ROUTE = "/api/trucode/work-updates/token";
 
-export const WorkUpdatePlatform = Schema.Literals(["mac", "linux"]);
+/** The add-on asks on every platform; desktop Work builds (and their feed) are mac and Linux only. */
+export const WorkUpdatePlatform = Schema.Literals(["mac", "linux", "windows"]);
 export type WorkUpdatePlatform = typeof WorkUpdatePlatform.Type;
 
 export const WorkUpdateArch = Schema.Literals(["arm64", "x64"]);

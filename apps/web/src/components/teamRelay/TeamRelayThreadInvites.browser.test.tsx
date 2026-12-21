@@ -63,7 +63,7 @@ const message = (author: string, threadInvite: TeamRelayThreadInvite): TeamRelay
   id: "m-invite",
   author,
   createdAt: NOW - 60,
-  content: "Invited this conversation to the TruHub thread.",
+  content: "Invited this conversation to a thread in The Hub.",
   edited: false,
   attachments: [],
   threadInvite,
@@ -94,7 +94,7 @@ async function renderCard(
     />,
     { router: false },
   );
-  return { screen, on, card: page.getByRole("group", { name: "TruHub thread invite" }) };
+  return { screen, on, card: page.getByRole("group", { name: "The Hub thread invite" }) };
 }
 
 describe("TeamRelayInviteCard", () => {
@@ -178,7 +178,7 @@ describe("TeamRelayInviteCard", () => {
     expect(card.getByRole("button", { name: "Join" }).elements()).toHaveLength(0);
   });
 
-  it("waits for the owner's TruHub after asking, and can ask again when refused", async () => {
+  it("waits for the owner's copy of The Hub after asking, and can ask again when refused", async () => {
     using _clock = fixedClock();
     const pending = await renderCard(
       BOB,

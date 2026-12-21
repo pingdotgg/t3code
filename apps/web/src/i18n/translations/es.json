@@ -1,6 +1,4 @@
 {
-  "b8121b7a84d31032": "Bot de equipo",
-  "8446f1c8af494108": "Bot personal",
   "a412efdadf33bfca": "Este modelo admite audio. Puedes activar el audio original en los ajustes de voz.",
   "86e2b95d33827ca8": "Ajustes de voz",
   "fb3692e31c480e22": "Grabar audio",
@@ -1387,6 +1385,26 @@
       {
         "one": ["Intentó enviar ", ["count"], " mensaje"],
         "other": ["Intentó enviar ", ["count"], " mensajes"]
+      }
+    ]
+  ],
+  "509954738fdfeea5": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Updated Tandem memory ", ["count"], " time"],
+        "other": ["Updated Tandem memory ", ["count"], " times"]
+      }
+    ]
+  ],
+  "5a4ecc53fbd2f8fa": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Tried to update Tandem memory ", ["count"], " time"],
+        "other": ["Tried to update Tandem memory ", ["count"], " times"]
       }
     ]
   ],
@@ -3182,6 +3200,7 @@
   "bdf742d23d47f761": "Esta solicitud de secreto caducó. Pide al bot que la vuelva a solicitar.",
   "b7b2d51080f983ad": "Esta solicitud de secreto se revocó: su bot está apagado o ya no existe.",
   "045c9363e47784ef": "No se pudo guardar el secreto. Inténtalo de nuevo.",
+  "b4761d662bed1fc9": "No se puede bifurcar desde la última respuesta.",
   "7a852a806bf97a90": "No se pudo llegar a ese entorno a través de T3 Connect con esta cuenta.",
   "2cab5cc58b8bf952": "No se han comprobado las versiones de las herramientas del dispositivo.",
   "faf9a54c3da0cfa0": "Device hub",
@@ -3688,10 +3707,6 @@
   "b194c0c461e28712": ["Comentarios enviados a OpenAI.\n\nID del hilo: `", ["feedbackId"], "`"],
   "a1dbcb6bfbe48af8": ["No se pudieron enviar los comentarios a OpenAI.\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "Se produjo un error.",
-  "7c3356f5c9b20257": "<1 min",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " h"],
-  "0494da6b334ce1dc": [["count"], " d"],
   "99176868269d7231": "Más",
   "768276567a03861e": "Resolver",
   "9d8419ae066f8832": "Reordenar",
@@ -6734,8 +6749,8 @@
   "abd95723403df0ca": ["Nuevo hilo en ", ["project"]],
   "7ad1ff3a368cfe88": "Nuevo hilo en...",
   "571ffaa4bc0b1432": "Nuevo hilo sin proyecto",
-  "4527960dfc3ee113": "Ask TruHub on this Mac",
-  "0ae8d138dfebf651": "Opens the pill to type or talk to an agent that uses your Mac",
+  "38273cccd8d34b87": "Ask Tandem",
+  "9085b9054403e38d": "Opens the pill to type or talk to Tandem, an agent that uses your Mac",
   "9a9813c9ac981d18": "Analizar un problema",
   "e11e974339bb75ad": "Un agente investiga un problema de T3 Code y te ayuda a abrir una issue",
   "f6386ab1adfc0f0a": "Buscar en el hilo actual",
@@ -8001,6 +8016,7 @@
   "58be89b53188dea6": "Esto borra de forma permanente el historial de conversación de este hilo.",
   "2713f967f437f01d": "No se pudo eliminar el hilo",
   "2a75a0477e58f02c": ["Proyectos: ", ["projects"]],
+  "055d31a92a3431ab": [["projects"], " · ", ["environments"]],
   "985e9f1dac7c604e": "Buscar proyectos",
   "c5411f9b4e5753a8": "Buscar proyectos...",
   "a39800db88f2d5c6": ["Ajustes del proyecto ", ["project"]],
@@ -9551,6 +9567,8 @@
   "cd4d7b3556bc9fdf": "La imagen pegada aún no ha terminado de copiarse. Vuelve a pegarla en un momento.",
   "3a630343c380cc91": "La salida de la terminal no se puede añadir a la respuesta de una pregunta.",
   "f18898795b277134": "Responde o descarta primero la pregunta y luego añádelo al chat.",
+  "f375755981ab2e2b": "Resuelve los nombres de clave duplicados antes de enviar.",
+  "32137d14e14a2f21": "Protege o elimina las claves pendientes antes de enviar.",
   "8178a60ae9696668": "Actualiza este servidor para enviar archivos con las respuestas a preguntas",
   "ed9c6eb7c5321dcf": "Vuelve a adjuntar el archivo interrumpido o quítalo",
   "9c1fd8d1616cfe23": "Vuelve a adjuntar los archivos interrumpidos o quítalos",
@@ -9572,6 +9590,8 @@
   "bbe74fb72b580e54": "No se puede añadir la carpeta",
   "3d8f1885a3a44cc6": "Solo se puede hacer referencia a carpetas en un servidor que se ejecuta en este equipo",
   "06b27eebdd3f33be": "No se pudo abrir el selector de carpetas",
+  "107939c6a1f8b95e": "Esta respuesta requiere una selección. Revisa las claves pegadas en el borrador después de responder.",
+  "ceb38970ff933095": "No se pudieron proteger todas las claves. Inténtalo de nuevo.",
   "e09777ac514010b6": "Cargando el contexto del hilo…",
   "479375e8d537cea3": [
     [
@@ -9604,6 +9624,8 @@
   "dda50387fe076103": "Elige un proyecto arriba para iniciar un hilo",
   "94722bcbd8fb621e": "Activa un proveedor en Ajustes para enviar un mensaje",
   "aa043d5d3cbc027c": "Usar el prompt sugerido",
+  "6f4555929091e289": "Proteger clave",
+  "c26bcadea290b1d5": ["Proteger todas (", ["count"], ")"],
   "f8f53a7be3e36bb7": [
     "Cambiar a",
     " ",
@@ -9722,7 +9744,6 @@
   "0ebf9046d78c81e0": "Adjuntar archivos o una carpeta",
   "3e04fb123bbf31b4": "No se pudo guardar localmente el adjunto del borrador y puede perderse al navegar.",
   "81709882b9996586": "Adjuntar archivos",
-  "4b560e8031503fc3": "Adjuntar archivos o una carpeta",
   "5f1018e6ac1d0b37": "Archivos…",
   "5170ee5a3814cc69": "Carpeta…",
   "7f8baa751c911108": "Detalles del aviso",
@@ -10169,7 +10190,6 @@
   "1b701d046029f013": "No se puede abrir el archivo en el navegador",
   "e302f2ff8b95e12b": "No se pudo copiar la ruta relativa",
   "62464c2e857ca14f": "No se pudo copiar la ruta completa",
-  "b0f0eb1ac68d5dc8": "La API del portapapeles no está disponible.",
   "c0da2587fc795ced": "Vista previa del contenido",
   "ca22903258f8a238": "Abrir en el navegador integrado",
   "46377bad527326ed": "Descargar",
@@ -10275,42 +10295,6 @@
   "af6bc7ae73374c91": "Cargando el historial de trabajo",
   "015a485547489ae6": "Aún no hay mensajes",
   "70267e0b78c1df51": "Envía un mensaje para empezar la conversación.",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " tokens"
-  ],
-  "1ef62b9636671aea": [
-    "Contexto compactado ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 2
-    },
-    {
-      "i": 3,
-      "v": "v"
-    },
-    " tokens"
-  ],
   "5e304d3afa0b58f1": "Cortado por una redirección",
   "a060187e70ab99ff": "Modelo nuevo",
   "9c02cb24883723b8": "Nuevo",
@@ -10393,6 +10377,11 @@
   "c49793ad30124210": "Maximizar el panel",
   "624adfca6a962529": ["Restaurar el tamaño del panel (", ["shortcut"], ")"],
   "045ede436cff0fe1": ["Maximizar el panel (", ["shortcut"], ")"],
+  "e899a947a2091ee6": "Nombre de la clave",
+  "0754bbb9be3c7dbc": "Pegar tal cual",
+  "9b20df3e21a3d401": "Renombrar",
+  "8cbef9d49220e19b": "Nombre de clave duplicado",
+  "8322e484448eb9c1": "Reemplazar la anterior",
   "6235ffd3f9e6e53e": "La API del portapapeles no está disponible al copiar el plan.",
   "b2087513c8c98673": "No se pudo copiar el plan al portapapeles.",
   "4ec45d8f95fdcfe2": "No se pudo copiar el plan",
@@ -10535,6 +10524,7 @@
   "9d4dd7d1d3c2c1bf": "Issues no disponibles",
   "c9036646186708d6": "Actualiza el servidor de T3 Code de este entorno para explorar issues.",
   "d11234c744676a1e": ["Mostrar ", ["label"]],
+  "fe7cbb7c366db384": "La clave completa aparecerá en el borrador y, si lo envías, en el historial del chat.",
   "993dcd04611f9571": "Guardar de forma segura",
   "c4e024a0269050de": ["¿Eliminar el chat lateral \"", ["title"], "\"?"],
   "a64b88f40d61fcbb": "Esto borra de forma permanente su historial de conversación.",
@@ -10709,7 +10699,6 @@
       }
     ]
   ],
-  "84abaaf04253aea5": "El trabajo espera una CPU libre o el disco, así que los agentes van lentos.",
   "74e11fa4858279e7": "Memoria",
   "1c528b5b00db717f": [["available"], " disponibles"],
   "2a38ecc77815d9a8": "Los agentes esperan una y otra vez mientras el sistema libera memoria.",
@@ -11654,6 +11643,7 @@
   "9b9e4718603d7ee4": "Cambiar el modelo de respuesta de este hilo",
   "7622fc5f36567f48": "Hacer una pregunta aparte en un chat lateral nuevo",
   "fc03ea4f0b8998b7": "Igual que /side",
+  "18617c48ad63b6fb": "Bifurcar desde la última respuesta",
   "cdba0f49a3696806": "Iniciar una sesión nueva; los mensajes anteriores siguen visibles",
   "5b64e8bec77304dd": "Ejecutar comando del proveedor",
   "e9be2b28ba668425": ["Skill de ", ["scope"]],
@@ -11732,6 +11722,7 @@
   "742ce4cd7cd769fd": "Algunos adjuntos no se restauraron",
   "6ca648b265e746d8": "Puede que la entrada del stash vuelva",
   "989a6088ad746efc": "El almacenamiento del navegador rechazó la eliminación, así que este prompt podría volver a aparecer tras recargar.",
+  "fca93266dde179b4": "Protege o elimina las claves pendientes antes de guardar el borrador.",
   "b345a9b725d6628f": "Vuelve a guardarlo en el stash cuando se resuelva su chip.",
   "eb62502ae9bd9efb": "Aún se está comprimiendo una imagen pegada.",
   "007822d7fd32df98": "Vuelve a guardarlo en el stash cuando termine de comprimirse.",
@@ -12748,6 +12739,7 @@
   "18a3325d685dfc87": "El ordenador se durmió.",
   "1e5e68c109b91ae4": "Alguien está en la configuración privada. Inténtalo de nuevo cuando termine.",
   "d3d88da7e0448872": "Se cerró la pantalla.",
+  "9239924be22529b4": "TruSphere's screen stream doesn't match this version of The Hub.",
   "ab1c223c1557d6d5": "La transmisión se movió a otro panel.",
   "4e8dace9af66d503": "Ruta de navegación de Bots",
   "e52bbe291ca87175": "Otra persona está usando el ordenador ahora mismo.",
@@ -13167,6 +13159,7 @@
   "df5572b5037fcc00": "Este enlace terminó",
   "b9c414af6d2a3ed0": "El propietario dejó de compartir este hilo.",
   "f6edcb17e2af24fe": "Tu nombre",
+  "04251538afa1eaf4": "Propietario",
   "f5506b73a24c8877": "Tú",
   "9133aab202ae40be": ["Modelo: ", ["model"]],
   "d850daf1b6b2ef12": "Archivos adjuntos",
@@ -13590,6 +13583,9 @@
   "aba29e77e52bca46": "Eliminar",
   "5e3e5810bcd20d03": "Conectando con la pantalla…",
   "e0b6c90207125566": "Alguien está en la configuración privada. La pantalla permanece oculta hasta que termine.",
+  "8b20dd6825a56ddf": "Change The Hub offer",
+  "fe242eb468d96bdf": "Can set up The Hub for me",
+  "3187c29b41dbdc59": "Let this bot set up The Hub for you?",
   "dc9e9177c1c0f4c7": "Detalles del bot",
   "1eab148610f26116": ["Bot: ", ["name"]],
   "fdb07d6509f37d90": "Bot",
@@ -13644,11 +13640,22 @@
   "334f545e31230af8": "Otras formas de iniciar sesión",
   "082d6b5048cbd8b4": "Usar una terminal",
   "73a2a94f15a16dfc": "No se pudo guardar tu enfoque",
+  "3b6dc531262ff308": [
+    "Signed in as ",
+    ["name"],
+    ". This picks where The Hub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General."
+  ],
+  "19c1360e4839b5cb": "This picks where The Hub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.",
   "44888971c37fc2c8": "Enfoque del espacio de trabajo",
   "288bd2ea6f3d8b37": "Requiere el rol de administrador de la organización en la Mensajería de tu organización.",
   "7dec3501dea8f40a": "Requiere el permiso de responsable de cumplimiento en la Mensajería de tu organización.",
   "0e201382d5de21a4": "Este servidor aún no tiene configurado el inicio de sesión de TruSphere. Puedes iniciar sesión más tarde desde Ajustes → Mensajería.",
   "5502344c6dbe8544": ["Configuración para ", ["focus"]],
+  "a5821e230ce9cdd1": "The Hub opens on Messaging. Your channels and direct messages are there.",
+  "36325b6bc501fa25": "The Hub opens on Bots, where you build bots, run them on this computer or on TruSphere, and watch them work.",
+  "0e0f52341f6e564a": "The Hub opens on Messaging → People, with invites and team bot approvals.",
+  "8c728613207bd068": "The Hub opens on Messaging → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.",
+  "5ad80fff695402f2": "What will you do most in The Hub?",
   "b297c8f600f1b9d7": "Inicia sesión en tu organización",
   "8630d25e1a6e6a01": "Mensajería te permite hablar con tus compañeros y con los bots de equipo de tu organización.",
   "3766e16fba431170": "Servidor",
@@ -13832,6 +13839,7 @@
   ],
   "f77d000c0710f066": "Activar",
   "40d6ad3430798ce8": "No, gracias",
+  "fc8595ca0eb8ef7d": "Can set up The Hub for me",
   "24b2ae212a759825": "El intervalo mínimo es de 1 minuto.",
   "5f96fdd99c8cf3f9": "Introduce la hora en formato HH:MM (24 horas).",
   "b50f971f593355a5": "Elige una fecha y hora válidas.",
@@ -14347,6 +14355,12 @@
       }
     }
   ],
+  "8ee720af9d54a762": "Vista previa no disponible",
+  "21143872c444ccc5": "No se pudieron cargar los artefactos",
+  "8a1f9bbe21d7c3c8": "Anterior",
+  "5eb8c8980296dbfb": "Siguiente",
+  "c317fa79a76d4963": "Código fuente",
+  "552a619e54d5a384": "No hay artefactos para esta revisión",
   "92bb23bf0e906311": ["Esta rama está desactualizada respecto a ", ["baseBranch"], "."],
   "03183bdbc98d63e5": [
     [
@@ -14728,6 +14742,7 @@
   "024ec064a9f0b185": "Guía",
   "74e3163daa24f352": "Cronología",
   "260d3f90ee2189e8": "Código",
+  "fbbc0fcfaa7c13a2": "Artefactos",
   "2b93a48530141456": "No se pudo copiar el comando de checkout",
   "3024842038c65a19": [
     "La API del portapapeles no está disponible al copiar la referencia de la ",
@@ -16520,8 +16535,11 @@
   "8945d4f46f6f548f": "Restablecer la visualización del esfuerzo al valor predeterminado",
   "ed11c79aa6b8865d": "Visualización del esfuerzo",
   "09e3374ce6e149d0": "Palabra (predeterminado)",
+  "45b09710cf223ed7": "Oculta en pantalla los correos electrónicos, las direcciones IP y las claves de API que se detecten. Algunos datos podrían seguir visibles. El texto enviado y copiado no cambia.",
   "b39959839820cb3f": "Compone matemáticas LaTeX, como $x^2$ o \\[x^2\\], en los mensajes y las vistas previas de Markdown. El cuadro de mensaje mantiene editable el código TeX.",
   "fbf55f7b88a7ed01": "Restablecer el renderizado matemático al valor predeterminado",
+  "a81738c75c1f0847": "Modo de transmisión",
+  "2b918a120ee107fa": "streaming compartir pantalla privacidad secretos",
   "742e09370bcf1022": "Renderizar matemáticas",
   "d63c0bde4186681f": "Define la rapidez con la que se abren y cierran los paneles.",
   "a7bf434e6b31c8fd": "Duración de la animación de los paneles",
@@ -16563,6 +16581,7 @@
   "592abc7f118cff9e": "Gateway",
   "79a3bb38dfb8aee8": "Parada de emergencia",
   "76620658313bf20e": "Decision engine check",
+  "fa9cf0116ef030fc": "Changed The Hub",
   "4b6cfd03e03a8b83": "Bot",
   "48d29b5c4448d820": "Rutinas",
   "e3e339dbd773b29e": "Slack",
@@ -16974,6 +16993,25 @@
     "Otro t3 en ",
     ["path"],
     " se ejecuta primero en una terminal nueva. Quítalo para usar el de T3 Code."
+  ],
+  "fa6555b0b7d0ae5c": [
+    "Ejecuta la CLI de T3 Code como `t3` desde cualquier terminal en WSL (",
+    ["distro"],
+    ")."
+  ],
+  "985671631c3dd1db": [
+    "Instalado en WSL (",
+    ["distro"],
+    ") en ",
+    ["path"],
+    ". Abre una terminal de WSL nueva para usarlo."
+  ],
+  "b5de56eab5cea1d8": [
+    "Instalado en WSL (",
+    ["distro"],
+    ") en ",
+    ["path"],
+    ", que aún no está en tu PATH. Añade su carpeta a tu PATH para ejecutar `t3`."
   ],
   "003d296d65c98d09": "Ejecuta la CLI de T3 Code como `t3` desde cualquier terminal.",
   "497204e7b2dfae2d": ["Instalado en ", ["path"], ". Abre una terminal nueva para usarlo."],
@@ -17533,6 +17571,7 @@
   "ba2773577c0b84a6": "CPU",
   "943e8f73326031c1": "CPU total de los procesos hijo activos del proceso de servidor actual. No incluye el shell de escritorio ni otros procesos padre.",
   "9a7160012020a576": "Memoria",
+  "c43e66c854e86a20": "Each person who talks to this bot gets a memory of their own. Only you, from The Hub, can change the notes every conversation shares.",
   "d4aaa1b2076ec9b3": "Registro de actividad",
   "4c6c4dd365a789ee": "Lo que hizo el bot y para quién. No contiene texto de mensajes.",
   "113c4a07758298cc": ["Se muestran las ", ["count"], " entradas más recientes."],
@@ -18357,8 +18396,10 @@
   "a9a30551ce8c448f": "Hosts de dispositivos Simlock",
   "852caba091be79ab": "En un Mac, clona los nuevos worktrees desde un checkout en caché en la carpeta de inicio de T3 en lugar de escribir cada archivo. Usa el checkout normal de Git cuando no puede. Al desactivarlo se elimina la caché.",
   "eaa192350a5a77de": "Checkout rápido de worktrees",
-  "a45240807aa5b528": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.",
-  "c873e51e3965beb2": "Desktop control",
+  "cbf4de933b901508": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.",
+  "fd523d076a159897": "Tandem",
+  "7cfdcded1b9a021b": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. Tandem starts on its best guess while you're still talking and adjusts as the rest arrives. If it can't guess yet, it waits quietly, and asks a short question once you've been quiet for a few seconds.",
+  "ad13a8f20140850b": "Wait for finished sentences",
   "ccf627a7ff271d53": "Click finder URL",
   "031db09221cee2c2": "A Holo-3.1 server that finds things on screen from a description, so agents can click \"the Send button\" instead of guessing pixels. Leave empty to turn this off.",
   "2653cc8bdd5727ea": "Click finder key",
@@ -20074,7 +20115,6 @@
     " para gestionar sus proveedores de secretos."
   ],
   "13d4f258e93f1dc1": "Conecta un entorno para gestionar los proveedores de secretos de los que leen sus variables de proveedor.",
-  "88466f5a03be2419": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
   "086f5a6d6476d383": [
     "¿Quitar ",
     {
@@ -20199,7 +20239,9 @@
   "3bd99f4244a51051": "Falló la búsqueda de actualizaciones.",
   "a2574f8f3909bcee": "Descargar",
   "4785cb44c3a35f8c": "Actualizado",
+  "fa0722177684b792": "Install The Hub",
   "93a0de7f3ff8287b": "Buscar actualizaciones",
+  "2c417c9eb95f7183": "TruHub is now The Hub. Install it to keep getting updates; your threads, settings and sign-ins move over.",
   "68898ceffcc969e0": "Actualización disponible.",
   "074d225fd9ccdd66": "Versión actual de la aplicación.",
   "57c78e9c8d07f649": [
@@ -21440,6 +21482,21 @@
   "a899361f5deb3476": "Cualquier archivo local",
   "8c92f29a2b29adb5": "Cambios sin commit",
   "deb572d6e83f3818": "Archivos con seguimiento editados",
+  "06334bf0d65bd424": "When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.",
+  "c2f8be148ec62c78": "Answers on screen",
+  "9a5fd7f8fdb6002f": "Agents using Tandem read a short note about this Mac when they start, and add to it as they learn, such as which browser you use or a faster shortcut.",
+  "1c4623bdc82bba4d": "Tandem memory",
+  "9eda443bc21d806e": "What Tandem remembers",
+  "8d316d664d633de4": "Each machine keeps its own note. Choose one machine above to read or edit it.",
+  "8b55e1d1b39e6b02": "One entry per line, as \"- key: fact\". Agents replace an entry by its key. Keep passwords and personal details out.",
+  "031686d501d8d290": "Reset Tandem memory to default",
+  "d5b77beb97508555": "A fast vision model that finds things on screen and clicks and types for your agents, so they send it screenshots instead of reading them. Screenshots also go to this model's provider. Pick a model API from Settings → Providers. Off keeps agents looking for themselves.",
+  "5d2ad05fb25a20c8": "Actor model",
+  "d5dca2c54190b991": "Actor model not saved",
+  "4084f0a9a9e06ff8": "Add a model API in Settings → Providers to choose an actor model.",
+  "651a10bc396301bd": "The model that handles requests from the Tandem pill and decides what to do. Off uses your default model.",
+  "9e587f71b046ef83": "Planner model",
+  "83451526d47041d5": "Planner model not saved",
   "5829dae5fa2a06dd": "Sesión de cumplimiento",
   "61eb646ce75d1dfc": "Abierta",
   "0da1429ef46c0e78": [
@@ -22188,6 +22245,9 @@
   "7d18906752214fc4": "Usar un gateway",
   "87f675585aa3c65e": "Nombre del servidor",
   "c7f2031ce7732568": "Las herramientas siguen el patrón mcp__<name>__*",
+  "1ed037385c0ab77b": "Servidores de este proyecto",
+  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
+  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
   "87fb3f6be3f8e816": ["Revocar la aprobación de ", ["tool"]],
   "f0636125267e255b": ["No se pudo cerrar la sesión en ", ["server"]],
   "7f29049c25857579": ["Sesión cerrada en ", ["server"]],
@@ -22224,8 +22284,10 @@
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
   "6e26e63dc5feafca": "Usa encabezados",
   "f32721eb9465ffc3": "Usa los encabezados definidos aquí. Todos los agentes lo reciben.",
+  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
   "599789f783e8fee1": "Sin inicio de sesión",
   "9eac33b5dfe37339": "No necesita iniciar sesión. Todos los agentes lo reciben.",
+  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
   "df44fd2648fe2216": "Se ejecuta en esta máquina; los agentes lo inician ellos mismos.",
   "9707bea3eb79cb1a": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión.",
   "87f474254f5564fe": "Desactivado en la configuración.",
@@ -22236,13 +22298,7 @@
   "dd2e77252c30ab9d": "No hay servidores MCP configurados en este entorno.",
   "d2186474e9a34805": "Servidor",
   "e0f1789c4964d62c": "Dirección o comando",
-  "27e7ad8e58037a82": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
-  "19eb5d33bba23381": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
-  "412211be51fc42c1": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
   "96a93da2b0cbb58c": "Abrir Experimentos",
-  "1513719fec2eab1c": "Con sesión iniciada",
-  "09699211838572a5": "Requiere inicio de sesión",
-  "4cfc9c05b5b568d7": "Otros servidores",
   "ce3e67b64d87bb9c": "Cerrando sesión…",
   "1982fcdabf3508e7": "T3 Code cierra la sesión a menos que otra configuración la use.",
   "e1c877654d08f0ac": "Los agentes dejan de recibirlo de T3 Code.",
@@ -22358,6 +22414,7 @@
   "d810ec7c6078968a": ["Eliminar ", ["name"]],
   "a660ea3e1824308b": "Detiene los turnos en curso y elimina el bot. Los hilos anteriores se conservan archivados con sus restricciones.",
   "bbe0206d49272e4b": ["¿Eliminar «", ["name"], "»?"],
+  "929573e3cfc82ae9": "Solo se puede descargar o cambiar un modelo a la vez. Espera a que termine el actual y vuelve a intentarlo.",
   "07eef13e9bd59a25": "Añade palabras separadas por comas",
   "79bd76f73cb78738": ["Añadir una palabra o frase a ", ["label"]],
   "77c7740b0f77268b": ["Alias de ", ["term"]],
@@ -22502,6 +22559,7 @@
   "625f25278bc683ba": "Entorno elegido (no disponible)",
   "e69e34d4f44d4136": "Integrado",
   "c5a52704929406cd": "Sin elegir",
+  "32a4574c0546a0dd": "Picks where The Hub opens and what first run suggests. Code, Messaging and Bots stay in the switcher whatever you pick.",
   "c6479cf6a1745c07": "Volver a ejecutar la configuración inicial",
   "cddc988a3dec56bf": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",
   "16c4d5f3c37666d0": "Restablecer los worktrees nuevos empiezan desde el remoto al valor predeterminado",
@@ -22704,7 +22762,6 @@
   "e84e6c201ab89df1": "Restablecer al valor heredado",
   "ee3a7b625ec7399d": "Esta conexión no tiene permiso para cambiar los ajustes del entorno principal.",
   "68449937bfdab97c": "Vuelve a conectar el entorno seleccionado para cambiar este ajuste.",
-  "2e31de228d8d4aa6": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
   "ef28651b439c7ef2": "Guardado en este dispositivo. Selecciona Todos los proyectos para cambiarlo.",
   "4bec371d2bc40155": "Varía entre los entornos seleccionados",
   "3e5dfaef8d5cc08a": "Anulado para este proyecto",
@@ -22804,7 +22861,12 @@
   "6c09c8eca7fa5da8": "Hosts de dispositivos Simlock (alfa)",
   "f64cfb78d6194173": "beta alfa simlock callstack simulador emulador ios android grupo préstamo gateway",
   "53893f6abff70b43": "beta worktree rápido checkout clonar apfs copy-on-write caché macos velocidad",
-  "3694b29d688f4f17": "computer use screen mouse keyboard click type agents control mac desktop screenshot",
+  "51846c641a84ff2b": "tandem desktop control computer use screen mouse keyboard click type agents mac pill screenshot",
+  "dd3b283527d90efa": "tandem answers on screen ink label arrow pill reply readable",
+  "d599e0b946765296": "tandem pill voice speech dictation fragments pause silence partial sentence endpointing",
+  "f4fdd6fb23a33b15": "tandem memory remember learn notes mac apps shortcuts agents",
+  "2ec5ad540edd8013": "tandem actor model vision click type screenshot fast model api desktop control",
+  "bcb8511aa1a07498": "tandem planner model pill requests default model desktop control",
   "7980d0b2268783f3": "enviar audio del micrófono dictado destino voz habla stt transcripción entorno máquina consentimiento privacidad nube OpenAI Grok OpenRouter",
   "3645943f4c91d7ff": "micrófono entrada audio dispositivo orden prioridad preferido",
   "a2fbf8687257120c": "voz habla teclado atajo mantener alternar automático",
@@ -23054,7 +23116,7 @@
   "2fbd421139ce3c29": "Atrás",
   "c4828c33d09ed09c": "Adelante",
   "18600b36873c0a35": "Inicio de T3 Code",
-  "a76a8c7445f19626": "Ask TruHub on this Mac (hold Control, press Shift twice)",
+  "e51eaf8b423ab6f7": "Ask Tandem (hold Control, press Shift twice)",
   "aba2fe3ecdb4e1ed": [
     [
       "count",
@@ -23080,11 +23142,14 @@
   "c153f5c952ec25fd": [["count"], " máquinas necesitan atención"],
   "dbf65348c52b51c2": [["count"], " máquinas tienen poca memoria"],
   "a7bebb258ce00a08": [["count"], " máquinas casi no tienen espacio en disco"],
+  "5941295d99a5750d": ["Esperas de E/S de disco en ", ["count"], " equipos"],
   "363c45212a7c270b": [["count"], " máquinas están sobrecargadas"],
   "a5f1381358ff85c4": "Poca memoria",
   "17cd422cc04c96ad": [["name"], " tiene poca memoria"],
   "73c1c19ec2b2398d": "Casi sin espacio en disco",
   "ac73cf5a2fe2e009": [["name"], " casi no tiene espacio en disco"],
+  "761dcc4ab9495a43": "Esperas de E/S de disco",
+  "7a223883fd320bba": ["Esperas de E/S de disco en ", ["name"]],
   "d931ea4a823c5243": "Equipo sobrecargado",
   "20de429f218cecde": [["name"], " está sobrecargado"],
   "cc68f10e6c5a1150": "Los agentes esperan una y otra vez mientras el sistema libera memoria, así que pueden dejar de responder. Detener el agente más grande ayuda al resto.",
@@ -23094,8 +23159,8 @@
     ["free"],
     " donde T3 Code guarda sus datos y worktrees. Los agentes fallan cuando se llena. Elimina los worktrees que ya no necesites."
   ],
-  "79c1175191d93fb9": "El trabajo espera una CPU libre la mayor parte del tiempo, así que los agentes y las compilaciones van lentos.",
-  "a6932d527b6e3772": "El trabajo espera la mayor parte del tiempo a lecturas y escrituras del disco, así que los agentes van lentos.",
+  "a2ef71d438eccb33": "Algunas tareas esperan a que se libere una CPU.",
+  "17fa2f20e4ca5c3f": "Algunas tareas esperan a que finalicen las lecturas o escrituras en disco.",
   "3bcac46e6636e88c": [
     [
       "count",
@@ -23938,6 +24003,7 @@
       }
     ]
   ],
+  "6595ad358d877e28": "Filtrar entornos",
   "05df841368f3c7ec": "Algunos entornos no pudieron informar del uso",
   "d66fb5526257009b": "Escaneando…",
   "9e0cde6ba449c59f": "Listo",
@@ -25085,6 +25151,9 @@
   "dad537d19fd2b20d": [["free"], " libres de ", ["total"]],
   "5e392fe6184a9cfd": [["percent"], "% usado"],
   "41301931ddd142c7": [["used"], " de ", ["total"], " usados, ", ["free"], " libres"],
+  "1e8399e4f616e26d": "E/S de disco",
+  "e8b1eff0331c7115": "Espera alta",
+  "4c87b38125336ea7": "Espera moderada",
   "8c4d63afc3ec27fc": "Poco espacio en disco",
   "efe351f7ec99eea8": "No se pudo leer esta respuesta.",
   "15dd6ee655517763": "No se pudo reanudar la lectura.",
@@ -25474,12 +25543,14 @@
   "214e9602ebee16fc": "Archivos para enviar",
   "19a46ea01ee394da": ["Subiendo ", ["name"], "…"],
   "683da537f0a81080": ["Se notificará a: ", ["bots"]],
+  "a1005f4177fd2e4c": "Add files or a thread from The Hub",
   "80e5c813c05a385f": ["Adjuntar archivos (hasta ", ["size"], " MB cada uno)"],
   "523ff2bcfc74408e": "Ocultar formato",
   "bc985337afd11fc7": "Mostrar formato",
   "a6ea2b12be3f46ee": "Formato",
   "b37bf7ce082664a6": "Mencionar a alguien",
   "9e48958a2ba3a77d": ["¿Añadir ", ["bots"], " a ", ["channel"], "?"],
+  "1e8e73cb0761d633": "Invite to The Hub thread…",
   "73c1111f41ede975": "Un bot tiene que estar en el canal para responder. Todos los del canal verán sus respuestas y podrá leer el historial del canal. Tu mensaje se queda aquí si cancelas.",
   "c2d903a8359d6989": "Añadir y enviar",
   "f04700434c174637": "Negrita",
@@ -25809,14 +25880,12 @@
       ]
     }
   ],
-  "79ed53baf4d54a07": "TruSphere's screen stream doesn't match this version of TruHub.",
   "3788f9f6ee1662b7": "This is the bot's main model.",
   "51241d6cb3fef6d3": "Remove fallback",
   "25f9f734de1769a7": "Add fallback model",
   "6ba4f6b5741e9bdd": "Fallback models",
   "4b685aeb50c39a05": "When the model hits a usage or rate limit, the bot switches to your other signed-in providers and continues. Add models to choose the order.",
   "fee701d19f0b94dc": "When the model hits a limit, the bot tries these in order, then switches back once the limit resets.",
-  "befaa929e5d89b2b": "Each person who talks to this bot gets a memory of their own. Only you, from TruHub, can change the notes every conversation shares.",
   "bcc05c1a419de8c4": "Search bots and chats",
   "6dd17c94bc219819": "Stop and switch",
   "682ebad678d9bf14": [["named"], " and ", ["more"], " more"],
@@ -25832,17 +25901,6 @@
     ["work"],
     ". The new model is told what stopped so it can rerun it. Switch anyway?"
   ],
-  "bc24febd13ae93c3": [
-    "Signed in as ",
-    ["name"],
-    ". This picks where TruHub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General."
-  ],
-  "7d25d4764a35b181": "This picks where TruHub opens; Code, Messaging and Bots stay one click away. Change it any time in Settings → General.",
-  "6902a6f1a09c769a": "TruHub opens on Messaging. Your channels and direct messages are there.",
-  "576be88b68a873c2": "TruHub opens on Bots, where you build bots, run them on this computer or on TruSphere, and watch them work.",
-  "95733cf7160a873e": "TruHub opens on Messaging → People, with invites and team bot approvals.",
-  "da058b7f3fdaa5af": "TruHub opens on Messaging → Compliance. Holds, searches and the audit log stay locked until you verify your identity again there.",
-  "bd4f698bea2789d4": "What will you do most in TruHub?",
   "370728e32b14242e": "Source code",
   "e92f555886630980": "Switch provider automatically when a limit is hit",
   "5cd74e15a7c8ae4b": "When a thread's provider hits a usage, rate or credit limit, or its sign-in expires, the thread continues on the next provider with its context, and switches back once the limit resets.",
@@ -25856,7 +25914,6 @@
   "7a2394f3102ed2b1": "No Work update published yet.",
   "c80e800b7541d0ad": "Couldn't reach the Work update channel.",
   "b58755f6830a49eb": "Open TruSphere connection",
-  "4c652e03a503e29f": "Picks where TruHub opens and what first run suggests. Code, Messaging and Bots stay in the switcher whatever you pick.",
   "2004fabb2875ce1d": "Switch provider automatically",
   "75171c7ea2883a13": "failover fallback usage rate limit quota credits sign in expired switch provider order",
   "0d058cb9a05dd9f7": "View profile",
@@ -25949,7 +26006,7 @@
   "ac6cf0952af4f0b8": "Work",
   "fd62bfc4f842c78b": "Assigned assets",
   "a1fc9d7c79d4202a": "Open tickets they requested",
-  "c0c989e08e18481b": "More about this person shows here when TruHub is connected to TruSphere.",
+  "d86e7837fd59b549": "More about this person shows here when The Hub is connected to TruSphere.",
   "6e1a616627ff3af9": "Edit your profile",
   "76c8dcbb6c5cdf56": "Pronouns",
   "5318d34c4e68d5e8": "Name pronunciation",
@@ -25965,13 +26022,8 @@
   "18a492033d775ebc": "Show as Do Not Disturb",
   "6a471a5e03884fa4": "Coworkers see you'd rather not be interrupted, and Messaging doesn't notify you, while this status lasts.",
   "892a7867bad364da": "Clear status",
-  "1ed037385c0ab77b": "Servidores de este proyecto",
-  "c05d6d0dace18dc4": "Solo los agentes que trabajan en este proyecto los reciben.",
-  "a9a28873cfcc18bd": "Estos servidores se aplican a todo el entorno. Selecciona Todos los proyectos para cambiarlos.",
-  "2c61b7165fa9c4bb": "Usa los encabezados definidos aquí. Todos los agentes de este proyecto lo reciben.",
-  "c81395b5770debd2": "No necesita iniciar sesión. Todos los agentes de este proyecto lo reciben.",
-  "929573e3cfc82ae9": "Solo se puede descargar o cambiar un modelo a la vez. Espera a que termine el actual y vuelve a intentarlo.",
   "1d39176684bf17b3": "No se pudieron insertar las instrucciones de la habilidad. Elige un archivo de habilidad local completo y legible.",
+  "c626556267b04869": "No se envió el dictado. Guarda de forma segura o elimina las claves del borrador original y vuelve a enviarlo.",
   "215ec8bfe5df602c": "Aún se están insertando las instrucciones de la habilidad en este mensaje.",
   "3f03e263cdc77407": "Vuelve a enviar cuando aparezcan en el borrador.",
   "34f9d6a0ce6eb3e7": "Add a message (optional)",
@@ -25999,37 +26051,30 @@
       }
     ]
   ],
-  "e78eb9cd6dd79d4d": "Change TruHub offer",
-  "e7bbcd47dbeb1a3b": "Can set up TruHub for me",
-  "e956e3978cb9d098": "Let this bot set up TruHub for you?",
   "001238faeeb83ac8": "When you ask it to, it can change your settings, connect accounts and set up MCP servers. Each change shows in your chat with an Undo button. It never sees your passwords or keys.",
-  "6f492e7d185d6ee4": "Can set up TruHub for me",
   "48ae1ea545af4281": "In conversations you start and your routines, it can change your settings, connect accounts and set up MCP servers. Each change shows in the chat with Undo.",
-  "41b3452946dc8223": "Changed TruHub",
   "c1e34dbee6fcc5d3": "Undone",
   "26535339061aafcc": ["Undone, except ", ["keys"]],
   "5762aeb76ebe9b60": "Undo this change",
   "f510356291976f4f": "Undo",
-  "478cfe51627b69b9": "Add files or a TruHub thread",
-  "27dc24a884b04ab1": "Invite to TruHub thread…",
   "8f473a9ede503528": "El propietario eliminó este hilo.",
-  "a1a72942bd772993": "The owner's TruHub is online.",
-  "b4465822ed715b8c": "The owner's TruHub is offline.",
+  "d073f3951bd393f0": "The owner's copy of The Hub is online.",
+  "cdfae78c201060b8": "The owner's copy of The Hub is offline.",
   "b8cc94e7f4d2ed3a": "¿Salir de este hilo compartido?",
   "5708585070a76245": "Desaparece de Hilos compartidos. Puedes volver a unirte con una invitación que siga abierta.",
   "0f6a98e9f9e3f359": "Salir del hilo compartido",
   "cdbe78d40f11a118": "No disponible en MD confidenciales",
   "3d4a22a21aeb7de7": "El propietario eliminó este hilo. Su historial se conserva en los registros de tu organización.",
-  "5b7ed3dacb83d18a": "The owner's TruHub is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.",
+  "66534b6f0987ee8e": "The owner's copy of The Hub is offline. You can read and comment; messaging the agent, Stop and approvals wait until it's back.",
   "8eae1e2fd8ca3b93": "Sin caducidad",
   "3cc2694575681fb2": ["Caduca: ", ["when"]],
-  "8b9f64245472adbd": "TruHub thread invite",
-  "d15e553390dd8f91": "TruHub thread",
+  "6ad1d6bb7d996093": "The Hub thread invite",
+  "f3b97f07a86c5f8e": "The Hub thread",
   "7b1f2817dd9c4e59": "Invitaste a esta conversación.",
   "e3a998cbdb860d84": ["Invitaste a ", ["count"], " personas."],
   "fada0b77968c96e6": [["joined"], " se unieron."],
   "08a0ddadfc6d74a3": "La retiraste.",
-  "50c7a4e8de240822": ["Asked to join. ", ["owner"], "'s TruHub lets you in when it's online."],
+  "39736f5e9d47ea3d": ["Asked to join. ", ["owner"], "'s The Hub lets you in when it's online."],
   "993c8ba8ff696f12": ["No se pudo unir: ", ["reason"]],
   "e049167caaacec35": "No se pudo unir. Puedes volver a pedirlo.",
   "142c596b1d8cd8bb": "Compartido con algunas personas de esta conversación.",
@@ -26084,12 +26129,250 @@
   "c02262bdf4551355": "24 horas",
   "c7e43bbfea0fd611": [["days"], " días"],
   "05b9dbb5cb6fdd2d": [["hours"], " horas"],
-  "b84450dd32152671": "Invite to TruHub thread",
+  "0471336042dc17c5": "Invite to The Hub thread",
   "72495d72d794e38d": "Enviar invitación",
   "a357230feb338d61": "Solo ver",
   "ce4c9e57d042bfc8": "Ver y comentar",
   "3413487636951654": "Puede escribir al agente",
   "459108ee167cefd1": "Leer el hilo y el trabajo de su agente.",
   "7f248c0425495f72": "Leer el hilo y comentarlo.",
-  "dd1d4677280e3617": "Comment and send its agent prompts. The agent runs in your TruHub, on your plan."
+  "0a730d95fb8cbe7c": "Comment and send its agent prompts. The agent runs in your copy of The Hub, on your plan.",
+  "1774ab1bf4f8947d": "Ancho de panel compartido",
+  "0a29678f5952bd2d": "derecho lateral panel diff cambios navegador redimensionar tamaño cada todos hilos",
+  "b782e83d7a9d58a7": "Usa un mismo ancho para el panel derecho en todos los hilos. Si está desactivado, cada hilo conserva su propio ancho.",
+  "73002d07c97d5cdf": "Restablecer el ancho de panel compartido al valor predeterminado",
+  "7617d40445b3d64c": "Usar el mismo ancho del panel derecho en todos los hilos",
+  "ecc1823f3b7b99dc": ["Cuenta de ", ["label"], " para ", ["owner"], " en ", ["host"]],
+  "371d90deafc56de4": ["Cuenta de ", ["label"], " para ", ["repository"], " en ", ["host"]],
+  "54603e12d94d2b7d": ["Cuenta de ", ["label"], " · ", ["environment"]],
+  "d9d03bb9f1e156ab": ["Cuenta de ", ["label"]],
+  "639231705b9eebf8": "El inicio de sesión elegido ya no está activo, así que se usa la cuenta predeterminada.",
+  "cdea84304882e4b6": [
+    "El inicio de sesión con el que se leen y escriben las pull requests de ",
+    ["repository"],
+    ". Predeterminado sigue al propietario ",
+    ["owner"],
+    " en la configuración de Control de versiones."
+  ],
+  "a21254b9f28477f8": ["Cuenta de ", ["label"], " para ", ["repository"]],
+  "ee6b90e6f14ca6b5": [
+    "Predeterminada (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
+  "affaa9baf4210546": "Predeterminada",
+  "9074ac3bf0bf490a": [
+    "Este inicio de sesión ya no está activo, así que ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " usa la cuenta predeterminada."
+  ],
+  "4e1b110c75783939": "Quitar anulación",
+  "8c55d525001ecbb6": "Propietarios de repositorios",
+  "4e15e440ba9dc3f5": "Repositorios",
+  "3835b3c7433ed636": [
+    ["variable"],
+    " está definido en el servidor, así que anula esta elección hasta que se quite."
+  ],
+  "aaa9c9ba42349d8f": ["Quitar anulación de ", ["name"]],
+  "a53fb5c2c4ea1862": "Cuenta predeterminada",
+  "db7510b9fd01d062": "Anulaciones",
+  "4b0d04596075e4c8": "Todos los repositorios usan la cuenta predeterminada. Añade una anulación para usar otro inicio de sesión en un propietario o repositorio.",
+  "1c62629150f90c20": "Todos los repositorios de este propietario",
+  "d474542c17ada902": "Añadir anulación",
+  "b8121b7a84d31032": "Bot de equipo",
+  "8446f1c8af494108": "Bot personal",
+  "d6064ab3de2ceb9b": "¿Olvidar este intento de envío?",
+  "95f6e6eb39eb739a": "No se ha confirmado la entrega. El mensaje original aún podría llegar.",
+  "5862b59a59f2ffb3": "Tu borrador se conservará aquí. Si olvidas este intento, al volver a enviar se iniciará un chat lateral aparte.",
+  "9934be8a15d616f3": [["amount"], " (parcial)"],
+  "2f138fe15b316411": "Cargando totales",
+  "2c9a9539e606d4fd": "No hay hilos en los entornos seleccionados",
+  "7bac7ac07f4f49f6": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["¿Desfijar ", ["count"], " hilo?"],
+        "other": ["¿Desfijar ", ["count"], " hilos?"]
+      }
+    ]
+  ],
+  "d6c1accd646153b4": "Esto sacará estos hilos de tu sección de fijados.",
+  "34cd7ecdba15034c": "Contexto compactado",
+  "6e66ea25a61c51a4": [
+    "(",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "ArrowRightIcon",
+      "i": 2
+    },
+    {
+      "i": 3,
+      "v": "v"
+    },
+    " tokens)"
+  ],
+  "08e4f118ba567126": "Esperando para volver a intentarlo",
+  "fd0322cdd77dacec": "Preparando la descarga del archivo…",
+  "ddadb39f4b251309": [["count"], "+ archivos"],
+  "7baeba88b961ec4c": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
+  "613ad09677b05c45": "Ajuste de todo el entorno. Selecciona Todos los proyectos para cambiarlo.",
+  "8077d6efcae6cf94": "Cargando issues",
+  "cd87cdd348f8dc82": "No se pudieron cargar las issues",
+  "cbf47c59b0ae22c4": "Sesión iniciada",
+  "a41f942a5d5544d7": "Requiere inicio de sesión",
+  "c7b3ae5f93e6f973": "Otros servidores",
+  "e68dd637d9cfef4e": "La pasarela MCP está desactivada, así que no puedes iniciar sesión aquí.",
+  "ebdbdde697bb064d": "La pasarela MCP está desactivada, así que los agentes no usan estos inicios de sesión.",
+  "8fe865d8891b046f": "La pasarela MCP está desactivada. Actívala en Experimentos para usar los inicios de sesión aquí.",
+  "b2df1f5aabfaddb7": "Añadir al mensaje",
+  "27418c5d14b935cf": "Usa letras, dígitos y guiones bajos, empezando por una letra o un guion bajo.",
+  "706af922fb7e59d9": "Este mensaje ya tiene una clave con ese nombre.",
+  "cabc718fa1a5c436": "Valor",
+  "34aabf4a37fed1e5": "Añadir un secreto",
+  "6b9a9acebe42c1e4": "Adjuntar",
+  "e5c66582b2bd9e12": "Adjuntar archivos o un secreto",
+  "faa1b39d65f7cb62": "Secreto…",
+  "d081e3732b61a373": "Añadir una clave o contraseña, fuera del chat",
+  "652e3e4292197762": "Solo cuando un hilo te necesita",
+  "80a5a5cada75eaa6": "Aprobaciones, preguntas y fallos. Los turnos terminados no avisan.",
+  "0aa70bdc67e51816": "notificación sonido silencio finalización terminado aprobación respuesta fallo",
+  "8d152cc8a5489b5d": "Valor",
+  "9f42ea1a264a99bd": [
+    "Abierto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Cerrado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Actualizado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Solicitado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "preguntado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "respondido ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "por ti, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "por ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · iniciado ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": ["hace ", ["count"], " h"],
+        "minutes": ["hace ", ["count"], " min"],
+        "now": "ahora mismo",
+        "other": ["hace ", ["count"], " d"]
+      }
+    ]
+  ],
+  "945d51eefb352167": "Un invitado envió un mensaje a este hilo. Revísalo antes de posponer el hilo.",
+  "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución.",
+  "0a3aced20df43c2c": "¿Añadir máquina a T3 Connect?",
+  "a45e9ac0fee48bf8": "Revisar",
+  "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
+  "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
+  "01a419e11bbdf6df": "Añadir máquina",
+  "db97f5806fa2df30": "Nombre declarado"
 }

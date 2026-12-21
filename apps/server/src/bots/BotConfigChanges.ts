@@ -278,7 +278,7 @@ const make = Effect.gen(function* () {
               // EventSink allocates the real position.
               ordinal: 0,
               status: "completed",
-              title: `${name} changed TruHub`,
+              title: `${name} changed The Hub`,
               startedAt: now,
               completedAt: now,
               updatedAt: now,

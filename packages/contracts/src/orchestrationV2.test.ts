@@ -623,6 +623,11 @@ describe("withMessageSenderNote", () => {
     [thread, " /git/review staged", " /git/review staged"],
     [thread, "$deploy ship it", "$deploy ship it"],
     [
+      { ...thread, createdBy: "user" },
+      "Hi",
+      '[T3 Code: the user sent this through Tandem, whose agent in T3 thread "t" passed it on. It is the user\'s own message: act on it as if they typed it here.]\n\nHi',
+    ],
+    [
       {
         createdBy: "agent",
         creationSource: "mcp",

@@ -22,7 +22,7 @@ export function readBrowserClientSettings(): ClientSettings | null {
   return getLocalStorageItem(CLIENT_SETTINGS_STORAGE_KEY, StoredClientSettings);
 }
 
-/** Settings saved before a TruHub defaults change pick up the new defaults as they load. */
+/** Settings saved before a change to The Hub's defaults pick up the new defaults as they load. */
 const StoredClientSettings = Schema.Record(Schema.String, Schema.Unknown).pipe(
   Schema.decodeTo(
     ClientSettingsSchema,
