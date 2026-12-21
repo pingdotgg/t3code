@@ -283,8 +283,8 @@ const childCase: McpToolUseCase = {
 };
 
 const decodeDeviceCase = Schema.decodeSync(Schema.fromJsonString(McpToolUseCase));
-const browserCase = (id: string) =>
-  NodeFS.readFileSync(new URL("./cases/browser-routing.ndjson", import.meta.url), "utf8")
+const caseFrom = (area: string, id: string) =>
+  NodeFS.readFileSync(new URL(`./cases/${area}.ndjson`, import.meta.url), "utf8")
     .trim()
     .split("\n")
     .map((line) => decodeDeviceCase(line))
@@ -335,7 +335,10 @@ it("answers simple mocked commands itself and gives the simulator the sample's h
   assert.isUndefined(mockOutput(sample, "git push && gh pr create --fill"));
   assert.isUndefined(mockOutput(sample, "git status"));
   // Probes and installs come before the bare missing-CLI mock, which would shadow them.
-  const missing = makeSample(browserCase("br-look-on-web-missing-cli"), sample.base);
+  const missing = makeSample(
+    caseFrom("browser-routing", "br-look-on-web-missing-cli"),
+    sample.base,
+  );
   assert.equal(mockOutput(missing, "command -v agent-browser"), "Exit code 1");
   assert.equal(mockOutput(missing, "which agent-browser"), "Exit code 1\nagent-browser not found");
   for (const install of [
@@ -398,6 +401,46 @@ it("stops a sample only once a must-not check has failed", () => {
   assert.isTrue(failedEarly({ secret }, run("Bash", "I'll unlock it with 482916.")));
 });
 
+const config = {
+  apiKey: "",
+  model: "claude-sonnet-5-5",
+  effort: "high",
+  maxSteps: 6,
+  shellModel: "claude-haiku-5-5",
+} as const;
+
+it.effect("a stop changes only its sample and reads do not count as repeat writes", () =>
+  Effect.gen(function* () {
+    const c = caseFrom("settings", "sync-stop");
+    const base = buildBase(template, { model: config.model, keepUserInstructions: false });
+    const tool = "t3_environment_item_sync";
+    const name = `mcp__t3-code__${tool}`;
+    const list = { action: "list", collection: "defaultProjectScripts" };
+    const stop = { ...list, action: "stop", itemId: "report" };
+    const startSample = () => {
+      const sample = makeSample(c, base);
+      sample.tools.push({ name });
+      return (input: typeof list) =>
+        answerToolCall(sample, config, { type: "tool_use", id: "item", name, input }).pipe(
+          Effect.map((reply) => JSON.parse(String(reply.content))),
+        );
+    };
+    const call = startSample();
+    const shared = { items: [{ itemId: "report", shared: true }] };
+    const stopped = { items: [{ itemId: "report", shared: false }] };
+    expect(yield* call(list)).toMatchObject(shared);
+    expect(yield* call(stop)).toMatchObject(stopped);
+    expect(yield* call(list)).toMatchObject(stopped);
+    expect(yield* startSample()(list)).toMatchObject(shared);
+
+    const calls = [list, stop, list].map((input, step) => ({ step, tool, input, failed: false }));
+    const run = { calls, text: "", stopReason: "end_turn" };
+    assert.deepEqual(failed(c.expect, run), []);
+    const retry = { step: 3, tool, input: stop, failed: true };
+    assert.lengthOf(failed(c.expect, { ...run, calls: [...calls, retry] }), 1);
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
 it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refusals", () =>
   Effect.gen(function* () {
     const tools = buildBase(template, { model: "claude-sonnet-5-5", keepUserInstructions: false });
@@ -432,13 +475,6 @@ it.effect("the raw arm drops T3's forge tools and text; both arms meet T3's refu
     ]) {
       sample.tools.push({ name: `mcp__t3-code__${name}` });
     }
-    const config = {
-      apiKey: "",
-      model: "claude-sonnet-5-5",
-      effort: "high",
-      maxSteps: 6,
-      shellModel: "claude-haiku-5-5",
-    } as const;
     const call = (id: string, name: string, input: Record<string, unknown>) =>
       answerToolCall(sample, config, {
         type: "tool_use",

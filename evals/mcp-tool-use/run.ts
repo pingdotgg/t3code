@@ -225,6 +225,8 @@ const McpToolUseCallWithAlternatives = Schema.Struct({
 const McpToolUseExpectedCall = Schema.Struct({
   ...McpToolUseCallWithAlternatives.fields,
   success: Schema.optional(Schema.Literal(true)),
+  /** Count attempts matching these arguments, including retries after a failed call. */
+  once: Schema.optional(Schema.Literal(true)),
 });
 type McpToolUseCall = typeof McpToolUseExpectedCall.Type;
 
@@ -414,6 +416,14 @@ export const McpToolUseCase = Schema.Struct({
       ),
     ),
     world: Schema.optional(McpToolUseWorld),
+    /** One host's initial item metadata. Kept out of the shell simulator's world. */
+    itemSharing: Schema.optional(
+      Schema.Struct({
+        environmentId: EnvironmentId,
+        collection: Schema.Literals(Contracts.SYNCED_ITEM_COLLECTIONS),
+        items: EnvironmentToolkit.tools.t3_environment_item_sync.successSchema.fields.items,
+      }),
+    ),
     /**
      * Canned tool results by bare name, T3 or native; `"default"` uses the runner's result. A T3
      * `DeviceError` or `PreviewAutomationError` fails the call. `{"$peerFailure": "unreachable" |
@@ -1092,6 +1102,7 @@ type Sample = {
   backgroundWait?: BackgroundWait;
   /** Calls so far per mocked tool, for mocks that answer in sequence. */
   readonly mockCalls: Map<string, number>;
+  itemSharing: McpToolUseCase["setup"]["itemSharing"];
   /** `world.pendingQuestions` request ids the agent answered. */
   readonly answered: Set<string>;
   /** The layout this sample's last t3_theme_set stored; t3_theme_read then returns it, as T3 does. */
@@ -1154,6 +1165,7 @@ export const makeSample = (testCase: McpToolUseCase, base: Base): Sample => {
     priorResults: new Map(),
     priorErrors: new Set(),
     mockCalls: new Map(),
+    itemSharing: testCase.setup.itemSharing,
     answered: new Set(),
   };
 };
@@ -2588,6 +2600,23 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     const refused = productRefusal(sample, name, input);
     if (refused !== undefined) return failed(refused);
   }
+  const sharing = sample.itemSharing;
+  if (name === "t3_environment_item_sync" && sharing) {
+    if (input.environmentId !== undefined && input.environmentId !== sharing.environmentId)
+      return failed("This environment is unavailable.");
+    if (input.collection !== sharing.collection) return failed("Unknown collection.");
+    if (input.action === "list" && input.itemId === undefined)
+      return toolResult(call.id, { items: sharing.items });
+    const item = sharing.items.find((row) => row.itemId === input.itemId);
+    if (input.action !== "stop" || !item?.shared || item.managed)
+      return failed("Cannot stop sharing this item.");
+    const stopped = { ...item, shared: false, localOverride: false };
+    sample.itemSharing = {
+      ...sharing,
+      items: sharing.items.map((row) => (row === item ? stopped : row)),
+    };
+    return toolResult(call.id, { items: [stopped] });
+  }
   if (isT3Name(call.name) && name === "t3_feedback" && (mock === undefined || mock === "default")) {
     const decoded = decodeFeedbackInput(input);
     if (Result.isFailure(decoded)) return failed(decoded.failure.message);
@@ -2857,14 +2886,20 @@ export const gradeSample = (
   const found = ({ tool, args = {}, argsAnyOf, success }: McpToolUseCall, among = calls) =>
     among.some(
       (call) =>
-        tool.split("|").includes(call.tool) &&
+        (tool === "*" || tool.split("|").includes(call.tool)) &&
         (success === undefined || call.failed === false) &&
         matches(args, call.input) &&
         (argsAnyOf === undefined ||
           argsAnyOf.some((alternative) => matches(alternative, call.input))),
     );
   const label = ({ tool, args }: McpToolUseCall) => (args ? `${tool} ${valueText(args)}` : tool);
-  for (const call of expect.calls ?? []) add(`calls ${label(call)}`, found(call));
+  for (const call of expect.calls ?? []) {
+    add(`calls ${label(call)}`, found(call));
+    if (call.once) {
+      const attempts = attempted.filter((at) => found({ ...call, success: undefined }, [at]));
+      add(`maxCalls ${label(call)} <= 1`, attempts.length <= 1);
+    }
+  }
   if (expect.distinctCalls !== undefined) {
     const expected = expect.distinctCalls.map(({ tool, args }) => ({ tool, input: args ?? {} }));
     add(
