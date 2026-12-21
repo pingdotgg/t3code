@@ -518,6 +518,7 @@ const PersistedServerSettings = Schema.Struct({
 // Parse first and decode second, so a managed policy can fill its defaults in between.
 const decodeSettingsFileJsonExit = Schema.decodeUnknownExit(fromLenientJson(Schema.Unknown));
 const decodePersistedServerSettingsExit = Schema.decodeUnknownExit(PersistedServerSettings);
+const decodeProviderInstanceIdExit = Schema.decodeUnknownExit(ProviderInstanceId);
 
 /**
  * The settings on disk with the managed policy laid over them, read without the service: no
@@ -533,21 +534,39 @@ export const readServerSettingsFromDisk = Effect.gen(function* () {
   );
 }).pipe(Effect.withSpan("ServerSettings.readServerSettingsFromDisk"));
 
-/** Why the server rejects the settings file on disk and runs on defaults, if it does. */
-export const readServerSettingsFileFailure = Effect.gen(function* () {
+type ServerSettingsFileReport =
+  | { readonly _tag: "Rejected"; readonly settingsPath: string; readonly reason: string }
+  | {
+      readonly _tag: "SkippedProviderInstances";
+      readonly settingsPath: string;
+      readonly skippedProviderInstanceIds: ReadonlyArray<string>;
+    };
+
+/** Why the server rejected the settings file or skipped invalid providerInstances keys on load. */
+export const readServerSettingsFileReport = Effect.gen(function* () {
   const { settingsPath } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const { settings: managed } = yield* ManagedPolicy.ManagedPolicy;
   const raw = yield* fs.readFileString(settingsPath).pipe(Effect.option);
-  if (Option.isNone(raw)) return Option.none<{ settingsPath: string; reason: string }>();
-  const { failure } = decodeSettingsFile(raw.value, managed);
-  if (failure === undefined) return Option.none();
-  const squashed = Cause.squash(failure);
-  return Option.some({
-    settingsPath,
-    reason: squashed instanceof Error ? squashed.message : String(squashed),
-  });
-}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileFailure"));
+  if (Option.isNone(raw)) return Option.none<ServerSettingsFileReport>();
+  const { failure, skippedProviderInstanceIds } = decodeSettingsFile(raw.value, managed);
+  if (failure !== undefined) {
+    const squashed = Cause.squash(failure);
+    return Option.some<ServerSettingsFileReport>({
+      _tag: "Rejected",
+      settingsPath,
+      reason: squashed instanceof Error ? squashed.message : String(squashed),
+    });
+  }
+  if (skippedProviderInstanceIds.length > 0) {
+    return Option.some<ServerSettingsFileReport>({
+      _tag: "SkippedProviderInstances",
+      settingsPath,
+      skippedProviderInstanceIds,
+    });
+  }
+  return Option.none<ServerSettingsFileReport>();
+}).pipe(Effect.withSpan("ServerSettings.readServerSettingsFileReport"));
 const LegacyProviderSettingsJson = fromLenientJson(
   Schema.Struct({
     providers: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
@@ -631,6 +650,48 @@ function readMcpServerSnippets(file: unknown): unknown {
   });
 }
 
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  Predicate.isObject(value) && !Array.isArray(value);
+
+function filterValidProviderInstanceKeys(record: unknown, skipped: Set<string>): unknown {
+  if (!isPlainRecord(record)) return record;
+  const entries = Object.entries(record);
+  const kept = entries.filter(([id]) => {
+    if (Exit.isSuccess(decodeProviderInstanceIdExit(id))) return true;
+    skipped.add(id);
+    return false;
+  });
+  return kept.length === entries.length ? record : Object.fromEntries(kept);
+}
+
+/** Drops invalid `ProviderInstanceId` keys so one bad entry does not discard the whole file. */
+function skipInvalidProviderInstances(file: unknown) {
+  if (!isPlainRecord(file)) return { file, skippedProviderInstanceIds: [] as string[] };
+  const skipped = new Set<string>();
+  const providerInstances = filterValidProviderInstanceKeys(file.providerInstances, skipped);
+  let projectsChanged = false;
+  const projectSettingsOverrides = isPlainRecord(file.projectSettingsOverrides)
+    ? Object.fromEntries(
+        Object.entries(file.projectSettingsOverrides).map(([projectId, overrides]) => {
+          if (!isPlainRecord(overrides)) return [projectId, overrides];
+          const next = filterValidProviderInstanceKeys(overrides.providerInstances, skipped);
+          if (next === overrides.providerInstances) return [projectId, overrides];
+          projectsChanged = true;
+          return [projectId, { ...overrides, providerInstances: next }];
+        }),
+      )
+    : file.projectSettingsOverrides;
+  if (skipped.size === 0) return { file, skippedProviderInstanceIds: [] as string[] };
+  return {
+    file: {
+      ...file,
+      ...(providerInstances !== file.providerInstances ? { providerInstances } : {}),
+      ...(projectsChanged ? { projectSettingsOverrides } : {}),
+    },
+    skippedProviderInstanceIds: [...skipped],
+  };
+}
+
 /** Drivers read `config.binaryPath` only, so one written beside `driver` moves into `config`. */
 function readInstanceBinaryPaths(file: unknown): unknown {
   if (!Predicate.isObject(file) || !Predicate.isObject(file.providerInstances)) return file;
@@ -659,10 +720,13 @@ function decodeSettingsFile(
   managed: ManagedPolicy.ManagedPolicy["Service"]["settings"],
 ) {
   const parsed = decodeSettingsFileJsonExit(raw);
-  const decoded = Exit.isFailure(parsed)
+  const sanitized = Exit.isFailure(parsed)
     ? parsed
+    : Exit.succeed(skipInvalidProviderInstances(readMcpServerSnippets(parsed.value)));
+  const decoded = Exit.isFailure(sanitized)
+    ? sanitized
     : decodePersistedServerSettingsExit(
-        managed.withDefaults(readInstanceBinaryPaths(readMcpServerSnippets(parsed.value))),
+        managed.withDefaults(readInstanceBinaryPaths(sanitized.value.file)),
       );
   const legacy = decodeLegacyProviderSettingsJsonExit(raw);
   const failure = Exit.isFailure(decoded)
@@ -686,7 +750,15 @@ function decodeSettingsFile(
           sidebarAutoSettleOnMerge: false,
           promptSuggestionsEnabled: false,
         };
-  return { settings, legacy: Exit.isSuccess(legacy) ? legacy.value : undefined, failure };
+  return {
+    settings,
+    legacy: Exit.isSuccess(legacy) ? legacy.value : undefined,
+    failure,
+    skippedProviderInstanceIds:
+      failure === undefined && Exit.isSuccess(sanitized)
+        ? sanitized.value.skippedProviderInstanceIds
+        : [],
+  };
 }
 
 const LEGACY_BITBUCKET_SECRET_NAMES: Readonly<Record<string, string>> = {
@@ -1120,6 +1192,14 @@ const make = Effect.gen(function* () {
           path: settingsPath,
           issues: Cause.pretty(file.failure),
           cause: file.failure,
+        });
+      } else if (file.skippedProviderInstanceIds.length > 0) {
+        yield* Effect.logWarning("skipped invalid providerInstances keys in settings.json", {
+          path: settingsPath,
+          skippedCount: file.skippedProviderInstanceIds.length,
+          instanceIds: file.skippedProviderInstanceIds
+            .slice(0, 20)
+            .map((id) => (id.length > 128 ? `${id.slice(0, 125)}...` : id)),
         });
       }
     }

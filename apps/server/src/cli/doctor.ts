@@ -12,7 +12,7 @@ import * as DatabaseMaintenance from "../persistence/DatabaseMaintenance.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as ServerOwnership from "../serverOwnership.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
-import { readServerSettingsFileFailure } from "../serverSettings.ts";
+import { readServerSettingsFileReport } from "../serverSettings.ts";
 import { projectLocationFlags, resolveCliAuthConfig } from "./config.ts";
 import * as CliService from "./service.ts";
 
@@ -58,10 +58,16 @@ const lockServerHome = Effect.fn("runDoctor.lockServerHome")(function* (paths: {
 
 // The server only logs this and runs on defaults, which hides every custom provider.
 const reportSettingsFile = Effect.fn("runDoctor.reportSettingsFile")(function* () {
-  const failure = yield* readServerSettingsFileFailure;
-  if (Option.isNone(failure)) return;
+  const report = yield* readServerSettingsFileReport;
+  if (Option.isNone(report)) return;
+  if (report.value._tag === "Rejected") {
+    yield* Console.log(
+      `Settings file rejected: ${report.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${report.value.reason.replaceAll("\n", "\n  ")}`,
+    );
+    return;
+  }
   yield* Console.log(
-    `Settings file rejected: ${failure.value.settingsPath}\n  T3 Code is using default settings and cannot save changes until this file is fixed:\n  ${failure.value.reason.replaceAll("\n", "\n  ")}`,
+    `Settings file skipped invalid providerInstances keys: ${report.value.settingsPath}\n  T3 Code loaded the other settings and skipped:\n  ${report.value.skippedProviderInstanceIds.join("\n  ")}`,
   );
 });
 
