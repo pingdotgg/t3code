@@ -23906,5 +23906,9 @@
   "945d51eefb352167": "Un invitado envió un mensaje a este hilo. Revísalo antes de posponer el hilo.",
   "1e7db752035af50b": "Este hilo aún está iniciando un turno. Vuelve a intentarlo cuando esté en ejecución.",
   "0a3aced20df43c2c": "¿Añadir máquina a T3 Connect?",
-  "a45e9ac0fee48bf8": "Revisar"
+  "a45e9ac0fee48bf8": "Revisar",
+  "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
+  "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
+  "01a419e11bbdf6df": "Añadir máquina",
+  "db97f5806fa2df30": "Nombre declarado"
 }

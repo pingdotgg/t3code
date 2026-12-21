@@ -23598,5 +23598,9 @@
   "945d51eefb352167": "A guest sent this thread a message. Review it before snoozing the thread.",
   "1e7db752035af50b": "This thread is still starting a turn. Try again once it's running.",
   "0a3aced20df43c2c": "Add machine to T3 Connect?",
-  "a45e9ac0fee48bf8": "Review"
+  "a45e9ac0fee48bf8": "Review",
+  "c92bbabf1eecd3d7": "T3 Connect join requests",
+  "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
+  "01a419e11bbdf6df": "Add machine",
+  "db97f5806fa2df30": "Reported name"
 }

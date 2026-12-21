@@ -13,7 +13,7 @@ import {
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { Activity, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { Activity, useEffect, useState, useSyncExternalStore } from "react";
 
 import {
   decideManagedRelayHostRequestCommand,
@@ -21,6 +21,7 @@ import {
   hostRequestPromptAtom,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
+import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
 import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
@@ -87,11 +88,14 @@ function HostRequestDetails({ request }: { readonly request: RelayHostRequest })
 }
 
 export function DesktopHostRequestNotice() {
+  const enabled = useClientSettings((settings) => settings.hostRequestNotificationsEnabled);
+  const hydrated = useClientSettingsHydrated();
   const view = useWorkingThreadPopout()?.window;
   const activity = useSyncExternalStore(
     (listener) => subscribeDocumentActivity(listener, view),
     () => getDocumentActivity(view),
   );
+  if (!hydrated || !enabled) return null;
   return (
     <Activity mode={activity.visible ? "visible" : "hidden"}>
       <HostRequestWatcher />
@@ -100,62 +104,79 @@ export function DesktopHostRequestNotice() {
 }
 
 function HostRequestWatcher() {
-  const prompt = useAtomValue(hostRequestPromptAtom);
-  if (!prompt) return null;
-  const { requestId, hostKeyThumbprint } = prompt.request;
-  return (
-    <HostRequestNotice
-      key={`${prompt.accountId}:${requestId}:${hostKeyThumbprint}`}
-      prompt={prompt}
-    />
-  );
+  const [review, setReview] = useState<HostRequestPrompt | null>(null);
+  const prompt = useAtomValue(hostRequestPromptAtom(review));
+  if (!prompt) {
+    if (review) setReview(null);
+    return null;
+  }
+  if (review) return <HostRequestDialogContent prompt={review} close={() => setReview(null)} />;
+  return <HostRequestNotice key={prompt.request.requestId} prompt={prompt} onReview={setReview} />;
 }
 
-function HostRequestNotice({ prompt }: { readonly prompt: HostRequestPrompt }) {
+function HostRequestNotice({
+  prompt,
+  onReview,
+}: {
+  readonly prompt: HostRequestPrompt;
+  readonly onReview: (prompt: HostRequestPrompt) => void;
+}) {
   const gt = useGT();
-  const [reviewing, setReviewing] = useState(false);
   const { hostName } = prompt.request.reported;
   const title = gt`Add machine to T3 Connect?`;
   const review = gt({ context: "verb, review a machine's request to join T3 Connect" })`Review`;
-  const dismiss = useEffectEvent(prompt.dismiss);
+  const nameLabel = gt`Reported name`;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one toast until the request is reviewed, dismissed or withdrawn
   useEffect(() => {
-    if (reviewing) return;
     let active = true;
     const id = toastManager.add({
       type: "info",
       title,
-      description: <bdi className="block truncate">{hostName}</bdi>,
+      description: (
+        <span className="block truncate">
+          {nameLabel} · <bdi>{hostName}</bdi>
+        </span>
+      ),
       timeout: 0,
       actionProps: {
         children: review,
         "aria-haspopup": "dialog",
         className: "static! after:absolute after:inset-0",
-        onClick: () => setReviewing(true),
+        onClick: () => onReview(prompt),
       },
       onClose: () => {
-        if (active) dismiss();
+        if (active) prompt.dismiss();
       },
     });
     return () => {
       active = false;
       toastManager.close(id);
     };
-  }, [reviewing, hostName, title, review]);
+  }, [prompt, hostName, title, review, nameLabel, onReview]);
 
-  return reviewing ? <HostRequestDialogContent prompt={prompt} /> : null;
+  return null;
 }
 
-function HostRequestDialogContent({ prompt }: { readonly prompt: HostRequestPrompt }) {
-  const { accountId, request, code, dismiss } = prompt;
+function HostRequestDialogContent({
+  prompt,
+  close,
+}: {
+  readonly prompt: HostRequestPrompt;
+  readonly close: () => void;
+}) {
+  const { accountId, request, code } = prompt;
+  const dismiss = () => {
+    prompt.dismiss();
+    close();
+  };
   const { busy, run } = useHostRequestDecision(accountId);
   const decide = async (decision: HostRequestDecision) => {
-    if (await run(request, decision)) dismiss();
+    if (await run(request, decision)) close();
   };
   const gt = useGT();
   return (
-    <DialogWindow onWindowClosed={dismiss}>
+    <DialogWindow onWindowClosed={close}>
       <AlertDialog
         open
         onOpenChange={(open) => {
@@ -166,19 +187,15 @@ function HostRequestDialogContent({ prompt }: { readonly prompt: HostRequestProm
           <AlertDialogHeader>
             <AlertDialogTitle>{gt`Add machine to T3 Connect?`}</AlertDialogTitle>
             <AlertDialogDescription render={<div />}>
-              <p className="text-base font-medium text-foreground">
-                <bdi>{request.reported.hostName}</bdi>
-              </p>
-              <HostRequestDetails request={request} />
               {code ? (
                 <>
                   <p
-                    className="mt-4 font-mono text-2xl font-semibold tracking-wider text-foreground"
+                    className="font-mono text-2xl font-semibold tracking-wider text-foreground"
                     dir="ltr"
                   >
                     {code}
                   </p>
-                  <p className="mt-1">
+                  <p className="mt-1 text-foreground">
                     <T>Add it only if the machine shows this code.</T>
                   </p>
                 </>
@@ -187,6 +204,10 @@ function HostRequestDialogContent({ prompt }: { readonly prompt: HostRequestProm
                   <T>This request's key does not match. Reject it.</T>
                 </p>
               )}
+              <p className="mt-4">
+                {gt`Reported name`} · <bdi>{request.reported.hostName}</bdi>
+              </p>
+              <HostRequestDetails request={request} />
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -23915,5 +23915,9 @@
   "945d51eefb352167": "Um convidado enviou uma mensagem para esta thread. Revise-a antes de adiar a thread.",
   "1e7db752035af50b": "Esta thread ainda está iniciando um turno. Tente novamente quando ela estiver em execução.",
   "0a3aced20df43c2c": "Adicionar máquina ao T3 Connect?",
-  "a45e9ac0fee48bf8": "Revisar"
+  "a45e9ac0fee48bf8": "Revisar",
+  "c92bbabf1eecd3d7": "Solicitações de entrada no T3 Connect",
+  "af82430ae1f4707a": "Mostrar uma notificação quando uma máquina solicitar acesso. Dispensar a notificação ou rejeitar a solicitação silencia novas notificações por 24 horas.",
+  "01a419e11bbdf6df": "Adicionar máquina",
+  "db97f5806fa2df30": "Nome informado"
 }

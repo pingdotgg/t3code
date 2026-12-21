@@ -5,6 +5,7 @@ import {
   type RelayHostRequest,
 } from "@t3tools/contracts/relay";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -132,11 +133,21 @@ describe("createManagedRelayQueryManager", () => {
         };
         let requests = [first];
         const relay = createClient({ listHostRequests: () => Effect.succeed(requests) });
-        const queries = createManagedRelayQueryManager(
-          Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, relay)),
-        );
-        const prompt = () => registry.get(queries.hostRequestPromptAtom);
-        registry.mount(queries.hostRequestPromptAtom);
+        const cutoffs = new Map<string, number>();
+        const makeQueries = () =>
+          createManagedRelayQueryManager(
+            Atom.runtime(Layer.succeed(ManagedRelay.ManagedRelayClient, relay)),
+            {
+              desktopHostRequests: {
+                readMuteUntil: (id) => cutoffs.get(id) ?? 0,
+                writeMuteUntil: (id, until) => cutoffs.set(id, until),
+              },
+            },
+          );
+        const queries = makeQueries();
+        const notice = queries.hostRequestPromptAtom(null);
+        const prompt = () => registry.get(notice);
+        const unmount = registry.mount(notice);
         expect(prompt()).toBeNull();
         setSession();
         const settings = queries.hostRequestsAtom("account-1");
@@ -144,17 +155,39 @@ describe("createManagedRelayQueryManager", () => {
         yield* read;
         expect(prompt()?.code).toMatch(/^[A-Z0-9]{4}-[A-Z0-9]{4}$/u);
 
+        const review = queries.hostRequestPromptAtom(prompt());
+        unmount();
         requests = [newer, { ...first }];
         queries.refreshHostRequests(registry, "account-1");
         yield* read;
-        expect(prompt()?.request.requestId).toBe(first.requestId);
-        prompt()?.dismiss();
-        expect(prompt()?.request.requestId).toBe(newer.requestId);
-        expect(prompt()?.code).toBeNull();
-        requests = [{ ...first }];
+        expect(registry.get(review)?.request.requestId).toBe(first.requestId);
+        registry.get(review)?.dismiss();
+        registry.mount(notice);
+        expect(prompt()).toBeNull();
+        const cutoff = cutoffs.get("account-1") ?? 0;
+        requests = [
+          { ...newer, createdAt: DateTime.formatIso(DateTime.makeUnsafe(cutoff - 1)) },
+          { ...first },
+        ];
         queries.refreshHostRequests(registry, "account-1");
         expect(yield* read).toEqual(requests);
         expect(prompt()).toBeNull();
+
+        resetRegistry();
+        setSession();
+        const restarted = makeQueries();
+        const restored = restarted.hostRequestPromptAtom(null);
+        registry.mount(restored);
+        const reload = AtomRegistry.getResult(registry, restarted.hostRequestsAtom("account-1"), {
+          suspendOnWaiting: true,
+        });
+        expect(yield* reload).toEqual(requests);
+        expect(registry.get(restored)).toBeNull();
+        requests = [{ ...newer, createdAt: DateTime.formatIso(DateTime.makeUnsafe(cutoff + 1)) }];
+        restarted.refreshHostRequests(registry, "account-1");
+        yield* reload;
+        expect(registry.get(restored)?.request.requestId).toBe(newer.requestId);
+        expect(registry.get(restored)?.code).toBeNull();
       }),
   );
 

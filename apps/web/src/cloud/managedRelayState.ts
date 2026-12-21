@@ -25,8 +25,11 @@ import type { EnvironmentId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import { AsyncResult, Atom } from "effect/reactivity";
 
+import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
+import { isElectron } from "../env";
 import { runtime } from "../lib/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { relayEnvironmentDiscovery } from "../state/relay";
@@ -40,7 +43,18 @@ const managedRelayAtomRuntime = Atom.runtime(
   ),
 );
 
+const muteKey = (accountId: string) => `t3code:host-request-mute-until:${accountId}`;
+
 const managedRelayQueryManager = createManagedRelayQueryManager(managedRelayAtomRuntime, {
+  ...(isElectron
+    ? {
+        desktopHostRequests: {
+          readMuteUntil: (accountId) => readLocalStorageValue(muteKey(accountId), 0, Schema.Finite),
+          writeMuteUntil: (accountId, until) =>
+            writeLocalStorageValue(muteKey(accountId), until, 0, Schema.Finite),
+        },
+      }
+    : {}),
   onHostLinked: (registry) =>
     void runAtomCommand(registry, relayEnvironmentDiscovery.refreshAfterMutation, undefined),
 });
