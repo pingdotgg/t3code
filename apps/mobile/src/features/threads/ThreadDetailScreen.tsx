@@ -50,7 +50,10 @@ import {
   resolveLatestForkTarget,
 } from "@t3tools/client-runtime/state/threads";
 import { useKeyboardScrollToEnd } from "@legendapp/list/keyboard";
-import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import {
+  providerRunsSkillCommands,
+  resolveProviderMentionSkillsForCwd,
+} from "@t3tools/client-runtime/providerSkills";
 import type { LegendListRef } from "@legendapp/list/react-native";
 import { NativeLayoutObserver } from "../../native/NativeLayoutObserver";
 import {
@@ -1529,18 +1532,16 @@ function ThreadDetailBody(
   const retainedSkillMentions = useAtomValue(
     serverEnvironment.skillMentionsAtom(props.environmentId),
   );
-  const selectedProviderSkills = (() => {
-    const provider = props.serverConfig?.providers.find(
-      (candidate) => candidate.instanceId === selectedInstanceId,
-    );
-    return provider
-      ? resolveProviderMentionSkillsForCwd(
-          provider,
-          props.threadCwd ?? props.projectWorkspaceRoot,
-          retainedSkillMentions,
-        )
-      : [];
-  })();
+  const selectedProvider = props.serverConfig?.providers.find(
+    (candidate) => candidate.instanceId === selectedInstanceId,
+  );
+  const selectedProviderSkills = selectedProvider
+    ? resolveProviderMentionSkillsForCwd(
+        selectedProvider,
+        props.threadCwd ?? props.projectWorkspaceRoot,
+        retainedSkillMentions,
+      )
+    : [];
 
   const currentPendingApprovals = () =>
     props.selectedThreadDetailRef === null
@@ -1853,6 +1854,7 @@ function ThreadDetailBody(
     onHeaderMaterialVisibilityChange: props.onHeaderMaterialVisibilityChange,
     onIsAtEndChange: setIsAtEnd,
     skills: selectedProviderSkills,
+    skillCommandAtStart: providerRunsSkillCommands(selectedProvider?.driver),
     onCiteAssistantText: canCiteAssistantText ? handleCiteAssistantText : undefined,
     onAttachPreviewFile:
       props.canOperateThread &&

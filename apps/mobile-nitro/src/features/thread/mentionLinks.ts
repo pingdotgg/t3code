@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import {
+  providerRunsSkillCommands,
+  resolveProviderMentionSkillsForCwd,
+  skillCommandAsMention,
+} from "@t3tools/client-runtime/providerSkills";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { leadingSkillCommand } from "@t3tools/shared/composerInlineTokens";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -74,6 +79,34 @@ const threadSkillsAtom = Atom.family((key: string) => {
       : skills;
   }).pipe(Atom.withLabel(`nitro:thread-skills:${key}`));
 });
+
+/** Whether the thread's provider runs a prompt's leading `/name` as its skill. */
+const threadRunsSkillCommandsAtom = Atom.family((key: string) => {
+  const [environmentId, threadId] = decodeThreadKey(JSON.parse(key));
+  return Atom.make((get) => {
+    const shell = get(environmentThreadShells.quietThreadShellAtom({ environmentId, threadId }));
+    const instanceId = shell?.modelSelection.instanceId;
+    const provider = (get(serverEnvironment.providersValueAtom(environmentId)) ?? []).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    return providerRunsSkillCommands(provider?.driver);
+  }).pipe(Atom.withLabel(`nitro:thread-skill-commands:${key}`));
+});
+const noSkillCommandsAtom = Atom.make(false);
+
+/**
+ * A prompt as its bubble's chips read it: a leading skill command its provider runs shows as that
+ * skill's `$name` mention. Only a prompt that starts with a command subscribes to the thread.
+ */
+export function useSkillCommandAsMention(threadRef: ScopedThreadRef, text: string): string {
+  const key = JSON.stringify([threadRef.environmentId, threadRef.threadId]);
+  const leading = leadingSkillCommand(text) !== null;
+  const runsCommands = useAtomValue(
+    leading ? threadRunsSkillCommandsAtom(key) : noSkillCommandsAtom,
+  );
+  const skills = useAtomValue(runsCommands ? threadSkillsAtom(key) : noSkillsAtom);
+  return runsCommands ? skillCommandAsMention(text, skills) : text;
+}
 
 /** apps/mobile's modelMentionsAtom: the models a message names, by its environment and sources. */
 const modelMentionsAtom = Atom.family((key: string) => {

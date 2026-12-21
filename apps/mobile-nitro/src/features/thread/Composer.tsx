@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
   isProviderSkillUserInvocable,
+  providerRunsSkillCommands,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
 } from "@t3tools/client-runtime/providerSkills";
@@ -688,6 +689,7 @@ export const Composer = memo(function Composer(props: {
       ),
     [local.provider, cwd],
   );
+  const skillCommandAtStart = providerRunsSkillCommands(local.provider?.driver);
   const modelLabels = useMemo(
     () =>
       new Map(
@@ -713,6 +715,7 @@ export const Composer = memo(function Composer(props: {
       theme,
       previous: inlineTokens.current,
       previousModels: modelTokens.current,
+      skillCommandAtStart,
       resolve: m,
       locale,
     });
@@ -721,8 +724,8 @@ export const Composer = memo(function Composer(props: {
     return result.chips;
   };
   const chipInputsKey = useMemo(
-    () => `${[...skillLabels].join()}\u0000${[...modelLabels].join()}`,
-    [skillLabels, modelLabels],
+    () => `${[...skillLabels].join()}\u0000${[...modelLabels].join()}\u0000${skillCommandAtStart}`,
+    [skillLabels, modelLabels, skillCommandAtStart],
   );
   const latestChipsFor = useRef(chipsFor);
   useLayoutEffect(() => {

@@ -44,6 +44,7 @@ import {
   enrichedSkillReference,
 } from "../../lib/enrichedLinkPresentation";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
+import { skillCommandAsMention } from "@t3tools/client-runtime/providerSkills";
 import {
   ThreadContextDivider,
   ThreadStatusLine,
@@ -516,6 +517,8 @@ export interface ThreadFeedProps {
   readonly onHeaderMaterialVisibilityChange?: (visible: boolean) => void;
   readonly onIsAtEndChange?: (isAtEnd: boolean) => void;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
+  /** The provider runs a prompt's leading `/name` as its skill. */
+  readonly skillCommandAtStart?: boolean;
   readonly onUseArtifactTemplate?: (template: CodexArtifactTemplate) => void;
   readonly onCiteAssistantText?: (citation: AssistantCitation) => void;
   readonly onAttachPreviewFile?: AttachPreviewFile | undefined;
@@ -2268,6 +2271,7 @@ function renderFeedEntry(
     | "onUseArtifactTemplate"
     | "onCiteAssistantText"
     | "skills"
+    | "skillCommandAtStart"
     | "dispatchingMessageId"
     | "onEditPendingMessage"
     | "threadId"
@@ -2980,6 +2984,7 @@ function renderFeedEntry(
                           markdownStyles={styles}
                           reviewCommentColors={props.reviewCommentColors}
                           skills={props.skills}
+                          skillCommandAtStart={props.skillCommandAtStart}
                           linkHandlers={props.markdownLinkHandlers}
                           renderImage={props.renderMarkdownImage}
                           onCancelPendingWorkRowCopy={props.onCancelPendingWorkRowCopy}
@@ -3140,6 +3145,7 @@ type UserMessageContentProps = {
   readonly markdownStyles: MarkdownStyleSet;
   readonly reviewCommentColors: ReviewCommentColors;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
+  readonly skillCommandAtStart?: boolean | undefined;
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly renderImage: MarkdownImageRenderer;
   readonly onCancelPendingWorkRowCopy: () => void;
@@ -3343,7 +3349,9 @@ function UserMessageContent(props: UserMessageContentProps) {
 }
 
 function UserMessageMarkdownContent(props: UserMessageContentProps) {
-  const text = props.text;
+  const text = props.skillCommandAtStart
+    ? skillCommandAsMention(props.text, props.skills ?? [])
+    : props.text;
   const models = useModelMentions(props.environmentId, text);
   const messages = useMessages();
   const segments = parseReviewCommentMessageSegments(text, messages);
@@ -4421,6 +4429,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     viewportWidth,
     contentWidth,
     skills: props.skills,
+    skillCommandAtStart: props.skillCommandAtStart,
     workflowOpening,
   };
   const reportHeaderMaterialVisibility = (visible: boolean) => {
@@ -5333,6 +5342,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
             contentWidth,
             threadTitle: props.threadTitle,
             skills: props.skills,
+            skillCommandAtStart: props.skillCommandAtStart,
             workspaceRoot: props.workspaceRoot,
             workflowOpening,
           })}

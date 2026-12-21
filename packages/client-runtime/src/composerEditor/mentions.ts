@@ -54,6 +54,11 @@ export type ComposerPromptSegment =
 
 type ContextReferences = ReadonlyArray<ComposerContextReferenceOccurrence>;
 
+export interface ComposerSegmentOptions {
+  /** The text starts the prompt of a provider that runs a leading `/name` as its skill. */
+  readonly skillCommandAtStart?: boolean | undefined;
+}
+
 function rangeIncludesIndex(start: number, end: number, index: number): boolean {
   return start <= index && index < end;
 }
@@ -137,12 +142,14 @@ function withPastedSecretFiles(text: string, tokens: ReadonlyArray<ComposerInlin
 export function collectComposerPromptInlineTokens(
   text: string,
   references: ContextReferences = collectComposerContextReferences(text),
+  options?: ComposerSegmentOptions,
 ) {
   const inlineTokens = withPastedSecretFiles(
     text,
     collectComposerInlineTokens(text, {
       findMath: markdownMathRanges,
       contextReferences: references,
+      skillCommandAtStart: options?.skillCommandAtStart,
     }),
   );
   const models = collectModelTokens(text, inlineTokens, references);
@@ -169,13 +176,14 @@ export function collectComposerPromptInlineTokens(
 function splitPromptTextIntoComposerSegments(
   text: string,
   references?: ContextReferences,
+  options?: ComposerSegmentOptions,
 ): ComposerPromptSegment[] {
   const segments: ComposerPromptSegment[] = [];
   if (!text) {
     return segments;
   }
 
-  const tokenMatches = collectComposerPromptInlineTokens(text, references);
+  const tokenMatches = collectComposerPromptInlineTokens(text, references, options);
   let cursor = 0;
   for (const match of tokenMatches) {
     if (match.start < cursor) {
@@ -260,6 +268,7 @@ export function selectionTouchesMentionBoundary(
 export function splitPromptIntoComposerSegments(
   prompt: string,
   references?: ContextReferences,
+  options?: ComposerSegmentOptions,
 ): ComposerPromptSegment[] {
-  return splitPromptTextIntoComposerSegments(prompt, references);
+  return splitPromptTextIntoComposerSegments(prompt, references, options);
 }

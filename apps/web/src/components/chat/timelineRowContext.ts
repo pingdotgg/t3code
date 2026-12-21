@@ -67,6 +67,8 @@ export interface TimelineRowSharedState {
   /** Bare commands on this host run in cmd or PowerShell. */
   windowsHost?: boolean;
   skills: ReadonlyArray<ProviderMentionSkill>;
+  /** The provider runs a prompt's leading `/name` as its skill. */
+  skillCommandAtStart: boolean;
   runs: ReadonlyArray<HandoffTimelineRun>;
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;

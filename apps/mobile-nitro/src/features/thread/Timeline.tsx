@@ -108,6 +108,7 @@ import {
   userMessageMarkdown,
   withSecretNames,
 } from "./userMessageText.ts";
+import { useSkillCommandAsMention } from "./mentionLinks.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -715,6 +716,8 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  const presentation = resolveUserMessagePresentation(message);
+  const promptText = useSkillCommandAsMention(threadRef, presentation.text);
   const modelSwitch =
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
@@ -737,11 +740,8 @@ const UserMessage = memo(function UserMessage(props: {
       </View>
     );
   }
-  const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
-    withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
-    ),
+    withSecretNames(withoutVoiceReferences(promptText, message.context, message.attachments ?? [])),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);

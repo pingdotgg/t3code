@@ -12,6 +12,7 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
+import { leadingSkillCommand } from "@t3tools/shared/composerInlineTokens";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
@@ -93,6 +94,24 @@ export function getProviderSlashCommandsForSlashMenu(
 
   const skillNames = new Set(skills.filter(isProviderSkillUserInvocable).map(skillNameKey));
   return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
+}
+
+/** Whether a prompt that starts with `/name` runs the provider's skill `name`. */
+export function providerRunsSkillCommands(driver: ServerProvider["driver"] | null | undefined) {
+  return getProviderClient(driver)?.nativeCommandsShadowSkills === true;
+}
+
+/**
+ * Spells a sent prompt's leading skill command as that skill's mention, for renderers that chip
+ * only `$name`. Display only: the prompt itself keeps the `/name` the provider runs.
+ */
+export function skillCommandAsMention(
+  text: string,
+  skills: ReadonlyArray<Pick<ServerProviderSkill, "name">>,
+): string {
+  const command = leadingSkillCommand(text);
+  if (!command || !skills.some((skill) => skill.name === command.name)) return text;
+  return `$${text.slice(1)}`;
 }
 
 export function dedupeSlashMenuItems<
