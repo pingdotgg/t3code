@@ -531,6 +531,37 @@ const startsLine = (node: Node) =>
     (node as Element).hasAttribute("data-language") ||
     (node as Element).classList.contains("chat-markdown-table-container"));
 
+const INLINE_MARKERS: Record<string, string> = {
+  STRONG: "**",
+  B: "**",
+  EM: "*",
+  I: "*",
+  DEL: "~~",
+  S: "~~",
+};
+
+function inlineRunKind(node: Node | null): string | undefined {
+  if (node?.nodeType !== Node.ELEMENT_NODE) return undefined;
+  const element = node as Element;
+  if (element.tagName === "CODE") {
+    const content = element.textContent ?? "";
+    return content && !isBlockCodeElement(element, content) ? "`" : undefined;
+  }
+  return INLINE_MARKERS[element.tagName];
+}
+
+// Adjacent spans of one kind are wrapped once: `a``b` or **a****b** would render
+// their closing and opening delimiters as literal text.
+function inlineRun(element: Element): Element[] {
+  const kind = inlineRunKind(element);
+  const run = [element];
+  for (let next = element.nextSibling; next && inlineRunKind(next) === kind;) {
+    run.push(next as Element);
+    next = next.nextSibling;
+  }
+  return run;
+}
+
 function serializeChildren(node: Node, inTableCell = false, following = ""): string {
   // A bare URL can absorb the next link or emphasis marker. Serialize right to left
   // so Words sees the actual Markdown that follows, without reserializing siblings.
@@ -618,11 +649,15 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     case "PRE":
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
-      const content = element.textContent ?? "";
+      let content = element.textContent ?? "";
       if (!content) return "";
       if (isBlockCodeElement(element, content)) {
         return protectVerbatim(escapeTablePipes(content, inTableCell));
       }
+      if (inlineRunKind(element.previousSibling) === "`") return "";
+      content = inlineRun(element)
+        .map((code) => code.textContent)
+        .join("");
       if (inTableCell && content.includes("|")) {
         // GFM consumes one backslash before a pipe in code. An odd literal run would
         // make the escaped pipe a column break, so put just that pipe between spans.
@@ -640,13 +675,17 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     }
     case "STRONG":
     case "B":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "**");
     case "EM":
     case "I":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "*");
     case "DEL":
-    case "S":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "~~");
+    case "S": {
+      const marker = inlineRunKind(element)!;
+      if (inlineRunKind(element.previousSibling) === marker) return "";
+      const content = inlineRun(element)
+        .map((run) => serializeChildren(run, inTableCell))
+        .join("");
+      return wrapInlineMarker(content, marker);
+    }
     case "A":
       return serializeAnchor(element, inTableCell, following);
     case "SPAN":
