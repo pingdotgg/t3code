@@ -359,18 +359,21 @@ describe("extractTerminalLinks", () => {
       "/Users/dev/My Scripts/s.pl:1",
     ],
     ["Died at C:\\My Scripts\\t.pl line 3.", "C:\\My Scripts\\t.pl", "C:\\My Scripts\\t.pl:3"],
-  ])(
-    "opens the spaced absolute script of the Perl diagnostic %j at its line",
-    (line, path, text) => {
-      const start = line.indexOf(path);
-      expect(extractTerminalLinks(line)[0]).toMatchObject({
-        kind: "path",
-        text,
-        start,
-        end: start + path.length,
-      });
-    },
-  );
+    ["Died at my dir/app.pl line 3.", "my dir/app.pl", "my dir/app.pl:3"],
+    [
+      "Died at my dir/app.pl line 3. See other dir/b.pl line 4.",
+      "my dir/app.pl",
+      "my dir/app.pl:3",
+    ],
+  ])("opens the spaced script of the Perl diagnostic %j at its line", (line, path, text) => {
+    const start = line.indexOf(path);
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text,
+      start,
+      end: start + path.length,
+    });
+  });
 
   it("prefers a Perl script under a spaced working folder to the folder's own path", () => {
     const line = "boom at /work/My Project/My Scripts/t.pl line 3.";

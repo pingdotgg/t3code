@@ -74,10 +74,12 @@ const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: (?:\*{3} |warning: (?:over
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`, and a
 // Carp frame ends at the line, e.g. `main::f() called at app.pl line 3`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`;
-// A script run by its absolute path is named as such, spaces included, up to its line. It stops
-// before another ` at `, which may instead start the script after a path in the message.
+// A script run by its absolute path, or by a relative one under a folder (`perl "my dir/a.pl"`,
+// `prove` naming `t/my dir/a.t`), is named as such, spaces included, up to its line. It stops
+// before another word `at `, which may instead start the script after a path in the message,
+// and before a ` line N` that ends an earlier clause.
 const PERL_SPACED_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=\bat )(?:\/|[A-Za-z]:[\\/])(?:${BARE_CHAR}|[\\/]| (?!at ))+\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`,
+  String.raw`(?<=\bat )(?:\/|[A-Za-z]:[\\/]|(?! )(?:(?!\bat )${BARE_CHAR}| (?!line \d))+[\\/])(?:(?!\bat )(?:${BARE_CHAR}|[\\/])| (?!line \d))+\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`,
   "u",
 );
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
