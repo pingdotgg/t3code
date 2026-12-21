@@ -838,6 +838,11 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       "Provider rejected request",
       "usage_limit",
     ],
+    [
+      { message: "EDQUOT: disk quota exceeded, write" },
+      "EDQUOT: disk quota exceeded, write",
+      "provider_error",
+    ],
   ] as const)(
     "reports sanitized and classified APIError failures (%s)",
     ([data, expected, failureClass]) =>

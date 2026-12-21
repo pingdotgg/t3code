@@ -44,6 +44,30 @@ const threadId = ThreadId.make("thread-1");
 const sourceThreadId = ThreadId.make("thread-source");
 const runId = RunId.make("run-1");
 
+it("names a running provider retry's attempt, then its message and delay when expanded", () => {
+  const item = {
+    ...base("retry", "2026-12-19T21:21:00.000Z", 1),
+    type: "error" as const,
+    status: "running" as const,
+    title: "Provider retry",
+    completedAt: null,
+    failure: {
+      class: "usage_limit" as const,
+      message: "You've used today's free messages.",
+      code: null,
+      retryable: true,
+    },
+    retry: { attempt: 2, maxAttempts: null, retryDelayMs: 3_600_000 },
+  };
+  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  )[0]!;
+  expect(workEntryRowLabel(activity.workEntry)).toBe("Retrying provider (2)");
+  expect(workEntryRowLabel(activity.workEntry, true)).toBe(
+    "You've used today's free messages. Retrying in 3600s.",
+  );
+});
+
 it.each(["info", "warning", "error", undefined] as const)(
   "renders %s system notice severity",
   (level) => {

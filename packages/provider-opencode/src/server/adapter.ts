@@ -138,8 +138,9 @@ interface ActiveOpenCodeRetry {
 }
 
 // A retry carries only its message, and a terminal error can lack an HTTP status.
+// Bare "quota" is left out: a full disk reports one too.
 const QUOTA_MESSAGE =
-  /\b(?:usage|rate)[ _-]?limit|\btoo many requests\b|\bquota\b|\bfree (?:usage|messages)\b/iu;
+  /\b(?:usage|rate)[ _-]?limit|\btoo many requests\b|\bfree (?:usage|messages)\b/iu;
 
 // OpenCode's own backoff stays under a minute; a longer wait is the provider's Retry-After.
 const OPENCODE_RETRY_BACKOFF_CEILING_MS = 60_000;

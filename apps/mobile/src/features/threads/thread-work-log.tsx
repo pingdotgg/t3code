@@ -1478,6 +1478,13 @@ const ThreadWorkLogRow = function ThreadWorkLogRow(
             ) : (
               <WorkLogLabel
                 tone={isUsageLimit ? "warning" : iconIsDestructive ? "danger" : "default"}
+                // The retry delay ends the line; one line would clip it.
+                wrap={
+                  expanded &&
+                  notice.type === "error" &&
+                  notice.retry !== undefined &&
+                  notice.status === "running"
+                }
               >
                 {displayText}
               </WorkLogLabel>

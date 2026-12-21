@@ -30,6 +30,7 @@ import {
   commandlessCommandLabel,
   workEntryCommandDescription,
   contextCompactionLabel,
+  providerErrorPresentation,
   isCommandCompletion,
   liveThoughtLine,
   toolItemForDisplay,
@@ -353,6 +354,8 @@ export function workEntryRowLabel(
   resolve: M = mSource,
 ): string {
   if (entry.itemType === "fork") return entry.label;
+  // The collapsed row names the attempt; the message and delay follow when expanded.
+  if (!expanded && runningRetry(entry.structuredPayload)) return entry.label;
   if (entry.questionAnswer) {
     const heading = getQuestionTextPreview(entry.questionAnswer);
     if (heading) return compactWorkEntryText(heading);
@@ -720,6 +723,12 @@ function itemToolPresentation(
   );
 }
 
+function runningRetry(item: OrchestrationV2TurnItem | undefined) {
+  return item?.type === "error" && item.retry !== undefined && item.status === "running"
+    ? item
+    : undefined;
+}
+
 function itemSummary(
   item: OrchestrationV2TurnItem,
   toolPresentation: T3McpToolPresentation | null,
@@ -729,6 +738,8 @@ function itemSummary(
   if (item.type === "notification") return item.summary;
   if (item.type === "system_notice") return item.message;
   if (item.type === "compaction") return contextCompactionLabel(item, resolve, locale);
+  const retry = runningRetry(item);
+  if (retry) return providerErrorPresentation(retry, resolve, locale).label;
   const title =
     (item.type === "dynamic_tool"
       ? dynamicToolTitle(item.toolName, item.input, item.title, resolve)
@@ -816,7 +827,7 @@ function itemSummary(
   }
 }
 
-function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
+function itemPreview(item: OrchestrationV2TurnItem, resolve: M, locale?: string): string | null {
   switch (item.type) {
     case "reasoning":
       return item.text || null;
@@ -852,7 +863,9 @@ function itemPreview(item: OrchestrationV2TurnItem, resolve: M): string | null {
     case "system_notice":
       return item.message || null;
     case "error":
-      return item.failure.message;
+      return runningRetry(item)
+        ? providerErrorPresentation(item, resolve, locale).detail
+        : item.failure.message;
     case "compaction":
     case "handoff":
       return item.summary ?? null;
@@ -1165,7 +1178,7 @@ function toFeedActivity(
   const item = row.item;
   const toolPresentation = itemToolPresentation(item, resolve);
   const summary = itemSummary(item, toolPresentation, resolve, locale);
-  const detail = item.type === "notification" ? null : itemPreview(item, resolve);
+  const detail = item.type === "notification" ? null : itemPreview(item, resolve, locale);
   const createdAt = DateTime.formatIso(item.startedAt ?? item.updatedAt);
   const workEntry = toWorkLogEntry(item, createdAt, summary, detail, resolve);
   const readPaths =
