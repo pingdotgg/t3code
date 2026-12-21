@@ -4463,7 +4463,7 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  // regression: #24115 the thread and live query follow a session refusal fallback or org restriction
+  // regression: #24115 the thread and live query follow a session refusal fallback
   it.effect("follows a session refusal fallback to the model the CLI switched to", () =>
     Effect.gen(function* () {
       const h = yield* makeClaudeHarness();
@@ -4504,8 +4504,16 @@ describe("ClaudeAdapter skills, steering & model/selection updates", () => {
         { model: "claude-opus-4-8" },
         { effortLevel: "high", fastMode: false, ultracode: null },
       ]);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
 
-      // An organization restriction moves the session too, but only for the session's own model.
+  it.effect("follows the model Claude Code uses when the organization restricts the pick", () =>
+    Effect.gen(function* () {
+      const opus: ModelSelection = {
+        instanceId: ClaudeAdapter.CLAUDE_DEFAULT_INSTANCE_ID,
+        model: "claude-opus-5-5",
+      };
+      // A restriction notice moves the thread, but only for the session's own model.
       const fable: ModelSelection = { ...opus, model: "claude-fable-5-2" };
       const restriction = (requested: string, effective: string) =>
         F.raw({
