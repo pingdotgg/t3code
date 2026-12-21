@@ -108,6 +108,7 @@ const DRAWING_PICTURE_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/picture",
   "http://purl.oclc.org/ooxml/drawingml/picture",
 ]);
+const WORD_RUN_PROPERTIES = new Set(["vertAlign", "rFonts", "cs", "rtl"]);
 const WORD_STYLE_ELEMENTS = new Set([
   "styles",
   "docDefaults",
@@ -271,6 +272,8 @@ interface XmlNode {
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
+  wordSymbol?: boolean;
+  wordFonts?: { main?: boolean; csFont?: boolean; cs?: boolean; rtl?: boolean };
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -1641,7 +1644,7 @@ function xml(
       extension === ".odt" &&
       node.name === "hidden-text" &&
       namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS;
-    if (extension === ".docx" && node.name === "vertAlign" && parent.name === "rPr") {
+    if (extension === ".docx" && parent.name === "rPr" && WORD_RUN_PROPERTIES.has(node.name)) {
       const run = stack.at(-2);
       const scope = [...stack, node];
       const namespace = namespaceOf(tag.name, scope);
@@ -1655,7 +1658,20 @@ function xml(
         const value = Object.entries(tag.attributes).find(
           ([name]) => name.endsWith(":val") && namespaceOf(name, scope) === namespace,
         )?.[1];
-        if (value === "superscript" || value === "subscript") run.wordScript = value;
+        if (node.name !== "vertAlign") {
+          const fonts = (parent.wordFonts ??= {});
+          const attr = (key: string) => odfAttribute(tag.attributes, key, scope, namespace)?.trim();
+          const isSymbol = (slot: string, theme = `${slot}Theme`) =>
+            !attr(theme) && attr(slot)?.toLowerCase() === "symbol";
+          if (node.name === "rFonts") {
+            fonts.csFont = isSymbol("cs", "cstheme");
+            fonts.main = attr("hint") === "eastAsia" ? isSymbol("eastAsia") : isSymbol("hAnsi");
+          } else {
+            fonts[node.name === "cs" ? "cs" : "rtl"] =
+              wordVanish(value === undefined ? {} : { val: value }) ?? false;
+          }
+          run.wordSymbol = Boolean(fonts.cs || fonts.rtl ? fonts.csFont : fonts.main);
+        } else if (value === "superscript" || value === "subscript") run.wordScript = value;
       }
     }
     if (
@@ -2223,7 +2239,12 @@ function xml(
     // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
     if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
       value = scriptNumber(value, node.epubScript);
-    if (node.odfSymbol)
+    if (
+      node.odfSymbol ||
+      (stack.at(-2)?.wordSymbol &&
+        WORDPROCESSINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
+        node.name === "t")
+    )
       value = value.replace(
         /[\uf020-\uf0ff]/g,
         (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
