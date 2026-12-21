@@ -1549,17 +1549,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         else yield* cancelPreferred;
         replacement = dial;
         replacementReady = true;
+        const limit = resuming ? LONG_RESUME_PROBE_TIMEOUT : REMOTE_SILENT_SOCKET_AFTER;
+        const remaining =
+          probeStartedAt + Duration.toNanosUnsafe(limit) - (yield* Clock.monotonicTimeNanos);
+        // Once the probe deadline has passed, publish a fresh query session.
+        if (!answered && remaining <= 0n) return true;
         const invalidate = RpcSession.continueQueries(lease.session, ready.value.lease.session);
         if (invalidate) {
-          const limit = resuming ? LONG_RESUME_PROBE_TIMEOUT : REMOTE_SILENT_SOCKET_AFTER;
-          const until = probeStartedAt + Duration.toNanosUnsafe(limit);
           const checking = probe;
           finishHandover = Effect.gen(function* () {
-            const left = until - (yield* Clock.monotonicTimeNanos);
-            const response = yield* Fiber.await(checking).pipe(
-              Effect.timeoutOption(Duration.nanos(left > 0n ? left : 0n)),
-            );
-            if (Option.isNone(response) || Exit.isFailure(response.value)) return yield* invalidate;
+            if (!answered) {
+              const response = yield* Fiber.await(checking).pipe(
+                Effect.timeoutOption(Duration.nanos(remaining)),
+              );
+              if (Option.isNone(response) || Exit.isFailure(response.value))
+                return yield* invalidate;
+            }
             if (lease.session.awaitIdle)
               yield* lease.session.awaitIdle.pipe(Effect.timeoutOption("5 seconds"));
           }).pipe(Effect.raceFirst(lease.session.closed.pipe(Effect.catch(() => invalidate))));
