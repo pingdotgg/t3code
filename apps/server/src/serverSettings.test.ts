@@ -37,6 +37,7 @@ import * as SqlitePersistence from "./persistence/Sqlite.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
+import { planMcpServerSecrets } from "./mcpServerSecrets.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 
@@ -1530,6 +1531,135 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
       const echoed = forClient.mcpServers.db?.transport;
       assert.notProperty(echoed?.type === "stdio" ? echoed.env[0] : {}, "storedAs");
+    }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
+  it.effect("does not mark empty unstored sensitive MCP variables as redacted on stale saves", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      const serverConfig = yield* ServerConfig.ServerConfig;
+      const fileSystem = yield* FileSystem.FileSystem;
+      const secrets = yield* ServerSecretStore.ServerSecretStore;
+      const secretName = (variable: string) =>
+        `mcp-env-${Buffer.from("supabase").toString("base64url")}-env-${Buffer.from(variable).toString("base64url")}`;
+      const stdio = (
+        env: NonNullable<ServerSettings["mcpServers"]["supabase"]>["transport"] extends infer T
+          ? T extends { type: "stdio"; env: infer E }
+            ? E
+            : never
+          : never,
+      ) => ({
+        enabled: true,
+        transport: { type: "stdio" as const, command: "npx", args: [], env },
+      });
+      const envOf = (settings: ServerSettings) =>
+        settings.mcpServers.supabase?.transport?.type === "stdio"
+          ? settings.mcpServers.supabase.transport.env
+          : [];
+      const savedEnv = Effect.flatMap(fileSystem.readFileString(serverConfig.settingsPath), (raw) =>
+        Effect.map(decodeServerSettingsJson(raw), envOf),
+      );
+
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          mcpServers: {
+            supabase: stdio([
+              { name: "MISSING_TOKEN", value: "", sensitive: true, valueRedacted: true },
+              { name: "REAL_TOKEN", value: "real-secret", sensitive: true },
+            ]),
+          },
+        }),
+      );
+
+      assert.deepEqual(envOf(yield* serverSettings.getSettings), [
+        { name: "MISSING_TOKEN", value: "", sensitive: true },
+        { name: "REAL_TOKEN", value: "real-secret", sensitive: true },
+      ]);
+
+      const echoed = yield* serverSettings.updateSettings({
+        mcpServers: {
+          supabase: stdio([
+            { name: "MISSING_TOKEN", value: "", sensitive: true, valueRedacted: true },
+            { name: "REAL_TOKEN", value: "", sensitive: true, valueRedacted: true },
+          ]),
+        },
+      });
+      assert.deepEqual(envOf(echoed), [
+        { name: "MISSING_TOKEN", value: "", sensitive: true },
+        { name: "REAL_TOKEN", value: "real-secret", sensitive: true, valueRedacted: true },
+      ]);
+      assert.deepEqual(yield* savedEnv, [
+        { name: "MISSING_TOKEN", value: "", sensitive: true },
+        { name: "REAL_TOKEN", value: "", sensitive: true, valueRedacted: true },
+      ]);
+      assert.isTrue(Option.isNone(yield* secrets.get(secretName("MISSING_TOKEN"))));
+      assert.isTrue(Option.isSome(yield* secrets.get(secretName("REAL_TOKEN"))));
+
+      const swappedEnv = [
+        {
+          name: "SWAPPED_MISSING",
+          value: "",
+          sensitive: true,
+          valueRedacted: true,
+          storedAs: { server: "supabase", variable: "MISSING_TOKEN" },
+        },
+        {
+          name: "SWAPPED_REAL",
+          value: "",
+          sensitive: true,
+          valueRedacted: true,
+          storedAs: { server: "supabase", variable: "REAL_TOKEN" },
+        },
+      ];
+      const planned = planMcpServerSecrets(
+        {
+          ...DEFAULT_SERVER_SETTINGS,
+          mcpServers: {
+            supabase: stdio([
+              { name: "MISSING_TOKEN", value: "", sensitive: true },
+              { name: "REAL_TOKEN", value: "", sensitive: true, valueRedacted: true },
+            ]),
+          },
+        },
+        { ...DEFAULT_SERVER_SETTINGS, mcpServers: { supabase: stdio(swappedEnv) } },
+      );
+      assert.deepEqual(envOf(planned.settings), [
+        { name: "SWAPPED_MISSING", value: "", sensitive: true },
+        { name: "SWAPPED_REAL", value: "", sensitive: true, valueRedacted: true },
+      ]);
+      assert.deepEqual(planned.changes, [
+        { kind: "copy", secretName: secretName("SWAPPED_REAL"), from: secretName("REAL_TOKEN") },
+        { kind: "remove", secretName: secretName("MISSING_TOKEN") },
+        { kind: "remove", secretName: secretName("REAL_TOKEN") },
+      ]);
+
+      const swapped = yield* serverSettings.updateSettings({
+        mcpServers: { supabase: stdio(swappedEnv) },
+      });
+      assert.deepEqual(envOf(swapped), [
+        { name: "SWAPPED_MISSING", value: "", sensitive: true },
+        { name: "SWAPPED_REAL", value: "real-secret", sensitive: true, valueRedacted: true },
+      ]);
+      assert.deepEqual(yield* savedEnv, [
+        { name: "SWAPPED_MISSING", value: "", sensitive: true },
+        { name: "SWAPPED_REAL", value: "", sensitive: true, valueRedacted: true },
+      ]);
+      assert.isTrue(Option.isNone(yield* secrets.get(secretName("REAL_TOKEN"))));
+      assert.isTrue(Option.isSome(yield* secrets.get(secretName("SWAPPED_REAL"))));
+
+      // Hand-clearing valueRedacted while a secret remains stored still removes it on delete.
+      yield* secrets.set(secretName("ORPHAN_TOKEN"), new TextEncoder().encode("orphan-secret"));
+      yield* fileSystem.writeFileString(
+        serverConfig.settingsPath,
+        JSON.stringify({
+          mcpServers: {
+            supabase: stdio([{ name: "ORPHAN_TOKEN", value: "", sensitive: true }]),
+          },
+        }),
+      );
+      yield* serverSettings.updateSettings({ mcpServers: { supabase: null } });
+      assert.isTrue(Option.isNone(yield* secrets.get(secretName("ORPHAN_TOKEN"))));
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
