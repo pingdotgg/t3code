@@ -10,7 +10,7 @@ import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../../i18n/messages.ts";
-import { Spinner } from "../../ui/index.ts";
+import { Spinner, Toast } from "../../ui/index.ts";
 import {
   PreviewFailure,
   previewFailureText,
@@ -28,6 +28,7 @@ import {
   PROBE_CLASS_NAME,
   sameRowCells,
 } from "./tableRowHeights.ts";
+import { CopyNotice, copyNoticeToast, wholeFileCopy } from "./wholeFileCopy.ts";
 
 // apps/web's DelimitedTablePreview: a CSV or TSV through its large text worker, drawn as
 // VirtualTablePreview's table (wrapping cells, sticky header, numbered rows, striped).
@@ -102,6 +103,7 @@ const sameRowHeights = (a: ReadonlyArray<RowHeight>, b: ReadonlyArray<RowHeight>
   a.every((entry, at) => entry.index === b[at]!.index && entry.height === b[at]!.height);
 
 export type TableEvent =
+  | CopyNotice
   | { readonly _tag: "meta"; readonly meta: TextMeta }
   | { readonly _tag: "failed"; readonly failure: PreviewFailure }
   | { readonly _tag: "sized"; readonly sizes: ReadonlyArray<number> }
@@ -372,8 +374,12 @@ export const MountDelimitedTable = Mount.makeStream(
           if (frame === 0) frame = requestAnimationFrame(draw);
         };
 
+        const copy = wholeFileCopy(node, worker, args.text, (notice) =>
+          Queue.offerUnsafe(queue, notice),
+        );
         worker.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
           const result = event.data;
+          copy.received(result);
           if (result.type === "meta") {
             const { type: _type, ...next } = result;
             meta = next;
@@ -439,6 +445,7 @@ export const MountDelimitedTable = Mount.makeStream(
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             if (frame !== 0) cancelAnimationFrame(frame);
+            copy.close();
             redrawn.disconnect();
             probe.remove();
             resize.disconnect();
@@ -464,10 +471,15 @@ const DelimitedTablePreviewMessage = UiSchema.TaggedEnum({
   },
   PressedRetry: {},
   PressedLoadAnyway: {},
+  NoticedCopy: { notice: CopyNotice },
 });
 
 const toMessage = (event: TableEvent) => {
   switch (event._tag) {
+    case "copyBusy":
+    case "copyStaged":
+    case "copyFailed":
+      return DelimitedTablePreviewMessage.NoticedCopy({ notice: event });
     case "meta":
       return DelimitedTablePreviewMessage.ReceivedMeta({ meta: event.meta });
     case "failed":
@@ -542,6 +554,8 @@ export const DelimitedTablePreview = Html.component({
     SizedColumns: ($, { sizes }) => $.evolve({ sizes }),
     ScrolledColumns: ($, { first, end }) => $.evolve({ columnStart: first, columnEnd: end }),
     MeasuredRowHeights: ($, { heights }) => $.evolve({ rowHeights: heights }),
+    NoticedCopy: ($, { notice }) =>
+      $.send(Toast.Owner, copyNoticeToast(messagesFor($.reads.i18n.locale), notice)),
     ShowedRows: ($, { header, start, rows }) => $.evolve({ header, start, rows }),
     PressedRetry: ($) =>
       $.evolve({

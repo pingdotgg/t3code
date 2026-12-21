@@ -13,7 +13,7 @@ import * as Stream from "effect/Stream";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { RenderPierreFile } from "../../lib/pierreDiff.ts";
-import { Spinner } from "../../ui/index.ts";
+import { Spinner, Toast } from "../../ui/index.ts";
 import { ChunkedMarkdown } from "./ChunkedMarkdown.ts";
 import {
   DelimitedTablePreview,
@@ -32,6 +32,7 @@ import {
   SurfaceNotice,
 } from "./previewShared.ts";
 import { countLineBreaks } from "./lineBreaks.ts";
+import { CopyNotice, copyNoticeToast, wholeFileCopy } from "./wholeFileCopy.ts";
 
 // apps/web's LargeFilePreview: a file past the 1 MB read. Up to 64 MB its whole text downloads
 // and shows highlighted; files too large to hold or lay out use apps/web's worker-backed plain
@@ -90,6 +91,7 @@ const LargeTextPreviewMessage = UiSchema.TaggedEnum({
   FailedViewer: { failure: PreviewFailure },
   PressedRetry: {},
   PressedLoadAnyway: {},
+  NoticedCopy: { notice: CopyNotice },
 });
 
 /** Estimates the whole file's lines from the preview, so highlighting is decided once. */
@@ -209,6 +211,7 @@ const shownText = (model: { readonly text: string; readonly done: boolean }, pre
 };
 
 type ViewerEvent =
+  | CopyNotice
   | { readonly _tag: "meta"; readonly meta: TextMeta }
   | { readonly _tag: "failed"; readonly failure: PreviewFailure };
 
@@ -308,8 +311,12 @@ const MountLargeTextWorker = Mount.makeStream(
           if (frame === 0) frame = requestAnimationFrame(draw);
         };
 
+        const copy = wholeFileCopy(node, worker, args.text, (notice) =>
+          Queue.offerUnsafe(queue, notice),
+        );
         worker.addEventListener("message", (event: MessageEvent<TextPreviewResult>) => {
           const result = event.data;
+          copy.received(result);
           if (result.type === "meta") {
             const { type: _type, ...next } = result;
             meta = next;
@@ -352,6 +359,7 @@ const MountLargeTextWorker = Mount.makeStream(
         yield* Effect.addFinalizer(() =>
           Effect.sync(() => {
             if (frame !== 0) cancelAnimationFrame(frame);
+            copy.close();
             resize.disconnect();
             node.removeEventListener("scroll", schedule);
             worker.terminate();
@@ -393,6 +401,8 @@ const LargeTextPreviewNoDeps = Html.component({
     PressedRetry: ($) => $.evolve({ error: null, meta: null, attempt: (value) => value + 1 }),
     PressedLoadAnyway: ($) =>
       $.evolve({ error: null, meta: null, attempt: (value) => value + 1, loadAnyway: true }),
+    NoticedCopy: ($, { notice }) =>
+      $.send(Toast.Owner, copyNoticeToast(messagesFor($.reads.i18n.locale), notice)),
   },
   view: (h, model) => {
     const props = h.props;
@@ -493,7 +503,9 @@ const LargeTextPreviewNoDeps = Html.component({
               Mount.map((event: ViewerEvent) =>
                 event._tag === "meta"
                   ? LargeTextPreviewMessage.ReceivedMeta({ meta: event.meta })
-                  : LargeTextPreviewMessage.FailedViewer({ failure: event.failure }),
+                  : event._tag === "failed"
+                    ? LargeTextPreviewMessage.FailedViewer({ failure: event.failure })
+                    : LargeTextPreviewMessage.NoticedCopy({ notice: event }),
               ),
             ),
           ),
