@@ -605,7 +605,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     ).pipe(
       Layer.provide(
         Socket.layerWebSocket(socketUrl.toString(), {
-          openTimeout: SOCKET_OPEN_TIMEOUT,
+          openTimeout: headerUpgrade ? "3 seconds" : SOCKET_OPEN_TIMEOUT,
           ...(connection.socketHeaders ? { headers: connection.socketHeaders } : {}),
         }),
       ),
@@ -742,7 +742,6 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       const resolvedInput = withSessionConfigDefaults(input);
       const subscribeOnce = (
         requestInput: ServerConfigSubscriptionInput,
-        canFallbackToFull: boolean,
         unchangedBaseline: ServerConfig | undefined,
       ): ServerConfigSubscription =>
         Stream.unwrap(
@@ -750,19 +749,33 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             let wireProviders: ReadonlyArray<ServerProvider> = [];
             let wireSettings: ServerConfig["settings"] | undefined;
             let wireUsageLimitSources: ReadonlyArray<UsageLimitSourceSnapshot> | undefined;
-            let needsFullFallback = false;
+            const canFallbackToFull =
+              requestInput.providerStatusDeltas === true ||
+              requestInput.checkStampDeltas === true ||
+              requestInput.knownConfigDigest !== undefined;
+            let retryInput: ServerConfigSubscriptionInput | undefined;
             const resolved = protocolClient[WS_METHODS.subscribeServerConfig](
               withWireSubscriptionDefaults(requestInput),
             ).pipe(
               Stream.map((wireEvent): ServerConfigStreamEvent | null => {
                 if (wireEvent.type === "snapshotUnchanged") {
                   // An older server cannot confirm the environment in a digest reply.
+                  // Request a snapshot but keep deltas for the rest of this stream.
+                  if (
+                    headerUpgrade &&
+                    wireEvent.environmentId === undefined &&
+                    requestInput.knownConfigDigest !== undefined
+                  ) {
+                    const { knownConfigDigest: _digest, ...rest } = requestInput;
+                    retryInput = rest;
+                    return null;
+                  }
                   if (
                     unchangedBaseline === undefined ||
                     (headerUpgrade && wireEvent.environmentId !== connection.environmentId)
                   ) {
                     if (canFallbackToFull) {
-                      needsFullFallback = true;
+                      retryInput = withoutDeltaOptions(requestInput);
                       return null;
                     }
                     return wireEvent;
@@ -803,7 +816,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     expanded.payload.providers,
                   );
                   if (canFallbackToFull && rebuilt.length < expanded.payload.providers.length) {
-                    needsFullFallback = true;
+                    retryInput = withoutDeltaOptions(requestInput);
                     return null;
                   }
                   wireProviders = rebuilt;
@@ -823,7 +836,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                       canFallbackToFull &&
                       providerStamps.some((stamp) => !knownProviders.has(stamp.instanceId))
                     ) {
-                      needsFullFallback = true;
+                      retryInput = withoutDeltaOptions(requestInput);
                       return null;
                     }
                     wireProviders = applyServerProviderCheckStamps(wireProviders, providerStamps);
@@ -839,7 +852,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                       (knownSources === null ||
                         sourceStamps.some((stamp) => !knownSources.has(stamp.id)))
                     ) {
-                      needsFullFallback = true;
+                      retryInput = withoutDeltaOptions(requestInput);
                       return null;
                     }
                     if (wireUsageLimitSources !== undefined) {
@@ -858,20 +871,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             return Stream.concat(
               resolved,
               Stream.suspend(() =>
-                needsFullFallback
-                  ? subscribeOnce(withoutDeltaOptions(requestInput), false, undefined)
-                  : Stream.empty,
+                retryInput === undefined ? Stream.empty : subscribeOnce(retryInput, undefined),
               ),
             );
           }),
         );
-      return subscribeOnce(
-        resolvedInput,
-        resolvedInput.providerStatusDeltas === true ||
-          resolvedInput.checkStampDeltas === true ||
-          resolvedInput.knownConfigDigest !== undefined,
-        baselineConfig,
-      );
+      return subscribeOnce(resolvedInput, baselineConfig);
     };
     const serverConfigSource = Stream.unwrap(
       Effect.gen(function* () {

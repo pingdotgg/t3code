@@ -475,7 +475,6 @@ export const make = Effect.gen(function* () {
           const scope = yield* Scope.fork(yield* Scope.Scope);
           const result = yield* open(candidate).pipe(
             Scope.provide(scope),
-            Effect.timeout("3 seconds"),
             Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
             Effect.result,
           );
