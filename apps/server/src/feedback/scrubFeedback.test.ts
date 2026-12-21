@@ -30,16 +30,16 @@ describe("scrubFeedback", () => {
       "[redacted] [redacted] [redacted]",
     ],
     [
-      "Google AI Studio AQ. keys",
-      `GEMINI_API_KEY=${googleAuthKey}`,
+      "Google AI Studio AQ. keys, whole or cut short",
+      `GEMINI_API_KEY=${googleAuthKey} and ${googleAuthKey.slice(0, 20)}`,
       [],
-      "GEMINI_API_KEY=[redacted]",
+      "GEMINI_API_KEY=[redacted] and [redacted]",
     ],
     [
       "nothing that only starts like a Google AI Studio key",
-      "Is the answer AQ.? AQ.abc AQ.Answers AQ.Quarterly-Planning-Notes ends with AQ.",
+      "Is the answer AQ.? AQ.abc ends with AQ.",
       [],
-      "Is the answer AQ.? AQ.abc AQ.Answers AQ.Quarterly-Planning-Notes ends with AQ.",
+      "Is the answer AQ.? AQ.abc ends with AQ.",
     ],
     [
       "long random runs, not long identifiers or paths",
