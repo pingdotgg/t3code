@@ -2269,3 +2269,37 @@ describe("Android boot and stream readiness", () => {
     }),
   );
 });
+
+describe("iOS simulator boot", () => {
+  it.effect("fails a boot the hub never answers inside the 3-minute MCP call budget", () =>
+    Effect.gen(function* () {
+      const bootStarted = yield* Deferred.make<void>();
+      const operations = makeDeviceHubOperations({
+        hostId: LOCAL_DEVICE_HOST_ID,
+        origin: "http://device.test",
+        // A wedged CoreSimulatorService leaves `xcrun simctl boot`, and so the hub's boot request, hanging.
+        http: HttpClient.make(() =>
+          Deferred.succeed(bootStarted, undefined).pipe(Effect.andThen(Effect.never)),
+        ),
+        run: () => Effect.die("unexpected command"),
+        platformAvailable: () => Effect.succeed(true),
+      });
+      const booting = yield* Effect.forkChild(
+        operations.boot({
+          id: "iphone",
+          name: "iPhone 17 Pro",
+          version: "iOS 26",
+          platform: "ios",
+          booted: false,
+          physical: false,
+        }),
+      );
+      yield* Deferred.await(bootStarted);
+      yield* TestClock.adjust(Duration.minutes(2));
+      const exit = yield* Fiber.await(booting).pipe(Effect.timeoutOption(Duration.zero));
+      expect(Option.isSome(exit) && Exit.isFailure(exit.value)).toBe(true);
+      const error = yield* Effect.flip(Fiber.join(booting));
+      expect(error).toMatchObject({ _tag: "DeviceBootError", reason: "timeout" });
+    }),
+  );
+});
