@@ -712,11 +712,11 @@ function tableColumnCount(row: string): number {
 }
 
 function isTableDelimiter(header: string, line: string): boolean {
-  const c0 = line.charCodeAt(0);
-  if (c0 !== 124 && c0 !== 58 && c0 !== 45 && c0 !== 32) return false;
+  const first = line[0];
+  if (first !== "|" && first !== ":" && first !== "-" && first !== " ") return false;
   return (
-    (line.includes("|") || line.includes(":")) &&
     header.trimEnd() !== "|" &&
+    (line.includes("|") || line.includes(":")) &&
     TABLE_DELIMITER_PATTERN.test(line) &&
     tableColumnCount(line) === tableColumnCount(header)
   );
@@ -879,10 +879,7 @@ export function visitMarkdownLines(
         // A fence written inside indented code ends with that code.
         if (!fence.indented || indent >= 4) {
           visit(line, start, true);
-          if (
-            (fence.indented || indent <= 3) &&
-            content.charCodeAt(0) === fence.marker.charCodeAt(0)
-          ) {
+          if ((fence.indented || indent <= 3) && content[0] === fence.marker[0]) {
             const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
             if (closer && closer.length >= fence.marker.length) {
               fence = null;
@@ -921,9 +918,9 @@ export function visitMarkdownLines(
         paragraph = false;
         break;
       }
-      const firstChar = content.charCodeAt(0);
+      const first = content[0];
       const opener =
-        firstChar === 96 || firstChar === 126 ? FENCE_OPENER_PATTERN.exec(content)?.[1] : undefined;
+        first === "`" || first === "~" ? FENCE_OPENER_PATTERN.exec(content)?.[1] : undefined;
       if (indent >= 4) {
         if (!paragraph && !closedContainer) indentedCode = true;
         // Inside a paragraph, indented backticks are inline delimiters, not a fence.
@@ -949,7 +946,7 @@ export function visitMarkdownLines(
         continue;
       }
       if (
-        (firstChar === 45 || firstChar === 42 || firstChar === 95) &&
+        (first === "-" || first === "*" || first === "_") &&
         THEMATIC_BREAK_PATTERN.test(content)
       ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
@@ -957,10 +954,7 @@ export function visitMarkdownLines(
         paragraph = false;
         break;
       }
-      const footnote =
-        firstChar === 91 && content.charCodeAt(1) === 94
-          ? FOOTNOTE_DEFINITION_PATTERN.exec(content)
-          : null;
+      const footnote = content.startsWith("[^") ? FOOTNOTE_DEFINITION_PATTERN.exec(content) : null;
       if (footnote) {
         containers.push(4);
         position += indent + footnote[0].length;
@@ -969,10 +963,10 @@ export function visitMarkdownLines(
         continue;
       }
       const item =
-        firstChar === 45 ||
-        firstChar === 43 ||
-        firstChar === 42 ||
-        (firstChar >= 48 && firstChar <= 57)
+        first === "-" ||
+        first === "+" ||
+        first === "*" ||
+        (first !== undefined && first >= "0" && first <= "9")
           ? LIST_MARKER_PATTERN.exec(content)
           : null;
       const emptyItem = item?.[0].length === content.length;
@@ -1002,10 +996,8 @@ export function visitMarkdownLines(
         continue;
       }
       const heading =
-        (firstChar === 35 && ATX_HEADING_PATTERN.test(content)) ||
-        (paragraph &&
-          (firstChar === 61 || firstChar === 45) &&
-          SETEXT_UNDERLINE_PATTERN.test(content));
+        (first === "#" && ATX_HEADING_PATTERN.test(content)) ||
+        (paragraph && (first === "=" || first === "-") && SETEXT_UNDERLINE_PATTERN.test(content));
       visit(
         line,
         start,
