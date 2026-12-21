@@ -238,6 +238,10 @@ const GRAPHVIZ_FILE_PATTERN = new RegExp(
   "u",
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
+const OCTAVE_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^error: parse error near line \d+ of file )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*$`,
+  "u",
+);
 const BIBTEX_FILE_PATTERN = new RegExp(
   String.raw`(?<=--line \d+ of file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=\s*$)`,
   "u",
@@ -1127,6 +1131,10 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("Error: ")
       ? null
       : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
+  const octaveFile =
+    continues || !separatedLine.startsWith("error: parse error near line ")
+      ? null
+      : OCTAVE_FILE_PATTERN.exec(separatedLine.trimEnd());
   const bibtexFile =
     continues || !separatedLine.includes("--line ")
       ? null
@@ -1172,6 +1180,7 @@ function extractUnframedLinks(
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile && swigFile !== spaced ? [swigFile] : []),
+      ...(octaveFile ? [octaveFile] : []),
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),

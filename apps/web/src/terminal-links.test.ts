@@ -2236,6 +2236,12 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+  it("links spaced Octave parse error paths at their line", () => {
+    const line = "error: parse error near line 3 of file /my dir/a.m";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "/my dir/a.m:3", start: 39, end: 50 },
+    ]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
