@@ -6,6 +6,7 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   type ServerProvider,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import {
   type CustomModelDefinition,
@@ -356,6 +357,16 @@ export function defaultModelSelectionsAreMixed(
     scopedModelSelectionsAreMixed(selections, (target) => target.stored) ||
     scopedModelSelectionsAreMixed(selections, (target) => target.effective)
   );
+}
+
+export function offersScopedModel(client: ClientSettings) {
+  return (settings: ServerSettings, provider: ServerProvider, model: string) => {
+    const options = getCustomModelOptionsByInstance(
+      { ...client, ...settings, ...resolveModelPreferences(settings, client) },
+      [provider],
+    ).get(provider.instanceId);
+    return options?.some((option) => option.slug === model && !option.isUnavailable) ?? false;
+  };
 }
 
 export function getCustomModelOptionsByInstance(

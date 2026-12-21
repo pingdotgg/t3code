@@ -17,7 +17,7 @@ import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { defaultModelSelectionsAreMixed } from "../../modelSelection";
+import { defaultModelSelectionsAreMixed, offersScopedModel } from "../../modelSelection";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import {
@@ -924,7 +924,7 @@ describe("model selections across environments", () => {
       workspaceId: "team",
     },
     checkedAt: "2026-01-01T00:00:00.000Z",
-    models: [],
+    models: [{ slug: "gpt-6-luna", name: "Luna", isCustom: false, capabilities: {} }],
     slashCommands: [],
     skills: [],
   };
@@ -936,13 +936,13 @@ describe("model selections across environments", () => {
   const otherWorkspace = { ...local, auth: { ...local.auth, workspaceId: "other" } };
   const selection = {
     instanceId: local.instanceId,
-    model: "gpt-5.5",
+    model: "gpt-6-luna",
     options: [{ id: "reasoningEffort", value: "medium" }],
   };
   const onServer = { ...selection, instanceId: remote.instanceId };
   const accountSettings = (account: ServerProvider) => ({
     ...DEFAULT_SERVER_SETTINGS,
-    providerInstances: { [account.instanceId]: { driver: account.driver } },
+    providerInstances: { [account.instanceId]: { driver: account.driver, enabled: true } },
   });
   const localSettings = accountSettings(local);
   const remoteSettings = accountSettings(remote);
@@ -950,12 +950,13 @@ describe("model selections across environments", () => {
     environment("Laptop", { settings: localSettings }),
     environment("Server", { settings: remoteSettings }),
   ];
-  const options = (providers: readonly ServerProvider[]) => ({
+  const options = (providers: readonly ServerProvider[] | undefined, source = local) => ({
     modelSource: {
       projectId: null,
-      settings: localSettings,
-      providers: [local],
-      providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [local] : providers),
+      settings: accountSettings(source),
+      offersModel: offersScopedModel(DEFAULT_CLIENT_SETTINGS),
+      providers: [source],
+      providersFor: (id: EnvironmentId) => (id === laptop.environmentId ? [source] : providers),
     },
   });
 
@@ -1098,8 +1099,11 @@ describe("model selections across environments", () => {
 
   it("does not copy a foreign id when the account is missing, different or ambiguous", () => {
     const other = { ...remote, instanceId: ProviderInstanceId.make("other") };
-    const invalid: ServerProvider[][] = [
+    const invalid: (ServerProvider[] | undefined)[] = [
+      undefined,
       [],
+      [{ ...remote, models: [] }],
+      [{ ...remote, availability: "unavailable" }],
       [otherWorkspace],
       [{ ...local, auth: { ...local.auth, email: "another@example.com" } }],
       [remote, other],
@@ -1120,6 +1124,48 @@ describe("model selections across environments", () => {
       expect(plan.serverWrites).toEqual([]);
       expect(plan.unavailableReason).toContain("Server");
     }
+  });
+
+  it("only translates verified subscription accounts across IDs", () => {
+    const plan = (
+      driver: string,
+      type: string,
+      target: ServerProvider = remote,
+      workspaceId = "team",
+    ) => {
+      const account = (entry: ServerProvider) => ({
+        ...entry,
+        driver: ProviderDriverKind.make(driver),
+        auth: { ...entry.auth, type, workspaceId },
+      });
+      const from = account(local);
+      const to = account(target);
+      const targets = [
+        environment("Laptop", { settings: accountSettings(from) }),
+        environment("Server", { settings: accountSettings(to) }),
+      ];
+      return planScopedSettingsPatch(
+        all,
+        targets,
+        { defaultModelSelection: selection },
+        options([to], from),
+      ).serverWrites;
+    };
+    expect(plan("claudeAgent", "pro")[1]?.patch.defaultModelSelection).toEqual(onServer);
+    expect(plan("claudeAgent", "pro", remote, "")).toEqual([]);
+    expect(plan("claudeAgent", "apiKey")).toEqual([]);
+    expect(plan("codex", "apiKey")).toEqual([]);
+    expect(plan("cursor", "pro")).toEqual([]);
+    expect(plan("cursor", "pro", local)).toHaveLength(2);
+  });
+
+  it("rejects a stale catalog after the local ID changes drivers", () => {
+    const settings = accountSettings({ ...remote, driver: ProviderDriverKind.make("claudeAgent") });
+    const targets = [configured[0]!, environment("Server", { settings })];
+    const patch = { speechPostProcessingModelSelection: selection };
+    expect(planScopedSettingsPatch(all, targets, patch, options([remote])).serverWrites).toEqual(
+      [],
+    );
   });
 });
 

@@ -11,16 +11,9 @@ import {
 } from "@t3tools/client-runtime/scoped-model-selection";
 import { useGT } from "gt-react";
 
-import { mergeEnvironmentSettings } from "../../hooks/useSettings";
-import {
-  getCustomModelOptionsByInstance,
-  getTextGenerationModelOptionsByInstance,
-} from "../../modelSelection";
-import {
-  applyProviderInstanceSettings,
-  deriveProviderInstanceEntries,
-  type ProviderInstanceEntry,
-} from "../../providerInstances";
+import { useClientSettings } from "../../hooks/useSettings";
+import { offersScopedModel } from "../../modelSelection";
+import type { ProviderInstanceEntry } from "../../providerInstances";
 import {
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
@@ -50,6 +43,7 @@ export function useScopedModelDisabledReason(
   const { target, targets } = useSettingsScope();
   const { environments } = useEnvironments();
   const providersByEnvironment = useEnvironmentProvidersIgnoringCheckedAt();
+  const offersModel = offersScopedModel(useClientSettings());
   const from = {
     projectId: target?.projectId ?? null,
     settings,
@@ -65,38 +59,22 @@ export function useScopedModelDisabledReason(
       const unavailable = environment
         ? gt`This model is unavailable on ${{ environment: environment.label }}. Select that environment to choose its model separately.`
         : gt`This model is unavailable on a selected environment. Select that environment to choose its model separately.`;
-      const providers = providersByEnvironment.get(candidate.environmentId);
-      if (!environment?.serverConfig || !providers) continue;
+      if (!environment?.serverConfig) continue;
+      const providers = providersByEnvironment.get(candidate.environmentId) ?? [];
       const local = matchingScopedModel(
         { instanceId, model },
         from,
         { ...candidate, providers },
         textGeneration,
+        offersModel,
       );
       if (local === "generator") continue;
-      if (!local || !entries.some((entry) => entry.instanceId === instanceId)) return unavailable;
-      const eligibleProviders = requireCheckoutInvestigation
-        ? providers.filter(isProviderCheckoutInvestigationCapable)
-        : providers;
-      const entry = applyProviderInstanceSettings(
-        deriveProviderInstanceEntries(eligibleProviders),
-        candidate.settings,
-        candidate.projectId,
-      ).find((option) => option.instanceId === local.instanceId);
-      const optionsForInstance = textGeneration
-        ? getTextGenerationModelOptionsByInstance
-        : getCustomModelOptionsByInstance;
-      const options = optionsForInstance(
-        mergeEnvironmentSettings(candidate.settings, settings),
-        eligibleProviders,
-      ).get(local.instanceId);
       if (
-        !entry?.enabled ||
-        !entry.isAvailable ||
-        !options?.some((option) => option.slug === model && !option.isUnavailable)
-      ) {
+        !local ||
+        !entries.some((entry) => entry.instanceId === instanceId) ||
+        (requireCheckoutInvestigation && !isProviderCheckoutInvestigationCapable(local))
+      )
         return unavailable;
-      }
     }
     return null;
   };

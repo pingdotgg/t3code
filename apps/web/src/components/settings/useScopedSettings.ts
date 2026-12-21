@@ -16,7 +16,12 @@ import {
   type UnifiedSettings,
 } from "@t3tools/contracts";
 
-import { persistClientSettingsPatch, useMergedSettings } from "../../hooks/useSettings";
+import {
+  getClientSettings,
+  persistClientSettingsPatch,
+  useMergedSettings,
+} from "../../hooks/useSettings";
+import { offersScopedModel } from "../../modelSelection";
 
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { readEnvironment, readEnvironmentProviders } from "../../state/environments";
@@ -162,6 +167,7 @@ export function useUpdateScopedSettings() {
             settings: target.settings,
             providers: readEnvironmentProviders(target.environmentId) ?? [],
             providersFor: readEnvironmentProviders,
+            offersModel: offersScopedModel(getClientSettings()),
           }
         : undefined;
     run(

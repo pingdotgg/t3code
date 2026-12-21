@@ -20,8 +20,6 @@ export const kiroClient = defineProviderClient({
   featured: false,
   badgeLabel: "Early Access",
   settingsSchema: KiroSettings,
-  sharedModelScope: (auth) =>
-    auth.status === "authenticated" && !auth.type && auth.email?.trim() ? "account" : undefined,
   environmentFields: [
     {
       name: "KIRO_API_KEY",
