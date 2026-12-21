@@ -244,6 +244,26 @@ export type MarkdownPart =
       readonly image: MarkdownImage;
     };
 
+export function markdownCitationRange(
+  parts: ReadonlyArray<MarkdownPart>,
+  selected: number,
+  rendered: (index: number) => string,
+  start: number,
+  end: number,
+) {
+  let text = "";
+  let offset = 0;
+  for (const [index, part] of parts.entries()) {
+    if (part.kind === "image") continue;
+    const block = rendered(index);
+    if (!block) continue;
+    if (text) text += "\n";
+    if (index === selected) offset = text.length;
+    text += block;
+  }
+  return { text, start: offset + start, end: offset + end };
+}
+
 // A backtick fence's info string can't hold backticks, else the line is an inline code span.
 const FENCE = /^ {0,3}((?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*)(?:(`{3,})(?=[^`]*$)|(~{3,}))/;
 const CLOSING_FENCE = /^( *)(`{3,}|~{3,})[ \t]*$/;

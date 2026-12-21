@@ -225,6 +225,8 @@ const extractGeminiTranscript = (result: typeof GeminiTranscriptionResult.Type) 
     .filter(Boolean)
     .join(" ");
 const ELEVENLABS_API = "https://api.elevenlabs.io";
+// Library voices list every verified language, up to about 28 KB each, so 100 can pass 1 MiB.
+const MAX_ELEVENLABS_CATALOG_BYTES = 4 * 1024 * 1024;
 const ELEVENLABS_DEFAULT_MODEL = "eleven_multilingual_v2";
 // George, a premade voice every account has, as in ElevenLabs' own examples.
 const ELEVENLABS_DEFAULT_VOICE = "JBFqnCBsd6RMkjVDRZzb";
@@ -633,7 +635,7 @@ export const layer = Layer.effect(
                 reason: synthesisErrorReason(response.status),
               });
             return new TextDecoder().decode(
-              yield* readSynthesisBody(response, provider, 1024 * 1024),
+              yield* readSynthesisBody(response, provider, MAX_ELEVENLABS_CATALOG_BYTES),
             );
           });
           if (provider === "elevenlabs") {

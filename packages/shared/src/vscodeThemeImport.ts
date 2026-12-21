@@ -513,11 +513,16 @@ export function pairVsCodeThemes(
     pairedId?: (light: ThemeDefinition, dark: ThemeDefinition) => string;
   },
 ): ReadonlyArray<ThemeDefinition> {
-  const stripAppearance = (label: string) =>
-    label
-      .replace(/\b(?:light|dark)\b/gi, " ")
+  const stripAppearance = (label: string) => {
+    const stripped = label.replace(/\b(?:light|dark)\b/gi, " ");
+    if (stripped === label) return label;
+    return stripped
+      .replace(/\(\s*\)|\[\s*\]/g, " ")
+      .replace(/([([])\s+/g, "$1")
+      .replace(/\s+([)\]])/g, "$1")
       .replace(/\s+/g, " ")
-      .trim();
+      .replace(/^[\s\-–—:/|·•]+|[\s\-–—:/|·•]+$/g, "");
+  };
 
   type Group = { light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
   const groups = new Map<string, Group>();
@@ -546,11 +551,16 @@ export function pairVsCodeThemes(
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
+        const generatedId = themeIdFromName(key);
         paired.push({
           order: group.order,
           theme: parseThemeFile({
             version: THEME_FILE_VERSION,
-            ...(options?.pairedId ? { id: options.pairedId(light, dark) } : {}),
+            ...(options?.pairedId
+              ? { id: options.pairedId(light, dark) }
+              : isReservedThemeId(generatedId)
+                ? { id: `${generatedId}-vscode` }
+                : {}),
             name: key,
             appearance: "light",
             colors: light.colors,

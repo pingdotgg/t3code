@@ -1,3 +1,4 @@
+import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { ReadAloudSettingsSection } from "./ReadAloudSettingsSection";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
@@ -10,6 +11,7 @@ import {
   linkEnvironmentSpeechModels,
   removeEnvironmentSpeechModel,
   selectEnvironmentSpeechModel,
+  speechModelDownloadErrorDetail,
   unloadEnvironmentSpeechModel,
   updateEnvironmentSpeechAcceleration,
   updateEnvironmentSpeechModelUnloadTimeout,
@@ -126,17 +128,23 @@ import { toastManager } from "../ui/toast";
 import { MicrophoneOrderList } from "./MicrophoneOrderList";
 import { MicrophoneTest } from "./MicrophoneTest";
 import { CloudVoiceConfiguration, OpenRouterDictationModel } from "./CloudVoiceConfiguration";
-import { ModelBenchmarks, orderSpeechLanguages } from "./SpeechModelComparison";
-import { languageLabel, SpeechLanguageSelect } from "./SpeechLanguageSelect";
+import {
+  ModelBenchmarks,
+  orderSpeechLanguages,
+  useSpeechModelSizeFormatter,
+} from "./SpeechModelComparison";
+import { SpeechLanguageSelect } from "./SpeechLanguageSelect";
 import { filterSpeechModels, type SpeechModelSort } from "./speechModelBrowser";
 import { AdvancedSettings, useAdvancedSettingsOpen } from "./AdvancedSettings";
 import { ModelCatalogToolbar } from "./ModelCatalogToolbar";
 import {
   SETTINGS_PICKER_TRIGGER_CLASSNAME,
+  SettingsInertControl,
   SettingsPageContainer,
   SettingsRow,
   SettingsSearchTarget,
   SettingsSection,
+  useSettingsControlLock,
 } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
 import { useOptionalSettingsScope, useSettingsScope } from "./SettingsScopeContext";
@@ -147,7 +155,6 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 const OFF = "off";
 const UNSET = "unset";
 const DEVICE = "device";
-const formatSize = (bytes: number) => `${Math.round(bytes / 1024 / 1024)} MB`;
 const SHORTCUT_MODES: Record<VoiceShortcutMode, { label: string | Msg; hint: string }> = {
   auto: {
     label: msg({ context: "dictation shortcut mode" })`Auto`,
@@ -206,6 +213,7 @@ function ModelBadge(props: { icon: ReactNode; label: string; tooltip: string }) 
 }
 
 function ModelCard(props: ModelCardProps) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const locale = useLocale();
   const { model } = props;
@@ -289,7 +297,7 @@ function ModelCard(props: ModelCardProps) {
                   ]
                 : model.benchmark
                   ? []
-                  : [languageLabel(model.languages[0] ?? "", locale)]),
+                  : [speechLanguageLabel(model.languages[0] ?? "", locale)]),
               formatSize(model.size),
             ]}
           />
@@ -517,6 +525,17 @@ function DictionaryEditor(props: {
         </ul>
       ) : null}
     </>
+  );
+}
+
+/** Device-saved editor content, locked with the reason its row shows while a project is selected. */
+function DeviceEditorLock({ children }: { children: ReactNode }) {
+  const { reason } = useSettingsControlLock({ devicePreference: true });
+  if (reason === undefined) return children;
+  return (
+    <SettingsInertControl reason={reason} className="block w-full">
+      {children}
+    </SettingsInertControl>
   );
 }
 
@@ -776,6 +795,9 @@ function useVoiceModels(prepared: PreparedConnection | null) {
             error instanceof Error
               ? (thrownErrorMessage(error, m) ?? error.message)
               : String(error),
+          ...(speechModelDownloadErrorDetail(error) !== undefined
+            ? { data: { fullDescription: true } }
+            : {}),
         });
     }
     if (current === epoch.current) {
@@ -881,6 +903,7 @@ function SpeechEngineRows({
       <SettingsRow
         {...setting("speech-streaming")}
         title={gt`Streaming transcription`}
+        devicePreference
         description={
           supported.supportsStreaming
             ? gt`Transcribe while recording. Either way, the draft updates after you stop. Turn off to transcribe after stopping, which may help when transcription falls behind.`
@@ -989,6 +1012,7 @@ function SpeechModelSummaryRow({
   language: string;
   catalog: VoiceModels;
 }) {
+  const formatSize = useSpeechModelSizeFormatter();
   const gt = useGT();
   const [preferred] = useState(preferredSpeechLanguages);
   if (!status) return null;
@@ -1136,6 +1160,7 @@ function SpeechModelBrowser(props: {
     models,
     {
       search,
+      locale,
       languages: selectedLanguages,
       downloadedOnly,
       sort,
@@ -1177,7 +1202,7 @@ function SpeechModelBrowser(props: {
         sortLabels={sortLabels}
         sortMenuLabel={(value) =>
           value === "accuracy"
-            ? gt`Most accurate in ${{ language: languageLabel(accuracyLanguage, locale) }}`
+            ? gt`Most accurate in ${{ language: speechLanguageLabel(accuracyLanguage, locale) }}`
             : sortLabels[value]
         }
         onSort={setSort}
@@ -1738,6 +1763,7 @@ export function VoiceSettingsPanel() {
         {destination.cloudProvider === "openrouter" && destination.environmentId && (
           <SettingsRow
             title={gt({ context: "speech-to-text model setting" })`Model`}
+            devicePreference
             description={gt`The OpenRouter model that transcribes your dictation.`}
             control={
               <div className="w-64 max-w-full">
@@ -1766,6 +1792,7 @@ export function VoiceSettingsPanel() {
         {(model || destination.cloudProvider || destination.device) && (
           <SettingsRow
             {...setting("speech-language")}
+            devicePreference
             title={gt`Language`}
             description={
               destination.device
@@ -1799,19 +1826,23 @@ export function VoiceSettingsPanel() {
         <SettingsRow
           {...setting("speech-dictionary")}
           title={gt`Your dictionary`}
+          devicePreference
           description={gt`Names and terms to spell your way, saved on this device.`}
         >
           <div className="mt-3 pb-2">
-            <DictionaryEditor
-              label={gt`dictionary`}
-              words={settings.speechCustomWords}
-              onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
-            />
+            <DeviceEditorLock>
+              <DictionaryEditor
+                label={gt`dictionary`}
+                words={settings.speechCustomWords}
+                onChange={(words) => void updateClientSettings({ speechCustomWords: words })}
+              />
+            </DeviceEditorLock>
           </div>
         </SettingsRow>
         <SettingsRow
           {...setting("speech-post-processing")}
           title={gt`Clean up transcripts`}
+          devicePreference
           description={gt`Off by default. Sends the transcript and nearby draft text, never audio, to the cleanup model.`}
           control={
             <Switch
@@ -1838,6 +1869,7 @@ export function VoiceSettingsPanel() {
             <SettingsRow
               {...setting("voice-microphone")}
               title={gt`Microphone`}
+              devicePreference
               description={gt`Voice input uses the first connected microphone in this list.`}
               control={
                 <SharedTooltipTrigger
@@ -1861,7 +1893,9 @@ export function VoiceSettingsPanel() {
               }
             >
               <div className="mt-3 pb-2">
-                <MicrophoneOrderList order={order} devices={microphones} />
+                <DeviceEditorLock>
+                  <MicrophoneOrderList order={order} devices={microphones} />
+                </DeviceEditorLock>
               </div>
             </SettingsRow>
             <MicrophoneTest
@@ -1872,6 +1906,7 @@ export function VoiceSettingsPanel() {
             <SettingsRow
               {...setting("dictation-shortcut-mode")}
               title={gt`Dictation shortcut`}
+              devicePreference
               description={`${messages(SHORTCUT_MODES[settings.voiceShortcutMode].hint)}.`}
               control={
                 <Select
@@ -1906,6 +1941,7 @@ export function VoiceSettingsPanel() {
             {model?.supportsTranslation ? (
               <SettingsRow
                 title={gt`Translate to English`}
+                devicePreference
                 description={gt`Speak any language and get English text.`}
                 control={
                   <Switch
@@ -1921,6 +1957,7 @@ export function VoiceSettingsPanel() {
             <SettingsRow
               {...setting("speech-silence-filtering")}
               title={gt`Silence filtering`}
+              devicePreference
               description={
                 destination.device
                   ? gt`Apple Speech handles silence itself.`
@@ -1942,6 +1979,7 @@ export function VoiceSettingsPanel() {
             <SettingsRow
               {...setting("remove-filler-words")}
               title={gt`Remove filler words`}
+              devicePreference
               description={
                 destination.device
                   ? gt`Not available with Apple Speech.`
@@ -2000,6 +2038,7 @@ export function VoiceSettingsPanel() {
             <AdvancedGroup title={gt`Cleanup`}>
               <SettingsRow
                 title={gt`Instructions`}
+                devicePreference
                 description={
                   settings.speechPostProcessingPrompt.mode === "custom"
                     ? gt`Your own instructions for cleanup.`
@@ -2042,20 +2081,22 @@ export function VoiceSettingsPanel() {
               >
                 {settings.speechPostProcessingPrompt.mode === "custom" ? (
                   <div className="mt-3 pb-2">
-                    <Textarea
-                      aria-label={gt`Custom cleanup instructions`}
-                      dir="auto"
-                      maxLength={10_000}
-                      value={settings.speechPostProcessingPrompt.customInstructions}
-                      onChange={(event) =>
-                        void updateClientSettings({
-                          speechPostProcessingPrompt: {
-                            mode: "custom",
-                            customInstructions: event.target.value,
-                          },
-                        })
-                      }
-                    />
+                    <DeviceEditorLock>
+                      <Textarea
+                        aria-label={gt`Custom cleanup instructions`}
+                        dir="auto"
+                        maxLength={10_000}
+                        value={settings.speechPostProcessingPrompt.customInstructions}
+                        onChange={(event) =>
+                          void updateClientSettings({
+                            speechPostProcessingPrompt: {
+                              mode: "custom",
+                              customInstructions: event.target.value,
+                            },
+                          })
+                        }
+                      />
+                    </DeviceEditorLock>
                   </div>
                 ) : null}
               </SettingsRow>
@@ -2063,6 +2104,7 @@ export function VoiceSettingsPanel() {
               <SettingsRow
                 {...setting("speech-correction-word")}
                 title={gt`Correction cue`}
+                devicePreference
                 description={gt`The phrase you say to fix a mistake, like “scratch that”.`}
                 control={
                   <Input

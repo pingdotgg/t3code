@@ -263,6 +263,48 @@ describe("readAntigravityUsage", () => {
   );
 
   it.effect(
+    "prices Antigravity Gemini -b variants and their unnamed model id at the base rate",
+    () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const dir = yield* tempDir;
+        yield* seedDatabase(path.join(dir, "neon-b.db"), (db) =>
+          Effect.gen(function* () {
+            yield* createTables(db);
+            for (const [idx, name] of ["gemini-4-neon", "gemini-4-neon-b"].entries()) {
+              yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+                idx,
+                new Uint8Array(
+                  protoBytes(1, [
+                    ...protoText(19, name),
+                    ...protoNumber(3, 1532),
+                    ...protoBytes(4, [...protoNumber(2, 10), ...protoText(11, `named-${idx}`)]),
+                  ]),
+                ),
+              ]);
+            }
+            yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+              5,
+              new Uint8Array(
+                protoBytes(9, [
+                  ...protoNumber(1, 1532),
+                  ...protoNumber(2, 10),
+                  ...protoText(11, "unnamed"),
+                ]),
+              ),
+            ]);
+          }),
+        );
+        const result = yield* readAntigravityUsage(dir, 0);
+        assert.deepStrictEqual(result.errors, []);
+        assert.deepStrictEqual(
+          records(result).map((record) => record.rateModel ?? record.model),
+          ["gemini-4-neon", "gemini-4-neon", "gemini-4-neon"],
+        );
+      }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect(
     "reads Antigravity step-only stores, skips index files and reports malformed databases",
     () =>
       Effect.gen(function* () {
@@ -432,6 +474,20 @@ describe("readAntigravityUsage", () => {
         });
         assert.isFalse(corruptedDecoded.has(corruptedKey));
 
+        // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
+        const staleModels = {
+          ...encodedPayload.databases[corruptedKey],
+          m: [[1532, null]],
+        };
+        assert.strictEqual(
+          decodeAntigravityUsageCache({
+            ...encodedPayload,
+            version: 2,
+            databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
+          }).size,
+          0,
+        );
+
         const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
           yield* countResolutions(
             readAntigravityUsageFromCache([dir], 1780400000000, reloadedCache),
@@ -486,12 +542,17 @@ describe("readAntigravityUsage", () => {
         assert.include(afterCorrupt.errors, path.join(dir, "cached-session.db"));
         assert.isFalse(reloadedCache.databases.has(path.join(dir, "cached-session.db")));
 
-        // A database removed between the provisional and exact reads forces a fresh resolution.
+        // A database removed past retention between the provisional and exact reads forces a fresh resolution.
         const removedCache = reloadCache(reloadedCache);
         yield* readAntigravityUsageFromCache([dir, emptyRoot], 0, removedCache);
         yield* fs.remove(path.join(nestedDir, "nested.db"));
         const afterRemoval = yield* countResolutions(
-          readAntigravityUsage([dir, emptyRoot], 1780400000000, removedCache),
+          readAntigravityUsage(
+            [dir, emptyRoot],
+            1780400000000,
+            removedCache,
+            Number.MAX_SAFE_INTEGER,
+          ),
         );
         assert.strictEqual(afterRemoval.resolutions, 1);
         assert.deepStrictEqual(
@@ -608,6 +669,47 @@ describe("readAntigravityUsage", () => {
       cache.dirty = false;
       yield* readAntigravityUsage(dir, 0, cache);
       assert.isFalse(cache.dirty);
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect("keeps a deleted database's cached usage in later reads", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      const file = path.join(dir, "deleted-session.db");
+      const stamp = protoNumber(1, 1780000000);
+      const usage = [...protoNumber(2, 100), ...protoNumber(3, 40), ...protoText(11, "response-1")];
+      const generation = protoBytes(1, [
+        ...protoBytes(4, usage),
+        ...protoText(19, "Gemini 3 Pro"),
+        ...protoBytes(9, protoBytes(4, stamp)),
+      ]);
+      yield* seedDatabase(file, (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [0, new Uint8Array(generation)]);
+        }),
+      );
+
+      const cache = makeAntigravityUsageCache();
+      const before = records(yield* readAntigravityUsage(dir, 0, cache));
+      assert.strictEqual(before.length, 1);
+
+      yield* fs.remove(file);
+      const after = yield* readAntigravityUsage(dir, 0, cache);
+      assert.deepStrictEqual(after.errors, []);
+      assert.deepStrictEqual(records(after), before);
+      const reloaded = makeAntigravityUsageCache();
+      for (const [canonical, entry] of decodeAntigravityUsageCache(
+        JSON.parse(encodeAntigravityUsageCache(cache)),
+      )) {
+        reloaded.databases.set(canonical, entry);
+      }
+      assert.deepStrictEqual(
+        records(yield* readAntigravityUsageFromCache([dir], 0, reloaded)),
+        before,
+      );
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 });
