@@ -48,7 +48,7 @@ export const storeBotConnection = Effect.fn("botConnect.store")(function* (
     Effect.mapError(() =>
       failed(
         kind === "slack"
-          ? "Not a valid slack config: expected {botToken: xoxb-…, appToken: xapp-…, linkBaseUrl?, people?}."
+          ? "Not a valid slack config: expected {botToken: xoxb-…, appToken: xapp-…, linkBaseUrl?, people?, trusphereBotId?}."
           : "Not a valid gmail config: expected {mailbox, clientEmail, privateKey}.",
       ),
     ),
