@@ -91,7 +91,12 @@ export function ProjectDetail(
           .attr("type", "text")
           .attr("aria-label", m(msg("Project name")))
           .attr("dir", "auto")
-          .on("change", ({ value }) => ProjectsSettingsMessage.CommittedName({ value })),
+          .on("change", ({ value }) => ProjectsSettingsMessage.CommittedName({ value }))
+          .on("keydown", ({ key, composing }) =>
+            !composing && key === "Escape" && model.nameDraft !== null
+              ? ProjectsSettingsMessage.CancelledNameDraft()
+              : undefined,
+          ),
       }),
       Settings.Row(h, {
         title: m(msg("Project icon")),
