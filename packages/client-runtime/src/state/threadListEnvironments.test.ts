@@ -19,6 +19,8 @@ it("shows two selected machines and restores all when the last one is cleared", 
   expect(availableEnvironmentFilter(filter, new Set([b, c]))).toBe(b);
   expect(availableEnvironmentFilter([], new Set([a]))).toBeNull();
   expect(availableEnvironmentFilter(filter, new Set([c]))).toBeNull();
+  expect(toggleEnvironment(filter, b, new Set([b, c]))).toBeNull();
+  expect(toggleEnvironment(a, b, new Set([b, c]))).toBe(b);
   expect(toggleEnvironment(filter, null)).toBeNull();
   expect(toggleEnvironment(filter, a)).toBe(b);
   expect(toggleEnvironment(b, b)).toBeNull();

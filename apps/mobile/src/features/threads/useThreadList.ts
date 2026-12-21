@@ -1,7 +1,6 @@
 import {
   matchesEnvironment,
   selectedIds,
-  type EnvironmentFilter,
 } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   buildBoringProjectFolderScopes,
@@ -172,7 +171,7 @@ function observeInbox(
 export function useThreadList(input: {
   readonly threads: LayoutInput["threads"];
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
-  readonly environmentId: EnvironmentFilter;
+  readonly environmentId: LayoutInput["environmentId"];
   readonly projectRefs: LayoutInput["projectRefs"];
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
@@ -297,12 +296,8 @@ export function useThreadList(input: {
     () =>
       buildThreadListItems({
         pendingOrder: input.pendingOrder,
-        threads: threads.filter(
-          (thread) =>
-            thread.archivedAt === null &&
-            matchesEnvironment(input.environmentId, thread.environmentId),
-        ),
-        environmentId: null,
+        threads: threads.filter((thread) => thread.archivedAt === null),
+        environmentId: input.environmentId,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),

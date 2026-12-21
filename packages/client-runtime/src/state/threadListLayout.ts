@@ -43,7 +43,7 @@ import {
   type PendingThreadOrder,
   type ThreadMoveAvailability,
 } from "./threadOrder.ts";
-import type { ThreadListProvider } from "./threadListEnvironments.ts";
+import type { EnvironmentFilter, ThreadListProvider } from "./threadListEnvironments.ts";
 import { filterSearchableThreads, threadSearchMatchKey } from "./threadSearch.ts";
 import {
   canSnooze,
@@ -1247,7 +1247,7 @@ const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
 export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly environmentId: EnvironmentId | null;
+  readonly environmentId: EnvironmentFilter;
   readonly projectRefs?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;

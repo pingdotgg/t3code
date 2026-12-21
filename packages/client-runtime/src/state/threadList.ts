@@ -1,3 +1,4 @@
+import { matchesEnvironment, type EnvironmentFilter } from "./threadListEnvironments.ts";
 import { ProjectId, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { foldSearchQuery, rankSearchItems, scoreThreadSearch } from "@t3tools/shared/paletteSearch";
 
@@ -39,7 +40,7 @@ export type VisibleThreadListThread = Pick<
 };
 
 export interface FilterVisibleThreadListOptions {
-  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly environmentId?: EnvironmentFilter | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
 }
@@ -101,7 +102,7 @@ export function filterVisibleThreadListThreads<T extends VisibleThreadListThread
         thread.lineage,
         delegatedUnderParent,
       ) &&
-      (environmentId === null || thread.environmentId === environmentId) &&
+      matchesEnvironment(environmentId, thread.environmentId) &&
       (scopedProjectKeys === null ||
         scopedProjectKeys.has(`${thread.environmentId}:${thread.projectId}`)),
   );
@@ -167,7 +168,7 @@ export type PartitionableThread = Pick<
 export interface PartitionThreadListInput<T extends PartitionableThread> {
   readonly threads: readonly T[];
   readonly now: string;
-  readonly environmentId?: EnvironmentId | null | undefined;
+  readonly environmentId?: EnvironmentFilter | undefined;
   readonly scopedProjectKeys?: ReadonlySet<string> | null | undefined;
   readonly delegatedUnderParent?: ReadonlySet<string> | undefined;
   /** Settled threads with queued offline outbox messages stay out of Settled. */

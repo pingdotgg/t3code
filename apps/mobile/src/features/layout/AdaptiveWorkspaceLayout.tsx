@@ -100,7 +100,7 @@ import { buildHomeProjectScopes, resolveHomeProjectFilterScope } from "../home/h
 import {
   newTaskDestination,
   newTaskFilteredProject,
-  newTaskListEnvironmentId,
+  newTaskListEnvironmentFilter,
 } from "../threads/new-task-project-selection";
 import { RenderErrorBoundary, RenderFailureView } from "../../components/RenderErrorBoundary";
 import { PaneContext } from "../../components/ui/Pane";
@@ -642,12 +642,9 @@ function AdaptiveWorkspaceLayoutContent(
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
     const listFilters = saved?.threadListFilters;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
-    const listEnvironmentId = newTaskListEnvironmentId(
-      typeof listFilters?.environmentId === "string" ? listFilters.environmentId : null,
-      environments,
-    );
+    const listFilter = newTaskListEnvironmentFilter(listFilters?.environmentId, environments);
     const filteredScope = resolveHomeProjectFilterScope(
-      buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
+      buildHomeProjectScopes({ projects, environmentId: listFilter, projectGroupingMode }),
       projects,
       { selectedProjectKey: listFilters?.projectKey ?? null, projectGroupingMode },
     );
@@ -658,13 +655,14 @@ function AdaptiveWorkspaceLayoutContent(
     );
     const destination = newTaskDestination({
       projects,
+      environmentFilter: listFilter,
       requestId: uuidv4(),
       useLastProject: saved?.useLastProjectForNewThreads,
       currentProject: environmentId && projectId ? { environmentId, projectId } : undefined,
       filteredProject: filteredScope
         ? newTaskFilteredProject(
             filteredScope,
-            listEnvironmentId,
+            typeof listFilter === "string" ? listFilter : null,
             connectedEnvironmentIds,
             saved?.lastThreadProject,
           )

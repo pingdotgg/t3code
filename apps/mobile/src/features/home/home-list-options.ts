@@ -102,8 +102,9 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   const setSelectedEnvironmentId = (value: EnvironmentId | null) => {
     updateOptions((current) => ({
       selectedEnvironmentId: toggleEnvironment(
-        availableEnvironmentFilter(current.selectedEnvironmentId, availableEnvironmentIds),
+        current.selectedEnvironmentId,
         value,
+        availableEnvironmentIds,
       ),
     }));
   };

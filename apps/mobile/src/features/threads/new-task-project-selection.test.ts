@@ -2,13 +2,14 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { type HomeProjectScope } from "../home/homeThreadList";
+import { buildHomeProjectScopes, type HomeProjectScope } from "../home/homeThreadList";
 import {
   filterProjectScopes,
   getProjectScopeSelectionTarget,
   isSameRepository,
   newTaskDestination,
-  newTaskListEnvironmentId,
+  newTaskFilteredProject,
+  newTaskListEnvironmentFilter,
   resolveDraftProjectSelection,
   resolveEnvironmentProjectMatch,
   resolveNewTaskScratchOption,
@@ -91,7 +92,7 @@ describe("filterProjectScopes", () => {
   });
 });
 
-describe("newTaskListEnvironmentId", () => {
+describe("newTaskListEnvironmentFilter", () => {
   it("reads a disabled or removed host's filter as all environments, like the thread list", () => {
     const disabled = EnvironmentId.make("disabled");
     const enabled = EnvironmentId.make("enabled");
@@ -100,9 +101,17 @@ describe("newTaskListEnvironmentId", () => {
       { environmentId: enabled, isEnabled: true },
     ];
 
-    expect(newTaskListEnvironmentId(disabled, environments)).toBeNull();
-    expect(newTaskListEnvironmentId(EnvironmentId.make("removed"), environments)).toBeNull();
-    expect(newTaskListEnvironmentId(enabled, environments)).toBe(enabled);
+    const other = EnvironmentId.make("other");
+    expect(newTaskListEnvironmentFilter([enabled, disabled], environments)).toBe(enabled);
+    expect(
+      newTaskListEnvironmentFilter(
+        [enabled, other],
+        [...environments, { environmentId: other, isEnabled: true }],
+      ),
+    ).toEqual([enabled, other]);
+    expect(newTaskListEnvironmentFilter(disabled, environments)).toBeNull();
+    expect(newTaskListEnvironmentFilter(EnvironmentId.make("removed"), environments)).toBeNull();
+    expect(newTaskListEnvironmentFilter(enabled, environments)).toBe(enabled);
   });
 });
 
@@ -162,6 +171,7 @@ describe("newTaskDestination", () => {
   }) {
     return newTaskDestination({
       projects: options.projects,
+      environmentFilter: null,
       requestId: "request",
       useLastProject: options.useLastProject,
       currentProject: options.current && {
@@ -175,6 +185,47 @@ describe("newTaskDestination", () => {
       lastProject: options.last,
     });
   }
+
+  it("limits fallback projects to selected machines while keeping the open thread first", () => {
+    const projects = ["a", "b", "c"].map((id) =>
+      makeProject("shared", id, { repositoryKey: "github.com/example/shared" }),
+    );
+    const environmentFilter = [EnvironmentId.make("a"), EnvironmentId.make("b")];
+    const excluded = { environmentId: "c", projectId: "shared" };
+    const options = {
+      projects,
+      environmentFilter,
+      requestId: "request",
+      useLastProject: true,
+      currentProject: undefined,
+      filteredProject: undefined,
+      lastProject: excluded,
+    };
+    expect(newTaskDestination(options)).toEqual(picker);
+    expect(
+      newTaskDestination({ ...options, lastProject: { ...excluded, environmentId: "b" } }).draft
+        .environmentId,
+    ).toBe("b");
+
+    const scopes = buildHomeProjectScopes({
+      projects,
+      environmentId: environmentFilter,
+      projectGroupingMode: "repository",
+    });
+    const filteredProject = newTaskFilteredProject(
+      scopes[0]!,
+      null,
+      new Set(projects.map((p) => p.environmentId)),
+      excluded,
+    );
+    expect(environmentFilter).toContain(
+      newTaskDestination({ ...options, filteredProject }).draft.environmentId,
+    );
+    expect(
+      newTaskDestination({ ...options, filteredProject, currentProject: excluded }).draft
+        .environmentId,
+    ).toBe("c");
+  });
 
   it("starts in the current thread's project ahead of the filtered and remembered ones", () => {
     const projects = [makeProject("remembered"), makeProject("current", "other-environment")];

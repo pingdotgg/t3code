@@ -54,9 +54,10 @@ export function availableEnvironmentFilter(
 export function toggleEnvironment(
   filter: EnvironmentFilter,
   id: EnvironmentId | null,
+  available?: ReadonlySet<EnvironmentId>,
 ): EnvironmentFilter {
   if (id === null) return null;
-  const ids = selectedIds(filter);
+  const ids = selectedIds(available ? availableEnvironmentFilter(filter, available) : filter);
   return selection(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
 }
 

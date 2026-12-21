@@ -667,13 +667,13 @@ function ChatsContent() {
     [environments],
   );
   const savedFilters = preferences.threadListFilters;
+  const availableEnvironmentIds = useMemo(
+    () => new Set(filterEnvironments.map((item) => item.environmentId)),
+    [filterEnvironments],
+  );
   const environmentFilter = useMemo(
-    () =>
-      availableEnvironmentFilter(
-        savedFilters.environmentId,
-        new Set(filterEnvironments.map((item) => item.environmentId)),
-      ),
-    [savedFilters.environmentId, filterEnvironments],
+    () => availableEnvironmentFilter(savedFilters.environmentId, availableEnvironmentIds),
+    [savedFilters.environmentId, availableEnvironmentIds],
   );
   const projectGroupingMode = preferences.projectGroupingMode;
   const projectScopes = useMemo(
@@ -735,6 +735,7 @@ function ChatsContent() {
             environmentId: toggleEnvironment(
               readPreferences().threadListFilters.environmentId,
               value === "all" ? null : value,
+              availableEnvironmentIds,
             ),
           }),
       ),
@@ -750,6 +751,7 @@ function ChatsContent() {
     ];
     return { chipGroups, chipsKey: JSON.stringify(chipGroups.map((group) => group.items)) };
   }, [
+    availableEnvironmentIds,
     environmentFilter,
     filterEnvironments,
     m,
@@ -928,13 +930,8 @@ function ChatsContent() {
     () =>
       buildThreadListItems({
         pendingOrder,
-        threads:
-          environmentFilter === null
-            ? threads
-            : threads.filter((thread) =>
-                matchesEnvironment(environmentFilter, thread.environmentId),
-              ),
-        environmentId: null,
+        threads,
+        environmentId: environmentFilter,
         projectRefs,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),

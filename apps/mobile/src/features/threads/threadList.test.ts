@@ -841,10 +841,11 @@ describe("buildThreadListRowItems", () => {
 });
 
 describe("pending mobile thread moves", () => {
-  function fixture(section: "active" | "pinned" = "active") {
+  function fixture(section: "active" | "pinned" = "active", hosts: EnvironmentId[] = []) {
     const rows = ["a", "b", "c"].map((id, index) =>
       makeThread({
         id: ThreadId.make(id),
+        environmentId: hosts[index] ?? environmentId,
         title: id === "a" ? "hidden" : "match",
         createdAt: `2026-06-01T0${3 - index}:00:00.000Z`,
         pinnedAt: section === "pinned" ? `2026-06-01T0${3 - index}:00:00.000Z` : null,
@@ -912,6 +913,23 @@ describe("pending mobile thread moves", () => {
       expect(layout(current, null)).toEqual(desired);
     },
   );
+
+  it("keeps a pending move when another machine in the section is hidden", () => {
+    const other = EnvironmentId.make("other");
+    const { rows, pending } = fixture("active", [
+      EnvironmentId.make("hidden"),
+      environmentId,
+      other,
+    ]);
+    const result = buildThreadListItems({
+      threads: rows,
+      pendingOrder: pending,
+      environmentId: [environmentId, other],
+      searchQuery: "",
+      now: NOW,
+    });
+    expect(result.items.map((item) => item.thread.id)).toEqual(["c", "b"]);
+  });
 
   it("releases for real section membership and foreign key changes", () => {
     const { rows, pending } = fixture();

@@ -1,3 +1,8 @@
+import {
+  availableEnvironmentFilter,
+  matchesEnvironment,
+  type EnvironmentFilter,
+} from "@t3tools/client-runtime/state/thread-list-environments";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import { availableScratchWorkspaceRoot } from "@t3tools/client-runtime/operations/projects";
 import {
@@ -228,20 +233,21 @@ export function newTaskFilteredProject(
 }
 
 /** The thread list's environment filter as the list reads it: a removed or disabled host's reads as all. */
-export function newTaskListEnvironmentId(
-  environmentId: EnvironmentId | null | undefined,
+export function newTaskListEnvironmentFilter(
+  environmentId: EnvironmentFilter | undefined,
   environments: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly isEnabled: boolean;
   }>,
 ) {
-  return (
-    environments.find((env) => env.environmentId === environmentId && env.isEnabled)
-      ?.environmentId ?? null
+  return availableEnvironmentFilter(
+    environmentId ?? null,
+    new Set(environments.filter((env) => env.isEnabled).map((env) => env.environmentId)),
   );
 }
 
 export function newTaskDestination(options: {
+  readonly environmentFilter: EnvironmentFilter;
   readonly projects: ReadonlyArray<EnvironmentProject>;
   readonly requestId: string;
   readonly useLastProject: boolean | undefined;
@@ -249,18 +255,21 @@ export function newTaskDestination(options: {
   readonly filteredProject: ProjectRef | undefined;
   readonly lastProject: ProjectRef | undefined;
 }) {
-  const find = (ref: ProjectRef | undefined) =>
+  const find = (ref: ProjectRef | undefined, filter: EnvironmentFilter) =>
     ref &&
     options.projects.find(
-      (project) => project.environmentId === ref.environmentId && project.id === ref.projectId,
+      (project) =>
+        project.environmentId === ref.environmentId &&
+        project.id === ref.projectId &&
+        matchesEnvironment(filter, project.environmentId),
     );
   // A remembered project that was archived since opens the picker; the current one still wins.
-  const last = find(options.lastProject);
+  const last = find(options.lastProject, options.environmentFilter);
   const project =
     options.useLastProject === false
       ? undefined
-      : (find(options.currentProject) ??
-        find(options.filteredProject) ??
+      : (find(options.currentProject, null) ??
+        find(options.filteredProject, options.environmentFilter) ??
         (last?.archivedAt == null ? last : undefined));
   return project
     ? {
