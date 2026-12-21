@@ -286,6 +286,8 @@ export const TimelineRowProps = Schema.Struct({
   findQuery: Schema.String,
   /** A viewer that cannot act on the thread: every control that would reach it is left out. */
   readOnly: Schema.Boolean,
+  /** The pane cannot fork, as a subagent's: the row's fork button is left out. */
+  noFork: Schema.optional(Schema.Boolean),
   /** The session may change the environment's settings, so an approval can be remembered. */
   canRememberApproval: Schema.optional(Schema.Boolean),
   /** Set on the guest page: files and published pages load through that share's guest routes. */
@@ -2089,6 +2091,7 @@ function assistantMeta(
         ),
       row.canFork &&
         !props.readOnly &&
+        props.noFork !== true &&
         row.runId !== null &&
         Button(h, {
           variant: "ghost",

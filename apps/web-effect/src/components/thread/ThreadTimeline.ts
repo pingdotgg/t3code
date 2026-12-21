@@ -44,6 +44,8 @@ export const ThreadTimelineProps = Schema.Struct({
   busy: Schema.Boolean,
   findQuery: Schema.String,
   readOnly: Schema.Boolean,
+  /** apps/web's canForkInView: a pane that cannot fork, as a subagent's, offers no fork. */
+  noFork: Schema.optional(Schema.Boolean),
   /** The session may change the environment's settings: approval rows offer to remember. */
   canRememberApproval: Schema.optional(Schema.Boolean),
   guestShareId: Schema.NullOr(GuestShareId),
@@ -427,6 +429,7 @@ function row(
       // Only a row the query hits gets it, so typing re-renders those rows alone.
       findQuery: hits.has(value.id) ? props.findQuery : "",
       readOnly: props.readOnly,
+      ...(props.noFork === true && "canFork" in value && value.canFork ? { noFork: true } : {}),
       // Only an approval row reads it, so a grant change re-renders no other row.
       ...(value._tag === "ApprovalRequest" && props.canRememberApproval === true
         ? { canRememberApproval: true }

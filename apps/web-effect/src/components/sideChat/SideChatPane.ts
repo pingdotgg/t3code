@@ -1462,6 +1462,7 @@ const SideChatPaneBase = Html.component({
                             busy: isRunning || isWorking,
                             findQuery: model.findOpen ? model.findQuery : "",
                             readOnly: false,
+                            ...(forksInPane(snapshot) ? {} : { noFork: true }),
                             canRememberApproval: model.settingsWriteGranted,
                             guestShareId: null,
                             hasEarlier: snapshot.meta.hasEarlier,
