@@ -12,6 +12,7 @@ import {
   type PointerEvent,
   type ReactElement,
   type ReactNode,
+  type RefObject,
 } from "react";
 import { flushSync } from "react-dom";
 
@@ -36,6 +37,7 @@ const OPEN_DELAY_MS = 600;
 const REOPEN_WINDOW_MS = 400;
 // Time to travel from the trigger into a hoverable popup.
 const CLOSE_GRACE_MS = 100;
+const BESIDE_AREA_OFFSET = 8;
 
 interface SharedTooltipContent {
   readonly render: () => ReactNode;
@@ -46,6 +48,10 @@ interface SharedTooltipContent {
   readonly sideOffset?: number;
   readonly collisionAvoidance?: ComponentProps<typeof TooltipPopup>["collisionAvoidance"];
   readonly holdPositionOnExit?: boolean;
+  /** False when the trigger's own name already says all of this, so it is not announced twice. */
+  readonly describesTrigger?: boolean;
+  /** The area the popup opens beside, level with its trigger. */
+  readonly besideArea?: HTMLElement | undefined;
   readonly variant?: TooltipVariant;
   readonly className?: string;
 }
@@ -109,13 +115,27 @@ function isLikePlacement(a: SharedTooltipContent, b: SharedTooltipContent) {
   return a.side === b.side && a.align === b.align && a.variant === b.variant;
 }
 
-function createPositionAnchor(anchor: HTMLElement) {
+// Beside one area, crossing a trigger means reading its tooltip, not travelling to the last one's.
+// Hover cards keep the travel path, so a diagonal move still reaches them.
+function switchesAtOnce(from: SharedTooltipContent, to: SharedTooltipContent) {
+  return (
+    from.besideArea !== undefined && from.besideArea === to.besideArea && from.variant !== "glass"
+  );
+}
+
+function createPositionAnchor(anchor: HTMLElement, besideArea?: HTMLElement) {
+  const measure = () => {
+    const own = anchor.getBoundingClientRect();
+    if (!besideArea) return own;
+    const area = besideArea.getBoundingClientRect();
+    return new DOMRect(area.x, own.y, area.width, own.height);
+  };
   let rect: DOMRect | undefined;
   let frozen = false;
   return {
     contextElement: anchor,
     getBoundingClientRect() {
-      if (!frozen || !rect) rect = anchor.getBoundingClientRect();
+      if (!frozen || !rect) rect = measure();
       return rect;
     },
     freeze() {
@@ -128,6 +148,31 @@ function createPositionAnchor(anchor: HTMLElement) {
 }
 
 const SharedTooltipContext = createContext<SharedTooltipApi | null>(null);
+const SharedTooltipBesideContext = createContext<RefObject<HTMLElement | null> | null>(null);
+
+/**
+ * Opens the shared tooltips of triggers inside `area` to its left, so none covers a neighboring row.
+ * Menus and dialogs opened from the area portal out of it and keep their own placement.
+ */
+export function SharedTooltipBeside({
+  area,
+  children,
+}: {
+  area: RefObject<HTMLElement | null>;
+  children: ReactNode;
+}) {
+  return <SharedTooltipBesideContext value={area}>{children}</SharedTooltipBesideContext>;
+}
+
+function placeBeside(
+  anchor: HTMLElement,
+  content: SharedTooltipContent,
+  area: RefObject<HTMLElement | null> | null,
+): SharedTooltipContent {
+  const besideArea = area?.current;
+  if (!besideArea?.contains(anchor)) return content;
+  return { ...content, side: "left", sideOffset: BESIDE_AREA_OFFSET, besideArea };
+}
 
 /**
  * One tooltip for many triggers: a long message would otherwise mount a Base UI tooltip per
@@ -183,13 +228,22 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
     const show: SharedTooltipApi["show"] = (anchor, content, immediate) => {
       stopSafePolygon();
       clearTimer();
-      const active = current.current?.open ? current.current : null;
+      const previous = current.current;
       const next = {
         ...content,
         anchor,
-        positionAnchor: content.holdPositionOnExit ? createPositionAnchor(anchor) : undefined,
+        positionAnchor:
+          content.holdPositionOnExit || content.besideArea
+            ? createPositionAnchor(anchor, content.besideArea)
+            : undefined,
         open: true,
-        instant: active !== null && active.anchor !== anchor && !isLikePlacement(active, content),
+        instant:
+          previous !== null &&
+          previous.anchor !== anchor &&
+          // A popup's position slides but its size changes at once, so beside an area it would sweep
+          // over the triggers.
+          (content.besideArea !== undefined ||
+            (previous.open && !isLikePlacement(previous, content))),
       };
       // A Root that mounts open skips Base UI's mount transition, so the popup would slide in from (0,0).
       if (!current.current) flushSync(() => commit({ ...next, open: false }));
@@ -217,8 +271,10 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           onHover();
           return;
         }
-        guard.pending = anchor;
-        return;
+        if (!current.current || !switchesAtOnce(current.current, content)) {
+          guard.pending = anchor;
+          return;
+        }
       }
       show(anchor, content, false);
       onHover();
@@ -258,6 +314,10 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           active.positionAnchor?.freeze();
           const floating = popupRef.current;
           const ancestor = findHoveredAncestor(event.relatedTarget);
+          if (ancestor && switchesAtOnce(active, ancestor[1].content)) {
+            hover(ancestor[0], ancestor[1].content, ancestor[1].onHover);
+            return;
+          }
           const guard: SafePolygonGuard = {
             anchor,
             pending: ancestor?.[0] ?? null,
@@ -266,7 +326,10 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           safePolygon.current = guard;
           const tracker = trackSafePolygon({
             reference: anchor,
-            referenceRect: active.positionAnchor?.getBoundingClientRect(),
+            // Beside an area, the way to the popup starts at the trigger, not at the area's edge.
+            referenceRect: active.besideArea
+              ? undefined
+              : active.positionAnchor?.getBoundingClientRect(),
             floating,
             side: resolvePopupSide(floating, active.side ?? "top"),
             origin: { x: event.clientX, y: event.clientY },
@@ -322,6 +385,7 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
           active.sideOffset === content.sideOffset &&
           active.collisionAvoidance === content.collisionAvoidance &&
           active.variant === content.variant &&
+          active.describesTrigger === content.describesTrigger &&
           active.className === content.className
         ) {
           return;
@@ -376,15 +440,16 @@ export function SharedTooltipProvider({ children }: { children: ReactNode }) {
   });
 
   const activeAnchor = state?.open ? state.anchor : null;
+  const describesTrigger = state?.describesTrigger !== false;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- links the active trigger DOM element to the shared tooltip popup via aria-describedby
   useEffect(() => {
     if (!activeAnchor) return;
-    setAriaDescribedBy(activeAnchor, popupId, true);
+    if (describesTrigger) setAriaDescribedBy(activeAnchor, popupId, true);
     return () => {
       setAriaDescribedBy(activeAnchor, popupId, false);
       api.stopSafePolygon();
     };
-  }, [activeAnchor, api, popupId]);
+  }, [activeAnchor, api, describesTrigger, popupId]);
 
   return (
     <SharedTooltipContext value={api}>
@@ -440,6 +505,7 @@ export function useSharedTooltip(
   enabled = true,
 ): SharedTooltipTriggerProps | null {
   const api = use(SharedTooltipContext);
+  const besideArea = use(SharedTooltipBesideContext);
   const scrollTracker = useTooltipScrollTracker();
   // The popup renders outside the scroll area, so it takes the area's choice through its content.
   const content =
@@ -463,14 +529,14 @@ export function useSharedTooltip(
     }
     if (hoveredWhileDisabled.current && anchor.matches(":hover")) {
       hoveredWhileDisabled.current = false;
-      api.hover(anchor, content, () =>
+      api.hover(anchor, placeBeside(anchor, content, besideArea), () =>
         scrollTracker?.hover(anchor, api, () => api.dismiss(anchor)),
       );
       return;
     }
     hoveredWhileDisabled.current = false;
-    api.refresh(anchor, content);
-  }, [api, content, enabled, scrollTracker]);
+    api.refresh(anchor, placeBeside(anchor, content, besideArea));
+  }, [api, besideArea, content, enabled, scrollTracker]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- a removed trigger fires no pointerleave, so it must close the popup anchored to it
   useEffect(
     () => () => {
@@ -495,7 +561,7 @@ export function useSharedTooltip(
       hoveredWhileDisabled.current = !enabled;
       if (!enabled) return;
       // Scrolling the timeline closes it, as it does a TooltipTrigger's.
-      api.hover(trigger, content, () =>
+      api.hover(trigger, placeBeside(trigger, content, besideArea), () =>
         scrollTracker?.hover(trigger, api, () => api.dismiss(trigger)),
       );
     },
@@ -516,7 +582,7 @@ export function useSharedTooltip(
       const focused = event.target instanceof Element ? event.target : event.currentTarget;
       if (enabled && focused.matches(":focus-visible")) {
         anchorRef.current = event.currentTarget;
-        api.show(event.currentTarget, content, true);
+        api.show(event.currentTarget, placeBeside(event.currentTarget, content, besideArea), true);
       }
     },
     onBlur: (event) => api.blur(event.currentTarget, event.relatedTarget),
@@ -568,6 +634,7 @@ export function SharedTooltipTrigger({
   sideOffset,
   collisionAvoidance,
   holdPositionOnExit = false,
+  describesTrigger = true,
   variant,
   className,
   disabled,
@@ -580,6 +647,7 @@ export function SharedTooltipTrigger({
   sideOffset?: SharedTooltipContent["sideOffset"];
   collisionAvoidance?: SharedTooltipContent["collisionAvoidance"];
   holdPositionOnExit?: boolean;
+  describesTrigger?: boolean;
   variant?: SharedTooltipContent["variant"];
   className?: SharedTooltipContent["className"];
   disabled?: boolean | undefined;
@@ -592,6 +660,7 @@ export function SharedTooltipTrigger({
       side,
       collisionAvoidance,
       holdPositionOnExit,
+      describesTrigger,
       ...(align ? { align } : {}),
       ...(sideOffset === undefined ? {} : { sideOffset }),
       ...(variant ? { variant } : {}),

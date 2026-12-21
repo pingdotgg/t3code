@@ -12,14 +12,13 @@ import { useState, type ReactNode } from "react";
 
 import { AgentElapsed, WorkflowMemberElapsed } from "./AgentElapsed";
 import { SubagentTooltipContent } from "./SubagentTooltipContent";
-import { ThreadHoverCardPopup } from "../ThreadHoverCard";
+import { ThreadHoverCardTrigger } from "../ThreadHoverCard";
 import { ThreadRelationshipIcon } from "./ThreadRelationshipIcon";
 import type { ProviderInstanceEntry } from "../../providerInstances";
 import { cn } from "../../lib/utils";
 import { textDirection } from "~/textDirection";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { CollapsibleSectionHeader, SectionHeaderStatus } from "../ui/collapsible-section-header";
-import { Tooltip, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import {
@@ -85,35 +84,9 @@ function WorkflowMemberRow({
   const canOpen = threadId !== null;
   return (
     <li>
-      <Tooltip>
-        <TooltipTrigger
-          delay={200}
-          render={
-            <ThreadDetailsControl
-              part="row"
-              aria-label={gt`Open ${{ title: member.title }} chat`}
-              disabled={!canOpen}
-              {...(canOpen ? trigger((intent) => onOpen(threadId, intent)) : {})}
-            />
-          }
-        >
-          <ThreadRelationshipIcon
-            driver={driver}
-            provider={provider}
-            providerEntries={providerEntries}
-            status={member.status}
-          />
-          <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
-            {member.title}
-          </span>
-          <span className="sr-only">{member.status}</span>
-          {member.cached || member.startedAt ? (
-            <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
-              <WorkflowMemberElapsed member={member} />
-            </span>
-          ) : null}
-        </TooltipTrigger>
-        <ThreadHoverCardPopup side="left">
+      <ThreadHoverCardTrigger
+        align="center"
+        card={
           <SubagentTooltipContent
             title={member.title}
             model={member.model}
@@ -128,8 +101,32 @@ function WorkflowMemberRow({
             result={member.result ?? member.error}
             progress={member.progress}
           />
-        </ThreadHoverCardPopup>
-      </Tooltip>
+        }
+        render={
+          <ThreadDetailsControl
+            part="row"
+            aria-label={gt`Open ${{ title: member.title }} chat`}
+            disabled={!canOpen}
+            {...(canOpen ? trigger((intent) => onOpen(threadId, intent)) : {})}
+          />
+        }
+      >
+        <ThreadRelationshipIcon
+          driver={driver}
+          provider={provider}
+          providerEntries={providerEntries}
+          status={member.status}
+        />
+        <span className="min-w-0 flex-1 truncate text-left" dir={textDirection(member.title)}>
+          {member.title}
+        </span>
+        <span className="sr-only">{member.status}</span>
+        {member.cached || member.startedAt ? (
+          <span className="shrink-0 text-2xs font-normal tabular-nums text-muted-foreground">
+            <WorkflowMemberElapsed member={member} />
+          </span>
+        ) : null}
+      </ThreadHoverCardTrigger>
     </li>
   );
 }
@@ -188,7 +185,6 @@ export function ThreadLineageWorkflowRow({
                   <T>Stop entire workflow</T>
                 </>
               }
-              side="left"
             >
               {stopping ? (
                 <Spinner aria-hidden size="xs" />

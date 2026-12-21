@@ -211,7 +211,6 @@ export function ThreadAutomationsPanel(props: {
                   </p>
                 </>
               }
-              side="left"
             >
               <span
                 className="block truncate text-sm font-medium text-foreground/80"

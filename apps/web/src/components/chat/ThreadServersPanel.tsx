@@ -42,7 +42,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { openDiscoveredPort } from "../preview/openDiscoveredPort";
 import { Spinner } from "../ui/spinner";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import { Tooltip, TooltipPopup, TooltipProvider, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { ThreadDetailsSection } from "./ThreadDetailsSection";
@@ -62,12 +61,7 @@ interface ThreadServersPanelProps {
  * details card builds this element inside a render prop, so each server config push re-creates it.
  */
 export const ThreadServersPanel = memo(function ThreadServersPanel(props: ThreadServersPanelProps) {
-  return (
-    // Adjacent rows share the hover delay, so the next row's tooltip opens at once.
-    <TooltipProvider>
-      <ThreadServersList key={`${props.environmentId}:${props.threadId}`} {...props} />
-    </TooltipProvider>
-  );
+  return <ThreadServersList key={`${props.environmentId}:${props.threadId}`} {...props} />;
 });
 
 function ThreadServersList(props: ThreadServersPanelProps) {
@@ -203,57 +197,54 @@ function ThreadServersList(props: ThreadServersPanelProps) {
               data-thread-details-server-overflow={index >= SERVER_PAGE_COUNT || undefined}
               className="group relative flex items-center rounded-lg"
             >
-              <Tooltip>
-                <TooltipTrigger
-                  delay={200}
-                  render={
-                    <ThreadDetailsControl
-                      size="sm"
-                      variant="ghost"
-                      part="row"
-                      multiline
-                      disabled={!canOpen}
-                      onClick={(event) => void open(server, event)}
-                      onAuxClick={(event) => void open(server, event)}
-                    />
-                  }
-                >
-                  <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
-                  {/* The end padding keeps text clear of the stop button. */}
-                  <span
-                    className={cn(
-                      "flex min-w-0 flex-1 flex-col gap-0.5",
-                      actionCount === 1 && "pe-6",
-                      actionCount === 2 && "pe-12",
-                    )}
-                  >
-                    <span className="truncate text-sm font-medium leading-4 text-foreground/85">
-                      localhost:{server.port}
-                    </span>
-                    <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
-                      {[
-                        // First, so the narrow panel truncates the less useful parts.
-                        forward
-                          ? gt({
-                              context: "a remote dev server reachable on this machine's port",
-                            })`Forwarded to :${{ port: forward.localPort }}`
-                          : null,
-                        server.terminal === null
-                          ? gt({ context: "who started a dev server" })`Agent`
-                          : gt({ context: "who started a dev server" })`Terminal`,
-                        server.processName,
-                      ]
-                        .filter(Boolean)
-                        .join(" · ")}
-                    </span>
-                  </span>
-                </TooltipTrigger>
-                <TooltipPopup side="left">
+              <SharedTooltipTrigger
+                label={
                   <T>
                     Open in the browser panel. <Var>{externalClickLabel}</Var> for your browser.
                   </T>
-                </TooltipPopup>
-              </Tooltip>
+                }
+                render={
+                  <ThreadDetailsControl
+                    size="sm"
+                    variant="ghost"
+                    part="row"
+                    multiline
+                    disabled={!canOpen}
+                    onClick={(event) => void open(server, event)}
+                    onAuxClick={(event) => void open(server, event)}
+                  />
+                }
+              >
+                <GlobeIcon aria-hidden className={THREAD_DETAILS_PANEL_ICON_CLASS} />
+                {/* The end padding keeps text clear of the stop button. */}
+                <span
+                  className={cn(
+                    "flex min-w-0 flex-1 flex-col gap-0.5",
+                    actionCount === 1 && "pe-6",
+                    actionCount === 2 && "pe-12",
+                  )}
+                >
+                  <span className="truncate text-sm font-medium leading-4 text-foreground/85">
+                    localhost:{server.port}
+                  </span>
+                  <span className="truncate text-2xs font-normal leading-4 text-muted-foreground">
+                    {[
+                      // First, so the narrow panel truncates the less useful parts.
+                      forward
+                        ? gt({
+                            context: "a remote dev server reachable on this machine's port",
+                          })`Forwarded to :${{ port: forward.localPort }}`
+                        : null,
+                      server.terminal === null
+                        ? gt({ context: "who started a dev server" })`Agent`
+                        : gt({ context: "who started a dev server" })`Terminal`,
+                      server.processName,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </span>
+                </span>
+              </SharedTooltipTrigger>
               {actionCount > 0 ? (
                 <div
                   className={cn(
@@ -290,7 +281,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                           <T>Forward to this machine, for any app here</T>
                         )
                       }
-                      side="left"
                     >
                       {forwardingPort === server.port ? (
                         <Spinner aria-hidden size="xs" />
@@ -320,7 +310,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
                           <T>Stop server</T>
                         </>
                       }
-                      side="left"
                     >
                       {stoppingKey === key ? (
                         <Spinner aria-hidden size="xs" />

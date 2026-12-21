@@ -2,6 +2,7 @@ import { useGT } from "gt-react";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 import {
   useLayoutEffect,
+  useRef,
   useState,
   type MouseEventHandler,
   type ReactNode,
@@ -9,6 +10,7 @@ import {
 } from "react";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import { ScrollArea } from "../ui/scroll-area";
+import { SharedTooltipBeside } from "../ui/shared-tooltip";
 import { cn } from "../../lib/utils";
 import { Popover, PopoverPopup, PopoverCreateHandle } from "../ui/popover";
 import { selectThreadPanelOpen, useRightPanelStore } from "../../rightPanelStore";
@@ -119,8 +121,10 @@ export function ThreadDetailsCard({
     environmentId,
     threadId,
   ]);
+  const cardRef = useRef<HTMLDivElement>(null);
   const card = (
     <div
+      ref={cardRef}
       className={cn(
         "dropdown-glass isolate contain-paint grid max-h-full grid-rows-[minmax(0,1fr)] overflow-hidden rounded-2xl",
         mode === "popover" &&
@@ -131,7 +135,9 @@ export function ThreadDetailsCard({
       data-thread-details-card
     >
       <ScrollArea scrollFade className="min-h-0">
-        <div ref={setContentElement}>{children(density)}</div>
+        <div ref={setContentElement}>
+          <SharedTooltipBeside area={cardRef}>{children(density)}</SharedTooltipBeside>
+        </div>
       </ScrollArea>
     </div>
   );
