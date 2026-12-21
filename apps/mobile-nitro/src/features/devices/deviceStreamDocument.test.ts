@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
+import { canShowBrowserPictureInPicture } from "../browser/browserPreviewPlatform.ts";
 import {
   deviceStreamBaseUrl,
   deviceStreamDocument,
@@ -36,5 +37,34 @@ describe("deviceStreamDocument", () => {
       detail: undefined,
     });
     expect(deviceStreamMessage("not-json")).toBeNull();
+  });
+
+  it("shows browser picture-in-picture only on iOS when supported", () => {
+    expect(
+      canShowBrowserPictureInPicture("android", { supported: true, active: false }, null),
+    ).toBe(false);
+    expect(canShowBrowserPictureInPicture("android", { supported: true, active: true }, null)).toBe(
+      false,
+    );
+    expect(canShowBrowserPictureInPicture("ios", { supported: true, active: false }, null)).toBe(
+      true,
+    );
+    expect(
+      canShowBrowserPictureInPicture(
+        "ios",
+        { supported: true, active: false },
+        "http://10.0.0.2:3773/file.pdf",
+      ),
+    ).toBe(false);
+    expect(
+      canShowBrowserPictureInPicture(
+        "ios",
+        { supported: true, active: true },
+        "http://10.0.0.2:3773/file.pdf",
+      ),
+    ).toBe(true);
+    expect(canShowBrowserPictureInPicture("ios", { supported: false, active: false }, null)).toBe(
+      false,
+    );
   });
 });

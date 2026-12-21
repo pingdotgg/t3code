@@ -3,6 +3,7 @@ import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { normalizePreviewUrl, previewPdfAssetUrl } from "@t3tools/shared/preview";
 import { msg } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
 
@@ -15,6 +16,7 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { BrowserChrome, browserInk, RoundButton } from "./BrowserChrome.tsx";
+import { canShowBrowserPictureInPicture } from "./browserPreviewPlatform.ts";
 import { BrowserTabMenu } from "./BrowserTabMenu.tsx";
 import { browserTabTitle, browserTabUrl, latestBrowserTab } from "./browserTabs.ts";
 import { openLocalPreview } from "./openLocalPreview.ts";
@@ -85,8 +87,11 @@ export function BrowserPreviewScreen(props?: {
   const live = (focused && foreground) || pictureInPicture.active;
   const ready = streaming && canControl;
   const command: PreviewStreamRef["command"] = (input) => streamRef.current?.command(input);
-  const showPictureInPicture =
-    pictureInPicture.supported && (pictureInPicture.active || pdfUri === null);
+  const showPictureInPicture = canShowBrowserPictureInPicture(
+    Platform.OS,
+    pictureInPicture,
+    pdfUri,
+  );
   const { ink, scheme } = browserInk(theme.sheet);
 
   return (
