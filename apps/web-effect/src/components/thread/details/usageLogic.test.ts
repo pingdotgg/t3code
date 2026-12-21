@@ -23,6 +23,14 @@ it("writes context token counts with the formatting locale's decimal separator, 
   );
 });
 
+it("writes every context token count in the formatting locale's digits, as apps/web", () => {
+  const fa = new Intl.NumberFormat("fa-IR", { maximumFractionDigits: 1, useGrouping: false });
+  assert.deepStrictEqual(
+    [null, 500, 200_000].map((value) => formatContextWindowTokens(value, "fa-IR")),
+    [fa.format(0), fa.format(500), `${fa.format(200)}k`],
+  );
+});
+
 it("groups an Antigravity instance's own limit rows by model family, as apps/web", () => {
   const window = (id: string, kind: "session" | "weekly", label: string) => ({
     id,
