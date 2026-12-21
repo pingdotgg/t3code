@@ -7,6 +7,7 @@ import {
   type IssueListInput,
   type IssueListResult,
 } from "@t3tools/contracts";
+import type { WorkspaceEnvironment } from "@t3tools/client-runtime/state/workspace";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
@@ -39,9 +40,11 @@ const state = vi.hoisted(() => ({
     | null,
   search: null as Record<string, string> | null,
   listError: null as string | null,
+  reload: vi.fn(),
 }));
 const environmentId = EnvironmentId.make("env-1");
 const answers = Atom.make<ReadonlyArray<readonly [EnvironmentId, IssueListResult]>>([]);
+const connections = Atom.make<ReadonlyArray<Partial<WorkspaceEnvironment>>>([]);
 
 vi.mock(import("@tanstack/react-router"), async (original) => ({
   ...(await original()),
@@ -68,6 +71,18 @@ vi.mock(import("~/state/environments"), async (original) => ({
   })) as never,
   useIssuesSupported: () => true,
 }));
+vi.mock(import("~/state/presentation"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    environmentSummaries: {
+      ...actual.environmentSummaries,
+      get environmentsAtom() {
+        return connections as never;
+      },
+    },
+  };
+});
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: () => [],
@@ -89,7 +104,7 @@ vi.mock(import("~/state/issues"), async (original) => {
       isPending: false,
       error: state.listError,
       refresh: () => {},
-      reload: () => {},
+      reload: state.reload,
       retry: () => {},
     }),
     useIssueFilterCandidates: () => ({
@@ -124,11 +139,13 @@ import {
   selectThreadRightPanelState,
   useRightPanelStore,
 } from "~/rightPanelStore";
+import { LIVE_REFRESH_MIN_INTERVAL_MS } from "~/hooks/useLiveRefresh";
 import { IssuesPage } from "./IssuesPage";
 
 function setup() {
   state.navigate.mockReset();
   state.loadPage.mockReset();
+  state.reload.mockReset();
   state.detailReads = [];
   state.detailAtomFactory = null;
   state.search = null;
@@ -302,5 +319,38 @@ describe("IssuesPage selection", () => {
     await act(() => setupState.registry.set(detailAtom, AsyncResult.success(detail)));
 
     expect(renderCount).toBe(rendersAfterHover);
+  });
+
+  it("refreshes itself unless a machine that has answered is reconnecting", async () => {
+    using setupState = setup();
+    const { registry } = setupState;
+    state.search = { who: "all", status: "open" };
+    const page = issuePage("7", "First issue", "next");
+    const saved = { ...page, saved: true };
+    using _timers = fakeTimers();
+    await using _screen = await render(
+      <RegistryContext value={registry}>
+        <IssuesPage />
+      </RegistryContext>,
+    );
+    const refreshesOnReturn = async (
+      connectionState: WorkspaceEnvironment["connectionState"],
+      answer: IssueListResult,
+    ) => {
+      state.reload.mockClear();
+      await act(() => {
+        registry.set(connections, [{ environmentId, connectionState }]);
+        registry.set(answers, [[environmentId, answer]]);
+      });
+      await act(() => vi.advanceTimersByTime(LIVE_REFRESH_MIN_INTERVAL_MS));
+      await act(() => window.dispatchEvent(new Event("focus")));
+      return state.reload.mock.calls.length;
+    };
+    expect(await refreshesOnReturn("connected", page)).toBe(1);
+    expect(await refreshesOnReturn("reconnecting", page)).toBe(0);
+    expect(await refreshesOnReturn("connecting", saved)).toBe(0);
+    // One that is down since the start would keep every other machine from refreshing.
+    expect(await refreshesOnReturn("reconnecting", saved)).toBe(1);
+    expect(await refreshesOnReturn("connected", page)).toBe(1);
   });
 });
