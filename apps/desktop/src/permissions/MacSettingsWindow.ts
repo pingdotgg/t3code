@@ -2,6 +2,8 @@
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
 import type * as Electron from "electron";
+
+import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 import settingsWindowScript from "./settingsWindow.jxa.js?raw";
 
 const SettingsWindow = Schema.NullOr(
@@ -32,13 +34,10 @@ export function watchMacSettingsWindow(
   onChange: (window: SettingsWindow) => void,
   onUnavailable: () => void,
 ): () => void {
-  const child = NodeChildProcess.spawn(
-    "/usr/bin/osascript",
-    ["-l", "JavaScript", "-e", settingsWindowScript],
-    {
-      stdio: ["ignore", "pipe", "ignore"],
-    },
-  );
+  const child = NodeChildProcess.spawn("/usr/bin/osascript", JXA_STDIN_ARGS, {
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  sendJxaScript(child.stdin, settingsWindowScript);
   let pending = "";
   let closed = false;
   child.stdout.setEncoding("utf8");
