@@ -1159,7 +1159,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const startedAt = yield* Clock.currentTimeMillis;
     // A primary attempt keeps running through an offline report, so the
     // network returning restarts it in case it stalled meanwhile.
-    let deviceOffline = (yield* connectivity.status) === "offline";
+    let deviceOffline =
+      target._tag === "PrimaryConnectionTarget" && (yield* connectivity.status) === "offline";
     for (;;) {
       const next = yield* Queue.take(signals);
       switch (next._tag) {
@@ -1870,9 +1871,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const waitForSignal = dropReplacement.pipe(
     Effect.andThen(Queue.take(signals)),
     Effect.repeat({ while: (next) => next._tag === "BetterRouteAvailable" }),
-    Effect.map(
-      (next) => next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason),
-    ),
   );
 
   const run = Effect.fnUntraced(function* () {
@@ -1914,8 +1912,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (currentIntent.network === "offline" && !ignoreOffline) {
         yield* clearLease;
         yield* setState(offlineState(currentIntent, generation, failureCount + 1, latestFailure));
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
+        const next = yield* waitForSignal;
+        // The same radio event can report online and a new network type on
+        // separate streams. Wait before dialing so we only sign one upgrade.
+        if (next._tag === "NetworkChanged" && next.network === "online" && lastLive) {
+          const path = Option.getOrUndefined(
+            yield* Queue.peek(signals).pipe(Effect.timeoutOption("20 millis")),
+          );
+          if (path?._tag === "Wakeup" && path.reason === "network-changed") {
+            yield* Queue.take(signals);
+            yield* startReplacement(lastLive, Effect.never);
+            resetRetryLadder();
+          }
+        } else if (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) {
           resetRetryLadder();
         }
         continue;
@@ -1986,8 +1995,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           retryAt: null,
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
-        const applicationActivated = yield* waitForSignal;
-        if (applicationActivated) {
+        const next = yield* waitForSignal;
+        if (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) {
           resetRetryLadder();
         }
         continue;
