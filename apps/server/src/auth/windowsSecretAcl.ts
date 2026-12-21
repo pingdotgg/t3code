@@ -36,6 +36,7 @@ const TOKEN_QUERY = 0x8;
 const TOKEN_USER_CLASS = 1;
 const SDDL_REVISION_1 = 1;
 const ERROR_FILE_NOT_FOUND = 2;
+const ERROR_ACCESS_DENIED = 5;
 const ERROR_PATH_NOT_FOUND = 3;
 const MAX_VOLUME_PATH_CHARS = 1024;
 
@@ -201,15 +202,22 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
       ) {
         throw failed("GetSecurityDescriptorOwner");
       }
-      return native().setNamedSecurityInfo(
-        target,
-        SE_FILE_OBJECT,
-        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | inheritance,
-        owner[0],
-        null,
-        list[0],
-        null,
-      ) as number;
+      const apply = (securityInfo: number) =>
+        native().setNamedSecurityInfo(
+          target,
+          SE_FILE_OBJECT,
+          securityInfo | DACL_SECURITY_INFORMATION | inheritance,
+          owner[0],
+          null,
+          list[0],
+          null,
+        ) as number;
+      const status = apply(OWNER_SECURITY_INFORMATION);
+      if (status !== ERROR_ACCESS_DENIED) return status;
+      // Setting the owner needs a right that an owner holding less than full control lacks. The
+      // list alone can still be replaced, and it grants that right for the second call.
+      const listOnly = apply(0);
+      return listOnly === 0 ? apply(OWNER_SECURITY_INFORMATION) : listOnly;
     } finally {
       native().localFree(descriptor[0]);
     }
