@@ -647,12 +647,8 @@ function isCodexNetworkPermissionRevoked(
   );
 }
 
-/**
- * Evaluates a terminal turn failure as one observation so completion reporting and
- * retirement stay aligned: a completion with its own message is checked only against
- * its own error info, while a completion without a message falls back only to a prior
- * non-retrying revocation failure on the same turn.
- */
+// Completion reporting and retirement share this check. A completion without its own
+// message falls back to an earlier non-retrying revocation failure on the same turn.
 function isCodexTerminalNetworkPermissionRevoked(input: {
   readonly failureMessage?: string | undefined;
   readonly failureErrorInfo?: CodexErrorInfo | undefined;
@@ -6409,11 +6405,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               return;
             }
             if (!payload.willRetry) {
-              if (networkPermissionRevoked) {
-                // Reject new work immediately; complete stream retirement once active turns drain.
-                retired = true;
-                pendingRetirementCause ??= new CodexAppServerNetworkPermissionRevokedError();
-              }
+              // Refuses new work now; the stream retires once active turns drain.
+              if (networkPermissionRevoked) yield* scheduleRevocationRetirement;
               context.latestProviderFailure = {
                 nativeMessage: payload.error.message,
                 nativeCode: notificationCode,
@@ -8921,17 +8914,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 failureErrorInfo: terminal.failureErrorInfo,
                 latestProviderFailure: context.latestProviderFailure,
               });
-            if (networkPermissionRevoked) {
-              // Reject new work before finalization yields; finalizeCodexTurn drains and retires once idle.
-              retired = true;
-              pendingRetirementCause ??= new CodexAppServerNetworkPermissionRevokedError();
-            }
+            // Refuse new work before finalization yields; retire once no turn is left.
+            if (networkPermissionRevoked) yield* scheduleRevocationRetirement;
             if (networkPermissionRevoked || !(yield* retryTerminalFailure(terminal))) {
               yield* finalizeCodexTurn(terminal);
             }
-            if (networkPermissionRevoked) {
-              yield* scheduleRevocationRetirement;
-            }
+            yield* retireAppServerIfDrained;
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
             Effect.ensuring(endOrphanTurn(payload.threadId, payload.turn.id)),

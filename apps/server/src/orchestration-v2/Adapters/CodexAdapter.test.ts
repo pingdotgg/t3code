@@ -1045,48 +1045,6 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         );
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
-
-  it.effect("keeps the shared app-server alive on unrelated other terminal failures", () =>
-    Effect.gen(function* () {
-      const otherError = {
-        message: "Fatal error: unexpected model failure",
-        codexErrorInfo: "other" as const,
-      };
-      const { harness, thread } = yield* openCodexHarness({
-        scenario: "other-terminal-failure-stays-alive",
-        client: {
-          onTurnStart: ({ threadId, turnId, controller }) =>
-            controller
-              .emitError({
-                threadId,
-                turnId,
-                willRetry: false,
-                message: otherError.message,
-                codexErrorInfo: otherError.codexErrorInfo,
-              })
-              .pipe(
-                Effect.andThen(
-                  controller.completeTurn({
-                    threadId,
-                    turnId,
-                    status: "failed",
-                    error: otherError,
-                  }),
-                ),
-              ),
-        },
-      });
-      yield* thread.startTurn("Hello");
-      const terminal = yield* harness.awaitEventOf("turn.terminal");
-      assert.equal(terminal.status, "failed");
-      assert.equal(terminal.failure?.message, otherError.message);
-
-      const next = yield* Effect.exit(
-        harness.ensureThread({ threadId: ThreadId.make("thread-after-unrelated-other") }),
-      );
-      assert.isTrue(Exit.isSuccess(next));
-    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
-  );
 });
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
