@@ -448,7 +448,9 @@ function isTerminalPasteShortcut(
     return event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey;
   }
   if (!keys.has("v")) return false;
-  if (isMacPlatform(platform)) return event.metaKey;
+  if (isMacPlatform(platform)) {
+    return event.metaKey && !event.ctrlKey && (!event.altKey || event.shiftKey);
+  }
   // Windows terminals paste on Ctrl+V; Linux terminals keep it for the shell's ^V.
   if (isWindowsPlatform(platform)) return event.ctrlKey && !event.altKey && !event.metaKey;
   return event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey;
