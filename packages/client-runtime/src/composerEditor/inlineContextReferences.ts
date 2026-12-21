@@ -92,12 +92,14 @@ export function trailingBoundary(prompt: string, end: number): "" | " " {
       let after = at;
       while (after < marks.length && marks[after] === null) after += 1;
       const outer = marks[after] ?? [];
+      let runEnd = end;
+      while (prompt[runEnd] === next) runEnd += 1;
       // A reference ends with punctuation, so the run stays a closer only before the same flanking.
-      const afterUnits = prompt.slice(lineStart + after, lineStart + after + 2);
+      const afterUnits = prompt.slice(runEnd, runEnd + 2);
       if (
         flanksPunctuation(Array.from(afterUnits)[0] ?? "") &&
         inner.some((mark) => !outer.includes(mark)) &&
-        !isInsideMarkdownCode(prompt, lineStart)
+        !isInsideMarkdownCode(prompt, end)
       ) {
         return "";
       }
