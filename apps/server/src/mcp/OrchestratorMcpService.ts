@@ -3563,6 +3563,8 @@ const make = Effect.gen(function* () {
         };
       }
       const parentNodeId = parentRun.rootNodeId;
+      // Avoid leaking a configured role prompt prefix into the subagent title when title is omitted.
+      const effectiveTitle = title ?? (rolePrefix ? firstLineTitle(input.task) : undefined);
       // The command commits the child's preparing run, which only this call
       // prepares, so a caller that goes away must not stop it in between.
       return yield* Effect.uninterruptibleMask((restore) =>
@@ -3580,7 +3582,8 @@ const make = Effect.gen(function* () {
               parentRunId: parentRun.id,
               parentNodeId,
               task: taskPrompt(input, rolePrefix),
-              ...(title === undefined ? {} : { title }),
+              ...(effectiveTitle === undefined ? {} : { title: effectiveTitle }),
+              ...(input.role === undefined ? {} : { role: input.role }),
               modelSelection: target.modelSelection,
               runtimeMode,
               interactionMode,

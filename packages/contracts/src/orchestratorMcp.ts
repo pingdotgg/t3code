@@ -198,7 +198,9 @@ export const OrchestratorMcpDelegateTaskInput = Schema.Struct({
   target: Schema.optional(
     Schema.Union([OrchestratorMcpTarget, Schema.fromJsonString(OrchestratorMcpTarget)]),
   ),
-  title: Schema.optional(OrchestratorMcpTitle),
+  title: Schema.optional(OrchestratorMcpTitle).annotate({
+    description: "Short task title shown in the thread view and subagent list.",
+  }),
   role: Schema.optional(OrchestratorMcpTaskRole),
   isolation: Schema.optional(
     Schema.Literals(["shared", "worktree"]).annotate({

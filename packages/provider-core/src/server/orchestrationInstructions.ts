@@ -123,7 +123,7 @@ function delegateGuidanceBullet(
 ): string {
   const worktreeAndWorkflow =
     'Set `isolation:"worktree"` for a separate checkout. Workflow only when asked.';
-  const emptyRoles = `Delegate subagents, parallel work, and background tasks with \`delegate_task({ task })\``;
+  const emptyRoles = `Delegate subagents, parallel work, and background tasks with \`delegate_task({ task, title })\``;
   if (roles.length === 0) {
     if (configuredDelegationTarget) {
       return `${emptyRoles}; omit \`target\` unless the user asks for a specific provider, model, or \`target.options\` so T3 routes the configured target. ${worktreeAndWorkflow}`;
@@ -131,9 +131,9 @@ function delegateGuidanceBullet(
     return `${emptyRoles}. ${worktreeAndWorkflow}`;
   }
   const roleList = formatRoleList(roles);
-  const roleLine = `Delegate subagents, parallel work, and background tasks with \`delegate_task({ task, role })\`; pick a typed \`role\`:\n${roleList}`;
+  const roleLine = `Delegate subagents, parallel work, and background tasks with \`delegate_task({ task, title, role })\`; pick a typed \`role\`:\n${roleList}`;
   if (nativeSubagents && !configuredDelegationTarget) {
-    return `${NATIVE_SUBAGENT_GUIDANCE} Use \`delegate_task({ task, role })\` for T3-routed children; pick a typed \`role\`:\n${roleList}`;
+    return `${NATIVE_SUBAGENT_GUIDANCE} Use \`delegate_task({ task, title, role })\` for T3-routed children; pick a typed \`role\`:\n${roleList}`;
   }
   if (configuredDelegationTarget) {
     return `${roleLine}\n  Prefer \`role\` over an explicit \`target\` (T3 routes the configured provider and model for that role). ${worktreeAndWorkflow}\n  ${NATIVE_SUBAGENT_OVERRIDE_GUIDANCE}`;

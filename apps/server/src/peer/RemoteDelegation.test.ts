@@ -1415,6 +1415,12 @@ it.effect.each([
         });
         expect(result.isError, JSON.stringify(result.content)).toBe(false);
         expect(yield* Ref.get(thread.message)).toBe(expected);
+        const { subagents } = yield* a.projections.getThreadRecords(parentThreadId, ["subagents"]);
+        const recorded = subagents.at(-1);
+        expect(recorded?.role).toBe("review");
+        expect(recorded?.title).toBe(
+          name === "custom prompt" ? "Run the full suite on the box." : null,
+        );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

@@ -45,6 +45,7 @@ import {
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 
 import type * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { firstLineTitle } from "../mcp/firstLineTitle.ts";
 import { ProjectToolkit } from "../mcp/toolkits/project/tools.ts";
 import {
   providerOptionDescriptors,
@@ -191,7 +192,12 @@ const make = Effect.gen(function* () {
   const pendingLaunches = yield* Ref.make(
     new Map<
       CommandId,
-      { readonly task: string; readonly title: string; readonly mayHaveReachedPeer: boolean }
+      {
+        readonly task: string;
+        readonly title: string;
+        readonly recordedTitle: string | undefined;
+        readonly mayHaveReachedPeer: boolean;
+      }
     >(),
   );
   const clearPendingLaunch = (id: CommandId) =>
@@ -425,12 +431,15 @@ const make = Effect.gen(function* () {
         : undefined;
       let task: string;
       let title: string;
+      let recordedTitle: string | undefined;
       if (pendingLaunch !== undefined) {
         task = pendingLaunch.task;
         title = pendingLaunch.title;
+        recordedTitle = pendingLaunch.recordedTitle;
       } else if (isRetryOfAcceptedDelegation) {
         task = taskPrompt(input, undefined);
-        title = input.title ?? parent.thread.title;
+        recordedTitle = firstLineTitle(input.title);
+        title = recordedTitle ?? parent.thread.title;
       } else {
         // The peer runs the task elsewhere, but role checks and prompt resolve from the LOCAL parent project.
         const { roleDisabled, roleUnknown, rolePrefix } = yield* serverSettings.getSettings.pipe(
@@ -474,12 +483,14 @@ const make = Effect.gen(function* () {
             message: `Combined task and role prompt (${task.length} characters) exceeds the ${MAX_REMOTE_LAUNCH_MESSAGE_LENGTH}-character limit. Shorten the task or role prompt.`,
           });
         }
-        title = input.title ?? parent.thread.title;
+        recordedTitle =
+          firstLineTitle(input.title) ?? (rolePrefix ? firstLineTitle(input.task) : undefined);
+        title = recordedTitle ?? parent.thread.title;
       }
       if (hasCallerRetryKey && !isRetryOfAcceptedDelegation && pendingLaunch === undefined) {
         yield* Ref.update(pendingLaunches, (entries) => {
           const next = new Map(entries);
-          next.set(commandId, { task, title, mayHaveReachedPeer: false });
+          next.set(commandId, { task, title, recordedTitle, mayHaveReachedPeer: false });
           return next;
         });
       }
@@ -543,7 +554,8 @@ const make = Effect.gen(function* () {
           parentRunId: parentRun.id,
           parentNodeId,
           task,
-          ...(input.title === undefined ? {} : { title: input.title }),
+          ...(recordedTitle === undefined ? {} : { title: recordedTitle }),
+          ...(input.role === undefined ? {} : { role: input.role }),
           // The driver runs there; this side only labels the task with it.
           driver: ProviderDriverKind.make("remote"),
           modelSelection: launched.modelSelection,
@@ -635,6 +647,7 @@ const make = Effect.gen(function* () {
           parentNodeId: parentRun.rootNodeId,
           task: request.message,
           ...(finished.title === null ? {} : { title: finished.title }),
+          ...(finished.role === undefined ? {} : { role: finished.role }),
           driver: finished.driver,
           modelSelection: { instanceId: finished.providerInstanceId, model: finished.model },
           remoteChild: {

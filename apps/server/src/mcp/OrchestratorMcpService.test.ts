@@ -5018,6 +5018,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         const commands: Array<{
           readonly modelSelection?: unknown;
           readonly task?: string;
+          readonly title?: string;
+          readonly role?: string;
         }> = [];
         const task = makeSubagent({
           id: taskId,
@@ -5095,6 +5097,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     command as {
                       readonly modelSelection?: unknown;
                       readonly task?: string;
+                      readonly title?: string;
+                      readonly role?: string;
                     },
                   );
                   return {
@@ -5128,6 +5132,21 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         }).pipe(Effect.provide(orchestratorLayer));
         assert.deepEqual(commands[0]?.modelSelection, customSelection);
         assert.equal(commands[0]?.task, "Audit auth boundaries.\n\ncheck token validation");
+        assert.equal(commands[0]?.title, "check token validation");
+        assert.equal(commands[0]?.role, "security-audit");
+
+        // Explicit title takes precedence over the unprefixed task fallback.
+        yield* Effect.gen(function* () {
+          const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+          return yield* mcp.delegateTask(scope, {
+            task: "check token validation",
+            title: "Audit token checks",
+            role: "security-audit",
+            mode: "async",
+          });
+        }).pipe(Effect.provide(orchestratorLayer));
+        assert.equal(commands[1]?.title, "Audit token checks");
+        assert.equal(commands[1]?.role, "security-audit");
 
         // A configured role with no override still falls back to the default target and has no prompt prefix.
         yield* Effect.gen(function* () {
@@ -5138,8 +5157,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             mode: "async",
           });
         }).pipe(Effect.provide(orchestratorLayer));
-        assert.deepEqual(commands[1]?.modelSelection, defaultSelection);
-        assert.equal(commands[1]?.task, "verify prototype lookup");
+        assert.deepEqual(commands[2]?.modelSelection, defaultSelection);
+        assert.equal(commands[2]?.task, "verify prototype lookup");
+        assert.equal(commands[2]?.title, undefined);
+        assert.equal(commands[2]?.role, "constructor");
 
         const unknownError = yield* Effect.gen(function* () {
           const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
@@ -5168,7 +5189,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             clientRequestId: retryKey,
           });
         }).pipe(Effect.provide(orchestratorLayer));
-        assert.equal(commands.length, 3);
+        assert.equal(commands.length, 4);
       }),
   );
 

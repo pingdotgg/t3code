@@ -15,7 +15,7 @@ import { buildRuntimeInstructions } from "./runtimeInstructions.ts";
 
 describe("T3 device instructions", () => {
   it("lists typed delegate roles in every variant and routes native only when allowed", () => {
-    const ROLE_BULLET = "delegate_task({ task, role })";
+    const ROLE_BULLET = "delegate_task({ task, title, role })";
     const ROLE_ENTRIES = [
       "  - `explorer`: read-only codebase search, tracing, and discovery",
       "  - `implementer`: writing code, editing files, and implementing changes",
@@ -364,11 +364,11 @@ describe("T3 device instructions", () => {
     assert.notInclude(custom, "`explorer`");
 
     const none = t3CodeOrchestrationInstructions(false, []);
-    assert.include(none, "delegate_task({ task })");
+    assert.include(none, "delegate_task({ task, title })");
     assert.notInclude(none, "pick a typed `role`:");
 
     const configuredNone = t3CodeOrchestrationInstructions(true, []);
-    assert.include(configuredNone, "delegate_task({ task })");
+    assert.include(configuredNone, "delegate_task({ task, title })");
     assert.include(
       configuredNone,
       "omit `target` unless the user asks for a specific provider, model, or `target.options`",

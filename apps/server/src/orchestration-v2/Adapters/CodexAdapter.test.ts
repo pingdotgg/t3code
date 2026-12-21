@@ -197,12 +197,12 @@ describe("CodexAdapter runtime policy", () => {
 
       const sharing = yield* build(true);
       const sharingInstructions = sharing.additionalContext?.["t3_code_orchestration_01"]?.value;
-      assert.include(sharingInstructions, "delegate_task({ task, role })");
+      assert.include(sharingInstructions, "delegate_task({ task, title, role })");
       assert.include(sharingInstructions, "Never use built-in/native subagent tools");
 
       const local = yield* build(false);
       const localInstructions = local.additionalContext?.["t3_code_orchestration_01"]?.value;
-      assert.include(localInstructions, "delegate_task({ task, role })");
+      assert.include(localInstructions, "delegate_task({ task, title, role })");
       // Local sessions keep native subagents unless delegation is configured for the project.
       assert.include(localInstructions, "use your native tool");
 
@@ -216,7 +216,7 @@ describe("CodexAdapter runtime policy", () => {
       });
       const configuredInstructions =
         configuredTarget.additionalContext?.["t3_code_orchestration_01"]?.value;
-      assert.include(configuredInstructions, "delegate_task({ task, role })");
+      assert.include(configuredInstructions, "delegate_task({ task, title, role })");
       assert.include(configuredInstructions, "Prefer `role` over an explicit `target`");
       assert.include(configuredInstructions, "Never use built-in/native subagent tools");
       assert.notInclude(localInstructions, "Prefer `role` over an explicit `target`");

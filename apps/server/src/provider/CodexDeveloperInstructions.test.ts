@@ -36,10 +36,10 @@ describe("Codex orchestration context", () => {
       { browser: true, device: false, configuredDelegationTarget: true },
     );
     const orchestration = Object.values(context)
-      .filter((entry) => entry.value.includes("delegate_task({ task, role })"))
+      .filter((entry) => entry.value.includes("delegate_task({ task, title, role })"))
       .map((entry) => entry.value)
       .join("\n");
-    NodeAssert.ok(orchestration.includes("delegate_task({ task, role })"));
+    NodeAssert.ok(orchestration.includes("delegate_task({ task, title, role })"));
     NodeAssert.ok(orchestration.includes("Prefer `role` over an explicit `target`"));
     NodeAssert.ok(orchestration.includes("Never use built-in/native subagent tools"));
     NodeAssert.ok(Object.values(context).some((entry) => entry.value.includes("`t3_theme_read`")));
