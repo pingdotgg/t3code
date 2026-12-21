@@ -2,6 +2,7 @@ import {
   type AuthAccessSnapshot,
   type AuthClientSession,
   AuthEnvironmentScopes,
+  AuthMcpClientAccess,
   AuthPairingCredentialResult,
   AuthSessionId,
   WS_METHODS,
@@ -17,6 +18,10 @@ import type { ServerContext } from "./Context.ts";
 export interface AccessOptions {
   /** Other clients' sessions; only this browser's unless set. */
   readonly clients?: ReadonlyArray<AuthClientSession>;
+  /** Pairing tokens issued before the story, which a browser can pair with. */
+  readonly pairingTokens?: ReadonlyArray<string>;
+  /** The agent asking to sign in over MCP, as it registered; Claude Code unless set. */
+  readonly mcpClientName?: string;
 }
 
 const ISSUED_AT = DateTime.makeUnsafe("2026-11-27T00:00:00.000Z");
@@ -50,6 +55,12 @@ const decodeId = Schema.decodeUnknownSync(
   Schema.fromJsonString(Schema.Struct({ id: Schema.optional(Schema.String) })),
 );
 const encodeCredential = Schema.encodeSync(Schema.toCodecJson(AuthPairingCredentialResult));
+const decodeBrowserSession = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ credential: Schema.String })),
+);
+const decodeApproval = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ redirect_uri: Schema.optional(Schema.String) })),
+);
 
 /**
  * The server's pairing links and client sessions, streamed whole on every change: a pairing link
@@ -77,6 +88,8 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
     revision += 1;
     stream.push([{ version: 1, revision, type: "snapshot", payload: snapshot }]);
   };
+  // Tokens a browser can still pair with: each works once, as the server's one-time tokens do.
+  const unspent = new Set(options.pairingTokens ?? []);
   let links = 0;
   const pairings = ctx.route("/api/auth/pairing-token", ({ body }) => {
     const request = decodePairingRequest(body ?? "{}");
@@ -96,11 +109,13 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
         },
       ],
     });
+    const credential = `code-pairing-${links}`;
+    unspent.add(credential);
     return Effect.succeed(
       Response.json(
         encodeCredential({
           id,
-          credential: `code-pairing-${links}`,
+          credential,
           expiresAt: EXPIRES_AT,
           ...label,
         }),
@@ -119,7 +134,28 @@ export const install = (ctx: ServerContext, options: AccessOptions = {}) => {
     });
     return Effect.succeed(Response.json({ revoked: true }));
   });
-  return { pairings, othersRevokes, current: () => snapshot };
+  const browserPairings = ctx.route("/api/auth/browser-session", ({ body }) => {
+    const { credential } = decodeBrowserSession(body ?? "{}");
+    if (!unspent.delete(credential)) {
+      return Effect.succeed(Response.json({ error: "Invalid pairing token." }, { status: 401 }));
+    }
+    ctx.host.setSessionOverride(null);
+    return Effect.succeed(Response.json({ authenticated: true }));
+  });
+  // This browser's owner session holds every scope, so every access level approves in one click.
+  const mcpApprovals = ctx.route("/oauth/mcp/approval", ({ body }) => {
+    const request = decodeApproval(body ?? "{}");
+    return Effect.succeed(
+      Response.json({
+        clientName: options.mcpClientName ?? "Claude Code",
+        redirectHost: new URL(request.redirect_uri ?? "http://127.0.0.1:43123/callback").host,
+        environmentHost: new URL(ctx.host.httpBaseUrl).host,
+        csrfToken: `csrf-${ctx.idPrefix}`,
+        oneClickAccess: AuthMcpClientAccess.literals,
+      }),
+    );
+  });
+  return { pairings, othersRevokes, browserPairings, mcpApprovals, current: () => snapshot };
 };
 
 export type FakeAccess = ReturnType<typeof install>;

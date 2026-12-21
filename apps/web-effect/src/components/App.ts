@@ -507,6 +507,10 @@ const routeKeyOf = (route: AppRoute) => JSON.stringify(route);
 const settingsEnvironmentOf = (route: AppRoute) =>
   route._tag === "SettingsSection" ? route.search.machine : undefined;
 
+// The index and a plain /pair open the latest project's draft; a hosted pairing link keeps its page.
+const landsOnDraft = (route: AppRoute) =>
+  route._tag === "Home" || (route._tag === "Pair" && route.search.host === undefined);
+
 const isSettingsRoute = (route: AppRoute) =>
   route._tag === "Settings" || route._tag === "SettingsSection";
 
@@ -945,10 +949,7 @@ export const AppNoDeps = Html.component({
             : current.evolve({ threadPopouts: popouts });
         const currentRoute = $.model.route;
         // apps/web's index starts a draft in the project with the latest thread activity.
-        const landing =
-          currentRoute._tag === "Home" || currentRoute._tag === "Pair"
-            ? mostRecentProject(state)
-            : null;
+        const landing = landsOnDraft(currentRoute) ? mostRecentProject(state) : null;
         const step = $.model.error === null ? $ : $.evolve({ error: null });
         if (landing === null && opensWelcome(state)) {
           return step.run(OpenWelcomeOnFirstRun.make({}));
@@ -1292,10 +1293,9 @@ export const AppNoDeps = Html.component({
       ElapsedPrimaryStartupWait: ($) => {
         const step = $.evolve({ primaryWaitElapsed: true });
         const route = step.model.route;
-        const landing =
-          route._tag === "Home" || route._tag === "Pair"
-            ? mostRecentProject(stateOf(step.model, $.queries))
-            : null;
+        const landing = landsOnDraft(route)
+          ? mostRecentProject(stateOf(step.model, $.queries))
+          : null;
         return landing === null
           ? step
           : step.run(
@@ -2075,7 +2075,7 @@ export const AppNoDeps = Html.component({
             ),
           ),
         // apps/web's PRIMARY_STARTUP_TIMEOUT_MS: the index waits for the primary at most 5 s.
-        (model.route._tag === "Home" || model.route._tag === "Pair") &&
+        landsOnDraft(model.route) &&
           waitsForPrimary(model) &&
           Subscription.make("primary-startup-wait", "", () =>
             Stream.fromEffect(

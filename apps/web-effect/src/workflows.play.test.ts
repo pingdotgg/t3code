@@ -5,63 +5,13 @@ import { assert, it } from "@effect/vitest";
 import { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
 
 import { AppNoDeps } from "./components/App.ts";
-import { ConnectAgentView } from "./components/auth/ConnectAgentView.ts";
-import { PairingScreen } from "./components/PairingScreen.ts";
 import { AppRoute } from "./routes.ts";
 import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-import { underI18n } from "./i18n/I18n.test-fixtures.ts";
 
 const makeTestLayer = (url: string) => LayersFixtures.makeTest({ url });
-
-it.effect("a hosted pairing link opens its own page even in a paired browser", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const router = yield* Router.Router;
-    yield* router.push(AppRoute.Pair({ search: { host: "https://box.example.com" } }));
-    // The test host has no address bar, so the token is missing, as a link cut short reads.
-    yield* play
-      .expect(Locator.text("This pairing link is missing its backend host or token."))
-      .toExist();
-    assert.match(router.location().url, /^\/pair\?host=/);
-  }).pipe(Effect.provide(makeTestLayer("/workflows"))),
-);
-
-const onboardingLayer = LayersFixtures.makeTest();
-
-it.effect("pairs with a token after a rejected one", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(PairingScreen), { reason: "Not authenticated" });
-
-    yield* play.type(HtmlLocator.label("Pairing token"), "wrong");
-    yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
-    yield* play
-      .expect(Locator.text("Invalid pairing token. Check the token and try again."))
-      .toExist();
-
-    yield* play.type(HtmlLocator.label("Pairing token"), "test-token-123");
-    yield* play.click(HtmlLocator.role("button", { name: "Continue" }));
-    assert.deepStrictEqual(play.root.emitted, [{ _tag: "Paired" }]);
-  }).pipe(Effect.provide(onboardingLayer)),
-);
-
-it.effect("arms agent sign-in approval and follows the picked access level", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(underI18n(ConnectAgentView), {});
-
-    yield* play.expect(Locator.text("Connect Claude Code")).toExist();
-    // Approve stays off for a moment after the page shows.
-    yield* play.expect(HtmlLocator.role("button", { name: "Approve Read only" })).toBeDisabled();
-    yield* TestClock.adjust("1 second");
-    yield* play.click(HtmlLocator.role("radio", { name: /Full access/ }));
-    yield* play
-      .expect(HtmlLocator.role("button", { name: "Approve Full access" }))
-      .toBeDisabled(false);
-  }).pipe(Effect.provide(onboardingLayer)),
-);
 
 const readyClaude = Schema.decodeSync(ServerProvider)({
   instanceId: "claudeAgent",
