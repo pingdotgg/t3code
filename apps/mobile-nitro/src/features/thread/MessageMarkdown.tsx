@@ -801,6 +801,7 @@ function InlineResolvedMarkdown(props: {
   readonly linkMenusJson: string;
   readonly onLinkMenuAction: (url: string, id: string) => void;
   readonly linksJson?: string | undefined;
+  readonly shortLinks?: boolean | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths: boolean | undefined;
   readonly onImagePress: (url: string) => void;
@@ -847,6 +848,7 @@ function InlineResolvedMarkdown(props: {
         onCite={props.onCite}
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
+        shortLinks={props.shortLinks}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
@@ -866,6 +868,8 @@ interface MessageMarkdownProps {
   readonly reply?: MessageReply | undefined;
   /** Where the message is drawn, when not on the thread's canvas (a user bubble). */
   readonly variant?: MarkdownStyleVariant;
+  /** The text is a message of the chat, whose bare URLs of known services show a short label. */
+  readonly shortLinks?: boolean;
   /** Sizes the server read for the message's local images; placeholders take them before loading. */
   readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   /** Optional workspace root from TimelineContext to avoid redundant atom subscriptions per cell. */
@@ -1137,6 +1141,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
         onCite={props.onCite}
         onLinkMenuAction={onLinkMenuAction}
         linksJson={props.linksJson}
+        shortLinks={props.shortLinks}
         variant={props.variant}
         windowsDrivePaths={windowsDrivePaths}
         onImagePress={onImagePress}
@@ -1154,6 +1159,7 @@ const MessageMarkdownContent = memo(function MessageMarkdownContent(
       onCite={props.onCite}
       onLinkMenuAction={onLinkMenuAction}
       linksJson={props.linksJson}
+      shortLinks={props.shortLinks}
       variant={props.variant}
       windowsDrivePaths={windowsDrivePaths}
       onImagePress={onImagePress}

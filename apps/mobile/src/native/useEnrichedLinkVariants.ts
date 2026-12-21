@@ -13,7 +13,7 @@ import { CONTEXT_CHIP_ICON_SOURCES } from "../lib/contextChipIcons.generated";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { contextChipIconSource } from "../lib/contextChipIconSource";
 import { markdownFileIconSource } from "../lib/markdownFileIcons";
-import { markdownLinkIcon } from "../lib/markdownLinkIcons";
+import { markdownLinkIcon, shortLinkPresentation } from "../lib/markdownLinkIcons";
 import { useUniwindTheme } from "../lib/useUniwindTheme";
 import { resolveMarkdownFileIcon, resolveMarkdownLinkPresentation } from "../lib/markdownLinks";
 import type {
@@ -69,6 +69,7 @@ export function withChipIcon(
 function presentation(
   url: string,
   props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
+  bare: boolean,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
   if (custom) return custom;
@@ -107,12 +108,14 @@ function presentation(
       icon: markdownFileIconSource(link.icon),
       chip: { accent: contextChipPresentation("mention").accent, tintsIcon: false },
     };
-  const icon = link.kind === "external" ? markdownLinkIcon(link.host) : null;
-  return icon
+  const short = bare ? shortLinkPresentation(url) : null;
+  const icon = short?.icon ?? (link.kind === "external" ? markdownLinkIcon(link.host) : null);
+  return short || icon
     ? {
         color: props.textStyle.linkColor,
-        icon: icon.source,
-        ...(icon.tints ? { iconTintColor: props.textStyle.linkColor } : {}),
+        ...(short ? { label: short.label } : {}),
+        ...(icon ? { icon: icon.source } : {}),
+        ...(icon?.tints ? { iconTintColor: props.textStyle.linkColor } : {}),
       }
     : undefined;
 }
@@ -121,6 +124,7 @@ export function useEnrichedLinkVariants(
   urls: ReadonlyArray<string>,
   props: SelectableMarkdownTextProps,
   fileHrefs: ReadonlySet<string>,
+  bareUrls: ReadonlyArray<string>,
 ) {
   const { linkCustomization, skills, models, textStyle, fileEmbedLabel } = props;
   const theme = useUniwindTheme();
@@ -139,11 +143,15 @@ export function useEnrichedLinkVariants(
               link?.kind === "file" ? link.icon : resolveMarkdownFileIcon(label),
             ),
           }
-        : presentation(url, { linkCustomization, skills, models, textStyle });
+        : presentation(
+            url,
+            { linkCustomization, skills, models, textStyle },
+            bareUrls.includes(url),
+          );
       if (value) byUrl.set(url, value);
     }
     return byUrl;
-  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel]);
+  }, [urls, linkCustomization, skills, models, textStyle, fileHrefs, fileEmbedLabel, bareUrls]);
   const chipForegrounds = useMemo(
     () =>
       new Map(

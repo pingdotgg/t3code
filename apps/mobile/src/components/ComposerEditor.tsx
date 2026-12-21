@@ -43,6 +43,7 @@ import { startComposerDraftOperation } from "../state/composerDraftOperations";
 import { appAtomRegistry } from "../state/atom-registry";
 import { queuedEditAttachmentIds } from "../state/queued-run-edit";
 import { enrichedModelDetails, enrichedModelReference } from "../lib/enrichedLinkPresentation";
+import { shortLinkPresentation } from "../lib/markdownLinkIcons";
 import { useModelMentions } from "../state/model-mentions";
 import { mobilePreferencesAtom } from "../state/preferences";
 import { useOpenThreadLink } from "../features/threads/useOpenThreadLink";
@@ -313,6 +314,11 @@ export function ComposerEditor({
           const model = enrichedModelReference(selection.source, models);
           if (model) {
             Dialog.alert(model.label, enrichedModelDetails(model));
+            return;
+          }
+          const link = shortLinkPresentation(selection.source);
+          if (link) {
+            Dialog.alert(link.label, selection.source);
             return;
           }
           const document = composerDocumentAttachment(selection.source, draft.context);

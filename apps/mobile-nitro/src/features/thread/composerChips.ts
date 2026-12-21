@@ -1,4 +1,8 @@
 import {
+  collectComposerLinks,
+  type ComposerLinkOccurrence,
+} from "@t3tools/client-runtime/composer-links";
+import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
@@ -15,6 +19,7 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
+import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
 import { imageMimeType } from "@t3tools/shared/image";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
@@ -157,6 +162,8 @@ export interface ComposerChipInputs {
   readonly previous: ReadonlyArray<ComposerInlineToken>;
   /** The previous result's model mentions, kept the same way. */
   readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
+  /** The previous result's links, kept the same way. */
+  readonly previousLinks: ReadonlyArray<ComposerLinkOccurrence>;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -169,6 +176,7 @@ export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
   readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
+  readonly links: ReadonlyArray<ComposerLinkOccurrence>;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -213,6 +221,9 @@ export function composerChips(input: ComposerChipInputs): {
           (token) => token.start === mention.start && token.source === mention.source,
         )) &&
       !overlaps(mention, taken),
+  );
+  const links = collectComposerLinks(text, input.previousLinks).filter(
+    (link) => !overlaps(link, taken),
   );
   const chip = (
     range: { readonly source: string; readonly start: number; readonly end: number },
@@ -273,10 +284,17 @@ export function composerChips(input: ComposerChipInputs): {
         icon: "bot",
       }),
     ),
+    ...links.map((link) =>
+      chip(link, externalLinkLabel(link.source)?.namedLabel ?? link.source, {
+        accent: "",
+        symbol: "link",
+        icon: null,
+      }),
+    ),
     ...citations.map((citation) =>
       chip(citation, assistantCitationLabel(citation.citation), PRESENTATIONS.citation),
     ),
     ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens, models };
+  return { chips, inlineTokens, models, links };
 }

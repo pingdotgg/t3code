@@ -572,6 +572,7 @@ function UserMessageBubbleContent(props: {
           threadRef={props.threadRef}
           workspaceRoot={workspaceRoot}
           text={props.markdown}
+          shortLinks
           variant="userBubble"
           reply={props.reply}
         />
@@ -920,6 +921,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
           text={text}
+          shortLinks
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
           onCite={onCite}
@@ -2067,6 +2069,7 @@ function SentMessageEntry(props: { readonly itemId: string; readonly text: strin
         workspaceRoot={workspaceRoot}
         onCite={onCite}
         text={props.text}
+        shortLinks
       />
       {hasText ? (
         <View layout={ASSISTANT_META_LAYOUT}>

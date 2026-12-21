@@ -274,13 +274,17 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     [props.markdown, fileEmbedLabel, mathEnabled, windowsDrivePaths],
   );
   const [parsedLinkUrls, setParsedLinkUrls] = useState<ReadonlyArray<string>>([]);
+  // A label replaces every link to its URL, so a URL that any link gives its own text keeps it.
+  const [bareLinkUrls, setBareLinkUrls] = useState<ReadonlyArray<string>>([]);
   const onLinksChange = (links: MarkdownLinkOccurrence[]) => {
     const urls = [...new Set(links.map((link) => link.url))];
-    setParsedLinkUrls((previous) =>
-      previous.length === urls.length && previous.every((url, index) => url === urls[index])
+    const named = new Set(links.flatMap((link) => (link.label === link.url ? [] : [link.url])));
+    const keepEqual = (next: ReadonlyArray<string>) => (previous: ReadonlyArray<string>) =>
+      previous.length === next.length && previous.every((url, index) => url === next[index])
         ? previous
-        : urls,
-    );
+        : next;
+    setParsedLinkUrls(keepEqual(urls));
+    setBareLinkUrls(keepEqual(props.shortLinks ? urls.filter((url) => !named.has(url)) : []));
   };
   const textLinkRegex = useMemo(
     () => enrichedTextLinkRegex(props.skills, props.models),
@@ -298,7 +302,12 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
   const linkUrls = textLinkKey
     ? [...new Set([...parsedLinkUrls, ...textLinkKey.split("\n")])]
     : parsedLinkUrls;
-  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(linkUrls, props, fileHrefs);
+  const { linkVariants, linkPillContent } = useEnrichedLinkVariants(
+    linkUrls,
+    props,
+    fileHrefs,
+    bareLinkUrls,
+  );
   const linkRecognition = useMemo(() => ({ text: textLinkRegex ?? undefined }), [textLinkRegex]);
   const [activeMenu, setActiveMenu] = useState<{
     url: string;

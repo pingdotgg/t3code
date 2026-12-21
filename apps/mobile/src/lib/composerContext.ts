@@ -1,3 +1,4 @@
+import type { ComposerLinkOccurrence } from "@t3tools/client-runtime/composer-links";
 import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
@@ -169,6 +170,7 @@ export function composerContextEditorTokens(
   tokens: readonly ComposerInlineToken[],
   knownSkills: { has(name: string): boolean },
   modelTokens: ReadonlyArray<ComposerModelMentionOccurrence> = [],
+  linkTokens: ReadonlyArray<ComposerLinkOccurrence> = [],
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
@@ -188,9 +190,8 @@ export function composerContextEditorTokens(
     ...secrets,
     ...composerMathRanges(text, markdownMathRanges),
   ];
-  const models = modelTokens.filter(
-    (mention) => !taken.some((range) => mention.start < range.end && mention.end > range.start),
-  );
+  const isFree = (token: { readonly start: number; readonly end: number }) =>
+    !taken.some((range) => token.start < range.end && token.end > range.start);
   return [
     ...inlineTokens,
     ...references.map((ref) => ({
@@ -198,10 +199,15 @@ export function composerContextEditorTokens(
       value: ref.label,
       ...ref,
     })),
-    ...models.map((mention) => ({
+    ...modelTokens.filter(isFree).map((mention) => ({
       type: "model" as const,
       value: mention.model,
       ...mention,
+    })),
+    ...linkTokens.filter(isFree).map((link) => ({
+      type: "link" as const,
+      value: link.source,
+      ...link,
     })),
     ...citations.map((ref) => ({
       type: "citation" as const,

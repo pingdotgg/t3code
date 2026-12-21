@@ -1,3 +1,4 @@
+import type { ComposerLinkOccurrence } from "@t3tools/client-runtime/composer-links";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -59,6 +60,7 @@ import {
   parseSideChatCommand,
   replaceTextRange,
 } from "@t3tools/shared/composerTrigger";
+import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { isUsageLimitsCommand } from "@t3tools/shared/usageLimits";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -704,6 +706,7 @@ export const Composer = memo(function Composer(props: {
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
   const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
+  const linkTokens = useRef<ReadonlyArray<ComposerLinkOccurrence>>([]);
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,
@@ -713,11 +716,13 @@ export const Composer = memo(function Composer(props: {
       theme,
       previous: inlineTokens.current,
       previousModels: modelTokens.current,
+      previousLinks: linkTokens.current,
       resolve: m,
       locale,
     });
     inlineTokens.current = result.inlineTokens;
     modelTokens.current = result.models;
+    linkTokens.current = result.links;
     return result.chips;
   };
   const chipInputsKey = useMemo(
@@ -1598,6 +1603,11 @@ export const Composer = memo(function Composer(props: {
     const [secret] = pastedSecretReferenceFiles(source);
     if (secret !== undefined) {
       void showAlert(secret.name, secretRequestPrivacyNote({ delivery: "file" }, m));
+      return;
+    }
+    const link = externalLinkLabel(source);
+    if (link !== null) {
+      void showAlert(link.namedLabel, source);
       return;
     }
     const cited = collectAssistantCitations(source)[0];

@@ -5,6 +5,7 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
 import { DEFAULT_COMPOSER_ENTER_BEHAVIOR } from "../lib/composerEnterBehavior";
+import { useComposerLinkTokens } from "./useComposerLinkTokens";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useMessages } from "gt-react-native";
@@ -23,6 +24,8 @@ import {
 } from "../lib/composerChipPresentation";
 import { useFormattingLocale } from "../i18n/formattingLocale";
 import { contextChipIconUri, modelChipIcon, modelChipIconUri } from "../lib/contextChipIconSource";
+import { markdownIconAssetUri } from "../lib/markdownFileIcons";
+import { shortLinkPresentation } from "../lib/markdownLinkIcons";
 import { MOBILE_TYPOGRAPHY } from "../lib/typography";
 import { useNativePaste } from "../lib/useNativePaste";
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
@@ -160,54 +163,67 @@ export function ComposerEditor({
 
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
+  const linkTokens = useComposerLinkTokens(props.value);
   const chipTextColor = createNativeComposerTheme(theme).text;
   const tokensJson = useMemo(() => {
     return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
-        const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
-        const record =
-          token.type === "context"
-            ? props.context?.records.find((record) => record.contextId === token.contextId)
-            : undefined;
-        const presentation = contextChipPresentation(
-          token.type === "context" ? token.kind : token.type,
-          record,
-        );
-        const icon = contextChipIcon(
-          presentation,
-          token.type === "mention" ? token.value : contextRecordFileName(record),
-        );
-        return {
-          // Android taps only known token types; a model chip opens like a skill chip.
-          type:
-            token.type === "model"
-              ? "skill"
-              : token.type === "citation" || token.type === "secret"
-                ? "context"
-                : token.type,
-          source: token.source,
-          start: token.start,
-          end: token.end,
-          accent: contextChipAccent(
-            model ? modelChipIcon(model).accent : presentation.accent,
-            theme,
-            chipTextColor,
-          ),
-          label:
-            token.type === "skill"
-              ? (skillLabels.get(token.value) ?? token.value)
-              : model
-                ? model.label
-                : token.type === "context"
-                  ? contextChipLabel(token.label, record !== undefined, messages)
-                  : token.type === "citation" || token.type === "secret"
-                    ? token.value
-                    : fileDisplayName(token.value),
-          detail: token.type === "context" ? composerChipSizeSuffix(record, messages, locale) : "",
-          iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
-          tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
-        };
-      }),
+      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens, linkTokens).map(
+        (token) => {
+          const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
+          const link = token.type === "link" ? shortLinkPresentation(token.source) : null;
+          const record =
+            token.type === "context"
+              ? props.context?.records.find((record) => record.contextId === token.contextId)
+              : undefined;
+          const presentation = contextChipPresentation(
+            token.type === "context" ? token.kind : token.type,
+            record,
+          );
+          const icon = contextChipIcon(
+            presentation,
+            token.type === "mention" ? token.value : contextRecordFileName(record),
+          );
+          return {
+            // Android taps only known token types; model and link chips open like a skill chip.
+            type:
+              token.type === "model" || token.type === "link"
+                ? "skill"
+                : token.type === "citation" || token.type === "secret"
+                  ? "context"
+                  : token.type,
+            source: token.source,
+            start: token.start,
+            end: token.end,
+            accent: contextChipAccent(
+              model ? modelChipIcon(model).accent : presentation.accent,
+              theme,
+              chipTextColor,
+            ),
+            label:
+              token.type === "skill"
+                ? (skillLabels.get(token.value) ?? token.value)
+                : (model ?? link)
+                  ? (model ?? link)?.label
+                  : token.type === "context"
+                    ? contextChipLabel(token.label, record !== undefined, messages)
+                    : token.type === "citation" || token.type === "secret"
+                      ? token.value
+                      : fileDisplayName(token.value),
+            detail:
+              token.type === "context" ? composerChipSizeSuffix(record, messages, locale) : "",
+            iconUri: model
+              ? modelChipIconUri(model)
+              : link
+                ? (link.icon && markdownIconAssetUri(link.icon.source)) || null
+                : contextChipIconUri(icon),
+            tintsIcon: model
+              ? modelChipIcon(model).tintsIcon
+              : link
+                ? link.icon?.tints === true
+                : icon.kind === "chip",
+          };
+        },
+      ),
     );
   }, [
     props.value,
@@ -216,6 +232,7 @@ export function ComposerEditor({
     skillLabels,
     modelsBySource,
     modelTokens,
+    linkTokens,
     theme,
     chipTextColor,
     messages,

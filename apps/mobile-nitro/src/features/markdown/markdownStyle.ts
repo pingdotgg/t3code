@@ -2,6 +2,7 @@ import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
+import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import {
   flattenThemeColor,
@@ -16,6 +17,7 @@ import type { MessageResolver } from "../../i18n/messages.ts";
 import { DEFAULT_BASE_FONT_SIZE, resolveMarkdownFontSizes } from "../../state/preferences.logic.ts";
 import type { AppearanceTypography } from "../../ui/fonts.ts";
 import type { Theme } from "../../ui/theme.ts";
+import { type MarkdownLinkEntry, markdownLinkPill, markdownLinkUrls } from "./markdownDocument.ts";
 
 const SYSTEM = "System";
 // FontUtils maps this to the system monospaced face.
@@ -69,20 +71,71 @@ export function fileLinkColor(theme: Theme): string {
   return color;
 }
 
+const messageLinkColor = (theme: Theme, bubble: boolean, surface: string): string => {
+  const color = flattenThemeColor(theme.variables["--color-md-link"], surface);
+  return bubble ? themeColorWithContrast(color, surface) : color;
+};
+
+const messageSurface = (theme: Theme, bubble: boolean): string =>
+  hex(theme, theme.variables[bubble ? "--color-user-bubble" : "--color-screen"]);
+
+type SourceControlDefinition = (typeof sourceControlClients.definitions)[number];
+
+/** The mark of a source control host, where the module bundles one. */
+function hostLinkIcon(definition: SourceControlDefinition | undefined, linkColor: string) {
+  if (!definition?.icon || !LINK_ICON_KINDS.has(definition.kind)) return null;
+  return {
+    icon: `link-icons/${definition.kind}.png`,
+    ...(isMonochromeSourceControlIcon(definition.icon) ? { iconTint: linkColor } : {}),
+  };
+}
+
+const LINK_DESTINATION = /\]:\s*<?(https?:\/\/[^\s>]+)/gi;
+const BARE_LINK = /(?<!\](?:\(|:)\s*)<(https?:\/\/[^\s<>]+)>/gi;
+
+/**
+ * A chat message's bare URLs of known services as pills of their short label: more entries of the
+ * native view's `linksJson`. `prepared` has each bare URL written as `<url>` (preparedMarkdown). A
+ * pill replaces every link to its URL, so a URL that any link gives its own text keeps it.
+ */
+export function shortLinksJson(prepared: string, linkColor: string): string {
+  const bare = new Set(Array.from(prepared.matchAll(BARE_LINK), ([, url]) => url!));
+  if (bare.size === 0) return "";
+  const named = new Set(Array.from(prepared.matchAll(LINK_DESTINATION), ([, url]) => url!));
+  const linked = markdownLinkUrls(prepared);
+  const entries: MarkdownLinkEntry[] = [];
+  for (const url of bare) {
+    const short = named.has(url) || linked.has(url) ? null : externalLinkLabel(url);
+    if (!short) continue;
+    const icon = hostLinkIcon(sourceControlClients.findByPublicDomain(short.iconHost), linkColor);
+    entries.push({
+      url,
+      color: linkColor,
+      ...icon,
+      pill: markdownLinkPill(icon ? short.label : short.namedLabel),
+    });
+  }
+  return entries.length === 0 ? "" : JSON.stringify(entries);
+}
+
+/** The color links take in a message: on the thread's canvas, or in a user bubble. */
+export function linkColor(theme: Theme, variant?: MarkdownStyleVariant): string {
+  const bubble = variant === "userBubble";
+  return messageLinkColor(theme, bubble, messageSurface(theme, bubble));
+}
+
 /** apps/mobile's source control host links: the host's mark before the link text. */
 function hostLinkVariants(linkColor: string) {
   return sourceControlClients.definitions.flatMap((definition) => {
     const host = definition.publicHost;
-    if (host === null || definition.icon === null || !LINK_ICON_KINDS.has(definition.kind)) {
-      return [];
-    }
+    const icon = hostLinkIcon(definition, linkColor);
+    if (host === null || icon === null) return [];
     const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return [
       {
         pattern: `(?i)^https?://(?:[^/?#@]+\\.)?${escaped}(?::\\d+)?(?:[/?#]|$)`,
         color: linkColor,
-        icon: `link-icons/${definition.kind}.png`,
-        ...(isMonochromeSourceControlIcon(definition.icon) ? { iconTint: linkColor } : {}),
+        ...icon,
       },
     ];
   });
@@ -142,13 +195,11 @@ function buildStyleJson(
   const monoFamily = typography?.nativeMonoFont ?? MONOSPACE;
   const v = theme.variables;
   const bubble = variant === "userBubble";
-  const surface = hex(theme, v[bubble ? "--color-user-bubble" : "--color-screen"]);
+  const surface = messageSurface(theme, bubble);
   const on = (color: string) => flattenThemeColor(color, surface);
   const bodyColor = on(v[bubble ? "--color-user-bubble-foreground" : "--color-md-body"]);
   const strongColor = bubble ? bodyColor : on(v["--color-md-strong"]);
-  const linkColor = bubble
-    ? themeColorWithContrast(on(v["--color-md-link"]), surface)
-    : on(v["--color-md-link"]);
+  const linkColor = messageLinkColor(theme, bubble, surface);
   const dividerColor = bubble ? bodyColor : on(v["--color-md-hr"]);
   const codeBackground = on(v[bubble ? "--color-md-user-fence-bg" : "--color-md-code-bg"]);
   const mutedColor = bodyColor;

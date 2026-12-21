@@ -1478,6 +1478,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
   readonly reply?: MarkdownLinkReply | undefined;
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   readonly renderImage: MarkdownImageRenderer;
+  readonly shortLinks?: boolean;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   /** The read-aloud button's id for this reply; its text is `markdown`. */
   readonly readAloudId?: string | undefined;
@@ -1560,6 +1561,7 @@ const AssistantMarkdownContent = memo(function AssistantMarkdownContent(props: {
         linkHandlers={linkHandlers}
         onUseArtifactTemplate={props.onUseArtifactTemplate}
         renderImage={props.renderImage}
+        shortLinks={props.shortLinks}
         skills={props.skills}
         models={models}
         readAloud={
@@ -1609,6 +1611,7 @@ function AssistantMarkdownBlocks(props: {
   readonly linkHandlers: MarkdownLinkHandlers;
   readonly onUseArtifactTemplate?: ((template: CodexArtifactTemplate) => void) | undefined;
   readonly renderImage: MarkdownImageRenderer;
+  readonly shortLinks?: boolean | undefined;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill> | undefined;
   readonly models: ReturnType<typeof useModelMentions>;
   readonly readAloud?:
@@ -1673,6 +1676,7 @@ function AssistantMarkdownBlocks(props: {
           : undefined,
         ...props.linkHandlers,
         renderImage: props.renderImage,
+        shortLinks: props.shortLinks,
       };
       return props.readAloud ? (
         <ReadAloudMarkdownText
@@ -2231,6 +2235,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={renderedText}
+            shortLinks
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: message.id }}
             onCiteAssistantText={props.onCiteAssistantText}
@@ -2504,6 +2509,7 @@ function renderFeedEntry(
         <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
           <AssistantMarkdownContent
             markdown={entry.text}
+            shortLinks
             environmentId={props.environmentId}
             citationSource={{ threadId: props.threadId, messageId: MessageId.make(entry.itemId) }}
             onCiteAssistantText={props.onCiteAssistantText}
@@ -3421,6 +3427,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
         models={models}
         textStyle={props.markdownStyles.nativeTextStyle}
         preserveSoftBreaks
+        shortLinks
         {...props.linkHandlers}
         renderImage={props.renderImage}
       />
@@ -3455,6 +3462,7 @@ function UserMessageMarkdownContent(props: UserMessageContentProps) {
             models={models}
             textStyle={props.markdownStyles.nativeTextStyle}
             preserveSoftBreaks
+            shortLinks
             {...props.linkHandlers}
             renderImage={props.renderImage}
           />

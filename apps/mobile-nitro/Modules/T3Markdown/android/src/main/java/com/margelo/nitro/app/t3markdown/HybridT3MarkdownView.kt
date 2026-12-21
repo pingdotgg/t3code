@@ -1534,7 +1534,8 @@ private constructor(
       val pill = variant?.pill
       if (variant != null && pill != null) {
         val shown = pill.label.ifEmpty { label }
-        sb.append(shown)
+        // The pill draws `shown` over any text; a bare web address stays under it to be copied and cited.
+        sb.append(if (label == url && label.startsWith("http", ignoreCase = true)) label else shown)
         sb.setSpan(
           MarkdownPillLinkSpan(
             url,

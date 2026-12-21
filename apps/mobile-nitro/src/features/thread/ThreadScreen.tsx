@@ -1852,6 +1852,7 @@ const ThreadTimelinePane = memo(function ThreadTimelinePane(props: ThreadTimelin
           if (previousEntries?.get(entry.id) !== text) {
             prewarmMarkdown(text, theme, m, {
               splitImages: true,
+              shortLinks: true,
               width: embedWidth,
               windowsDrivePaths,
             });

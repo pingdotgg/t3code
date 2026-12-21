@@ -16,7 +16,13 @@ import {
   markdownParts,
   preparedMarkdown,
 } from "./markdownDocument.ts";
-import { fileLinkColor, markdownStyleJson, type MarkdownStyleVariant } from "./markdownStyle.ts";
+import {
+  fileLinkColor,
+  linkColor,
+  markdownStyleJson,
+  type MarkdownStyleVariant,
+  shortLinksJson,
+} from "./markdownStyle.ts";
 
 interface NativeMarkdownProps extends SharedViewProps {
   markdown?: string;
@@ -71,6 +77,26 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 const preparedForRenderer = (text: string, windowsDrivePaths: boolean | undefined) =>
   preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
 
+/** The document's own `linksJson`: its file links and, in a chat message, its short links. */
+function documentLinksJson(
+  text: string,
+  theme: Theme,
+  options: {
+    readonly shortLinks?: boolean | undefined;
+    readonly variant?: MarkdownStyleVariant | undefined;
+    readonly windowsDrivePaths?: boolean | undefined;
+  },
+): string {
+  const { shortLinks, variant, windowsDrivePaths } = options;
+  const files = markdownLinksJson(
+    preparedForRenderer(text, windowsDrivePaths),
+    fileLinkColor(theme),
+  );
+  if (!shortLinks) return files;
+  const marked = preparedMarkdown(text, true, windowsDrivePaths);
+  return joinLinksJson(shortLinksJson(marked, linkColor(theme, variant)), files);
+}
+
 let prewarmHost: T3MarkdownView | null = null;
 
 /** Pre-parses and pre-lays out non-streaming markdown off the scroll critical path. */
@@ -80,6 +106,7 @@ export function prewarmMarkdown(
   m: MessageResolver,
   options?: {
     readonly splitImages?: boolean;
+    readonly shortLinks?: boolean;
     readonly width?: number;
     readonly windowsDrivePaths?: boolean;
   },
@@ -89,19 +116,23 @@ export function prewarmMarkdown(
   const typography = appAtomRegistry.get(appearanceTypographyAtom);
   const windowsDrivePaths = options?.windowsDrivePaths;
   const styleJson = markdownStyleJson(theme, m, typography, undefined, windowsDrivePaths);
-  const fileColor = fileLinkColor(theme);
   const width = options?.width ?? 0;
+  const prewarm = (markdown: string) =>
+    prewarmHost?.prewarm(
+      preparedForRenderer(markdown, windowsDrivePaths),
+      styleJson,
+      documentLinksJson(markdown, theme, options ?? {}),
+      width,
+    );
   if (options?.splitImages) {
     const parts = markdownParts(text);
     for (const part of parts) {
       if (part.kind !== "markdown" || part.text.trim().length === 0) continue;
-      const prepared = preparedForRenderer(part.text, windowsDrivePaths);
-      prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+      prewarm(part.text);
     }
     return;
   }
-  const prepared = preparedForRenderer(text, windowsDrivePaths);
-  prewarmHost.prewarm(prepared, styleJson, markdownLinksJson(prepared, fileColor), width);
+  prewarm(text);
 }
 
 export type { MarkdownImage };
@@ -121,6 +152,8 @@ export interface MarkdownProps {
   readonly onLinkMenuAction?: (url: string, id: string) => void;
   /** More `linksJson` entries for this document (thread and mention chips), ahead of its file links. */
   readonly linksJson?: string;
+  /** Show a known service's bare URL by a short label, as chat messages do. */
+  readonly shortLinks?: boolean | undefined;
   /** Where the text is drawn, when not on the thread's canvas. */
   readonly variant?: MarkdownStyleVariant;
   /** The host's `windowsDrivePaths` capability; `false` leaves inline `C:\x` as code. */
@@ -173,6 +206,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
         onCite={props.onCite}
         onLinkMenuAction={props.onLinkMenuAction}
         linksJson={props.linksJson}
+        shortLinks={props.shortLinks}
         variant={props.variant}
         windowsDrivePaths={props.windowsDrivePaths}
         onImagePress={props.onImagePress}
@@ -202,6 +236,7 @@ export const Markdown = memo(function Markdown(props: MarkdownProps) {
             citationIndex={index}
             onLinkMenuAction={props.onLinkMenuAction}
             linksJson={props.linksJson}
+            shortLinks={props.shortLinks}
             variant={props.variant}
             windowsDrivePaths={props.windowsDrivePaths}
             onImagePress={props.onImagePress}
@@ -226,6 +261,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   readonly onCite?: MarkdownProps["onCite"];
   readonly onLinkMenuAction?: ((url: string, id: string) => void) | undefined;
   readonly linksJson?: string | undefined;
+  readonly shortLinks?: boolean | undefined;
   readonly variant?: MarkdownStyleVariant | undefined;
   readonly windowsDrivePaths?: boolean | undefined;
   readonly onImagePress?: ((url: string) => void) | undefined;
@@ -242,7 +278,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const preparedText = preparedForRenderer(props.text, props.windowsDrivePaths);
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
-    markdownLinksJson(preparedText, fileLinkColor(theme)),
+    documentLinksJson(props.text, theme, props),
   );
   const {
     citationGroup,

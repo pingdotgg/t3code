@@ -6,6 +6,7 @@ import {
   type OrchestrationMessageContext,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
+import { collectComposerLinks } from "@t3tools/client-runtime/composer-links";
 import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -187,6 +188,22 @@ describe("mobile composer context", () => {
         .filter((token) => token.type === "skill")
         .map((token) => token.source),
     ).toEqual(["$babysit"]);
+  });
+
+  it("makes a chip of a known service's URL once a space ends it, and keeps it after that", () => {
+    const url = "https://github.com/pingdotgg/t3code/pull/1";
+    const chips = (text: string, shown?: ReturnType<typeof collectComposerLinks>) =>
+      composerContextEditorTokens(
+        text,
+        collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
+        composerSkillLabels([]),
+        [],
+        collectComposerLinks(text, shown),
+      ).map(({ type, source }) => [type, source]);
+    expect(chips(`See ${url}`)).toEqual([]);
+    expect(chips(`See ${url} `)).toEqual([["link", url]]);
+    expect(chips(`See ${url}`, collectComposerLinks(`See ${url} `))).toEqual([["link", url]]);
+    expect(chips(`$$\n${url}\n$$\n\n\`${url} \` and [it]( ${url} )`)).toEqual([]);
   });
 
   it("removes deleted payloads but keeps the screenshot linked to a remaining annotation", () => {

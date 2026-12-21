@@ -1,6 +1,8 @@
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { themeColorContrastRatio } from "@t3tools/shared/mobileTheme";
 import { describe, expect, it } from "vite-plus/test";
+import { preparedMarkdown } from "../markdown/markdownDocument.ts";
+import { shortLinksJson } from "../markdown/markdownStyle.ts";
 import {
   mentionedSkills,
   mentionLinkPattern,
@@ -54,6 +56,34 @@ describe("thread link chips", () => {
     );
     expect(live).not.toContain("t3-thread://");
     expect(threadLinkEntries(live, look)).toEqual([]);
+  });
+});
+
+describe("short links", () => {
+  const pull = "https://github.com/pingdotgg/t3code/pull/1";
+  const labels = (markdown: string) =>
+    (
+      JSON.parse(shortLinksJson(preparedMarkdown(markdown, true), "#0000ff") || "[]") as Array<{
+        url: string;
+        pill: { label: string };
+      }>
+    ).map((entry) => [entry.url, entry.pill.label]);
+
+  it("labels a known service's bare URL and leaves every other link alone", () => {
+    const thread = "https://acme.slack.com/archives/C0123ABCD";
+    expect(labels(`Fixed in ${pull}, see (${thread}) and https://example.com/a.`)).toEqual([
+      [pull, "pingdotgg/t3code#1"],
+      [thread, "Slack · acme"],
+    ]);
+  });
+
+  it.each([
+    ["an inline link", `[the fix](${pull}) in ${pull}`],
+    ["an inline link in brackets", `[the fix](<${pull}>)`],
+    ["a reference link", `[the fix][1] in ${pull}\n\n[1]: ${pull}`],
+    ["a reference link in brackets", `[the fix][1]\n\n[1]: <${pull}>`],
+  ])("keeps the text of %s", (_name, markdown) => {
+    expect(labels(markdown)).toEqual([]);
   });
 });
 
