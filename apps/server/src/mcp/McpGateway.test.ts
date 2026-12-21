@@ -812,6 +812,52 @@ it.live("asks for a sign-in when a routed grant is lost, and recovers without a 
   }).pipe(Effect.scoped),
 );
 
+it.effect("limits cold starts to Claude's stdio probe and fallback despite HTTP retries", () =>
+  Effect.gen(function* () {
+    for (const exits of [true, false]) {
+      let starts = 0;
+      const probing = Promise.withResolvers<void>();
+      const route = yield* makeStdioRoute(
+        {
+          name: "files",
+          transport: { type: "stdio", command: "files-mcp", args: [], env: [] },
+          fromClaude: false,
+        },
+        () => {
+          starts++;
+          return {
+            closed: exits,
+            close() {},
+            send() {},
+            initialize: async () => ({}),
+            ask: async () => {
+              if (exits) throw new Error("exited");
+              probing.resolve();
+              return new Promise<never>(() => {});
+            },
+          };
+        },
+        undefined,
+        () => "session",
+        Effect.void,
+      );
+      const post = (method: string) =>
+        route.handle("POST", undefined, new TextEncoder().encode(rpc(method)));
+      if (!exits) {
+        const request = yield* post("server/discover").pipe(Effect.forkChild);
+        yield* Effect.promise(() => probing.promise);
+        yield* TestClock.adjust("31 seconds");
+        yield* Fiber.join(request);
+      }
+      for (let i = 0; i < 4; i++) {
+        for (const method of ["server/discover", "initialize"]) yield* post(method);
+      }
+      assert.equal(starts, exits ? 2 : 1);
+      route.close();
+    }
+  }),
+);
+
 it.effect("replaces empty and partial tool lists when the server finishes loading", () =>
   Effect.gen(function* () {
     for (const initial of [[], [{ name: "early" }]]) {

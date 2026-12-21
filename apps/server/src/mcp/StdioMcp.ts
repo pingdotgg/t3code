@@ -218,6 +218,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     const encode = (message: object) =>
       new TextEncoder().encode(`event: message\ndata: ${JSON.stringify(message)}\n\n`);
     let hello: Message | undefined;
+    let attempted: "server/discover" | "initialize" | undefined;
     let stateless = catalog?.stateless ?? false;
     let handshake: Message["result"];
     let lastHandshake: Message["result"] = catalog?.handshake;
@@ -337,12 +338,14 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         Effect.tap((child) =>
           Effect.gen(function* () {
             // Only refresh lists Claude requested, on the process started for its first call.
+            let removed = false;
             for (const [method, request] of pending) {
               if (!request) continue;
               if (!offers(method)) {
                 pending.delete(method);
                 unrefreshed.delete(pageKey(request));
                 delete pages[pageKey(request)];
+                removed = true;
                 continue;
               }
               calls++;
@@ -360,6 +363,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
                 Effect.forkDetach,
               );
             }
+            if (removed && !pending.size) yield* writes.withPermits(1)(snapshot);
           }),
         ),
         Effect.catch(() =>
@@ -402,7 +406,11 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           hello = message;
           return reply({ result: lastHandshake });
         }
-        // A cache miss uses Claude's actual handshake on the session's only child.
+        // Claude retries HTTP connections in the background. Direct stdio tries discovery
+        // once, then initialize (on the same child unless the probe exited).
+        if (attempted && (discover || attempted === "initialize"))
+          return HttpServerResponse.empty({ status: 502 });
+        attempted = message.method;
         let attempt = live;
         const response = yield* Effect.tryPromise({
           try: (signal) => {
@@ -416,6 +424,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
             Effect.sync(() => {
               // Claude cancels a slow discovery probe before falling back to initialize.
               if (discover && Cause.hasInterruptsOnly(cause)) return;
+              if (attempt && !attempt.closed) attempted = "initialize";
               attempt?.close();
               if (live === attempt) live = undefined;
             }),

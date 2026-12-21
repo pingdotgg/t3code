@@ -57,12 +57,18 @@ const decodeConfig = Schema.decodeUnknownEffect(
 );
 const stringify = Schema.encodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 const decodeCatalog = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Struct({ time: Schema.Number, catalog: Catalog })),
+  Schema.fromJsonString(
+    Schema.Struct({
+      time: Schema.Number,
+      revision: Schema.optionalKey(Schema.String),
+      catalog: Catalog,
+    }),
+  ),
 );
 
 // Claude Code's MCP_DISCOVERY_CACHE_TTL_S default.
 const refreshMs = 15 * 60_000;
-const markerWrites = Semaphore.makeUnsafe(1);
+const catalogWrites = Semaphore.makeUnsafe(1);
 
 function catalogTtl(catalog: typeof Catalog.Type) {
   const results = [catalog.handshake, ...Object.values(catalog.pages).map((page) => page.result)];
@@ -72,6 +78,7 @@ function catalogTtl(catalog: typeof Catalog.Type) {
   return hints.length ? Math.max(refreshMs, Math.min(...hints)) : refreshMs;
 }
 
+const credentialUrl = /^[a-z][\w+.-]*:\/\/[^/]*@/i;
 const credentialName =
   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
 const volatileName =
@@ -191,7 +198,7 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
     const variables = Object.entries(s.env ?? {}).map(([key, value]) => ({
       name: key,
       value,
-      sensitive: true,
+      sensitive: credentialName.test(key),
     }));
     return [
       {
@@ -220,6 +227,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
     eager: ReadonlyArray<string>;
     directory: string;
     unit: string | undefined;
+    cliMarker?: string | undefined;
     spawn: LaunchedChild.Spawn | undefined;
     pid: () => number | undefined;
     track?: (pid: number) => void | (() => void);
@@ -295,6 +303,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         ...source.environment,
         CLAUDE_CODE_SESSION_ID: options.sessionId ?? options.resume,
         ...mcpServerVariableRecord(transport.env),
+        ...(input.cliMarker && { T3CODE_CLAUDE_CLI: input.cliMarker }),
       };
       // Account, backend and tool selection can depend on arbitrary inherited variables.
       const variables = Object.keys(environment)
@@ -342,7 +351,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
                 unit
                   ? [
                       "-c",
-                      'read -r group < "/proc/$1/cgroup" || exit 1; case "$group" in 0::*/"$2") echo $$ > "/sys/fs/cgroup${group#0::}/cgroup.procs" || exit 1;; *) exit 1;; esac; shift 2; exec "$@"',
+                      'target=; while IFS= read -r group; do case "$group" in 0::*/"$2") target="/sys/fs/cgroup${group#0::}/cgroup.procs"; break;; esac; done < "/proc/$1/cgroup"; echo $$ > "$target" || exit 1; shift 2; exec "$@"',
                       "t3-mcp",
                       String(input.pid()),
                       unit,
@@ -359,34 +368,51 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         });
         return connectStdio(child, push);
       };
-      const forget = fs.remove(file).pipe(Effect.ignore);
+      const ensureDirectory = fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
+      let revision = saved?.revision;
+      // A newer session can save a change and clear its marker before our reply arrives.
+      const current = Effect.fn("ClaudeAdapter.catalogCurrent")(function* (
+        expected: string | undefined,
+      ) {
+        return (
+          (yield* readMarker) === expected &&
+          (expected !== undefined || (yield* readCatalog)?.revision === revision)
+        );
+      });
+      const forget = Effect.gen(function* () {
+        if (yield* current(marker)) {
+          yield* fs.remove(file);
+          revision = undefined;
+        }
+      }).pipe(catalogWrites.withPermits(1), Effect.ignore);
       const server = { name, transport, fromClaude };
       let savedTime = saved?.time;
       const save = Effect.fn("ClaudeAdapter.saveCatalog")(function* (
         catalog: typeof Catalog.Type,
-        revision: string | undefined,
+        expected: string | undefined,
         complete: boolean,
       ) {
+        if (!(yield* current(expected))) return yield* Effect.fail("superseded catalog");
         const time =
           complete || savedTime === undefined ? yield* Clock.currentTimeMillis : savedTime;
-        const text = stringify({ time, catalog });
+        const next = NodeCrypto.randomUUID();
+        const text = stringify({ time, revision: next, catalog });
         if (exposesSecret(text, transport, environment, session)) {
-          yield* forget;
+          yield* fs.remove(file, { force: true });
+          revision = undefined;
           return yield* Effect.fail("sensitive catalog");
         }
-        yield* fs.makeDirectory(directory, { recursive: true, mode: 0o700 });
-        const temp = file + "." + NodeCrypto.randomUUID();
+        yield* ensureDirectory;
+        const temp = file + "." + next;
         yield* fs.writeFileString(temp, text, { mode: 0o600, flag: "wx" });
         yield* fs.rename(temp, file);
         savedTime = time;
-        // Other sessions may have received a newer list change during this refresh.
-        if (revision !== undefined)
-          yield* markerWrites.withPermits(1)(
-            Effect.gen(function* () {
-              if ((yield* readMarker) === revision) yield* fs.remove(stale, { force: true });
-            }),
-          );
-      });
+        revision = next;
+        if (expected !== undefined && (yield* readMarker) === expected) {
+          yield* fs.remove(stale, { force: true });
+          if (marker === expected) marker = undefined;
+        }
+      }, catalogWrites.withPermits(1));
       const id = "~" + NodeCrypto.randomUUID();
       const route = yield* makeStdioRoute(
         server,
@@ -395,9 +421,11 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
             if (event.method?.endsWith("/list_changed")) {
               marker = NodeCrypto.randomUUID();
               runFork(
-                fs
-                  .writeFileString(stale, marker, { mode: 0o600 })
-                  .pipe(markerWrites.withPermits(1), Effect.ignore),
+                ensureDirectory.pipe(
+                  Effect.andThen(fs.writeFileString(stale, marker, { mode: 0o600 })),
+                  catalogWrites.withPermits(1),
+                  Effect.ignore,
+                ),
               );
             }
             push(event);
@@ -449,7 +477,7 @@ function exposesSecret(
   const secrets = [
     ...transport.args.flatMap((arg, i, args) => {
       const flag = /^--?[^=]*(?:key|token|password|secret|auth)(?:=(.*))?$/i.exec(arg);
-      return flag ? [flag[1] ?? args[i + 1]] : [];
+      return flag ? [flag[1] ?? args[i + 1]] : credentialUrl.test(arg) ? [arg] : [];
     }),
     session.authorizationHeader.replace(/^Bearer /, ""),
     env.CLAUDE_CODE_SESSION_ID,
@@ -458,9 +486,13 @@ function exposesSecret(
         ? s.transport.headers.flatMap(({ value }) => [value, value.replace(/^Bearer /i, "")])
         : [],
     ) ?? []),
-    ...transport.env.map((v) => v.value),
+    ...transport.env.flatMap(({ sensitive, value }) =>
+      sensitive || !/^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i.test(value)
+        ? [value]
+        : [],
+    ),
     ...Object.entries(env).flatMap(([key, s]) =>
-      s && (credentialName.test(key) || /^\w+:\/\/[^/]*@/.test(s)) ? [s] : [],
+      s && (credentialName.test(key) || credentialUrl.test(s)) ? [s] : [],
     ),
   ];
   return secrets.some((s) => s && text.includes(JSON.stringify(s).slice(1, -1)));
