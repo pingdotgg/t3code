@@ -42,9 +42,12 @@ const desktopApp = (url: string, desktop: Partial<DesktopBridge>, local = {}) =>
   );
 
 /** The updater half of the preload bridge: each action pushes its next state, as Electron does. */
-const updater = (calls: Array<string>) => {
+const updater = (
+  calls: Array<string>,
+  initial: DesktopUpdateState = { ...IDLE_UPDATE_STATE, status: "up-to-date" },
+) => {
   const listeners = new Set<(state: DesktopUpdateState) => void>();
-  let state: DesktopUpdateState = { ...IDLE_UPDATE_STATE, status: "up-to-date" };
+  let state = initial;
   const push = (next: DesktopUpdateState) => {
     state = next;
     for (const listener of listeners) listener(next);
@@ -55,6 +58,11 @@ const updater = (calls: Array<string>) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
+    checkForUpdate: async () => {
+      calls.push("check");
+      push({ ...state, status: "available", availableVersion: "1.1.0" });
+      return { checked: true, state };
+    },
     setUpdateChannel: async (channel, minimumVersion) => {
       calls.push(`track ${channel} ${minimumVersion}`);
       push({ ...state, channel, status: "available", availableVersion: NIGHTLY });
@@ -62,7 +70,7 @@ const updater = (calls: Array<string>) => {
     },
     downloadUpdate: async () => {
       calls.push("download");
-      push({ ...state, status: "downloaded", downloadedVersion: NIGHTLY });
+      push({ ...state, status: "downloaded", downloadedVersion: state.availableVersion });
       return { accepted: true, completed: true, state };
     },
     installUpdate: async (expectedVersion) => {
@@ -126,6 +134,32 @@ it.effect(
         }),
       ),
     ),
+);
+
+const updateCalls: Array<string> = [];
+
+it.effect("Settings → About checks, then downloads, then offers to install an update", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.click(Locator.text("Check for Updates"));
+    yield* play.expect(Locator.text("Update available.")).toExist();
+    yield* play.click(Locator.text("Download"));
+    yield* play.expect(Locator.text("Install")).toExist();
+    assert.deepStrictEqual(updateCalls, ["check", "download"]);
+  }).pipe(Effect.provide(desktopApp("/settings/about", updater(updateCalls, IDLE_UPDATE_STATE)))),
+);
+
+it.effect("the sidebar warns while the Intel build runs on Apple Silicon, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Intel build on Apple Silicon")).toExist();
+  }).pipe(
+    Effect.provide(
+      desktopApp("/", {
+        getUpdateState: async () => ({ ...IDLE_UPDATE_STATE, appArch: "x64" }),
+      }),
+    ),
+  ),
 );
 
 const snapShotCalls: Array<string> = [];

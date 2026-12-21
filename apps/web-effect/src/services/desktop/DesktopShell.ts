@@ -14,7 +14,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../lib/desktop.ts";
 
 export class DesktopShellCallError extends Schema.TaggedError<DesktopShellCallError>()(
   "DesktopShellCallError",
@@ -181,7 +181,12 @@ const makeFor = (bridge: DesktopBridge | undefined) => {
   });
 };
 
-export const layer = Layer.sync(DesktopShell, () => makeFor(desktopBridge));
+export const layer = Layer.effect(
+  DesktopShell,
+  Effect.gen(function* () {
+    return makeFor(yield* DesktopBridgeRef);
+  }),
+);
 
 /** For tests: a fake bridge, or none for the browser build. */
 export const layerFor = (bridge: DesktopBridge | undefined) =>

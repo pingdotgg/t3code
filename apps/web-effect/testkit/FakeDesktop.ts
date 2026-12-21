@@ -25,14 +25,33 @@ export const IDLE_UPDATE_STATE: DesktopUpdateState = {
   canRetry: false,
 };
 
-/** The members every desktop window reads as the app starts: its local backend and updater. */
+const quiet = () => () => {};
+
+/**
+ * The members every desktop window reads as the app starts: its local backend, updater and
+ * window shell, none of which report anything until a story drives them.
+ */
 export const DESKTOP_WINDOW = {
   getLocalEnvironmentEnabled: () => true,
   getLocalEnvironmentBootstraps: () => [],
-  onSnapShotEvent: () => () => {},
+  onSnapShotEvent: quiet,
   listPendingSnapShots: async () => [],
   getUpdateState: async () => IDLE_UPDATE_STATE,
-  onUpdateState: () => () => {},
+  onUpdateState: quiet,
+  onMenuAction: quiet,
+  setTheme: () => Promise.resolve(),
+  onWindowFullscreenStateChange: quiet,
+  getWindowFullscreenState: () => false,
+  onNotificationBadgeClear: quiet,
+  onQuitShortcut: quiet,
+  onTrackpadScrollBegin: quiet,
+  onTrackpadScrollEnd: quiet,
+  webLinks: { onOpen: quiet, setReady: () => Promise.resolve() },
+  appActivation: {
+    onRequest: quiet,
+    setReady: () => Promise.resolve(),
+    complete: () => Promise.resolve(),
+  },
 } satisfies Partial<DesktopBridge>;
 
 /**

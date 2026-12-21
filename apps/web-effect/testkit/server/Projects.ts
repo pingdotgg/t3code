@@ -125,7 +125,22 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
         ?.threadCount ?? 0,
     skippedCount: 0,
   }));
-  return { mutations, approvals, agentSessionScans, agentSessionImports };
+  // The scratch project lives at the server's scratch root, made the first time it is asked for.
+  const scratchEnsures = answer(ctx.host, WS_METHODS.projectsEnsureScratch, () => {
+    const root = ctx.host.serverConfig.scratchWorkspaceRoot;
+    const existing = shell.current().projects.find((row) => row.workspaceRoot === root);
+    if (existing !== undefined) return { projectId: existing.id };
+    const created = project({
+      id: `scratch-${ctx.idPrefix}`,
+      title: "Scratch",
+      workspaceRoot: root ?? "/scratch",
+      createdAt: NOW,
+      updatedAt: NOW,
+    });
+    shell.setProject(created);
+    return { projectId: created.id };
+  });
+  return { mutations, approvals, agentSessionScans, agentSessionImports, scratchEnsures };
 };
 
 export type FakeProjects = ReturnType<typeof install>;
