@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/contracts";
 import { isCompactionCommandMessage, withMessageSenderNote } from "@t3tools/contracts";
 
+import { resolveT3McpToolId } from "@t3tools/shared/t3McpToolPresentation";
 import * as Config from "effect/Config";
 
 export const DEFAULT_HANDOFF_TOKEN_CAP = 16_000;
@@ -173,7 +174,8 @@ export function historicalMessage(
       ].join("\n");
       break;
     case "dynamic_tool":
-      text = `Tool: ${item.toolName ?? "unknown"}`;
+      // ACP can store a display title containing arguments as the tool name.
+      text = `Tool: ${resolveT3McpToolId(item.toolName) ?? "unknown"}`;
       break;
     case "error":
       text = item.failure.message;

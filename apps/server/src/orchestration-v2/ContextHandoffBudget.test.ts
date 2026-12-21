@@ -172,6 +172,16 @@ describe("handoff budget", () => {
     });
     assert.equal(tool?.text, "Tool: t3_thread_read");
     assert.equal(tool?.itemId, base.id);
+    for (const [toolName, expected] of [
+      ["Read /private/notes.txt", "unknown"],
+      ["private_argument", "unknown"],
+      [null, "unknown"],
+      ["t3-code.t3_thread_read", "t3_thread_read"],
+    ] as const) {
+      const summary = historicalMessage({ ...base, type: "dynamic_tool", toolName, input: {} });
+      assert.equal(summary?.text, `Tool: ${expected}`);
+      assert.equal(summary?.itemId, base.id);
+    }
     assert.isNull(
       historicalMessage({
         ...base,
