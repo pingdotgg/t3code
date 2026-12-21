@@ -378,6 +378,17 @@ it.each([true, false])(
   },
 );
 
+it.each([true, false])(
+  "keeps the tags a user typed in their own message (autolinks %s)",
+  (nativeAutolinks) => {
+    const typed =
+      "Replace <Button> with <IconButton> in Array<string>.\n\nWhat does one<br>two do?";
+    // The same text prepared as a reply first must not answer for the user's message.
+    expect(preparedMarkdown(typed, nativeAutolinks)).not.toBe(typed);
+    expect(preparedMarkdown(typed, nativeAutolinks, undefined, true)).toBe(typed);
+  },
+);
+
 describe("a streaming reply", () => {
   const replies = {
     "file links, a fence and a path split across lines": [

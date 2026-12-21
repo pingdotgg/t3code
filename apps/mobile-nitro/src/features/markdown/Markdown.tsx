@@ -68,8 +68,11 @@ const NativeMarkdown = registerView("T3MarkdownView", () => new T3MarkdownView()
 });
 
 // Only the iOS renderer parses with md4c; Android's links bare URLs itself.
-const preparedForRenderer = (text: string, windowsDrivePaths: boolean | undefined) =>
-  preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths);
+const preparedForRenderer = (
+  text: string,
+  windowsDrivePaths: boolean | undefined,
+  variant?: MarkdownStyleVariant,
+) => preparedMarkdown(text, Platform.OS === "ios", windowsDrivePaths, variant === "userBubble");
 
 let prewarmHost: T3MarkdownView | null = null;
 
@@ -239,7 +242,7 @@ const MarkdownText = memo(function MarkdownText(props: {
   const typography = useAppearanceTypography();
   const m = useMessages();
   const styleJson = markdownStyleJson(theme, m, typography, props.variant, props.windowsDrivePaths);
-  const preparedText = preparedForRenderer(props.text, props.windowsDrivePaths);
+  const preparedText = preparedForRenderer(props.text, props.windowsDrivePaths, props.variant);
   const linksJson = joinLinksJson(
     props.linksJson ?? "",
     markdownLinksJson(preparedText, fileLinkColor(theme)),

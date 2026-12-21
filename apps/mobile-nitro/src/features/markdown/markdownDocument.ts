@@ -1039,15 +1039,22 @@ function wholePreparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
+  literalHtml?: boolean,
 ) {
-  const markdown = markdownWithNativeHtml(text);
+  const markdown = literalHtml ? markdownWithHtmlImages(text) : markdownWithNativeHtml(text);
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
   );
 }
 
-function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: boolean) {
+function streamedPreparedMarkdown(
+  nativeAutolinks: boolean,
+  windowsDrivePaths?: boolean,
+  literalHtml?: boolean,
+) {
+  const convertsHtml = (block: string) =>
+    HTML_IMAGE.test(block) || (!literalHtml && markdownHasHtml(block));
   const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
   const prepared = (block: string) =>
     multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
@@ -1055,7 +1062,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     // An `<img>` is rewritten with the link definitions of the whole document, and other HTML can
     // turn into Markdown that reaches other blocks.
     (source) => {
-      if (HTML_IMAGE.test(source) || markdownHasHtml(source)) return null;
+      if (convertsHtml(source)) return null;
       const { markdown, closed } = prepared(source);
       return closed ? { source, markdown } : null;
     },
@@ -1073,11 +1080,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     const blocks = fold(text);
     if (
       blocks === null ||
-      HTML_IMAGE.test(blocks.tail) ||
-      markdownHasHtml(blocks.tail) ||
+      convertsHtml(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
-      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
+      return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths, literalHtml);
     }
     return blocks.finished.markdown + prepared(blocks.tail).markdown;
   });
@@ -1086,20 +1092,20 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
 const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
- * The Markdown the native view is given: HTML as Markdown, multiline file paths as
- * links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
- * reply's finished blocks are prepared once, so while it streams each update prepares only the
- * block still being written.
+ * The Markdown the native view is given. Finished blocks of a reply are prepared once as it streams.
+ * `literalHtml` leaves every tag but `<img>` as typed: a user's own message, as on web, must not
+ * lose a `<Button>` or `<username>` it names.
  */
 export function preparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
+  literalHtml = false,
 ): string {
-  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}`;
+  const key = `${nativeAutolinks}:${windowsDrivePaths !== false}:${literalHtml}`;
   let prepare = preparedByOptions.get(key);
   if (prepare === undefined) {
-    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths);
+    prepare = streamedPreparedMarkdown(nativeAutolinks, windowsDrivePaths, literalHtml);
     preparedByOptions.set(key, prepare);
   }
   return prepare(text);
