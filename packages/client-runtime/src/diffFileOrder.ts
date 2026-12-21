@@ -75,9 +75,10 @@ const COMMENT_LINE = new RegExp(
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
 const DIRECTORY_REQUEST = /(?:^|\/)\.{0,2}$/;
-// Node's lookup order for a relative `require`, with TypeScript sources standing in for the `.js`
-// they emit. An unchanged `.js` that shadows a changed `.json` is not in the diff, so it is missed.
-const REQUIRE_EXTENSIONS = [".js", ".ts", ".tsx", ".json", ".node"];
+// Node's lookup order for a relative `require`, with the sources that compile to `.js` before it: a
+// diff that converts `a.js` to `a.ts`, or `a.ts` to `a.tsx`, also lists the deleted file.
+// An unchanged `.js` that shadows a changed `.json` is not in the diff, so it is missed.
+const REQUIRE_EXTENSIONS = [".tsx", ".ts", ".jsx", ".js", ".json", ".node"];
 const REQUIRE_SUFFIXES = [
   "",
   ...REQUIRE_EXTENSIONS,
