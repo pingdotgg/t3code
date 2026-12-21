@@ -360,8 +360,13 @@ export function keepLeadingWhitespace(
 ): void {
   if (!MAY_KEEP_WHITESPACE.test(source)) return;
   const lineStarts = [0];
-  for (const ending of source.matchAll(LINE_ENDING))
-    lineStarts.push(ending.index + ending[0].length);
+  if (source.includes("\r")) {
+    for (const ending of source.matchAll(LINE_ENDING))
+      lineStarts.push(ending.index + ending[0].length);
+  } else {
+    for (let at = source.indexOf("\n"); at !== -1; at = source.indexOf("\n", at + 1))
+      lineStarts.push(at + 1);
+  }
   const chain: Container[] = indent > 0 ? [{ kind: "indent", indent }] : [];
   visit({ text: source, lineStarts }, node as MarkdownNode, chain, false);
 }
