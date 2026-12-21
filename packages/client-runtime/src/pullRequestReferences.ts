@@ -1,3 +1,5 @@
+import { parseUrl } from "@t3tools/shared/url";
+
 import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
 
 export interface ReferenceAutolinker {
@@ -22,24 +24,35 @@ export function changeRequestReferenceAutolinker(
   return autolinks;
 }
 
+/** The web URL of the repository a change request or issue belongs to. */
+function pageRepositoryUrl(page: {
+  readonly provider: string;
+  readonly url: string;
+}): string | null {
+  const link = sourceControlClients.parseChangeRequestUrl(page.url)?.link;
+  if (link) return link.repositoryUrl;
+  const url = parseUrl(page.url);
+  return (
+    url && (sourceControlClients.find(page.provider)?.repositoryUrlFromPage?.(url, true) ?? null)
+  );
+}
+
 /**
- * Forges link uploads root-relative, as GitCafe's `/api/attachments/<id>`. In a change request
- * body that always means the forge, never a path on the machine rendering it: the repository for
+ * Forges link uploads root-relative, as GitCafe's `/api/attachments/<id>`. In a change request or
+ * issue body that always means the forge, never a path on the machine rendering it: the repository for
  * a host that says so, as GitLab's `/uploads/<secret>/<name>`, otherwise its origin.
  */
 export function resolveChangeRequestMediaUrl(
   url: string,
-  changeRequest: { readonly provider: string; readonly url: string },
+  page: { readonly provider: string; readonly url: string },
 ): string {
   if (!/^\/(?![/\\])/u.test(url)) return url;
-  const repositoryUrl = sourceControlClients
-    .find(changeRequest.provider)
-    ?.isRepositoryRelativePath?.(url)
-    ? sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link.repositoryUrl
-    : undefined;
+  const repositoryUrl = sourceControlClients.find(page.provider)?.isRepositoryRelativePath?.(url)
+    ? pageRepositoryUrl(page)
+    : null;
   try {
-    return repositoryUrl === undefined
-      ? new URL(url, changeRequest.url).href
+    return repositoryUrl === null
+      ? new URL(url, page.url).href
       : `${repositoryUrl.replace(/\/+$/u, "")}${url}`;
   } catch {
     return url;
