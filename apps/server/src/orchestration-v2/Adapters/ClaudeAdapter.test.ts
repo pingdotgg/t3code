@@ -8512,6 +8512,7 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         yield* TestClock.adjust(firedAfter);
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.awaitContinuation(1);
+        assert.isTrue(yield* h.hasPendingBackgroundWork);
         const now = yield* DateTime.now;
         yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 4 });
         if (rescheduled) {

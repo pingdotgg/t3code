@@ -2122,10 +2122,13 @@ export const layerWithOptions = (
 
       // An open connection dies when its network is gone, or when a tunnel (an interface without a
       // hardware address) takes over or ends. It usually lives on between two network cards.
+      // A sandbox can forbid the list, and then no connection counts as dead.
       const isOnNetworkCard = (address: string) =>
-        Object.values(networkInterfaces())
-          .flat()
-          .some((entry) => entry?.address === address && entry.mac !== "00:00:00:00:00:00");
+        Effect.sync(() =>
+          Object.values(networkInterfaces())
+            .flat()
+            .some((entry) => entry?.address === address && entry.mac !== "00:00:00:00:00:00"),
+        ).pipe(Effect.catchCause(() => Effect.succeed(true)));
 
       // After a network change an agent waits minutes for an answer on its dead connection. This runs
       // the idle release now, with its guards for background work and dev servers. The timer it
@@ -3789,7 +3792,8 @@ export const layerWithOptions = (
               if (existing?.runtime.releaseOnNetworkChange && address !== undefined) {
                 const last = existing.internetAddressByThread.get(input.threadId) ?? address;
                 const dead =
-                  last !== address && !(isOnNetworkCard(last) && isOnNetworkCard(address));
+                  last !== address &&
+                  !((yield* isOnNetworkCard(last)) && (yield* isOnNetworkCard(address)));
                 if (dead) {
                   yield* dropIdleConnection(existing, input.threadId);
                   existing = (yield* Ref.get(sessions)).get(key);

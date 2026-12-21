@@ -9891,11 +9891,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               ...(yield* Ref.get(activeTurns)).values(),
               ...(yield* Ref.get(settledTurns)).values(),
             ];
-            const roots = contexts.filter(
-              (context) => context.providerThread.id === providerThread.id,
-            );
             for (const context of contexts) {
-              if (!roots.some((root) => context === root || isDescendantCodexTurn(context, root)))
+              // A parent turn that ended is in neither list while its subagent still runs.
+              if (
+                context.providerThread.id !== providerThread.id &&
+                !isSubagentOfProviderThread(context, providerThread.id)
+              )
                 continue;
               if (yield* turnHasRetainedBackgroundWork(context.nativeTurnId)) return true;
               if (

@@ -17781,6 +17781,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               return true;
             }
+            // From waking up to its first answer, only the turn it asked for shows that Claude works.
+            for (const { retired } of (yield* Ref.get(requestedContinuations)).values()) {
+              if (retired === null) return true;
+            }
             for (const roster of (yield* Ref.get(pendingBackgroundTasksByNativeThread)).values()) {
               if (roster.size > 0) {
                 return true;

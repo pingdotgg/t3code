@@ -1432,6 +1432,8 @@ it.effect.each<{
   readonly shared?: boolean;
   readonly listening?: boolean;
   readonly unmarked?: boolean;
+  readonly working?: boolean;
+  readonly hidden?: boolean;
 }>([
   { outcome: "reopens an idle session", address: "192.168.7.5", reopens: true },
   {
@@ -1448,6 +1450,14 @@ it.effect.each<{
   { outcome: "keeps a session with a dev server", address: "192.168.7.5", listening: true },
   { outcome: "keeps a session not marked for this", address: "192.168.7.5", unmarked: true },
   { outcome: "keeps a session while offline", address: undefined },
+  { outcome: "keeps a session in a sandbox", address: "192.168.7.5", hidden: true },
+  { outcome: "keeps a session that still works", address: "192.168.7.5", working: true },
+  {
+    outcome: "keeps a shared thread that still works",
+    address: "192.168.7.5",
+    shared: true,
+    working: true,
+  },
   { outcome: "unloads its own thread from a shared one", address: "192.168.7.5", shared: true },
 ])("after a network change the next turn $outcome", (row) =>
   Effect.gen(function* () {
@@ -1495,7 +1505,7 @@ it.effect.each<{
         yield* nextTurns;
       }
       const { unloadedNativeThreadIds } = yield* Ref.get(state);
-      assert.deepEqual(unloadedNativeThreadIds, row.shared ? ["idle"] : []);
+      assert.deepEqual(unloadedNativeThreadIds, row.shared && !row.working ? ["idle"] : []);
       assert.equal(openedBeforeExit, row.reopens ? 1 : 0);
     }).pipe(
       Effect.provide(
@@ -1505,6 +1515,10 @@ it.effect.each<{
           ...(!row.shared && { capabilities: ExclusiveCapabilities }),
           runtime: {
             ...(!row.unmarked && { releaseOnNetworkChange: true }),
+            ...(row.working && {
+              hasPendingBackgroundWork: Effect.succeed(true),
+              hasPendingBackgroundWorkForThread: () => Effect.succeed(true),
+            }),
             exited: Effect.map(
               Ref.get(state),
               ({ openCount }) => void (openedBeforeExit = openCount),
@@ -1516,18 +1530,21 @@ it.effect.each<{
         }),
       ),
       Effect.provideService(HostProcess.InternetAddress, Ref.get(address)),
-      Effect.provideService(HostProcess.NetworkInterfaces, () => ({
-        up: Object.entries(row.up ?? { [row.address ?? ""]: "aa:00:00:00:00:03" }).map(
-          ([ip, mac]) => ({
-            address: ip,
-            mac,
-            netmask: "255.255.255.0",
-            family: "IPv4" as const,
-            internal: false,
-            cidr: null,
-          }),
-        ),
-      })),
+      Effect.provideService(HostProcess.NetworkInterfaces, () => {
+        if (row.hidden) throw new Error("Unknown system error 97");
+        return {
+          up: Object.entries(row.up ?? { [row.address ?? ""]: "aa:00:00:00:00:03" }).map(
+            ([ip, mac]) => ({
+              address: ip,
+              mac,
+              netmask: "255.255.255.0",
+              family: "IPv4" as const,
+              internal: false,
+              cidr: null,
+            }),
+          ),
+        };
+      }),
     );
   }),
 );
