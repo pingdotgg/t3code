@@ -151,6 +151,10 @@ describe("V2 preview upgrade", () => {
         [170, "TaskFolderBaseBranch"],
         [171, "DeletedThreadWorktreeIndex"],
         [172, "PullRequestWatchCandidateIndex"],
+        [173, "RunUsageIndexes"],
+        [174, "MessageSwarms"],
+        [175, "SwarmDelivery"],
+        [176, "SwarmSteering"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);

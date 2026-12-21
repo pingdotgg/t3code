@@ -161,27 +161,32 @@ export class SwarmService extends Context.Service<SwarmService, Effect.Success<t
   "t3/orchestration-v2/SwarmService",
 ) {}
 export const layer = Layer.effect(SwarmService, make);
-export const linkRoute = HttpRouter.add(
-  "POST",
-  route,
+export const linkRoute = HttpRouter.use((router) =>
   Effect.gen(function* () {
-    const request = yield* HttpServerRequest.HttpServerRequest;
-    const auth = yield* EnvironmentAuth;
-    const settings = yield* ServerSettingsService;
+    // Read here: request handlers only see the server's own services, not ones given to its routes.
     const service = yield* SwarmService;
-    const client = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
-    if (
-      request.headers.origin !== undefined ||
-      client._tag === "None" ||
-      !client.value.peerLink ||
-      client.value.access === "read-only" ||
-      settings.managedPolicy?.limits?.linkedEnvironments === false
-    )
-      return HttpServerResponse.empty({ status: 403 });
-    const input = yield* request.json.pipe(Effect.orElseSucceed(() => null));
-    const body = yield* service
-      .handle(client.value.sessionId, client.value.access, input)
-      .pipe(Effect.catch((e) => Effect.succeed({ error: e.message })));
-    return HttpServerResponse.jsonUnsafe(body, { headers: { "cache-control": "no-store" } });
+    yield* router.add(
+      "POST",
+      route,
+      Effect.gen(function* () {
+        const request = yield* HttpServerRequest.HttpServerRequest;
+        const auth = yield* EnvironmentAuth;
+        const settings = yield* ServerSettingsService;
+        const client = yield* auth.authenticateMcpClient(request).pipe(Effect.option);
+        if (
+          request.headers.origin !== undefined ||
+          client._tag === "None" ||
+          !client.value.peerLink ||
+          client.value.access === "read-only" ||
+          settings.managedPolicy?.limits?.linkedEnvironments === false
+        )
+          return HttpServerResponse.empty({ status: 403 });
+        const input = yield* request.json.pipe(Effect.orElseSucceed(() => null));
+        const body = yield* service
+          .handle(client.value.sessionId, client.value.access, input)
+          .pipe(Effect.catch((e) => Effect.succeed({ error: e.message })));
+        return HttpServerResponse.jsonUnsafe(body, { headers: { "cache-control": "no-store" } });
+      }),
+    );
   }),
 );
