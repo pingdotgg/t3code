@@ -1,6 +1,7 @@
 import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
+import * as NodeURL from "node:url";
 import * as NodeZlib from "node:zlib";
 
 import {
@@ -140,6 +141,10 @@ const TranscriptRecord = Schema.Struct({
   isSidechain: Schema.optional(Schema.Boolean),
   isMeta: Schema.optional(Schema.Boolean),
   isCompactSummary: Schema.optional(Schema.Boolean),
+  // Antigravity transcript records carry content/created_at/model directly.
+  created_at: Schema.optional(Schema.String),
+  content: Schema.optional(Schema.String),
+  model: Schema.optional(Schema.String),
   message: Schema.optional(TranscriptMessage),
   attachment: Schema.optional(
     Schema.Struct({
@@ -232,6 +237,7 @@ interface AgentSessionTranscriptMetadata {
   readonly providerInstanceId: ProviderInstanceId;
   readonly fallbackSessionId: string;
   readonly lastActiveAtMs: number;
+  readonly initialTitle?: string | undefined;
 }
 
 export interface AgentSessionThreadMessage {
@@ -288,6 +294,9 @@ interface RawCandidate {
     readonly filePath: string;
     readonly mtimeMs: number | null;
     readonly projectRoots?: ReadonlyArray<string> | undefined;
+    readonly cwd?: string | undefined;
+    readonly sessionId?: string | undefined;
+    readonly title?: string | undefined;
   }>;
 }
 
@@ -298,6 +307,9 @@ interface TranscriptCandidate {
   readonly homePath: string;
   readonly identity: TranscriptIdentity;
   readonly projectRoots?: ReadonlyArray<string> | undefined;
+  readonly cwd?: string | undefined;
+  readonly sessionId?: string | undefined;
+  readonly title?: string | undefined;
 }
 
 interface MetadataReadBudget {
@@ -428,7 +440,7 @@ const CODEX_TITLE_PREAMBLE =
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
 function parseCodexThreadNames(contents: string): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
-  for (const line of contents.split("\n")) {
+  for (const line of contents.split("\n").toReversed()) {
     const entry = Option.getOrUndefined(decodeCodexSessionIndexEntry(line));
     const name = entry?.thread_name.trim();
     if (entry !== undefined && name) names.set(entry.id, name);
@@ -605,6 +617,26 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
   return graphemePrefix(line, 100).trim() || undefined;
 }
 
+// Antigravity wraps the user's prompt in `<USER_REQUEST>...</USER_REQUEST>` along with metadata.
+const ANTIGRAVITY_USER_REQUEST = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/;
+
+function antigravityVisibleText(record: DecodedTranscriptRecord): {
+  readonly role: "user" | "assistant";
+  readonly text: string;
+} | null {
+  if (typeof record.content !== "string") return null;
+  if (record.type === "USER_INPUT") {
+    const match = ANTIGRAVITY_USER_REQUEST.exec(record.content);
+    const text = trimBlankLines(match ? (match[1] ?? "") : record.content).trim();
+    return text.length > 0 ? { role: "user", text } : null;
+  }
+  if (record.type === "PLANNER_RESPONSE") {
+    const text = trimBlankLines(record.content).trim();
+    return text.length > 0 ? { role: "assistant", text } : null;
+  }
+  return null;
+}
+
 // Pi keeps abandoned branches in the file; its active branch runs from the last entry to the root.
 function activePiBranch(
   records: ReadonlyArray<DecodedTranscriptRecord>,
@@ -670,12 +702,16 @@ function parseAgentSessionRecords(
       ? ""
       : input.source === "pi"
         ? records.find((record) => record.type === "session")?.id?.trim() || input.fallbackSessionId
-        : (claudeFields.sessionId ?? input.fallbackSessionId);
+        : input.source === "antigravity"
+          ? input.fallbackSessionId
+          : (claudeFields.sessionId ?? input.fallbackSessionId);
   // Pi titles a session by its latest session_info on any branch; an empty name clears it.
   const title =
     input.source === "pi"
       ? records.findLast((record) => record.type === "session_info")?.name?.trim() || null
-      : (claudeFields.title ?? null);
+      : input.source === "antigravity"
+        ? input.initialTitle?.trim() || null
+        : (claudeFields.title ?? null);
   let model = claudeFields.model ?? null;
   let derivedTitle: string | undefined;
   // Names a session whose only request was a bare command, such as `/review`.
@@ -778,6 +814,18 @@ function parseAgentSessionRecords(
   let recordIndex = -1;
   for (const record of input.source === "pi" ? activePiBranch(records) : records) {
     recordIndex += 1;
+    if (input.source === "antigravity") {
+      const visible = antigravityVisibleText(record);
+      if (visible === null) continue;
+      if (record.model?.trim()) model = record.model.trim();
+      retainMessage({
+        role: visible.role,
+        text: visible.text,
+        createdAt: normalizeTimestamp(record.created_at, fallbackTimestamp),
+        codexResponseUser: false,
+      });
+      continue;
+    }
     if (input.source === "pi") {
       if (!isPiConversationRecord(record)) continue;
       const text = extractText(record.message.content);
@@ -921,6 +969,9 @@ function shouldRetainDecodedRecord(
 ): boolean {
   // Any Pi entry can be a link on the active branch.
   if (source === "pi") return true;
+  if (source === "antigravity") {
+    return antigravityVisibleText(record) !== null;
+  }
   if (source === "claudeAgent") {
     if (isHiddenClaudeRecord(record) || claudeRole(record) === undefined) {
       return false;
@@ -1994,6 +2045,216 @@ export const make = Effect.gen(function* () {
     return { transcripts, truncated, operationsUsed: operationBudget - operationsRemaining };
   });
 
+  const resolveAntigravityTranscriptPath = Effect.fnUntraced(function* (
+    storeDir: string,
+    conversationId: string,
+  ) {
+    const logsDir = path.join(storeDir, "brain", conversationId, ".system_generated", "logs");
+    const fullPath = path.join(logsDir, "transcript_full.jsonl");
+    const fullStats = yield* statOption(fullPath);
+    if (
+      Option.isSome(fullStats) &&
+      fullStats.value.type === "File" &&
+      Number(fullStats.value.size) > 0 &&
+      Option.isSome(fullStats.value.mtime)
+    ) {
+      return { filePath: fullPath, stats: fullStats.value };
+    }
+    const compactPath = path.join(logsDir, "transcript.jsonl");
+    const compactStats = yield* statOption(compactPath);
+    if (
+      Option.isSome(compactStats) &&
+      compactStats.value.type === "File" &&
+      Option.isSome(compactStats.value.mtime)
+    ) {
+      return { filePath: compactPath, stats: compactStats.value };
+    }
+    return null;
+  });
+
+  const parseFileUriPath = (uri: string): string | null => {
+    if (!uri.toLowerCase().startsWith("file://")) return null;
+    try {
+      return NodeURL.fileURLToPath(uri);
+    } catch {
+      return null;
+    }
+  };
+
+  const discoverAntigravityTranscripts = Effect.fn(
+    "AgentSessionScanner.discoverAntigravityTranscripts",
+  )(function* (
+    geminiHome: string,
+    providerInstanceId: ProviderInstanceId,
+    operationBudget: number,
+  ) {
+    let operationsRemaining = operationBudget;
+    let truncated = false;
+    const transcripts: Array<TranscriptCandidate> = [];
+    const seenPaths = new Set<string>();
+
+    const addTranscript = Effect.fnUntraced(function* (
+      storeDir: string,
+      conversationId: string,
+      cwd: string,
+      title: string | undefined,
+    ) {
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) {
+        return;
+      }
+      if (operationsRemaining <= 0) {
+        truncated = true;
+        return;
+      }
+      operationsRemaining -= 1;
+      const found = yield* resolveAntigravityTranscriptPath(storeDir, conversationId);
+      if (found === null || seenPaths.has(found.filePath)) return;
+      seenPaths.add(found.filePath);
+      transcripts.push({
+        filePath: found.filePath,
+        mtimeMs: found.stats.mtime.value.getTime(),
+        providerInstanceId,
+        homePath: geminiHome,
+        identity: transcriptIdentity(found.filePath, found.stats),
+        cwd,
+        sessionId: conversationId,
+        ...(title ? { title } : {}),
+      });
+    });
+
+    for (const storeName of ["antigravity", "antigravity-ide"] as const) {
+      const storeDir = path.join(geminiHome, storeName);
+      const dbPath = path.join(storeDir, "conversation_summaries.db");
+      const dbStats = yield* statOption(dbPath);
+      if (Option.isNone(dbStats) || dbStats.value.type !== "File") continue;
+      const rows = yield* Effect.try({
+        try: () => {
+          const database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
+          try {
+            database.exec("PRAGMA busy_timeout = 100");
+            return database
+              .prepare(
+                "SELECT conversation_id, title, workspace_uris, parent_conversation_id FROM conversation_summaries ORDER BY rowid DESC LIMIT ?",
+              )
+              .all(Math.max(operationsRemaining, 0)) as Array<{
+              conversation_id?: unknown;
+              title?: unknown;
+              workspace_uris?: unknown;
+              parent_conversation_id?: unknown;
+            }>;
+          } finally {
+            database.close();
+          }
+        },
+        catch: () => null,
+      }).pipe(Effect.orElseSucceed(() => []));
+      for (const row of rows) {
+        if (operationsRemaining <= 0) {
+          truncated = true;
+          break;
+        }
+        if (
+          typeof row.parent_conversation_id === "string" &&
+          row.parent_conversation_id.trim().length > 0
+        ) {
+          continue;
+        }
+        const conversationId =
+          typeof row.conversation_id === "string" ? row.conversation_id.trim() : "";
+        if (conversationId.length === 0) continue;
+        let cwd: string | null = null;
+        if (typeof row.workspace_uris === "string" && row.workspace_uris.trim().length > 0) {
+          try {
+            const parsed = JSON.parse(row.workspace_uris) as unknown;
+            if (Array.isArray(parsed)) {
+              for (const uri of parsed) {
+                if (typeof uri === "string") {
+                  cwd = parseFileUriPath(uri);
+                  if (cwd !== null) break;
+                }
+              }
+            }
+          } catch {
+            // Skip malformed workspace_uris
+          }
+        }
+        if (cwd === null) continue;
+        const title =
+          typeof row.title === "string" && row.title.trim().length > 0
+            ? row.title.trim()
+            : undefined;
+        yield* addTranscript(storeDir, conversationId, cwd, title);
+      }
+    }
+
+    const cliDir = path.join(geminiHome, "antigravity-cli");
+    const historyPath = path.join(cliDir, "history.jsonl");
+    const historyStats = yield* statOption(historyPath);
+    if (Option.isSome(historyStats) && historyStats.value.type === "File") {
+      const contents = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const file = yield* fileSystem.open(historyPath, { flag: "r" });
+          const size = Number((yield* file.stat).size);
+          const start = Math.max(0, size - MAX_CODEX_SESSION_INDEX_BYTES - 1);
+          yield* file.seek(BigInt(start), "start");
+          const bytes = yield* file.readAlloc(size - start);
+          const text = Option.match(bytes, {
+            onNone: () => "",
+            onSome: (value) => new TextDecoder().decode(value),
+          });
+          return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
+        }),
+      ).pipe(Effect.orElseSucceed(() => ""));
+      const cliConversations = new Map<string, { cwd: string; title: string | undefined }>();
+      for (const line of contents.split("\n")) {
+        if (line.trim().length === 0) continue;
+        try {
+          const entry = JSON.parse(line) as {
+            conversationId?: unknown;
+            workspace?: unknown;
+            display?: unknown;
+          };
+          const conversationId =
+            typeof entry.conversationId === "string" ? entry.conversationId.trim() : "";
+          const cwd = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
+          if (conversationId.length === 0 || cwd.length === 0) continue;
+          const title =
+            typeof entry.display === "string" && entry.display.trim().length > 0
+              ? entry.display.trim().split("\n", 1)[0]?.slice(0, 100)
+              : undefined;
+          if (!cliConversations.has(conversationId)) {
+            cliConversations.set(conversationId, { cwd, title });
+          }
+        } catch {
+          // Skip malformed history lines
+        }
+      }
+      for (const [conversationId, meta] of cliConversations) {
+        yield* addTranscript(cliDir, conversationId, meta.cwd, meta.title);
+      }
+    }
+
+    const byConversationId = new Map<string, TranscriptCandidate>();
+    for (const transcript of transcripts) {
+      const key = transcript.sessionId?.toLowerCase() ?? transcript.filePath;
+      const existing = byConversationId.get(key);
+      if (
+        existing === undefined ||
+        (existing.identity.size === 0 && transcript.identity.size > 0) ||
+        (existing.identity.size > 0 &&
+          transcript.identity.size > 0 &&
+          transcript.mtimeMs > existing.mtimeMs)
+      ) {
+        byConversationId.set(key, transcript);
+      }
+    }
+    return {
+      transcripts: Array.from(byConversationId.values()),
+      truncated,
+      operationsUsed: operationBudget - operationsRemaining,
+    };
+  });
+
   const groupTranscriptsByCwd = Effect.fn("AgentSessionScanner.groupTranscriptsByCwd")(function* (
     source: AgentSessionSource,
     transcripts: ReadonlyArray<TranscriptCandidate>,
@@ -2019,6 +2280,7 @@ export const make = Effect.gen(function* () {
       // Codex is excluded: its first record carries the cwd and the subagent marker, and
       // rollouts imported before subagents were skipped must still be excluded by it.
       const rolloutCwd =
+        transcript.cwd ??
         (source === "codex"
           ? undefined
           : importedByFile.get(`${transcript.providerInstanceId}\0${transcript.filePath}`)
@@ -2026,7 +2288,8 @@ export const make = Effect.gen(function* () {
           (imported) =>
             imported.source.provider === source &&
             sameTranscriptIdentity(imported.source, transcript.identity),
-        )?.cwd ?? (yield* readCwd(source, transcript, budget));
+        )?.cwd ??
+        (yield* readCwd(source, transcript, budget));
       if (rolloutCwd === null || rolloutCwd === false) continue;
       const cwd = yield* projectCwd(rolloutCwd, transcript.projectRoots);
       const key = `${transcript.providerInstanceId}\0${cwd}`;
@@ -2069,7 +2332,7 @@ export const make = Effect.gen(function* () {
       AgentSessionSource,
       Array<{ homePath: string; providerInstanceId: ProviderInstanceId }>
     >();
-    for (const source of ["claudeAgent", "codex", "pi"] as const) {
+    for (const source of ["claudeAgent", "codex", "pi", "antigravity"] as const) {
       const instances: Array<{
         readonly instanceId: ProviderInstanceId;
         readonly config: ProviderInstanceConfig;
@@ -2099,7 +2362,7 @@ export const make = Effect.gen(function* () {
       const homes: Array<{ homePath: string; providerInstanceId: ProviderInstanceId }> = [];
       const seenHomes = new Set<string>();
       for (const { instanceId, config: instance } of instances) {
-        const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME") => {
+        const environmentHome = (name: "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GEMINI_HOME") => {
           const configured = instance.environment?.findLast(
             (variable) => variable.name === name,
           )?.value;
@@ -2107,7 +2370,12 @@ export const make = Effect.gen(function* () {
         };
 
         let homePath: string;
-        if (source === "pi") {
+        if (source === "antigravity") {
+          const geminiHome = environmentHome("GEMINI_HOME")?.trim();
+          homePath = geminiHome
+            ? path.resolve(expandHomePath(geminiHome, homeDir))
+            : path.join(homeDir, ".gemini");
+        } else if (source === "pi") {
           const environment = yield* mergeProviderInstanceEnvironment(
             instance.environment,
             hostEnvironment,
@@ -2183,7 +2451,9 @@ export const make = Effect.gen(function* () {
           ? discoverClaudeTranscripts
           : source === "codex"
             ? discoverCodexTranscripts
-            : discoverPiTranscripts;
+            : source === "antigravity"
+              ? discoverAntigravityTranscripts
+              : discoverPiTranscripts;
       const shares = splitOperationBudget(MAX_DISCOVERY_OPERATIONS_PER_SOURCE, homes.length);
       const discovered: Array<{
         readonly transcripts: ReadonlyArray<TranscriptCandidate>;
@@ -2619,11 +2889,17 @@ export const make = Effect.gen(function* () {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
 
-          if (Option.isNone(snapshot.cwd)) {
+          const resolvedCwd =
+            candidate.source === "antigravity" && transcript.cwd !== undefined
+              ? transcript.cwd
+              : Option.isSome(snapshot.cwd)
+                ? snapshot.cwd.value
+                : transcript.cwd;
+          if (resolvedCwd === undefined) {
             return Option.some<AgentSessionRecentThread>({ _tag: "Skipped" });
           }
           const expandedCwd = expandHomePath(
-            yield* projectCwd(snapshot.cwd.value, transcript.projectRoots),
+            yield* projectCwd(resolvedCwd, transcript.projectRoots),
             homeDir,
           );
           if (!path.isAbsolute(expandedCwd) || !(yield* belongsToRoot(path.resolve(expandedCwd)))) {
@@ -2644,13 +2920,16 @@ export const make = Effect.gen(function* () {
             {
               source: candidate.source,
               providerInstanceId: candidate.providerInstanceId,
-              fallbackSessionId: path.basename(
-                transcript.filePath,
-                isCompressedTranscript(transcript.filePath)
-                  ? COMPRESSED_TRANSCRIPT_SUFFIX
-                  : ".jsonl",
-              ),
+              fallbackSessionId:
+                transcript.sessionId ??
+                path.basename(
+                  transcript.filePath,
+                  isCompressedTranscript(transcript.filePath)
+                    ? COMPRESSED_TRANSCRIPT_SUFFIX
+                    : ".jsonl",
+                ),
               lastActiveAtMs: transcript.mtimeMs,
+              initialTitle: transcript.title,
             },
             inheritedRecords === null
               ? snapshot.records
