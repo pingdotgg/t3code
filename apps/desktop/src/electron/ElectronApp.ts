@@ -7,6 +7,8 @@ import * as Scope from "effect/Scope";
 
 import * as Electron from "electron";
 
+import { relaunchApp } from "./relaunchApp.ts";
+
 export interface ElectronAppMetadata {
   readonly appVersion: string;
   readonly appPath: string;
@@ -181,7 +183,7 @@ export const make = ElectronApp.of({
   }),
   relaunch: Effect.fn("ElectronApp.relaunch")(function (options) {
     return Effect.sync(() => {
-      Electron.app.relaunch(options);
+      relaunchApp(options);
     });
   }),
   setPath: Effect.fn("ElectronApp.setPath")(function (name, path) {

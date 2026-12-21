@@ -405,6 +405,11 @@ function getAutoUpdateDisabledReason(args: {
   return null;
 }
 
+const elevationBlockedMessage = (installerPath: string) =>
+  m(
+    msg`T3 Code can't get administrator rights in this session. Quit T3 Code, open it again from your app menu, then install the update. Or run this in a terminal: ${{ command: `sudo dpkg -i '${installerPath}'` }}`,
+  );
+
 const trackLabel = (channel: DesktopUpdateChannel) =>
   channel === "nightly" ? "Nightly" : "Stable";
 
@@ -1159,6 +1164,13 @@ export const make = Effect.gen(function* () {
           return { accepted: true, completed: false, failed: false };
         }).pipe(
           Effect.catchTags({
+            ElectronUpdaterElevationBlockedError: Effect.fn(
+              "desktop.updates.handleElevationBlocked",
+            )(function* (error) {
+              yield* recoverFailedInstall(elevationBlockedMessage(error.installerPath));
+              yield* logUpdaterError(error.message, { errorTag: error._tag });
+              return { accepted: true, completed: false, failed: true };
+            }),
             ElectronUpdaterQuitAndInstallError: Effect.fn("desktop.updates.handleInstallFailure")(
               function* (error) {
                 yield* recoverFailedInstall(error.message);

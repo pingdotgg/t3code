@@ -18,15 +18,10 @@ import {
   MacUpdater,
 } from "electron-updater";
 
+import { CLOSE_INHERITED_FDS_THEN_EXEC, relaunchApp } from "./relaunchApp.ts";
+
 type AutoUpdater = typeof autoUpdater;
 type SpawnLog = (cmd: string, args?: Array<string>, ...rest: Array<unknown>) => Promise<boolean>;
-
-// Electron holds the AppImage runtime's keepalive pipe and some files without O_CLOEXEC; a
-// relaunched AppImage inherits them, so old runtimes and FUSE mounts never exit. bash (AppRun
-// already needs it; dash cannot close multi-digit fds) closes them before exec'ing the AppImage.
-// -p skips BASH_ENV and exported functions in the helper only; the AppImage still receives both.
-const CLOSE_INHERITED_FDS_THEN_EXEC =
-  'for fd in /proc/self/fd/*; do fd=${fd##*/}; case $fd in *[!0-9]*|[012]) ;; *) eval "exec $fd>&-" ;; esac; done; exec "$@"';
 
 const relaunchWithoutInheritedDescriptors = (updater: AppImageUpdater) => {
   const spawnLog = (AppImageUpdater.prototype as unknown as { spawnLog: SpawnLog }).spawnLog;
@@ -44,7 +39,6 @@ interface DebUpdaterInternals {
   readonly installerPath: string | null;
   readonly downloadedUpdateHelper: { readonly downloadedFileInfo: unknown } | null;
   quitAndInstallCalled: boolean;
-  readonly app: { relaunch: () => void };
   readonly _logger: {
     info: (message: string) => void;
     warn: (message: string) => void;
@@ -58,17 +52,12 @@ interface DebUpdaterInternals {
   doInstall: (options: { readonly isForceRunAfter: boolean }) => boolean;
 }
 
-// Chromium sets no_new_privs on the main process, which neuters setuid helpers: pkexec exits 127
-// ("must be setuid root") and sudo fails the same way, without ever prompting. Detect that here
-// so the failure names the manual install instead of a bare exit code.
-export const runsWithNoNewPrivs = (procSelfStatus: string): boolean =>
-  /^NoNewPrivs:\s*1\s*$/mu.test(procSelfStatus);
-
-const processRunsWithNoNewPrivs = (): boolean => {
-  if (process.platform !== "linux") return false;
-  if (typeof process.getuid !== "function" || process.getuid() === 0) return false;
+// pkexec and sudo are setuid, so they always fail in a process that has no_new_privs. Electron's
+// app.relaunch() sets it; builds that still relaunched that way hand it to the update they start.
+const cannotElevate = (): boolean => {
+  if (process.getuid?.() === 0) return false;
   try {
-    return runsWithNoNewPrivs(NodeFS.readFileSync("/proc/self/status", "utf8"));
+    return /^NoNewPrivs:\s*1$/mu.test(NodeFS.readFileSync("/proc/self/status", "utf8"));
   } catch {
     return false;
   }
@@ -126,11 +115,6 @@ const installDebInBackground = async (
   if (!updater.hasCommand("dpkg") && !updater.hasCommand("apt")) {
     throw new Error("Neither dpkg nor apt command found. Cannot install .deb package.");
   }
-  if (processRunsWithNoNewPrivs()) {
-    throw new Error(
-      `Cannot elevate privileges to install ${installerPath}: this process runs with no_new_privs, so pkexec and sudo cannot work. Install it from a terminal with: sudo dpkg -i ${installerPath}`,
-    );
-  }
   // Only the first command is recorded: the runner never throws, so upstream's fallback never runs.
   let install: Array<string> | undefined;
   DebUpdater.installWithCommandRunner(
@@ -155,8 +139,8 @@ const installDebInBackground = async (
     updater.quitAndInstallCalled = false;
   }
   // The package is installed; let electron-updater's own quitAndInstall relaunch and quit.
-  updater.doInstall = function ({ isForceRunAfter }) {
-    if (isForceRunAfter) this.app.relaunch();
+  updater.doInstall = ({ isForceRunAfter }) => {
+    if (isForceRunAfter) relaunchApp();
     return true;
   };
   try {
@@ -206,10 +190,20 @@ export class ElectronUpdaterQuitAndInstallError extends Schema.TaggedError<Elect
   }
 }
 
+export class ElectronUpdaterElevationBlockedError extends Schema.TaggedError<ElectronUpdaterElevationBlockedError>()(
+  "ElectronUpdaterElevationBlockedError",
+  { installerPath: Schema.String },
+) {
+  override get message(): string {
+    return `Cannot install ${this.installerPath}: no_new_privs is set on this process, so pkexec and sudo cannot elevate.`;
+  }
+}
+
 export const ElectronUpdaterError = Schema.Union([
   ElectronUpdaterCheckForUpdatesError,
   ElectronUpdaterDownloadUpdateError,
   ElectronUpdaterQuitAndInstallError,
+  ElectronUpdaterElevationBlockedError,
 ]);
 export type ElectronUpdaterError = typeof ElectronUpdaterError.Type;
 
@@ -233,7 +227,10 @@ export class ElectronUpdater extends Context.Service<
     readonly quitAndInstall: (options: {
       readonly isSilent: boolean;
       readonly isForceRunAfter: boolean;
-    }) => Effect.Effect<void, ElectronUpdaterQuitAndInstallError>;
+    }) => Effect.Effect<
+      void,
+      ElectronUpdaterQuitAndInstallError | ElectronUpdaterElevationBlockedError
+    >;
     readonly on: <Args extends ReadonlyArray<unknown>>(
       eventName: string,
       listener: (...args: Args) => void,
@@ -395,13 +392,33 @@ export const make = ElectronUpdater.of({
     isSilent,
     isForceRunAfter,
   }) {
-    return Effect.suspend(() => {
-      const channel = autoUpdater.channel;
-      if (autoUpdater instanceof AppImageUpdater) relaunchWithoutInheritedDescriptors(autoUpdater);
-      if (autoUpdater instanceof DebUpdater) {
-        const updater = autoUpdater as unknown as DebUpdaterInternals;
-        return Effect.tryPromise({
-          try: () => installDebInBackground(updater, isSilent, isForceRunAfter),
+    return Effect.suspend(
+      (): Effect.Effect<
+        void,
+        ElectronUpdaterQuitAndInstallError | ElectronUpdaterElevationBlockedError
+      > => {
+        const channel = autoUpdater.channel;
+        if (autoUpdater instanceof AppImageUpdater)
+          relaunchWithoutInheritedDescriptors(autoUpdater);
+        if (autoUpdater instanceof DebUpdater) {
+          const updater = autoUpdater as unknown as DebUpdaterInternals;
+          const { installerPath } = updater;
+          if (installerPath !== null && cannotElevate()) {
+            return Effect.fail(new ElectronUpdaterElevationBlockedError({ installerPath }));
+          }
+          return Effect.tryPromise({
+            try: () => installDebInBackground(updater, isSilent, isForceRunAfter),
+            catch: (cause) =>
+              new ElectronUpdaterQuitAndInstallError({
+                channel,
+                isSilent,
+                isForceRunAfter,
+                cause,
+              }),
+          });
+        }
+        return Effect.try({
+          try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
           catch: (cause) =>
             new ElectronUpdaterQuitAndInstallError({
               channel,
@@ -410,18 +427,8 @@ export const make = ElectronUpdater.of({
               cause,
             }),
         });
-      }
-      return Effect.try({
-        try: () => autoUpdater.quitAndInstall(isSilent, isForceRunAfter),
-        catch: (cause) =>
-          new ElectronUpdaterQuitAndInstallError({
-            channel,
-            isSilent,
-            isForceRunAfter,
-            cause,
-          }),
-      });
-    });
+      },
+    );
   }),
   on: Effect.fn("ElectronUpdater.on")(function (eventName, listener) {
     const eventTarget = autoUpdater as unknown as {
