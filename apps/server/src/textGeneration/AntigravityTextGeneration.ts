@@ -16,6 +16,7 @@ import {
   applyAntigravityAcpModelSelection,
 } from "../provider/acp/AntigravityAcpSupport.ts";
 import { removeAntigravitySessionFiles } from "../provider/acp/AntigravitySessionFiles.ts";
+import { watchAntigravityPromptOutcome } from "../provider/acp/AntigravityTurnOutcome.ts";
 import {
   ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE,
   isAntigravitySignInRequiredError,
@@ -56,12 +57,24 @@ type AntigravityTextRuntime = Pick<
   | "handleUnknownExtRequest"
 >;
 
+export interface AntigravityIsolatedRuntime {
+  readonly geminiHome: string;
+  readonly makeRuntime: (
+    cwd: string,
+  ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
+}
+
 export interface AntigravityTextGenerationOptions {
   readonly profileDirectory: string;
   readonly defaultModel?: Effect.Effect<string | undefined>;
   readonly makeRuntime: (
     cwd: string,
   ) => Effect.Effect<AntigravityTextRuntime, AcpError | ProviderSetupError, Scope.Scope>;
+  readonly prepareIsolatedRuntime?: () => Effect.Effect<
+    AntigravityIsolatedRuntime,
+    AcpError | ProviderSetupError,
+    Scope.Scope
+  >;
   readonly withProcess: <A, E, R>(
     stop: Effect.Effect<void>,
     task: Effect.Effect<A, E, R>,
@@ -101,18 +114,21 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
     return true;
   });
 
-  const available = isAntigravityTextGenerationAvailable(options.profileDirectory).pipe(
-    Effect.provideService(FileSystem.FileSystem, fs),
-    Effect.provideService(Path.Path, path),
-  );
-
   const runAntigravityJson = Effect.fn("AntigravityTextGeneration.runJson")(
     function* <S extends Schema.Top>(input: TextGenerationOperations.Request<S>) {
       const { operation } = input;
       const scope = yield* Scope.make();
       yield* Effect.addFinalizer((exit) => Scope.close(scope, exit));
       const helper = Effect.gen(function* () {
-        if (!(yield* available)) {
+        const isolated = options.prepareIsolatedRuntime
+          ? yield* options.prepareIsolatedRuntime()
+          : undefined;
+        const geminiHome = isolated?.geminiHome ?? options.profileDirectory;
+        const available = yield* isAntigravityTextGenerationAvailable(geminiHome).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+        );
+        if (!available) {
           return yield* new TextGenerationError({
             operation,
             detail:
@@ -133,8 +149,9 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
           ),
         );
 
+        const makeRuntime = isolated?.makeRuntime ?? options.makeRuntime;
         const rawResult = yield* Effect.gen(function* () {
-          const runtime = yield* options.makeRuntime(cwd);
+          const runtime = yield* makeRuntime(cwd);
           yield* runtime.getEvents().pipe(
             Stream.runForEach((event) =>
               event._tag === "EventStreamBarrier"
@@ -252,16 +269,28 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
               }
             }
 
+            // Use profileDirectory rather than isolated.geminiHome because antigravityManagedPath rejects symlinks.
+            const checkOutcome = yield* watchAntigravityPromptOutcome(
+              options.profileDirectory,
+              sessionId,
+            );
             const prompt = runtime.prompt({
               prompt: [
                 {
                   type: "text",
-                  text: [
-                    "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
-                    "Return only the requested JSON object.",
-                    "",
-                    input.prompt,
-                  ].join("\n"),
+                  text: (input.plainText
+                    ? [
+                        "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
+                        "",
+                        input.prompt,
+                      ]
+                    : [
+                        "Use only the input below. Do not use tools, read or write files, run commands, or ask questions.",
+                        "Return only the requested JSON object.",
+                        "",
+                        input.prompt,
+                      ]
+                  ).join("\n"),
                 },
               ],
             });
@@ -275,10 +304,23 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             if (yield* Deferred.isDone(rejected)) {
               return yield* Deferred.await(rejected);
             }
+            const outcome = yield* checkOutcome(result);
+            if (outcome !== undefined && outcome !== "completed") {
+              return yield* new TextGenerationError({
+                operation,
+                detail: outcome.failure.message,
+              });
+            }
             if (result.stopReason === "cancelled") {
               return yield* new TextGenerationError({
                 operation,
                 detail: "Antigravity text generation was cancelled.",
+              });
+            }
+            if (result.stopReason !== "end_turn") {
+              return yield* new TextGenerationError({
+                operation,
+                detail: `Antigravity text generation stopped with reason "${result.stopReason}".`,
               });
             }
             return (yield* Ref.get(output)).trim();
@@ -296,6 +338,9 @@ export const makeAntigravityTextGeneration = Effect.fn("makeAntigravityTextGener
             operation,
             detail: "Antigravity returned empty text generation output.",
           });
+        }
+        if (input.plainText) {
+          return rawResult as S["Type"];
         }
         return yield* TextGenerationOperations.decodeJsonReply(input, "Antigravity", rawResult);
       }).pipe(

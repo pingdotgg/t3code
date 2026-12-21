@@ -57,7 +57,6 @@ import {
   AntigravityProviderCapabilities,
   antigravityServesT3Code,
   antigravitySessionMode,
-  isAntigravityTextGenerationAvailable,
   legacyAntigravityFamily,
   OPEN_MODEL_ACCESS_RELEASE,
 } from "../acp/AntigravityConfig.ts";
@@ -72,9 +71,11 @@ import {
   antigravityAuthUsesBrowser,
   buildAntigravityAcpSpawnInput,
   isAntigravitySignInRequiredError,
+  prepareAntigravityIsolatedProfile,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
   type AntigravityAuthConfig,
+  type AntigravityProfile,
 } from "../antigravityAuthSupport.ts";
 import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
 import type * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
@@ -622,10 +623,21 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
+    const mapProfilePreparationError = (cause: AcpErrors.AcpTransportError) =>
+      isNodeRuntimeUnavailableError(cause.cause)
+        ? new ProviderSetupError({
+            instanceId,
+            operation: "start",
+            detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
+            cause,
+          })
+        : cause;
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      isolatedProfile?: AntigravityProfile,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -654,33 +666,33 @@ export const AntigravityDriver: ProviderDriver<
             }),
         ),
       );
-      const profile = yield* prepareAntigravityProfile({
-        profileDirectory,
-        baseEnv: processEnvironment,
-        auth,
-        userHome,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError((cause) =>
-          isNodeRuntimeUnavailableError(cause.cause)
-            ? new ProviderSetupError({
-                instanceId,
-                operation: "start",
-                detail: nodeRuntimeUnavailableMessage("Antigravity sign-in"),
-                cause,
-              })
-            : cause,
-        ),
-      );
+      const profile =
+        isolatedProfile ??
+        (yield* prepareAntigravityProfile({
+          profileDirectory,
+          baseEnv: processEnvironment,
+          platform: hostPlatform,
+          auth,
+          userHome,
+        }).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.mapError(mapProfilePreparationError),
+        ));
       // Read after the profile is prepared: on Windows that copies the user's current mcp_config.json.
-      const { readAntigravityProfileMcpNames } = yield* loadAcpSupport;
-      const profileMcpNames = yield* readAntigravityProfileMcpNames(profileDirectory).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.orElseSucceed((): ReadonlyArray<string> => []),
-      );
+      const profileMcpNames =
+        isolatedProfile !== undefined
+          ? []
+          : yield* loadAcpSupport.pipe(
+              Effect.flatMap(({ readAntigravityProfileMcpNames }) =>
+                readAntigravityProfileMcpNames(profileDirectory).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.orElseSucceed((): ReadonlyArray<string> => []),
+                ),
+              ),
+            );
       const logFile =
         profileMcpLogFile === undefined
           ? undefined
@@ -755,8 +767,9 @@ export const AntigravityDriver: ProviderDriver<
       | { readonly identity: ExternalExecutableIdentity; readonly version: string }
       | undefined;
 
-    const makeRuntime = Effect.fn("AntigravityDriver.makeRuntime")(function* (
+    const makeRuntimeForProfile = Effect.fn("AntigravityDriver.makeRuntime")(function* (
       input: AntigravityAdapterRuntimeInput,
+      isolatedProfile?: AntigravityProfile,
     ): Effect.fn.Return<
       AcpSessionRuntime.AcpSessionRuntime["Service"],
       AcpErrors.AcpError | ProviderSetupError,
@@ -771,6 +784,7 @@ export const AntigravityDriver: ProviderDriver<
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        isolatedProfile,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
@@ -818,6 +832,8 @@ export const AntigravityDriver: ProviderDriver<
           ),
       };
     });
+
+    const makeRuntime = (input: AntigravityAdapterRuntimeInput) => makeRuntimeForProfile(input);
 
     const makeDisposableRuntime = Effect.fn("AntigravityDriver.makeDisposableRuntime")(function* (
       input: Pick<AntigravityAcpRuntimeInput, "onAuthorizationUrl">,
@@ -1168,11 +1184,7 @@ export const AntigravityDriver: ProviderDriver<
           Effect.catch(() => Effect.logWarning("Could not save Antigravity permission modes.")),
         ),
       ...(rememberedMetadata ? { rememberedMetadata } : {}),
-      supportsTextGeneration: isAntigravityTextGenerationAvailable(profileDirectory).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-        Effect.orElseSucceed(() => false),
-      ),
+      supportsTextGeneration: Effect.succeed(true),
     }).pipe(
       Effect.mapError(
         (cause) =>
@@ -1266,6 +1278,39 @@ export const AntigravityDriver: ProviderDriver<
                 cwd,
                 mcpServers: [],
               }),
+            prepareIsolatedRuntime: Effect.fn("AntigravityDriver.prepareIsolatedRuntime")(
+              function* () {
+                if (authConfigIssue !== null) {
+                  return yield* new ProviderSetupError({
+                    instanceId,
+                    operation: "configure",
+                    detail: authConfigIssue,
+                  });
+                }
+                const isolatedProfile = yield* prepareAntigravityIsolatedProfile({
+                  profileDirectory,
+                  baseEnv: processEnvironment,
+                  platform: hostPlatform,
+                  auth,
+                }).pipe(
+                  Effect.provideService(FileSystem.FileSystem, fileSystem),
+                  Effect.provideService(Path.Path, path),
+                  Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+                  Effect.mapError(mapProfilePreparationError),
+                );
+                return {
+                  geminiHome: isolatedProfile.geminiHome,
+                  makeRuntime: (cwd) =>
+                    makeRuntimeForProfile(
+                      {
+                        cwd,
+                        mcpServers: [],
+                      },
+                      isolatedProfile,
+                    ),
+                };
+              },
+            ),
           }),
         ),
       ),

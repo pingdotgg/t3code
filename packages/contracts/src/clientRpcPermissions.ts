@@ -94,6 +94,11 @@ export const CLIENT_GUARDED_RPC_SCOPES = {
   [WS_METHODS.homeWidgetsApplyEdits]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRunNow]: AuthOrchestrationOperateScope,
   [WS_METHODS.scheduledTasksRotateWebhookToken]: AuthOrchestrationOperateScope,
+  [WS_METHODS.warmUpSetPrompt]: AuthOrchestrationOperateScope,
+  [WS_METHODS.warmUpUpsertEntry]: AuthOrchestrationOperateScope,
+  [WS_METHODS.warmUpDeleteEntry]: AuthOrchestrationOperateScope,
+  [WS_METHODS.warmUpSetAllSelected]: AuthOrchestrationOperateScope,
+  [WS_METHODS.warmUpRunNow]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: AuthOrchestrationOperateScope,
   // An answer, a resume and a cancel each decide what a run's agents do next.
   [WS_METHODS.workflowsAnswer]: AuthOrchestrationOperateScope,

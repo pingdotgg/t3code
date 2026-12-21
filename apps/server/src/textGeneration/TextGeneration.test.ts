@@ -350,5 +350,17 @@ it.effect.each(["openrouter", "opencode"] as const)(
       expect(failure.detail).toMatch(
         /^Review guides need a coding agent that can read the checkout/,
       );
+
+      const warmUpFailure = yield* Effect.flip(
+        (yield* serviceWith([instance])).generateWarmUp({
+          cwd: "/tmp",
+          prompt: "Reply with OK.",
+          modelSelection: { instanceId: claude, model: "claude-haiku-4-5" },
+        }),
+      );
+      expect(warmUpFailure.operation).toBe("generateWarmUp");
+      expect(warmUpFailure.detail).toBe(
+        "Warm-up must invoke provider instances directly without fallback.",
+      );
     }),
 );

@@ -34,6 +34,7 @@ export type SettingsPath =
   | "/settings/browser"
   | "/settings/devices"
   | "/settings/scheduled-tasks"
+  | "/settings/warm-up"
   | "/settings/source-control"
   | "/settings/worktrees"
   | "/settings/connections"
@@ -116,6 +117,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/browser": msg("Browser"),
   "/settings/devices": msg("Devices"),
   "/settings/scheduled-tasks": msg("Scheduled tasks"),
+  "/settings/warm-up": msg("Warm-up"),
   "/settings/tools": msg("Tools"),
   "/settings/plugins": msg("Plugins"),
   "/settings/source-control": msg("Source control & issues"),
@@ -168,6 +170,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
       "/settings/browser",
       "/settings/devices",
       "/settings/scheduled-tasks",
+      "/settings/warm-up",
     ],
   },
   {
@@ -1319,6 +1322,16 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/scheduled-tasks",
   },
   {
+    id: "warm-up",
+    title: msg("Warm-up"),
+    to: "/settings/warm-up",
+    scope: "environment",
+    environmentOnly: true,
+    searchTerms: [
+      msg("warm up ping provider account quota 5 hour rolling window startup schedule"),
+    ],
+  },
+  {
     id: "mcp-servers",
     title: msg("MCP servers"),
     to: "/settings/tools",
@@ -1784,6 +1797,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/access": "connections",
   "/settings/secrets": null,
   "/settings/scheduled-tasks": null,
+  "/settings/warm-up": null,
   "/settings/tools": null,
   "/settings/plugins": null,
   "/settings/maintenance": null,

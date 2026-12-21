@@ -93,36 +93,104 @@ const ClaudeOutputMessage = Schema.Struct({
 });
 const isClaudeOutputEnvelope = Schema.is(ClaudeOutputEnvelope);
 
+const ClaudePlainTextEnvelope = Schema.Struct({
+  result: Schema.String,
+});
+const ClaudePlainTextMessage = Schema.Struct({
+  type: Schema.String,
+  result: Schema.optionalKey(Schema.String),
+});
+const isClaudePlainTextEnvelope = Schema.is(ClaudePlainTextEnvelope);
+
 const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeClaudeOutput = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Union([ClaudeOutputEnvelope, Schema.Array(ClaudeOutputMessage)])),
 );
+const decodeClaudePlainTextOutput = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Union([ClaudePlainTextEnvelope, Schema.Array(ClaudePlainTextMessage)]),
+  ),
+);
+
+const CLAUDE_TERMINAL_ERROR_REASONS = new Set([
+  "aborted_tools",
+  "aborted_streaming",
+  "api_error",
+  "malformed_tool_use_exhausted",
+  "budget_exhausted",
+  "structured_output_retry_exhausted",
+  "tool_deferred_unavailable",
+  "turn_setup_failed",
+  "blocking_limit",
+  "rapid_refill_breaker",
+  "prompt_too_long",
+  "image_error",
+  "model_error",
+]);
 
 // Only `success` results carry `result`; error subtypes such as
 // error_max_structured_output_retries report through `errors` instead.
-const ClaudeErrorResult = Schema.Struct({
-  is_error: Schema.Literal(true),
-  result: Schema.optionalKey(Schema.String),
-  errors: Schema.optionalKey(Schema.Array(Schema.String)),
+const ClaudeResultEnvelope = Schema.Struct({
+  type: Schema.optionalKey(Schema.String),
+  subtype: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  is_error: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  api_error_status: Schema.optionalKey(Schema.NullOr(Schema.Number)),
+  terminal_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  result: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  errors: Schema.optionalKey(Schema.NullOr(Schema.Array(Schema.String))),
 });
-const isClaudeErrorResult = Schema.is(ClaudeErrorResult);
+const isClaudeResultEnvelope = Schema.is(ClaudeResultEnvelope);
 const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+function claudeResultErrorDetail(message: typeof ClaudeResultEnvelope.Type): string | undefined {
+  if (message.type !== undefined && message.type !== "result") {
+    return undefined;
+  }
+  const hasErrorSubtype = typeof message.subtype === "string" && message.subtype !== "success";
+  const hasApiErrorStatus =
+    typeof message.api_error_status === "number" && message.api_error_status >= 400;
+  const hasTerminalError =
+    typeof message.terminal_reason === "string" &&
+    CLAUDE_TERMINAL_ERROR_REASONS.has(message.terminal_reason);
+  // error_during_execution mixes CLI telemetry into the list.
+  const filteredErrors = (message.errors ?? [])
+    .filter((error) => !error.startsWith("[ede_diagnostic]"))
+    .map((error) => error.trim())
+    .filter((error) => error.length > 0);
+  const hasErrors = filteredErrors.length > 0;
+  const failed =
+    message.is_error === true ||
+    hasErrorSubtype ||
+    hasApiErrorStatus ||
+    hasTerminalError ||
+    hasErrors;
+  if (!failed) {
+    return undefined;
+  }
+  const messageText = message.result?.trim() || (hasErrors ? filteredErrors.join("\n") : "");
+  if (messageText.length > 0) {
+    return messageText;
+  }
+  if (hasApiErrorStatus) {
+    return `API error (HTTP ${message.api_error_status}).`;
+  }
+  if (hasTerminalError) {
+    return `Claude stopped (${message.terminal_reason}).`;
+  }
+  if (hasErrorSubtype) {
+    return `Claude returned error subtype "${message.subtype}".`;
+  }
+  return "Claude returned an error result.";
+}
 
 // Claude reports JSON errors on stdout; stderr may contain only wrapper notices.
 function claudeErrorResult(stdout: string): string | undefined {
   const output = Option.getOrUndefined(decodeJsonOption(stdout));
   const messages: ReadonlyArray<unknown> = Array.isArray(output) ? output : [output];
   return messages
-    .filter(isClaudeErrorResult)
-    .map((message) =>
-      (
-        message.result ??
-        // error_during_execution mixes CLI telemetry into the list.
-        message.errors?.filter((error) => !error.startsWith("[ede_diagnostic]")).join("\n") ??
-        ""
-      ).trim(),
-    )
-    .findLast((result) => result.length > 0);
+    .filter(isClaudeResultEnvelope)
+    .map(claudeResultErrorDetail)
+    .findLast((result) => result !== undefined);
 }
 
 export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(function* (
@@ -212,6 +280,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     prompt,
     outputSchema: outputSchemaJson,
     modelSelection,
+    plainText,
     investigate,
     attachments,
   }: TextGenerationOperations.Request<S>): Effect.fn.Return<
@@ -235,11 +304,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ...modelSelection,
       model: resolveClaudeModelSlug(catalog, modelSelection.model),
     };
-    const jsonSchemaStr = yield* encodeJsonForOperation(
-      operation,
-      toJsonSchemaObject(outputSchemaJson),
-      "Failed to encode structured output schema.",
-    );
+    const jsonSchemaStr = plainText
+      ? undefined
+      : yield* encodeJsonForOperation(
+          operation,
+          toJsonSchemaObject(outputSchemaJson),
+          "Failed to encode structured output schema.",
+        );
     const caps = getClaudeCatalogModelCapabilities(catalog, resolvedModelSelection.model);
     const descriptors = getProviderOptionDescriptors({
       caps,
@@ -339,8 +410,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ...(streamJson
             ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
             : ["--output-format", "json"]),
-          "--json-schema",
-          jsonSchemaStr,
+          ...(jsonSchemaStr !== undefined ? ["--json-schema", jsonSchemaStr] : []),
           "--model",
           apiModelId,
           ...(cliEffort ? ["--effort", cliEffort] : []),
@@ -431,12 +501,11 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ),
       ),
       Effect.flatMap(({ stdout, stderr, exitCode }) => {
-        if (exitCode === 0) return Effect.succeed(stdout);
-        const stderrDetail = stderr.trim();
         const stdoutDetail = stdout.trim();
-        const detail =
-          claudeErrorResult(stdoutDetail) ??
-          (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
+        const jsonError = claudeErrorResult(stdoutDetail);
+        if (exitCode === 0 && jsonError === undefined) return Effect.succeed(stdout);
+        const stderrDetail = stderr.trim();
+        const detail = jsonError ?? (stderrDetail.length > 0 ? stderrDetail : stdoutDetail);
         return Effect.fail(
           new TextGenerationError({
             operation,
@@ -459,6 +528,37 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         }),
       ),
     );
+
+    if (plainText) {
+      const output = yield* decodeClaudePlainTextOutput(rawStdout).pipe(
+        Effect.catchTags({
+          SchemaError: (cause) =>
+            Effect.fail(
+              new TextGenerationError({
+                operation,
+                detail: "Claude CLI returned unexpected output format.",
+                cause,
+              }),
+            ),
+        }),
+      );
+      const resultText = isClaudePlainTextEnvelope(output)
+        ? output.result
+        : output.findLast((message) => message.type === "result")?.result;
+      if (resultText === undefined) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Claude CLI returned unexpected output format.",
+        });
+      }
+      if (resultText.trim().length === 0) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Claude CLI returned empty output.",
+        });
+      }
+      return resultText as S["Type"];
+    }
 
     const output = yield* decodeClaudeOutput(rawStdout).pipe(
       Effect.catchTags({

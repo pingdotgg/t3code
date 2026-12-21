@@ -140,10 +140,18 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
         if (event["type"] === "agent_settled") break;
         const message = event["message"];
         if (event["type"] === "message_end" && piRecordString(message, "role") === "assistant") {
-          turnError =
-            piRecordString(message, "stopReason") === "error"
-              ? piTurnErrorDetail(piRecordString(message, "errorMessage"))
-              : undefined;
+          const stopReason = piRecordString(message, "stopReason");
+          if (stopReason === "stop") {
+            turnError = undefined;
+          } else if (stopReason === "error") {
+            turnError = piTurnErrorDetail(piRecordString(message, "errorMessage"));
+          } else if (stopReason === "aborted") {
+            turnError = "Pi stopped before finishing the response.";
+          } else if (stopReason === "length") {
+            turnError = "Pi stopped because the response reached the output token limit.";
+          } else if (stopReason !== undefined) {
+            turnError = `Pi stopped unexpectedly (${stopReason}).`;
+          }
         }
       }
       if (turnError !== undefined) {
@@ -161,6 +169,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           operation,
           detail: "Pi returned empty output.",
         });
+      }
+      if (request.plainText === true) {
+        return text as typeof request.outputSchema.Type;
       }
       return yield* TextGenerationOperations.decodeJsonReply(request, "Pi", text);
     },

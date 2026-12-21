@@ -5,6 +5,18 @@ import {
   OrchestrationV2SearchThreadsInput,
   OrchestrationV2SearchThreadsResult,
 } from "./orchestrationV2.ts";
+import {
+  WARM_UP_WS_METHODS,
+  WarmUpDeleteEntryInput,
+  WarmUpError,
+  WarmUpGetStateInput,
+  WarmUpRunNowInput,
+  WarmUpRunNowResult,
+  WarmUpSetAllSelectedInput,
+  WarmUpSetPromptInput,
+  WarmUpSnapshot,
+  WarmUpUpsertEntryInput,
+} from "./warmUp.ts";
 import { OrchestrationDispatchCommandError } from "./orchestrationDispatch.ts";
 import {
   AgentMcpServers,
@@ -727,6 +739,13 @@ export const WS_METHODS = {
   scheduledTasksDelete: "scheduledTasks.delete",
   scheduledTasksRunNow: "scheduledTasks.runNow",
   scheduledTasksRotateWebhookToken: "scheduledTasks.rotateWebhookToken",
+  warmUpGetState: WARM_UP_WS_METHODS.getState,
+  warmUpSubscribe: WARM_UP_WS_METHODS.subscribe,
+  warmUpSetPrompt: WARM_UP_WS_METHODS.setPrompt,
+  warmUpUpsertEntry: WARM_UP_WS_METHODS.upsertEntry,
+  warmUpDeleteEntry: WARM_UP_WS_METHODS.deleteEntry,
+  warmUpSetAllSelected: WARM_UP_WS_METHODS.setAllSelected,
+  warmUpRunNow: WARM_UP_WS_METHODS.runNow,
   secretsAnswerRequest: "secrets.answerRequest",
   secretsStorePasted: "secrets.storePasted",
   agentFeedbackAnswerRequest: "agentFeedback.answerRequest",
@@ -2728,6 +2747,49 @@ const WsScheduledTasksRotateWebhookTokenRpc = Rpc.make(
   },
 );
 
+const WsWarmUpGetStateRpc = Rpc.make(WS_METHODS.warmUpGetState, {
+  payload: WarmUpGetStateInput,
+  success: WarmUpSnapshot,
+  error: Schema.Union([WarmUpError, EnvironmentAuthorizationError]),
+});
+
+const WsWarmUpSubscribeRpc = Rpc.make(WS_METHODS.warmUpSubscribe, {
+  payload: WarmUpGetStateInput,
+  success: WarmUpSnapshot,
+  error: Schema.Union([WarmUpError, EnvironmentAuthorizationError]),
+  stream: true,
+});
+
+const WsWarmUpSetPromptRpc = Rpc.make(WS_METHODS.warmUpSetPrompt, {
+  payload: WarmUpSetPromptInput,
+  success: WarmUpSnapshot,
+  error: Schema.Union([WarmUpError, EnvironmentAuthorizationError]),
+});
+
+const WsWarmUpUpsertEntryRpc = Rpc.make(WS_METHODS.warmUpUpsertEntry, {
+  payload: WarmUpUpsertEntryInput,
+  success: WarmUpSnapshot,
+  error: Schema.Union([WarmUpError, EnvironmentAuthorizationError]),
+});
+
+const WsWarmUpDeleteEntryRpc = Rpc.make(WS_METHODS.warmUpDeleteEntry, {
+  payload: WarmUpDeleteEntryInput,
+  success: WarmUpSnapshot,
+  error: Schema.Union([WarmUpError, EnvironmentAuthorizationError]),
+});
+
+const WsWarmUpSetAllSelectedRpc = Rpc.make(WS_METHODS.warmUpSetAllSelected, {
+  payload: WarmUpSetAllSelectedInput,
+  success: WarmUpSnapshot,
+  error: Schema.Union([WarmUpError, EnvironmentAuthorizationError]),
+});
+
+const WsWarmUpRunNowRpc = Rpc.make(WS_METHODS.warmUpRunNow, {
+  payload: WarmUpRunNowInput,
+  success: WarmUpRunNowResult,
+  error: Schema.Union([WarmUpError, EnvironmentAuthorizationError]),
+});
+
 const WsHomeWidgetsSubscribeRpc = Rpc.make(WS_METHODS.homeWidgetsSubscribe, {
   payload: HomeWidgetListInput,
   success: HomeWidgetListResult,
@@ -2916,6 +2978,13 @@ export const WsRpcGroup = RpcGroup.make(
   WsScheduledTasksDeleteRpc,
   WsScheduledTasksRunNowRpc,
   WsScheduledTasksRotateWebhookTokenRpc,
+  WsWarmUpGetStateRpc,
+  WsWarmUpSubscribeRpc,
+  WsWarmUpSetPromptRpc,
+  WsWarmUpUpsertEntryRpc,
+  WsWarmUpDeleteEntryRpc,
+  WsWarmUpSetAllSelectedRpc,
+  WsWarmUpRunNowRpc,
   WsSecretsAnswerRequestRpc,
   WsSecretsStorePastedRpc,
   WsAgentFeedbackAnswerRequestRpc,

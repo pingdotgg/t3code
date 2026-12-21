@@ -121,7 +121,20 @@ export interface TranscriptionPostProcessingResult {
   transcription: string;
 }
 
+export interface WarmUpInput {
+  cwd: string;
+  prompt: string;
+  modelSelection: ModelSelection;
+  responseTimeout?: `${number} ${Duration.Unit}` | undefined;
+}
+
+export interface WarmUpResult {
+  ok: true;
+}
+
 export interface ProviderTextGeneration {
+  readonly generateWarmUp: (input: WarmUpInput) => Effect.Effect<WarmUpResult, TextGenerationError>;
+
   readonly generateTranscriptionPostProcessing: (
     input: TranscriptionPostProcessingInput,
   ) => Effect.Effect<TranscriptionPostProcessingResult, TextGenerationError>;

@@ -617,26 +617,22 @@ const copyAntigravityUserConfigFiles = Effect.fn("copyAntigravityUserConfigFiles
   },
 );
 
-export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (input: {
+export interface PrepareAntigravityBaseProfileInput {
   readonly profileDirectory: string;
   readonly baseEnv?: NodeJS.ProcessEnv;
   readonly runtimeExecutablePath?: string;
   readonly platform?: NodeJS.Platform;
   readonly auth?: AntigravityAuthConfig;
-  readonly userHome?: string;
-}) {
+}
+
+const prepareAntigravityBaseProfile = Effect.fn("prepareAntigravityBaseProfile")(function* (
+  input: PrepareAntigravityBaseProfileInput,
+) {
   const auth = input.auth ?? ANTIGRAVITY_PERSONAL_AUTH;
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const platform = input.platform ?? (yield* HostProcess.Platform);
-  const userHome =
-    input.userHome ??
-    resolveAntigravityUserHome(
-      platform,
-      input.baseEnv ?? process.env,
-      yield* HostProcess.HomeDirectory,
-    );
   const runtimeExecutablePath =
     input.runtimeExecutablePath ??
     (yield* resolveNodeExecutable("Antigravity sign-in", input.baseEnv).pipe(
@@ -740,25 +736,136 @@ export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(
         authSupportError("The Antigravity profile settings could not be written."),
       ),
     );
+  return profile;
+});
+
+export const prepareAntigravityProfile = Effect.fn("prepareAntigravityProfile")(function* (
+  input: PrepareAntigravityBaseProfileInput & { readonly userHome?: string },
+) {
+  const platform = input.platform ?? (yield* HostProcess.Platform);
+  const userHome =
+    input.userHome ??
+    resolveAntigravityUserHome(
+      platform,
+      input.baseEnv ?? process.env,
+      yield* HostProcess.HomeDirectory,
+    );
+  const profile = yield* prepareAntigravityBaseProfile({ ...input, platform });
   const skillsSync = yield* syncAntigravityUserSkillsConfig({
-    profileDirectory: geminiHome,
+    profileDirectory: profile.geminiHome,
     userHome,
   });
   yield* linkAntigravityUserConfig({
-    profileDirectory: geminiHome,
+    profileDirectory: profile.geminiHome,
     userHome,
     platform,
     linkSkillDirectories: skillsSync !== "synced",
   });
   if (platform === "win32") {
     yield* copyAntigravityUserConfigFiles({
-      profileDirectory: geminiHome,
+      profileDirectory: profile.geminiHome,
       userHome,
       clearLegacySkillsCopy: skillsSync !== "failed",
     });
   }
   return profile;
 });
+
+const isolatedEmptyConfigs = [
+  [".migrated", ""],
+  ["config.json", "{}\n"],
+  ["mcp_config.json", "{}\n"],
+  ["hooks.json", "{}\n"],
+] as const;
+
+/**
+ * Prepares a clean, per-run GEMINI_HOME for one-shot text generation with user customizations
+ * omitted and `antigravity-acp` linked to the real profile so OAuth token refreshes persist.
+ */
+export const prepareAntigravityIsolatedProfile = Effect.fn("prepareAntigravityIsolatedProfile")(
+  function* (input: PrepareAntigravityBaseProfileInput) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseProfile = yield* prepareAntigravityBaseProfile(input);
+    const isolatedHome = yield* fs
+      .makeTempDirectoryScoped({ prefix: "t3-agy-text-home-" })
+      .pipe(
+        Effect.mapError(() =>
+          authSupportError("The isolated Antigravity home directory could not be created."),
+        ),
+      );
+    const isolatedConfig = path.join(isolatedHome, "config");
+    if (baseProfile.platform !== "win32") {
+      yield* fs
+        .chmod(isolatedHome, 0o700)
+        .pipe(
+          Effect.mapError(() =>
+            authSupportError(
+              "The isolated Antigravity home directory permissions could not be set.",
+            ),
+          ),
+        );
+    }
+    yield* fs
+      .makeDirectory(isolatedConfig, { recursive: true, mode: 0o700 })
+      .pipe(
+        Effect.mapError(() =>
+          authSupportError("The isolated Antigravity config directory could not be created."),
+        ),
+      );
+    if (baseProfile.platform !== "win32") {
+      yield* fs
+        .chmod(isolatedConfig, 0o700)
+        .pipe(
+          Effect.mapError(() =>
+            authSupportError(
+              "The isolated Antigravity config directory permissions could not be set.",
+            ),
+          ),
+        );
+    }
+    for (const [name, contents] of isolatedEmptyConfigs) {
+      yield* fs
+        .writeFileString(path.join(isolatedConfig, name), contents)
+        .pipe(
+          Effect.mapError(() =>
+            authSupportError("The isolated Antigravity config files could not be written."),
+          ),
+        );
+    }
+    const acpLink = path.join(isolatedHome, "antigravity-acp");
+    const linkType = baseProfile.platform === "win32" ? "junction" : "dir";
+    yield* Effect.uninterruptible(
+      Effect.gen(function* () {
+        yield* Effect.tryPromise({
+          try: () => NodeFSP.symlink(baseProfile.acpDirectory, acpLink, linkType),
+          catch: (cause) =>
+            new AcpErrors.AcpTransportError({
+              detail:
+                "Could not link the Antigravity profile directory into the isolated text generation home.",
+              cause,
+            }),
+        });
+        // Registered after makeTempDirectoryScoped so LIFO unlinks before temp dir removal.
+        yield* Effect.addFinalizer(() =>
+          Effect.tryPromise({
+            try: () =>
+              baseProfile.platform === "win32" ? NodeFSP.rmdir(acpLink) : NodeFSP.unlink(acpLink),
+            catch: (cause) =>
+              new AcpErrors.AcpTransportError({
+                detail: "Could not unlink the isolated Antigravity profile directory.",
+                cause,
+              }),
+          }).pipe(Effect.ignore),
+        );
+      }),
+    );
+    return {
+      ...baseProfile,
+      geminiHome: isolatedHome,
+    } satisfies AntigravityProfile;
+  },
+);
 
 export function buildAntigravityAcpSpawnInput(input: {
   readonly installation: { readonly executablePath: string };

@@ -71,6 +71,7 @@ const encodeJsonString = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknow
 type CodexTextGenerationSnapshot = Pick<ServerProvider, "models" | "version" | "installedVersion">;
 // Codex's own snake_case feature names; Codex special-cases an ephemeral "thread_title".
 const CODEX_THREAD_SOURCE = {
+  generateWarmUp: "warm_up",
   generateThreadTitle: "thread_title",
   generateCommitMessage: "commit_message",
   generatePrContent: "pr_content",
@@ -266,6 +267,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     prompt,
     outputSchema: outputSchemaJson,
     modelSelection,
+    plainText,
     attachments,
     investigate,
   }: TextGenerationOperations.Request<S>): Effect.fn.Return<
@@ -274,13 +276,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     S["DecodingServices"]
   > {
     const imagePaths = yield* materializeImageAttachments(attachments);
-    const schemaJson = yield* encodeJsonForOperation(
-      operation,
-      toJsonSchemaObject(outputSchemaJson),
-    );
-    const schemaPath = yield* writeTempFile(operation, "codex-schema", schemaJson);
+    const schemaPath = plainText
+      ? undefined
+      : yield* writeTempFile(
+          operation,
+          "codex-schema",
+          yield* encodeJsonForOperation(operation, toJsonSchemaObject(outputSchemaJson)),
+        );
     const outputPath = yield* writeTempFile(operation, "codex-output", "").pipe(
-      Effect.onError(() => removeTempFileDir(schemaPath)),
+      Effect.onError(() => (schemaPath ? removeTempFileDir(schemaPath) : Effect.void)),
     );
 
     const runCodexCommand = Effect.fn("runCodexJson.runCodexCommand")(function* () {
@@ -385,8 +389,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           "features.hooks=false",
           ...(disableDaybreak ? ["--config", "daybreak=false"] : []),
           ...(serviceTier ? ["--config", `service_tier="${serviceTier}"`] : []),
-          "--output-schema",
-          schemaPath,
+          ...(schemaPath ? ["--output-schema", schemaPath] : []),
           "--output-last-message",
           outputPath,
           ...imagePaths.flatMap((imagePath) => ["--image", imagePath]),
@@ -439,9 +442,10 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       }
     });
 
-    const cleanup = Effect.all([removeTempFileDir(schemaPath), removeTempFileDir(outputPath)], {
-      concurrency: "unbounded",
-    }).pipe(Effect.asVoid);
+    const cleanup = Effect.all(
+      [...(schemaPath ? [removeTempFileDir(schemaPath)] : []), removeTempFileDir(outputPath)],
+      { concurrency: "unbounded" },
+    ).pipe(Effect.asVoid);
 
     return yield* Effect.gen(function* () {
       yield* runCodexCommand().pipe(
@@ -458,9 +462,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         ),
       );
 
-      const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(outputSchemaJson));
-
-      return yield* fileSystem.readFileString(outputPath).pipe(
+      const rawText = yield* fileSystem.readFileString(outputPath).pipe(
         Effect.mapError(
           (cause) =>
             new TextGenerationError({
@@ -469,7 +471,21 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
               cause,
             }),
         ),
-        Effect.flatMap(decodeOutput),
+      );
+
+      if (plainText) {
+        if (rawText.trim().length === 0) {
+          return yield* new TextGenerationError({
+            operation,
+            detail: "Codex returned empty output.",
+          });
+        }
+        return rawText as S["Type"];
+      }
+
+      const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(outputSchemaJson));
+
+      return yield* decodeOutput(rawText).pipe(
         Effect.catchTags({
           SchemaError: (cause) =>
             Effect.fail(

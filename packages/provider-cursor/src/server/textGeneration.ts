@@ -308,6 +308,9 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
           });
         }
 
+        if (input.plainText === true) {
+          return rawResult as typeof input.outputSchema.Type;
+        }
         return yield* TextGenerationOperations.decodeJsonReply(input, "Cursor SDK", rawResult);
       }).pipe(
         Effect.retry({

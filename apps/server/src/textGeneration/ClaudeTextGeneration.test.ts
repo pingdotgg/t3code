@@ -407,4 +407,92 @@ it.layer(layerClaudeTextGenerationTest)("ClaudeTextGeneration", (it) => {
         }),
     );
   });
+
+  it.effect("runs warm-up without --json-schema and accepts plain result text", () =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify({
+          type: "result",
+          subtype: "success",
+          is_error: false,
+          result: "OK",
+        }),
+        argsMustNotContain: "--json-schema",
+        stdinMustContain: "Reply with OK.",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generateWarmUp({
+            cwd: process.cwd(),
+            prompt: "Reply with OK.",
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+            },
+          });
+
+          expect(result).toEqual({ ok: true });
+        }),
+    ),
+  );
+
+  it.effect.each([
+    {
+      label: "is_error true",
+      output: { type: "result", subtype: "success", is_error: true, result: "Not logged in" },
+      expected: "Not logged in",
+    },
+    {
+      label: "non-success subtype",
+      output: { type: "result", subtype: "error_during_execution", result: "boom" },
+      expected: "boom",
+    },
+    {
+      label: "api_error_status",
+      output: { type: "result", subtype: "success", api_error_status: 429 },
+      expected: "HTTP 429",
+    },
+    {
+      label: "errors array",
+      output: { type: "result", subtype: "success", errors: ["quota exceeded"] },
+      expected: "quota exceeded",
+    },
+    {
+      label: "empty result with errors array",
+      output: { type: "result", subtype: "success", result: "", errors: ["quota exceeded"] },
+      expected: "quota exceeded",
+    },
+    {
+      label: "terminal_reason",
+      output: { type: "result", subtype: "success", terminal_reason: "api_error" },
+      expected: "api_error",
+    },
+    {
+      label: "empty plainText result",
+      output: { type: "result", subtype: "success", is_error: false, result: "   \n" },
+      expected: "empty output",
+    },
+  ])("fails warm-up on exit 0 with $label", ({ output, expected }) =>
+    withFakeClaudeEnv(
+      {
+        output: JSON.stringify(output),
+        exitCode: 0,
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* Effect.flip(
+            textGeneration.generateWarmUp({
+              cwd: process.cwd(),
+              prompt: "Reply with OK.",
+              modelSelection: {
+                instanceId: ProviderInstanceId.make("claudeAgent"),
+                model: SYNTHETIC_CLAUDE_STANDARD_MODEL,
+              },
+            }),
+          );
+
+          expect(error.detail).toContain(expected);
+        }),
+    ),
+  );
 });

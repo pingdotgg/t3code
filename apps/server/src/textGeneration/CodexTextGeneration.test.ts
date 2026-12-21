@@ -443,4 +443,43 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       );
     }),
   );
+
+  it.effect("runs warm-up as plain text without an output schema", () =>
+    withFakeCodexEnv(
+      {
+        output: "OK",
+        cliVersion: "0.166.0",
+        requireArg: "--thread-source warm_up",
+        forbidArg: "--output-schema",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generateWarmUp({
+            cwd: process.cwd(),
+            prompt: "Reply with OK.",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(result).toEqual({ ok: true });
+        }),
+    ),
+  );
+
+  it.effect("fails warm-up when Codex exits 0 with whitespace-only output", () =>
+    withFakeCodexEnv(
+      {
+        output: "   ",
+      },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const error = yield* textGeneration
+            .generateWarmUp({
+              cwd: process.cwd(),
+              prompt: "Reply with OK.",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+          expect(error.detail).toContain("empty output");
+        }),
+    ),
+  );
 });

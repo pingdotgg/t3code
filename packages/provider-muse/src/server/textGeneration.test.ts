@@ -195,4 +195,28 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
       expect(test.host.close).toHaveBeenCalledOnce();
     }),
   );
+
+  it.effect(
+    "passes plain-text warm-up prompt without JSON schema suffix and accepts non-JSON reply",
+    () =>
+      Effect.gen(function* () {
+        const test = fixture(finish("pong"));
+        const service = yield* test.make;
+        expect(
+          yield* service.generateWarmUp({
+            cwd: titleInput.cwd,
+            prompt: "Reply with pong",
+            modelSelection,
+          }),
+        ).toEqual({ ok: true });
+        expect(test.host.connection.command).toHaveBeenCalledWith(
+          "turn/start",
+          expect.objectContaining({
+            input: [{ type: "text", text: "Reply with pong" }],
+          }),
+          { commandId: "turn-1" },
+        );
+        expect(test.host.close).toHaveBeenCalledOnce();
+      }),
+  );
 });

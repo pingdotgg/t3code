@@ -35,6 +35,8 @@ export type {
   ThreadTitleGenerationResult,
   TranscriptionPostProcessingInput,
   TranscriptionPostProcessingResult,
+  WarmUpInput,
+  WarmUpResult,
 } from "@t3tools/provider-core/server/textGeneration";
 
 export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
@@ -174,6 +176,14 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    generateWarmUp: Effect.fn("TextGeneration.generateWarmUp")(function () {
+      return Effect.fail(
+        new TextGenerationError({
+          operation: "generateWarmUp",
+          detail: "Warm-up must invoke provider instances directly without fallback.",
+        }),
+      );
+    }),
     generateCommitMessage: Effect.fn("TextGeneration.generateCommitMessage")(function (input) {
       return generate(
         "generateCommitMessage",

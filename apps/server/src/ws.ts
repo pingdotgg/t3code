@@ -164,6 +164,7 @@ import * as ServerConfig from "./config.ts";
 import * as EnvironmentPlugins from "./environmentPlugins.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as WarmUpService from "./warmUp/WarmUpService.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -3428,6 +3429,7 @@ const layerWsRpc = (
         const providerSessionManager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const warmUp = yield* WarmUpService.WarmUpService;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -4044,6 +4046,13 @@ const layerWsRpc = (
             Effect.annotateCurrentSpan({ "home_widget.id": input.id }).pipe(
               Effect.andThen(homeWidgets.delete(input.id)),
             ),
+          [WS_METHODS.warmUpGetState]: (_input) => warmUp.getState(),
+          [WS_METHODS.warmUpSubscribe]: (_input) => warmUp.subscribe(),
+          [WS_METHODS.warmUpSetPrompt]: (input) => warmUp.setPrompt(input),
+          [WS_METHODS.warmUpUpsertEntry]: (input) => warmUp.upsertEntry(input),
+          [WS_METHODS.warmUpDeleteEntry]: (input) => warmUp.deleteEntry(input),
+          [WS_METHODS.warmUpSetAllSelected]: (input) => warmUp.setAllSelected(input),
+          [WS_METHODS.warmUpRunNow]: (input) => warmUp.runNow(input),
           [WS_METHODS.scheduledTasksDelete]: (input) =>
             Effect.annotateCurrentSpan({ "scheduled_task.id": input.id }).pipe(
               Effect.andThen(scheduledTasks.delete(input)),

@@ -6747,6 +6747,7 @@
   "648435108f3e811d": ["Abrir complemento: ", ["plugin"]],
   "11eb13cd6edf299f": ["Abrir panel del complemento: ", ["plugin"]],
   "cb786d50180baabf": "Abrir uso",
+  "bf8b7a96cb28d818": "Open warm-up pool",
   "43bf8f748f083289": "Enfocar la siguiente área de trabajo",
   "b67bb846c01caafa": "Enfocar el área de trabajo anterior",
   "534ca1f3a56c84db": "Abrir ajustes",
@@ -21500,6 +21501,7 @@
   "057b5e3a90013be0": "Diffs y pull requests",
   "6cc80e231e32f6d3": "Atajos de teclado",
   "c1d65ff684515b18": "Tareas programadas",
+  "e8745bbaabc1edcc": "Warm-up",
   "6d094f19f872ffda": "Herramientas",
   "60b330d6c0b5f65c": "Complementos",
   "d539069ef50b4453": "Control de versiones e issues",
@@ -21656,6 +21658,7 @@
   "4789486105d5b4aa": "modelo api clave de api openai openrouter anthropic ollama lm studio endpoint personalizado url base títulos de hilos mensajes de commit",
   "ba742ef27be1950e": "Intervalo de comprobación de estado",
   "17705d2a5c2f4986": "actualizar disponibilidad versiones estado de autenticación modelos sondeos en segundo plano segundos desactivado",
+  "1def9feaad94146b": "warm up ping provider account quota 5 hour rolling window startup schedule",
   "d0a704131bf21945": "herramientas tools mcp servidor añadir editar quitar iniciar sesión cerrar sesión oauth gateway conector token revocar",
   "152ac21fae301582": "importar mcp servidores claude codex grok cursor kiro antigravity configuración",
   "d8b74c7462a21017": "complementos plugins extensiones editores externos paneles rscode plugin.json carpeta diagnóstico",
@@ -22499,6 +22502,9 @@
   "a8a79aa2f38c0d46": "Segmento",
   "6bbf019322d4310a": "Límite de 0 $",
   "809a44f7d19a7a67": "Gestionar uso",
+  "515ada40772552db": "Read-only session: sending warm-up requests is disabled.",
+  "6f6e21a5ec171ceb": "Provider account is disabled.",
+  "f05c3ff4f95f5379": "Provider account is no longer configured.",
   "a00e74aaa421c524": "restante",
   "79dc57b3b1a40f91": [
     {
@@ -22522,6 +22528,11 @@
   ],
   "8bd6f07136317c8f": "Ningún proveedor de los entornos seleccionados informa de límites de suscripción.",
   "2bebb2c9c65ced7b": "T3 Code no puede mostrar los límites de las conexiones de ChatGPT. Consulta tu uso en ChatGPT o usa un inicio de sesión con suscripción de Codex CLI para ver los límites aquí.",
+  "db00c09876518071": "Failed",
+  "1ac5657801782ec1": "Warmed",
+  "5e1740a9ffa604ba": "No limits reported.",
+  "d2f2456f27132ed7": "By window",
+  "96a46c232b096579": "By account",
   "d57eef71f53204b9": "Coste",
   "794c799ae95f95cd": "Sin precio",
   "f22f04439026c7a9": "Tokens",
@@ -22735,6 +22746,148 @@
   "31d67745f32ff01e": "7 días",
   "034099202926ab1d": "30 días",
   "c641e18bae73f231": "90 días",
+  "d7a058ac9a92c1fa": "Idle",
+  "fc9bd12b4fd580e2": "Running",
+  "679cc2c1ab0cfdc7": "Succeeded",
+  "61bf1faaaa04d514": "Failed",
+  "1ba233a35ae04761": "Keep selected provider accounts and models warm with a plain-text ping manually, on daemon startup, or every 5 hours without creating chat threads or falling back to other accounts.",
+  "e9b73da651165a47": "Warm-up pool",
+  "0d4aa1222ab33bad": "Reconnect this environment to manage its warm-up pool.",
+  "a244c87579a69941": "Access restricted",
+  "ba9499e1166d2641": "This connection lacks permission to view the warm-up pool on this environment.",
+  "2fe3e76a615beec7": "Failed to save warm-up prompt",
+  "2381446162881507": "Failed to add warm-up account",
+  "2a2a6be4ca43d176": "Failed to update warm-up entry",
+  "68aeed5a952a337f": "Failed to remove warm-up entry",
+  "0cb793eecb960d1b": "Failed to update selection",
+  "efeb47d173ddeca0": "Failed to send warm-up prompt",
+  "b74c9e327ad74074": ["Send warm-up to ", ["account"]],
+  "6999e955edb20a83": "Warm up",
+  "7fdfee61b7fc0777": "Last warm-up succeeded. Click to send again.",
+  "a4b02abd8283221e": "Limits view",
+  "96a771954b3028fe": "Sort accounts",
+  "5b21758f5cddf4ad": "Default order",
+  "c7080edc9acb351b": "5h remaining: low to high",
+  "7ee6abfc1b83955a": "5h remaining: high to low",
+  "dc6f1cf1f856f16e": "Weekly remaining: low to high",
+  "96329da5f4e6aa4e": "Weekly remaining: high to low",
+  "4b28f36838fa8294": "This provider does not support one-shot warm-up requests.",
+  "42f94f1deafeb8b8": "Sign in to this Antigravity account before warming it up.",
+  "e1e9f85f7ece577e": "Antigravity one-shot text generation is unavailable for this account.",
+  "717ca39cf4715c3e": "This provider account does not support one-shot text generation.",
+  "82bf27cf6ad60b15": "due now",
+  "82c87a05b0559c81": "Warm-up prompt",
+  "30acc752519ca54c": "Send now",
+  "96553b56b5a8e9c7": "0 accounts",
+  "71d2c910c58490e3": [["selected"], "/", ["total"], " selected"],
+  "b663f820fe48e896": "Hide accounts",
+  "e851cdd9503172d8": "Show accounts",
+  "ec1a7958a3742031": ["Select ", ["account"]],
+  "012d729bae92d78c": "Sent directly as plain text to each selected account. Defaults to \"ping\".",
+  "4b90e9ddfdf309eb": "Remembered prompt",
+  "f0a5a5ad785678cf": "Saved per environment and reused for manual, startup, and 5-hour warm-ups.",
+  "6d0a71d103db9a55": "Account pool",
+  "7309959bfc98521b": "Add provider accounts, pick the model to ping, and choose startup or 5-hour schedules.",
+  "415646b2c8d01bba": "No provider accounts in warm-up pool",
+  "2db80a5ff7c5dcb1": "Configure a provider account in Settings → Providers first.",
+  "be933eeb3dc9a64d": "Use Add provider account above to add one or more accounts to the pool.",
+  "eec00e3aafb183ba": ["Model for ", ["account"]],
+  "ccf9b6e8e70c31b0": ["Warm ", ["account"], " on daemon start"],
+  "a9a86dda1d710385": ["Warm ", ["account"], " every 5 hours"],
+  "fa5b9a081dbb30b1": ["Remove ", ["account"]],
+  "5a61e86518ef3b01": "Add provider account",
+  "6f7ebc0f896e85d8": "No environment available",
+  "0a443b55115b08a4": "Connect an environment to configure its provider warm-up pool.",
+  "df0285ad5c3c0529": [
+    "Reconnect ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to manage its warm-up pool."
+  ],
+  "39dba5e5d726fc86": [
+    "This connection lacks permission to view the warm-up pool on",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "."
+  ],
+  "f9ed5f38a8b553d4": "Warm-up pool",
+  "8a135e63b19b5636": "Settings",
+  "96a906fb08f6cb9a": "Connect an environment to warm up provider accounts.",
+  "a9b9282ed8c88615": [
+    "Reconnect ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " to view its warm-up pool."
+  ],
+  "a5dbc34afe2b3f6d": "Reconnect this environment to view its warm-up pool.",
+  "b29e90ab1519edd8": "This connection lacks permission to view the warm-up pool.",
+  "ef56e5356844dddd": "Enter a non-empty warm-up prompt before sending.",
+  "55ea7e805a62e306": [
+    "Prompt must be at most ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " characters."
+  ],
+  "7f21b8f8fe12f984": "Read-only session: editing the warm-up pool or sending requests is disabled.",
+  "319e02bb415277de": [
+    "No accounts in pool yet. Open",
+    " ",
+    {
+      "t": "Link",
+      "i": 1,
+      "c": "Settings → Warm-up"
+    },
+    " ",
+    "to add provider accounts."
+  ],
+  "b7266638a55bdd2b": [
+    "Last run ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d24803bada989a6e": [
+    "Next ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "81e9c781b5ebc3b1": [
+    "Last run: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "1cc2150448d1548d": "Never run",
+  "3169b00197778f21": [
+    "Last success: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "b63037ddc85fb2bb": [
+    "Next run: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "a61500942b223852": "On daemon start",
+  "0f0fd02199699513": "Every 5 hours",
+  "1c1ddbbd4567f2ab": "Disabled",
   "ce090394867122c2": "¿Salir sin guardar? Se perderán tus cambios en este archivo.",
   "b2b0196ed100a298": "Cambios sin guardar",
   "e2c568e32501dd8e": "Guardado y en ejecución",

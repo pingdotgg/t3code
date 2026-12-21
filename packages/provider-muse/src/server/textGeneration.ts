@@ -28,6 +28,7 @@ import {
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
+  WarmUpPlainOutput,
 } from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   buildBranchNamePrompt,
@@ -252,6 +253,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
     prompt: string;
     outputSchema: S;
     modelSelection: ModelSelection;
+    plainText?: boolean | undefined;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
     const { operation } = input;
     if (!settings.enabled) {
@@ -270,11 +272,16 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
       getModelSelectionStringOptionValue(input.modelSelection, "reasoningEffort") ??
         DEFAULT_TEXT_GENERATION_REASONING_EFFORT,
     );
-    const jsonSchema = yield* encodeJson(toJsonSchemaObject(input.outputSchema)).pipe(
-      Effect.mapError(
-        (cause) => new TextGenerationError({ operation, detail: "Invalid output schema.", cause }),
-      ),
-    );
+    const promptText = input.plainText
+      ? input.prompt
+      : `${input.prompt}\n\nReturn only a JSON object matching this schema, with no markdown fences. Do not use tools or ask questions.\n${yield* encodeJson(
+          toJsonSchemaObject(input.outputSchema),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new TextGenerationError({ operation, detail: "Invalid output schema.", cause }),
+          ),
+        )}`;
     const response = yield* Effect.gen(function* () {
       // Metadata requests already include their context and do not need checkout configuration.
       const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3code-muse-text-" });
@@ -294,15 +301,7 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         { interruptible: true },
       );
       return yield* Effect.tryPromise({
-        try: (signal) =>
-          generateMuseText(
-            host,
-            cwd,
-            `${input.prompt}\n\nReturn only a JSON object matching this schema, with no markdown fences. Do not use tools or ask questions.\n${jsonSchema}`,
-            modelId,
-            reasoningEffort,
-            signal,
-          ),
+        try: (signal) => generateMuseText(host, cwd, promptText, modelId, reasoningEffort, signal),
         catch: (cause) => new MuseSdkError({ operation: "generate text", cause }),
       });
     }).pipe(
@@ -324,6 +323,16 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         }),
       ),
     );
+    if (input.plainText === true) {
+      const trimmed = response.trim();
+      if (trimmed.length === 0) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Muse returned empty output.",
+        });
+      }
+      return trimmed as S["Type"];
+    }
     const decodeOutput = Schema.decodeEffect(input.outputSchema);
     return yield* decodeJson(extractJsonObject(response)).pipe(
       Effect.flatMap(decodeOutput),
@@ -395,9 +404,24 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         modelSelection: input.modelSelection,
       });
     });
+  const generateWarmUp: ProviderTextGeneration["generateWarmUp"] = Effect.fn(
+    "MuseTextGeneration.generateWarmUp",
+  )(function* (input) {
+    yield* runMuseJson({
+      operation: "generateWarmUp",
+      prompt: input.prompt,
+      outputSchema: WarmUpPlainOutput,
+      modelSelection: input.modelSelection,
+      plainText: true,
+    }).pipe(
+      timeoutResponse({ operation: "generateWarmUp", responseTimeout: input.responseTimeout }),
+    );
+    return { ok: true as const };
+  });
   const generateReviewGuide: ProviderTextGeneration["generateReviewGuide"] = () =>
     Effect.fail(investigationUnsupported("generateReviewGuide", "Muse Code"));
   return {
+    generateWarmUp,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

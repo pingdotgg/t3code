@@ -41,6 +41,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { UsageLimitsPooled } from "./UsageLimitsPooled";
+import type { UsageLimitsLayout, UsageLimitsSort } from "./usagePagePreferences";
 import { formatResetsIn, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { PROVIDER_PRESENTATION } from "./usageProviders";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -121,7 +122,7 @@ export function usePaceMark(timeLeft: number | null) {
   return [setBar, roomy ? paceMarkStyles(timeLeft) : null] as const;
 }
 
-function WindowBar({
+export function WindowBar({
   color,
   window,
   now,
@@ -398,10 +399,18 @@ export function UsageLimitsSection({
   selectedEnvironmentIds,
   hiddenProviders,
   now,
+  layout = "pooled",
+  onLayoutChange,
+  sort = "default",
+  onSortChange,
 }: {
   readonly selectedEnvironmentIds: ReadonlySet<EnvironmentId> | null;
   readonly hiddenProviders: ReadonlySet<UsageProviderKind>;
   readonly now: number;
+  readonly layout?: UsageLimitsLayout | undefined;
+  readonly onLayoutChange?: ((layout: UsageLimitsLayout) => void) | undefined;
+  readonly sort?: UsageLimitsSort | undefined;
+  readonly onSortChange?: ((sort: UsageLimitsSort) => void) | undefined;
 }) {
   const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
   const hiddenDrivers = new Set<ServerProvider["driver"]>(
@@ -433,5 +442,14 @@ export function UsageLimitsSection({
       ];
     }),
   );
-  return <UsageLimitsPooled presentations={selected} now={now} />;
+  return (
+    <UsageLimitsPooled
+      presentations={selected}
+      now={now}
+      layout={layout}
+      onLayoutChange={onLayoutChange}
+      sort={sort}
+      onSortChange={onSortChange}
+    />
+  );
 }

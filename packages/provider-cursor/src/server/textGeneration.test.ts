@@ -331,4 +331,26 @@ describe("CursorTextGeneration", () => {
       expect(cursorSdkMock.storeOpen).not.toHaveBeenCalled();
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("accepts plain-text non-JSON replies for generateWarmUp", () =>
+    Effect.gen(function* () {
+      cursorSdkMock.prompt.mockResolvedValueOnce({
+        id: "run-cursor-warm-up-test",
+        status: "finished",
+        result: "pong",
+      });
+      const generation = yield* makeCursorTextGeneration(cursorSettings, {
+        CURSOR_API_KEY: "test-cursor-key",
+      });
+
+      const result = yield* generation.generateWarmUp({
+        cwd: process.cwd(),
+        prompt: "Reply with pong",
+        modelSelection: createModelSelection(ProviderInstanceId.make("cursor"), "composer-2"),
+      });
+
+      expect(result).toEqual({ ok: true });
+      expect(cursorSdkMock.prompt).toHaveBeenCalledOnce();
+    }).pipe(Effect.provide(layerTest)),
+  );
 });

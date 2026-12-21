@@ -21,6 +21,7 @@ import {
 } from "./textGenerationUtils.ts";
 
 export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: Schema.String });
+export const WarmUpPlainOutput = Schema.String;
 
 // Only for runners that decode JSON from plain text: with an enforced schema, also asking for
 // a JSON object makes some models put a JSON string inside the "transcription" field.
@@ -35,6 +36,7 @@ export interface Request<S extends Schema.Top> {
   readonly prompt: string;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
+  readonly plainText?: boolean | undefined;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
@@ -125,6 +127,10 @@ export function fromRunner(
     readonly timesResponse?: boolean;
     /** The runner makes the model reply in `outputSchema`, so prompts need not ask for JSON. */
     readonly enforcesOutputSchema?: boolean;
+    /** Optional dedicated plain-text runner bypassing JSON/schema framing for warm-up prompts. */
+    readonly runPlainText?: (
+      request: Omit<Request<typeof WarmUpPlainOutput>, "outputSchema" | "plainText">,
+    ) => Effect.Effect<string, TextGenerationError>;
   },
 ): ProviderTextGeneration {
   const run: Runner = options?.timesResponse
@@ -244,7 +250,53 @@ export function fromRunner(
     });
   });
 
+  const ensureNonEmptyWarmUpReply = (reply: string) =>
+    reply.trim().length > 0
+      ? Effect.void
+      : Effect.fail(
+          new TextGenerationError({
+            operation: "generateWarmUp",
+            detail: "The model returned empty output.",
+          }),
+        );
+
+  const generateWarmUp: ProviderTextGeneration["generateWarmUp"] = Effect.fn(
+    `${name}.generateWarmUp`,
+  )(function* (input) {
+    if (options?.runPlainText) {
+      const effect = options.runPlainText({
+        operation: "generateWarmUp",
+        cwd: input.cwd,
+        prompt: input.prompt,
+        modelSelection: input.modelSelection,
+        responseTimeout: input.responseTimeout,
+      });
+      const reply = yield* options.timesResponse
+        ? effect
+        : effect.pipe(
+            timeoutResponse({
+              operation: "generateWarmUp",
+              responseTimeout: input.responseTimeout,
+            }),
+          );
+      yield* ensureNonEmptyWarmUpReply(reply);
+      return { ok: true as const };
+    }
+    const reply = yield* run({
+      operation: "generateWarmUp",
+      cwd: input.cwd,
+      prompt: input.prompt,
+      outputSchema: WarmUpPlainOutput,
+      modelSelection: input.modelSelection,
+      plainText: true,
+      responseTimeout: input.responseTimeout,
+    });
+    yield* ensureNonEmptyWarmUpReply(reply);
+    return { ok: true as const };
+  });
+
   return {
+    generateWarmUp,
     generateCommitMessage,
     generatePrContent,
     generateBranchName,

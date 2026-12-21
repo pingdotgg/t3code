@@ -9,6 +9,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import { acpUnfinishedStopMessage } from "@t3tools/provider-acp/server/adapter";
 import { findModelConfigOption } from "@t3tools/provider-acp/server/runtimeModel";
 import { flattenSelectChoices } from "@t3tools/provider-acp/server/sessionConfig";
 
@@ -86,15 +87,31 @@ export const makeAcpRegistryTextGeneration = Effect.fn("AcpRegistryTextGeneratio
         }
       }
       // Agent startup can take as long as the answer on a loaded machine; only the answer is timed.
-      yield* runtime
+      const promptResult = yield* runtime
         .prompt({ prompt: [{ type: "text", text: request.prompt }] })
         .pipe(TextGenerationOperations.timeoutResponse(request));
+      if (promptResult.stopReason !== "end_turn") {
+        const detail =
+          acpUnfinishedStopMessage(promptResult.stopReason) ??
+          (promptResult.stopReason === "error"
+            ? promptResult.error?.message?.trim() || "The ACP agent stopped with an error."
+            : promptResult.stopReason === "cancelled"
+              ? "The ACP agent cancelled the request."
+              : `The ACP agent stopped unexpectedly (${promptResult.stopReason}).`);
+        return yield* new TextGenerationError({
+          operation: request.operation,
+          detail,
+        });
+      }
       const text = [...(yield* Ref.get(messages)).values()].join("").trim();
       if (text.length === 0) {
         return yield* new TextGenerationError({
           operation: request.operation,
           detail: "The ACP agent returned no text.",
         });
+      }
+      if (request.plainText === true) {
+        return text as typeof request.outputSchema.Type;
       }
       return yield* TextGenerationOperations.decodeJsonReply(request, "ACP agent", text);
     },

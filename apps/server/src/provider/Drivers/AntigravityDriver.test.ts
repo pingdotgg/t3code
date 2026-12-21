@@ -1562,4 +1562,121 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
       yield* h.assertClosed;
     }),
   );
+
+  it.effect.skipIf(windowsHost)(
+    "runs text generation and warm-up in an isolated clean GEMINI_HOME even with global MCP and hooks",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fakeHome = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-global-home-" });
+        const userGemini = path.join(fakeHome, ".gemini");
+        yield* fs.makeDirectory(path.join(userGemini, "config", "rules"), { recursive: true });
+        yield* fs.writeFileString(path.join(userGemini, "AGENTS.md"), "global agents");
+        yield* fs.writeFileString(path.join(userGemini, "GEMINI.md"), "global gemini");
+        yield* fs.writeFileString(
+          path.join(userGemini, "config", "mcp_config.json"),
+          JSON.stringify({ mcpServers: { globalServer: { command: "echo" } } }),
+        );
+        yield* fs.writeFileString(
+          path.join(userGemini, "config", "hooks.json"),
+          JSON.stringify({ hooks: { PreToolUse: [{ command: "echo" }] } }),
+        );
+        yield* fs.writeFileString(
+          path.join(userGemini, "config", "rules", "rule.md"),
+          "global rule",
+        );
+        yield* fs.writeFileString(
+          path.join(userGemini, "config", "skills.json"),
+          JSON.stringify({ entries: [] }),
+        );
+
+        const h = yield* makeHarness({
+          environment: [{ name: "HOME", value: fakeHome }],
+        });
+        yield* h.refresh();
+        const snapshot = yield* h.instance.snapshot.getSnapshot;
+        expect(snapshot.supportsTextGeneration).toBe(true);
+
+        const workspace = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-text-cwd-" });
+        const launchesBeforeText = h.launches.length;
+        const requestsBeforeText = (yield* h.readRequests).length;
+        const warmUpError = yield* h.instance.textGeneration
+          .generateWarmUp({
+            cwd: workspace,
+            prompt: "Reply with OK.",
+            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+          })
+          .pipe(Effect.flip);
+        expect(warmUpError.detail).toContain("invalid text helper session ID");
+
+        const titleError = yield* h.instance.textGeneration
+          .generateThreadTitle({
+            cwd: workspace,
+            message: "Name this thread",
+            modelSelection: { instanceId: h.instance.instanceId, model: "gemini-test-low" },
+          })
+          .pipe(Effect.flip);
+        expect(titleError.detail).toContain("invalid text helper session ID");
+
+        const textRequests = (yield* h.readRequests).slice(requestsBeforeText);
+        expect(
+          textRequests
+            .filter((request) => request.method === "session/new")
+            .map((request) => request.params?.mcpServers),
+        ).toEqual([[], []]);
+
+        const textLaunches = h.launches.slice(launchesBeforeText);
+        const textAgentLaunches = textLaunches.filter((launch) => launch.agent);
+        const textPreflightLaunches = textLaunches.filter((launch) => !launch.agent);
+        expect(textAgentLaunches).toHaveLength(2);
+        // One browser preflight per text-generation run (not duplicated).
+        expect(textPreflightLaunches).toHaveLength(2);
+
+        for (const launch of textAgentLaunches) {
+          expect(launch.profileDirectory).toBeDefined();
+          expect(launch.profileDirectory).not.toBe(h.profileDirectory);
+          expect(path.basename(launch.profileDirectory!)).toMatch(/^t3-agy-text-home-/);
+          expect(launch.args).toEqual([
+            "acp",
+            "--gemini-dir",
+            launch.profileDirectory,
+            "--app-data-dir",
+            "antigravity-acp",
+          ]);
+          expect(yield* fs.exists(launch.profileDirectory!)).toBe(false);
+        }
+
+        // Chat sessions still use the real profileDirectory.
+        const threadId = ThreadId.make("thread-antigravity-isolated-chat-check");
+        const chatModel = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+        yield* Effect.scoped(
+          Effect.gen(function* () {
+            const chatWorkspace = yield* fs.makeTempDirectoryScoped({
+              prefix: "t3-agy-isolated-chat-",
+            });
+            const chatPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              runtimeMode: "approval-required",
+              interactionMode: "default",
+              cwd: chatWorkspace,
+            });
+            const session = yield* h.instance.orchestrationAdapter.openSession({
+              threadId,
+              providerSessionId: ProviderSessionId.make("provider-session-isolated-chat-check"),
+              modelSelection: chatModel,
+              runtimePolicy: chatPolicy,
+            });
+            yield* session.ensureThread({
+              threadId,
+              modelSelection: chatModel,
+              runtimePolicy: chatPolicy,
+            });
+          }),
+        );
+        expect(h.launches.filter((launch) => launch.agent).at(-1)?.profileDirectory).toBe(
+          h.profileDirectory,
+        );
+        yield* h.assertClosed;
+      }),
+  );
 });

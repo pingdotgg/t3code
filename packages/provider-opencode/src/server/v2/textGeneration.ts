@@ -240,7 +240,11 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* () {
                 cause,
               }),
         ),
-        Effect.flatMap((raw) => TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw)),
+        Effect.flatMap((raw) =>
+          input.plainText === true
+            ? Effect.succeed(raw as typeof input.outputSchema.Type)
+            : TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw),
+        ),
       );
   return TextGenerationOperations.fromRunner(
     "OpenCode2TextGeneration",

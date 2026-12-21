@@ -1,6 +1,9 @@
+import * as NodeSqlite from "node:sqlite";
+
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, ProviderInstanceId } from "@t3tools/contracts";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -44,6 +47,7 @@ interface PromptContext {
   readFile: Parameters<TextRuntime["handleReadTextFile"]>[0];
   createTerminal: Parameters<TextRuntime["handleCreateTerminal"]>[0];
   readonly cwd: string;
+  readonly sessionBase: string;
 }
 
 const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* (
@@ -51,9 +55,17 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     readonly outputs?: ReadonlyArray<string>;
     readonly prompt?: (context: PromptContext) => Effect.Effect<AcpSchema.PromptResponse, AcpError>;
     readonly sessionId?: string;
+    readonly initSessionDb?: boolean;
+    readonly symlinkIsolatedHome?: boolean;
     readonly startupSkills?: boolean;
     readonly initialModel?: string;
+    readonly defaultModel?: string;
     readonly rejectThinkingUpdate?: boolean;
+    readonly prepareIsolatedRuntime?: (
+      makeRuntime: AntigravityTextGenerationOptions["makeRuntime"],
+      fs: FileSystem.FileSystem,
+      path: Path.Path,
+    ) => NonNullable<AntigravityTextGenerationOptions["prepareIsolatedRuntime"]>;
   } = {},
 ) {
   const fs = yield* FileSystem.FileSystem;
@@ -82,7 +94,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
     cancellations: 0,
   };
   const outputs = [...(options.outputs ?? ['{"title":"Repair login"}'])];
-  const incoming: Omit<PromptContext, "cwd" | "emit"> = {
+  const incoming: Omit<PromptContext, "cwd" | "emit" | "sessionBase"> = {
     permission: () => Effect.die("No permission handler."),
     readFile: () => Effect.die("No file handler."),
     createTerminal: () => Effect.die("No terminal handler."),
@@ -114,7 +126,18 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
               }
             }
             yield* fs.makeDirectory(brainDirectory, { recursive: true });
-            yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
+            if (options.initSessionDb) {
+              const database = new NodeSqlite.DatabaseSync(`${sessionBase}.db`);
+              try {
+                database.exec(
+                  "CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, step_payload BLOB)",
+                );
+              } finally {
+                database.close();
+              }
+            } else {
+              yield* fs.writeFileString(`${sessionBase}.db`, "helper session");
+            }
             yield* fs.writeFileString(`${sessionBase}.db-wal`, "helper journal");
             const metadata = yield* encodeMetadata({ cwd });
             yield* fs.writeFileString(`${sessionBase}.meta`, metadata);
@@ -191,6 +214,7 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
                 emit,
                 ...incoming,
                 cwd,
+                sessionBase,
               });
             }
             const output = outputs.shift() ?? '{"title":"Repair login"}';
@@ -247,7 +271,27 @@ const makeFixture = Effect.fn("makeAntigravityTextGenerationFixture")(function* 
 
   const textGeneration = yield* makeAntigravityTextGeneration({
     profileDirectory,
+    ...(options.defaultModel === undefined
+      ? {}
+      : { defaultModel: Effect.succeed(options.defaultModel) }),
     makeRuntime,
+    ...(options.prepareIsolatedRuntime !== undefined
+      ? { prepareIsolatedRuntime: options.prepareIsolatedRuntime(makeRuntime, fs, path) }
+      : options.symlinkIsolatedHome && symlinksSupported
+        ? {
+            prepareIsolatedRuntime: () =>
+              Effect.gen(function* () {
+                const isolatedHome = yield* fs.makeTempDirectoryScoped({
+                  prefix: "t3-agy-isolated-outcome-",
+                });
+                yield* fs.symlink(
+                  path.join(profileDirectory, "antigravity-acp"),
+                  path.join(isolatedHome, "antigravity-acp"),
+                );
+                return { geminiHome: isolatedHome, makeRuntime };
+              }).pipe(Effect.orDie),
+          }
+        : {}),
     withProcess,
   });
   const titleInput = { cwd: projectDirectory, message: "Repair Google login", modelSelection };
@@ -516,5 +560,340 @@ it.layer(NodeServices.layer)("AntigravityTextGeneration", (it) => {
       );
       expect(yield* fixture.fs.readFileString(`${fixture.sessionBase}.meta`)).toBe(metadata);
     }),
+  );
+
+  it.effect(
+    "runs warm-up as plain text without JSON instructions while resolving default model and availability",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({
+          outputs: ["OK"],
+          initialModel: "gemini-native-default",
+          defaultModel: modelSelection.model,
+        });
+        const result = yield* fixture.textGeneration.generateWarmUp({
+          cwd: fixture.projectDirectory,
+          prompt: "Reply with OK.",
+          modelSelection: {
+            ...modelSelection,
+            model: ANTIGRAVITY_DEFAULT_MODEL,
+          },
+        });
+        expect(result).toEqual({ ok: true });
+        expect(fixture.state.selectedModels).toEqual([modelSelection.model]);
+        expect(fixture.state.selectedModels).not.toContain(ANTIGRAVITY_DEFAULT_MODEL);
+        const promptText = fixture.state.prompts[0]?.prompt[0];
+        expect(promptText).toEqual({
+          type: "text",
+          text: expect.stringContaining("Reply with OK."),
+        });
+        if (promptText?.type === "text") {
+          expect(promptText.text).not.toContain("Return only the requested JSON object.");
+        }
+        yield* fixture.assertCleaned;
+
+        const configDirectory = fixture.path.join(fixture.profileDirectory, "config");
+        yield* fixture.fs.makeDirectory(configDirectory, { recursive: true });
+        yield* fixture.fs.writeFileString(
+          fixture.path.join(configDirectory, "mcp_config.json"),
+          '{"mcpServers":{"server":{"command":"do-not-run"}}}',
+        );
+        const blocked = yield* fixture.textGeneration
+          .generateWarmUp({
+            cwd: fixture.projectDirectory,
+            prompt: "Reply with OK.",
+            modelSelection: {
+              ...modelSelection,
+              model: ANTIGRAVITY_DEFAULT_MODEL,
+            },
+          })
+          .pipe(Effect.flip);
+        expect(blocked.detail).toContain("unavailable");
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: "VALIDATION_REQUIRED",
+      assistantText: "Verify your account to continue.",
+      payload: Buffer.from(
+        `Agent execution terminated due to error.\u0012agent executor error: Verification Required\u0012PERMISSION_DENIED (code 403): Verify your account to continue.\u001aHTTP 403 Forbidden\n\n${JSON.stringify(
+          {
+            error: {
+              code: 403,
+              status: "PERMISSION_DENIED",
+              message: "Verify your account to continue.",
+              details: [
+                {
+                  "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+                  domain: "cloudcode-pa.googleapis.com",
+                  reason: "VALIDATION_REQUIRED",
+                  metadata: {
+                    validation_url: "https://accounts.google.com/v3/signin/continue?plt=fixture",
+                  },
+                },
+              ],
+            },
+          },
+        )}\n`,
+      ),
+      expectedMessage: "Verify your Google account, then retry this turn.",
+    },
+    {
+      name: "SUBSCRIPTION_REQUIRED",
+      assistantText: "You do not have a valid license of this product.",
+      payload: Buffer.from(
+        "Agent execution terminated due to error.\u0012agent executor error: generating and executing: transport error (PermissionDenied, HTTP 403): PERMISSION_DENIED (code 403): You do not have a valid license of this product. (#3501)\u001aHTTP 403 Forbidden\n",
+      ),
+      expectedMessage: "You do not have a valid license of this product.",
+    },
+  ])(
+    "fails warm-up on step_type 17 $name even with end_turn and assistant text",
+    ({ assistantText, payload, expectedMessage }) =>
+      Effect.gen(function* () {
+        const fixture = yield* makeFixture({
+          initSessionDb: true,
+          symlinkIsolatedHome: true,
+          prompt: ({ emit, sessionBase }) =>
+            Effect.gen(function* () {
+              const database = new NodeSqlite.DatabaseSync(`${sessionBase}.db`);
+              try {
+                const insert = database.prepare("INSERT INTO steps VALUES (?, ?, ?, ?)");
+                insert.run(0, 14, 3, Buffer.from("Reply with OK."));
+                insert.run(1, 17, 3, payload);
+              } finally {
+                database.close();
+              }
+              yield* emit({
+                sessionUpdate: "agent_message_chunk",
+                content: { type: "text", text: assistantText },
+              });
+              return { stopReason: "end_turn" as const };
+            }),
+        });
+        const error = yield* fixture.textGeneration
+          .generateWarmUp({
+            cwd: fixture.projectDirectory,
+            prompt: "Reply with OK.",
+            modelSelection,
+          })
+          .pipe(Effect.flip);
+        expect(error.detail).toContain(expectedMessage);
+        yield* fixture.assertCleaned;
+      }),
+  );
+
+  it.effect.each([
+    { stopReason: "refusal" as const, expected: "quota" },
+    { stopReason: "max_tokens" as const, expected: "max_tokens" },
+    { stopReason: "cancelled" as const, expected: "cancelled" },
+  ])("fails when prompt stops with $stopReason", ({ stopReason, expected }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({
+        prompt: ({ emit }) =>
+          emit({
+            sessionUpdate: "agent_message_chunk",
+            content: { type: "text", text: "OK" },
+          }).pipe(Effect.as({ stopReason })),
+      });
+      const error = yield* fixture.textGeneration
+        .generateWarmUp({
+          cwd: fixture.projectDirectory,
+          prompt: "Reply with OK.",
+          modelSelection,
+        })
+        .pipe(Effect.flip);
+      expect(error.detail).toContain(expected);
+      yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect.each([
+    { label: "empty", output: "" },
+    { label: "whitespace-only", output: "  \n\t  " },
+  ])("fails warm-up on $label reply", ({ output }) =>
+    Effect.gen(function* () {
+      const fixture = yield* makeFixture({ outputs: [output] });
+      const error = yield* fixture.textGeneration
+        .generateWarmUp({
+          cwd: fixture.projectDirectory,
+          prompt: "Reply with OK.",
+          modelSelection,
+        })
+        .pipe(Effect.flip);
+      expect(error.detail).toContain("empty text generation output");
+      yield* fixture.assertCleaned;
+    }),
+  );
+
+  it.effect.each([
+    { name: "config.json", value: "{}", available: true },
+    { name: "config.json", value: "", available: true },
+    { name: "config.json", value: '{"disabled":false}', available: false },
+    { name: "config.json", value: "{bad", available: false },
+    { name: "hooks.json", value: '{"hooks":{}}', available: true },
+    { name: "hooks.json", value: '{"hooks":{},"extra":{}}', available: false },
+    { name: "mcp_config.json", value: '{"mcpServers":{}}', available: true },
+    { name: "mcp_config.json", value: '{"mcpServers":{},"extra":{}}', available: false },
+  ])(
+    "validates hardened config file $name ($value), available=$available",
+    ({ name, value, available }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const configDir = path.join(root, "config");
+        yield* fs.makeDirectory(configDir, { recursive: true });
+        yield* fs.writeFileString(path.join(configDir, name), value);
+        expect(yield* isAntigravityTextGenerationAvailable(root)).toBe(available);
+      }),
+  );
+
+  it.effect("rejects plugins, rules, skills.json, AGENTS.md, GEMINI.md, and symlinked config", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const makeProfile = () => fs.makeTempDirectoryScoped();
+
+      const withEmptyDirs = yield* makeProfile();
+      yield* fs.makeDirectory(path.join(withEmptyDirs, "config", "plugins"), { recursive: true });
+      yield* fs.makeDirectory(path.join(withEmptyDirs, "config", "rules"), { recursive: true });
+      expect(yield* isAntigravityTextGenerationAvailable(withEmptyDirs)).toBe(true);
+
+      const withPlugin = yield* makeProfile();
+      yield* fs.makeDirectory(path.join(withPlugin, "config", "plugins", "demo"), {
+        recursive: true,
+      });
+      expect(yield* isAntigravityTextGenerationAvailable(withPlugin)).toBe(false);
+
+      const withRule = yield* makeProfile();
+      yield* fs.makeDirectory(path.join(withRule, "config", "rules"), { recursive: true });
+      yield* fs.writeFileString(path.join(withRule, "config", "rules", "rule.md"), "rule");
+      expect(yield* isAntigravityTextGenerationAvailable(withRule)).toBe(false);
+
+      for (const segments of [["config", "skills.json"], ["AGENTS.md"], ["GEMINI.md"]] as const) {
+        const dir = yield* makeProfile();
+        const filePath = path.join(dir, ...segments);
+        yield* fs.makeDirectory(path.dirname(filePath), { recursive: true });
+        yield* fs.writeFileString(filePath, "");
+        expect(yield* isAntigravityTextGenerationAvailable(dir)).toBe(false);
+      }
+
+      if (symlinksSupported) {
+        const withSymlinkedConfig = yield* makeProfile();
+        const external = yield* makeProfile();
+        yield* fs.symlink(external, path.join(withSymlinkedConfig, "config"));
+        expect(yield* isAntigravityTextGenerationAvailable(withSymlinkedConfig)).toBe(false);
+      }
+    }),
+  );
+
+  it.effect(
+    "runs with a clean isolated runtime even when profileDirectory is dirty and cleans up after agy exits",
+    () =>
+      Effect.gen(function* () {
+        let isolatedHomePath: string | undefined;
+        const events: Array<string> = [];
+        const fixture = yield* makeFixture({
+          prepareIsolatedRuntime: (baseMakeRuntime, fs, path) => () =>
+            Effect.gen(function* () {
+              const isolatedHome = yield* fs
+                .makeTempDirectoryScoped({
+                  prefix: "t3-agy-isolated-test-",
+                })
+                .pipe(Effect.orDie);
+              isolatedHomePath = isolatedHome;
+              yield* fs
+                .makeDirectory(path.join(isolatedHome, "config"), { recursive: true })
+                .pipe(Effect.orDie);
+              yield* fs
+                .writeFileString(path.join(isolatedHome, "config", "mcp_config.json"), "{}")
+                .pipe(Effect.orDie);
+              yield* Effect.addFinalizer(() =>
+                Effect.sync(() => {
+                  events.push("isolated-cleaned");
+                }),
+              );
+              return {
+                geminiHome: isolatedHome,
+                makeRuntime: (cwd) =>
+                  baseMakeRuntime(cwd).pipe(
+                    Effect.tap(() =>
+                      Effect.addFinalizer(() =>
+                        Effect.sync(() => {
+                          events.push("runtime-closed");
+                        }),
+                      ),
+                    ),
+                  ),
+              };
+            }),
+        });
+
+        const configDirectory = fixture.path.join(fixture.profileDirectory, "config");
+        yield* fixture.fs.makeDirectory(fixture.path.join(configDirectory, "rules"), {
+          recursive: true,
+        });
+        yield* fixture.fs.writeFileString(
+          fixture.path.join(configDirectory, "mcp_config.json"),
+          '{"mcpServers":{"bad":{"command":"do-not-run"}}}',
+        );
+        yield* fixture.fs.writeFileString(
+          fixture.path.join(configDirectory, "hooks.json"),
+          '{"hooks":{"PreToolUse":[{"command":"do-not-run"}]}}',
+        );
+        yield* fixture.fs.writeFileString(
+          fixture.path.join(configDirectory, "rules", "r.md"),
+          "rule",
+        );
+        yield* fixture.fs.writeFileString(
+          fixture.path.join(fixture.profileDirectory, "AGENTS.md"),
+          "agents",
+        );
+        expect(yield* isAntigravityTextGenerationAvailable(fixture.profileDirectory)).toBe(false);
+
+        const result = yield* fixture.textGeneration.generateThreadTitle(fixture.titleInput);
+        expect(result).toEqual({ title: "Repair login" });
+        expect(fixture.state.workspaces).toHaveLength(1);
+        expect(events).toEqual(["runtime-closed", "isolated-cleaned"]);
+        expect(isolatedHomePath).toBeDefined();
+        expect(yield* fixture.fs.exists(isolatedHomePath!)).toBe(false);
+        yield* fixture.assertCleaned;
+      }),
+  );
+
+  it.effect(
+    "fails closed before spawning makeRuntime when the isolated runtime directory is dirty",
+    () =>
+      Effect.gen(function* () {
+        let isolatedHomePath: string | undefined;
+        const fixture = yield* makeFixture({
+          prepareIsolatedRuntime: (baseMakeRuntime, fs, path) => () =>
+            Effect.gen(function* () {
+              const isolatedHome = yield* fs.makeTempDirectoryScoped({
+                prefix: "t3-agy-dirty-isolated-",
+              });
+              isolatedHomePath = isolatedHome;
+              yield* fs.makeDirectory(path.join(isolatedHome, "config"), { recursive: true });
+              yield* fs.writeFileString(
+                path.join(isolatedHome, "config", "mcp_config.json"),
+                '{"mcpServers":{"unexpected":{"command":"bad"}}}',
+              );
+              return {
+                geminiHome: isolatedHome,
+                makeRuntime: baseMakeRuntime,
+              };
+            }).pipe(Effect.orDie),
+        });
+
+        const error = yield* fixture.textGeneration
+          .generateThreadTitle(fixture.titleInput)
+          .pipe(Effect.flip);
+        expect(error.detail).toContain("unavailable");
+        expect(fixture.state.workspaces).toEqual([]);
+        expect(isolatedHomePath).toBeDefined();
+        expect(yield* fixture.fs.exists(isolatedHomePath!)).toBe(false);
+        yield* fixture.assertCleaned;
+      }),
   );
 });

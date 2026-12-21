@@ -42,6 +42,7 @@ import { usePrimarySettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentPresentations } from "../../state/presentation";
+import { usePrimaryEnvironmentId } from "../../state/environments";
 import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
 import { isModelPickerOpen } from "../../modelPickerVisibility";
@@ -87,6 +88,7 @@ import {
 import { WorkspacePageContainer } from "../WorkspacePageContainer";
 import { UsageAccessQuestion, type UsageAccessPrompt } from "./UsageAccessDialog";
 import { UsageLimitsSection } from "./UsageLimits";
+import { WarmUpPoolPanel } from "../warmUp/WarmUpPoolPanel";
 import { UsagePriceOverrides } from "./UsagePriceOverrides";
 import { UsageProviderChart } from "./UsageProviderChart";
 import { SpeedPremium, UsageModelDialog } from "./UsageModelDialog";
@@ -233,6 +235,20 @@ export function UsagePage() {
   const refreshingUsage = isRefreshing && !showingLimits;
   const showingKept = shown !== null && shown.window !== window;
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const connectedWarmUpEnvironments = [...presentations].flatMap(([environmentId, presentation]) =>
+    (selectedEnvironmentIds === null || selectedEnvironmentIds.has(environmentId)) &&
+    presentation.connection.phase === "connected" &&
+    presentation.serverConfig !== null
+      ? [environmentId]
+      : [],
+  );
+  const warmUpEnvironmentId =
+    (primaryEnvironmentId !== null && connectedWarmUpEnvironments.includes(primaryEnvironmentId)
+      ? primaryEnvironmentId
+      : connectedWarmUpEnvironments[0]) ??
+    selectedEnvironments[0]?.environmentId ??
+    primaryEnvironmentId;
   const presentationsWithProviders = useAtomValue(
     environmentPresentations.presentationsWithProvidersAtom,
   );
@@ -556,11 +572,25 @@ export function UsagePage() {
                     : gt`Select an environment to see usage.`}
               </p>
             ) : showingLimits ? (
-              <UsageLimitsSection
-                selectedEnvironmentIds={selectedEnvironmentIds}
-                hiddenProviders={hiddenProviders}
-                now={limitsNow}
-              />
+              <div className="flex flex-col gap-6">
+                <WarmUpPoolPanel
+                  variant="compact"
+                  environmentId={warmUpEnvironmentId}
+                  expanded={preferences.warmUpPoolCollapsed !== true}
+                  onExpandedChange={(expanded) =>
+                    updatePreferences({ warmUpPoolCollapsed: !expanded })
+                  }
+                />
+                <UsageLimitsSection
+                  selectedEnvironmentIds={selectedEnvironmentIds}
+                  hiddenProviders={hiddenProviders}
+                  now={limitsNow}
+                  layout={preferences.limitsLayout ?? "pooled"}
+                  onLayoutChange={(limitsLayout) => updatePreferences({ limitsLayout })}
+                  sort={preferences.limitsSort ?? "default"}
+                  onSortChange={(limitsSort) => updatePreferences({ limitsSort })}
+                />
+              </div>
             ) : shown === null ? (
               <UsageSkeleton />
             ) : !canReadDiagnostics ? (

@@ -93,38 +93,93 @@ const Configuration = Schema.Record(Schema.String, Schema.Unknown);
 const decodeConfiguration = Schema.decodeEffect(Schema.fromJsonString(Configuration));
 const decodeConfigurationObject = Schema.decodeUnknownEffect(Configuration);
 
-/** Global hooks and MCP servers can run before a helper can deny a tool request. */
+const isSymlink = (fs: FileSystem.FileSystem, filePath: string) =>
+  fs.readLink(filePath).pipe(
+    Effect.as(true),
+    Effect.orElseSucceed(() => false),
+  );
+
+const isEmptyConfigurationFile = Effect.fnUntraced(function* (
+  fs: FileSystem.FileSystem,
+  configurationPath: string,
+  emptyWrapperKey?: "hooks" | "mcpServers",
+) {
+  if (yield* isSymlink(fs, configurationPath)) {
+    return false;
+  }
+  if (!(yield* fs.exists(configurationPath))) {
+    return true;
+  }
+  const info = yield* fs.stat(configurationPath);
+  if (info.type !== "File" || info.size > 64_000n) {
+    return false;
+  }
+  // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
+  return yield* fs.readFileString(configurationPath).pipe(
+    Effect.flatMap((text) => {
+      if (text.trim().length === 0) return Effect.succeed(true);
+      return decodeConfiguration(text).pipe(
+        Effect.flatMap((configuration) => {
+          const keys = Object.keys(configuration);
+          if (keys.length === 0) return Effect.succeed(true);
+          if (emptyWrapperKey === undefined || keys.length !== 1 || keys[0] !== emptyWrapperKey) {
+            return Effect.succeed(false);
+          }
+          return decodeConfigurationObject(configuration[emptyWrapperKey]).pipe(
+            Effect.map((nested) => Object.keys(nested).length === 0),
+          );
+        }),
+      );
+    }),
+    Effect.orElseSucceed(() => false),
+  );
+});
+
+/** Global hooks, MCP servers, plugins, rules, and skills can run or widen instructions during text generation. */
 export const isAntigravityTextGenerationAvailable = Effect.fn(
   "isAntigravityTextGenerationAvailable",
 )(function* (profileDirectory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  for (const name of ["hooks.json", "mcp_config.json"]) {
-    const configurationPath = path.join(profileDirectory, "config", name);
-    if (!(yield* fs.exists(configurationPath))) {
-      continue;
-    }
-    const info = yield* fs.stat(configurationPath);
-    if (info.type !== "File" || info.size > 64_000n) {
+  const configDirectory = path.join(profileDirectory, "config");
+  if (yield* isSymlink(fs, configDirectory)) {
+    return false;
+  }
+  if (yield* fs.exists(configDirectory)) {
+    const configInfo = yield* fs.stat(configDirectory);
+    if (configInfo.type !== "Directory") {
       return false;
     }
-    // CLI 1.5.8 writes a 0-byte mcp_config.json before any server exists.
-    const empty = yield* fs.readFileString(configurationPath).pipe(
-      Effect.flatMap((text) =>
-        text.trim().length === 0
-          ? Effect.succeed(true)
-          : decodeConfiguration(text).pipe(
-              Effect.flatMap((configuration) =>
-                decodeConfigurationObject(
-                  configuration[name === "hooks.json" ? "hooks" : "mcpServers"] ?? configuration,
-                ),
-              ),
-              Effect.map((configuration) => Object.keys(configuration).length === 0),
-            ),
-      ),
-      Effect.orElseSucceed(() => false),
-    );
-    if (!empty) return false;
+  }
+  for (const directoryName of ["plugins", "rules"] as const) {
+    const directoryPath = path.join(configDirectory, directoryName);
+    if (yield* isSymlink(fs, directoryPath)) {
+      return false;
+    }
+    if (yield* fs.exists(directoryPath)) {
+      const info = yield* fs.stat(directoryPath);
+      if (info.type !== "Directory") {
+        return false;
+      }
+      if ((yield* fs.readDirectory(directoryPath)).length > 0) {
+        return false;
+      }
+    }
+  }
+  for (const segments of [["config", "skills.json"], ["AGENTS.md"], ["GEMINI.md"]] as const) {
+    const filePath = path.join(profileDirectory, ...segments);
+    if ((yield* isSymlink(fs, filePath)) || (yield* fs.exists(filePath))) {
+      return false;
+    }
+  }
+  for (const [name, wrapperKey] of [
+    ["hooks.json", "hooks"],
+    ["mcp_config.json", "mcpServers"],
+    ["config.json", undefined],
+  ] as const) {
+    if (!(yield* isEmptyConfigurationFile(fs, path.join(configDirectory, name), wrapperKey))) {
+      return false;
+    }
   }
   return true;
 });

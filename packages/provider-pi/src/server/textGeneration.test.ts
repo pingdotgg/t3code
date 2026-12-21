@@ -224,3 +224,66 @@ it.effect.each([
       );
     }),
 );
+
+it.effect("accepts plain-text non-JSON replies for generateWarmUp", () =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi("pong");
+    const textGeneration = yield* makePiTextGeneration(
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+
+    const result = yield* textGeneration.generateWarmUp({
+      cwd: process.cwd(),
+      prompt: "Reply with pong",
+      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+    });
+
+    assert.deepEqual(result, { ok: true });
+  }),
+);
+
+it.effect.each(["aborted", "length"] as const)(
+  "fails generateWarmUp when Pi ends with stopReason %s even with text",
+  (stopReason) =>
+    Effect.gen(function* () {
+      const pi = yield* makeFakePi("partial", undefined, [
+        { type: "message_end", message: { role: "assistant", stopReason } },
+      ]);
+      const textGeneration = yield* makePiTextGeneration(
+        { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+        {},
+      ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+
+      const error = yield* textGeneration
+        .generateWarmUp({
+          cwd: process.cwd(),
+          prompt: "Reply with pong",
+          modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+        })
+        .pipe(Effect.flip);
+
+      assert.equal(error.operation, "generateWarmUp");
+    }),
+);
+
+it.effect("succeeds generateWarmUp when a retry after aborted ends with stop", () =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi("pong", undefined, [
+      { type: "message_end", message: { role: "assistant", stopReason: "aborted" } },
+      { type: "message_end", message: { role: "assistant", stopReason: "stop" } },
+    ]);
+    const textGeneration = yield* makePiTextGeneration(
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+
+    const result = yield* textGeneration.generateWarmUp({
+      cwd: process.cwd(),
+      prompt: "Reply with pong",
+      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+    });
+
+    assert.deepEqual(result, { ok: true });
+  }),
+);

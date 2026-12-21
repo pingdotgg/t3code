@@ -1,22 +1,42 @@
 import {
+  AuthOrchestrationReadScope,
+  isProviderTextGenerationCapable,
+  type EnvironmentId,
+  type ServerProvider,
+  type ServerProviderUsageWindow,
+} from "@t3tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { resolveDefaultWarmUpModel } from "@t3tools/client-runtime/state/warm-up";
+import {
   CHATGPT_USAGE_URL,
   collectHttpQuotaSources,
   collectLimitAccounts,
   collectLimitPools,
   displayLimitWindows,
+  sortUsageWindows,
   type LimitAccount,
   type LimitPool,
   type LimitPoolMember,
   type LimitPoolWindow,
+  paceOf,
   paceRemainingPercent,
   remainingPercent,
   usageLimitDisplayPercent,
   type ResetCreditChoice,
 } from "@t3tools/shared/usageLimits";
-import { T, Var, useGT, useMessages, plural, part } from "gt-react";
+import { T, Var, useGT, useMessages, plural, part, msg } from "gt-react";
 import type { Popover as PopoverPrimitive } from "@base-ui/react/popover";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
-import { AlertTriangleIcon, ExternalLinkIcon, InfoIcon, TicketIcon } from "lucide-react";
+import {
+  AlertTriangleIcon,
+  ExternalLinkIcon,
+  FlameIcon,
+  InfoIcon,
+  LayoutGridIcon,
+  LayersIcon,
+  TicketIcon,
+} from "lucide-react";
 import {
   createContext,
   Fragment,
@@ -31,15 +51,39 @@ import {
 import { ensureLocalApi } from "../../localApi";
 import { useClientSettings, usePrimarySettings } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
+import { useEnvironmentScopeDenied } from "../../state/session";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { warmUpEnvironment } from "../../state/warmUp";
 import { formatUpcomingTimestamp } from "../../timestampFormat";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "../settings/providerDriverMeta";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { OpenAI } from "../Icons";
 import { Alert, AlertTitle } from "../ui/alert";
 import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../ui/popover";
-import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
+import { stackedThreadToast, toastManager } from "../ui/toast";
+import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
+import { isWarmUpEntryEligible } from "../warmUp/WarmUpPoolPanel";
+import {
+  PaceIcon,
+  ResetCreditDialog,
+  ResetCredits,
+  WindowBar,
+  barColor,
+  usePaceMark,
+  useResetCredit,
+} from "./UsageLimits";
+import {
+  USAGE_LIMITS_LAYOUTS,
+  USAGE_LIMITS_SORTS,
+  type UsageLimitsLayout,
+  type UsageLimitsSort,
+} from "./usagePagePreferences";
 import {
   collectExternalUsageLinks,
   collectLimitNotices,
@@ -800,27 +844,464 @@ function PoolSection({
   );
 }
 
+const SORT_OPTIONS: ReadonlyArray<{
+  readonly value: UsageLimitsSort;
+  readonly label: string;
+}> = [
+  { value: "default", label: msg("Default order") },
+  { value: "session_asc", label: msg("5h remaining: low to high") },
+  { value: "session_desc", label: msg("5h remaining: high to low") },
+  { value: "weekly_asc", label: msg("Weekly remaining: low to high") },
+  { value: "weekly_desc", label: msg("Weekly remaining: high to low") },
+];
+
+function isUsageLimitsLayout(value: string | null | undefined): value is UsageLimitsLayout {
+  return USAGE_LIMITS_LAYOUTS.some((option) => option === value);
+}
+
+function isUsageLimitsSort(value: string | null | undefined): value is UsageLimitsSort {
+  return USAGE_LIMITS_SORTS.some((option) => option === value);
+}
+
+function accountDisplaySortName(account: LimitAccount): string {
+  return (account.displayName ?? account.email ?? account.key).toLowerCase();
+}
+
+function buildEffectiveWindowsByAccount(
+  accounts: readonly LimitAccount[],
+  pools: readonly LimitPool[],
+): ReadonlyMap<string, readonly ServerProviderUsageWindow[]> {
+  const effectiveLookup = new Map<string, ServerProviderUsageWindow>();
+  for (const pool of pools) {
+    for (const poolWindow of pool.windows) {
+      for (const member of poolWindow.members) {
+        effectiveLookup.set(
+          `${member.account.key}\0${member.window.kind}\0${member.window.id}`,
+          member.window,
+        );
+      }
+    }
+  }
+  const byAccount = new Map<string, readonly ServerProviderUsageWindow[]>();
+  for (const account of accounts) {
+    const ordered = sortUsageWindows(account.driver, account.limits.windows);
+    byAccount.set(
+      account.key,
+      ordered.map(
+        (window) => effectiveLookup.get(`${account.key}\0${window.kind}\0${window.id}`) ?? window,
+      ),
+    );
+  }
+  return byAccount;
+}
+
+export function accountRemainingForSort(
+  account: LimitAccount,
+  kind: "session" | "weekly",
+  effectiveWindows: readonly ServerProviderUsageWindow[],
+): number | null {
+  const matching = effectiveWindows.filter((window) => window.kind === kind);
+  if (matching.length === 0) return null;
+  const preferred =
+    account.driver === "claudeAgent" && kind === "weekly"
+      ? (matching.find((window) => window.id === "seven_day") ?? matching[0])
+      : matching[0];
+  return preferred ? remainingPercent(preferred) : null;
+}
+
+export function sortLimitAccounts(
+  accounts: readonly LimitAccount[],
+  sort: UsageLimitsSort,
+  effectiveWindowsByAccount: ReadonlyMap<string, readonly ServerProviderUsageWindow[]>,
+): readonly LimitAccount[] {
+  if (sort === "default") return accounts;
+  const kind = sort.startsWith("session_") ? "session" : "weekly";
+  const direction = sort.endsWith("_asc") ? 1 : -1;
+  return [...accounts].sort((left, right) => {
+    const leftRemaining = accountRemainingForSort(
+      left,
+      kind,
+      effectiveWindowsByAccount.get(left.key) ?? left.limits.windows,
+    );
+    const rightRemaining = accountRemainingForSort(
+      right,
+      kind,
+      effectiveWindowsByAccount.get(right.key) ?? right.limits.windows,
+    );
+    if (leftRemaining === null && rightRemaining !== null) return 1;
+    if (leftRemaining !== null && rightRemaining === null) return -1;
+    if (leftRemaining !== null && rightRemaining !== null && leftRemaining !== rightRemaining) {
+      return (leftRemaining - rightRemaining) * direction;
+    }
+    return (
+      accountDisplaySortName(left).localeCompare(accountDisplaySortName(right)) ||
+      left.key.localeCompare(right.key)
+    );
+  });
+}
+
+function sortPoolForDisplay(
+  pool: LimitPool,
+  sort: UsageLimitsSort,
+  effectiveWindowsByAccount: ReadonlyMap<string, readonly ServerProviderUsageWindow[]>,
+): LimitPool {
+  if (sort === "default") return pool;
+  const sortedAccounts = sortLimitAccounts(pool.accounts, sort, effectiveWindowsByAccount);
+  const rank = new Map(sortedAccounts.map((account, index) => [account.key, index]));
+  return {
+    ...pool,
+    accounts: sortedAccounts,
+    windows: pool.windows.map((window) => ({
+      ...window,
+      columns: [...window.columns].sort(
+        (left, right) => (rank.get(left.account.key) ?? 0) - (rank.get(right.account.key) ?? 0),
+      ),
+    })),
+  };
+}
+
+interface NativeWarmUpTarget {
+  readonly environmentId: EnvironmentId;
+  readonly provider: ServerProvider;
+}
+
+function resolveNativeWarmUpTargets(
+  presentations: Parameters<typeof collectLimitAccounts>[0],
+): ReadonlyMap<string, NativeWarmUpTarget> {
+  const targets = new Map<string, NativeWarmUpTarget>();
+  for (const [environmentId, presentation] of presentations) {
+    for (const provider of presentation.serverConfig?.providers ?? []) {
+      targets.set(`${environmentId}:${provider.instanceId}`, { environmentId, provider });
+    }
+  }
+  return targets;
+}
+
+function resolveProviderWarmUpBlockReason(
+  provider: ServerProvider,
+  gt: ReturnType<typeof useGT>,
+): string | null {
+  if (provider.enabled === false) {
+    return gt`Provider account is disabled.`;
+  }
+  if (provider.driver === "fx" || provider.driver === "kiro") {
+    return gt`This provider does not support one-shot warm-up requests.`;
+  }
+  if (provider.driver === "antigravity" && provider.supportsTextGeneration === false) {
+    return provider.auth.status === "unauthenticated"
+      ? gt`Sign in to this Antigravity account before warming it up.`
+      : gt`Antigravity one-shot text generation is unavailable for this account.`;
+  }
+  if (!isProviderTextGenerationCapable(provider)) {
+    return gt`This provider account does not support one-shot text generation.`;
+  }
+  return null;
+}
+
+function AccountWarmUpAction({ target }: { readonly target: NativeWarmUpTarget }) {
+  const gt = useGT();
+  const messages = useMessages();
+  const { environmentId, provider } = target;
+  const readDenied = useEnvironmentScopeDenied(environmentId, AuthOrchestrationReadScope);
+  const canOperate = useAtomValue(warmUpEnvironment.runNow.permissionAtom(environmentId));
+  const warmUpQuery = useEnvironmentQuery(
+    !readDenied ? warmUpEnvironment.live({ environmentId, input: {} }) : null,
+    messages,
+  );
+  const upsertEntry = useAtomCommand(warmUpEnvironment.upsertEntry, { reportFailure: false });
+  const runNow = useAtomCommand(warmUpEnvironment.runNow, { reportFailure: false });
+  const [sending, setSending] = useState(false);
+
+  const matchingEntries = (warmUpQuery.data?.entries ?? []).filter(
+    (entry) => entry.instanceId === provider.instanceId,
+  );
+  const entry = matchingEntries.find(isWarmUpEntryEligible) ?? matchingEntries[0];
+  const providerBlockReason = resolveProviderWarmUpBlockReason(provider, gt);
+  const blockReason = !canOperate
+    ? gt`Read-only session: sending warm-up requests is disabled.`
+    : entry !== undefined
+      ? (entry.unsupportedReason ??
+        (entry.disabled ? gt`Provider account is disabled.` : null) ??
+        (entry.missing ? gt`Provider account is no longer configured.` : null))
+      : providerBlockReason;
+  const isLoadingPool = !readDenied && warmUpQuery.data === null && warmUpQuery.isPending;
+  const isRunning = sending || entry?.lastStatus === "running";
+  const disabled = !canOperate || blockReason !== null || isRunning || isLoadingPool;
+
+  const handleSend = async () => {
+    if (disabled) return;
+    setSending(true);
+    let targetEntryId = entry?.entryId;
+    if (targetEntryId === undefined) {
+      const defaultModel = resolveDefaultWarmUpModel({
+        driver: provider.driver,
+        models: provider.models,
+      });
+      const upsertResult = await upsertEntry({
+        environmentId,
+        input: {
+          instanceId: provider.instanceId,
+          ...(defaultModel !== undefined ? { model: defaultModel } : {}),
+        },
+      });
+      if (upsertResult._tag === "Failure") {
+        setSending(false);
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: gt`Failed to add warm-up account`,
+            description: thrownErrorMessage(upsertResult.cause, messages) ?? gt`An error occurred.`,
+          }),
+        );
+        return;
+      }
+      targetEntryId = upsertResult.value.entries.find(
+        (candidate) => candidate.instanceId === provider.instanceId,
+      )?.entryId;
+      if (targetEntryId === undefined) {
+        setSending(false);
+        return;
+      }
+    }
+    const runResult = await runNow({
+      environmentId,
+      input: { entryIds: [targetEntryId] },
+    });
+    setSending(false);
+    if (runResult._tag === "Failure") {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Failed to send warm-up prompt`,
+          description: thrownErrorMessage(runResult.cause, messages) ?? gt`An error occurred.`,
+        }),
+      );
+    }
+  };
+
+  const button = (
+    <Button
+      size="xs"
+      variant="outline"
+      disabled={disabled}
+      onClick={() => void handleSend()}
+      aria-label={gt`Send warm-up to ${{ account: provider.displayName ?? provider.instanceId }}`}
+    >
+      <FlameIcon className="size-3.5" aria-hidden />
+      {isRunning ? gt`Sending…` : gt`Warm up`}
+    </Button>
+  );
+
+  const tooltipText =
+    blockReason ??
+    (entry?.lastStatus === "failed" && entry.lastError
+      ? entry.lastError
+      : entry?.lastStatus === "succeeded"
+        ? gt`Last warm-up succeeded. Click to send again.`
+        : null);
+
+  return (
+    <div className="flex shrink-0 items-center gap-1.5">
+      {entry?.lastStatus === "failed" ? (
+        <Badge size="sm" variant="error">
+          <T context="warm-up entry status">Failed</T>
+        </Badge>
+      ) : entry?.lastStatus === "succeeded" ? (
+        <Badge size="sm" variant="success">
+          <T context="warm-up entry status">Warmed</T>
+        </Badge>
+      ) : null}
+      {tooltipText ? (
+        <Tooltip>
+          <TooltipTrigger render={<span className="inline-flex">{button}</span>} />
+          <TooltipPopup>{tooltipText}</TooltipPopup>
+        </Tooltip>
+      ) : (
+        button
+      )}
+    </div>
+  );
+}
+
+function AccountLimitCard({
+  account,
+  windows,
+  now,
+  showDriverLabel,
+  warmUpTarget,
+}: {
+  readonly account: LimitAccount;
+  readonly windows: readonly ServerProviderUsageWindow[];
+  readonly now: number;
+  readonly showDriverLabel: boolean;
+  readonly warmUpTarget: NativeWarmUpTarget | undefined;
+}) {
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
+  const gt = useGT();
+  const m = useMessages();
+  const driverLabel = providerClients.get(account.driver)?.label ?? String(account.driver);
+  const color = normalizeProviderAccentColor(account.accentColor) ?? barColor(account.driver);
+  const title = account.displayName ?? account.email ?? driverLabel;
+  const meta = [
+    showDriverLabel ? driverLabel : null,
+    account.plan ?? null,
+    account.environments.length > 0
+      ? account.environments.map((environment) => environment.label).join(", ")
+      : account.sourceLabel,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+  return (
+    <article
+      data-slot="usage-limit-account-card"
+      className="flex min-w-0 flex-col gap-3 rounded-lg border border-border/60 bg-card/40 p-4"
+    >
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <AccountAvatar account={account} />
+          <div className="min-w-0">
+            <h3 className="truncate text-sm font-medium text-foreground">{title}</h3>
+            {meta ? <p className="truncate text-2xs text-muted-foreground">{meta}</p> : null}
+          </div>
+        </div>
+        {warmUpTarget ? <AccountWarmUpAction target={warmUpTarget} /> : null}
+      </div>
+
+      {windows.length === 0 ? (
+        <p className="text-xs text-muted-foreground">
+          <T>No limits reported.</T>
+        </p>
+      ) : (
+        <div className="flex flex-col gap-2">
+          {windows.map((window) => {
+            const pace = paceOf(window, now);
+            const resetsIn = formatResetsIn(window, now, m);
+            const remaining = remainingPercent(window);
+            const displayed = usageLimitDisplayPercent(remaining, showUsed);
+            return (
+              <div key={`${window.kind}:${window.id}`} className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="truncate text-muted-foreground">{window.label}</span>
+                  <span className="ms-auto shrink-0 font-semibold text-foreground tabular-nums">
+                    {showUsed ? gt`${{ used: displayed }}% used` : gt`${{ remaining }}% left`}
+                  </span>
+                  {pace ? <PaceIcon pace={pace} /> : null}
+                  {resetsIn ? (
+                    <span className="shrink-0 text-2xs whitespace-nowrap text-muted-foreground tabular-nums">
+                      {resetsIn}
+                    </span>
+                  ) : null}
+                </div>
+                <WindowBar color={color} window={window} now={now} />
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {account.redeem && account.limits.resetCredits?.availableCount ? (
+        <div className="border-t border-border/50 pt-2">
+          <ResetCredits
+            environmentId={account.redeem.environmentId}
+            input={account.redeem.input}
+            credits={account.limits.resetCredits}
+            now={now}
+          />
+        </div>
+      ) : null}
+    </article>
+  );
+}
+
 export function UsageLimitsPooled({
   presentations,
   now,
+  layout = "pooled",
+  onLayoutChange,
+  sort = "default",
+  onSortChange,
 }: {
   readonly presentations: Parameters<typeof collectLimitAccounts>[0];
   readonly now: number;
+  readonly layout?: UsageLimitsLayout | undefined;
+  readonly onLayoutChange?: ((layout: UsageLimitsLayout) => void) | undefined;
+  readonly sort?: UsageLimitsSort | undefined;
+  readonly onSortChange?: ((sort: UsageLimitsSort) => void) | undefined;
 }) {
   const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const gt = useGT();
   const m = useMessages();
   const [segmentPopover] = useState(() => PopoverCreateHandle<SegmentPayload>());
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
+  const accounts = collectLimitAccounts(presentations);
+  const pools = collectLimitPools(accounts, now);
+  const effectiveWindowsByAccount = buildEffectiveWindowsByAccount(accounts, pools);
+  const displayPools = pools.map((pool) =>
+    sortPoolForDisplay(pool, sort, effectiveWindowsByAccount),
+  );
+  const sortedAccounts = sortLimitAccounts(accounts, sort, effectiveWindowsByAccount);
+  const warmUpTargets = resolveNativeWarmUpTargets(presentations);
+  const driverCount = new Set(accounts.map((account) => account.driver)).size;
   const quotaSources = collectHttpQuotaSources(presentations);
   const notices = collectLimitNotices(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
   );
+  const currentSortLabel = SORT_OPTIONS.find((option) => option.value === sort)?.label;
+  const showControls = accounts.length > 0 && (onLayoutChange || onSortChange);
+
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-6">
+      {showControls ? (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {onLayoutChange ? (
+            <ToggleGroup
+              aria-label={gt`Limits view`}
+              variant="segmented"
+              value={[layout]}
+              onValueChange={(next) => {
+                const value = next[0];
+                if (isUsageLimitsLayout(value)) onLayoutChange(value);
+              }}
+            >
+              <Toggle value="pooled">
+                <LayersIcon className="size-3.5" aria-hidden />
+                <T>By window</T>
+              </Toggle>
+              <Toggle value="accounts">
+                <LayoutGridIcon className="size-3.5" aria-hidden />
+                <T>By account</T>
+              </Toggle>
+            </ToggleGroup>
+          ) : (
+            <span />
+          )}
+          {onSortChange ? (
+            <div className="w-56 max-w-full">
+              <Select
+                value={sort}
+                onValueChange={(value) => {
+                  if (isUsageLimitsSort(value)) onSortChange(value);
+                }}
+              >
+                <SelectTrigger aria-label={gt`Sort accounts`} size="compact">
+                  <SelectValue>{currentSortLabel && m(currentSortLabel)}</SelectValue>
+                </SelectTrigger>
+                <SelectPopup align="end" alignItemWithTrigger={false}>
+                  {SORT_OPTIONS.map((option) => (
+                    <SelectItem key={option.value} value={option.value}>
+                      {m(option.label)}
+                    </SelectItem>
+                  ))}
+                </SelectPopup>
+              </Select>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
+
       {pools.length === 0 &&
       notices.length === 0 &&
       externalLinks.length === 0 &&
@@ -829,30 +1310,48 @@ export function UsageLimitsPooled({
           <T>No provider on the selected environments reports subscription limits.</T>
         </p>
       ) : null}
-      <SegmentPopoverContext value={segmentPopover}>
-        {pools.map((pool) => (
-          <Fragment key={pool.driver}>
-            <PoolSection
-              pool={pool}
+
+      {layout === "accounts" && sortedAccounts.length > 0 ? (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {sortedAccounts.map((account) => (
+            <AccountLimitCard
+              key={account.key}
+              account={account}
+              windows={effectiveWindowsByAccount.get(account.key) ?? account.limits.windows}
               now={now}
-              links={externalLinks.filter((link) => link.driver === pool.driver)}
+              showDriverLabel={driverCount > 1}
+              warmUpTarget={warmUpTargets.get(account.key)}
             />
-          </Fragment>
-        ))}
-      </SegmentPopoverContext>
-      <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
-        {({ payload }) =>
-          payload ? (
-            <ActiveSegmentPopover
-              handle={segmentPopover}
-              actions={segmentPopoverActions}
-              payload={payload}
-              pools={pools}
-              now={now}
-            />
-          ) : null
-        }
-      </Popover>
+          ))}
+        </div>
+      ) : (
+        <>
+          <SegmentPopoverContext value={segmentPopover}>
+            {displayPools.map((pool) => (
+              <Fragment key={pool.driver}>
+                <PoolSection
+                  pool={pool}
+                  now={now}
+                  links={externalLinks.filter((link) => link.driver === pool.driver)}
+                />
+              </Fragment>
+            ))}
+          </SegmentPopoverContext>
+          <Popover handle={segmentPopover} actionsRef={segmentPopoverActions}>
+            {({ payload }) =>
+              payload ? (
+                <ActiveSegmentPopover
+                  handle={segmentPopover}
+                  actions={segmentPopoverActions}
+                  payload={payload}
+                  pools={displayPools}
+                  now={now}
+                />
+              ) : null
+            }
+          </Popover>
+        </>
+      )}
       {quotaSources.map((source) => (
         <section key={source.key} className="space-y-3 rounded-xl border p-4">
           <h2 className="text-sm font-medium">{source.label}</h2>

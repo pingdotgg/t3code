@@ -20,6 +20,7 @@ import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 const GENERATION_TIMEOUT = "3 minutes";
 
 const OpenCodeTextGenerationOperation = Schema.Literals([
+  "generateWarmUp",
   "generateCommitMessage",
   "generatePrContent",
   "generateBranchName",
@@ -136,6 +137,9 @@ interface OpenCodeTextPart {
 }
 
 function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null {
+  if (typeof error === "string") {
+    return error.trim().length > 0 ? {} : null;
+  }
   if (!error || typeof error !== "object") {
     return null;
   }
@@ -145,13 +149,28 @@ function getOpenCodePromptFailure(error: unknown): OpenCodePromptFailure | null 
       ? error.name.trim()
       : undefined;
   const data = "data" in error && error.data && typeof error.data === "object" ? error.data : {};
-  const statusCode =
+  const dataStatusCode =
     "statusCode" in data && typeof data.statusCode === "number" && Number.isInteger(data.statusCode)
       ? data.statusCode
       : undefined;
-  const hasMessage =
+  const topLevelStatusCode =
+    "statusCode" in error &&
+    typeof error.statusCode === "number" &&
+    Number.isInteger(error.statusCode)
+      ? error.statusCode
+      : undefined;
+  const statusCode = dataStatusCode ?? topLevelStatusCode;
+  const hasDataMessage =
     "message" in data && typeof data.message === "string" && data.message.trim().length > 0;
-  if (!name && statusCode === undefined && !hasMessage) {
+  const hasTopLevelMessage =
+    "message" in error && typeof error.message === "string" && error.message.trim().length > 0;
+  if (
+    !name &&
+    statusCode === undefined &&
+    !hasDataMessage &&
+    !hasTopLevelMessage &&
+    Object.keys(error).length === 0
+  ) {
     return null;
   }
 
@@ -410,6 +429,9 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       }),
     );
 
+    if (input.plainText === true) {
+      return rawOutput as S["Type"];
+    }
     return yield* TextGenerationOperations.decodeJsonReply(input, "OpenCode", rawOutput);
   });
 

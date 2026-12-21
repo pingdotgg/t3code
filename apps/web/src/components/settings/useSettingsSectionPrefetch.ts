@@ -5,6 +5,7 @@ import { useContext } from "react";
 import { peerLinkEnvironment, usePeerLinkHosts } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
 import { sourceControlEnvironment } from "../../state/sourceControl";
+import { warmUpEnvironment } from "../../state/warmUp";
 import type { SettingsPath } from "./settingsSearch";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
 
@@ -31,6 +32,10 @@ export function useSettingsSectionPrefetch() {
         const input = { environmentId: entry.environmentId, input: {} };
         registry.mount(serverEnvironment.scheduledTasksLive(input))();
       }
+    }
+    if (to === "/settings/warm-up" && environment?.connection.phase === "connected") {
+      const input = { environmentId: environment.environmentId, input: {} };
+      registry.mount(warmUpEnvironment.live(input))();
     }
     if (to === "/settings/connections") {
       for (const host of peerLinkHosts) {

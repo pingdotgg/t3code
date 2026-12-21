@@ -74,6 +74,7 @@ import {
   ChevronRightIcon,
   CornerLeftUpIcon,
   FileSearchIcon,
+  FlameIcon,
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
@@ -2292,6 +2293,17 @@ function OpenCommandPaletteDialog(props: {
     shortcutCommand: "usage.open",
     run: async () => {
       await navigate({ to: "/usage" });
+    },
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:warm-up",
+    searchTerms: ["warm", "warm-up", "warmup", "ping", "quota", "accounts", "providers"],
+    title: gt`Open warm-up pool`,
+    icon: <FlameIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/settings/warm-up" });
     },
   });
 

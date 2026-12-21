@@ -397,6 +397,58 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
       }),
     ),
   );
+
+  it.effect("accepts plain-text non-JSON replies for generateWarmUp", () =>
+    withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+      Effect.gen(function* () {
+        runtimeMock.state.promptResult = {
+          data: {
+            parts: [{ type: "text", text: "pong" }],
+          },
+        };
+
+        const result = yield* textGeneration.generateWarmUp({
+          cwd: process.cwd(),
+          prompt: "Reply with pong",
+          modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(runtimeMock.state.promptParts).toEqual([
+          [{ type: "text", text: "Reply with pong" }],
+        ]);
+      }),
+    ),
+  );
+
+  it.effect.each([
+    { label: "string error", error: "provider unavailable" },
+    { label: "top-level message", error: { message: "rate limited" } },
+  ])(
+    "fails generateWarmUp on info.error with $label even when text parts are present",
+    ({ error }) =>
+      withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+        Effect.gen(function* () {
+          runtimeMock.state.promptResult = {
+            data: {
+              info: { error },
+              parts: [{ type: "text", text: "pong" }],
+            },
+          };
+
+          const failure = yield* textGeneration
+            .generateWarmUp({
+              cwd: process.cwd(),
+              prompt: "Reply with pong",
+              modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            })
+            .pipe(Effect.flip);
+
+          expect(failure).toBeInstanceOf(TextGenerationError);
+          expect(failure.operation).toBe("generateWarmUp");
+        }),
+      ),
+  );
 });
 
 it.layer(layerOpenCodeTextGenerationExistingServerTest)(
