@@ -497,6 +497,8 @@ function UserMessageBubbleContent(props: {
     readonly record: ReviewCommentContextRecord;
     readonly start: number;
   }>;
+  /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
+  readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
 }) {
   const { workspaceRoot } = useActions();
   const theme = useTheme();
@@ -571,6 +573,7 @@ function UserMessageBubbleContent(props: {
           workspaceRoot={workspaceRoot}
           text={props.markdown}
           variant="userBubble"
+          reply={props.reply}
         />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
@@ -673,6 +676,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 text={text}
                 shown={shown}
                 quotes={body.quotes}
+                reply={message.projectedItem}
               />
             </View>
           ) : null}
@@ -866,6 +870,7 @@ const UserMessage = memo(function UserMessage(props: {
               text={text}
               shown={shown}
               quotes={body.quotes}
+              reply={message.projectedItem}
             />
           </View>
         ) : null}
