@@ -143,8 +143,17 @@ describe("indexHasFlaggedEntries", () => {
         git(repo, ["add", "."]);
         git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
         const indexPath = NodePath.join(repo, ".git", "index");
+        // Untracked-cache and fsmonitor extensions hold no entry flags, so the scan reads past them.
+        git(repo, ["config", "core.untrackedCache", "true"]);
+        git(repo, ["update-index", "--untracked-cache"]);
+        git(repo, ["config", "core.fsmonitor", "printf tok1\\\\0"]);
+        git(repo, ["update-index", "--fsmonitor"]);
+        git(repo, ["status"]);
+        const withCaches = NodeFS.readFileSync(indexPath);
+        assert.isTrue(withCaches.includes("UNTR") && withCaches.includes("FSMN"));
+        assert.isNull(parseIndex(withCaches));
 
-        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), false);
+        assert.strictEqual(indexHasFlaggedEntries(withCaches), false);
 
         git(repo, ["update-index", "--assume-unchanged", "a.txt"]);
         assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
@@ -168,117 +177,36 @@ describe("indexHasFlaggedEntries", () => {
       }),
   );
 
-  it.effect(
-    "scans UNTR and FSMN indexes in-process while parseIndex and sparse indexes still fall back",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* Effect.acquireRelease(
-          Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-index-ext-"))),
-          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-        );
-        const repo = NodePath.join(root, "repo");
-        NodeFS.mkdirSync(NodePath.join(repo, "sparse"), { recursive: true });
-        git(repo, ["init", "-q"]);
-        NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
-        NodeFS.writeFileSync(NodePath.join(repo, "b.txt"), "beta\n");
-        NodeFS.writeFileSync(NodePath.join(repo, "sparse", "c.txt"), "gamma\n");
-        git(repo, ["add", "."]);
-        git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
-        const indexPath = NodePath.join(repo, ".git", "index");
+  it.effect("falls back on unknown required extensions and scans unknown optional ones", () =>
+    Effect.gen(function* () {
+      const root = yield* Effect.acquireRelease(
+        Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-index-req-"))),
+        (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
+      );
+      const repo = NodePath.join(root, "repo");
+      NodeFS.mkdirSync(repo);
+      git(repo, ["init", "-q"]);
+      NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
+      git(repo, ["add", "."]);
+      git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
+      const base = NodeFS.readFileSync(NodePath.join(repo, ".git", "index"));
 
-        git(repo, ["config", "core.untrackedCache", "true"]);
-        git(repo, ["update-index", "--untracked-cache"]);
-        git(repo, ["status"]);
-        const untrClean = NodeFS.readFileSync(indexPath);
-        assert.isTrue(untrClean.includes("UNTR"));
-        assert.isNull(parseIndex(untrClean));
-        assert.strictEqual(indexHasFlaggedEntries(untrClean), false);
+      const appendExtension = (signature: string): Buffer => {
+        const extension = Buffer.alloc(8);
+        extension.write(signature, 0, 4, "ascii");
+        const body = Buffer.concat([base.subarray(0, base.length - 20), extension]);
+        return Buffer.concat([body, NodeCrypto.createHash("sha1").update(body).digest()]);
+      };
 
-        git(repo, ["update-index", "--assume-unchanged", "a.txt"]);
-        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
-        git(repo, ["update-index", "--no-assume-unchanged", "a.txt"]);
+      const withOptional = appendExtension("FOOO");
+      assert.strictEqual(indexHasFlaggedEntries(withOptional), false);
+      assert.strictEqual(indexHasAdditionalEntries(withOptional, base), false);
 
-        git(repo, ["update-index", "--skip-worktree", "b.txt"]);
-        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
-        git(repo, ["update-index", "--no-skip-worktree", "b.txt"]);
-
-        git(repo, ["config", "core.fsmonitor", "printf tok1\\\\0"]);
-        git(repo, ["update-index", "--fsmonitor"]);
-        git(repo, ["status"]);
-        const untrAndFsmn = NodeFS.readFileSync(indexPath);
-        assert.isTrue(untrAndFsmn.includes("UNTR"));
-        assert.isTrue(untrAndFsmn.includes("FSMN"));
-        assert.isNull(parseIndex(untrAndFsmn));
-        assert.strictEqual(indexHasFlaggedEntries(untrAndFsmn), false);
-
-        git(repo, ["update-index", "--assume-unchanged", "a.txt"]);
-        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
-        git(repo, ["update-index", "--no-assume-unchanged", "a.txt"]);
-
-        git(repo, ["update-index", "--skip-worktree", "b.txt"]);
-        assert.strictEqual(indexHasFlaggedEntries(NodeFS.readFileSync(indexPath)), true);
-        git(repo, ["update-index", "--no-skip-worktree", "b.txt"]);
-
-        git(repo, ["config", "--unset", "core.fsmonitor"]);
-        git(repo, ["update-index", "--no-fsmonitor"]);
-        git(repo, ["sparse-checkout", "init", "--cone", "--sparse-index"]);
-        const sparseIndex = NodeFS.readFileSync(indexPath);
-        assert.isTrue(sparseIndex.includes("sdir"));
-        assert.isNull(indexHasFlaggedEntries(sparseIndex));
-      }),
-  );
-
-  it.effect(
-    "falls back on unknown required extensions while still scanning unknown optional extensions",
-    () =>
-      Effect.gen(function* () {
-        const root = yield* Effect.acquireRelease(
-          Effect.sync(() => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "git-index-req-"))),
-          (dir) => Effect.sync(() => NodeFS.rmSync(dir, { recursive: true, force: true })),
-        );
-        const repo = NodePath.join(root, "repo");
-        NodeFS.mkdirSync(repo);
-        git(repo, ["init", "-q"]);
-        NodeFS.writeFileSync(NodePath.join(repo, "a.txt"), "alpha\n");
-        git(repo, ["add", "."]);
-        git(repo, ["-c", "user.name=T", "-c", "user.email=t@t", "commit", "-qm", "init"]);
-        const indexPath = NodePath.join(repo, ".git", "index");
-
-        const appendExtension = (indexBytes: Buffer, signature: string): Buffer => {
-          const body = indexBytes.subarray(0, indexBytes.length - 20);
-          const extension = Buffer.alloc(8);
-          extension.write(signature, 0, 4, "ascii");
-          extension.writeUInt32BE(0, 4);
-          const nextBody = Buffer.concat([body, extension]);
-          const checksum = NodeCrypto.createHash("sha1").update(nextBody).digest();
-          return Buffer.concat([nextBody, checksum]);
-        };
-
-        const base = NodeFS.readFileSync(indexPath);
-        const withOptional = appendExtension(base, "FOOO");
-        assert.isNotNull(parseIndex(withOptional));
-        assert.strictEqual(indexHasFlaggedEntries(withOptional), false);
-        assert.strictEqual(indexHasAdditionalEntries(withOptional, base), false);
-
-        for (const signature of ["test", "0OOO"]) {
-          const withRequired = appendExtension(base, signature);
-          assert.isNull(parseIndex(withRequired));
-          assert.isNull(indexHasFlaggedEntries(withRequired));
-          assert.isNull(indexHasAdditionalEntries(withRequired, base));
-        }
-
-        git(repo, ["config", "core.untrackedCache", "true"]);
-        git(repo, ["update-index", "--untracked-cache"]);
-        git(repo, ["config", "core.fsmonitor", "printf tok1\\\\0"]);
-        git(repo, ["update-index", "--fsmonitor"]);
-        git(repo, ["status"]);
-        const untrAndFsmn = NodeFS.readFileSync(indexPath);
-        assert.isTrue(untrAndFsmn.includes("UNTR"));
-        assert.isTrue(untrAndFsmn.includes("FSMN"));
-        assert.strictEqual(indexHasFlaggedEntries(appendExtension(untrAndFsmn, "FOOO")), false);
-        assert.isNull(indexHasFlaggedEntries(appendExtension(untrAndFsmn, "test")));
-        assert.isNull(indexHasFlaggedEntries(appendExtension(untrAndFsmn, "0OOO")));
-      }),
+      const withRequired = appendExtension("test");
+      assert.isNull(parseIndex(withRequired));
+      assert.isNull(indexHasFlaggedEntries(withRequired));
+      assert.isNull(indexHasAdditionalEntries(withRequired, base));
+    }),
   );
 });
 

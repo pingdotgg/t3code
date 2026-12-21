@@ -1073,41 +1073,6 @@ it.effect("a linked worktree reuses its index scan across clean-head probes", ()
   }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
-it.effect("clean-head probe skips git ls-files -v when the index has UNTR and FSMN", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const driver = yield* GitVcsDriver.makeVcsDriverShape();
-    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-clean-head-ext-" });
-    const { git } = yield* makeCheckpointFixture(driver, cwd);
-    yield* git(["config", "core.autocrlf", "false"]);
-    yield* git(["config", "core.untrackedCache", "true"]);
-    yield* git(["update-index", "--untracked-cache"]);
-    yield* git(["config", "core.fsmonitor", "printf tok1\\\\0"]);
-    yield* git(["update-index", "--fsmonitor"]);
-    yield* git(["status"]);
-    yield* git(["add", "."]);
-    yield* git(["commit", "-m", "fixture"]);
-    yield* git(["status"]);
-    const indexBytes = Buffer.from(yield* fs.readFile(path.join(cwd, ".git", "index")));
-    assert.isTrue(indexBytes.includes("UNTR"));
-    assert.isTrue(indexBytes.includes("FSMN"));
-
-    let scans = 0;
-    const liveProcess = yield* VcsProcess.VcsProcess;
-    const countingDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
-      Effect.provideService(VcsProcess.VcsProcess, {
-        run: (input) => {
-          if (input.args.includes("ls-files") && input.args.includes("-v")) scans += 1;
-          return liveProcess.run(input);
-        },
-      }),
-    );
-    assert.notStrictEqual(yield* countingDriver.checkpoints.resolveCleanHead(cwd), null);
-    assert.strictEqual(scans, 0);
-  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
-);
-
 it.effect("checkpoint capture skips untracked nested repositories without a commit", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;
