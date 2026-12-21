@@ -352,9 +352,9 @@ function themeInspectorCandidates(): ReadonlyArray<Element> {
   );
 }
 
-// One leading dark:, light:, focus-visible: or data-* variant, optionally not-.
+// One leading dark:, light:, focus-visible:, data-* or aria-* variant, optionally not-.
 const THEME_VARIANT_PREFIX =
-  /^(not-)?(dark|light|focus-visible|data-(?:([\w-]+)|\[([\w-]+)(?:=([\w-]+))?\])):/;
+  /^(not-)?(dark|light|focus-visible|(?:data|aria)-(?:([\w-]+)|\[([\w-]+)(?:=([\w-]+))?\])):/;
 // Ring and outline colors paint nothing without a non-zero width utility beside them.
 const THEME_PAINT_WIDTH_UTILITY = /^(ring|outline)(?:-[1-9]\d*|-\[\d[^\]]*\])?$/;
 // Palette, keyword and arbitrary colors; widths, sides and clips (ring-2, border-l, bg-clip-*) are not.
@@ -375,7 +375,8 @@ function activeVariantUtilities(element: Element): ReadonlyArray<string> {
   const isActive = (variant: string, attribute: string, value: string | undefined) => {
     if (variant === "dark" || variant === "light") return (variant === "dark") === isDark;
     if (variant === "focus-visible") return element.matches(":focus-visible");
-    const attributeValue = element.getAttribute(`data-${attribute}`);
+    const attributeValue = element.getAttribute(`${variant.slice(0, 4)}-${attribute}`);
+    if (variant.startsWith("aria-") && !variant.includes("[")) return attributeValue === "true";
     return attributeValue !== null && (value === undefined || attributeValue === value);
   };
   return [...element.classList].flatMap((className) => {
