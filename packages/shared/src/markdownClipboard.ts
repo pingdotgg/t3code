@@ -1,3 +1,4 @@
+import { scriptNumber } from "./scriptNumber.ts";
 import { UNFINISHED_DRIVE_PATH } from "./markdownLinks.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 import { parseUrl } from "./url.ts";
@@ -963,22 +964,6 @@ const CELL_LINE_BREAK = "\u0002";
 const CELL_NBSP = "\u0003";
 // HTML's collapsible whitespace; a nonbreaking space is content.
 const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
-
-/**
- * A plain number in <sup> or <sub> as Unicode script digits, so 10<sup>9</sup> stays
- * distinct from 109 in plain text. Anything else returns null.
- */
-export function scriptNumber(tagName: string, text: string): string | null {
-  const tag = tagName.toLowerCase();
-  // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too.
-  if (tag !== "sup" && tag !== "sub") return null;
-  if (!/^\s*(?:[+−-]?\d+[+−-]?|[+−-])\s*$/u.test(text)) return null;
-  const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
-  return text
-    .replace(/\+/gu, plus)
-    .replace(/[−-]/gu, minus)
-    .replace(/\d/gu, (digit) => digits[Number(digit)]!);
-}
 
 /** Linked footnotes and other markup inside <sup> or <sub> are left alone. */
 function elementScriptNumber(element: Element, text: string): string | null {
