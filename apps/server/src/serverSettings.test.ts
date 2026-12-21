@@ -193,6 +193,46 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       }),
     ).pipe(Effect.provide(layerServerSettings())),
   );
+  it.effect("removing a custom provider instance drops the preferences that name it", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const removed = ProviderInstanceId.make("pi_work");
+      const kept = ProviderInstanceId.make("codex");
+      const projectId = ProjectId.make("project-a");
+      yield* service.updateProviderInstance({
+        operation: "create",
+        instanceId: removed,
+        instance: { driver: ProviderDriverKind.make("pi"), enabled: true },
+      });
+      yield* service.updateSettings({
+        favorites: [
+          { provider: removed, model: "anthropic/claude-fable-5-2" },
+          { provider: kept, model: "sol" },
+        ],
+        providerModelPreferences: {
+          [removed]: { hiddenModels: ["openai/o3"], modelOrder: ["anthropic/claude-fable-5-2"] },
+          [kept]: { hiddenModels: ["astra"], modelOrder: [] },
+        },
+        projectSettingsOverrides: {
+          [projectId]: {
+            defaultModelSelection: createModelSelection(removed, "anthropic/claude-fable-5-2"),
+          },
+        },
+      });
+
+      const settings = yield* service.updateProviderInstance({
+        operation: "remove",
+        instanceId: removed,
+      });
+
+      assert.isUndefined(settings.providerInstances[removed]);
+      assert.deepEqual(settings.favorites, [{ provider: kept, model: "sol" }]);
+      assert.deepEqual(settings.providerModelPreferences, {
+        [kept]: { hiddenModels: ["astra"], modelOrder: [] },
+      });
+      assert.isUndefined(settings.projectSettingsOverrides[projectId]?.defaultModelSelection);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
   it.effect("migrates saved token delivery to paragraph buffering without resetting settings", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1603,6 +1643,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
               command: "npx",
               args: ["-y", "docs-mcp"],
               env: { DOCS_TOKEN: "${DOCS_TOKEN}" },
+              disabled: true,
             },
           },
           projectSettingsOverrides: {
@@ -1637,7 +1678,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             },
           },
           docs: {
-            enabled: true,
+            enabled: false,
             transport: {
               type: "stdio",
               command: "npx",
