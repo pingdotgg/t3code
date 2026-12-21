@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- index swaps hold Git's lock, review copies need ctime, and checkout defaults read host CPU parallelism
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemePrefix } from "@t3tools/shared/graphemes";
 import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -182,16 +182,8 @@ const ZERO_GIT_OID_PATTERN = /^0+$/;
 const GIT_IDENT_KEYWORD = /\$Id:[^$\n]*\$/g;
 const REVIEW_BRANCH_COMMIT_LIMIT = 100;
 const REVIEW_BRANCH_SUBJECT_LIMIT = 300;
-// Cut between grapheme clusters so a flag, joined emoji, or accented letter stays whole.
-const truncateReviewSubject = (subject: string) => {
-  if (subject.length <= REVIEW_BRANCH_SUBJECT_LIMIT) return subject;
-  let end = 0;
-  for (const { segment } of graphemeSegmenter().segment(subject)) {
-    if (end + segment.length > REVIEW_BRANCH_SUBJECT_LIMIT) break;
-    end += segment.length;
-  }
-  return subject.slice(0, end);
-};
+const truncateReviewSubject = (subject: string) =>
+  graphemePrefix(subject, REVIEW_BRANCH_SUBJECT_LIMIT);
 const REVIEW_BRANCH_COMMIT_MAX_OUTPUT_BYTES = 128 * 1024;
 // Client patch parsers require a/ and b/ prefixes; override user diff prefix settings.
 export const PATCH_RENDER_PREFIX_ARGS = ["--src-prefix=a/", "--dst-prefix=b/"] as const;
