@@ -15,6 +15,16 @@ import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQ
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
 
+/** Newest update first, parsing each row's time once; an unreadable time sorts as 0. */
+export function sortByUpdatedAtDesc<T extends Pick<PullRequestListEntry, "updatedAt">>(
+  entries: ReadonlyArray<T>,
+): Array<T> {
+  return entries
+    .map((entry) => ({ entry, updatedAtMs: Date.parse(entry.updatedAt) || 0 }))
+    .sort((left, right) => right.updatedAtMs - left.updatedAtMs)
+    .map(({ entry }) => entry);
+}
+
 /** A pull request list's saved filters, per environment scope. */
 export const PullRequestListControls = Schema.Struct({
   state: PullRequestListState,
