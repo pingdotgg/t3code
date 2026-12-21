@@ -2358,6 +2358,21 @@ describe("extractTerminalLinks", () => {
       },
     ]);
   });
+  it("links spaced Prettier syntax error paths with line and column", () => {
+    const line = "[error] my dir/bad.js: SyntaxError: Unexpected token (2:11)";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/bad.js:2:11",
+      start: 8,
+      end: 21,
+      inner: [{ kind: "path", text: "dir/bad.js", start: 11, end: 21 }],
+    });
+    expect(
+      extractTerminalLinks(
+        "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
+      )[0]?.inner,
+    ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
