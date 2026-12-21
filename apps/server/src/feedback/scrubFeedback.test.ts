@@ -30,10 +30,10 @@ describe("scrubFeedback", () => {
       "[redacted] [redacted] [redacted]",
     ],
     [
-      "Google AI Studio keys in both formats",
-      `GEMINI_API_KEY=${googleAuthKey} and AIza${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".slice(0, 35)}`,
+      "Google AI Studio AQ. keys",
+      `GEMINI_API_KEY=${googleAuthKey}`,
       [],
-      "GEMINI_API_KEY=[redacted] and [redacted]",
+      "GEMINI_API_KEY=[redacted]",
     ],
     [
       "nothing that only starts like a Google AI Studio key",

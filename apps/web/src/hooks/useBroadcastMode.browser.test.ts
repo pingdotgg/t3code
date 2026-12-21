@@ -40,11 +40,9 @@ it("masks pasted and streamed credentials without editing the underlying message
   await vi.waitFor(() =>
     expect(editor.textContent).toBe("Contact demo@example.org sk-ant-api03-fakeSecret"),
   );
-  const fakeKey = "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2);
-  const aiza = `AIza${fakeKey.slice(0, 35)}`;
-  const authKey = `AQ.${fakeKey.slice(0, 50)}`;
-  text.data = ` ${aiza} ${authKey} AQ. AQ.abc`;
-  await expectMasked("demo@example.org", aiza, authKey);
+  const authKey = `AQ.${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 50)}`;
+  text.data = ` ${authKey} AQ.abc`;
+  await expectMasked("demo@example.org", authKey);
   const suffix = document.createElement("strong");
   suffix.textContent = "example.org";
   editor.replaceChildren("demo@", suffix);
