@@ -4,8 +4,6 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
-import * as NodeStream from "node:stream";
-import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeStringDecoder from "node:string_decoder";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
@@ -348,45 +346,12 @@ async function guardMatches(
   }
 }
 
-const ZSTD_DECOMPRESS_OPTIONS: NodeZlib.ZstdOptions & {
-  readonly rejectGarbageAfterEnd?: boolean;
-} = {
-  // Reject partial trailing frames (1–3 bytes) or corrupt magic bytes after a complete frame
-  // instead of silently returning only the preceding frame; not yet in @types/node's ZstdOptions.
-  rejectGarbageAfterEnd: true,
-};
-
-/** Zstd streams must surface decode errors through the iterator, not as unhandled stream errors. */
-async function* readCompressedChunks(
-  handle: NodeFSP.FileHandle,
-  start: number,
-): AsyncGenerator<Buffer> {
-  // readTranscriptRecords owns handle.close(); a disconnected pipeline must
-  // reject its iterator instead of emitting an unhandled stream error.
-  const file = handle.createReadStream({
-    start,
-    autoClose: false,
-    highWaterMark: READ_CHUNK_BYTES,
-  });
-  const decompressor = NodeZlib.createZstdDecompress(ZSTD_DECOMPRESS_OPTIONS);
-  const output = new NodeStream.PassThrough({ highWaterMark: READ_CHUNK_BYTES });
-  const completion = NodeStreamPromises.pipeline(file, decompressor, output).then(
-    () => undefined,
-    (error: unknown) => error,
-  );
-  try {
-    for await (const chunk of output) {
-      yield Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
-    }
-    const failure = await completion;
-    if (failure !== undefined) throw failure;
-  } finally {
-    file.destroy();
-    decompressor.destroy();
-    output.destroy();
-    await completion;
-  }
-}
+// Without this, a cut-off frame after a complete one decodes as the first frame
+// alone. @types/node's ZstdOptions does not list the option yet.
+const ZSTD_DECOMPRESS_OPTIONS: NodeZlib.ZstdOptions & { readonly rejectGarbageAfterEnd: boolean } =
+  {
+    rejectGarbageAfterEnd: true,
+  };
 
 /** Plain files reuse one buffer, so a chunk is only valid until the next one is requested. */
 async function* readChunks(
@@ -397,7 +362,9 @@ async function* readChunks(
   if (compressed) {
     // Compressed snapshots cache a full parse; decoded byte offsets cannot
     // resume the compressed input.
-    yield* readCompressedChunks(handle, start);
+    yield* handle
+      .createReadStream({ start, autoClose: true, highWaterMark: READ_CHUNK_BYTES })
+      .compose(NodeZlib.createZstdDecompress(ZSTD_DECOMPRESS_OPTIONS));
     return;
   }
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);

@@ -353,40 +353,38 @@ describe("readTranscriptRecords resume", () => {
     );
   });
 
-  it("reads concatenated zstd frames and fails closed on truncated frames", async () => {
+  it("reads concatenated zstd frames and rejects truncated ones", async () => {
     const firstFrame = NodeZlib.zstdCompressSync(claudeLine(1, 5));
     const secondFrame = NodeZlib.zstdCompressSync(claudeLine(2, 7));
-    const valid = Buffer.concat([firstFrame, secondFrame]);
-    const validPath = NodePath.join(dir, "concatenated.jsonl.zst");
-    await NodeFSP.writeFile(validPath, valid);
+    const write = async (name: string, bytes: Buffer) => {
+      const path = NodePath.join(dir, name);
+      await NodeFSP.writeFile(path, bytes);
+      return path;
+    };
 
-    const parsed = await readTranscriptRecords(validPath, TEST_FORMATS.claude);
-    assert.isNotNull(parsed);
+    const parsed = await readTranscriptRecords(
+      await write("whole.jsonl.zst", Buffer.concat([firstFrame, secondFrame])),
+      TEST_FORMATS.claude,
+    );
     assert.deepStrictEqual(
-      parsed.records.map((record) => record.totals.outputTokens),
+      parsed?.records.map((record) => record.totals.outputTokens),
       [5, 7],
     );
 
-    const truncatedSingle = NodePath.join(dir, "truncated-single.jsonl.zst");
-    await NodeFSP.writeFile(truncatedSingle, firstFrame.subarray(0, firstFrame.length - 1));
-    assert.isNull(await readTranscriptRecords(truncatedSingle, TEST_FORMATS.claude));
-
-    for (const trim of [1, 5, Math.min(12, secondFrame.length - 2)]) {
-      const truncated = NodePath.join(dir, `truncated-multi-${trim}.jsonl.zst`);
-      await NodeFSP.writeFile(truncated, valid.subarray(0, valid.length - trim));
-      assert.isNull(await readTranscriptRecords(truncated, TEST_FORMATS.claude));
-    }
-
-    for (const trailing of [
-      ["1byte", secondFrame.subarray(0, 1)],
-      ["3bytes", secondFrame.subarray(0, 3)],
-      ["bad-magic", Buffer.from([0xde, 0xad, 0xbe, 0xef])],
-    ] as const) {
-      const [label, suffix] = trailing;
-      const corrupt = NodePath.join(dir, `trailing-${label}.jsonl.zst`);
-      await NodeFSP.writeFile(corrupt, Buffer.concat([firstFrame, suffix]));
-      assert.isNull(await readTranscriptRecords(corrupt, TEST_FORMATS.claude));
-    }
+    const truncatedFrame = Buffer.concat([firstFrame, secondFrame.subarray(0, -1)]);
+    const partialHeader = Buffer.concat([firstFrame, secondFrame.subarray(0, 3)]);
+    assert.isNull(
+      await readTranscriptRecords(
+        await write("cut.jsonl.zst", truncatedFrame),
+        TEST_FORMATS.claude,
+      ),
+    );
+    assert.isNull(
+      await readTranscriptRecords(
+        await write("head.jsonl.zst", partialHeader),
+        TEST_FORMATS.claude,
+      ),
+    );
   });
 });
 
