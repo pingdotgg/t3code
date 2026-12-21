@@ -324,14 +324,21 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
     const { insideAnchor } = scanRawHtmlAnchors("html")(tree);
     const visit = (node: Root | RootContent) => {
       if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
-      node.children = node.children.flatMap((child): typeof node.children => {
+      let updated: RootContent[] | undefined;
+      for (const [index, child] of node.children.entries()) {
         if (child.type !== "text" || insideAnchor(child)) {
           visit(child);
-          return [child];
+          updated?.push(child);
+          continue;
         }
-        const parts: PhrasingContent[] = [];
+        const matches = absoluteFilePathMatches(child.value);
+        if (matches.length === 0) {
+          updated?.push(child);
+          continue;
+        }
+        const parts = (updated ??= node.children.slice(0, index));
         let offset = 0;
-        for (const { index, path } of absoluteFilePathMatches(child.value)) {
+        for (const { index, path } of matches) {
           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
           parts.push({
             type: "link",
@@ -345,11 +352,10 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
           });
           offset = index + path.length;
         }
-        if (offset === 0) return [child];
         if (offset < child.value.length)
           parts.push({ type: "text", value: child.value.slice(offset) });
-        return parts;
-      });
+      }
+      if (updated) node.children = updated as typeof node.children;
     };
     visit(tree);
   };
