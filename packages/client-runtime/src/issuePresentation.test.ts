@@ -30,15 +30,15 @@ describe("issueWriteAccess", () => {
     expect(issueWriteAccess(issue({ states: [] }), true).states).toEqual([]);
   });
 
-  it("allows nothing on a saved copy", () => {
-    const can = { comment: true, edit: true, labels: true, assignees: true, reactions: true };
+  it("allows no change on a saved copy", () => {
+    const can = { comment: true, edit: true, labels: true, assignees: true };
     const answer = {
       ...issue({}),
       capabilities: can,
       viewerPermissions: { ...can, setState: true },
     } as unknown as IssueDetail;
     const writes = (detail: IssueDetail) => {
-      const { blocked: _, states, ...access } = issueWriteAccess(detail, true);
+      const { blocked: _, react: __, states, ...access } = issueWriteAccess(detail, true);
       return [...Object.values(access), states.length > 0];
     };
     expect(writes(answer)).not.toContain(false);

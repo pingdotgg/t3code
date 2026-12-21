@@ -53,17 +53,16 @@ export function issueEventSentence(event: IssueEvent, resolve: M = mSource): str
 
 /**
  * What the viewer may do to an issue here: the client's write scope, the issue being inside a
- * project's scope, what the tracker can do at all, and what it grants this account. Nothing on a
- * saved copy: a write from it could undo a newer one, or reach an issue that took over its key.
+ * project's scope, what the tracker can do at all, and what it grants this account. A saved copy is
+ * read only until the tracker answers: its reactions keep their place, but no write is sent.
  */
 export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve: M = mSource) {
-  const blocked = !canWrite
+  const denied = !canWrite
     ? resolve(msg("Writing to this tracker needs the source-control write scope."))
     : !detail.writable
       ? resolve(msg("This issue is outside every project's own scope, so it is read-only here."))
-      : isSavedCopy(detail)
-        ? resolve(msg("Updating…"))
-        : null;
+      : null;
+  const blocked = denied ?? (isSavedCopy(detail) ? resolve(msg("Updating…")) : null);
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
   return {
@@ -72,7 +71,7 @@ export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve
     edit: may(detail.capabilities.edit, detail.viewerPermissions.edit),
     labels: may(detail.capabilities.labels, detail.viewerPermissions.labels),
     assignees: may(detail.capabilities.assignees, detail.viewerPermissions.assignees),
-    react: blocked === null && detail.capabilities.reactions,
+    react: denied === null && detail.capabilities.reactions,
     /** The states the issue can move to; empty when the viewer may not move it. */
     states: may(true, detail.viewerPermissions.setState)
       ? detail.states.filter((state) => state.name !== detail.state.name)
