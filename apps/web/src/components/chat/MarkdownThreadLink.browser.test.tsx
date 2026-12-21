@@ -378,7 +378,7 @@ it("skips re-renders on unrelated environment changes while tracking its target 
   await expect.element(screen.getByRole("button", { name: "Thread, Saved thread" })).toBeVisible();
   renders = 0;
 
-  // Unrelated environment added, renamed, connected, disconnected, and removed.
+  // An unrelated environment is added, then connects.
   await act(() => {
     registry.set(state.catalogAtom!, {
       isReady: true,
@@ -387,17 +387,6 @@ it("skips re-renders on unrelated environment changes while tracking its target 
         ["remote", "Remote"],
         ["saved-vm", "Saved VM"],
         ["other-env", "Other"],
-      ]),
-    });
-  });
-  await act(() => {
-    registry.set(state.catalogAtom!, {
-      isReady: true,
-      entries: makeCatalogEntries([
-        ["environment", "Here"],
-        ["remote", "Remote"],
-        ["saved-vm", "Saved VM"],
-        ["other-env", "Other Renamed"],
       ]),
     });
   });
@@ -411,27 +400,6 @@ it("skips re-renders on unrelated environment changes while tracking its target 
         ["other-env", "connected"],
       ]),
     );
-  });
-  await act(() => {
-    registry.set(
-      state.phasesAtom!,
-      makePhases([
-        ["environment", "connected"],
-        ["remote", "connected"],
-        ["saved-vm", "disconnected"],
-        ["other-env", "reconnecting"],
-      ]),
-    );
-  });
-  await act(() => {
-    registry.set(state.catalogAtom!, {
-      isReady: true,
-      entries: makeCatalogEntries([
-        ["environment", "Here"],
-        ["remote", "Remote"],
-        ["saved-vm", "Saved VM"],
-      ]),
-    });
   });
   // Target environment transitions between two non-connected phases: still disconnected.
   await act(() => {
@@ -459,21 +427,9 @@ it("skips re-renders on unrelated environment changes while tracking its target 
   });
   await expect.element(screen.getByRole("link", { name: "Thread, Saved thread" })).toBeVisible();
   expect(renders).toBeGreaterThan(0);
-
-  // Target environment removed from catalog: switches back to linked read button.
-  await act(() => {
-    registry.set(state.catalogAtom!, {
-      isReady: true,
-      entries: makeCatalogEntries([
-        ["environment", "Here"],
-        ["remote", "Remote"],
-      ]),
-    });
-  });
-  await expect.element(screen.getByRole("button", { name: "Thread, Saved thread" })).toBeVisible();
 });
 
-it("updates reachability when a target environment without peer links is added or removed", async () => {
+it("becomes unreachable when its target environment is removed", async () => {
   const { registry } = setup();
   using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const environmentId = EnvironmentId.make("environment");

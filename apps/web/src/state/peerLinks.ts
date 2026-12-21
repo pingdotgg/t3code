@@ -95,14 +95,8 @@ export function useLinkedEnvironmentLabel(
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [targetEnvironmentId]);
   }, [registry, queried, targetEnvironmentId]);
   if (!active) return undefined;
-  const entries = links.data?.links ?? [];
-  for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index];
-    if (entry?.environmentId === targetEnvironmentId) {
-      return localLabel ?? entry.label;
-    }
-  }
-  return undefined;
+  const entry = links.data?.links.findLast((link) => link.environmentId === targetEnvironmentId);
+  return entry === undefined ? undefined : (localLabel ?? entry.label);
 }
 
 export function usePeerLinkHosts() {
