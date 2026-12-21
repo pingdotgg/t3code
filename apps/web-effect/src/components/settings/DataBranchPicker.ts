@@ -1,4 +1,4 @@
-import { Component, Query, UiSchema } from "effect/ui";
+import { Command, Component, Mount, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -12,6 +12,7 @@ import { messagesFor } from "../../i18n/messages.ts";
 import * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { Button, LucideIcon, Menu, Spinner, Switch } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
+import { ObserveRefsEnd } from "../ObserveRefsEnd.ts";
 
 // apps/web's WorktreeBaseBranchPicker: a searchable list of the checkout's branches, with the
 // "Start from remote" switch in the popup's footer.
@@ -24,9 +25,17 @@ const Branch = Schema.Struct({
   worktreePath: Schema.NullOr(Schema.String),
 });
 
+const BranchPage = Schema.Struct({
+  refs: Schema.Array(Branch),
+  totalCount: Schema.Number,
+  /** Where the next page starts; null once every ref is listed. */
+  nextCursor: Schema.NullOr(Schema.Number),
+});
+type BranchPage = typeof BranchPage.Type;
+
 class ListBranches extends Query.Service<ListBranches>()("settingsData/ListBranches", {
   args: { cwd: Schema.String, query: Schema.String },
-  success: Schema.Struct({ refs: Schema.Array(Branch), totalCount: Schema.Number }),
+  success: BranchPage,
   error: Schema.String,
   staleTime: "30 seconds",
 }) {
@@ -38,6 +47,41 @@ class ListBranches extends Query.Service<ListBranches>()("settingsData/ListBranc
   );
 }
 
+/** apps/web BranchPicker's onEndReached: the page after `cursor`, for the same search. */
+export class LoadMoreBranches extends Command.Service<LoadMoreBranches>()(
+  "settingsData/LoadMoreBranches",
+  {
+    args: { cwd: Schema.String, query: Schema.String, cursor: Schema.Number },
+    success: Schema.NullOr(BranchPage),
+  },
+) {
+  static readonly layer = this.toLayer(
+    Effect.gen(function* () {
+      const api = yield* SettingsDataApi.SettingsDataApi;
+      return (args) => api.listBranches(args).pipe(Effect.orElseSucceed(() => null));
+    }),
+  );
+}
+
+/** Pages loaded past the query's first, for the search they were read for. */
+const MoreBranches = Schema.Struct({
+  query: Schema.String,
+  refs: Schema.Array(Branch),
+  nextCursor: Schema.NullOr(Schema.Number),
+  loading: Schema.Boolean,
+});
+type MoreBranches = typeof MoreBranches.Type;
+
+/** The first page, then the pages loaded after it, and where the next page starts. */
+const listedBranches = (page: BranchPage | null, more: MoreBranches | null, query: string) => {
+  const extra = more !== null && more.query === query ? more : null;
+  return {
+    branches: [...(page?.refs ?? []), ...(extra?.refs ?? [])],
+    nextCursor: extra === null ? (page?.nextCursor ?? null) : extra.nextCursor,
+    loadingMore: extra?.loading === true,
+  };
+};
+
 const DataBranchPickerProps = Schema.Struct({
   label: Schema.String,
   /** The checkout whose branches are offered; null leaves the picker disabled. */
@@ -47,12 +91,14 @@ const DataBranchPickerProps = Schema.Struct({
   disabled: Schema.optional(Schema.Boolean),
 });
 
-const DataBranchPickerMessage = UiSchema.TaggedEnum({
+export const DataBranchPickerMessage = UiSchema.TaggedEnum({
   RequestedOpenMenu: {},
   RequestedCloseMenu: {},
   UpdatedQuery: { query: Schema.String },
   PickedBranch: { name: Schema.String },
   ToggledStartFromOrigin: {},
+  ReachedBranchesEnd: {},
+  LoadedMoreBranches: { query: Schema.String, page: Schema.NullOr(BranchPage) },
 });
 
 export const DataBranchPickerEvents = UiSchema.TaggedEnum({
@@ -63,7 +109,11 @@ export const DataBranchPickerEvents = UiSchema.TaggedEnum({
 export const DataBranchPicker = Html.component({
   name: "DataBranchPicker",
   props: DataBranchPickerProps,
-  model: Schema.Struct({ open: Schema.Boolean, query: Schema.String }),
+  model: Schema.Struct({
+    open: Schema.Boolean,
+    query: Schema.String,
+    more: Schema.NullOr(MoreBranches),
+  }),
   message: DataBranchPickerMessage,
   events: DataBranchPickerEvents,
   reads: { i18n: I18n },
@@ -76,17 +126,51 @@ export const DataBranchPicker = Html.component({
       debounce: "150 millis",
     },
   },
-  restore: (model) => ({ ...model, open: false, query: "" }),
+  restore: (model) => ({ ...model, open: false, query: "", more: null }),
 })
   .make({
-    init: () => ({ open: false, query: "" }),
+    init: () => ({ open: false, query: "", more: null }),
     update: {
       RequestedOpenMenu: ($) =>
         $.props.disabled === true || $.props.cwd === null ? $.model : $.evolve({ open: true }),
-      RequestedCloseMenu: ($) => $.evolve({ open: false, query: "" }),
-      UpdatedQuery: ($, { query }) => $.evolve({ query }),
+      RequestedCloseMenu: ($) => $.evolve({ open: false, query: "", more: null }),
+      UpdatedQuery: ($, { query }) => $.evolve({ query, more: null }),
       PickedBranch: ($, { name }) =>
-        $.evolve({ open: false, query: "" }).emit(DataBranchPickerEvents.Picked({ name })),
+        $.evolve({ open: false, query: "", more: null }).emit(
+          DataBranchPickerEvents.Picked({ name }),
+        ),
+      ReachedBranchesEnd: ($) => {
+        const result = $.queries.branches;
+        const cwd = $.props.cwd;
+        if (cwd === null || !AsyncResult.isSuccess(result)) return $;
+        const query = $.model.query.trim();
+        const listed = listedBranches(result.value, $.model.more, query);
+        if (listed.nextCursor === null || listed.loadingMore) return $;
+        const more = $.model.more?.query === query ? $.model.more : null;
+        return $.evolve({
+          more: { query, refs: more?.refs ?? [], nextCursor: listed.nextCursor, loading: true },
+        }).run(
+          LoadMoreBranches.make({ cwd, query, cursor: listed.nextCursor }).pipe(
+            Command.map((page) => DataBranchPickerMessage.LoadedMoreBranches({ query, page })),
+          ),
+        );
+      },
+      LoadedMoreBranches: ($, { query, page }) => {
+        const more = $.model.more;
+        if (more === null || more.query !== query) return $;
+        // A failed page leaves the rest unlisted; scrolling back to the end asks again.
+        return $.evolve({
+          more:
+            page === null
+              ? { ...more, loading: false }
+              : {
+                  query,
+                  refs: [...more.refs, ...page.refs],
+                  nextCursor: page.nextCursor,
+                  loading: false,
+                },
+        });
+      },
       ToggledStartFromOrigin: ($) =>
         $.emit(DataBranchPickerEvents.Toggled({ startFromOrigin: !$.props.startFromOrigin })),
     },
@@ -94,7 +178,11 @@ export const DataBranchPicker = Html.component({
       const m = messagesFor(h.reads.i18n.locale);
       const result = h.queries.branches;
       const page = AsyncResult.isSuccess(result) ? result.value : null;
-      const branches = page?.refs ?? [];
+      const { branches, nextCursor, loadingMore } = listedBranches(
+        page,
+        model.more,
+        model.query.trim(),
+      );
       const loading = h.props.value === "" && !AsyncResult.isSuccess(result);
       const value = loading ? "" : scheduledTaskWorktreeBaseRef(h.props.value, branches);
       const selected = branches.find((branch) => branch.name === value);
@@ -107,11 +195,13 @@ export const DataBranchPicker = Html.component({
             : m(msg`From ${{ branch: value }}`);
       const status = AsyncResult.isFailure(result)
         ? m(msg("Could not load refs."))
-        : page !== null && page.totalCount > branches.length
-          ? m(
-              msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs` })}`,
-            )
-          : null;
+        : loadingMore
+          ? m(msg("Loading more refs..."))
+          : page !== null && nextCursor !== null
+            ? m(
+                msg`${plural({ total: page.totalCount }, { one: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs`, other: part`Showing ${{ shown: branches.length }} of ${{ total: page.totalCount }} refs` })}`,
+              )
+            : null;
       const loadingRefs = page === null && !AsyncResult.isFailure(result);
       // apps/web's BranchPickerRefItem badge.
       const badge = (branch: (typeof branches)[number]) =>
@@ -187,7 +277,9 @@ export const DataBranchPicker = Html.component({
                           .onMount(Menu.KeepEscapeInMenu({})),
                       )
                       .value(model.query),
-                    loadingRefs ? Spinner(h, { size: 14, tone: "muted", resolve: m }) : null,
+                    loadingRefs || loadingMore
+                      ? Spinner(h, { size: 14, tone: "muted", resolve: m })
+                      : null,
                   ),
                 ),
                 (page !== null || loadingRefs) && branches.length === 0
@@ -213,6 +305,17 @@ export const DataBranchPicker = Html.component({
                                 .children(tag),
                         );
                     }),
+                    nextCursor !== null && !loadingMore
+                      ? h.div
+                          .key("refs-end")
+                          .attr("aria-hidden", "true")
+                          .class("h-px")
+                          .onMount(
+                            ObserveRefsEnd({}).pipe(
+                              Mount.map(() => DataBranchPickerMessage.ReachedBranchesEnd()),
+                            ),
+                          )
+                      : null,
                   ),
                 h.div
                   .class(
@@ -243,4 +346,4 @@ export const DataBranchPicker = Html.component({
       });
     },
   })
-  .pipe(Component.provide(ListBranches.layer));
+  .pipe(Component.provide([ListBranches.layer, LoadMoreBranches.layer]));

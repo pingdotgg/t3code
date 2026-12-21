@@ -3,9 +3,7 @@ import { Html } from "effect/ui/html";
 import { VcsRef } from "@t3tools/contracts";
 import { sanitizeNewRefName } from "@t3tools/shared/git";
 import * as Effect from "effect/Effect";
-import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { ChevronDown, GitBranch, Plus } from "lucide";
@@ -14,6 +12,7 @@ import { I18n } from "../../../i18n/I18n.ts";
 import { messagesFor } from "../../../i18n/messages.ts";
 import * as ThreadApi from "../../../services/ThreadApi.ts";
 import { LucideIcon, Menu, Skeleton, Spinner } from "../../../ui/index.ts";
+import { ObserveRefsEnd } from "../../ObserveRefsEnd.ts";
 import { STRIP_CONTROL } from "../../newThread/contextStripLabels.ts";
 import { Icons } from "../../Icons.ts";
 import { icon, LABEL, ROW } from "../detailsStyles.ts";
@@ -66,26 +65,6 @@ export class LoadMoreRefs extends Command.Service<LoadMoreRefs>()(
     }),
   );
 }
-
-/** The list's end scrolled into view. */
-export const ObserveRefsEnd = Mount.makeStream(
-  "ObserveRefsEnd",
-  { args: {} },
-  (node: HTMLElement) =>
-    Stream.callback<void>((queue) =>
-      Effect.acquireRelease(
-        Effect.sync(() => {
-          if (typeof IntersectionObserver === "undefined") return () => {};
-          const observer = new IntersectionObserver((entries) => {
-            if (entries.at(-1)?.isIntersecting === true) Queue.offerUnsafe(queue, undefined);
-          });
-          observer.observe(node);
-          return () => observer.disconnect();
-        }),
-        (cleanup) => Effect.sync(cleanup),
-      ),
-    ),
-);
 
 const CREATE_PREFIX = "\u0000create:";
 
