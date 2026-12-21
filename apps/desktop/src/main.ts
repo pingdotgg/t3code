@@ -71,6 +71,8 @@ import * as DesktopLegacyLocalStorage from "./app/DesktopLegacyLocalStorage.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
+import * as DesktopTheHubBridge from "./updates/DesktopTheHubBridge.ts";
+import * as DesktopTheHubRelease from "./updates/DesktopTheHubRelease.ts";
 import * as DesktopUpdates from "./updates/DesktopUpdates.ts";
 import * as DesktopWorkUpdateFeed from "./updates/DesktopWorkUpdateFeed.ts";
 import * as BrowserImport from "./preview/BrowserImport/BrowserImport.ts";
@@ -250,8 +252,10 @@ const layerDesktopApplication = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),
+  Layer.provideMerge(DesktopTheHubBridge.layer),
   Layer.provideMerge(
     DesktopUpdates.layer.pipe(
+      Layer.provideMerge(DesktopTheHubRelease.layer),
       Layer.provide(DesktopUpdatePolicy.layer),
       Layer.provide(DesktopWorkUpdateFeed.layer),
       // The same layer as the foundation's, so the policy is still read once.

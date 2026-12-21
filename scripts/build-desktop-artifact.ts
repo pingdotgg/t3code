@@ -1021,6 +1021,8 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/prod-resources/apple-speech/**/*",
   "!apps/desktop/prod-resources/desktop-control",
   "!apps/desktop/prod-resources/desktop-control/**/*",
+  "!apps/desktop/prod-resources/the-hub",
+  "!apps/desktop/prod-resources/the-hub/**/*",
   "!apps/desktop/prod-resources/windows-server",
   "!apps/desktop/prod-resources/windows-server/**/*",
   "!apps/desktop/prod-resources/wsl-runtime.tar.gz",
@@ -1154,6 +1156,10 @@ export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
 ] as const;
 export const MAC_DESKTOP_CONTROL_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/desktop-control", to: "desktop-control" },
+] as const;
+/** scripts/the-hub/install-the-hub.sh, which moves a TruHub install to The Hub. */
+export const THE_HUB_INSTALLER_EXTRA_RESOURCES = [
+  { from: "apps/desktop/prod-resources/the-hub", to: "the-hub" },
 ] as const;
 
 export interface MacPasskeySigningConfiguration {
@@ -3024,6 +3030,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_DESKTOP_CONTROL_EXTRA_RESOURCES : []),
+      ...(platform === "mac" || platform === "linux" ? THE_HUB_INSTALLER_EXTRA_RESOURCES : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -4194,6 +4201,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     arch: options.arch,
     verbose: options.verbose,
   });
+  if (options.platform === "mac" || options.platform === "linux") {
+    yield* fs.makeDirectory(path.join(stageResourcesDir, "the-hub"), { recursive: true });
+    yield* fs.copyFile(
+      path.join(repoRoot, "scripts/the-hub/install-the-hub.sh"),
+      path.join(stageResourcesDir, "the-hub", "install-the-hub.sh"),
+    );
+  }
 
   yield* assertPlatformBuildResources(
     options.platform,

@@ -120,6 +120,15 @@ A Work build (built with the private Work package through `TRUCODE_EXTENSION_DIR
 
 Installs from before this change (0.3.2 and earlier Work builds) still have the GitHub feed baked in. Install the first Work build that has this change by hand, from the TruSphere release run's artifacts; after that, updates come from the Work channel.
 
+## Moving installs to The Hub
+
+The Hub (`com.trulyfree.thehub`) replaced TruHub on new install ids. macOS's updater refuses an update whose bundle id differs from the running app, so a TruHub install can't update to The Hub in place. Instead it installs The Hub beside itself and launches it with `--legacy-pid=<old pid>` and `--remove-legacy-app=<old .app or AppImage>`. The Hub moves the data on first launch and deletes the old app; nothing else moves data.
+
+[`scripts/the-hub/install-the-hub.sh`](../../scripts/the-hub/install-the-hub.sh) does the install on macOS and Linux (AppImage). It picks the newest published release with `TheHub-*` assets (or `--version`), checks the download's sha512 against `latest-mac.yml` or `latest-linux.yml`, and on macOS checks the signature, that it is signed as `com.trulyfree.thehub`, and that its Team ID matches the old app's. It installs to `/Applications/The Hub (Beta).app` (`~/Applications` if that isn't writable), replacing an older The Hub, and does nothing but launch when that version is already there.
+
+- **RMM (TruSphere):** push the script and run it as root or as the user, with `--version X.Y.Z` for a fleet push (without it, each run asks GitHub's API, which allows 60 unsigned requests an hour per IP). As root it installs to `/Applications`, quits a running TruHub through the logged-in user, and launches The Hub as them; with nobody logged in it only installs. It finds the old app in `/Applications` or the user's `~/Applications`; when there is none, set `THEHUB_EXPECTED_TEAM_ID`. `--no-launch` only installs. Run it as the user on Linux, with `--legacy-app <path to the TruHub AppImage>`; it needs `curl` and `openssl`.
+- **The bridge (TruHub 0.3.20 and later):** the desktop app ships the script in its resources. Once a The Hub release exists, it stops checking for TruHub updates, asks "Install The Hub now?" (again 24 hours after Later, or at the next launch), and Settings → Updates and the app menu's Check for Updates offer the same install. When the script has launched The Hub, the app quits. The bridge stays off in development builds, Work builds (they never take a public build), `.deb` installs, with `T3CODE_HOME` set, or when updates are turned off, and it never runs in The Hub itself (`LEGACY_APP_ID` in `apps/desktop/src/updates/theHubRelease.ts`). Publish the bridge before The Hub: an install that has not updated to it by then can move only with the script, because its updater would download The Hub and fail to install it.
+
 ## Daily upstream sync
 
 The Upstream Sync workflow (`.github/workflows/fork-upstream-sync.yml`) merges `pingdotgg/t3code` `main` every morning and opens or updates a PR from `sync/upstream`, so CI checks each sync. You can also run it by hand from the Actions tab.

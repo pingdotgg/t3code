@@ -7,6 +7,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
+import * as DesktopTheHubBridge from "../../updates/DesktopTheHubBridge.ts";
 import * as DesktopUpdates from "../../updates/DesktopUpdates.ts";
 import * as IpcChannels from "../channels.ts";
 import * as DesktopIpc from "../DesktopIpc.ts";
@@ -63,6 +64,9 @@ export const checkForUpdate = DesktopIpc.makeIpcMethod({
   result: DesktopUpdateCheckResultSchema,
   handler: Effect.fn("desktop.ipc.updates.check")(function* () {
     const updates = yield* DesktopUpdates.DesktopUpdates;
-    return yield* updates.check("web-ui");
+    const result = yield* updates.check("web-ui");
+    // Settings → Updates shows "Install" for The Hub, which goes through this check.
+    if (result.state.theHub) yield* (yield* DesktopTheHubBridge.DesktopTheHubBridge).offer;
+    return result;
   }),
 });
