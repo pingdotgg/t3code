@@ -124,7 +124,7 @@ function PendingRecording(
   useEffect(() => {
     if (!path) return;
     let disposed = false;
-    const copy = `composer-attachments/${randomUUID()}.wav`;
+    const copy = `composer-attachments/${randomUUID()}.${path.endsWith(".m4a") ? "m4a" : "wav"}`;
     const preview = t3Platform()
       .copyCacheFile(path, copy)
       .catch(() => null);
