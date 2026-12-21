@@ -4186,6 +4186,14 @@ const OrchestrationV2InternalCommand = Schema.Union([
     threadId: ThreadId,
     /** A push may change the head. A CI rerun keeps it. */
     afterPush: Schema.optional(Schema.Literal(true)),
+    /** A PR read can see a short rerun entirely between watch sweeps. */
+    observed: Schema.optional(
+      Schema.Struct({
+        ...ThreadPullRequestKey.fields,
+        headSha: TrimmedNonEmptyString,
+        pending: Schema.Array(TrimmedNonEmptyString),
+      }),
+    ),
   }),
   Schema.Struct({
     type: Schema.Literal("thread.pull-request-watch.sync"),

@@ -6468,8 +6468,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (!link.watch || (!command.afterPush && link.watch.checksPending === undefined)) {
               return link;
             }
+            const { observed } = command;
+            if (
+              observed &&
+              (link.watch.until !== "merged" ||
+                link.watch.headSha !== observed.headSha ||
+                link.watch.passedChecks.length === 0 ||
+                link.watch.owedChecks?.length ||
+                !threadPullRequestKeysEqual(link, observed))
+            )
+              return link;
             changed = true;
-            return { ...link, watch: withoutChecksAnswer(link.watch, pushedAt) };
+            const watch = withoutChecksAnswer(link.watch, pushedAt);
+            return {
+              ...link,
+              watch: observed ? { ...watch, owedChecks: observed.pending } : watch,
+            };
           });
           return changed ? { ...thread, pullRequests } : thread;
         }

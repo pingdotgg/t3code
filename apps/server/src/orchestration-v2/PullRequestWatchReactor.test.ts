@@ -968,6 +968,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",
           commandId: CommandId.make("pr-watch-host-event-start"),
+          until: "merged",
           threadId,
           ...key,
           watching: true,
@@ -1114,10 +1115,25 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* push("pr-watch-other-branch");
         checks = [
           { name: "lint", status: "success", description: null, url: null, required: true },
+          { name: "description", status: "success", description: null, url: null },
         ];
         yield* TestClock.adjust("2 minutes");
         yield* reactor.sweep;
         assert.isFalse((yield* watch)?.checksPending);
+
+        // Only the agent saw the description check running between two green sweeps.
+        yield* worker.drain();
+        const before = (yield* wakes).length;
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-observed-rerun"),
+          threadId,
+          observed: { ...key, headSha, pending: ["description"] },
+        });
+        yield* reactor.sweep;
+        yield* reactor.sweep;
+        yield* worker.drain();
+        assert.lengthOf(yield* wakes, before + 1);
 
         yield* orchestrator.dispatch({
           type: "thread.pull-request.watch",

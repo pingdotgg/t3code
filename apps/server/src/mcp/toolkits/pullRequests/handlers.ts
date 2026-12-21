@@ -905,6 +905,8 @@ const make = Effect.gen(function* () {
   });
 
   const readSections = Effect.fn("PullRequestsToolkit.readSections")(function* (
+    thread: OrchestrationV2ThreadShell,
+    target: ResolvedTarget,
     ref: PullRequestRef,
     cwd: string,
     sections: ReadonlyArray<PullRequestReadSection>,
@@ -924,6 +926,39 @@ const make = Effect.gen(function* () {
     const continuation = cursor !== undefined && "artifacts" in cursor ? cursor : undefined;
     if (continuation && continuation.headSha !== detail.headSha) {
       return yield* new PullRequestCursorInvalidError({});
+    }
+    // A check triggered by a PR edit can finish before the next watch sweep.
+    if (
+      detail.headSha &&
+      detail.state === "open" &&
+      threadPullRequestsOf(thread).some(
+        (link) =>
+          link.watch?.until === "merged" &&
+          link.watch.passedChecks.length > 0 &&
+          threadPullRequestKeysEqual(link, target),
+      )
+    ) {
+      const pending = detail.checks
+        .filter((check) => check.status === "pending" && !check.placeholder)
+        .map((check) => check.name);
+      if (pending.length > 0) {
+        yield* engine
+          .dispatch({
+            type: "thread.pull-request-watch.checks-reopen",
+            commandId: yield* commandId("mcp-observed-checks", thread.id),
+            threadId: thread.id,
+            observed: {
+              ...normalizeThreadPullRequestKey(target),
+              headSha: detail.headSha,
+              pending,
+            },
+          })
+          .pipe(
+            Effect.catchCause((cause) =>
+              Effect.logWarning("recording pending checks failed", cause),
+            ),
+          );
+      }
     }
     const artifacts =
       wants("artifacts") || artifact !== undefined
@@ -1343,6 +1378,8 @@ const make = Effect.gen(function* () {
         return {
           ...identityOf(target),
           ...(yield* readSections(
+            thread,
+            target,
             ref,
             thread.worktreePath ?? project.workspaceRoot,
             sections,

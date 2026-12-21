@@ -154,11 +154,15 @@ export function evaluatePullRequestWatch(
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
     // Other checks still pending when required ones passed are owed one wake when all settle.
-    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
+    // A merge agent can also have seen a required check rerun on an already green head.
     const owed =
       !gateFailed && told.length > 0
         ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
+            .filter(
+              (check) =>
+                (watch.until === "merged" || check.required !== true) &&
+                owedChecks.includes(check.name),
+            )
             .map((check) => check.name)
         : [];
     const settled =
