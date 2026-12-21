@@ -120,13 +120,13 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
     }
   } else {
     remove(plan.system.filter((dropIn) => dropIn.shared !== true));
-    const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
-    lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
-    remove(
-      plan.system.filter((dropIn) => dropIn.shared === true),
-      "  ",
-    );
-    lines.push("fi");
+    const shared = plan.system.filter((dropIn) => dropIn.shared === true);
+    if (shared.length > 0) {
+      const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
+      lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
+      remove(shared, "  ");
+      lines.push("fi");
+    }
   }
   lines.push(
     "systemctl daemon-reload",
