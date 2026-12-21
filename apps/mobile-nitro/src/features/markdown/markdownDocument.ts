@@ -1016,14 +1016,203 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
 );
 
-const HTML_IMAGE = /<img\b/i;
+const MAY_HOLD_HTML = /<(?:!--|\/?[a-z])/i;
+const AUTOLINK = /<(?:[a-z][a-z0-9+.-]{1,31}:[^\s<>]*|[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+)>/iy;
+const HTML_INLINE_TAG =
+  /<\/[a-z][a-z0-9-]*[ \t]*>|<[a-z][a-z0-9-]*(?:[ \t]+[a-z_:][a-z0-9_.:-]*(?:[ \t]*=[ \t]*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+))?)*[ \t]*\/?>/iy;
+const ANCHOR_TAG = /^<\/?a[\s/>]/i;
+const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
+const RUBY_TAGS = /(?:<\/?(?:ruby|rt|rp)(?:[\s/][^>]*)?>)*/iy;
+const isTableDelimiterLine = (line: string): boolean =>
+  line.includes("-") &&
+  line.includes("|") &&
+  line
+    .replace(/^[ \t>]+/, "")
+    .trim()
+    .replace(/^\||\|$/g, "")
+    .split("|")
+    .every((c) => /^:?-+:?$/.test(c.trim()));
+const escapeLinkLabel = (text: string): string =>
+  text
+    .replace(/(`+)[\s\S]*?\1|!\[(?:\\.|[^\]\\])*\]\((?:<[^>\n]+>|[^)\s]+)\)|\\*[[\]]/g, (m) =>
+      m[0] === "`" || m.startsWith("![") || m.length % 2 === 0
+        ? m
+        : `${m.slice(0, -1)}\\${m.slice(-1)}`,
+    )
+    .replace(/\\+$/, (s) => (s.length % 2 ? `${s}\\` : s));
+
+type HtmlToken = readonly [start: number, end: number, tag: string, inTableCell: boolean];
+
+function appendRewrittenHtmlGroup(
+  out: string[],
+  source: string,
+  from: number,
+  tokens: ReadonlyArray<HtmlToken>,
+): number {
+  const paired = new Map<HtmlToken, string>();
+  const openAnchors: Array<{ token: HtmlToken; href: string | undefined }> = [];
+  let ruby: { readings: HtmlToken[]; fallback: boolean; reading?: HtmlToken } | undefined;
+  for (const token of tokens) {
+    const tag = token[2];
+    if (ANCHOR_TAG.test(tag)) {
+      if (tag[1] !== "/") {
+        HTML_ATTR.lastIndex = 0;
+        let href: string | undefined;
+        for (let m = HTML_ATTR.exec(tag); m; m = HTML_ATTR.exec(tag)) {
+          if (m[1]!.toLowerCase() !== "href") continue;
+          const val = decodeHtmlAttr(m[2] ?? m[3] ?? m[4] ?? "").trim();
+          if (/^(?:https?|mailto):/i.test(val)) href = val;
+          break;
+        }
+        openAnchors.push({ token, href });
+      } else {
+        const open = openAnchors.pop();
+        if (open?.href)
+          paired.set(open.token, "[").set(token, `](<${mediaDestination(open.href)}>)`);
+      }
+    } else if (RUBY_TAG.test(tag)) {
+      const name = /^<\/?([a-z]+)/i.exec(tag)![1]!.toLowerCase();
+      const closing = tag[1] === "/";
+      if (name === "ruby" && !closing) ruby = { readings: [], fallback: false };
+      if (!ruby) continue;
+      if (name === "rp") ruby.fallback = true;
+      if (name === "rt" && !closing) ruby.reading = token;
+      if (closing && name !== "rp" && ruby.reading) {
+        ruby.readings.push(ruby.reading, token);
+        ruby.reading = undefined;
+      }
+      if (name === "ruby" && closing) {
+        if (!ruby.fallback) ruby.readings.forEach((t, pos) => paired.set(t, pos % 2 ? ")" : " ("));
+        ruby = undefined;
+      }
+    }
+  }
+  let cursor = from;
+  let openCount = 0;
+  for (const token of tokens) {
+    const [start, end, tag, inTableCell] = token;
+    const text = source.slice(cursor, start);
+    if (text) out.push(openCount > 0 ? escapeLinkLabel(text) : text);
+    let rep = paired.get(token) ?? "";
+    if (rep === ")" && RUBY_TAG.test(tag)) {
+      RUBY_TAGS.lastIndex = end;
+      RUBY_TAGS.test(source);
+      const next = source[RUBY_TAGS.lastIndex];
+      rep = next === undefined || /\s/.test(next) ? ")" : /[*_~]/.test(next) ? ")\u200B" : ") ";
+    } else if (ANCHOR_TAG.test(tag)) {
+      const prev = out.at(-1);
+      if (
+        rep === "[" &&
+        openCount === 0 &&
+        prev?.endsWith("!") &&
+        !isEscapedAt(prev, prev.length - 1)
+      )
+        out[out.length - 1] = `${prev.slice(0, -1)}\\!`;
+      if (rep) openCount += rep === "[" ? 1 : -1;
+    } else if (/^<\/?br[\s/>]/i.test(tag)) {
+      rep = inTableCell ? "&#10;" : openCount > 0 ? "\\\n" : "  \n";
+    } else if (/^<\/?(?:summary|p|div|details)\b/i.test(tag)) {
+      const sep = openCount > 0 ? " " : inTableCell ? "&#10;" : "\n\n";
+      rep = /^<summary\b/i.test(tag) ? `${sep}**` : /^<\/summary\s*>/i.test(tag) ? `**${sep}` : sep;
+    }
+    if (rep) out.push(rep);
+    cursor = end;
+  }
+  return cursor;
+}
+
+/** Rewrites HTML outside code, link destinations, and autolinks so native renderers match apps/mobile. */
+export const markdownWithHtml = cached((markdown: string): string => {
+  if (!MAY_HOLD_HTML.test(markdown)) return markdown;
+  const source = markdownWithHtmlImages(markdown);
+  if (!MAY_HOLD_HTML.test(source)) return source;
+  const scan = mediaScanSource(source);
+  const out: string[] = [];
+  let cursor = 0;
+  let current: HtmlToken[] = [];
+  let inTable = false;
+  let commentStart = -1;
+  const flush = () => {
+    if (current.length === 0) return;
+    cursor = appendRewrittenHtmlGroup(out, source, cursor, current);
+    current = [];
+  };
+  visitMarkdownLines(scan, (line, start, code) => {
+    if (code || line.trim().length === 0) {
+      inTable = false;
+      if (code) commentStart = -1;
+      if (commentStart < 0) flush();
+      return;
+    }
+    if (isTableDelimiterLine(line)) return void (inTable = true);
+    const nextStart = start + line.length + 1;
+    const nextEnd = nextStart < scan.length ? scan.indexOf("\n", nextStart) : -1;
+    const inTableCell =
+      isTableDelimiterLine(
+        nextStart < scan.length ? scan.slice(nextStart, nextEnd < 0 ? undefined : nextEnd) : "",
+      ) ||
+      (inTable && line.includes("|"));
+    if (!inTableCell) inTable = false;
+    if (LINK_REF_DEF.test(line)) return;
+    const push = (s: number, e: number) => current.push([s, e, source.slice(s, e), inTableCell]);
+    for (let pos = 0; pos < line.length;) {
+      if (commentStart >= 0) {
+        const close = line.indexOf("-->", pos);
+        if (close < 0) return;
+        push(commentStart, start + close + 3);
+        commentStart = -1;
+        pos = close + 3;
+        continue;
+      }
+      const ch = line[pos]!;
+      if (ch === "\\" && pos + 1 < line.length) pos += 2;
+      else if (ch === "`") {
+        let ticks = 1;
+        while (line[pos + ticks] === "`") ticks += 1;
+        const delim = "`".repeat(ticks);
+        let s = pos + ticks;
+        while (
+          (s = line.indexOf(delim, s)) >= 0 &&
+          (line[s - 1] === "`" || line[s + ticks] === "`")
+        )
+          s += 1;
+        pos = s >= 0 ? s + ticks : pos + ticks;
+      } else if (ch === "]" && line[pos + 1] === "(") {
+        let p = pos + 2;
+        while (line[p] === " " || line[p] === "\t") p += 1;
+        if (line[p] === "<") {
+          for (p += 1; p < line.length && line[p] !== ">"; p += line[p] === "\\" ? 2 : 1);
+          pos = line[p] === ">" ? p + 1 : pos + 1;
+        } else pos += 1;
+      } else if (ch === "<" && line.startsWith("<!--", pos)) {
+        const close = line.indexOf("-->", pos + 4);
+        if (close >= 0) {
+          push(start + pos, start + close + 3);
+          pos = close + 3;
+        } else if (scan.indexOf("-->", start + pos + 4) >= 0) {
+          commentStart = start + pos;
+          return;
+        } else pos += 4;
+      } else if (ch === "<") {
+        AUTOLINK.lastIndex = HTML_INLINE_TAG.lastIndex = pos;
+        if (AUTOLINK.test(line)) pos = AUTOLINK.lastIndex;
+        else if (HTML_INLINE_TAG.test(line)) {
+          push(start + pos, start + HTML_INLINE_TAG.lastIndex);
+          pos = HTML_INLINE_TAG.lastIndex;
+        } else pos += 1;
+      } else pos += 1;
+    }
+  });
+  flush();
+  return cursor === 0 ? source : out.join("") + source.slice(cursor);
+});
 
 function wholePreparedMarkdown(
   text: string,
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ) {
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithHtml(text);
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
@@ -1035,9 +1224,9 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   const prepared = (block: string) =>
     multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
   const fold = createMarkdownBlockFold(
-    // An `<img>` is rewritten with the link definitions of the whole document.
+    // HTML is rewritten whole so `<ruby>`, `<a>`, comments, and `<img>` definitions stay paired.
     (source) => {
-      if (HTML_IMAGE.test(source)) return null;
+      if (MAY_HOLD_HTML.test(source)) return null;
       const { markdown, closed } = prepared(source);
       return closed ? { source, markdown } : null;
     },
@@ -1055,7 +1244,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     const blocks = fold(text);
     if (
       blocks === null ||
-      HTML_IMAGE.test(blocks.tail) ||
+      MAY_HOLD_HTML.test(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);

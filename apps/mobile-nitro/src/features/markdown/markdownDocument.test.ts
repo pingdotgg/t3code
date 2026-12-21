@@ -16,6 +16,7 @@ import {
   markdownWithMultilineFileLinks,
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
+  markdownWithHtml,
   markdownWithHtmlImages,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
@@ -384,9 +385,9 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const html = markdownWithHtml(text);
         const whole = markdownWithMultilineFileLinks(
-          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+          nativeAutolinks ? markdownWithNativeAutolinks(html) : html,
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([
