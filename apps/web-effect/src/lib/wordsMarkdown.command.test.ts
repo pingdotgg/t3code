@@ -155,6 +155,27 @@ it.each([
   assert.strictEqual(extractFenceTitle(meta), title);
 });
 
+it.each([
+  ["src/日本語.ts", "src/日本語.ts"],
+  ["docs/cafe\u0301.md", "docs/cafe\u0301.md"],
+])(
+  "a fence titles its code block with the Unicode file name %j, as apps/web (#60787)",
+  (meta, title) => {
+    assert.strictEqual(extractFenceTitle(meta), title);
+  },
+);
+
+it.each([
+  [".gitignore", ".gitignore"],
+  ["./.npmrc {2}", "./.npmrc"],
+  [".NET app.cs", "app.cs"],
+])(
+  "a fence's info %j titles its code block with a dotfile %j, as apps/web (#61162)",
+  (meta, title) => {
+    assert.strictEqual(extractFenceTitle(meta), title);
+  },
+);
+
 const previewTarget = {
   anchorId: "chip-1",
   path: "/repo/shot.png",
