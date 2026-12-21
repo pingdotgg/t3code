@@ -1538,24 +1538,41 @@ export function antigravitySubagentOutput(toolCall: AcpToolCallState): string | 
  */
 export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
   let replyOpen = false;
-  // The first reply after a steer that ends in text answers it; later tool calls must not fold it.
+  // With background work active while answering a steer, the first text reply is finalized so a
+  // wakeup tool does not fold it; otherwise leaving it unpinned lets Stop-hook retries fold drafts.
   let answeringSteer = false;
+  let sawBackgroundWork = false;
   let replyEndsInText = false;
+  let replySawBackgroundWork = false;
   // That answer is final, so the adapter no longer reports it as a reply a new steer follows.
   let answeredSteer = false;
-  // `usage_update` precedes the tool calls of its own model step, so a reply that ended in text is
-  // complete only once the next step starts without one.
+  // `usage_update` precedes the tool calls of its own model step, so a reply that ended in text
+  // with background work active is complete only once the next step starts without one.
   let awaitingOwnToolCall = false;
+  // Foreground tools opened in the current step; agy emits no usage_update when they finish.
+  const stepToolCallIds = new Set<string>();
+  const isTerminalToolStatus = (status: string | null | undefined) =>
+    status === "completed" || status === "failed" || status === "cancelled";
   return {
-    onSteerQueued: ({ previousPromptSettled, hasPendingSteers, hasAssistantReply }) => {
+    onSteerQueued: ({
+      previousPromptSettled,
+      hasPendingSteers,
+      hasAssistantReply,
+      hasBackgroundWork,
+    }) => {
       if (!replyOpen && !hasPendingSteers && (hasAssistantReply || answeredSteer)) {
         answeringSteer = true;
+        sawBackgroundWork = hasBackgroundWork;
+        answeredSteer = false;
+        awaitingOwnToolCall = false;
         return "finalize_prior_reply";
       }
       if (replyOpen || hasPendingSteers || !previousPromptSettled) {
         return "defer";
       }
       answeringSteer = true;
+      sawBackgroundWork = hasBackgroundWork;
+      awaitingOwnToolCall = false;
       return "none";
     },
     onSessionUpdate: ({
@@ -1564,19 +1581,27 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       hasPendingSteers,
       hasCompletedPreSteerReply,
       isKnownToolCall,
+      hasBackgroundWork,
     }) => {
       const update = notification.update;
       if (update.sessionUpdate === "usage_update") {
         replyOpen = false;
+        stepToolCallIds.clear();
         const answered = replyEndsInText;
         replyEndsInText = false;
+        const hadBackgroundWork = hasBackgroundWork || replySawBackgroundWork;
+        replySawBackgroundWork = false;
         const previousReplyComplete = awaitingOwnToolCall && !answered;
-        awaitingOwnToolCall = answered;
+        awaitingOwnToolCall = answered && hadBackgroundWork;
         if (hasPendingSteers) return "mark_reply_complete";
         if (previousReplyComplete) return "finalize_substantive_reply";
-        if (!answeringSteer || !answered) return "none";
+        if (!answered) return "none";
+        const finalizeSteerReply = answeringSteer && (sawBackgroundWork || hadBackgroundWork);
         answeringSteer = false;
+        sawBackgroundWork = false;
+        if (!finalizeSteerReply) return "none";
         answeredSteer = true;
+        awaitingOwnToolCall = false;
         return "finalize_reply";
       }
       if (
@@ -1585,30 +1610,58 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
         ((update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") &&
           isKnownToolCall)
       ) {
+        if (
+          update.sessionUpdate === "tool_call_update" &&
+          isKnownToolCall &&
+          isTerminalToolStatus(update.status) &&
+          stepToolCallIds.delete(update.toolCallId) &&
+          stepToolCallIds.size === 0 &&
+          hasPendingSteers
+        ) {
+          replyOpen = false;
+          return "mark_reply_complete";
+        }
         return "none";
       }
       replyOpen = true;
       answeredSteer = false;
-      if (update.sessionUpdate === "agent_message_chunk") replyEndsInText = true;
-      if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
+      if (update.sessionUpdate === "agent_message_chunk") {
+        replyEndsInText = true;
+        if (hasBackgroundWork) replySawBackgroundWork = true;
+        stepToolCallIds.clear();
+      } else if (
+        update.sessionUpdate === "tool_call" ||
+        update.sessionUpdate === "tool_call_update"
+      ) {
         replyEndsInText = false;
+        replySawBackgroundWork = false;
+        if (!isTerminalToolStatus(update.status)) {
+          stepToolCallIds.add(update.toolCallId);
+        }
+      } else {
+        if (update.sessionUpdate === "agent_thought_chunk" && hasBackgroundWork) {
+          replySawBackgroundWork = true;
+        }
+        stepToolCallIds.clear();
       }
       const previousReplyComplete =
         awaitingOwnToolCall &&
         (update.sessionUpdate === "agent_message_chunk" ||
           update.sessionUpdate === "agent_thought_chunk");
       awaitingOwnToolCall = false;
-      if (!hasCompletedPreSteerReply || !hasPendingSteers) {
-        return previousReplyComplete ? "finalize_substantive_reply" : "none";
+      if (hasCompletedPreSteerReply && hasPendingSteers) {
+        answeringSteer = true;
+        sawBackgroundWork = hasBackgroundWork;
+        return "release_deferred";
       }
-      answeringSteer = true;
-      return "release_deferred";
+      return previousReplyComplete ? "finalize_substantive_reply" : "none";
     },
     onPermissionRequest: ({
       request,
       hasPendingSteers,
       hasCompletedPreSteerReply,
       isKnownToolCall,
+      hasBackgroundWork,
     }) => {
       if (
         isKnownToolCall ||
@@ -1618,17 +1671,25 @@ export function createAntigravityPromptSteerBoundary(): AcpPromptSteerBoundary {
       }
       replyOpen = true;
       answeredSteer = false;
+      replyEndsInText = false;
+      replySawBackgroundWork = false;
       awaitingOwnToolCall = false;
+      stepToolCallIds.clear();
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
       answeringSteer = true;
+      sawBackgroundWork = hasBackgroundWork;
       return "release_deferred";
     },
-    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply }) => {
+    onUserInputRequest: ({ hasPendingSteers, hasCompletedPreSteerReply, hasBackgroundWork }) => {
       replyOpen = true;
       answeredSteer = false;
+      replyEndsInText = false;
+      replySawBackgroundWork = false;
       awaitingOwnToolCall = false;
+      stepToolCallIds.clear();
       if (!hasCompletedPreSteerReply || !hasPendingSteers) return "none";
       answeringSteer = true;
+      sawBackgroundWork = hasBackgroundWork;
       return "release_deferred";
     },
     onReplyResumed: (answeredRequest) => {

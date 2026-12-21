@@ -138,9 +138,10 @@ const agyStartResult = (
 });
 
 const u = {
-  msg: (text: string): EffectAcpSchema.SessionUpdate => ({
+  msg: (text: string, messageId?: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "agent_message_chunk",
     content: { type: "text", text },
+    ...(messageId === undefined ? {} : { messageId }),
   }),
   thought: (text: string): EffectAcpSchema.SessionUpdate => ({
     sessionUpdate: "agent_thought_chunk",
@@ -2399,63 +2400,97 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         }).pipe(Effect.provide(layerIngest)),
     );
 
-    it.effect("keeps the answer to a steer final when the wakeup runs a tool before replying", () =>
-      Effect.gen(function* () {
-        const agy = yield* openSteerHarness();
-        const turn = yield* agy.thread.startTurn("prompt 1");
-        yield* agy.send(u.msg("I'll report when the job finishes."));
-        yield* agy.send(AGY_USAGE);
-        yield* agy.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "assistant_message",
-        );
+    it.effect.each([
+      { label: "a running background command", profiledSubagent: false },
+      { label: "a profiled subagent reporting mid-reply", profiledSubagent: true },
+    ])(
+      "keeps the answer to a steer final when $label wakes up and runs a tool before replying",
+      ({ profiledSubagent }) =>
+        Effect.gen(function* () {
+          const profile = profiledSubagent ? yield* makeAgyProfile("t3-ag-steer-sub-") : undefined;
+          if (profile !== undefined) yield* profile.seedSubagent("child-1");
+          const agy = yield* openRunningCommand(
+            {},
+            {
+              agentVersion: "1.5.11",
+              detachedChild: profiledSubagent,
+              ...(profile !== undefined ? { profileDirectory: profile.dir } : {}),
+              holdsFirstPrompt: true,
+              skipInitialReply: true,
+              skipInitialUsage: true,
+            },
+          );
+          const turn = yield* agy.thread.startTurn("prompt 1");
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) =>
+              e.turnItem.nativeItemRef?.nativeId ===
+              (profiledSubagent ? "call_research" : agy.command.toolCallId),
+          );
+          yield* agy.send(u.msg("I'll report when the job finishes."));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message",
+          );
 
-        yield* turn.steer("Which config does the job read?", {
-          messageId: MessageId.make("steer-1"),
-        });
-        const steerAnswer = "It reads config/prod.yaml, falling back to config/default.yaml.";
-        yield* agy.send(u.msg(steerAnswer));
-        yield* agy.send(AGY_USAGE);
-        // A background subagent's approved tool call must not reopen the finished reply.
-        yield* agy.controller().requestPermission({
-          sessionId: SESSION_ID,
-          toolCall: {
-            toolCallId: "11111111-1111-4111-8111-111111111111:call_read",
-            kind: "read",
-            title: "Read config.yaml",
-            status: "pending",
-          },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        });
-        const secondSteerId = MessageId.make("steer-2");
-        yield* turn.steer("And which port does it use?", { messageId: secondSteerId });
-        const secondSteerAnswer = "It listens on port 8080.";
-        yield* agy.send(u.msg(secondSteerAnswer));
-        yield* agy.send(AGY_USAGE);
-        yield* agy.send(u.thought("The job finished; checking its log."));
-        yield* agy.send(
-          u.tc(
-            "call_log_tail",
-            "tail -n 20 job.log",
-            "execute",
-            "completed",
-            { CommandLine: "tail -n 20 job.log" },
-            { output: "done", exit_code: 0 },
-          ),
-        );
-        yield* agy.send(u.msg("The job finished cleanly."));
-        yield* agy.send(AGY_USAGE);
-        yield* agy.releaseSteer;
-        yield* turn.awaitTerminal();
+          yield* turn.steer("Which config does the job read?", {
+            messageId: MessageId.make("steer-1"),
+          });
+          const steerAnswer = "It reads config/prod.yaml, falling back to config/default.yaml.";
+          yield* agy.send(u.msg(steerAnswer));
+          yield* agy.send(AGY_USAGE);
+          // A background subagent's approved tool call must not reopen the finished reply.
+          yield* agy.controller().requestPermission({
+            sessionId: SESSION_ID,
+            toolCall: {
+              toolCallId: "11111111-1111-4111-8111-111111111111:call_read",
+              kind: "read",
+              title: "Read config.yaml",
+              status: "pending",
+            },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+          });
+          const secondSteerId = MessageId.make("steer-2");
+          yield* turn.steer("And which port does it use?", { messageId: secondSteerId });
+          const secondSteerAnswer = "It listens on port 8080.";
+          yield* agy.send(u.msg(secondSteerAnswer));
+          if (profile !== undefined) {
+            yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
+          } else {
+            yield* agy.send(u.tcu(agy.command.toolCallId, "completed"));
+          }
+          yield* agy.send(AGY_USAGE);
+          if (profile !== undefined) {
+            yield* agy.harness.awaitEventOf(
+              "subagent.updated",
+              (e) => e.subagent.status === "idle",
+            );
+          }
+          yield* agy.send(u.thought("The job finished; checking its log."));
+          yield* agy.send(
+            u.tc(
+              "call_log_tail",
+              "tail -n 20 job.log",
+              "execute",
+              "completed",
+              { CommandLine: "tail -n 20 job.log" },
+              { output: "done", exit_code: 0 },
+            ),
+          );
+          yield* agy.send(u.msg("The job finished cleanly."));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.releaseSteer;
+          yield* turn.awaitTerminal();
 
-        const finals = finalAssistantTexts(agy.harness.events());
-        assert.include(finals, steerAnswer);
-        assert.include(finals, secondSteerAnswer);
-        assert.deepStrictEqual(
-          steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
-          [],
-        );
-      }).pipe(Effect.provide(layerSession)),
+          const finals = finalAssistantTexts(agy.harness.events());
+          assert.include(finals, steerAnswer);
+          assert.include(finals, secondSteerAnswer);
+          assert.deepStrictEqual(
+            steerEvents(agy.harness.events()).filter(([id]) => id === secondSteerId),
+            [],
+          );
+        }).pipe(Effect.provide(layerSession)),
     );
 
     it.effect("keeps a long reply final when a background wakeup runs tools before replying", () =>
@@ -2511,42 +2546,147 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       }).pipe(Effect.provide(layerSession)),
     );
 
-    it.effect("marks a steer read at the next model step when no assistant text preceded it", () =>
-      Effect.gen(function* () {
-        const agy = yield* openSteerHarness();
-        const steerId = MessageId.make("message-antigravity-tool-only-steer");
-        const stepTool = (id: string, status: "in_progress" | "completed") =>
-          status === "in_progress"
-            ? u.tc(id, `run ${id}`, "execute", status, { CommandLine: `run ${id}` })
-            : u.tcu(id, status);
-        const turn = yield* agy.thread.startTurn("prompt 1");
-        yield* agy.send(stepTool("call_step_1", "in_progress"));
-        yield* agy.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type !== "user_message",
-        );
+    it.effect(
+      "folds rejected Stop-hook drafts after a steer when no background work is active",
+      () =>
+        Effect.gen(function* () {
+          const agy = yield* openSteerHarness();
+          const turn = yield* agy.thread.startTurn("prompt 1", {
+            runtimePolicy: { runtimeMode: "approval-required", interactionMode: "default" },
+          });
+          yield* agy.send(u.thought("Reasoning about prompt 1."));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "reasoning",
+          );
 
-        yield* turn.steer("Also run the integration suite", { messageId: steerId });
-        yield* agy.send(stepTool("call_step_1", "completed"));
-        yield* agy.send(AGY_USAGE);
-        yield* agy.send(stepTool("call_step_2", "in_progress"));
-        yield* agy.send(stepTool("call_step_2", "completed"));
-        yield* agy.send(AGY_USAGE);
-        yield* agy.send(u.thought("Checking the integration suite output."));
-        yield* agy.harness.awaitEventOf(
-          "turn_item.updated",
-          (e) => e.turnItem.type === "reasoning",
-        );
-        assert.deepEqual(
-          steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
-          [
-            [steerId, "pending", false],
-            [steerId, "completed", true],
-          ],
-        );
-        yield* agy.releaseSteer;
-        yield* turn.awaitTerminal();
-      }).pipe(Effect.provide(layerSession)),
+          yield* turn.steer("Summarize concisely", { messageId: MessageId.make("steer-hook-1") });
+          yield* agy.send(u.msg("Initial answer.", "msg-initial"));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(
+            u.tc("call_fg", "jj status", "execute", "in_progress", { CommandLine: "jj status" }),
+          );
+          yield* agy.send(u.tcu("call_fg", "completed"));
+          const longDraft = `Draft—one. ${"This rejected draft is long enough to qualify as substantive. ".repeat(3)}`;
+          yield* agy.send(u.msg(longDraft, "msg-draft-1"));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.thought("Stop hook rejected the draft; retrying."));
+          yield* agy.send(
+            u.tc("call_hook_1", "true", "execute", "completed", { CommandLine: "true" }),
+          );
+          yield* agy.send(u.msg("Clean rewrite.", "msg-clean-1"));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "assistant_message" && e.turnItem.text === "Clean rewrite.",
+          );
+
+          const secondSteerId = MessageId.make("steer-hook-2");
+          yield* turn.steer("One more check", { messageId: secondSteerId });
+          yield* agy.send(AGY_USAGE);
+          const permFiber = yield* agy
+            .controller()
+            .requestPermission({
+              sessionId: SESSION_ID,
+              toolCall: {
+                toolCallId: "call_perm",
+                kind: "execute",
+                title: "check",
+                status: "pending",
+              },
+              options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+            })
+            .pipe(Effect.forkScoped);
+          const approvalEvt = yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "approval_request",
+          );
+          if (approvalEvt.turnItem.type !== "approval_request") {
+            return assert.fail("expected approval request");
+          }
+          yield* turn.respond({ requestId: approvalEvt.turnItem.requestId, decision: "accept" });
+          yield* Fiber.join(permFiber);
+          yield* agy.send(u.tcu("call_perm", "completed"));
+          yield* agy.send(u.msg("Draft—two.", "msg-draft-2"));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.send(
+            u.tc("call_hook_2", "true", "execute", "completed", { CommandLine: "true" }),
+          );
+          yield* agy.send(u.msg("Clean terminal.", "msg-terminal"));
+          yield* agy.send(AGY_USAGE);
+          yield* agy.releaseSteer;
+          yield* turn.awaitTerminal();
+
+          const events = agy.harness.events();
+          const latest = [
+            ...new Map(
+              events.flatMap((e) =>
+                e.type === "turn_item.updated" && e.turnItem.type === "assistant_message"
+                  ? [[String(e.turnItem.id), e.turnItem] as const]
+                  : [],
+              ),
+            ).values(),
+          ].toSorted((a, b) => a.ordinal - b.ordinal);
+          assert.deepEqual(
+            latest.map((item) => [item.text, item.phase]),
+            [
+              ["Initial answer.", "final_answer"],
+              [longDraft, undefined],
+              ["Clean rewrite.", "final_answer"],
+              ["Draft—two.", undefined],
+              ["Clean terminal.", undefined],
+            ],
+          );
+          assert.deepStrictEqual(
+            steerEvents(events).filter(([id]) => id === secondSteerId),
+            [
+              [secondSteerId, "pending", false],
+              [secondSteerId, "completed", true],
+            ],
+          );
+        }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect.each([
+      { label: "with usage_update after the tool", usageAfterTool: true },
+      { label: "without usage_update after the tool", usageAfterTool: false },
+    ])(
+      "marks a steer read at the next model step when no assistant text preceded it ($label)",
+      ({ usageAfterTool }) =>
+        Effect.gen(function* () {
+          const agy = yield* openSteerHarness();
+          const steerId = MessageId.make("message-antigravity-tool-only-steer");
+          const stepTool = (id: string, status: "in_progress" | "completed") =>
+            status === "in_progress"
+              ? u.tc(id, `run ${id}`, "execute", status, { CommandLine: `run ${id}` })
+              : u.tcu(id, status);
+          const turn = yield* agy.thread.startTurn("prompt 1");
+          yield* agy.send(stepTool("call_step_1", "in_progress"));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type !== "user_message",
+          );
+
+          yield* turn.steer("Also run the integration suite", { messageId: steerId });
+          yield* agy.send(stepTool("call_step_1", "completed"));
+          if (usageAfterTool) yield* agy.send(AGY_USAGE);
+          yield* agy.send(stepTool("call_step_2", "in_progress"));
+          yield* agy.send(stepTool("call_step_2", "completed"));
+          if (usageAfterTool) yield* agy.send(AGY_USAGE);
+          yield* agy.send(u.thought("Checking the integration suite output."));
+          yield* agy.harness.awaitEventOf(
+            "turn_item.updated",
+            (e) => e.turnItem.type === "reasoning",
+          );
+          assert.deepEqual(
+            steerEvents(agy.harness.events()).filter(([id]) => id === steerId),
+            [
+              [steerId, "pending", false],
+              [steerId, "completed", true],
+            ],
+          );
+          yield* agy.releaseSteer;
+          yield* turn.awaitTerminal();
+        }).pipe(Effect.provide(layerSession)),
     );
 
     it.effect.each([
