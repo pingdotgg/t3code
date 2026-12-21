@@ -1081,3 +1081,46 @@ it("matches fresh structure readers and notifies like them across active-turn up
   expect(rowNotifications).toBe(quietChanges);
   registry.dispose();
 });
+
+it("does not offer /fork while a newer run is working before it has replied", () => {
+  const ref = { environmentId: EnvironmentId.make("environment-1"), threadId: v2ThreadId };
+  const run = (id: string, ordinal: number, status: OrchestrationV2Run["status"]) =>
+    ({
+      id: RunId.make(id),
+      threadId: v2ThreadId,
+      ordinal,
+      providerInstanceId: v2Projection.thread.providerInstanceId,
+      modelSelection: v2Projection.thread.modelSelection,
+      providerThreadId: null,
+      userMessageId: MessageId.make(`message-${id}`),
+      rootNodeId: null,
+      activeAttemptId: null,
+      status,
+      requestedAt: v2Now,
+      startedAt: v2Now,
+      completedAt: status === "completed" ? v2Now : null,
+      checkpointId: null,
+      contextHandoffId: null,
+    }) satisfies OrchestrationV2Run;
+  const reply = {
+    ...assistant,
+    status: "completed" as const,
+    streaming: false,
+    completedAt: v2Now,
+  };
+  const finished = { ...withItem(reply), runs: [run("run-1", 1, "completed")] };
+  const working = { ...finished, runs: [...finished.runs, run("run-2", 2, "running")] };
+  const fork = (projection: OrchestrationV2ThreadProjection) => {
+    const stateAtom = Atom.make(
+      AsyncResult.success({ ...EMPTY_ENVIRONMENT_THREAD_STATE, data: Option.some(projection) }),
+    );
+    const details = createEnvironmentThreadDetailAtoms(() => stateAtom);
+    const registry = AtomRegistry.make();
+    const target = registry.get(details.latestForkTargetAtom(ref));
+    registry.dispose();
+    return target;
+  };
+
+  expect(fork(finished)).toEqual({ sourceThreadId: v2ThreadId, runId: RunId.make("run-1") });
+  expect(fork(working)).toBeNull();
+});
