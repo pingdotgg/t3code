@@ -14,7 +14,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). A socket that died during suspension or a
   network change can give no close event. Race the probe against a replacement immediately on
-  network changes and long resumes. A brief app switch gives the probe a head start. Try the
+  network changes and long resumes. On a network change, a fast replacement waits out the
+  initial silence window before taking over. The old path can still work even if the new one
+  answers first. A brief app switch gives the probe a head start. Try the
   last live route first without changing saved priorities, so the LAN can still take over.
   If the replacement needs HTTP first, overlap public host checks so a dead pooled connection
   cannot stall the only request. A successful probe keeps the subscriptions. Frames queued

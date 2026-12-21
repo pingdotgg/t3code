@@ -70,6 +70,34 @@ const connectRoutingPair = (
 ];
 
 describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence, and Scoped Refreshes", () => {
+  it.effect("keeps mounted PR queries on a slow live socket across a network change", () =>
+    Story.make({ name: "pr-network-change", hosts: [ORIGIN_HOST] })(
+      ...connectOrigin({ refreshStream: "silent" }),
+      PullRequests.openClient(),
+      PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }]),
+      PullRequests.expectHostStats(ORIGIN_HOST, { detail: 1 }),
+      Story.Connection.setEndpoint(ORIGIN_HOST, { socketOpenDelay: "100 millis" }),
+      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "250 millis" }),
+      Story.Network.wakeup("network-changed"),
+      Story.settle(),
+      Story.advance("150 millis"),
+      Story.settle(),
+      Story.Connection.expectTransport(ORIGIN_HOST, { socketCount: 2 }),
+      Story.advance("400 millis"),
+      Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { detail: 1 }),
+
+      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "silent" }),
+      Story.Network.wakeup("network-changed"),
+      Story.settle(),
+      Story.advance("490 millis"),
+      Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
+      Story.advance("20 millis"),
+      Story.Client.expectConnected(ORIGIN_HOST, { generation: 2 }),
+      PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
+    ),
+  );
+
   describe("cross-environment routing, permissions, and SSH profile verification", () => {
     it.effect(
       "skips identity probes when alone and prefers a matching local alternate with origin invalidation",

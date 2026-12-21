@@ -1385,6 +1385,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       yield* armSilentSocketCheck(next);
       let replacementDue: Fiber.Fiber<void> | undefined;
+      let networkProbeGrace = Effect.void;
       // Frames queued during suspension can drain after the silence check starts.
       // Only traffic after the new handshake can veto the replacement.
       let framesAtOpen: number | undefined;
@@ -1406,6 +1407,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (signal.reason === "network-changed" || isLongResume(signal)) {
           if (replacementDue) yield* Fiber.interrupt(replacementDue);
           replacementDue = undefined;
+          // A network notification need not break the old path. Dial immediately, but give
+          // its probe the usual silence window before a faster handshake can displace it.
+          if (signal.reason === "network-changed") {
+            networkProbeGrace = Fiber.join(
+              yield* Effect.forkChild(Effect.sleep(SILENT_SOCKET_CHECK_AFTER)),
+            );
+          }
           yield* startReplacement;
         } else if (signal.reason === "application-active-probe" && !replacementDue) {
           replacementDue = yield* Effect.forkChild(Effect.sleep(SHORT_RESUME_REPLACEMENT_AFTER));
@@ -1438,7 +1446,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             Effect.as({ _tag: "ReplacementDue" as const }),
           ),
           // A replacement that fails decides nothing: the probe still does.
-          (replacement ? Fiber.await(replacement) : Effect.never).pipe(
+          (replacement
+            ? Effect.andThen(networkProbeGrace, Fiber.await(replacement))
+            : Effect.never
+          ).pipe(
             Effect.flatMap((exit) =>
               Exit.isSuccess(exit)
                 ? Effect.succeed({ _tag: "ReplacementReady" as const })
