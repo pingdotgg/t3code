@@ -30,11 +30,16 @@ jobs:
       CHECK_FILES: >-
         apps/server/src/auth/RpcAuthorization.ts
         apps/server/src/mcp/McpFootprint.ts
+        apps/server/src/mcp/McpHttpServer.ts
         apps/server/src/mcp/OrchestratorMcpService.activity.test.ts
         apps/server/src/mcp/OrchestratorMcpService.test.ts
         apps/server/src/mcp/OrchestratorMcpService.ts
         apps/server/src/mcp/ThreadMcpInsights.test.ts
         apps/server/src/mcp/ThreadMcpInsights.ts
+        apps/server/src/mcp/toolkits/orchestrator/handlers.ts
+        apps/server/src/mcp/toolkits/orchestrator/swarm.test.ts
+        apps/server/src/mcp/toolkits/orchestrator/tools.ts
+        apps/server/src/mcp/toolkits/toolSearch/tools.ts
         apps/server/src/observability/RpcInstrumentation.ts
         apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
         apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
@@ -46,34 +51,49 @@ jobs:
         apps/server/src/orchestration-v2/ProjectionStore.test.ts
         apps/server/src/orchestration-v2/ProjectionStore.ts
         apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+        apps/server/src/orchestration-v2/SwarmBoard.ts
+        apps/server/src/orchestration-v2/SwarmEngine.test.ts
+        apps/server/src/orchestration-v2/SwarmEngine.ts
+        apps/server/src/orchestration-v2/SwarmHost.ts
+        apps/server/src/orchestration-v2/SwarmService.ts
         apps/server/src/orchestration-v2/ThreadManagementService.ts
         apps/server/src/orchestration-v2/WireProjection.test.ts
         apps/server/src/orchestration-v2/WireProjection.ts
         apps/server/src/peer/RemoteDelegation.test.ts
         apps/server/src/peer/RemoteDelegation.ts
+        apps/server/src/peer/SwarmLink.ts
         apps/server/src/persistence/Migrations.ts
         apps/server/src/persistence/Migrations/173_RunUsageIndexes.ts
+        apps/server/src/persistence/Migrations/174_MessageSwarms.ts
+        apps/server/src/persistence/Migrations/175_SwarmDelivery.ts
+        apps/server/src/persistence/Migrations/176_SwarmSteering.ts
         apps/server/src/relay/AgentAwarenessRelay.ts
+        apps/server/src/server.ts
         apps/server/src/ws.ts
         apps/server/stories/DelegatedTasks.story.ts
         apps/server/testkit/story/ProviderEvents.ts
-        apps/web/src/components/ChatView.tsx
         apps/web/src/components/chat/ThreadDetailsCard.tsx
+        apps/web/src/components/chat/threadDetailsItems.test.ts
+        apps/web/src/components/chat/threadDetailsItems.ts
         apps/web/src/components/chat/ThreadDetailsMcp.browser.test.tsx
         apps/web/src/components/chat/ThreadDetailsMcp.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.tsx
         apps/web/src/components/chat/ThreadDetailsThreadUsage.tsx
-        apps/web/src/components/chat/threadDetailsItems.test.ts
-        apps/web/src/components/chat/threadDetailsItems.ts
+        apps/web/src/components/ChatView.tsx
+        packages/client-runtime/src/rpc/client.ts
         packages/client-runtime/src/state/orchestrationV2Projection.test.ts
         packages/client-runtime/src/state/orchestrationV2Projection.ts
         packages/client-runtime/src/state/server.ts
         packages/contracts/src/agentTools.ts
+        packages/contracts/src/clientRpcPermissions.ts
+        packages/contracts/src/index.ts
         packages/contracts/src/orchestrationV2.ts
         packages/contracts/src/orchestratorMcp.ts
         packages/contracts/src/rpc.ts
+        packages/contracts/src/swarm.ts
         packages/provider-core/src/server/ProviderAdapter.ts
+        packages/shared/src/t3McpToolPresentation.ts
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -99,6 +119,16 @@ jobs:
       - name: Run delegate usage and MCP server tests
         working-directory: apps/server
         run: vp test run src/orchestration-v2/DelegatedTaskUsage.test.ts src/mcp/OrchestratorMcpService.test.ts src/peer/RemoteDelegation.test.ts src/mcp/OrchestratorMcpService.activity.test.ts stories/DelegatedTasks.story.ts src/orchestration-v2/ProjectionStore.test.ts
+
+      - name: Test message swarms and the MCP context budget
+        working-directory: apps/server
+        run: >-
+          vp test run src/orchestration-v2/SwarmEngine.test.ts
+          src/mcp/toolkits/orchestrator/swarm.test.ts src/provider/AgentContextBudget.test.ts
+
+      - name: Test swarm tool presentation
+        working-directory: packages/shared
+        run: vp test run src/t3McpToolPresentation.test.ts
 
       - name: Run client projection tests
         working-directory: packages/client-runtime

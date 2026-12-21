@@ -1523,6 +1523,31 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    swarmList: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:swarmList",
+      tag: WS_METHODS.swarmList,
+    }),
+    swarmDetails: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:swarmDetails",
+      tag: WS_METHODS.swarmDetails,
+    }),
+    swarmRead: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:swarmRead",
+      tag: WS_METHODS.swarmRead,
+    }),
+    swarmPost: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:swarmPost",
+      tag: WS_METHODS.swarmPost,
+    }),
+    swarmControl: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:server:swarmControl",
+      tag: WS_METHODS.swarmControl,
+    }),
+    swarmUpdates: createEnvironmentSubscriptionAtomFamily(runtime, {
+      label: "environment-data:server:swarm-changes",
+      subscribe: (input: EnvironmentRpcInput<typeof WS_METHODS.swarmSubscribe>) =>
+        subscribe(WS_METHODS.swarmSubscribe, input),
+    }),
     threadMcp: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:thread-mcp",
       tag: WS_METHODS.toolsThreadMcp,

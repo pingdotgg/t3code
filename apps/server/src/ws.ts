@@ -16,6 +16,7 @@ import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
+import { SwarmService } from "./orchestration-v2/SwarmService.ts";
 import * as ThreadMcpInsights from "./mcp/ThreadMcpInsights.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
@@ -3382,6 +3383,7 @@ const layerWsRpc = (
         const mcpAppRequests = yield* McpAppRequests.McpAppRequests;
         const mcpSignIn = yield* McpSignIn.McpSignIn;
         const agentMcpServers = yield* AgentMcpServers.AgentMcpServers;
+        const swarms = yield* SwarmService;
         const threadMcpInsights = yield* ThreadMcpInsights.make;
         const analytics = yield* AnalyticsService.AnalyticsService;
         const originProps = clientAnalyticsProps;
@@ -4306,6 +4308,12 @@ const layerWsRpc = (
               Effect.andThen(peerLinkRequests.answer(input)),
             ),
           [WS_METHODS.toolsAgentMcpServers]: () => agentMcpServers.list,
+          [WS_METHODS.swarmList]: ({ projectId }) => swarms.list(projectId),
+          [WS_METHODS.swarmDetails]: ({ swarmId }) => swarms.details(swarmId),
+          [WS_METHODS.swarmRead]: (input) => swarms.page(input),
+          [WS_METHODS.swarmPost]: (input) => swarms.post("user", input),
+          [WS_METHODS.swarmControl]: (input) => swarms.manage("user", input),
+          [WS_METHODS.swarmSubscribe]: () => swarms.subscribe(),
           [WS_METHODS.toolsThreadMcp]: threadMcpInsights,
           [WS_METHODS.toolsList]: Effect.fnUntraced(function* (input) {
             const thread =

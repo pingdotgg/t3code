@@ -102,7 +102,7 @@ import * as ThreadMetadataMcpService from "./ThreadMetadataMcpService.ts";
 import * as McpSessionRegistry from "./McpSessionRegistry.ts";
 import * as PreviewAutomationBroker from "./PreviewAutomationBroker.ts";
 import * as OrchestratorHandlers from "./toolkits/orchestrator/handlers.ts";
-import { OrchestratorToolkit } from "./toolkits/orchestrator/tools.ts";
+import { OrchestratorToolkit, OrchestratorSwarmToolkit } from "./toolkits/orchestrator/tools.ts";
 import * as PreviewHandlers from "./toolkits/preview/handlers.ts";
 import {
   PreviewSnapshotTool,
@@ -2042,8 +2042,12 @@ export const layerMilestoneEvents = Layer.effectDiscard(
   Layer.provide(layerWebhookTransport),
 );
 
+const layerSwarm = servedToolkitRegistration(
+  OrchestratorSwarmToolkit,
+  OrchestratorHandlers.swarmLayer,
+);
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
+  Layer.mergeAll(layerTools, layerToolSearch, layerSwarm, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
   ),
 );

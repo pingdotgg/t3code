@@ -1,5 +1,6 @@
 import { OrchestratorMcpFailure } from "@t3tools/contracts";
-import { OrchestratorToolkit } from "./tools.ts";
+import { SwarmService } from "../../../orchestration-v2/SwarmService.ts";
+import { OrchestratorToolkit, OrchestratorSwarmToolkit } from "./tools.ts";
 import * as Effect from "effect/Effect";
 
 import * as PeerForwarding from "../../../peer/PeerForwarding.ts";
@@ -26,6 +27,27 @@ const UNMATCHED_WAIT_CODES = {
   never_listed: "task_not_found_never_listed",
 } as const;
 
+const swarmCaller = Effect.gen(function* () {
+  const { scope } = yield* readCaller();
+  return yield* McpInvocationContext.requireThreadScope(scope, "swarm");
+});
+export const swarmLayer = McpToolAccess.toLayer(OrchestratorSwarmToolkit, {
+  swarm_manage: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      return yield* (yield* SwarmService).manage(yield* swarmCaller, input);
+    }),
+  ),
+  swarm_post: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      return yield* (yield* SwarmService).post(yield* swarmCaller, input);
+    }),
+  ),
+  swarm_read: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      return yield* (yield* SwarmService).read(yield* swarmCaller, input);
+    }),
+  ),
+});
 const handlers = {
   orchestrator_capabilities: McpToolAccess.reads((input) =>
     Effect.gen(function* () {

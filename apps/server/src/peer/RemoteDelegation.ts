@@ -100,6 +100,12 @@ const RemoteCapabilitiesTool = Tool.make("orchestrator_capabilities", {
 export class RemoteDelegation extends Context.Service<
   RemoteDelegation,
   {
+    readonly resolveRemoteProject: (
+      scope: ThreadScope,
+      environmentId: EnvironmentId,
+      parentProjectId: ProjectId,
+      requested: ProjectId | undefined,
+    ) => Effect.Effect<ProjectId, OrchestratorMcpFailure>;
     readonly delegate: (
       scope: ThreadScope,
       input: OrchestratorMcpDelegateTaskInput & {
@@ -1290,7 +1296,14 @@ const make = Effect.gen(function* () {
       }).pipe(Effect.ignoreCause({ log: true })),
     );
 
-  return RemoteDelegation.of({ delegate, followUp, cancel, runStatus, start });
+  return RemoteDelegation.of({
+    resolveRemoteProject,
+    delegate,
+    followUp,
+    cancel,
+    runStatus,
+    start,
+  });
 });
 
 /** A defect, logged, as a failure, so a retry covers it. */

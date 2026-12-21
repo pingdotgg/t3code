@@ -1,4 +1,14 @@
 import {
+  Swarm,
+  SwarmDetails,
+  SwarmRead,
+  SwarmPage,
+  SwarmPost,
+  SwarmMessage,
+  SwarmControl,
+} from "./swarm.ts";
+import { OrchestratorMcpFailure } from "./orchestratorMcp.ts";
+import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
   OrchestrationV2SearchThreadResult,
@@ -649,6 +659,12 @@ export const WS_METHODS = {
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
+  swarmList: "swarm.list",
+  swarmDetails: "swarm.details",
+  swarmRead: "swarm.read",
+  swarmPost: "swarm.post",
+  swarmControl: "swarm.control",
+  swarmSubscribe: "swarm.subscribe",
   toolsThreadMcp: "tools.threadMcp",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
@@ -1025,6 +1041,38 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
   error: Schema.Union([ServerSelfUpdateError, EnvironmentAuthorizationError]),
 });
 
+const swarmError = Schema.Union([OrchestratorMcpFailure, EnvironmentAuthorizationError]);
+const swarmListRpc = Rpc.make(WS_METHODS.swarmList, {
+  payload: Schema.Struct({ projectId: Schema.optional(ProjectId) }),
+  success: Schema.Array(Swarm),
+  error: swarmError,
+});
+const swarmDetailsRpc = Rpc.make(WS_METHODS.swarmDetails, {
+  payload: Schema.Struct({ swarmId: Schema.String }),
+  success: SwarmDetails,
+  error: swarmError,
+});
+const swarmReadRpc = Rpc.make(WS_METHODS.swarmRead, {
+  payload: SwarmRead,
+  success: SwarmPage,
+  error: swarmError,
+});
+const swarmPostRpc = Rpc.make(WS_METHODS.swarmPost, {
+  payload: SwarmPost,
+  success: SwarmMessage,
+  error: swarmError,
+});
+const swarmControlRpc = Rpc.make(WS_METHODS.swarmControl, {
+  payload: SwarmControl,
+  success: SwarmDetails,
+  error: swarmError,
+});
+const swarmSubscribeRpc = Rpc.make(WS_METHODS.swarmSubscribe, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ swarmId: Schema.NullOr(Schema.String) }),
+  error: swarmError,
+  stream: true,
+});
 const WsToolsThreadMcpRpc = Rpc.make(WS_METHODS.toolsThreadMcp, {
   payload: Schema.Struct({ threadId: ThreadId }),
   success: ThreadMcpInsights,
@@ -2805,6 +2853,12 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
+  swarmListRpc,
+  swarmDetailsRpc,
+  swarmReadRpc,
+  swarmPostRpc,
+  swarmControlRpc,
+  swarmSubscribeRpc,
   WsToolsThreadMcpRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,

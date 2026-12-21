@@ -230,6 +230,9 @@ const T3_MCP_TOOL_DEFINITIONS = {
     ["Get", "Getting", "Got", "orchestration capabilities"],
     "capabilities",
   ),
+  swarm_manage: tool(["Manage", "Managing", "Managed", "a swarm"], "thread-organize"),
+  swarm_post: tool(["Post", "Posting", "Posted", "to a swarm"], "thread-send"),
+  swarm_read: tool(["Read", "Reading", "Read", "a swarm board"], "thread-read"),
   delegate_task: tool(["Delegate", "Delegating", "Delegated", "a child task"], "delegate"),
   task_status: tool(["Get", "Getting", "Got", "delegated task status"], "task-status"),
   task_cancel: tool(

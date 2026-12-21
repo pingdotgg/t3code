@@ -117,6 +117,12 @@ export const RPC_REQUIRED_SCOPES = {
   [WS_METHODS.peerLinksThreadItem]: AuthOrchestrationReadScope,
   // Moving a thread drives the linked environment through this one's link.
   [WS_METHODS.threadHandoffOptions]: AuthOrchestrationReadScope,
+  [WS_METHODS.swarmList]: AuthOrchestrationReadScope,
+  [WS_METHODS.swarmDetails]: AuthOrchestrationReadScope,
+  [WS_METHODS.swarmRead]: AuthOrchestrationReadScope,
+  [WS_METHODS.swarmPost]: AuthOrchestrationOperateScope,
+  [WS_METHODS.swarmControl]: AuthOrchestrationOperateScope,
+  [WS_METHODS.swarmSubscribe]: AuthOrchestrationReadScope,
   [WS_METHODS.threadHandoffStart]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffCancel]: AuthOrchestrationOperateScope,
   [WS_METHODS.threadHandoffAdopt]: AuthOrchestrationOperateScope,
