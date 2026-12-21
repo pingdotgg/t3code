@@ -131,6 +131,15 @@ function hasLineMarker(prefix: string, name: string, after: string) {
 function diagnosticPath(line: string, continues: boolean): LinkCandidate | undefined {
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   if (line.length > 4096) return;
+  // A horizontal rule delimits a header with a category and optional status after the file.
+  if (!continues && /[─━]$/u.test(line)) {
+    const header = / [\w/-]+(?: +[A-Z]+)? +[─━]+$/u.exec(line);
+    if (header) {
+      const text = line.slice(0, header.index);
+      const name = text.replace(/(?::\d+){1,2}$/u, "");
+      if (FILE_NAME.test(name) && validDiagnosticPath(name)) return { 0: text, index: 0 };
+    }
+  }
   const leading = !continues && LINE_BEFORE_FILE_PATTERN.exec(line);
   if (leading) {
     const index = leading.index + leading[0].length;
