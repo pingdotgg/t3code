@@ -3358,6 +3358,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 effort: "low",
               })
               .pipe(
+                Effect.timeout(CODEX_APP_SERVER_REQUEST_DEADLINE),
                 Effect.onExit((exit) =>
                   Effect.sync(() => {
                     const uncached = Exit.isSuccess(exit)

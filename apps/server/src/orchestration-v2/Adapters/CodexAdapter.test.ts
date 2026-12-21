@@ -2334,6 +2334,32 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("allows another suggestion after an unanswered Codex sample times out", () =>
+    Effect.gen(function* () {
+      const firstSample = yield* Deferred.make<void>();
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "suggestion-timeout",
+        promptSuggestions: Effect.succeed(true),
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method !== "thread/sample"
+              ? fallback()
+              : Effect.gen(function* () {
+                  if (yield* Deferred.succeed(firstSample, undefined)) {
+                    return yield* Effect.never;
+                  }
+                  return { text: "Add tests" };
+                }),
+        },
+      });
+      yield* thread.turn("Review the implementation.");
+      yield* Deferred.await(firstSample);
+      yield* TestClock.adjust("2 minutes");
+      yield* thread.turn("Continue the review.");
+      assert.equal((yield* harness.awaitEventOf("prompt_suggestion.updated")).text, "Add tests");
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("keeps suggestions when recording usage fails", () =>
     Effect.gen(function* () {
       const { harness, thread } = yield* openCodexHarness({
