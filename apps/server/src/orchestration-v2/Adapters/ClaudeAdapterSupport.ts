@@ -63,6 +63,7 @@ export const ClaudeProviderCapabilities = {
     canForkThread: true,
     canForkFromTurn: true,
     canForkWhileSourceRunning: true,
+    canForkRunningTurn: true,
     canForkFromSubagentThread: false,
     exposesNativeThreadId: true,
   },
