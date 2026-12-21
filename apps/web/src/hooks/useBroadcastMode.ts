@@ -41,7 +41,7 @@ const sensitive = new RegExp(
 // Google AI Studio keys, scanned apart from the rules above because this one is case-sensitive:
 // `aq.task_done()` and `aq.fromArrow(buffer)` are ordinary code. Not after a letter
 // (`FAQ.someLongTranslationKey`), unless the letter ends a `%XX` escape (`key%3DAQ.`).
-const googleAqKey = /(?:(?<![A-Za-z])|(?<=%[\dA-Fa-f]{2}))AQ\.[\w-]{40,}/g;
+const googleAqKey = /(?:(?<![A-Za-z])|(?<=%[\dA-Fa-f]{2}))AQ\.[\w-]{50,}/g;
 const patterns = [sensitive, googleAqKey];
 const isSensitive = (text: string) => patterns.some((pattern) => text.search(pattern) >= 0);
 

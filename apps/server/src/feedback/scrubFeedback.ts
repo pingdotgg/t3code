@@ -9,7 +9,7 @@ const TOKEN_PREFIX =
 // Google AI Studio keys. Not after a letter (`FAQ.someLongTranslationKey`), unless the letter ends
 // a `%XX` escape (`key%3DAQ.`); `key_AQ.` still matches. The uppercase prefix and the length keep
 // `aq.task_done` and `DBMS_AQ.DEQUEUE_ARRAY` readable.
-const GOOGLE_AQ_KEY = /(?:(?<![A-Za-z])|(?<=%[\dA-Fa-f]{2}))AQ\.[A-Za-z0-9_-]{40,}/gu;
+const GOOGLE_AQ_KEY = /(?:(?<![A-Za-z])|(?<=%[\dA-Fa-f]{2}))AQ\.[A-Za-z0-9_-]{50,}/gu;
 const JWT = /\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/gu;
 const CREDENTIAL_URL = /\b[a-z][a-z0-9+.-]*:\/\/[^\s/@]+@\S+/giu;
 const EMAIL = /[A-Za-z0-9.!#$%&'*+=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}/gu;

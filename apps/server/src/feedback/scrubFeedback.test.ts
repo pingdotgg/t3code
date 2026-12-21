@@ -35,9 +35,9 @@ describe("scrubFeedback", () => {
     ],
     [
       "nothing that only starts like a Google AI Studio key",
-      `DBMS_AQ.DEQUEUE_ARRAY fails, aq.task_done() hangs, see t("FAQ.howDoIResetMyPasswordWithoutAccessToMyEmail") and AQ.abc`,
+      `DBMS_AQ.DEQUEUE_ARRAY fails, aq.task_done() hangs, see t("FAQ.howDoIResetMyPasswordWithoutAccessToMyEmail") and AQ.abc in SELECT AQ.average_queue_processing_time_in_seconds FROM audit_queue AQ`,
       [],
-      `DBMS_AQ.DEQUEUE_ARRAY fails, aq.task_done() hangs, see t("FAQ.howDoIResetMyPasswordWithoutAccessToMyEmail") and AQ.abc`,
+      `DBMS_AQ.DEQUEUE_ARRAY fails, aq.task_done() hangs, see t("FAQ.howDoIResetMyPasswordWithoutAccessToMyEmail") and AQ.abc in SELECT AQ.average_queue_processing_time_in_seconds FROM audit_queue AQ`,
     ],
     [
       "long random runs, not long identifiers or paths",
