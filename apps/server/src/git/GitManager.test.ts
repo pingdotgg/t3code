@@ -92,7 +92,7 @@ type FakeChangeRequest = Omit<ChangeRequest, "provider" | "state" | "updatedAt">
 };
 
 interface FakeProviderScenario {
-  prListGate?: (head: string) => Effect.Effect<void>;
+  prListGate?: (head: string, checkoutRead?: object) => Effect.Effect<void>;
   /** The kind the fake host reports itself as. */
   kind?: string;
   /** False for a host that opens every change request ready for review. */
@@ -501,7 +501,9 @@ function createFakeSourceControlProvider(scenario: FakeProviderScenario = {}): {
                 [])
             ).map(toChangeRequest),
           ),
-          Effect.tap(() => scenario.prListGate?.(input.headSelector) ?? Effect.void),
+          Effect.tap(
+            () => scenario.prListGate?.(input.headSelector, input.checkoutRead) ?? Effect.void,
+          ),
         ),
       createChangeRequest: (input) =>
         record(input.cwd, {
@@ -1426,9 +1428,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         updatedAt: "2026-04-01T15:00:00Z",
       };
       const gitCommands: string[] = [];
+      const prListByHeadSelector: Record<string, FakeChangeRequest[]> = {};
+      const checkoutReads = new Set<object | undefined>();
       const { manager, providerCalls } = yield* makeManager({
         gitCommands,
-        providerScenario: { prListOtherwise: [pullRequest] },
+        providerScenario: {
+          prListByHeadSelector,
+          prListOtherwise: [pullRequest],
+          prListGate: (_head, checkoutRead) =>
+            Effect.sync(() => {
+              checkoutReads.add(checkoutRead);
+            }),
+        },
       });
       const lookup = Effect.fnUntraced(function* (
         waits: "61 seconds" | "5 minutes",
@@ -1445,7 +1456,18 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       yield* lookup("61 seconds");
       expect(yield* lookup("61 seconds")).toEqual({ asks: 1, git: 0 });
-      expect(yield* lookup("61 seconds")).toEqual({ asks: 1, git: 0 });
+      // Forks with the same head name fill the page, so the branch's own one needs a second ask.
+      prListByHeadSelector["feature/open"] = Array.from({ length: 100 }, (_, index) => ({
+        ...pullRequest,
+        number: index + 2,
+        isCrossRepository: true,
+        headRepositoryNameWithOwner: "fork/web",
+        headRepositoryOwnerLogin: "fork",
+      }));
+      expect(yield* lookup("61 seconds")).toEqual({ asks: 2, git: 0 });
+      delete prListByHeadSelector["feature/open"];
+      // All asks belong to the first read, so the provider keeps them on one repository.
+      expect([...checkoutReads]).toEqual([expect.any(Object)]);
       // The upstream and the remote URL are read again every 5 minutes, outside the lookup.
       const outside = yield* lookup("5 minutes");
       const refreshed = yield* lookup("61 seconds", { refresh: true });

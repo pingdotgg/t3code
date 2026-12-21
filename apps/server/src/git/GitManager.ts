@@ -2648,8 +2648,11 @@ export const make = Effect.gen(function* () {
     >,
     ownerHeadSelector?: string,
     baseBranch?: string,
+    // A lookup's own provider, so that both of its questions go to the same repository.
+    lookupProvider?: SourceControlProvider.SourceControlProvider["Service"],
   ) {
-    const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
+    const provider =
+      lookupProvider ?? (yield* branchChangeRequestProvider(cwd, headContext.remoteName));
     const probe = headBranchProbe(provider, headContext.headSelectors, "open", ownerHeadSelector);
     for (const headSelector of probe.headSelectors) {
       const pullRequests = yield* provider.listChangeRequests({
@@ -2658,6 +2661,7 @@ export const make = Effect.gen(function* () {
         state: "open",
         // Filtering by base happens after the host's limit, so one result can hide the match.
         limit: baseBranch === undefined ? probe.limit : Math.max(probe.limit, 20),
+        ...(lookupProvider === undefined ? {} : { checkoutRead: headContext }),
       });
       const normalizedPullRequests = pullRequests.map(toPullRequestInfo);
 
@@ -2765,6 +2769,8 @@ export const make = Effect.gen(function* () {
         headContext.headRepositoryOwnerLogin
           ? `${headContext.headRepositoryOwnerLogin}:${headContext.headBranch}`
           : undefined,
+        undefined,
+        provider,
       );
       const openPr = yield* withBackgroundPermit(read);
       if (openPr) return openPr;
