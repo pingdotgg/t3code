@@ -2,7 +2,7 @@ import { fileBasename } from "@t3tools/shared/path";
 import { msg, part, plural } from "gt-i18n";
 import { createContext, useContext, useEffect, useState } from "react";
 import {
-  createListDataSource,
+  ListDataSource,
   List,
   type ListItem,
   type ListRenderers,
@@ -14,6 +14,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -61,18 +62,24 @@ function ChangedFileRow(props: Rows["file"]) {
       >
         <Icon name={fileIconName(file.path)} size={17} color={theme.iconMuted} />
         <View layout={{ flex: 1, gap: 1 }}>
-          <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={15}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="core-text"
+          >
             {fileBasename(file.path)}
           </Text>
           {dir !== "" ? (
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {dir}
             </Text>
           ) : null}
         </View>
-        <Text fontSize={12} fontWeight="semibold" color={theme.done}>{`+${file.additions}`}</Text>
+        <Text fontSize={12} fontWeight="semibold" color={theme.online}>{`+${file.additions}`}</Text>
         <Text fontSize={12} fontWeight="semibold" color={theme.danger}>{`−${file.deletions}`}</Text>
-        {props.viewed ? <Icon name="checkmark.circle.fill" size={16} color={theme.done} /> : null}
+        {props.viewed ? <Icon name="checkmark.circle.fill" size={16} color={theme.online} /> : null}
       </Pressable>
     </View>
   );
@@ -83,8 +90,8 @@ const renderers: ListRenderers<Rows> = {
 };
 
 /**
- * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen and
- * PullRequestDiffScreen. Tapping a row expands and scrolls directly to that file in the diff.
+ * Changed-files list shown in the native 3rd Inspector column beside ThreadReviewScreen. Tapping a
+ * row expands and scrolls directly to that file in the diff.
  */
 export function ChangedFilesInspectorPane(props: {
   readonly files: ReadonlyArray<ChangedInspectorFile>;
@@ -94,8 +101,9 @@ export function ChangedFilesInspectorPane(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
-  const [rows] = useState(() => createListDataSource<Rows>());
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(16);
+  const [rows] = useState(() => new ListDataSource<Rows>());
 
   useEffect(() => {
     const items: Array<ListItem<Rows>> = props.files.map((file) => ({
@@ -132,7 +140,7 @@ export function ChangedFilesInspectorPane(props: {
             left: insets.left,
             right: insets.right,
             top: 6,
-            bottom: insets.bottom + 16,
+            bottom: listBottomPadding,
           }}
           layout={{ flex: 1 }}
         />

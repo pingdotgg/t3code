@@ -1,4 +1,5 @@
 import type { OrchestrationV2TurnItem } from "@t3tools/contracts";
+import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
 import { viewedImagePreviewPath } from "@t3tools/shared/mediaPreview";
 import {
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
@@ -41,6 +42,15 @@ function base64DecodedLength(encoded: string): number {
     length -= 1;
   }
   return Math.floor((length * 3) / 4);
+}
+
+// An MCP app receives `result` as its tool result, so those images are served too.
+function servedImageSource(output: object): unknown {
+  return "result" in output &&
+    MCP_APP_OUTPUT_KEY in output &&
+    readMcpAppReference(output[MCP_APP_OUTPUT_KEY]) !== undefined
+    ? output.result
+    : output;
 }
 
 interface StripContext {
@@ -111,6 +121,11 @@ export function stripUnservedToolOutputImageBytes(
     return item;
   }
   const served = viewedImagePreviewPath(item.viewedImagePath) === undefined ? undefined : [];
-  const output = strip(item.output, undefined, { output: item.output, served }, 0);
+  const output = strip(
+    item.output,
+    undefined,
+    { output: servedImageSource(item.output), served },
+    0,
+  );
   return output === item.output ? item : { ...item, output };
 }

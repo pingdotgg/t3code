@@ -78,6 +78,13 @@ const RawLabelEventSchema = Schema.Struct({
   label: Schema.optional(Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.String) }))),
 });
 
+const RawStateEventSchema = Schema.Struct({
+  id: Schema.Int,
+  state: Schema.String,
+  created_at: Schema.String,
+  user: Schema.optional(Schema.NullOr(RawUserSchema)),
+});
+
 const RawLinkedMergeRequestSchema = Schema.Struct({
   iid: Schema.Int,
   title: Schema.String,
@@ -111,6 +118,7 @@ const decodeIssueList = decodeJsonResult(Schema.Array(RawIssueSchema));
 const decodeIssueEntry = Schema.decodeUnknownExit(RawIssueSchema);
 const decodeNoteEntry = Schema.decodeUnknownExit(RawNoteSchema);
 const decodeLabelEventEntry = Schema.decodeUnknownExit(RawLabelEventSchema);
+const decodeStateEventEntry = Schema.decodeUnknownExit(RawStateEventSchema);
 const decodeLinkedMergeRequestEntry = Schema.decodeUnknownExit(RawLinkedMergeRequestSchema);
 const decodeProjectLabelEntry = Schema.decodeUnknownExit(RawProjectLabelSchema);
 const decodeUserEntry = Schema.decodeUnknownExit(RawUserSchema);
@@ -230,16 +238,12 @@ function toSystemEvent(
   const text = body.trim();
   if (text === "closed") return { kind: "closed", detail: null };
   if (text === "reopened") return { kind: "reopened", detail: null };
-  if (text.startsWith("assigned to ")) {
+  const assigned = text.startsWith("assigned to ");
+  if (assigned || text.startsWith("unassigned ")) {
+    const list = text.slice(assigned ? "assigned to ".length : "unassigned ".length);
     return {
-      kind: "assigned",
-      detail: trimmed(text.slice("assigned to ".length).replace(/^@/, "")),
-    };
-  }
-  if (text.startsWith("unassigned ")) {
-    return {
-      kind: "unassigned",
-      detail: trimmed(text.slice("unassigned ".length).replace(/^@/, "")),
+      kind: assigned ? "assigned" : "unassigned",
+      detail: trimmed(list.replace(/(^|\s)@/g, "$1")),
     };
   }
   if (text.startsWith("mentioned in ")) {
@@ -363,11 +367,9 @@ export function decodeIssueNotesJson(raw: string): Result.Result<GitLabIssueNote
   });
 }
 
-export function decodeLabelEventsJson(
-  raw: string,
-): Result.Result<ReadonlyArray<IssueEvent>, DecodeFailure> {
-  return Result.map(decodeUnknownList(raw), (rows) =>
-    rows.flatMap((entry) => {
+export function decodeLabelEventsJson(raw: string) {
+  return Result.map(decodeUnknownList(raw), (rows) => ({
+    events: rows.flatMap((entry): ReadonlyArray<IssueEvent> => {
       const event = decodeLabelEventEntry(entry);
       if (Exit.isFailure(event)) return [];
       const action = event.value.action.trim().toLowerCase();
@@ -375,14 +377,29 @@ export function decodeLabelEventsJson(
       return [
         {
           id: `label-${event.value.id}`,
-          kind: action === "add" ? ("labeled" as const) : ("unlabeled" as const),
+          kind: action === "add" ? "labeled" : "unlabeled",
           actor: toActor(event.value.user),
           createdAt: event.value.created_at,
           detail: trimmed(event.value.label?.name),
         },
       ];
     }),
-  );
+    rawCount: rows.length,
+  }));
+}
+
+/** Closes and reopens. Only GitLab before 13.2 recorded these as system notes. */
+export function decodeStateEventsJson(raw: string) {
+  return Result.map(decodeUnknownList(raw), (rows) => ({
+    events: rows.flatMap((entry): ReadonlyArray<IssueEvent> => {
+      const event = decodeStateEventEntry(entry);
+      if (Exit.isFailure(event)) return [];
+      const { id, state, user, created_at: createdAt } = event.value;
+      if (state !== "closed" && state !== "reopened") return [];
+      return [{ id: `state-${id}`, kind: state, actor: toActor(user), createdAt, detail: null }];
+    }),
+    rawCount: rows.length,
+  }));
 }
 
 function toPullRequestState(value: string | null | undefined): PullRequestState {
@@ -501,14 +518,15 @@ export function decodeTemplateJson(
 /**
  * Awards on every note of the issue, shaped like the merge request query so its decoder answers
  * for both: `mergeRequest` is an alias for the issue field. GitLab's `Issue` type has no
- * `awardEmoji`, so the issue's own awards are read from REST `award_emoji` instead.
+ * `awardEmoji`, so the issue's own awards are read from REST `award_emoji` instead. Notes page
+ * backwards, like REST's newest-first pages, with `pageInfo` aliased to read as a forward page.
  */
 export const ISSUE_AWARD_EMOJI_GRAPHQL_QUERY = `query($fullPath: ID!, $iid: String!, $cursor: String) {
   currentUser { username }
   project(fullPath: $fullPath) {
     mergeRequest: issue(iid: $iid) {
-      notes(first: ${PAGE_SIZE}, after: $cursor) {
-        pageInfo { hasNextPage endCursor }
+      notes(filter: ONLY_COMMENTS, last: ${PAGE_SIZE}, before: $cursor) {
+        pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
         nodes { id awardEmoji { nodes { name user { username } } } }
       }
     }

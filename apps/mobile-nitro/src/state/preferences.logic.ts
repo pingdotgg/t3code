@@ -1,14 +1,20 @@
+import {
+  DEFAULT_THREAD_SWIPES,
+  ThreadSwipePreferences,
+} from "@t3tools/client-runtime/state/thread-list";
 import { HostPressureDismissal } from "@t3tools/client-runtime/host-pressure-dismissals";
 import {
   PullRequestListControls,
   PullRequestSavedView,
 } from "@t3tools/client-runtime/pull-request-list";
 import { SavedViewIdentity } from "@t3tools/client-runtime/saved-views";
+import { readSearchQueryHistory } from "@t3tools/client-runtime/search-query-history";
 import {
   EnvironmentId,
   IssueInvolvement,
   IssueListSort,
   IssueListState,
+  ProjectId,
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
@@ -161,16 +167,6 @@ export type MobileFontId = typeof MobileFontId.Type;
 export const MobileMonoFontId = Schema.Literals(["system", "meslo"]);
 export type MobileMonoFontId = typeof MobileMonoFontId.Type;
 
-export const AndroidNavigationStyle = Schema.Literals(["one-ui", "material"]);
-export type AndroidNavigationStyle = typeof AndroidNavigationStyle.Type;
-
-export function resolveAndroidNavigationStyle(
-  preference: AndroidNavigationStyle | null | undefined,
-  manufacturer: string | null,
-): AndroidNavigationStyle {
-  return preference ?? (manufacturer?.toLowerCase() === "samsung" ? "one-ui" : "material");
-}
-
 export function resolveMobileFontId(
   preference: MobileFontId | null | undefined,
   platformOs: string,
@@ -180,6 +176,13 @@ export function resolveMobileFontId(
 
 export const FollowUpBehavior = Schema.Literals(["queue", "steer"]);
 export type FollowUpBehavior = typeof FollowUpBehavior.Type;
+
+/** apps/mobile's reviewDefaultSection: the diff a thread without its own pick opens on. */
+export const ReviewDefaultSection = Schema.Literals([
+  "branch-range",
+  "working-tree",
+  "latest-turn",
+]);
 
 /** apps/mobile's composerEnterBehavior: what Return does in the composer with a hardware keyboard. */
 export const ComposerEnterBehavior = Schema.Literals(["send", "newline"]);
@@ -216,6 +219,8 @@ export const IssueSavedView = Schema.Struct({
   assignee: Schema.NullOr(
     Schema.Struct({ login: Schema.String, name: Schema.NullOr(Schema.String) }),
   ),
+  projectId: Schema.optional(ProjectId),
+  projectEnvironmentId: Schema.optional(EnvironmentId),
 });
 export type IssueSavedView = typeof IssueSavedView.Type;
 
@@ -251,24 +256,35 @@ const Preferences = Schema.Struct({
   codeWordBreak: Schema.Boolean,
   /** `null` derives from `baseFontSize`. */
   terminalFontSize: Schema.NullOr(Schema.Number),
-  /** Android-only: `null` defaults to One UI on Samsung, Material elsewhere. */
-  androidNavigationStyle: Schema.NullOr(AndroidNavigationStyle),
   followUpBehavior: FollowUpBehavior,
+  reviewDefaultSection: ReviewDefaultSection,
   composerEnterBehavior: ComposerEnterBehavior,
   projectGroupingMode: SidebarProjectGroupingMode,
   threadListFilters: ThreadListFilters,
+  /** Recent Chats searches, newest first, as apps/mobile saves them. */
+  threadSearchHistory: Schema.Array(Schema.String),
   pullRequestListFilters: PullRequestListPreferences,
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
+  sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
+  boringSidebarEnabled: Schema.Boolean,
+  /** Set once the Labs page's unstable-features warning is accepted. */
+  labsWarningAccepted: Schema.Boolean,
   useLastProjectForNewThreads: Schema.Boolean,
   lastThreadProject: Schema.NullOr(ThreadProjectRef),
   navigationTabOrder: Schema.Array(NavigationTabSchema),
   hiddenNavigationTabs: Schema.Array(NavigationTabSchema),
+  threadSwipes: ThreadSwipePreferences,
   threadRowLayout: ThreadRowLayoutSchema,
+  /** When `threadRowLayout` last changed here or by an agent; only newer agent sets apply. */
+  threadRowLayoutSetAt: Schema.String,
   connectionTracesEnabled: Schema.Boolean,
   threadListWorkingShelfExpanded: Schema.Boolean,
+  threadListCollapsedProjectFolders: Schema.Array(Schema.String),
+  /** Thread groups collapsed or expanded away from how their section starts. */
+  threadListToggledGroups: Schema.Array(Schema.String),
   threadListSnoozedShelfExpanded: Schema.Boolean,
   threadListSettledShelfExpanded: Schema.Boolean,
   /** Accounts that chose "Don't show this again" on the post-sign-in T3 Connect sheet. */
@@ -281,8 +297,20 @@ const Preferences = Schema.Struct({
   connectDevicesSeenThrough: Schema.Record(Schema.String, Schema.Number),
   /** apps/mobile's preferred microphone priority list. */
   microphones: Schema.Array(MicrophoneEntrySchema),
+  dictationEnabled: Schema.Boolean,
+  rawAudioEnabled: Schema.NullOr(Schema.Boolean),
   /** Whether iOS Live Activities / Android ongoing agent activity updates are enabled. */
   liveActivitiesEnabled: Schema.Boolean,
+  /** Push only approvals, questions and failures; finished turns stay quiet. */
+  notificationsOnlyWhenNeeded: Schema.Boolean,
+  /** Whether haptic ticks play while assistant replies stream in. */
+  streamingHapticsEnabled: Schema.Boolean,
+  /** Scale attached images down to 2000px on the longest edge. */
+  resizeImageAttachments: Schema.Boolean,
+  /** Open a thread at its last user message instead of its end. */
+  openThreadsAtLastUserMessage: Schema.Boolean,
+  /** Fill usage limit bars from 0% to 100% used instead of draining remaining allowance. */
+  usageLimitsShowUsed: Schema.Boolean,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -299,23 +327,31 @@ export const DEFAULT_PREFERENCES: Preferences = {
   codeFontSize: null,
   codeWordBreak: false,
   terminalFontSize: null,
-  androidNavigationStyle: null,
   followUpBehavior: "steer",
+  reviewDefaultSection: "branch-range",
   composerEnterBehavior: "send",
   projectGroupingMode: "repository",
   threadListFilters: { environmentId: null, projectKey: null },
+  threadSearchHistory: [],
   pullRequestListFilters: { environmentId: null, controls: {} },
   pullRequestMergeMethod: null,
   pullRequestSavedViews: [],
   issueSavedViews: [],
+  sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
+  boringSidebarEnabled: false,
+  labsWarningAccepted: false,
   useLastProjectForNewThreads: true,
   lastThreadProject: null,
   navigationTabOrder: [],
   hiddenNavigationTabs: [],
+  threadSwipes: DEFAULT_THREAD_SWIPES,
   threadRowLayout: {},
+  threadRowLayoutSetAt: "",
   connectionTracesEnabled: true,
   threadListWorkingShelfExpanded: false,
+  threadListCollapsedProjectFolders: [],
+  threadListToggledGroups: [],
   threadListSnoozedShelfExpanded: false,
   threadListSettledShelfExpanded: false,
   connectOnboardingOptOutAccounts: [],
@@ -323,18 +359,57 @@ export const DEFAULT_PREFERENCES: Preferences = {
   hostPressureDismissals: [],
   connectDevicesSeenThrough: {},
   microphones: [],
+  dictationEnabled: true,
+  rawAudioEnabled: null,
   liveActivitiesEnabled: true,
+  notificationsOnlyWhenNeeded: false,
+  streamingHapticsEnabled: false,
+  resizeImageAttachments: true,
+  openThreadsAtLastUserMessage: false,
+  usageLimitsShowUsed: false,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeSync(Schema.fromJsonString(Preferences));
 
+const schemaIsCache = new WeakMap<Schema.Top, (u: unknown) => boolean>();
+const cachedSchemaIs = <A>(schema: Schema.Schema<A>): ((u: unknown) => u is A) => {
+  let guard = schemaIsCache.get(schema);
+  if (guard === undefined) {
+    guard = Schema.is(schema);
+    schemaIsCache.set(schema, guard);
+  }
+  return guard as (u: unknown) => u is A;
+};
+
+const boolOr = (value: unknown, fallback: boolean): boolean =>
+  typeof value === "boolean" ? value : fallback;
+
+const stringOr = (value: unknown, fallback: string): string =>
+  typeof value === "string" ? value : fallback;
+
+const nullableFieldOr = <A>(
+  schema: Schema.Schema<A>,
+  value: unknown,
+  fallback: A | null,
+): A | null =>
+  value === null
+    ? null
+    : value === undefined
+      ? fallback
+      : cachedSchemaIs(schema)(value)
+        ? value
+        : fallback;
+
+const stringArrayOr = (value: unknown, fallback: ReadonlyArray<string>): ReadonlyArray<string> =>
+  Array.isArray(value) && value.every((item) => typeof item === "string") ? value : fallback;
+
 const fieldOr = <A>(schema: Schema.Schema<A>, value: unknown, fallback: A): A =>
-  Schema.is(schema)(value) ? value : fallback;
+  value === undefined ? fallback : cachedSchemaIs(schema)(value) ? value : fallback;
 
 function decodeNavigationTabs(value: unknown): ReadonlyArray<NavigationTab> {
-  if (!Array.isArray(value)) return [];
-  return value.filter(Schema.is(NavigationTabSchema));
+  if (!Array.isArray(value) || value.length === 0) return [];
+  return value.filter(cachedSchemaIs(NavigationTabSchema));
 }
 
 function decodeThreadRowLayout(value: unknown): Readonly<Record<string, ReadonlyArray<string>>> {
@@ -344,6 +419,13 @@ function decodeThreadRowLayout(value: unknown): Readonly<Record<string, Readonly
       Array.isArray(ids) ? [[line, ids.filter((id): id is string => typeof id === "string")]] : [],
     ),
   );
+}
+
+function decodeUniqueKeys(value: unknown, fallback: ReadonlyArray<string>): ReadonlyArray<string> {
+  if (!Array.isArray(value)) return fallback;
+  return [
+    ...new Set(value.filter((key): key is string => typeof key === "string" && key.length > 0)),
+  ];
 }
 
 /** Reads a saved preferences file, keeping each valid field and defaulting the rest. */
@@ -364,7 +446,7 @@ export function decodePreferences(raw: string | undefined): Preferences {
       ? normalizeCodeFontSize(rawCodeSize)
       : null;
   return {
-    language: fieldOr(Schema.String, record.language, DEFAULT_PREFERENCES.language),
+    language: stringOr(record.language, DEFAULT_PREFERENCES.language),
     theme: fieldOr(ThemePreference, record.theme, DEFAULT_PREFERENCES.theme),
     lightThemeId: fieldOr(ThemeId, record.lightThemeId, DEFAULT_PREFERENCES.lightThemeId),
     darkThemeId: fieldOr(ThemeId, record.darkThemeId, DEFAULT_PREFERENCES.darkThemeId),
@@ -373,23 +455,23 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.toolCallVisibility,
       DEFAULT_PREFERENCES.toolCallVisibility,
     ),
-    fontId: fieldOr(Schema.NullOr(MobileFontId), record.fontId, DEFAULT_PREFERENCES.fontId),
+    fontId: nullableFieldOr(MobileFontId, record.fontId, DEFAULT_PREFERENCES.fontId),
     monoFontId: fieldOr(MobileMonoFontId, record.monoFontId, DEFAULT_PREFERENCES.monoFontId),
     baseFontSize: normalizeBaseFontSize(
       typeof record.baseFontSize === "number" ? record.baseFontSize : undefined,
     ),
     codeFontSize,
-    codeWordBreak: fieldOr(Schema.Boolean, record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),
+    codeWordBreak: boolOr(record.codeWordBreak, DEFAULT_PREFERENCES.codeWordBreak),
     terminalFontSize,
-    androidNavigationStyle: fieldOr(
-      Schema.NullOr(AndroidNavigationStyle),
-      record.androidNavigationStyle,
-      DEFAULT_PREFERENCES.androidNavigationStyle,
-    ),
     followUpBehavior: fieldOr(
       FollowUpBehavior,
       record.followUpBehavior,
       DEFAULT_PREFERENCES.followUpBehavior,
+    ),
+    reviewDefaultSection: fieldOr(
+      ReviewDefaultSection,
+      record.reviewDefaultSection,
+      DEFAULT_PREFERENCES.reviewDefaultSection,
     ),
     composerEnterBehavior: fieldOr(
       ComposerEnterBehavior,
@@ -406,86 +488,134 @@ export function decodePreferences(raw: string | undefined): Preferences {
       record.threadListFilters,
       DEFAULT_PREFERENCES.threadListFilters,
     ),
+    threadSearchHistory: readSearchQueryHistory(record.threadSearchHistory),
     pullRequestListFilters: fieldOr(
       PullRequestListPreferences,
       record.pullRequestListFilters,
       DEFAULT_PREFERENCES.pullRequestListFilters,
     ),
-    pullRequestMergeMethod: fieldOr(
-      Schema.NullOr(PullRequestMergeMethod),
+    pullRequestMergeMethod: nullableFieldOr(
+      PullRequestMergeMethod,
       record.pullRequestMergeMethod,
       DEFAULT_PREFERENCES.pullRequestMergeMethod,
     ),
     // One unreadable view drops only itself, as apps/mobile's decoder does.
-    pullRequestSavedViews: Array.isArray(record.pullRequestSavedViews)
-      ? record.pullRequestSavedViews.filter(Schema.is(PullRequestSavedView))
-      : DEFAULT_PREFERENCES.pullRequestSavedViews,
-    issueSavedViews: Array.isArray(record.issueSavedViews)
-      ? record.issueSavedViews.filter(Schema.is(IssueSavedView))
-      : DEFAULT_PREFERENCES.issueSavedViews,
-    workingShelfEnabled: fieldOr(
-      Schema.Boolean,
+    pullRequestSavedViews:
+      Array.isArray(record.pullRequestSavedViews) && record.pullRequestSavedViews.length > 0
+        ? record.pullRequestSavedViews.filter(cachedSchemaIs(PullRequestSavedView))
+        : DEFAULT_PREFERENCES.pullRequestSavedViews,
+    issueSavedViews:
+      Array.isArray(record.issueSavedViews) && record.issueSavedViews.length > 0
+        ? record.issueSavedViews.filter(cachedSchemaIs(IssueSavedView))
+        : DEFAULT_PREFERENCES.issueSavedViews,
+    sidebarThreadGroupTint: boolOr(
+      record.sidebarThreadGroupTint,
+      DEFAULT_PREFERENCES.sidebarThreadGroupTint,
+    ),
+    workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,
     ),
-    useLastProjectForNewThreads: fieldOr(
-      Schema.Boolean,
+    boringSidebarEnabled: boolOr(
+      record.boringSidebarEnabled,
+      DEFAULT_PREFERENCES.boringSidebarEnabled,
+    ),
+    labsWarningAccepted: boolOr(
+      record.labsWarningAccepted,
+      DEFAULT_PREFERENCES.labsWarningAccepted,
+    ),
+    useLastProjectForNewThreads: boolOr(
       record.useLastProjectForNewThreads,
       DEFAULT_PREFERENCES.useLastProjectForNewThreads,
     ),
-    lastThreadProject: fieldOr(
-      Schema.NullOr(ThreadProjectRef),
+    lastThreadProject: nullableFieldOr(
+      ThreadProjectRef,
       record.lastThreadProject,
       DEFAULT_PREFERENCES.lastThreadProject,
     ),
     navigationTabOrder: decodeNavigationTabs(record.navigationTabOrder),
     hiddenNavigationTabs: decodeNavigationTabs(record.hiddenNavigationTabs),
+    threadSwipes: fieldOr(ThreadSwipePreferences, record.threadSwipes, DEFAULT_THREAD_SWIPES),
     threadRowLayout: decodeThreadRowLayout(record.threadRowLayout),
-    connectionTracesEnabled: fieldOr(
-      Schema.Boolean,
+    threadRowLayoutSetAt: stringOr(
+      record.threadRowLayoutSetAt,
+      DEFAULT_PREFERENCES.threadRowLayoutSetAt,
+    ),
+    connectionTracesEnabled: boolOr(
       record.connectionTracesEnabled,
       DEFAULT_PREFERENCES.connectionTracesEnabled,
     ),
-    threadListWorkingShelfExpanded: fieldOr(
-      Schema.Boolean,
+    threadListWorkingShelfExpanded: boolOr(
       record.threadListWorkingShelfExpanded,
       DEFAULT_PREFERENCES.threadListWorkingShelfExpanded,
     ),
-    threadListSnoozedShelfExpanded: fieldOr(
-      Schema.Boolean,
+    threadListCollapsedProjectFolders: decodeUniqueKeys(
+      record.threadListCollapsedProjectFolders,
+      DEFAULT_PREFERENCES.threadListCollapsedProjectFolders,
+    ),
+    threadListToggledGroups: decodeUniqueKeys(
+      record.threadListToggledGroups,
+      DEFAULT_PREFERENCES.threadListToggledGroups,
+    ),
+    threadListSnoozedShelfExpanded: boolOr(
       record.threadListSnoozedShelfExpanded,
       DEFAULT_PREFERENCES.threadListSnoozedShelfExpanded,
     ),
-    threadListSettledShelfExpanded: fieldOr(
-      Schema.Boolean,
+    threadListSettledShelfExpanded: boolOr(
       record.threadListSettledShelfExpanded,
       DEFAULT_PREFERENCES.threadListSettledShelfExpanded,
     ),
-    connectOnboardingOptOutAccounts: fieldOr(
-      Schema.Array(Schema.String),
+    connectOnboardingOptOutAccounts: stringArrayOr(
       record.connectOnboardingOptOutAccounts,
       DEFAULT_PREFERENCES.connectOnboardingOptOutAccounts,
     ),
-    workflowQuestionKind: fieldOr(
-      Schema.NullOr(Schema.String),
-      record.workflowQuestionKind,
-      DEFAULT_PREFERENCES.workflowQuestionKind,
-    ),
-    hostPressureDismissals: Array.isArray(record.hostPressureDismissals)
-      ? record.hostPressureDismissals.filter(Schema.is(HostPressureDismissal))
-      : DEFAULT_PREFERENCES.hostPressureDismissals,
-    connectDevicesSeenThrough: fieldOr(
-      Schema.Record(Schema.String, Schema.Number),
-      record.connectDevicesSeenThrough,
-      DEFAULT_PREFERENCES.connectDevicesSeenThrough,
-    ),
-    microphones: Array.isArray(record.microphones)
-      ? record.microphones.filter(Schema.is(MicrophoneEntrySchema))
-      : DEFAULT_PREFERENCES.microphones,
-    liveActivitiesEnabled: fieldOr(
-      Schema.Boolean,
+    workflowQuestionKind:
+      record.workflowQuestionKind === null || typeof record.workflowQuestionKind === "string"
+        ? record.workflowQuestionKind
+        : DEFAULT_PREFERENCES.workflowQuestionKind,
+    hostPressureDismissals:
+      Array.isArray(record.hostPressureDismissals) && record.hostPressureDismissals.length > 0
+        ? record.hostPressureDismissals.filter(cachedSchemaIs(HostPressureDismissal))
+        : DEFAULT_PREFERENCES.hostPressureDismissals,
+    connectDevicesSeenThrough:
+      typeof record.connectDevicesSeenThrough === "object" &&
+      record.connectDevicesSeenThrough !== null &&
+      !Array.isArray(record.connectDevicesSeenThrough) &&
+      Object.values(record.connectDevicesSeenThrough).every((v) => typeof v === "number")
+        ? (record.connectDevicesSeenThrough as Record<string, number>)
+        : DEFAULT_PREFERENCES.connectDevicesSeenThrough,
+    microphones:
+      Array.isArray(record.microphones) && record.microphones.length > 0
+        ? record.microphones.filter(cachedSchemaIs(MicrophoneEntrySchema))
+        : DEFAULT_PREFERENCES.microphones,
+    dictationEnabled: boolOr(record.dictationEnabled, DEFAULT_PREFERENCES.dictationEnabled),
+    rawAudioEnabled:
+      record.rawAudioEnabled === null || typeof record.rawAudioEnabled === "boolean"
+        ? record.rawAudioEnabled
+        : null,
+    liveActivitiesEnabled: boolOr(
       record.liveActivitiesEnabled,
       DEFAULT_PREFERENCES.liveActivitiesEnabled,
+    ),
+    notificationsOnlyWhenNeeded: boolOr(
+      record.notificationsOnlyWhenNeeded,
+      DEFAULT_PREFERENCES.notificationsOnlyWhenNeeded,
+    ),
+    streamingHapticsEnabled: boolOr(
+      record.streamingHapticsEnabled,
+      DEFAULT_PREFERENCES.streamingHapticsEnabled,
+    ),
+    resizeImageAttachments: boolOr(
+      record.resizeImageAttachments,
+      DEFAULT_PREFERENCES.resizeImageAttachments,
+    ),
+    openThreadsAtLastUserMessage: boolOr(
+      record.openThreadsAtLastUserMessage,
+      DEFAULT_PREFERENCES.openThreadsAtLastUserMessage,
+    ),
+    usageLimitsShowUsed: boolOr(
+      record.usageLimitsShowUsed,
+      DEFAULT_PREFERENCES.usageLimitsShowUsed,
     ),
   };
 }

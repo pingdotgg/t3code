@@ -84,4 +84,89 @@ describe("useActiveRowReveal", () => {
 
     await expect.element(screen.getByText("thread-40", { exact: true })).toBeInViewport();
   });
+
+  it("reveals a distant row nested inside a content-visibility:auto item, including after a hidden sheet opens", async () => {
+    function SkippedContentList(props: {
+      readonly reveal: SidebarRouteReveal;
+      readonly rowKeys: ReadonlyArray<string>;
+      readonly activeKey: string | null;
+      readonly initiallyHidden?: boolean;
+    }) {
+      const revealActiveRow = useActiveRowReveal(props.reveal, props.activeKey);
+      return (
+        <div
+          data-testid="sheet-wrapper"
+          style={props.initiallyHidden ? { display: "none" } : undefined}
+        >
+          <ul
+            aria-label="Threads"
+            style={{ height: ROW_HEIGHT_PX * 4, overflowY: "auto", margin: 0, padding: 0 }}
+          >
+            {props.rowKeys.map((key) => (
+              <li
+                key={key}
+                data-thread-item={key}
+                style={{
+                  listStyle: "none",
+                  contentVisibility: "auto",
+                  containIntrinsicSize: `auto ${ROW_HEIGHT_PX}px`,
+                }}
+              >
+                <div
+                  ref={key === props.activeKey ? (row) => revealActiveRow(row, key) : undefined}
+                  style={{ height: ROW_HEIGHT_PX }}
+                >
+                  {key}
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+
+    const errors: string[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.message);
+    window.addEventListener("error", onError);
+    try {
+      const keys = rowKeys(200);
+      const reveal = newReveal();
+      {
+        await using screen = await render(
+          <SkippedContentList reveal={reveal} rowKeys={keys} activeKey="thread-0" />,
+          { router: false },
+        );
+
+        await screen.rerender(
+          <SkippedContentList reveal={reveal} rowKeys={keys} activeKey="thread-180" />,
+        );
+        await expect.element(screen.getByText("thread-180", { exact: true })).toBeInViewport();
+        expect(reveal.pendingKey).toBeNull();
+      }
+
+      // Mount a fresh list at scrollTop=0 so the distant row stays skipped by content-visibility:auto
+      // when the kept-mounted narrow sheet opens without re-rendering rows.
+      const sheetReveal = newReveal();
+      using getClientRects = vi.spyOn(Element.prototype, "getClientRects");
+      await using sheetScreen = await render(
+        <SkippedContentList
+          reveal={sheetReveal}
+          rowKeys={keys}
+          activeKey="thread-190"
+          initiallyHidden
+        />,
+        { router: false },
+      );
+      await vi.waitFor(() => expect(getClientRects).toHaveBeenCalled());
+      expect(sheetReveal.pendingKey).toBe("thread-190");
+
+      const wrapper = sheetScreen.getByTestId("sheet-wrapper").element() as HTMLElement;
+      wrapper.style.display = "";
+      await expect.element(sheetScreen.getByText("thread-190", { exact: true })).toBeInViewport();
+      expect(sheetReveal.pendingKey).toBeNull();
+      expect(errors).toEqual([]);
+    } finally {
+      window.removeEventListener("error", onError);
+    }
+  });
 });
