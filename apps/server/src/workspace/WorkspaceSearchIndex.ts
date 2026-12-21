@@ -391,6 +391,56 @@ function preserveRegexWhitespace(query: string): string {
   return result;
 }
 
+function foldCaseForFffLiteralQuery(query: string): string {
+  const matches = [...query.matchAll(/\S+/g)];
+  const wordCount = matches.length;
+  let result = "";
+  let index = 0;
+  let runStart = -1;
+
+  const flushRun = (end: number) => {
+    const raw = query.slice(runStart, end);
+    const encoded = foldCaseForLiteralSearch(raw)
+      .replaceAll(" ", "\\x20")
+      .replaceAll("\t", "\\x09");
+    result +=
+      isGrepFilterWord(encoded) || /^(?:\\[*!/]|[!*])/.test(encoded)
+        ? `\\x00{0}${encoded}`
+        : encoded;
+    runStart = -1;
+  };
+
+  for (const match of matches) {
+    const word = match[0];
+    const wordStart = match.index;
+    const wordEnd = wordStart + word.length;
+    if (wordCount > 1 && isGrepFilterWord(word)) {
+      if (runStart >= 0) {
+        const separatorStart = wordStart - 1;
+        flushRun(separatorStart);
+        result += query.slice(separatorStart, wordEnd);
+      } else {
+        result += query.slice(index, wordEnd);
+      }
+      index = wordEnd;
+      continue;
+    }
+    if (runStart < 0) {
+      const separatorEnd = index > 0 ? index + 1 : 0;
+      result += query.slice(index, separatorEnd);
+      runStart = separatorEnd;
+    }
+    index = wordEnd;
+  }
+
+  if (runStart >= 0) {
+    flushRun(query.length);
+  } else {
+    result += query.slice(index);
+  }
+  return result;
+}
+
 function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">): {
   readonly searchQuery: string;
   readonly regexMode: boolean;
@@ -404,23 +454,21 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
   }
   if (input.caseSensitive) return { searchQuery: input.query, regexMode: false };
   return foldsCase(input.query)
-    ? { searchQuery: foldCaseForLiteralSearch(input.query), regexMode: true }
+    ? { searchQuery: foldCaseForFffLiteralQuery(input.query), regexMode: true }
     : { searchQuery: input.query.toLowerCase(), regexMode: false };
 }
 
-// fff's plain search only folds ASCII, so accented letters need an explicit pattern. Words starting
-// with `!` or `*` stay plain (fff strips the `\` from a leading `\*`, leaving a bare quantifier); a
-// wildcard elsewhere is text (`ÜBER?`) unless it is in a filter word. A query that lowercasing cannot
-// break also leaves `src/` and `type:` words to fff.
+// fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
+// Only non-filter search words are checked; filter words (`src/`, `*.rs`, `type:rust`) stay intact.
 function foldsCase(query: string): boolean {
-  if (/(?:^|[\s\u0085])[!*]/.test(query)) return false;
-  if (/[*?{]/.test(query) && query.split(/[\s\u0085]+/).some(isGrepFilterWord)) return false;
-  const letters = Array.from(query).filter((letter) => letter > "\x7f");
-  if (letters.some((letter) => letter.toLowerCase() !== letter)) return true;
-  return (
-    letters.some((letter) => caseForms(letter).length > 1) &&
-    !/(?:^|\s)type:|\/$|\/.*\s|\s.*\//.test(query)
-  );
+  const words = [...query.matchAll(/\S+/g)].map(([word]) => word);
+  for (const word of words) {
+    if (words.length > 1 && isGrepFilterWord(word)) continue;
+    for (const letter of word) {
+      if (letter > "\x7f" && caseForms(letter).length > 1) return true;
+    }
+  }
+  return false;
 }
 
 function caseForms(letter: string): ReadonlyArray<string> {
