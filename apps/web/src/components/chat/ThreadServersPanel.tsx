@@ -25,7 +25,7 @@ import {
 import { readLocalApi } from "../../localApi";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
-import { useEnvironment } from "../../state/environments";
+import { readEnvironment } from "../../state/environments";
 import {
   canForwardPorts,
   findPortForward,
@@ -35,6 +35,7 @@ import {
   useForwardLocality,
   usePortForwards,
 } from "../../state/portForwards";
+import { environmentPresentations } from "../../state/presentation";
 import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -58,6 +59,7 @@ interface ThreadServersPanelProps {
 
 /** Local servers the thread's terminals and agent started. Hidden while none run. */
 export function ThreadServersPanel(props: ThreadServersPanelProps) {
+  if (useThreadDiscoveredPorts(props).length === 0) return null;
   return (
     // Adjacent rows share the hover delay, so the next row's tooltip opens at once.
     <TooltipProvider>
@@ -74,13 +76,18 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const canStop = useAtomValue(
     previewEnvironment.stopLocalServer.permissionAtom(props.environmentId),
   );
-  const environment = useEnvironment(props.environmentId);
-  const supportsStop = environment?.serverConfig?.environment.capabilities.localServerStop === true;
+  const presentationAtom = environmentPresentations.presentationAtom(props.environmentId);
+  const supportsStop = useAtomValue(
+    presentationAtom,
+    (p) => p?.serverConfig?.environment.capabilities.localServerStop === true,
+  );
+  const canForwardEnv = useAtomValue(
+    presentationAtom,
+    (p) => p !== null && p.connection.phase === "connected" && canForwardPorts(p),
+  );
   const forwards = usePortForwards();
   const forwardable =
-    useEnvironmentScope(props.environmentId, AuthTerminalOperateScope) &&
-    environment?.connection.phase === "connected" &&
-    canForwardPorts(environment);
+    useEnvironmentScope(props.environmentId, AuthTerminalOperateScope) && canForwardEnv;
   const locality = useForwardLocality(forwardable ? props.environmentId : null);
   const canForward = locality === "remote";
   const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
@@ -91,7 +98,6 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
 
-  if (servers.length === 0) return null;
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
   const threadRef = scopeThreadRef(props.environmentId, props.threadId);
   const hiddenCount = Math.max(0, servers.length - visibleCount);
@@ -128,7 +134,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
       if (
         !forwarding &&
         locality !== "local" &&
-        tunnelsEnvironmentLoopback(environment?.entry.target) &&
+        tunnelsEnvironmentLoopback(readEnvironment(props.environmentId)?.entry.target) &&
         isLoopbackHost(new URL(url).hostname)
       ) {
         reportFailure(
