@@ -1,13 +1,13 @@
 import * as Schema from "effect/Schema";
 
-import { INSTALL_IDENTITY } from "./installIdentity.ts";
+import { APP_LINK_SCHEMES, LEGACY_INSTALL_IDENTITY } from "./installIdentity.ts";
 import { parseUrl } from "./url.ts";
 
 const PAIRING_TOKEN_PARAM = "token";
 const HOSTED_PAIRING_HOST_PARAM = "host";
 const HOSTED_PAIRING_LABEL_PARAM = "label";
 const PAIRING_APP_LINK_PARAM = "pairingUrl";
-const APP_LINK_PROTOCOL = new RegExp(`^${INSTALL_IDENTITY.urlScheme}(?:-[a-z]+)?:$`);
+const APP_LINK_PROTOCOL = new RegExp(`^(?:${APP_LINK_SCHEMES.join("|")})(?:-[a-z]+)?:$`);
 const SUPPORTED_REMOTE_BACKEND_PROTOCOLS = new Set(["http:", "https:", "ws:", "wss:"]);
 
 export const readHashParams = (url: URL): URLSearchParams =>
@@ -190,11 +190,11 @@ export const readHostedPairingRequest = (url: URL): HostedPairingRequest | null 
   };
 };
 
-/** Wraps a pairing URL in the `trucode://pair` link that desktop opens and mobile scans. */
+/** Wraps a pairing URL in a `trucode://pair` link: the one scheme both desktop and phone apps open. */
 export const buildPairingAppLink = (pairingUrl: string): string =>
-  `${INSTALL_IDENTITY.urlScheme}://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;
+  `${LEGACY_INSTALL_IDENTITY.urlScheme}://pair?${new URLSearchParams([[PAIRING_APP_LINK_PARAM, pairingUrl]])}`;
 
-/** Reads the pairing URL from a `trucode://pair` link on any app channel scheme. */
+/** Reads the pairing URL from a `thehub://pair` or `trucode://pair` link on any channel scheme. */
 export const readPairingAppLink = (value: string): string | null => {
   const url = parseUrl(value);
   if (!url) return null;

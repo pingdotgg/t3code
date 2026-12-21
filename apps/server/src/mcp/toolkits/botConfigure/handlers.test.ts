@@ -109,7 +109,7 @@ const check = (
     Effect.result,
   );
 
-describe("who may configure TruHub", () => {
+describe("who may configure The Hub", () => {
   it.effect("lets a caller that is not a bot through untouched", () =>
     Effect.gen(function* () {
       const result = yield* check(undefined);
@@ -118,7 +118,7 @@ describe("who may configure TruHub", () => {
     }).pipe(Effect.provide(botLayer)),
   );
 
-  it.effect("lets a personal bot change TruHub in its owner's own turn", () =>
+  it.effect("lets a personal bot change The Hub in its owner's own turn", () =>
     Effect.gen(function* () {
       const threadId = yield* seedBot({ id: "bot:owner", configureTruHub: true });
       const result = yield* check(threadId);

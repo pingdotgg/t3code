@@ -68,8 +68,8 @@ describe("DesktopEnvironment", () => {
       );
       const production = yield* makeEnvironment();
 
-      assert.equal(development.stateDir, "/Users/alice/.trucode/dev");
-      assert.equal(production.stateDir, "/Users/alice/.trucode/userdata");
+      assert.equal(development.stateDir, "/Users/alice/.thehub/dev");
+      assert.equal(production.stateDir, "/Users/alice/.thehub/userdata");
     }),
   );
 });

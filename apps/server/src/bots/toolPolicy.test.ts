@@ -416,7 +416,7 @@ describe("full access, the default for a new bot", () => {
   });
 });
 
-describe("configuring TruHub for the owner", () => {
+describe("configuring The Hub for the owner", () => {
   const t3 = (tool: string) => `mcp__t3-code__${tool}`;
   const able = {
     mcpServers: [],

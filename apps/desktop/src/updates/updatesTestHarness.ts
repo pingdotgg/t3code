@@ -17,6 +17,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopState from "../app/DesktopState.ts";
+import * as DesktopTheHubRelease from "./DesktopTheHubRelease.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopUpdates from "./DesktopUpdates.ts";
 import * as DesktopWorkUpdateFeed from "./DesktopWorkUpdateFeed.ts";
@@ -45,6 +46,8 @@ export interface UpdatesHarnessOptions {
   readonly installRecord?: string | undefined;
   readonly policy?: DesktopUpdatePolicy.UpdatePolicy;
   readonly appVersion?: string;
+  /** A released The Hub version, which stops the updater from checking its feed. */
+  readonly theHubVersion?: string;
   /** Starts from in-memory settings with this track saved, as after a restart. */
   readonly savedChannel?: DesktopAppSettings.DesktopSettings["updateChannel"];
   /** Adds a WSL backend beside the primary, as on a Windows host with WSL enabled. */
@@ -363,6 +366,18 @@ export function makeHarness(options: UpdatesHarnessOptions = {}) {
     Layer.provide(Layer.succeed(HostProcess.UserId, 1000)),
     Layer.provide(layerFileSystem),
     Layer.provide(layerWorkFeed),
+    Layer.provide(
+      options.theHubVersion === undefined
+        ? DesktopTheHubRelease.layerNone
+        : Layer.succeed(
+            DesktopTheHubRelease.DesktopTheHubRelease,
+            DesktopTheHubRelease.DesktopTheHubRelease.of({
+              enabled: true,
+              latest: Effect.succeedSome({ version: options.theHubVersion }),
+              refresh: Effect.succeedSome({ version: options.theHubVersion }),
+            }),
+          ),
+    ),
     Layer.provide(DesktopUpdatePolicy.layerTest(options.policy)),
     Layer.provideMerge(layerUpdater),
     Layer.provideMerge(layerPowerMonitor),

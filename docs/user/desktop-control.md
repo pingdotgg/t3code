@@ -4,16 +4,16 @@ Let your agents use your Mac like a person at the keyboard. They look at the scr
 
 ## Turn it on
 
-Tandem lets your agents see and use your Mac. It is in beta and works in the TruHub desktop app on a Mac.
+Tandem lets your agents see and use your Mac. It is in beta and works in The Hub desktop app on a Mac.
 
-1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub, then restart TruHub.
+1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for The Hub, then restart The Hub.
 2. Check **Settings → Labs → Tandem**. It's on by default, and you can turn it off there at any time.
 
 Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
 ## Ask from the pill
 
-Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
+Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of The Hub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
 
 - **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
 - **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").
@@ -31,6 +31,12 @@ With a click finder set up, agents can click things by name, such as "the Send b
 Turn on **Settings → Labs → Tandem → Tandem memory** and agents stop relearning your Mac every time. Each agent reads a short note about your Mac when it starts using the desktop, and adds to it when it learns something, such as which browser you use, where an app's window usually is, or a faster shortcut. Every provider reads the same note.
 
 The note is shown right under the switch: read it, fix it or delete lines there. Each line is `- key: fact`. Under **This Mac** go your apps and setup; under **Techniques** go tips that work on any Mac. Agents won't save passwords, email addresses or phone numbers, but don't type personal details in yourself either.
+
+## Hand routine steps to a fast model (optional)
+
+Looking at screenshots is the slow, costly part of Tandem. With an **Actor model** set in **Settings → Labs → Tandem**, the thread's agent describes simple steps, such as "click Sam Rivera in the sidebar" or "type in the message composer", and a fast vision model finds them on screen, does them, and checks they worked. The agent still decides what to do. The actor hands back to it only when it can't find something or the screen doesn't show what the agent expected.
+
+The actor must be a model API you add in **Settings → Providers**, such as Claude Haiku, an OpenAI or Gemini model, OpenRouter, or a local model server. Screenshots go to that model's provider as well as the thread's. **Planner model** picks the model for requests from the pill; off uses your default model.
 
 ## What to know
 

@@ -33,6 +33,7 @@ import { commitNumberFieldOnEnter } from "./commitNumberFieldOnEnter";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SecretInput } from "./SecretInput";
 import { TandemMemorySettings } from "./TandemMemorySettings";
+import { TandemModelSettings } from "./TandemModelSettings";
 import {
   SettingResetButton,
   SettingsPageContainer,
@@ -627,7 +628,7 @@ function DesktopControlRow() {
         serverScoped
         {...searchableSetting("desktop-control")}
         settingKeys={["enableDesktopControl"]}
-        description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.`}
+        description={gt`Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider, and to the actor model's provider when one is set. To stop an agent, press Escape twice, the Stop button at the top of its window, or Control-Option-Escape.`}
         control={
           <ScopedSwitch
             settingKeys={["enableDesktopControl"]}
@@ -690,6 +691,7 @@ function DesktopControlRow() {
             }
           />
           <TandemMemorySettings />
+          <TandemModelSettings />
         </>
       ) : null}
     </>

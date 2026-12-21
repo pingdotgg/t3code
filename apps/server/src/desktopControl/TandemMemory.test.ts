@@ -40,10 +40,8 @@ describe("rememberIn", () => {
   });
 
   it("keeps coordinates and sizes", () => {
-    const fact = "TruHub's window usually sits at 120 80 1400 900 on display 1.";
-    expect(written(rememberIn("", { key: "truhub-window", about: "this-mac", fact }))).toContain(
-      fact,
-    );
+    const fact = "The Hub's window usually sits at 120 80 1400 900 on display 1.";
+    expect(written(rememberIn("", { key: "hub-window", about: "this-mac", fact }))).toContain(fact);
   });
 
   it("keeps a fact on one line and refuses credentials and contact details", () => {

@@ -8,7 +8,7 @@ packages/source-control-github/schema/** linguist-generated
 packages/issue-tracker-linear/schema/** linguist-generated
 apps/server/schema/** linguist-generated
 **/*.graphql.ts linguist-generated
-# TruHub fork: files this fork replaces with its own branding. The Upstream Sync workflow sets
+# The Hub fork: files this fork replaces with its own branding. The Upstream Sync workflow sets
 # merge.ours.driver, so a sync keeps these instead of conflicting. See docs/operations/06_trucode-fork.md.
 README.md merge=ours
 apps/web/src/components/T3Wordmark.tsx merge=ours

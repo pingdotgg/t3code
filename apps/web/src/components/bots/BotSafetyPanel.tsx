@@ -59,7 +59,7 @@ const AUDIT_KIND_LABELS: Record<string, string | Msg> = {
   gateway: msg({ context: "bot audit kind" })`Gateway`,
   kill_switch: msg({ context: "bot audit kind" })`Kill switch`,
   gate: msg({ context: "bot audit kind" })`Kev check`,
-  config: msg({ context: "bot audit kind" })`Changed TruHub`,
+  config: msg({ context: "bot audit kind" })`Changed The Hub`,
 };
 
 const SYSTEM_LABELS: Record<string, string | Msg> = {
@@ -366,7 +366,7 @@ export function BotSafetyPanel({
 
       <SettingsSection
         title={gt`Memory`}
-        description={gt`Each person who talks to this bot gets a memory of their own. Only you, from TruHub, can change the notes every conversation shares.`}
+        description={gt`Each person who talks to this bot gets a memory of their own. Only you, from The Hub, can change the notes every conversation shares.`}
       >
         <SettingsRow
           title={<T>Shared notes</T>}

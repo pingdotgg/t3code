@@ -11,7 +11,7 @@ import * as Schema from "effect/Schema";
  * The modules the host shares with an add-on, by the specifier the add-on imports. The add-on build
  * keeps exactly these out of its bundle and reads them from the host at load time; everything else
  * it bundles. Two copies of `effect` or `react` would silently break Effect services and React
- * context, so an add-on never brings its own. Adding a module here needs a new TruHub release.
+ * context, so an add-on never brings its own. Adding a module here needs a new release of The Hub.
  */
 export const ADDON_HOST_MODULES = [
   { specifier: "@t3tools/extension-api", surfaces: ["server", "web"] },
@@ -249,12 +249,12 @@ export const verifyAddonFiles = async (
 const CHANNEL_FILES = new Set<string>([...ADDON_FILES, ADDON_MANIFEST_FILE, ADDON_SIGNATURE_FILE]);
 
 /**
- * The private channel's URL for one add-on file of one TruHub version, on the origin of the Work
+ * The private channel's URL for one add-on file of one version of The Hub, on the origin of the Work
  * feed URL TruSphere granted.
  */
 export const addonFileUrl = (feedUrl: string, truhubVersion: string, file: string): string => {
   if (!VERSION_PATTERN.test(truhubVersion) || truhubVersion.includes("..")) {
-    throw new Error(`"${truhubVersion}" is not a TruHub version.`);
+    throw new Error(`"${truhubVersion}" is not a version of The Hub.`);
   }
   if (!CHANNEL_FILES.has(file)) throw new Error(`"${file}" is not an add-on file.`);
   return new URL(

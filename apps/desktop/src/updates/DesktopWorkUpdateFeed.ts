@@ -1,5 +1,5 @@
 /**
- * DesktopWorkUpdateFeed - where a TruHub Work build gets its update feed. Work builds carry
+ * DesktopWorkUpdateFeed - where a Work build of The Hub gets its update feed. Work builds carry
  * TruSphere-private code, so they never update from the public GitHub feed: before every check the
  * app asks its own server for a short-lived token to the private Work channel.
  *

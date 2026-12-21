@@ -4,7 +4,10 @@ import * as NodeModule from "node:module";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
-import { INSTALL_IDENTITY } from "../../../packages/shared/src/installIdentity.ts";
+import {
+  INSTALL_IDENTITY,
+  LEGACY_INSTALL_IDENTITY,
+} from "../../../packages/shared/src/installIdentity.ts";
 import { ensureElectronRuntime } from "./ensure-electron-runtime.mjs";
 
 const isDevelopment = Boolean(process.env.VITE_DEV_SERVER_URL);
@@ -21,8 +24,8 @@ const APP_BUNDLE_ID = isDevelopment
   ? `${INSTALL_IDENTITY.appId}.dev.${devBundleIdSuffix || "local"}`
   : INSTALL_IDENTITY.appId;
 const APP_PROTOCOL_SCHEMES = isDevelopment
-  ? [INSTALL_IDENTITY.devUrlScheme]
-  : [INSTALL_IDENTITY.urlScheme];
+  ? [INSTALL_IDENTITY.devUrlScheme, LEGACY_INSTALL_IDENTITY.devUrlScheme]
+  : [INSTALL_IDENTITY.urlScheme, LEGACY_INSTALL_IDENTITY.urlScheme];
 const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,

@@ -34,7 +34,7 @@ import * as Stream from "effect/Stream";
 
 import { isBareGitConfig, parseOriginUrlFromGitConfig } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import { isAbsolutePath, normalizeProjectPathForComparison } from "@t3tools/shared/path";
 import { repositoryPathFromRemoteUrl } from "@t3tools/source-control-core/server/SourceControlProvider";
 
@@ -976,7 +976,9 @@ function isT3ManagedWorktree(
   const normalized = normalizeForWorktreeMatch(candidatePath, caseFold);
   return (
     normalized.startsWith(normalizeForWorktreeMatch(worktreesDir, caseFold)) ||
-    normalized.includes(`/${INSTALL_IDENTITY.homeDirName}/worktrees/`)
+    [INSTALL_IDENTITY.homeDirName, LEGACY_INSTALL_IDENTITY.homeDirName].some((name) =>
+      normalized.includes(`/${name}/worktrees/`),
+    )
   );
 }
 

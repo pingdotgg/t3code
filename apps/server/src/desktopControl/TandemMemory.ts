@@ -107,7 +107,7 @@ const make = Effect.gen(function* () {
   const settings = yield* ServerSettingsService;
   const seen = new Map<ThreadId, RunId | null>();
   const current = settings.getSettings.pipe(
-    Effect.mapError(() => refuse("TruHub could not read Tandem memory.")),
+    Effect.mapError(() => refuse("The Hub could not read Tandem memory.")),
   );
 
   const forTurn: TandemMemory["Service"]["forTurn"] = Effect.fn("TandemMemory.forTurn")(
@@ -127,7 +127,7 @@ const make = Effect.gen(function* () {
       const before = yield* current;
       if (!before.tandemMemoryEnabled) {
         return yield* refuse(
-          "Tandem memory is turned off in TruHub Settings > Labs > Tandem. Carry on without it.",
+          "Tandem memory is turned off in The Hub's Settings > Labs > Tandem. Carry on without it.",
         );
       }
       const next = rememberIn(before.tandemMemory, input);
@@ -137,7 +137,7 @@ const make = Effect.gen(function* () {
           { tandemMemory: next.text },
           (latest) => latest.tandemMemory === before.tandemMemory,
         )
-        .pipe(Effect.mapError(() => refuse("TruHub could not save Tandem memory.")));
+        .pipe(Effect.mapError(() => refuse("The Hub could not save Tandem memory.")));
       if (saved.tandemMemory !== next.text) {
         return yield* refuse("Tandem memory changed while you wrote. Try again.");
       }

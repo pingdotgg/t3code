@@ -24,8 +24,10 @@ later keeps its notice in the file that holds it.
 
 - **Tools.** `desktop_observe` (a screenshot of one display, the front app, the pointer and every
   ink mark) and `desktop_act` (one command per line). They live in the server so every client and
-  every provider gets them as MCP tools. The thread's own agent plans; frames go only to the
-  provider that thread already uses.
+  every provider gets them as MCP tools. The thread's own agent plans. Frames go to the
+  provider that thread uses, and, when the person sets an actor model, to that model's provider
+  too: `desktop_step` hands routine steps to it
+  ([20_tandem-planner-actor.md](20_tandem-planner-actor.md)).
 - **Helper.** `native/desktop-control/` (`DesktopControl.swift`, `PointerEngine.swift`,
   `CaptureEngine.swift`, `CursorEngine.swift`, `InkEngine.swift`, `BlossomView.swift`,
   `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped only in
@@ -109,7 +111,7 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   hand a `CGColor` to a layer, and its animation callbacks crashed `osascript`. The helper also
   needs an event tap and ScreenCaptureKit.
 - **Permissions follow the responsible app.** macOS checks Screen Recording and Accessibility
-  against TruHub when the desktop app started the server, or the terminal otherwise. The helper
+  against The Hub when the desktop app started the server, or the terminal otherwise. The helper
   inherits them; it needs no grants of its own.
 - **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
   observe result also lists the marks with their ids. The pill, its sibling shadow panel, the

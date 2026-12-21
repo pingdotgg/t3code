@@ -1,20 +1,35 @@
-# TruHub fork
+# The Hub fork
 
-TruHub is Truly Free's unofficial fork of the T3 Code source. It runs on the same machine as the official T3 Code without either install touching the other's state.
+The Hub is Truly Free's unofficial fork of the T3 Code source. It runs on the same machine as the official T3 Code without either install touching the other's state.
 
 ## What keeps the installs apart
 
-Every name both builds would otherwise share comes from [`packages/shared/src/installIdentity.ts`](../../packages/shared/src/installIdentity.ts): the home folder (`~/.trucode`), the CLI (`trucode`), the desktop app's name, bundle id and Electron profile, the `trucode://` URL scheme, the background service label, the default port (4773), and the release repository. To change one of them, change it there.
+Every name both builds would otherwise share comes from [`packages/shared/src/installIdentity.ts`](../../packages/shared/src/installIdentity.ts): the home folder (`~/.thehub`), the CLI (`thehub`), the desktop app's name, bundle id and Electron profile, the `thehub://` URL scheme, the background service label, the default port (4773), and the release repository. To change one of them, change it there.
 
 The `T3CODE_*` environment variables keep their upstream names and still override those defaults. For example, `T3CODE_HOME` picks the home folder. Do not export `T3CODE_HOME` in a shell profile: both installs read it.
 
 Telemetry stays off unless `T3CODE_TELEMETRY_KEY` is set. Upstream's key would send the fork's events to T3's analytics. `collectsUsageData` in the identity hides the usage-data notice on the welcome screen; set it to true if the fork ever ships a key.
 
-### Named TruCode until 2026-12
+### Renamed from TruHub in 2026-12
 
-The product was called TruCode, and the ids above still are: renaming them would move every install's data and sign-ins. Only what people read changed to TruHub (`productName`, the desktop app's display name and bundle file name, artifact names, copy). Install ids stay: the home folder, Electron profile (`userDataDirName`, set before the app is ready, so the display name never picks the profile), bundle id, URL scheme, CLI, service label and release repository. The keychain item (macOS, `trucode Safe Storage`) and the Linux secret-store entry are named after the packaged app's package name, `serviceName`, so saved connections stay readable.
+The product was TruCode, then TruHub; both used the `trucode` install ids (`LEGACY_INSTALL_IDENTITY`). The Hub renamed the home folder, CLI, bundle id (`com.trulyfree.thehub`), URL scheme, Electron profile, launchd label and release file names (`artifactBaseName`, `TheHub-…`, no spaces). These stayed, and why:
 
-An installed app updates in place: the macOS updater replaces the running bundle at its current path, so an app installed as `TruCode (Beta).app` keeps that file name and shows TruHub inside; the AppImage keeps its file name too. A fresh DMG install is `TruHub (Beta).app`; anyone who drags it in beside an old `TruCode (Beta).app` should delete the old one (they share the same data). The first update after the rename downloads the full zip once, because the updater looks for the old version's blockmap under the new file name.
+- `serviceName` stays `trucode`. The macOS keychain item (`trucode Safe Storage`), the Linux secret-store entry and the Windows service folders are named after it, so saved connections stay readable.
+- The desktop page still loads from `trucode://app` (`getDesktopScheme`). The origin keys the page's Local Storage and IndexedDB; a new one would start them empty. The OS hands the app both `thehub://` and `trucode://` links, and copied links use `thehub://`. Pairing links stay `trucode://pair`, the only scheme the phone app registers.
+- Wire ids stay: `/api/trucode/*` routes, `trucode.*` flags, `TRUCODE_*` variables, bot bundles, Nostr tags and localStorage keys. So does everything in the phone app (`MOBILE_IDENTITY`).
+- The `trucode` command keeps working for one release cycle: the server package and install scripts install it beside `thehub`, and the desktop app rewrites the old app's own `trucode` launcher to run itself.
+
+[Moving installs to The Hub](#moving-installs-to-the-hub) covers how a TruHub install gets The Hub; the installer launches it with `--legacy-pid=<old app's pid>` and `--remove-legacy-app=<old app's path>`. On every packaged launch without `T3CODE_HOME`, The Hub runs [`LegacyInstallMigration.ts`](../../apps/desktop/src/app/LegacyInstallMigration.ts) in the main process before anything reads the home or profile. It waits up to 60 seconds for that process to exit, then:
+
+1. Stops and removes the old launchd service (macOS), before moving the folder it writes to, and leaves a `restore-background-service` marker in the home. Once the home has moved, the desktop runs `thehub service install` through its own launcher and removes the marker; a failed install retries next launch.
+2. Checks the pids the old install recorded (`userdata/server-runtime.json` and the old profile's `SingletonLock`). If one is alive, it asks the old app to quit (`osascript`, macOS) and waits up to 30 seconds. If it still runs, steps 3 to 5 wait for a later launch, and this run uses `~/.trucode` and a placeholder profile.
+3. Renames `~/.trucode` to `~/.thehub` when only the old one exists, and links `~/.trucode` to it. If the rename fails, this run uses `~/.trucode` as its home.
+4. Renames the Electron profile (`trucode` to `thehub` under Application Support or `~/.config`) when only the old one exists, or replaces the placeholder.
+5. Removes the old app: the path the bridge passed, if it is named `TruHub…` or `TruCode…` `.app`/`.AppImage`; otherwise, on macOS, `/Applications/TruHub (Beta).app` and `/Applications/TruCode (Beta).app` when their bundle id is `com.trulyfree.trucode`.
+
+Each step checks its end state first, so a later launch repeats only what is left. A run that changed or failed anything appends one JSON line per step to `~/.thehub/logs/migration.ndjson` (or `~/.trucode/logs/` after a failed rename). Linux's systemd unit and Windows' task are named after `serviceName`, so they don't change. Windows had no installs before the rename, so it never migrates.
+
+SSH hosts and `install.sh` never move a legacy home: when only `~/.trucode` exists, they link `~/.thehub` to it, and the desktop migration then leaves that link alone.
 
 These are shared on purpose: provider CLI logins and settings (`~/.claude`, `~/.codex` and so on, which T3 reads but never writes), and repo-local files such as `t3.json` and `.t3/`.
 
@@ -22,13 +37,13 @@ These are shared on purpose: provider CLI logins and settings (`~/.claude`, `~/.
 
 [TRADEMARK.md](../../TRADEMARK.md) asks a public fork to use its own names and marks, say plainly that it is unofficial, and name T3 Code only as factual attribution. The fork does that without editing upstream's copy, because every edited string conflicts with the daily sync:
 
-- **Names and links.** `brandText` in the identity module renames T3 Code to TruHub and T3 Connect to TruHub Connect, and points links to upstream's site (download, install scripts, docs, terms) at this repository. A build transform (`scripts/lib/install-identity-branding.ts`) runs it over every first-party module (not tests) of the web app, the server and the desktop app with an exact source map, after GT has hashed each message so translations still match. The desktop's own menus and dialogs also go through it at runtime, in `m` (`apps/desktop/src/i18n/messages.ts`).
-- **Links with no TruHub equivalent are hidden**: the privacy policy, and the phone app's store listings (`FORK_LINKS` in the identity module). TruHub has no hosted web app, so pairing links point at the server itself and prompt links open the desktop app (`forkHostedAppUrl`), unless a build sets `VITE_HOSTED_APP_URL`.
+- **Names and links.** `brandText` in the identity module renames T3 Code to The Hub and T3 Connect to The Hub Connect, and points links to upstream's site (download, install scripts, docs, terms) at this repository. A build transform (`scripts/lib/install-identity-branding.ts`) runs it over every first-party module (not tests) of the web app, the server and the desktop app with an exact source map, after GT has hashed each message so translations still match. The desktop's own menus and dialogs also go through it at runtime, in `m` (`apps/desktop/src/i18n/messages.ts`).
+- **Links with no equivalent in The Hub are hidden**: the privacy policy, and the phone app's store listings (`FORK_LINKS` in the identity module). The Hub has no hosted web app, so pairing links point at the server itself and prompt links open the desktop app (`forkHostedAppUrl`), unless a build sets `VITE_HOSTED_APP_URL`.
 - **The attribution line**, `FORK_ATTRIBUTION`, shows in Settings → App and is the only place the app names T3 Code.
-- **Marks.** The fork has no wordmark: the sidebar and standalone pages spell TruHub in the interface font, and `T3Wordmark` (web and mobile) draws the Truly Free mark. The DMG backgrounds use the same mark.
-- **The phone app** is TruHub. Its store identity comes from the TruHub block in `apps/mobile/app.config.ts`, which also renames the permission prompts and widget text. The in-app copy is not renamed yet.
+- **Marks.** The fork has no wordmark: the sidebar and standalone pages spell The Hub in the interface font, and `T3Wordmark` (web and mobile) draws the Truly Free mark. The DMG backgrounds use the same mark.
+- **The phone app** is still TruHub in the stores. Its store identity comes from `MOBILE_IDENTITY` and the TruHub block in `apps/mobile/app.config.ts`. Its permission prompts and widget text go through `brandText` and then keep the store name. The in-app copy is not renamed yet.
 
-`vp run brand:check` fails when T3 Code, T3 Connect, a link to upstream's site, or the former name TruCode (install ids in lower case and `com.trulyfree.TruCode` excepted) reaches the built web app, server or desktop app; CI runs it after the desktop build. When it fails after a sync, route the copy through `brandText`, hide the link, or, for a functional endpoint, allow it in `findUpstreamBrandLeaks` with a reason. The check allows upstream's hosted app (`app.t3.codes`): copied thread links, outside MCP clients' thread links and T3 Connect sign-in still use it until TruHub hosts its own web app and builds set `VITE_HOSTED_APP_URL` and `T3CODE_HOSTED_APP_URL`.
+`vp run brand:check` fails when T3 Code, T3 Connect, a link to upstream's site, or a former name, TruCode or TruHub (lower-case install ids, identifiers such as `configureTruHub`, and the bridge's "TruHub is now The Hub" prompts excepted), reaches the built web app, server or desktop app; CI runs it after the desktop build. When it fails after a sync, route the copy through `brandText`, hide the link, or, for a functional endpoint, allow it in `findUpstreamBrandLeaks` with a reason. The check allows upstream's hosted app (`app.t3.codes`): copied thread links, outside MCP clients' thread links and T3 Connect sign-in still use it until The Hub hosts its own web app and builds set `VITE_HOSTED_APP_URL` and `T3CODE_HOSTED_APP_URL`.
 
 Files this fork replaces outright (README, the wordmark components, DMG backgrounds, icons) are marked `merge=ours` in `.gitattributes`; the sync workflow turns that driver on, so upstream's changes to them never conflict. Add a file there only when the fork owns all of it.
 
@@ -38,7 +53,7 @@ The production icons in `assets/prod/` (and the web copies in `apps/web/public/`
 
 ## Bots by default
 
-TruHub turns bots on (`botsEnabled` defaults to true) and gives new bots every trigger and capability, routines included. On boot, once a Claude instance exists, `apps/server/src/bots/ForkDefaultBots.ts` creates a Chief of Staff bot with a `create-bot` skill. It is created once: a row in `fork_seeded_default` keeps it deleted if the user deletes it.
+The Hub turns bots on (`botsEnabled` defaults to true) and gives new bots every trigger and capability, routines included. On boot, once a Claude instance exists, `apps/server/src/bots/ForkDefaultBots.ts` creates a Chief of Staff bot with a `create-bot` skill. It is created once: a row in `fork_seeded_default` keeps it deleted if the user deletes it.
 
 ## Kev in front of proactive bots
 
@@ -95,7 +110,7 @@ Upstream bans `Layer.mock`, `vi.mock` and `vi.doMock` in tests. The fork's bot s
 
 ## Releases
 
-TruHub releases are built, signed and published from the private TruSphere repo, never from this fork, so the Apple signing keys never sit in a public repository. Upstream's `release.yml` only runs in pingdotgg/t3code, and this fork holds no signing secrets.
+The Hub releases are built, signed and published from the private TruSphere repo, never from this fork, so the Apple signing keys never sit in a public repository. Upstream's `release.yml` only runs in pingdotgg/t3code, and this fork holds no signing secrets.
 
 Run **T3 Code desktop release** (`.github/workflows/t3code-desktop-release.yml` in Truly-Free-Inc/trusphere) from its `main`:
 
@@ -106,7 +121,7 @@ gh workflow run t3code-desktop-release.yml -R Truly-Free-Inc/trusphere -f ref=<f
 - It builds only a commit already on this fork's `main`, for Apple silicon and Intel. Then it signs and notarizes with Truly Free's Developer ID, and merges the two `latest-mac.yml` manifests.
 - It creates a **draft** release here through the Truly Free Releases GitHub App. Installed apps update only from published releases, so a person ships it by installing the draft's DMG and clicking **Publish**.
 - The version must be higher than the last published release, or installed apps will not update.
-- Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which TruHub doesn't use.
+- Signed builds set `T3CODE_MACOS_PASSKEYS=off`. Upstream's Clerk passkeys need their domains and an Associated Domains provisioning profile, which The Hub doesn't use.
 - Signed builds also set `TRUCODE_TEAM_RELAY_URL` and `TRUCODE_TEAM_RELAY_TRUSPHERE_URL`, so Messaging (the Team Relay) is built in: always on, pointed at the org's relay and TruSphere sign-in, with no switch to turn it off. Builds without them, including dev, ask for the relay URL in Settings → Messaging.
 
 ## Work updates
@@ -119,6 +134,15 @@ A Work build (built with the private Work package through `TRUCODE_EXTENSION_DIR
 - TruSphere answers file requests with a 302 to a signed GCS URL. electron-updater's own executor drops `Authorization` on a cross-origin redirect, but its differential downloader follows the redirect with the header still attached, so Work builds always download the whole update, even though TruSphere serves the running version's blockmap. Turn differential downloads on only after checking on stage that the token never reaches the storage host. `apps/desktop/src/updates/workFeedRedirect.test.ts` pins the executor's behavior; recheck it when electron-updater changes.
 
 Installs from before this change (0.3.2 and earlier Work builds) still have the GitHub feed baked in. Install the first Work build that has this change by hand, from the TruSphere release run's artifacts; after that, updates come from the Work channel.
+
+## Moving installs to The Hub
+
+The Hub (`com.trulyfree.thehub`) replaced TruHub on new install ids. macOS's updater refuses an update whose bundle id differs from the running app, so a TruHub install can't update to The Hub in place. Instead it installs The Hub beside itself and launches it with `--legacy-pid=<old pid>` and `--remove-legacy-app=<old .app or AppImage>`. The Hub moves the data on first launch and deletes the old app; nothing else moves data.
+
+[`scripts/the-hub/install-the-hub.sh`](../../scripts/the-hub/install-the-hub.sh) does the install on macOS and Linux (AppImage). It picks the newest published release with `TheHub-*` assets (or `--version`), checks the download's sha512 against `latest-mac.yml` or `latest-linux.yml`, and on macOS checks the signature, that it is signed as `com.trulyfree.thehub`, and that its Team ID matches the old app's. It installs to `/Applications/The Hub (Beta).app` (`~/Applications` if that isn't writable), replacing an older The Hub, and does nothing but launch when that version is already there.
+
+- **RMM (TruSphere):** push the script and run it as root or as the user, with `--version X.Y.Z` for a fleet push (without it, each run asks GitHub's API, which allows 60 unsigned requests an hour per IP). As root it installs to `/Applications`, quits a running TruHub through the logged-in user, and launches The Hub as them; with nobody logged in it only installs. It finds the old app in `/Applications` or the user's `~/Applications`; when there is none, set `THEHUB_EXPECTED_TEAM_ID`. `--no-launch` only installs. Run it as the user on Linux, with `--legacy-app <path to the TruHub AppImage>`; it needs `curl` and `openssl`.
+- **The bridge (TruHub 0.3.20 and later):** the desktop app ships the script in its resources. Once a The Hub release exists, it stops checking for TruHub updates, asks "Install The Hub now?" (again 24 hours after Later, or at the next launch), and Settings → Updates and the app menu's Check for Updates offer the same install. When the script has launched The Hub, the app quits. The bridge stays off in development builds, Work builds (they never take a public build), `.deb` installs, with `T3CODE_HOME` set, or when updates are turned off, and it never runs in The Hub itself (`LEGACY_APP_ID` in `apps/desktop/src/updates/theHubRelease.ts`). Publish the bridge before The Hub: an install that has not updated to it by then can move only with the script, because its updater would download The Hub and fail to install it.
 
 ## Daily upstream sync
 

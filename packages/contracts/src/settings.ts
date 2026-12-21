@@ -445,7 +445,7 @@ export const MessagingConversationNotify = Schema.Literals(["all", "mentions", "
 export type MessagingConversationNotify = typeof MessagingConversationNotify.Type;
 
 /**
- * TruHub changes some defaults after people have saved settings. A device saves every client
+ * The Hub changes some defaults after people have saved settings. A device saves every client
  * setting, so a changed default would never reach it: each revision lists the old defaults it
  * replaced, and a stored value still equal to one is dropped once so the new default applies.
  */
@@ -494,7 +494,7 @@ export function migrateClientSettingsDefaults(
 }
 
 /**
- * TruHub titles threads and writes commit text with Claude Haiku. Without Claude, the first
+ * The Hub titles threads and writes commit text with Claude Haiku. Without Claude, the first
  * available text generator is used instead.
  */
 export const DEFAULT_TEXT_GENERATION_SELECTION: ModelSelection = {
@@ -746,7 +746,7 @@ export const ClientSettingsSchema = Schema.Struct({
   workspaceProfile: Schema.NullOr(WorkspaceProfile).pipe(
     Schema.withDecodingDefault(Effect.succeed(null)),
   ),
-  /** The TruHub defaults these settings were upgraded to; see `migrateClientSettingsDefaults`. */
+  /** The Hub defaults these settings were upgraded to; see `migrateClientSettingsDefaults`. */
   defaultsRevision: Schema.Number.pipe(
     Schema.withDecodingDefault(Effect.succeed(CLIENT_SETTINGS_DEFAULTS_REVISION)),
   ),
@@ -1634,6 +1634,17 @@ export const ServerSettings = Schema.Struct({
   tandemMemory: Schema.String.pipe(
     Schema.withDecodingDefault(Effect.succeed(TANDEM_MEMORY_DEFAULT)),
   ),
+  /**
+   * The vision model that looks and clicks for `desktop_step`; null leaves the tool off. A model
+   * API from Settings > Providers. See docs/internals/20_tandem-planner-actor.md.
+   */
+  desktopControlActorModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** The model for threads the Tandem pill starts; null uses the default model. */
+  desktopControlPlannerModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2488,6 +2499,8 @@ export const ServerSettingsPatch = Schema.Struct({
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
   tandemMemoryEnabled: Schema.optionalKey(Schema.Boolean),
   tandemMemory: Schema.optionalKey(Schema.String),
+  desktopControlActorModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  desktopControlPlannerModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),

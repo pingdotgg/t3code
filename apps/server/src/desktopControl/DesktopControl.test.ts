@@ -363,14 +363,14 @@ describe("DesktopControl", () => {
           Effect.provide(off.layer),
         ),
       );
-      expect(turnedOff.message).toContain("turned off in TruHub Settings");
+      expect(turnedOff.message).toContain("turned off in The Hub Settings");
       const notMac = yield* Effect.flip(
         DesktopControl.DesktopControl.pipe(
           Effect.flatMap((desktop) => desktop.act({ commands: "click 1 1" }, thread)),
           Effect.provide(linux.layer),
         ),
       );
-      expect(notMac.message).toContain("only when the TruHub server runs on macOS");
+      expect(notMac.message).toContain("only when The Hub server runs on macOS");
       expect(linux.sent).toEqual([]);
     });
   });

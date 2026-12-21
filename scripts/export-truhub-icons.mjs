@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Renders the TruHub phone app icons: the Truly Free mark on a tile whose orbit rings and
+// Renders the phone app icons: the Truly Free mark on a tile whose orbit rings and
 // linked nodes stand for the hub that TruSphere, TruSupport, TruSync and the rest plug into.
 // Run: node scripts/export-truhub-icons.mjs  (writes apps/mobile/assets/truhub/)
 

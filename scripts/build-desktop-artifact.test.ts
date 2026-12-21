@@ -409,22 +409,43 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     ),
   );
 
-  // Installs named TruCode update in place: only the shown name and file names say TruHub.
-  it.effect("names the app TruHub and keeps the bundle id installs update from", () =>
+  // The bridge release installs these exact file names, and still opens trucode:// links.
+  it.effect("names the app The Hub with space-free artifact names on every platform", () =>
     Effect.gen(function* () {
-      const config = yield* createBuildConfig(
-        "mac",
-        "dmg",
-        "0.3.2",
-        false,
-        false,
-        undefined,
-        undefined,
+      const build = (platform: "mac" | "linux" | "win", target: string) =>
+        createBuildConfig(platform, target, "0.4.0", false, false, undefined, undefined);
+      const schemes = ["thehub", "thehub-dev", "trucode", "trucode-dev"];
+
+      const mac = yield* build("mac", "dmg");
+      assert.equal(mac.productName, "The Hub (Beta)");
+      assert.equal(mac.appId, "com.trulyfree.thehub");
+      assert.equal(mac.artifactName, "TheHub-${version}-${arch}.${ext}");
+      const macConfig = mac.mac as { protocols: Array<{ schemes: string[] }> };
+      assert.deepEqual(macConfig.protocols[0]?.schemes, schemes);
+
+      const linux = yield* build("linux", "AppImage");
+      const linuxConfig = linux.linux as {
+        executableName: string;
+        protocols: Array<{ schemes: string[] }>;
+        desktop: { entry: { StartupWMClass: string } };
+      };
+      assert.equal(linuxConfig.executableName, "thehub");
+      assert.deepEqual(linuxConfig.protocols[0]?.schemes, schemes);
+      assert.equal(linuxConfig.desktop.entry.StartupWMClass, "com.trulyfree.TheHub");
+      assert.equal(
+        (linux.appImage as { artifactName: string }).artifactName,
+        "TheHub-${arch}.${ext}",
       );
-      assert.equal(config.productName, "TruHub (Beta)");
-      assert.equal(config.artifactName, "TruHub-${version}-${arch}.${ext}");
-      assert.equal(config.appId, "com.trulyfree.trucode");
-    }),
+
+      const win = yield* build("win", "nsis");
+      assert.equal(win.artifactName, "TheHub-${version}-${arch}.${ext}");
+    }).pipe(
+      Effect.provide(
+        ConfigProvider.layer(
+          ConfigProvider.fromEnv({ env: { GITHUB_REPOSITORY: "Truly-Free-Inc/t3code" } }),
+        ),
+      ),
+    ),
   );
 
   it.effect("packages every platform with Node inspector flags off and run-as-Node left on", () =>
@@ -959,7 +980,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
     });
 
     assert.deepStrictEqual(configuration, {
-      appId: "com.trulyfree.trucode",
+      appId: "com.trulyfree.thehub",
       teamId: "ABC1234567",
       rpDomains: ["example.clerk.accounts.dev"],
       provisioningProfilePath: "/tmp/t3code.provisionprofile",
@@ -982,7 +1003,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       "clerk.example.com",
       "example.clerk.accounts.dev",
     ]);
-    assert.include(entitlements, "<string>ABC1234567.com.trulyfree.trucode</string>");
+    assert.include(entitlements, "<string>ABC1234567.com.trulyfree.thehub</string>");
     assert.include(entitlements, "<string>webcredentials:clerk.example.com</string>");
     assert.include(entitlements, "<string>webcredentials:example.clerk.accounts.dev</string>");
     assert.include(entitlements, "<key>com.apple.security.cs.allow-jit</key>");

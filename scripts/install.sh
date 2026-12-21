@@ -8,8 +8,8 @@
 #   T3CODE_CHANNEL           release train to follow: stable, nightly, or preview
 #                            (default: stable; preview is a maintainers' test train)
 #   T3CODE_VERSION           exact version to install (overrides T3CODE_CHANNEL)
-#   T3CODE_HOME              T3 home directory (default: ~/.trucode)
-#   T3CODE_INSTALL_BIN_DIR   where the `trucode` command goes (default: ~/.local/bin)
+#   T3CODE_HOME              T3 home directory (default: ~/.thehub)
+#   T3CODE_INSTALL_BIN_DIR   where the `thehub` and `trucode` commands go (default: ~/.local/bin)
 #   T3CODE_RELEASE_BASE_URL  mirror for releases/download (default: GitHub)
 #
 # The archive is unpacked into $T3CODE_HOME/runtime/versions/<version>, the
@@ -19,9 +19,15 @@ set -eu
 
 # Mirrors packages/shared/src/installIdentity.ts; keep in sync.
 repo="Truly-Free-Inc/t3code"
-cli_name="trucode"
+cli_name="thehub"
+legacy_cli_name="trucode"
 base_url="${T3CODE_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
-t3_home="${T3CODE_HOME:-$HOME/.trucode}"
+# A machine set up before the rename keeps its data: ~/.thehub links to ~/.trucode.
+if [ -z "${T3CODE_HOME:-}" ] && [ ! -e "$HOME/.thehub" ] && [ ! -L "$HOME/.thehub" ] &&
+  [ -d "$HOME/.trucode" ] && [ ! -L "$HOME/.trucode" ]; then
+  ln -s .trucode "$HOME/.thehub" 2>/dev/null || :
+fi
+t3_home="${T3CODE_HOME:-$HOME/.thehub}"
 case "$t3_home" in
   /*) ;;
   *)
@@ -350,6 +356,16 @@ trap - EXIT
 launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/${cli_name}"
 launchers="${t3_home}/runtime/launchers"
 grep -qxF "$launcher" "$launchers" 2>/dev/null || printf '%s\n' "$launcher" >> "$launchers"
+# The name before The Hub keeps working for one release cycle, unless something else owns it.
+legacy_launcher="${bin_dir}/${legacy_cli_name}"
+if { [ ! -e "$legacy_launcher" ] && [ ! -L "$legacy_launcher" ]; } || [ -n "$(script_t3 "$legacy_launcher")" ]; then
+  launcher_tmp="$(mktemp "${bin_dir}/.t3.XXXXXX")"
+  launcher_script "${target_dir}/t3" > "$launcher_tmp"
+  chmod 755 "$launcher_tmp"
+  mv -f "$launcher_tmp" "$legacy_launcher"
+  legacy_launcher="$(CDPATH='' cd -P -- "$bin_dir" && pwd)/${legacy_cli_name}"
+  grep -qxF "$legacy_launcher" "$launchers" 2>/dev/null || printf '%s\n' "$legacy_launcher" >> "$launchers"
+fi
 if "$interactive"; then printf '\r\033[2K' >&2; fi
 printf '  %sInstalled T3 Code %s%s\n\n' "$green" "$version" "$reset" >&2
 # The folder a shell reads its startup file from: $1 when set and safe to paste, else $2 when

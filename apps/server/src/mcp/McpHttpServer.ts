@@ -98,12 +98,14 @@ import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 import { PreviewControlsToolkit } from "./toolkits/previewControls/tools.ts";
 import {
   DesktopActToolkit,
+  DesktopStepToolkit,
   DesktopObserveTool,
   DesktopObserveToolkit,
 } from "./toolkits/desktop/tools.ts";
 import * as DesktopHandlers from "./toolkits/desktop/handlers.ts";
 import * as DesktopControl from "../desktopControl/DesktopControl.ts";
 import * as TandemMemory from "../desktopControl/TandemMemory.ts";
+import * as DesktopActor from "../desktopControl/Actor.ts";
 import * as PreviewControlsHandlers from "./toolkits/previewControls/handlers.ts";
 import * as FeedbackHandlers from "./toolkits/feedback/handlers.ts";
 import { FeedbackToolkit } from "./toolkits/feedback/tools.ts";
@@ -380,6 +382,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: settings.threadGroupsEnabled,
       bots: settings.botsEnabled,
       tandemMemory: settings.tandemMemoryEnabled,
+      tandemActor: settings.desktopControlActorModelSelection !== null,
     })),
     Effect.orElseSucceed(() => ({
       agentFeedback: "off" as const,
@@ -387,6 +390,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups: false,
       bots: false,
       tandemMemory: false,
+      tandemActor: false,
     })),
   );
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
@@ -511,7 +515,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     );
     if (asked === undefined) return invalidModeLimit;
     const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
-    const { agentFeedback, workflows, threadGroups, bots, tandemMemory } = yield* settingsFlags;
+    const { agentFeedback, workflows, threadGroups, bots, tandemMemory, tandemActor } =
+      yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
     }
@@ -531,6 +536,7 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
       threadGroups,
       bots,
       tandemMemory,
+      tandemActor,
       origin,
       ...(forge === undefined ? {} : { forge }),
       ...(toolExposure === undefined ? {} : { toolExposure }),
@@ -1792,7 +1798,7 @@ const layerBotConfigureToolkit = toolkitRegistration(
   ),
 );
 
-/** TruHub Messaging as the environment's person, for their own threads only. */
+/** The Hub Messaging as the environment's person, for their own threads only. */
 const layerMessagingToolkit = toolkitRegistration(MessagingToolkit, MessagingHandlers.layer);
 
 const layerDeviceStandardToolkitRegistration = servedToolkitRegistration(
@@ -1816,8 +1822,13 @@ const layerDesktopToolkit = Layer.unwrap(
     Option.isSome(flags) && flags.value.desktopControl
       ? Layer.mergeAll(
           toolkitRegistration(DesktopActToolkit, DesktopHandlers.layerAct),
+          toolkitRegistration(DesktopStepToolkit, DesktopHandlers.layerStep),
           imageToolRegistration(registerDesktopObserve(), DesktopHandlers.layerObserve),
-        ).pipe(Layer.provide(Layer.mergeAll(DesktopControl.layer, TandemMemory.layer)))
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(DesktopControl.layer, TandemMemory.layer, DesktopActor.layer),
+          ),
+        )
       : Layer.empty,
   ),
 );
@@ -2162,7 +2173,7 @@ const layerBotToolFence = McpServer.visibility(
       const bot = yield* bots.value.forThread(threadId).pipe(Effect.orElseSucceed(() => null));
       // An unreadable policy hides everything rather than nothing.
       if (bot === null) return false;
-      // A bot's own routines and TruHub tools mean nothing outside a bot's thread.
+      // A bot's own routines and The Hub tools mean nothing outside a bot's thread.
       if (bot === undefined) return !BOT_ONLY_TOOLS.has(target);
       if (
         target === McpToolExposure.TOOL_CALL ||
@@ -2171,7 +2182,7 @@ const layerBotToolFence = McpServer.visibility(
         return false;
       const currentScope = Option.getOrUndefined(scope);
       const caller = currentScope?.thread;
-      // Changing TruHub, or messaging the owner's other threads, is for the owner's own turns of
+      // Changing The Hub, or messaging the owner's other threads, is for the owner's own turns of
       // their enabled personal bot, never a helper's.
       const qualified = mcpToolName(T3_MCP_SERVER_NAME, target);
       if (BOT_OWNER_CONFIGURE_TOOLS.has(qualified) || qualified === BOT_THREAD_SEND_TOOL) {

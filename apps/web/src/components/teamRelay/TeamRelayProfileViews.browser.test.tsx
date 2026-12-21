@@ -122,7 +122,7 @@ describe("profile cards", () => {
     await expect.element(page.getByText("Away").first()).toBeVisible();
     await expect
       .element(
-        page.getByText("More about this person shows here when TruHub is connected to TruSphere."),
+        page.getByText("More about this person shows here when The Hub is connected to TruSphere."),
       )
       .toBeVisible();
     await expect.element(page.getByText("Contact information")).not.toBeInTheDocument();
