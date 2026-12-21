@@ -2718,26 +2718,53 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         commandId: CommandId.make(`${threadId}:stop`),
         threadId,
       });
-      yield* rollback(CommandId.make(`${threadId}:rewind`));
 
-      // Model the release of the agent message after a turn finishes. The user message stays paused.
+      // Completing a later agent turn should release the switch but leave the user's message paused.
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`${threadId}:working`),
+        messageId: MessageId.make(`${threadId}:working`),
+        threadId,
+        text: "working",
+        attachments: [],
+        createdBy: "agent",
+        creationSource: "server",
+        modelSelection,
+        dispatchMode: { type: "start_immediately" },
+      });
       const { runs } = yield* orchestrator.getThreadProjection(threadId);
       const next = runs.find((run) => run.userMessageId === `${threadId}:switch`);
+      const working = runs.find((run) => run.userMessageId === `${threadId}:working`);
       assert.isDefined(next);
+      assert.isTrue(next.queueHeld);
+      assert.isDefined(working);
+      assert.equal(working.status, "starting");
+      assert.isTrue(runs.find((run) => run.userMessageId === `${threadId}:later`)?.queueHeld);
+
+      yield* rollback(CommandId.make(`${threadId}:rewind`));
+      const afterSequence = yield* orchestrator.getThreadEventSequence(threadId);
+      const now = yield* DateTime.now;
       yield* eventSink.write({
         events: [
           {
-            id: EventId.make(`${threadId}:release-switch`),
+            id: EventId.make(`${threadId}:working-completed`),
             type: "run.updated",
             threadId,
-            runId: next.id,
-            occurredAt: yield* DateTime.now,
-            payload: { ...next, queueHeld: false },
+            runId: working.id,
+            occurredAt: now,
+            payload: { ...working, status: "completed", startedAt: now, completedAt: now },
           },
         ],
       });
-      // The new provider cannot start until the rewind settles.
-      yield* orchestrator.resumeQueuedRuns;
+      // Wait for the server to release the switch. The pending rewind still blocks its start.
+      yield* eventSink.stream({ threadId, afterSequence, eventType: "run.updated" }).pipe(
+        Stream.filter(({ event }) => event.type === "run.updated" && event.payload.id === next.id),
+        Stream.runHead,
+      );
+      const released = yield* orchestrator.getThreadProjection(threadId);
+      const switched = released.runs.find((run) => run.id === next.id);
+      assert.equal(switched?.status, "queued");
+      assert.isFalse(switched?.queueHeld);
 
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
