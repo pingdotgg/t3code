@@ -877,6 +877,37 @@ describe("MessagesTimeline work rows", () => {
     });
   });
 
+  it("shows the retry delay in an expanded running provider retry", async () => {
+    setup();
+    await using screen = await renderTimeline(
+      deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          v2Item("error", {
+            id: "retry",
+            status: "running",
+            title: "Provider retry",
+            failure: {
+              class: "usage_limit",
+              message: "You've used today's free messages.",
+              code: null,
+              retryable: true,
+            },
+            retry: { attempt: 2, maxAttempts: null, retryDelayMs: 3_600_000 },
+            updatedAt: DateTime.makeUnsafe(CREATED_AT),
+          }),
+        ],
+        optimisticMessages: [],
+      }),
+      { isWorking: true, runningRunId: RunId.make("run-1") },
+    );
+    // The live header opens the work group; the retry's own row opens its details.
+    await click(screen.button(/Retrying provider \(2\)/));
+    await click(screen.buttons(/^Retrying provider \(2\)/).at(-1)!);
+    await vi.waitFor(() => {
+      expect(screen.text()).toContain("You've used today's free messages. Retrying in 3600s.");
+    });
+  });
+
   it.each([
     {
       provider: "Cursor SDK",

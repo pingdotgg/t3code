@@ -66,6 +66,22 @@ it("names a running provider retry's attempt, then its message and delay when ex
   expect(workEntryRowLabel(activity.workEntry, true)).toBe(
     "You've used today's free messages. Retrying in 3600s.",
   );
+
+  // Alone in a live turn the row stands in for its group, whose label the clients show instead.
+  const standIn = (expandedWorkGroupIds: ReadonlySet<string> = new Set()) =>
+    deriveThreadFeedPresentation(
+      buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]),
+      { runId, status: "running", startedAt: "2026-12-19T21:20:00.000Z", completedAt: null },
+      new Set(),
+      expandedWorkGroupIds,
+      "2026-12-19T21:20:00.000Z",
+    ).flatMap((entry) => (entry.type === "activity-group" ? entry.activities : []))[0]
+      ?.groupStandIn;
+  const collapsed = standIn();
+  expect(collapsed?.label).toBe("Retrying provider (2)");
+  expect(standIn(new Set([collapsed!.groupId]))?.label).toBe(
+    "You've used today's free messages. Retrying in 3600s.",
+  );
 });
 
 it.each(["info", "warning", "error", undefined] as const)(

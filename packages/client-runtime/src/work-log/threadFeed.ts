@@ -3202,7 +3202,19 @@ function appendToolGroupRows(
       id,
       createdAt: singleActivity.createdAt,
       runId: singleActivity.runId,
-      activities: [{ ...singleActivity, live: shimmer, groupStandIn: { groupId, label: summary } }],
+      activities: [
+        {
+          ...singleActivity,
+          live: shimmer,
+          groupStandIn: {
+            groupId,
+            // A live summary would show the retry's message in place of its attempt.
+            label: runningRetry(singleActivity.projectedItem.item)
+              ? workEntryRowLabel(singleActivity.workEntry, expanded, resolve)
+              : summary,
+          },
+        },
+      ],
       // No trailing margin lets Thinking or a growing group replace the row without shifting the feed.
       continuesWorkLog: true,
     });
