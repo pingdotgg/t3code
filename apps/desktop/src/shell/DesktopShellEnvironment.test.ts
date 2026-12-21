@@ -927,6 +927,36 @@ describe("DesktopShellEnvironment", () => {
       }),
   );
 
+  it.effect("does not warn when PowerShell 7 is not installed", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { PATH: "C:\\Windows" };
+      const warnings: Array<unknown> = [];
+      const logger = Logger.make(({ logLevel, message }) => {
+        if (logLevel === "Warn" || logLevel === "Error") warnings.push(message);
+      });
+      const prepared = yield* runShellEnvironment({
+        env,
+        platform: "win32",
+        handler: () => "",
+        processSpawner: ChildProcessSpawner.make((command) =>
+          command._tag === "StandardCommand" && command.command === "pwsh.exe"
+            ? Effect.fail(
+                PlatformError.systemError({
+                  _tag: "NotFound",
+                  module: "ChildProcess",
+                  method: "spawn",
+                }),
+              )
+            : Effect.succeed(makeProcess(envOutput({ PATH: "C:\\Profile\\Node;C:\\Windows" }))),
+        ),
+      }).pipe(Effect.provide(Logger.layer([logger])));
+
+      assert.isTrue(prepared);
+      assert.include(env.PATH, "C:\\Profile\\Node");
+      assert.lengthOf(warnings, 0);
+    }),
+  );
+
   it.effect("reads the no-profile Windows PATH from the registry instead of PowerShell", () =>
     Effect.gen(function* () {
       const env: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
