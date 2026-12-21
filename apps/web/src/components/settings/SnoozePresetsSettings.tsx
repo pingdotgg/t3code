@@ -3,17 +3,26 @@ import {
   DEFAULT_SNOOZE_PRESETS,
   MAX_SNOOZE_PRESET_MINUTES,
   MAX_SNOOZE_PRESETS,
-  SnoozePresetDay,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
+import { resolveSnoozePresets } from "@t3tools/client-runtime/state/thread-settled";
 import {
-  resolveSnoozePreset,
-  resolveSnoozePresets,
-  snoozePresetId,
-} from "@t3tools/client-runtime/state/thread-settled";
+  DEFAULT_SNOOZE_KIND_MEMORY,
+  nextSnoozePresetCandidate,
+  sameSnoozePresets,
+  SNOOZE_PRESET_WHEN_VALUES,
+  SNOOZE_UNIT_MINUTES,
+  snoozePresetPreviews,
+  snoozePresetWhen,
+  snoozePresetWhenLabel,
+  snoozePresetWithWhen,
+  snoozeUnitLabel,
+  splitSnoozeMinutes,
+  type SnoozeDurationUnit,
+  type SnoozeKindMemory,
+} from "@t3tools/client-runtime/state/snooze-preset-editor";
 import * as Equal from "effect/Equal";
-import * as Schema from "effect/Schema";
-import { msg, T, useGT, useLocale, useMessages, Var, plural, type Msg } from "gt-react";
+import { T, useGT, useLocale, useMessages, Var } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
 import { useNowMinute } from "../../hooks/useNowMinute";
@@ -43,105 +52,10 @@ import {
   useUpdateScopedSettings,
 } from "./useScopedSettings";
 
-const UNIT_MINUTES = { minutes: 1, hours: 60, days: 24 * 60 } as const;
-type DurationUnit = keyof typeof UNIT_MINUTES;
-const UNIT_LABELS: Record<DurationUnit, (values: { count: number }) => string | Msg> = {
-  minutes: ({ count }: { count: number }) =>
-    msg`${plural({ count }, { one: "minute", other: "minutes" })}`,
-  hours: ({ count }: { count: number }) =>
-    msg`${plural({ count }, { one: "hour", other: "hours" })}`,
-  days: ({ count }: { count: number }) =>
-    msg({
-      context: "after In, as in: In 2 days",
-    })`${plural({ count }, { one: "day", other: "days" })}`,
-};
-
-const WHEN_LABELS: Record<"after" | "today" | "tomorrow", string | Msg> = {
-  after: msg({ context: "snooze for a duration, as in: In 2 hours" })`In`,
-  today: msg("Today"),
-  tomorrow: msg("Tomorrow"),
-};
-// 2024-01-01 was a Monday.
-const WEEKDAY_DATES: Record<Exclude<SnoozePresetDay, "today" | "tomorrow">, Date> = {
-  monday: new Date(Date.UTC(2024, 0, 1)),
-  tuesday: new Date(Date.UTC(2024, 0, 2)),
-  wednesday: new Date(Date.UTC(2024, 0, 3)),
-  thursday: new Date(Date.UTC(2024, 0, 4)),
-  friday: new Date(Date.UTC(2024, 0, 5)),
-  saturday: new Date(Date.UTC(2024, 0, 6)),
-  sunday: new Date(Date.UTC(2024, 0, 7)),
-};
-
-function whenLabel(
-  value: "after" | SnoozePresetDay,
-  resolve: (message: string | Msg) => string,
-  locale: string,
-): string {
-  if (value === "after" || value === "today" || value === "tomorrow") {
-    return resolve(WHEN_LABELS[value]);
-  }
-  const name = new Intl.DateTimeFormat(locale, { weekday: "long", timeZone: "UTC" }).format(
-    WEEKDAY_DATES[value],
-  );
-  return name.charAt(0).toLocaleUpperCase(locale) + name.slice(1);
-}
-const WHEN_VALUES = ["after", ...SnoozePresetDay.literals] as const;
-
-// Offered in order when adding, skipping any already in the list.
-const ADD_CANDIDATES: ReadonlyArray<SnoozePresetSetting> = [
-  ...DEFAULT_SNOOZE_PRESETS,
-  { kind: "after", minutes: 30 },
-  { kind: "at", day: "saturday", time: "09:00" },
-  { kind: "after", minutes: 24 * 60 },
-];
-
-function splitMinutes(minutes: number): { amount: number; unit: DurationUnit } {
-  if (minutes % UNIT_MINUTES.days === 0)
-    return { amount: minutes / UNIT_MINUTES.days, unit: "days" };
-  if (minutes % UNIT_MINUTES.hours === 0) {
-    return { amount: minutes / UNIT_MINUTES.hours, unit: "hours" };
-  }
-  return { amount: minutes, unit: "minutes" };
-}
-
-function nextCandidate(presets: ReadonlyArray<SnoozePresetSetting>): SnoozePresetSetting {
-  const used = new Set(presets.map(snoozePresetId));
-  return (
-    ADD_CANDIDATES.find((candidate) => !used.has(snoozePresetId(candidate))) ?? {
-      kind: "after",
-      minutes: 60,
-    }
-  );
-}
-
-// Row order is only display order, so it does not make a list differ from the defaults.
-export function sameSnoozePresets(
-  left: ReadonlyArray<SnoozePresetSetting>,
-  right: ReadonlyArray<SnoozePresetSetting>,
-) {
-  const ids = (presets: ReadonlyArray<SnoozePresetSetting>) =>
-    presets.map(snoozePresetId).toSorted();
-  return Equal.equals(ids(left), ids(right));
-}
-
-const isSnoozePresetDay = Schema.is(SnoozePresetDay);
-
-interface KindMemory {
-  readonly minutes: number;
-  readonly time: string;
-}
-
-function withWhen(
-  preset: SnoozePresetSetting,
-  when: string,
-  memory: KindMemory,
-): SnoozePresetSetting | null {
-  if (when === "after") {
-    return preset.kind === "after" ? preset : { kind: "after", minutes: memory.minutes };
-  }
-  if (!isSnoozePresetDay(when)) return null;
-  return { kind: "at", day: when, time: preset.kind === "at" ? preset.time : memory.time };
-}
+const UNIT_MINUTES = SNOOZE_UNIT_MINUTES;
+type DurationUnit = SnoozeDurationUnit;
+const DURATION_UNITS = Object.keys(UNIT_MINUTES) as DurationUnit[];
+const WHEN_VALUES = SNOOZE_PRESET_WHEN_VALUES;
 
 /**
  * Edits the snooze menu's options. Rows sort by wake time like the menu, but only when focus
@@ -240,7 +154,9 @@ export function SnoozePresetsRow() {
             keys.filter((_, candidate) => candidate !== index),
           )
         }
-        onAdd={() => save([...presets, nextCandidate(presets)], [...keys, ...freshKeys(1)])}
+        onAdd={() =>
+          save([...presets, nextSnoozePresetCandidate(presets)], [...keys, ...freshKeys(1)])
+        }
         onSettle={() => setRows((current) => sortSnoozeRows(current.presets, current.keys, now))}
       />
     </SettingsRow>
@@ -263,21 +179,20 @@ function SnoozePresetList(props: {
   const now = new Date(`${nowMinute}Z`);
   const formatTime = (date: Date) =>
     formatShortTimestamp(date.toISOString(), props.timestampFormat, locale);
-  const seenIds = new Set<string>();
-  const seenWakes = new Set<string>();
-  const previews = props.presets.map((preset) => {
-    const resolved = resolveSnoozePreset(preset, now, formatTime, m, locale);
-    if (resolved === null) return { tone: "muted", text: gt`Passed for today` } as const;
-    if (seenIds.has(resolved.id)) {
-      return { tone: "muted", text: gt`Duplicate of an option above` } as const;
-    }
-    if (seenWakes.has(resolved.snoozedUntil)) {
-      return { tone: "muted", text: gt`Same time as an option above` } as const;
-    }
-    seenIds.add(resolved.id);
-    seenWakes.add(resolved.snoozedUntil);
-    return { tone: "menu", label: resolved.label, when: resolved.whenLabel } as const;
-  });
+  const previews = snoozePresetPreviews(props.presets, now, formatTime, m, locale).map(
+    (preview) => {
+      switch (preview.kind) {
+        case "menu":
+          return { tone: "menu", label: preview.label, when: preview.when } as const;
+        case "passed":
+          return { tone: "muted", text: gt`Passed for today` } as const;
+        case "duplicate":
+          return { tone: "muted", text: gt`Duplicate of an option above` } as const;
+        case "same-time":
+          return { tone: "muted", text: gt`Same time as an option above` } as const;
+      }
+    },
+  );
 
   const menuPresets = resolveSnoozePresets(now, { presets: props.presets, formatTime, locale }, m);
   const repeatedLabels = new Set(
@@ -371,17 +286,19 @@ function SnoozePresetFields(props: {
   const m = useMessages();
   const locale = useLocale();
   const { preset, onChange } = props;
-  const when = preset.kind === "after" ? "after" : preset.day;
+  const when = snoozePresetWhen(preset);
   // Switching between a duration and a set time keeps the other kind's last value, so a
   // misclick on "When" can be undone without retyping it.
-  const [memory, setMemory] = useState<KindMemory>({ minutes: 60, time: "09:00" });
+  const [memory, setMemory] = useState<SnoozeKindMemory>(DEFAULT_SNOOZE_KIND_MEMORY);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-2">
       <Select
         value={when}
-        items={Object.fromEntries(WHEN_VALUES.map((value) => [value, whenLabel(value, m, locale)]))}
+        items={Object.fromEntries(
+          WHEN_VALUES.map((value) => [value, snoozePresetWhenLabel(value, m, locale)]),
+        )}
         onValueChange={(value) => {
-          const next = value === null ? null : withWhen(preset, value, memory);
+          const next = value === null ? null : snoozePresetWithWhen(preset, value, memory);
           if (!next) return;
           if (next.kind !== preset.kind) {
             setMemory(
@@ -399,7 +316,7 @@ function SnoozePresetFields(props: {
         <SelectPopup>
           {WHEN_VALUES.map((value) => (
             <SelectItem hideIndicator key={value} value={value}>
-              {whenLabel(value, m, locale)}
+              {snoozePresetWhenLabel(value, m, locale)}
             </SelectItem>
           ))}
         </SelectPopup>
@@ -437,9 +354,11 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
   const gt = useGT();
   const m = useMessages();
   // The chosen unit stays put while stepping, so 59 → 60 minutes does not jump to hours.
-  const [chosenUnit, setChosenUnit] = useState(() => splitMinutes(props.minutes).unit);
+  const [chosenUnit, setChosenUnit] = useState(() => splitSnoozeMinutes(props.minutes).unit);
   const unit =
-    props.minutes % UNIT_MINUTES[chosenUnit] === 0 ? chosenUnit : splitMinutes(props.minutes).unit;
+    props.minutes % UNIT_MINUTES[chosenUnit] === 0
+      ? chosenUnit
+      : splitSnoozeMinutes(props.minutes).unit;
   const amount = props.minutes / UNIT_MINUTES[unit];
   const maxAmount = Math.floor(MAX_SNOOZE_PRESET_MINUTES / UNIT_MINUTES[unit]);
   // Typing stays local until the field commits (blur, Enter, or a step), so half-typed
@@ -479,10 +398,7 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
       <Select
         value={unit}
         items={Object.fromEntries(
-          (Object.keys(UNIT_LABELS) as DurationUnit[]).map((value) => [
-            value,
-            m(UNIT_LABELS[value]({ count: amount })),
-          ]),
+          DURATION_UNITS.map((value) => [value, snoozeUnitLabel(value, amount, m)]),
         )}
         onValueChange={(value) => {
           if (value === "minutes" || value === "hours" || value === "days") {
@@ -499,9 +415,9 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
           <SelectValue />
         </SelectTrigger>
         <SelectPopup>
-          {(Object.keys(UNIT_LABELS) as DurationUnit[]).map((value) => (
+          {DURATION_UNITS.map((value) => (
             <SelectItem hideIndicator key={value} value={value}>
-              {m(UNIT_LABELS[value]({ count: amount }))}
+              {snoozeUnitLabel(value, amount, m)}
             </SelectItem>
           ))}
         </SelectPopup>

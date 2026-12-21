@@ -3008,6 +3008,19 @@
   "91f39260b17d267c": "Lizenzhinweis",
   "49cdf81a7cacba8c": "Rechtliches",
   "7ab6ee084822c3f4": [["product"], " einrichten"],
+  "d5110e041bd41b25": "Optionen zum Zurückstellen",
+  "95ba7b971c0adee5": "Auswahl in jedem Zurückstellen-Menü. Wochentage meinen den nächsten nach heute.",
+  "66a753ad66627601": "Für heute vorbei",
+  "39ec5f23729e7744": "Duplikat einer Option oben",
+  "63bd95277a1e654f": "Gleiche Zeit wie eine Option oben",
+  "7e8f4609463adb0e": ["Bis zu ", ["count"], " Optionen"],
+  "3b29ab7c1f208190": "Option hinzufügen",
+  "afdaed9cb0f89a4b": "Optionen zum Zurückstellen auf Standard zurücksetzen",
+  "f58ff73750aa6f7f": ["Option ", ["number"]],
+  "ddeef0c04500cfb2": "Wann",
+  "a9d12fc831bed0a8": "Menge",
+  "dfaf91038762f8cb": "Einheit",
+  "0c37ef17d532f64e": "24-Stunden-Zeit, z. B. 08:30",
   "4167f1bf8f061fad": "Die Einstellungen konnten nicht gespeichert werden.",
   "3de25d9875977472": "Versionskontrollanbieter",
   "fafcf022ae34940d": "Erneut scannen",
@@ -8046,6 +8059,38 @@
   "bea831d808c58a30": "Server-Update fehlgeschlagen:",
   "806f44c2bf6a1aa6": "T3 Code-Tools",
   "4794fd5ae2302a97": [["count"], " immer erlaubt"],
+  "637537952d2b1f0a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Minute",
+        "other": "Minuten"
+      }
+    ]
+  ],
+  "1da20f6040c60f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Stunde",
+        "other": "Stunden"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "Tag",
+        "other": "Tagen"
+      }
+    ]
+  ],
+  "14c0cbf099871015": "In",
+  "449d7c48b8113f6a": "Heute",
   "7d58eea9b7b3617b": "Die Umgebungsdaten konnten nicht synchronisiert werden.",
   "1f18ce565b54190e": [
     [
@@ -12404,6 +12449,8 @@
   "a8d3f1c412a28aa6": "Die Spracheingabe verwendet das erste verbundene Mikrofon in dieser Liste. Ein kabelgebundenes oder Bluetooth-Mikrofon wird beim ersten Diktieren mit ihm namentlich hinzugefügt; bis dahin fällt es unter „Sonstige“. Wische auf einem benannten Mikrofon nach links, um es zu vergessen.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " von ", ["count"]],
   "a71ffae963a09dca": "Einstellung auswählen",
+  "278d44d3935722d1": ["Zurückstellen-Option ", ["number"], " entfernen"],
+  "acc34a308a337ee9": "Menge",
   "d7b41088e0164ff1": "Ziehe ein Element hierher, um es auszublenden.",
   "e350a6fa48c9b2f8": "Ziehe ein Element hierher.",
   "98394a42ecdf8dd7": [["item"], " nach vorne verschieben"],

@@ -3035,6 +3035,19 @@
   "91f39260b17d267c": "Aviso de licença",
   "49cdf81a7cacba8c": "Jurídico",
   "7ab6ee084822c3f4": ["Configurar ", ["product"]],
+  "d5110e041bd41b25": "Opções de adiamento",
+  "95ba7b971c0adee5": "Opções de todo menu de adiamento. Dias da semana indicam o próximo depois de hoje.",
+  "66a753ad66627601": "Já passou hoje",
+  "39ec5f23729e7744": "Duplicata de uma opção acima",
+  "63bd95277a1e654f": "Mesmo horário de uma opção acima",
+  "7e8f4609463adb0e": ["Até ", ["count"], " opções"],
+  "3b29ab7c1f208190": "Adicionar opção",
+  "afdaed9cb0f89a4b": "Redefinir as opções de adiamento para o padrão",
+  "f58ff73750aa6f7f": ["Opção ", ["number"]],
+  "ddeef0c04500cfb2": "Quando",
+  "a9d12fc831bed0a8": "Quantidade",
+  "dfaf91038762f8cb": "Unidade",
+  "0c37ef17d532f64e": "Hora no formato 24 horas, como 08:30",
   "4167f1bf8f061fad": "Não foi possível salvar as configurações.",
   "3de25d9875977472": "Provedores de controle de versão",
   "fafcf022ae34940d": "Verificar novamente",
@@ -8028,6 +8041,38 @@
   "bea831d808c58a30": "Falha ao atualizar o servidor:",
   "806f44c2bf6a1aa6": "Ferramentas do T3 Code",
   "4794fd5ae2302a97": ["Sempre permitidas: ", ["count"]],
+  "637537952d2b1f0a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "minuto",
+        "other": "minutos"
+      }
+    ]
+  ],
+  "1da20f6040c60f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "hora",
+        "other": "horas"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dia",
+        "other": "dias"
+      }
+    ]
+  ],
+  "14c0cbf099871015": "Em",
+  "449d7c48b8113f6a": "Hoje",
   "7d58eea9b7b3617b": "Não foi possível sincronizar os dados do ambiente.",
   "1f18ce565b54190e": [
     [
@@ -12367,6 +12412,8 @@
   "a8d3f1c412a28aa6": "A entrada de voz usa o primeiro microfone conectado desta lista. Um microfone com fio ou Bluetooth é adicionado pelo nome na primeira vez que você dita com ele conectado; até lá, ele fica em Outros. Deslize para a esquerda em um microfone com nome para esquecê-lo.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " de ", ["count"]],
   "a71ffae963a09dca": "Selecione uma configuração",
+  "278d44d3935722d1": ["Remover opção de adiamento ", ["number"]],
+  "acc34a308a337ee9": "Quantidade",
   "d7b41088e0164ff1": "Arraste um item para cá para ocultá-lo.",
   "e350a6fa48c9b2f8": "Arraste um item para cá.",
   "98394a42ecdf8dd7": ["Mover ", ["item"], " para antes"],

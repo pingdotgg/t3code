@@ -5,6 +5,7 @@ import {
   revokeToolApprovalWrites,
   supportsSharedSettingsSync,
 } from "@t3tools/client-runtime/state/shared-settings";
+import { sameSnoozePresets } from "@t3tools/client-runtime/state/snooze-preset-editor";
 import { runAtomCommand, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   type AgentFeedbackMode,
@@ -62,6 +63,7 @@ import {
   type ScopedMobileSettingsTarget,
   uniformMobileSetting,
 } from "./scopedServerSettings.ts";
+import { SnoozePresetsSection } from "./SnoozePresetsSection.tsx";
 import { SourceControlSections } from "./SourceControlScreens.tsx";
 
 export const SERVER_SETTINGS_TITLES: Record<ServerSettingsPage, string | Msg> = {
@@ -743,6 +745,24 @@ export function ServerSettingsScreen() {
                 m(msg("Allow agents to use the in-app preview browser.")),
               )}
             </GroupedSection>
+            {projectSelected ? null : (
+              <SnoozePresetsSection
+                presets={reference.settings.snoozePresets}
+                mixed={
+                  !pending &&
+                  displayTargets.some(
+                    (target) =>
+                      !sameSnoozePresets(
+                        target.settings.snoozePresets,
+                        reference.settings.snoozePresets,
+                      ),
+                  )
+                }
+                footer={managed("snoozePresets")}
+                disabled={disabledFor("snoozePresets")}
+                onChange={(snoozePresets) => write({ snoozePresets })}
+              />
+            )}
             {!projectSelected && autoSettleRef !== null ? (
               <GroupedSection title={m(msg("Usage limits"))}>
                 {toggle(

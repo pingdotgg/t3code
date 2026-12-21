@@ -3012,6 +3012,19 @@
   "91f39260b17d267c": "Licensmeddelande",
   "49cdf81a7cacba8c": "Juridiskt",
   "7ab6ee084822c3f4": ["Konfigurera ", ["product"]],
+  "d5110e041bd41b25": "Snooze-alternativ",
+  "95ba7b971c0adee5": "Val i varje snoozemeny. Veckodagar betyder nästa efter i dag.",
+  "66a753ad66627601": "Har passerat för i dag",
+  "39ec5f23729e7744": "Dubblett av ett alternativ ovan",
+  "63bd95277a1e654f": "Samma tid som ett alternativ ovan",
+  "7e8f4609463adb0e": ["Upp till ", ["count"], " alternativ"],
+  "3b29ab7c1f208190": "Lägg till alternativ",
+  "afdaed9cb0f89a4b": "Återställ alternativ för snooze till standard",
+  "f58ff73750aa6f7f": ["Alternativ ", ["number"]],
+  "ddeef0c04500cfb2": "När",
+  "a9d12fc831bed0a8": "Antal",
+  "dfaf91038762f8cb": "Enhet",
+  "0c37ef17d532f64e": "24-timmarstid, till exempel 08:30",
   "4167f1bf8f061fad": "Inställningarna kunde inte sparas.",
   "3de25d9875977472": "Leverantörer av versionshantering",
   "fafcf022ae34940d": "Sök igen",
@@ -7961,6 +7974,38 @@
   "bea831d808c58a30": "Serveruppdateringen misslyckades:",
   "806f44c2bf6a1aa6": "T3 Code-verktyg",
   "4794fd5ae2302a97": ["Alltid tillåtna: ", ["count"]],
+  "637537952d2b1f0a": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "minut",
+        "other": "minuter"
+      }
+    ]
+  ],
+  "1da20f6040c60f86": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "timme",
+        "other": "timmar"
+      }
+    ]
+  ],
+  "4982cc81f15d2b83": [
+    [
+      "count",
+      "plural",
+      {
+        "one": "dag",
+        "other": "dagar"
+      }
+    ]
+  ],
+  "14c0cbf099871015": "Om",
+  "449d7c48b8113f6a": "I dag",
   "7d58eea9b7b3617b": "Kunde inte synkronisera miljöns data.",
   "1f18ce565b54190e": [
     [
@@ -12268,6 +12313,8 @@
   "a8d3f1c412a28aa6": "Röstinmatning använder den första anslutna mikrofonen i listan. En trådbunden mikrofon eller Bluetooth-mikrofon läggs till med namn första gången du dikterar med den ansluten; fram till dess hamnar den under Annan. Svep åt vänster på en namngiven mikrofon för att glömma den.",
   "149b7764c5cbf7b3": [["title"], ", ", ["kind"], ", ", ["position"], " av ", ["count"]],
   "a71ffae963a09dca": "Välj en inställning",
+  "278d44d3935722d1": ["Ta bort snooze-alternativ ", ["number"]],
+  "acc34a308a337ee9": "Antal",
   "d7b41088e0164ff1": "Dra hit ett objekt för att dölja det.",
   "e350a6fa48c9b2f8": "Dra hit ett objekt.",
   "98394a42ecdf8dd7": ["Flytta ", ["item"], " tidigare"],
