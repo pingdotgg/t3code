@@ -79,6 +79,7 @@ import {
   type BotToolPolicy,
   type OrchestrationV2AppThread,
   type ProviderInstanceId,
+  TANDEM_MESSAGE_ID_PREFIX,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -2188,6 +2189,27 @@ const make = Effect.gen(function* () {
       ? Effect.fail(notActive)
       : Effect.void;
   };
+
+  /** Whether the caller's live run is doing what the user said or typed in the Tandem pill. */
+  const actsForUserThroughTandem = Effect.fn("OrchestratorMcpService.actsForUserThroughTandem")(
+    function* (parent: Pick<OrchestrationV2ThreadProjection, "thread" | "runs"> | undefined) {
+      const run =
+        parent === undefined ? undefined : ThreadManagementService.latestActiveRun(parent);
+      if (parent === undefined || run === undefined) return false;
+      const { messages } = yield* threadManagement
+        .getThreadRecords(parent.thread.id, ["messages"], {
+          messageRunIds: [run.id],
+          messageRoles: ["user"],
+        })
+        .pipe(Effect.mapError(threadManagementFailure));
+      return messages.some(
+        (message) =>
+          message.createdBy === "user" &&
+          message.creationSource === "server" &&
+          message.id.startsWith(TANDEM_MESSAGE_ID_PREFIX),
+      );
+    },
+  );
 
   // A background subagent keeps calling tools after the run that started it settles. Its
   // delegations join that latest run, whose completion cohort wakes the thread once they finish.
@@ -4952,6 +4974,9 @@ const make = Effect.gen(function* () {
         requestKey: key,
         operation: "thread-send",
       });
+      // Tandem passes on the user's own request, so the target treats it as typed there.
+      const fromUser =
+        target.thread.id !== parent?.thread.id && (yield* actsForUserThroughTandem(parent));
       const result = yield* threadManagement
         .sendToThread({
           projectId: target.thread.projectId,
@@ -4972,7 +4997,7 @@ const make = Effect.gen(function* () {
           mode,
           ...(input.freshContext ? { freshContext: true } : {}),
           ...(input.outputSchema === undefined ? {} : { outputSchema: input.outputSchema }),
-          createdBy: "agent",
+          createdBy: fromUser ? "user" : "agent",
           creationSource: "mcp",
         })
         .pipe(
