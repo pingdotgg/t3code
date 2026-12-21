@@ -159,6 +159,13 @@ const make = Effect.gen(function* () {
     const candidates = new Map<string, McpGatewayUpstream>();
     const routed = new Set<string>();
     const servers: Array<ResolvedMcpServer> = [];
+    const prior = (yield* Ref.get(bindings)).get(input.threadId);
+    // A live agent keeps an unchanged route after its grant lapses: the relay then asks for a sign-in.
+    const keepsRoute = (name: string, upstream: McpGatewayUpstream) =>
+      prior?.credentialId === input.credentialId &&
+      prior.providerInstanceId === input.providerInstanceId &&
+      prior.routed.has(name) &&
+      JSON.stringify(prior.candidates.get(name)) === JSON.stringify(upstream);
     for (const server of input.tools.servers) {
       const upstream = asUpstream(server);
       if (upstream === undefined) {
@@ -166,7 +173,7 @@ const make = Effect.gen(function* () {
         continue;
       }
       candidates.set(server.name, upstream);
-      if (!(yield* oauth.holdsToken(server))) {
+      if (!keepsRoute(server.name, upstream) && !(yield* oauth.holdsToken(server))) {
         servers.push(withoutConfiguredSecret(server));
         continue;
       }
@@ -189,13 +196,34 @@ const make = Effect.gen(function* () {
         previous.providerInstanceId === input.providerInstanceId &&
         sameUpstreams(previous, candidates, routed);
       if (same) return [undefined, map] as const;
+      // Other servers changing must not expire sessions an unchanged upstream issued to this credential.
+      const sessions = new Map<string, Set<string>>();
+      const signInRequired = new Set<string>();
+      if (
+        previous?.credentialId === input.credentialId &&
+        previous.providerInstanceId === input.providerInstanceId
+      ) {
+        for (const name of routed) {
+          const known = previous.candidates.get(name);
+          if (
+            !previous.routed.has(name) ||
+            known === undefined ||
+            JSON.stringify(known) !== JSON.stringify(candidates.get(name))
+          ) {
+            continue;
+          }
+          const ids = previous.sessions.get(name);
+          if (ids !== undefined) sessions.set(name, ids);
+          if (previous.signInRequired.has(name)) signInRequired.add(name);
+        }
+      }
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
-        sessions: new Map(),
-        signInRequired: new Set(),
+        sessions,
+        signInRequired,
         revoked: freshRevoked,
       };
       return [previous, new Map(map).set(input.threadId, binding)] as const;

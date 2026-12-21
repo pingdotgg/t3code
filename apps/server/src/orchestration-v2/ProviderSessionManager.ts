@@ -969,6 +969,33 @@ export const layerWithOptions = (
             return { mcpCredentialId: credential.config.providerSessionId, issued: true };
           }),
         );
+      /** A respawned agent process re-reads this entry, so each turn on a live session refreshes its tools. */
+      const refreshMcpTools = (threadId: ThreadId, providerInstanceId: ProviderInstanceId) =>
+        mcpPrepareLock.withLock(
+          threadId,
+          Effect.gen(function* () {
+            const existing = yield* mcpSessions.read(threadId);
+            if (existing === undefined) return;
+            const { mcpProject, tools } = yield* agentAccessSettings(threadId);
+            const routed = yield* routeThroughGateway(
+              threadId,
+              providerInstanceId,
+              existing,
+              tools,
+            );
+            // Cleared or rotated meanwhile: never bring back an ended credential.
+            if (
+              (yield* mcpSessions.read(threadId))?.providerSessionId !== existing.providerSessionId
+            )
+              return;
+            yield* mcpSessions.set({
+              ...existing,
+              mcpProject,
+              ...gatewaySignInRequiredFor(threadId),
+              tools: routed,
+            });
+          }),
+        );
       const clearMcpSession = (threadId: ThreadId, mcpCredentialId?: string) =>
         mcpCredentialId === undefined
           ? mcpSessionRegistry.revokeThread(threadId).pipe(
@@ -3767,6 +3794,7 @@ export const layerWithOptions = (
                   });
                 }
                 if (!attached) yield* agentScope.clear(input.threadId);
+                else yield* refreshMcpTools(input.threadId, existing.runtime.instanceId);
                 yield* ensureThreadAttached({
                   providerSessionId: input.providerSessionId,
                   threadId: input.threadId,
