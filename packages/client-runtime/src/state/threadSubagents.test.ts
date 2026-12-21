@@ -286,7 +286,7 @@ describe("deriveThreadTurnSubagents", () => {
     expect(sheetChildIds).toEqual([keptId]);
 
     // The mobile composer pill: gated by hasAnyThreadSubagents, counted from the turn.
-    const turn = deriveThreadTurnSubagents(projection);
+    const turn = deriveThreadTurnSubagents(projection, family);
     const pill = hasAnyThreadSubagents(family) ? resolveSubagentPillSegment(turn) : null;
     const pillChildIds = pill === null ? [] : (turn?.subagents ?? []).map((s) => s.childThreadId);
     expect(pillChildIds.filter((id) => !sheetChildIds.includes(id))).toEqual([]);
