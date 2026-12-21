@@ -15680,6 +15680,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         });
         const bgIndex = yield* store.listActiveShellIndex();
         assert.equal(bgIndex.find((entry) => entry.id === childId)?.taskOwnerThreadId, forkId);
+        const bgShell = yield* store.getThreadShell(childId);
+        assert.equal(bgShell?.taskOwnerThreadId, forkId);
         yield* sql`DELETE FROM orchestration_v2_projection_runs WHERE run_id = ${cancelledRunId}`;
         yield* sql`DELETE FROM orchestration_v2_projection_provider_threads WHERE thread_id = ${childId}`;
 

@@ -16961,15 +16961,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .map((attempt) => attempt.id),
       ],
     });
+    const latestNonQueuedRunId = projection.runs.findLast(
+      (candidate) => candidate.status !== "queued",
+    )?.id;
+    const appOwnedSubagentIds = new Set<string>(
+      projection.subagents.flatMap((task) => (task.origin === "app_owned" ? [task.id] : [])),
+    );
     const hasBackgroundWork =
-      run?.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
-      derivePendingBackgroundWork({
-        latestRun: run,
-        providerThreads: projection.providerThreads,
-        turnItems: projection.turnItems,
-        activeProviderThreadId: projection.thread.activeProviderThreadId,
-        runs: projection.runs,
-      }).length > 0;
+      (run.id === latestNonQueuedRunId &&
+        derivePendingBackgroundWork({
+          latestRun: run,
+          providerThreads: projection.providerThreads,
+          turnItems: projection.turnItems,
+          activeProviderThreadId: projection.thread.activeProviderThreadId,
+          runs: projection.runs,
+        }).length > 0) ||
+      (run.status !== "queued" &&
+        run.status !== "rolled_back" &&
+        ((providerThread.pendingBackgroundTasks ?? []).some(
+          (task) =>
+            !(task.kind === "subagent" && appOwnedSubagentIds.has(task.taskId)) &&
+            (task.runId === run.id || task.runId === undefined),
+        ) ||
+          pendingBackgroundTurnItems(projection).some(
+            (item) =>
+              !(item.type === "subagent" && item.origin === "app_owned") &&
+              (item.runId === run.id ||
+                (item.runId === null && item.providerThreadId === providerThread.id)),
+          )));
     // A failed start has no provider turn. Background work still belongs
     // to the provider thread, so Stop reaches its latest accepted turn.
     const providerTurn =
@@ -21821,7 +21840,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     }
-    const latestNonQueued = child.runs.findLast((run) => run.status !== "queued");
     const appOwnedSubagentIds = new Set<string>(
       child.subagents.flatMap((task) => (task.origin === "app_owned" ? [task.id] : [])),
     );
@@ -21832,53 +21850,103 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     });
     const isOwnedBgRun = (runId: RunId | null | undefined) =>
       runId != null ? targetRunIds.has(runId) : ownsOriginalTask;
-    const providerThreadHasForeignBackground =
-      latestNonQueued?.providerThreadId != null &&
-      (child.providerThreads.some(
-        (providerThread) =>
-          providerThread.id === latestNonQueued.providerThreadId &&
-          (providerThread.pendingBackgroundTasks ?? []).some(
-            (task) =>
-              !isOwnedBgRun(task.runId) &&
-              !(task.kind === "subagent" && appOwnedSubagentIds.has(task.taskId)),
-          ),
+    const isForeignBgTask = (
+      task: NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]>[number],
+    ) =>
+      !isOwnedBgRun(task.runId) &&
+      !(task.kind === "subagent" && appOwnedSubagentIds.has(task.taskId));
+    const isForeignBgItem = (item: (typeof bgTurnItems)[number]) =>
+      !isOwnedBgRun(item.runId) && !(item.type === "subagent" && item.origin === "app_owned");
+    const isOwnedStoppableBgTask = (
+      task: NonNullable<OrchestrationV2ProviderThread["pendingBackgroundTasks"]>[number],
+    ) =>
+      isOwnedBgRun(task.runId) &&
+      !(task.kind === "subagent" && appOwnedSubagentIds.has(task.taskId)) &&
+      !(task.kind === "subagent" && stoppedNativeTaskIds.has(task.taskId));
+    const isOwnedStoppableBgItem = (item: (typeof bgTurnItems)[number]) =>
+      isOwnedBgRun(item.runId) &&
+      !(item.type === "subagent" && item.origin === "app_owned") &&
+      !(item.type === "subagent" && stoppedNativeSubagentIds.has(item.subagentId));
+
+    const interruptedProviderThreadIds = new Set<ProviderThreadId>();
+    for (const runId of interruptedRunIds) {
+      const ptId = runsById.get(runId)?.providerThreadId;
+      if (ptId != null) interruptedProviderThreadIds.add(ptId);
+    }
+    const providerThreadHasForeignWork = (providerThreadId: ProviderThreadId) =>
+      child.runs.some(
+        (run) =>
+          isLiveRun(run) && !targetRunIds.has(run.id) && run.providerThreadId === providerThreadId,
       ) ||
-        bgTurnItems.some(
-          (item) =>
-            (item.providerThreadId === latestNonQueued.providerThreadId ||
-              (item.runId !== null &&
-                runsById.get(item.runId)?.providerThreadId === latestNonQueued.providerThreadId)) &&
-            !isOwnedBgRun(item.runId) &&
-            !(item.type === "subagent" && item.origin === "app_owned"),
-        ));
-    const ownedBackgroundTarget =
-      liveRuns.length === 0 &&
-      latestNonQueued !== undefined &&
-      targetRunIds.has(latestNonQueued.id) &&
-      !providerThreadHasForeignBackground &&
-      derivePendingBackgroundWork({
-        latestRun: latestNonQueued,
-        providerThreads: child.providerThreads.map((providerThread) => ({
-          ...providerThread,
-          pendingBackgroundTasks: providerThread.pendingBackgroundTasks?.filter(
-            (task) =>
-              isOwnedBgRun(task.runId) &&
-              !(task.kind === "subagent" && appOwnedSubagentIds.has(task.taskId)) &&
-              !(task.kind === "subagent" && stoppedNativeTaskIds.has(task.taskId)),
-          ),
-        })),
-        turnItems: bgTurnItems.filter(
-          (item) =>
-            isOwnedBgRun(item.runId) &&
-            !(item.type === "subagent" && item.origin === "app_owned") &&
-            !(item.type === "subagent" && stoppedNativeSubagentIds.has(item.subagentId)),
-        ),
-        activeProviderThreadId: child.thread.activeProviderThreadId,
-        runs: child.runs,
-      }).length > 0
-        ? latestNonQueued
-        : undefined;
-    if (ownedBackgroundTarget !== undefined && !interruptedRunIds.has(ownedBackgroundTarget.id)) {
+      child.providerThreads.some(
+        (providerThread) =>
+          providerThread.id === providerThreadId &&
+          (providerThread.pendingBackgroundTasks ?? []).some(isForeignBgTask),
+      ) ||
+      bgTurnItems.some(
+        (item) =>
+          (item.providerThreadId === providerThreadId ||
+            (item.runId !== null &&
+              runsById.get(item.runId)?.providerThreadId === providerThreadId)) &&
+          isForeignBgItem(item),
+      );
+
+    // Interrupt the latest owned non-queued run per provider thread with owned background work,
+    // even when a newer foreign run ran on another provider thread, while preserving foreign work.
+    const bgTargetByProviderThread = new Map<ProviderThreadId, OrchestrationV2Run>();
+    const registerBgTarget = (
+      providerThreadId: ProviderThreadId | null,
+      run: OrchestrationV2Run | undefined,
+    ) => {
+      if (
+        providerThreadId === null ||
+        run === undefined ||
+        run.status === "queued" ||
+        run.status === "rolled_back" ||
+        interruptedRunIds.has(run.id) ||
+        interruptedProviderThreadIds.has(providerThreadId) ||
+        providerThreadHasForeignWork(providerThreadId)
+      ) {
+        return;
+      }
+      const existing = bgTargetByProviderThread.get(providerThreadId);
+      if (existing === undefined || run.ordinal > existing.ordinal) {
+        bgTargetByProviderThread.set(providerThreadId, run);
+      }
+    };
+    const latestOwnedRunOnProviderThread = (providerThreadId: ProviderThreadId) =>
+      targetRuns.findLast(
+        (run) =>
+          run.providerThreadId === providerThreadId &&
+          run.status !== "queued" &&
+          run.status !== "rolled_back",
+      );
+
+    for (const providerThread of child.providerThreads) {
+      for (const task of providerThread.pendingBackgroundTasks ?? []) {
+        if (!isOwnedStoppableBgTask(task)) continue;
+        const run =
+          task.runId != null
+            ? runsById.get(task.runId)
+            : latestOwnedRunOnProviderThread(providerThread.id);
+        registerBgTarget(run?.providerThreadId ?? providerThread.id, run);
+      }
+    }
+    for (const item of bgTurnItems) {
+      if (!isOwnedStoppableBgItem(item)) continue;
+      const run =
+        item.runId !== null
+          ? runsById.get(item.runId)
+          : item.providerThreadId != null
+            ? latestOwnedRunOnProviderThread(item.providerThreadId)
+            : undefined;
+      registerBgTarget(run?.providerThreadId ?? item.providerThreadId ?? null, run);
+    }
+
+    for (const ownedBackgroundTarget of [...bgTargetByProviderThread.values()].toSorted(
+      (a, b) => b.ordinal - a.ordinal,
+    )) {
+      if (interruptedRunIds.has(ownedBackgroundTarget.id)) continue;
       interruptedRunIds.add(ownedBackgroundTarget.id);
       const interrupted = yield* Effect.exit(
         dispatchWithReceiptEffect({

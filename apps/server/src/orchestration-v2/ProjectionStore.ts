@@ -1905,6 +1905,7 @@ type ShellThreadRow = {
   readonly blocking_run_stop_requested: number;
   readonly blocking_run_background_wake: number;
   readonly blocking_failure_payload_json: string | null;
+  readonly blocking_task_owner_thread_id: string | null;
   readonly pending_request_payload_json: string | null;
   readonly pending_secret_request_payload_json: string | null;
   readonly pending_link_request_payload_json: string | null;
@@ -13278,16 +13279,26 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               json_extract(t.payload_json, '$.worktreePath') AS worktree_path,
               CASE
                 WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
-                  AND CASE
-                    WHEN activity.run_id IS NOT NULL THEN json_extract(activity.payload_json, '$.delegatedTaskId')
-                    ELSE json_extract(presented.payload_json, '$.delegatedTaskId')
-                  END IS NOT NULL
                 THEN (
                   SELECT owner_task.thread_id
                   FROM orchestration_v2_projection_subagents owner_task
                   WHERE owner_task.subagent_id = CASE
                     WHEN activity.run_id IS NOT NULL THEN json_extract(activity.payload_json, '$.delegatedTaskId')
-                    ELSE json_extract(presented.payload_json, '$.delegatedTaskId')
+                    WHEN NOT (
+                      presented.status = 'cancelled'
+                      AND json_extract(presented.payload_json, '$.startedAt') IS NULL
+                    ) THEN json_extract(presented.payload_json, '$.delegatedTaskId')
+                    ELSE (
+                      SELECT json_extract(r.payload_json, '$.delegatedTaskId')
+                      FROM orchestration_v2_projection_runs r
+                        INDEXED BY orchestration_v2_projection_runs_thread_ordinal_idx
+                      WHERE r.thread_id = t.thread_id
+                        AND NOT (r.status = 'queued' AND json_extract(r.payload_json, '$.queueHeld') IS 1)
+                        AND NOT (r.status = 'cancelled' AND json_extract(r.payload_json, '$.startedAt') IS NULL)
+                        AND NOT ${isSilentShellRun("r")}
+                      ORDER BY r.ordinal DESC
+                      LIMIT 1
+                    )
                   END
                     AND owner_task.origin = 'app_owned'
                     AND owner_task.thread_id <> ${indexedField("$.lineage.parentThreadId")}
@@ -13400,6 +13411,19 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ORDER BY item.updated_at DESC, item.ordinal DESC, item.turn_item_id DESC
                 LIMIT 1
               ) AS blocking_failure_payload_json,
+              CASE
+                WHEN ${indexedField("$.lineage.relationshipToParent")} = 'subagent'
+                  AND blocked.run_id IS NOT NULL
+                  AND json_extract(blocked.payload_json, '$.delegatedTaskId') IS NOT NULL
+                THEN (
+                  SELECT owner_task.thread_id
+                  FROM orchestration_v2_projection_subagents owner_task
+                  WHERE owner_task.subagent_id = json_extract(blocked.payload_json, '$.delegatedTaskId')
+                    AND owner_task.origin = 'app_owned'
+                    AND owner_task.thread_id <> ${indexedField("$.lineage.parentThreadId")}
+                  LIMIT 1
+                )
+              END AS blocking_task_owner_thread_id,
               (
                 SELECT request.payload_json
                 FROM orchestration_v2_projection_runtime_requests request
@@ -14170,6 +14194,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           row.latest_run_completed_at === null
             ? null
             : DateTime.makeUnsafe(row.latest_run_completed_at);
+        let taskOwnerThreadId =
+          row.task_owner_thread_id === null ? undefined : ThreadId.make(row.task_owner_thread_id);
         let latestRunStopRequested = row.latest_run_stop_requested === 1;
         let latestRunBackgroundWake = row.latest_run_background_wake === 1;
         let latestRunQuiet = yield* quietRunFromToolsJson(row.latest_run_quiet_tools_json);
@@ -14185,6 +14211,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (blocksQueue && blockingFailure !== null) {
             terminalFailureItem = blockingFailure;
             latestRunId = RunId.make(row.blocking_run_id);
+            if (row.activity_run_status === null) {
+              taskOwnerThreadId =
+                row.blocking_task_owner_thread_id === null
+                  ? undefined
+                  : ThreadId.make(row.blocking_task_owner_thread_id);
+            }
             latestRunStopRequested = row.blocking_run_stop_requested === 1;
             latestRunBackgroundWake = row.blocking_run_background_wake === 1;
             latestRunQuiet = false;
@@ -14231,9 +14263,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         });
         return {
           thread,
-          ...(row.task_owner_thread_id === null
-            ? {}
-            : { taskOwnerThreadId: ThreadId.make(row.task_owner_thread_id) }),
+          ...(taskOwnerThreadId === undefined ? {} : { taskOwnerThreadId }),
           ...(row.parent_task_owner_thread_id === null
             ? {}
             : { parentTaskOwnerThreadId: ThreadId.make(row.parent_task_owner_thread_id) }),
