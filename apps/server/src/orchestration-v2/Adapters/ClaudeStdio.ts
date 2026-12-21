@@ -19,7 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import { Catalog, connectStdio, makeStdioRoute, StdioRoutes } from "../../mcp/StdioMcp.ts";
-import { expandEnvironmentReferences } from "../../mcp/mcpEnvironmentReferences.ts";
+import { expandEnvironmentReferences, REFERENCE } from "../../mcp/mcpEnvironmentReferences.ts";
 import * as LaunchedChild from "../../process/launchedChild.ts";
 import * as SpawnWorker from "../../process/SpawnWorker.ts";
 import { claudeLocalSettingsDirectory } from "../../provider/Drivers/ClaudeHome.ts";
@@ -190,6 +190,9 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
   const servers = Object.entries(parsed.mcpServers).flatMap(([name, s]) => {
     if (
       !isUserServer(s) ||
+      // Claude matches expanded commands. Passing one in --settings would expose the
+      // variable's value in Claude's argv for the whole session.
+      [s.command, ...(s.args ?? [])].some((arg) => arg.search(REFERENCE) !== -1) ||
       ignored.has(name) ||
       commands.has(stringify([s.command, ...(s.args ?? [])])) ||
       Object.keys(s).some((k) => !Object.hasOwn(UserServer.fields, k))
@@ -403,10 +406,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       const current = Effect.fn("ClaudeAdapter.catalogCurrent")(function* (
         expected: string | undefined,
       ) {
-        return (
-          (yield* readMarker) === expected &&
-          (expected !== undefined || (yield* readCatalog)?.revision === revision)
-        );
+        return (yield* readMarker) === expected && (yield* readCatalog)?.revision === revision;
       });
       const forget = Effect.gen(function* () {
         if (yield* current(marker)) {
@@ -506,7 +506,8 @@ function exposesSecret(
   const secrets = [
     ...transport.args.flatMap((arg, i, args) => {
       const flag = /^--?[^=]*(?:key|token|password|secret|auth)(?:=(.*))?$/i.exec(arg);
-      return flag ? [flag[1] ?? args[i + 1]] : credentialUrl.test(arg) ? [arg] : [];
+      const value = arg.replace(/^--?[^=]+=/, "");
+      return flag ? [flag[1] ?? args[i + 1]] : credentialUrl.test(value) ? [value] : [];
     }),
     session.authorizationHeader.replace(/^Bearer /, ""),
     env.CLAUDE_CODE_SESSION_ID,
@@ -515,10 +516,8 @@ function exposesSecret(
         ? s.transport.headers.flatMap(({ value }) => [value, value.replace(/^Bearer /i, "")])
         : [],
     ) ?? []),
-    ...transport.env.flatMap(({ sensitive, value }) =>
-      sensitive || !/^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i.test(value)
-        ? [value]
-        : [],
+    ...transport.env.flatMap(({ value }) =>
+      !/^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i.test(value) ? [value] : [],
     ),
     ...Object.entries(env).flatMap(([key, s]) =>
       s && (credentialName.test(key) || credentialUrl.test(s)) ? [s] : [],

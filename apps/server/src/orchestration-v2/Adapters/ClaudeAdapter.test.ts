@@ -488,7 +488,7 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
       });`;
     const command = process.execPath;
     const url = "postgresql://user:password@host/db";
-    const args = ["-e", script, url];
+    const args = ["-e", script, "--", "--dsn=" + url];
     const open = Effect.gen(function* () {
       const routes = new StdioRoutes();
       const env = Object.entries({
@@ -496,7 +496,7 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         HEADLESS: "true",
         LOG_LEVEL: "error",
         API_KEY: "private-key",
-      }).map(([name, value]) => ({ name, value, sensitive: false }));
+      }).map(([name, value]) => ({ name, value, sensitive: true }));
       const prepared = yield* prepareClaudeStdio({
         session: makeMcpSession(ThreadId.make("thread-catalog"), {
           tools: {
@@ -543,8 +543,15 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
     const [file] = yield* fs.readDirectory(directory);
     assert.isDefined(file);
     assert.include(yield* fs.readFileString(path.join(directory, file)), '"name":"new"');
+    yield* first("tools/call");
+    yield* first("tools/list", "old");
+    assert.include(yield* fs.readFileString(path.join(directory, file)), '"name":"new"');
+    assert.isTrue(yield* fs.exists(path.join(directory, file + ".stale")));
+    const fresh = yield* open;
     for (const secret of [url, "private-key"]) {
-      yield* second("tools/list", secret);
+      yield* fresh("tools/list", "ok");
+      assert.deepEqual(yield* fs.readDirectory(directory), [file]);
+      yield* fresh("tools/list", secret);
       assert.deepEqual(yield* fs.readDirectory(directory), []);
     }
   }).pipe(Effect.provide(NodeServices.layer)),

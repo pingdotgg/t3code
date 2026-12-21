@@ -354,17 +354,19 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         Effect.timeout(startupMs),
         Effect.tap((child) =>
           Effect.gen(function* () {
-            // Only refresh lists Claude requested, on the process started for its first call.
+            // Drop unsupported pages even if Claude never requested them this session.
             let removed = false;
+            for (const method of lists.keys()) {
+              if (offers(method)) continue;
+              pending.delete(method);
+              const key = pageKey({ method });
+              if (!Object.hasOwn(pages, key)) continue;
+              unrefreshed.delete(key);
+              delete pages[key];
+              removed = true;
+            }
             for (const [method, request] of pending) {
               if (!request) continue;
-              if (!offers(method)) {
-                pending.delete(method);
-                unrefreshed.delete(pageKey(request));
-                delete pages[pageKey(request)];
-                removed = true;
-                continue;
-              }
               calls++;
               yield* Effect.tryPromise({
                 try: () => child.ask({ ...request, id: `refresh:${session}:${method}` }),
