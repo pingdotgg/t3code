@@ -99,7 +99,7 @@ import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
-import { resolveRuntimeMode } from "./delegatedTaskModes.ts";
+import { resolveRuntimeMode, taskPrompt } from "./delegatedTaskModes.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const decodeTarget = Schema.decodeUnknownEffect(OrchestratorMcpTarget);
@@ -2842,6 +2842,116 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ThreadLaunchService.ThreadLaunchService.of({
                     ...real,
                     isNonGitProject: () => Effect.succeed(false),
+                    childWorktreeRepositories: () => Effect.undefined,
+                  }),
+              }),
+            ),
+          );
+        }),
+      ),
+  );
+
+  // Past TASK_FOLDER_DEFAULT_REPOSITORIES_MAX the launch's default selection takes none,
+  // and delegate_task cannot name repositories, so a Git-root project must pass them itself.
+  it.effect(
+    "a worktree child of a Git-root project with more than 8 nested repositories gets them",
+    () =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const fileSystem = yield* FileSystem.FileSystem;
+          const git = yield* GitVcsDriver.GitVcsDriver;
+          const workspaceRoot = yield* fileSystem.realPath(
+            yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-mcp-delegate-nested-" }),
+          );
+          for (const args of [
+            ["init", "-b", "main"],
+            ["config", "user.email", "delegate@example.test"],
+            ["config", "user.name", "Delegate"],
+            ["commit", "--allow-empty", "-m", "root"],
+          ]) {
+            yield* git.execute({ operation: "delegate-nested-test", cwd: workspaceRoot, args });
+          }
+          const nested = Array.from({ length: 9 }, (_, index) => ({
+            path: `${workspaceRoot}/nested${index + 1}`,
+          }));
+          const commands: Array<OrchestrationV2ServerCommand> = [];
+          const task = makeSubagent({
+            id: taskId,
+            threadId: parentThreadId,
+            childThreadId,
+            providerInstanceId: codexInstanceId,
+            model: "gpt-5.4",
+            status: "running",
+          });
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            const result = yield* service
+              .delegateTask(scope, {
+                task: "List your folder.",
+                isolation: "worktree",
+                mode: "async",
+                clientRequestId: "worktree-git-root-many-nested",
+              })
+              .pipe(Effect.result);
+            // Refusing with a reason is also acceptable; launching silently without them is not.
+            if (Result.isFailure(result)) return;
+            const workspaceStrategy = (commands[0] as { workspaceStrategy?: object })
+              .workspaceStrategy;
+            assert.deepInclude(
+              workspaceStrategy,
+              { repositories: nested, discoveredOptional: true },
+              `the child launched without the project's nested repositories: ${JSON.stringify(workspaceStrategy)}`,
+            );
+          }).pipe(
+            Effect.provide(
+              layerOrchestratorMcp({
+                providers: [
+                  providerSnapshot({
+                    instanceId: codexInstanceId,
+                    driver: ProviderDriverKind.make("codex"),
+                    model: "gpt-5.4",
+                  }),
+                ],
+                adapterInstanceIds: [codexInstanceId],
+                wrapThreads: (real) =>
+                  ThreadManagementService.ThreadManagementService.of({
+                    ...real,
+                    hasReceipt: () => Effect.succeed(false),
+                    getThreadRecords: (threadId) =>
+                      Effect.succeed(
+                        threadId === parentThreadId
+                          ? (() => {
+                              const parent = parentProjection(commands.length > 0 ? [task] : []);
+                              return {
+                                ...parent,
+                                thread: { ...parent.thread, worktreePath: null, branch: "main" },
+                              };
+                            })()
+                          : childProjection,
+                      ),
+                    dispatch: (command) =>
+                      Effect.sync(() => {
+                        commands.push(command);
+                        return {
+                          sequence: 1,
+                          storedEvents: [subagentUpdatedEvent(1, task)],
+                        };
+                      }),
+                  }),
+                wrapProjects: (real) =>
+                  ProjectService.ProjectService.of({
+                    ...real,
+                    getById: () =>
+                      Effect.succeedSome(
+                        makeProject({ id: projectId, title: "parent", workspaceRoot }),
+                      ),
+                  }),
+                wrapThreadLaunch: (real) =>
+                  ThreadLaunchService.ThreadLaunchService.of({
+                    ...real,
+                    isNonGitProject: () => Effect.succeed(false),
+                    // What the project's task-folder plan offers for its 9 tracked repositories.
+                    childWorktreeRepositories: () => Effect.succeed(nested),
                   }),
               }),
             ),
@@ -4422,6 +4532,14 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
   });
+
+  describe("taskPrompt", () => {
+    // Providers run a prompt as a native slash command only when it starts with one.
+    it("keeps a leading slash command first when the task has a role", () => {
+      const prompt = taskPrompt({ task: "/echo-probe alpha", role: "research" });
+      assert.isTrue(prompt.startsWith("/echo-probe alpha"), JSON.stringify(prompt));
+    });
+  });
 });
 
 it.layer(layerMcpSupportBase)("OrchestratorMcpService thread lookup", (it) => {
@@ -4514,6 +4632,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       activityRunStatus: null,
       pendingBackgroundTasks: [{ taskId: "sleep-600", kind: "command", awaited: true }],
     },
+    {
+      ...shell("thread:a-archived", "project:a", false),
+      archivedAt: DateTime.makeUnsafe("2026-01-03T00:00:00Z"),
+    },
   ];
   const shellRequests: Array<ReadonlyArray<ThreadId>> = [];
   const service = layerOrchestratorMcp({
@@ -4525,15 +4647,22 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
             shells.filter(
               (thread) =>
                 (input.projectId === undefined || thread.projectId === input.projectId) &&
+                (thread.archivedAt !== null) === (input.archived === true) &&
                 (!input.liveCandidatesOnly || isLiveSubagentShell(thread)),
             ),
           ),
         getShellSnapshot: (options) => {
           const threadIds = options?.threadIds ?? shells.map((thread) => thread.id);
           shellRequests.push(threadIds);
-          return Effect.succeed(
-            makeShellSnapshot(shells.filter((thread) => threadIds.includes(thread.id))),
-          );
+          const requested = shells.filter((thread) => threadIds.includes(thread.id));
+          // As the store does, archived shells come back in `archivedThreads`.
+          return Effect.succeed({
+            ...makeShellSnapshot(requested.filter((thread) => thread.archivedAt === null)),
+            archivedThreads:
+              options?.location === "active"
+                ? []
+                : requested.filter((thread) => thread.archivedAt !== null),
+          });
         },
       }),
     wrapProjects: (real) =>
@@ -4584,6 +4713,20 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
           ],
         ],
       );
+    }).pipe(Effect.provide(service)),
+  );
+
+  it.effect("lists archived threads only when asked", () =>
+    Effect.gen(function* () {
+      const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+      const archived = yield* mcp.listThreads(client, { allProjects: true, archived: true });
+      assert.equal(archived.total, 1);
+      assert.deepStrictEqual(
+        archived.threads.map((thread) => [thread.threadId, thread.archivedAt]),
+        [["thread:a-archived", "2026-01-03T00:00:00.000Z"]],
+      );
+      const active = yield* mcp.listThreads(client, { allProjects: true });
+      assert.isFalse(active.threads.some((thread) => thread.threadId === "thread:a-archived"));
     }).pipe(Effect.provide(service)),
   );
 
@@ -4661,6 +4804,43 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService thread list", (it) => {
       );
     }).pipe(Effect.provide(paged));
   });
+
+  it.effect(
+    "keeps a page within the result budget when one row's background command is long",
+    () => {
+      const threads = [
+        {
+          ...shell("thread:long-command", "project:long", false),
+          pendingBackgroundTasks: [
+            { taskId: "shell-1", kind: "command" as const, description: "x".repeat(40_000) },
+          ],
+        },
+        shell("thread:after-long-command", "project:long", false),
+      ];
+      const long = layerOrchestratorMcp({
+        wrapThreads: (real) =>
+          ThreadManagementService.ThreadManagementService.of({
+            ...real,
+            listProjectThreads: () => Effect.succeed(threads),
+            getShellSnapshot: (options) => {
+              const threadIds = options?.threadIds ?? [];
+              return Effect.succeed(
+                makeShellSnapshot(threads.filter((thread) => threadIds.includes(thread.id))),
+              );
+            },
+          }),
+      });
+      return Effect.gen(function* () {
+        const mcp = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const page = yield* mcp.listThreads(client, { allProjects: true, limit: 1 });
+        assert.deepStrictEqual(
+          [page.threads.map((thread) => thread.threadId), page.nextCursor],
+          [["thread:long-command"], 1],
+        );
+        assert.isAtMost(Buffer.byteLength(JSON.stringify(page), "utf8"), 30_000);
+      }).pipe(Effect.provide(long));
+    },
+  );
 });
 
 describe("OrchestratorMcpService thread stop", () => {

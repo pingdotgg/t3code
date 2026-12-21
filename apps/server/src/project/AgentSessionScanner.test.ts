@@ -988,6 +988,43 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("reads cwds from short records exactly as the streaming reader does", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const prefix = "t3code-workspace-";
+        const { firstKey, lastKey, noisy, budgeted, overBudget } = yield* Effect.all({
+          firstKey: makeTempDir(prefix),
+          lastKey: makeTempDir(prefix),
+          noisy: makeTempDir(prefix),
+          budgeted: makeTempDir(prefix),
+          overBudget: makeTempDir(prefix),
+        });
+        const transcripts = {
+          duplicate: `{"cwd":${JSON.stringify(firstKey)},"cwd":${JSON.stringify(lastKey)}}\n`,
+          noisy: `\nnot json\n{"type":"summary"}\r\n${claudeSessionLine(noisy)}`,
+          // Blank lines count toward the 1,000 records read from one transcript.
+          budgeted: `${"{}\n\n".repeat(499)}{}\n${claudeSessionLine(budgeted)}`,
+          overBudget: `${"{}\n\n".repeat(500)}${claudeSessionLine(overBudget)}`,
+        };
+        for (const [name, contents] of Object.entries(transcripts)) {
+          yield* writeTranscript({
+            filePath: path.join(claudeHomePath, "projects", `-${name}`, "a.jsonl"),
+            contents,
+            mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
+          });
+        }
+
+        const result = yield* runScan({ claudeHomePath, codexHomePath });
+
+        expect(result.candidates.map((candidate) => candidate.path).toSorted()).toEqual(
+          [firstKey, noisy, budgeted].toSorted(),
+        );
+        expect(result.truncated).toBe(true);
+      }),
+    );
+
     it.effect("skips malformed transcripts without failing the scan", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -1536,6 +1573,43 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         expect(threads.map((thread) => thread.messages.map((message) => message.text))).toEqual([
           ["Earlier request", "Earlier reply", "Latest request"],
         ]);
+      }),
+    );
+
+    it.effect("counts a rewound Codex thread once in discovery and the 100-thread import", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspaceRoot = yield* makeTempDir("t3code-workspace-");
+        const dir = path.join(codexHomePath, "sessions", "2026", "08", "24");
+        const ids = Array.from(
+          { length: 100 },
+          (_, i) => `019a0000-0000-7000-8000-${String(i).padStart(12, "0")}`,
+        );
+        // A rewind starts a new rollout without deleting the first one.
+        for (const [index, id] of [ids[0]!, ...ids].entries()) {
+          const suffix = index === 0 ? `${id}_019a0000-0000-7000-8000-000000000100` : id;
+          yield* writeTranscript({
+            filePath: path.join(dir, `rollout-2026-08-24T10-00-00-${suffix}.jsonl`),
+            contents: [
+              encodeTranscriptRecord({ type: "session_meta", payload: { id, cwd: workspaceRoot } }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: `Prompt ${index}` },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - index * 1000,
+          });
+        }
+
+        const scan = yield* runScan({ claudeHomePath, codexHomePath });
+        expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([100]);
+        const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual(ids);
+        expect(threads[0]?.title).toBe("Prompt 0");
       }),
     );
 
@@ -2229,6 +2303,16 @@ describe("parseAgentSessionTranscript", () => {
             type: "queued_command",
             prompt: "<task-notification>done</task-notification>",
             commandMode: "task-notification",
+          },
+        }),
+        JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: '<agent-message from="a7997689">Subagent report</agent-message>',
+            commandMode: "prompt",
+            isMeta: true,
           },
         }),
         JSON.stringify({

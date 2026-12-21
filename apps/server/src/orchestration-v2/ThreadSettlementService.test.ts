@@ -178,6 +178,27 @@ describe("resolveAutoSettlementAt", () => {
     };
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toBeNull();
 
+    const review = { ...link, reviewTarget: true };
+    const worktree = {
+      ...thread,
+      branch: "review/pr-42",
+      worktreePath: "/reviews/pr-42",
+      branchPullRequest: null,
+    };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...worktree, pullRequests: [review] },
+      }),
+    ).toEqual(thread.latestRunCompletedAt);
+    const open = { ...persistedLink("open", at(-60_000)), number: 43 };
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: { ...worktree, pullRequests: [review, open] },
+      }),
+    ).toBeNull();
+
     // A checked-out fork can have a different local branch name.
     const branchPullRequest = { ...link, projectId: thread.projectId };
     expect(
@@ -423,6 +444,17 @@ describe("isSnoozed", () => {
     };
     expect(ThreadSettlementService.isSnoozed(thread, NOW_MS)).toBe(true);
     expect(ThreadSettlementService.resolveAutoSettlementAt(input)).toEqual(at(-DAY_MS));
+    const reopened = { ...thread, settledOverride: "active" as const };
+    expect(ThreadSettlementService.resolveAutoSettlementAt({ ...input, thread: reopened })).toEqual(
+      at(-DAY_MS),
+    );
+    expect(
+      ThreadSettlementService.resolveAutoSettlementAt({
+        ...input,
+        thread: reopened,
+        pullRequest: { state: "merged", mergedAt: DateTime.formatIso(at(-3 * DAY_MS)) },
+      }),
+    ).toBeNull();
     expect(
       ThreadSettlementService.resolveAutoSettlementAt({ ...input, pullRequest: null }),
     ).toBeNull();

@@ -690,6 +690,71 @@ describe("IdleCompactionService", () => {
     }),
   );
 
+  it.effect("waits for the turn-end checkpoint before compacting inside the lead window", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      // The run completed with under two minutes of warm cache left, so the deadline is now.
+      const data = records({ cacheExpiresInMs: MINUTE_MS });
+      let dispatches = 0;
+      const done = yield* Deferred.make<void>();
+      const tracer = Tracer.make({
+        span(options) {
+          const span = new Tracer.NativeSpan(options);
+          const end = span.end.bind(span);
+          span.end = (...args) => {
+            end(...args);
+            if (span.name === "IdleCompactionService.compactWhenDue") {
+              Deferred.doneUnsafe(done, Effect.void);
+            }
+          };
+          return span;
+        },
+      });
+      const runtimeLayer = makeIdleCompactionRuntime({
+        settings: { idleCompaction: "beforeCacheExpires" },
+        onDispatch: () => {
+          dispatches++;
+        },
+      });
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* sink.write({ events: seedEventsFromRecords(data, "lead-window") });
+        yield* outbox.enqueue([
+          {
+            id: "effect:idle-compaction-lead-capture",
+            commandId: CommandId.make("command:idle-compaction-lead-capture"),
+            threadId,
+            request: {
+              type: "checkpoint.capture",
+              runId,
+              scopeId: CheckpointScopeId.make("scope:idle-compaction-lead-capture"),
+            },
+          },
+        ]);
+        const service = yield* IdleCompactionService.make;
+        yield* service.start();
+        yield* Effect.yieldNow;
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("lead-window-completed"),
+              type: "run.updated",
+              threadId,
+              runId,
+              occurredAt: at(),
+              payload: data.runs[0]!,
+            },
+          ],
+        });
+        yield* Deferred.await(done);
+      }).pipe(Effect.provide(runtimeLayer), Effect.withTracer(tracer));
+      // Dispatching now spends the run's one idempotent command id while dispatch still treats
+      // the run as busy, so the compaction never starts once the checkpoint lands.
+      expect(dispatches).toBe(0);
+    }),
+  );
+
   // The service checks eligibility from a snapshot, then dispatches; a Snooze or Settle that
   // commits in between must not be undone by the stale /compact.
   it.effect.each([

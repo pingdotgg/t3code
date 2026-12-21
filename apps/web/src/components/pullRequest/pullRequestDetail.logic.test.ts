@@ -173,7 +173,7 @@ describe("review verdicts", () => {
 });
 
 describe("pull request timeline", () => {
-  it("keeps source order at equal instants with different UTC offsets", () => {
+  it("puts the later-listed event first at equal instants with different UTC offsets", () => {
     const commit = TIMELINE_SOURCE.commits[0]!;
     const events = buildPullRequestTimeline({
       ...TIMELINE_SOURCE,
@@ -184,7 +184,7 @@ describe("pull request timeline", () => {
         { ...commit, oid: "c", committedDate: "2026-07-02T00:01:00Z" },
       ],
     });
-    expect(events.map((e) => e.id)).toEqual(["c", "a", "b", "created"]);
+    expect(events.map((e) => e.id)).toEqual(["c", "b", "a", "created"]);
   });
   it("groups conversation sections without crossing commits or PR updates", () => {
     const events = buildPullRequestTimeline({
@@ -1122,8 +1122,9 @@ describe("samePullRequestReadExceptStamps", () => {
 });
 
 describe("shouldLoadPullRequestActivity", () => {
-  it("defers activity while viewing only the guide tab", () => {
+  it("defers activity for tabs that do not use the conversation", () => {
     expect(pullRequestTabUsesActivity("guide")).toBe(false);
+    expect(shouldLoadPullRequestActivity({ activeTab: "artifacts" })).toBe(false);
     expect(
       shouldLoadPullRequestActivity({
         activeTab: "guide",
@@ -1312,5 +1313,47 @@ describe("pullRequestLinkSubject", () => {
       excerpt: "Logs Build failed",
     });
     expect(excerpt(`${"<div>".repeat(10_000)}deep`)).toMatchObject({ excerpt: "deep" });
+  });
+
+  it("keeps task list markers in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c5",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] Ran the tests\n- [ ] Update the docs",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] Ran the tests [ ] Update the docs" });
+  });
+
+  it("does not let a task list tick decide an excerpt's direction", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-6";
+    const subject = pullRequestLinkSubject(url, {
+      comments: [
+        {
+          id: "c6",
+          kind: "issue-comment",
+          author: null,
+          body: "- [x] مراجعة",
+          createdAt: "2026-12-01T00:00:00Z",
+          url,
+          path: null,
+          reviewState: null,
+        },
+      ],
+      reviewThreads: [],
+      commits: [],
+    });
+    expect(subject).toMatchObject({ excerpt: "[x] مراجعة", direction: "rtl" });
   });
 });

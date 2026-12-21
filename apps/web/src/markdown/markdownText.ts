@@ -19,29 +19,31 @@ function replaceDirectives(
   replacement: (directive: CodexDirectiveSource) => string | undefined,
 ): string {
   if (!CODEX_DIRECTIVE.test(markdown)) return markdown;
-  let rendered = markdown;
-  const changes: Array<{ start: number; delta: number }> = [];
   const directives = codexDirectiveSources(markdown).sort(
-    (left, right) => right.start - left.start,
+    (left, right) => left.start - right.start,
   );
-  for (const directive of directives) {
-    // Consume child edits so this directive's original end and label still locate the rendered text.
-    let delta = 0;
-    while (changes.length && changes.at(-1)!.start < directive.end) {
-      delta += changes.pop()!.delta;
+  let next = 0;
+  // Renders markdown[from, to) in one pass; nested directives start after their parent and render first.
+  const render = (from: number, to: number): string => {
+    const chunks: string[] = [];
+    let cursor = from;
+    while (next < directives.length && directives[next]!.start < to) {
+      const directive = directives[next++]!;
+      chunks.push(markdown.slice(cursor, directive.start));
+      const written = render(directive.start, directive.end);
+      const delta = written.length - (directive.end - directive.start);
+      const labelOffset = markdown.indexOf("[", directive.start) + 1 - directive.start;
+      const label =
+        labelOffset > 0
+          ? written.slice(labelOffset, labelOffset + directive.label.length + delta)
+          : "";
+      chunks.push(replacement({ ...directive, label }) ?? written);
+      cursor = directive.end;
     }
-    const labelStart = markdown.indexOf("[", directive.start) + 1;
-    const label = rendered.slice(labelStart, labelStart + directive.label.length + delta);
-    const value =
-      replacement({ ...directive, label }) ??
-      rendered.slice(directive.start, directive.end + delta);
-    rendered = rendered.slice(0, directive.start) + value + rendered.slice(directive.end + delta);
-    changes.push({
-      start: directive.start,
-      delta: value.length - (directive.end - directive.start),
-    });
-  }
-  return rendered;
+    chunks.push(markdown.slice(cursor, to));
+    return chunks.join("");
+  };
+  return render(0, markdown.length);
 }
 
 /** A file citation as the Markdown link it shows as, and a follow-up as its label. */
