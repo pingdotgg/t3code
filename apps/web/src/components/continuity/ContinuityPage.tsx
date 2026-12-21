@@ -55,6 +55,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SidebarInset } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
+import { LoadingLine } from "../LoadingLine";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -216,6 +217,10 @@ function ContinuityEnvironmentBoard({
   const serverSnapshot: ContinuitySnapshotResult | null =
     activeEnvConnected && AsyncResult.isSuccess(snapshotResult) ? snapshotResult.value : null;
 
+  const snapshotPending =
+    activeEnvironment.connection.phase === "connecting" ||
+    (activeEnvConnected && AsyncResult.isInitial(snapshotResult));
+
   const envInputs: ReadonlyArray<ContinuityEnvironmentInput> = [
     {
       environmentId: activeEnvironment.environmentId,
@@ -302,12 +307,15 @@ function ContinuityEnvironmentBoard({
         <ClipboardListIcon />
         {isAuditView ? <T>Board</T> : <T>Audit</T>}
       </Button>
-      {serverSnapshot !== null ? (
-        <Button size="sm" variant="outline" onClick={() => setModeDialogOpen(true)}>
-          <SlidersHorizontalIcon />
-          <T>Mode & limits</T>
-        </Button>
-      ) : null}
+      <Button
+        size="sm"
+        variant="outline"
+        disabled={serverSnapshot === null}
+        onClick={() => setModeDialogOpen(true)}
+      >
+        <SlidersHorizontalIcon />
+        <T>Mode & limits</T>
+      </Button>
       <Button
         size="sm"
         disabled={evaluating || !activeEnvConnected || !canEvaluate}
@@ -374,246 +382,260 @@ function ContinuityEnvironmentBoard({
             </div>
           ) : null}
 
-          {merged.partialCoverage ? (
-            <Alert variant="warning">
-              <AlertTriangleIcon />
-              <AlertTitle>
-                <T>Partial coverage</T>
-              </AlertTitle>
-              <AlertDescription>
-                <T>
-                  Showing local fallback status while server continuity data is unavailable. No
-                  automatic resumes are permitted under partial coverage.
-                </T>
-              </AlertDescription>
-            </Alert>
-          ) : null}
-
-          {isAuditView ? (
-            <ContinuityAuditPanel
-              causeMetrics={auditData?.causeMetrics ?? merged.causeMetrics}
-              openEpisodes={auditData?.openEpisodes ?? merged.openEpisodes}
-              indeterminateEpisodes={
-                auditData?.indeterminateEpisodes ?? merged.indeterminateEpisodes
-              }
-              decisions={auditData?.decisions ?? []}
-              onSelectThread={(threadId) => {
-                updateSearch({ view: undefined, thread: threadId });
-                setMobileDetailOpen(true);
-              }}
-            />
+          {snapshotPending ? (
+            <LoadingLine />
           ) : (
             <>
-              <div className="max-w-full overflow-x-auto pb-1">
-                <ToggleGroup
-                  value={[activeTab]}
-                  onValueChange={(values) => {
-                    const next = values[0];
-                    if (
-                      next === "all" ||
-                      next === "can_resume" ||
-                      next === "needs_you" ||
-                      next === "waiting" ||
-                      next === "running" ||
-                      next === "closed"
-                    ) {
-                      updateSearch({ tab: next === "all" ? undefined : next });
-                    }
-                  }}
-                >
-                  {DESTINATION_TABS.map((tab) => (
-                    <Toggle key={tab} value={tab}>
-                      {tab === "all" ? <T>All</T> : m(continuityDestinationLabel(tab))}{" "}
-                      <span className="font-mono text-xs text-muted-foreground">
-                        {merged.counts[tab]}
-                      </span>
-                    </Toggle>
-                  ))}
-                </ToggleGroup>
-              </div>
+              {merged.partialCoverage ? (
+                <Alert variant="warning">
+                  <AlertTriangleIcon />
+                  <AlertTitle>
+                    <T>Partial coverage</T>
+                  </AlertTitle>
+                  <AlertDescription>
+                    <T>
+                      Showing local fallback status while server continuity data is unavailable. No
+                      automatic resumes are permitted under partial coverage.
+                    </T>
+                  </AlertDescription>
+                </Alert>
+              ) : null}
 
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(280px,36%)_minmax(0,1fr)]">
-                <aside
-                  className={
-                    mobileDetailOpen && selectedItem !== null
-                      ? "hidden rounded-lg border border-border bg-card md:block"
-                      : "rounded-lg border border-border bg-card"
+              {isAuditView ? (
+                <ContinuityAuditPanel
+                  causeMetrics={auditData?.causeMetrics ?? merged.causeMetrics}
+                  openEpisodes={auditData?.openEpisodes ?? merged.openEpisodes}
+                  indeterminateEpisodes={
+                    auditData?.indeterminateEpisodes ?? merged.indeterminateEpisodes
                   }
-                >
-                  <div className="flex flex-col gap-2 border-b border-border p-3">
-                    <Input
-                      type="search"
-                      value={search.q ?? ""}
-                      onChange={(event) => updateSearch({ q: event.target.value || undefined })}
-                      placeholder={gt`Search threads`}
-                      aria-label={gt`Search threads`}
-                    />
-                    <Select
-                      value={search.project ?? "__all__"}
-                      onValueChange={(value) =>
-                        updateSearch({
-                          project:
-                            value === "__all__" || typeof value !== "string" ? undefined : value,
-                        })
+                  decisions={auditData?.decisions ?? []}
+                  onSelectThread={(threadId) => {
+                    updateSearch({ view: undefined, thread: threadId });
+                    setMobileDetailOpen(true);
+                  }}
+                />
+              ) : (
+                <>
+                  <div className="max-w-full overflow-x-auto pb-1">
+                    <ToggleGroup
+                      value={[activeTab]}
+                      onValueChange={(values) => {
+                        const next = values[0];
+                        if (
+                          next === "all" ||
+                          next === "can_resume" ||
+                          next === "needs_you" ||
+                          next === "waiting" ||
+                          next === "running" ||
+                          next === "closed"
+                        ) {
+                          updateSearch({ tab: next === "all" ? undefined : next });
+                        }
+                      }}
+                    >
+                      {DESTINATION_TABS.map((tab) => (
+                        <Toggle key={tab} value={tab}>
+                          {tab === "all" ? <T>All</T> : m(continuityDestinationLabel(tab))}{" "}
+                          <span className="font-mono text-xs text-muted-foreground">
+                            {merged.counts[tab]}
+                          </span>
+                        </Toggle>
+                      ))}
+                    </ToggleGroup>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(280px,36%)_minmax(0,1fr)]">
+                    <aside
+                      className={
+                        mobileDetailOpen && selectedItem !== null
+                          ? "hidden rounded-lg border border-border bg-card md:block"
+                          : "rounded-lg border border-border bg-card"
                       }
                     >
-                      <SelectTrigger aria-label={gt`Project`}>
-                        <SelectValue>
-                          {selectedProjectId === null
-                            ? gt`All projects`
-                            : (envProjects.find((project) => project.id === selectedProjectId)
-                                ?.title ?? gt`All projects`)}
-                        </SelectValue>
-                      </SelectTrigger>
-                      <SelectPopup>
-                        <SelectItem value="__all__">
-                          <T>All projects</T>
-                        </SelectItem>
-                        {envProjects.map((project) => (
-                          <SelectItem key={project.id} value={project.id}>
-                            {project.title}
-                          </SelectItem>
-                        ))}
-                      </SelectPopup>
-                    </Select>
+                      <div className="flex flex-col gap-2 border-b border-border p-3">
+                        <Input
+                          type="search"
+                          value={search.q ?? ""}
+                          onChange={(event) => updateSearch({ q: event.target.value || undefined })}
+                          placeholder={gt`Search threads`}
+                          aria-label={gt`Search threads`}
+                        />
+                        <Select
+                          value={search.project ?? "__all__"}
+                          onValueChange={(value) =>
+                            updateSearch({
+                              project:
+                                value === "__all__" || typeof value !== "string"
+                                  ? undefined
+                                  : value,
+                            })
+                          }
+                        >
+                          <SelectTrigger aria-label={gt`Project`}>
+                            <SelectValue>
+                              {selectedProjectId === null
+                                ? gt`All projects`
+                                : (envProjects.find((project) => project.id === selectedProjectId)
+                                    ?.title ?? gt`All projects`)}
+                            </SelectValue>
+                          </SelectTrigger>
+                          <SelectPopup>
+                            <SelectItem value="__all__">
+                              <T>All projects</T>
+                            </SelectItem>
+                            {envProjects.map((project) => (
+                              <SelectItem key={project.id} value={project.id}>
+                                {project.title}
+                              </SelectItem>
+                            ))}
+                          </SelectPopup>
+                        </Select>
+                      </div>
+
+                      <div className="max-h-[68vh] divide-y divide-border overflow-y-auto">
+                        {filteredItems.length === 0 ? (
+                          <div className="p-6">
+                            <Empty size="compact">
+                              <EmptyHeader>
+                                <EmptyMedia variant="icon">
+                                  <ActivityIcon />
+                                </EmptyMedia>
+                                <EmptyTitle>
+                                  <T>No threads match</T>
+                                </EmptyTitle>
+                                <EmptyDescription>
+                                  <T>Clear the filters or select another destination.</T>
+                                </EmptyDescription>
+                              </EmptyHeader>
+                            </Empty>
+                          </div>
+                        ) : (
+                          filteredItems.map((item) => {
+                            const selected =
+                              selectedItem !== null &&
+                              selectedItem.threadId === item.threadId &&
+                              selectedItem.environmentId === item.environmentId;
+                            return (
+                              <button
+                                key={`${item.environmentId}:${item.threadId}`}
+                                type="button"
+                                aria-current={selected ? "true" : undefined}
+                                className={
+                                  selected
+                                    ? "flex w-full flex-col gap-1.5 bg-accent/60 px-4 py-3 text-left"
+                                    : "flex w-full flex-col gap-1.5 px-4 py-3 text-left hover:bg-accent/30"
+                                }
+                                onClick={() => {
+                                  updateSearch({ thread: item.threadId });
+                                  setMobileDetailOpen(true);
+                                }}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <Badge
+                                    variant={destinationToneVariant(item.destination)}
+                                    size="sm"
+                                  >
+                                    {m(continuityDestinationLabel(item.destination))}
+                                  </Badge>
+                                  <span className="truncate text-xs text-muted-foreground">
+                                    {item.projectName ?? item.environmentLabel}
+                                  </span>
+                                </div>
+                                <span className="line-clamp-1 text-sm font-medium text-foreground">
+                                  {item.title}
+                                </span>
+                                <span className="line-clamp-1 text-xs text-muted-foreground">
+                                  {m(continuityReasonLabel(item.primaryReason))}
+                                </span>
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    </aside>
+
+                    <section
+                      className={
+                        mobileDetailOpen && selectedItem !== null
+                          ? "rounded-lg border border-border bg-card"
+                          : "hidden rounded-lg border border-border bg-card md:block"
+                      }
+                    >
+                      {selectedItem === null ? (
+                        <div className="p-8">
+                          <Empty size="compact">
+                            <EmptyHeader>
+                              <EmptyMedia variant="icon">
+                                <ActivityIcon />
+                              </EmptyMedia>
+                              <EmptyTitle>
+                                <T>Select a thread</T>
+                              </EmptyTitle>
+                              <EmptyDescription>
+                                <T>
+                                  Inspect stop reason, contract, workspace isolation, and audit
+                                  history.
+                                </T>
+                              </EmptyDescription>
+                            </EmptyHeader>
+                          </Empty>
+                        </div>
+                      ) : (
+                        <ContinuityDetail
+                          key={`${selectedItem.environmentId}:${selectedItem.threadId}`}
+                          item={selectedItem}
+                          config={serverSnapshot?.config ?? null}
+                          onBack={() => setMobileDetailOpen(false)}
+                          onRefresh={handleRefresh}
+                          onContractSaved={(threadId) => {
+                            updateSearch({ thread: threadId });
+                            handleRefresh();
+                          }}
+                        />
+                      )}
+                    </section>
                   </div>
 
-                  <div className="max-h-[68vh] divide-y divide-border overflow-y-auto">
-                    {filteredItems.length === 0 ? (
-                      <div className="p-6">
-                        <Empty size="compact">
-                          <EmptyHeader>
-                            <EmptyMedia variant="icon">
-                              <ActivityIcon />
-                            </EmptyMedia>
-                            <EmptyTitle>
-                              <T>No threads match</T>
-                            </EmptyTitle>
-                            <EmptyDescription>
-                              <T>Clear the filters or select another destination.</T>
-                            </EmptyDescription>
-                          </EmptyHeader>
-                        </Empty>
+                  {merged.unboundAlerts.length > 0 ? (
+                    <section className="rounded-lg border border-border bg-card">
+                      <div className="border-b border-border px-4 py-3">
+                        <h2 className="text-sm font-semibold text-foreground">
+                          <T>
+                            Unbound alerts (<Var>{merged.unboundAlerts.length}</Var>)
+                          </T>
+                        </h2>
+                        <p className="text-xs text-muted-foreground">
+                          <T>Tracked separately so each root thread counts exactly once above.</T>
+                        </p>
                       </div>
-                    ) : (
-                      filteredItems.map((item) => {
-                        const selected =
-                          selectedItem !== null &&
-                          selectedItem.threadId === item.threadId &&
-                          selectedItem.environmentId === item.environmentId;
-                        return (
-                          <button
-                            key={`${item.environmentId}:${item.threadId}`}
-                            type="button"
-                            aria-current={selected ? "true" : undefined}
-                            className={
-                              selected
-                                ? "flex w-full flex-col gap-1.5 bg-accent/60 px-4 py-3 text-left"
-                                : "flex w-full flex-col gap-1.5 px-4 py-3 text-left hover:bg-accent/30"
-                            }
-                            onClick={() => {
-                              updateSearch({ thread: item.threadId });
-                              setMobileDetailOpen(true);
-                            }}
-                          >
-                            <div className="flex items-center justify-between gap-2">
-                              <Badge variant={destinationToneVariant(item.destination)} size="sm">
-                                {m(continuityDestinationLabel(item.destination))}
+                      <div className="divide-y divide-border">
+                        {merged.unboundAlerts.map((alert) => (
+                          <div key={alert.id} className="space-y-1 px-4 py-3">
+                            <div className="flex items-center gap-2">
+                              <Badge
+                                variant={
+                                  alert.severity === "danger"
+                                    ? "error"
+                                    : alert.severity === "warn"
+                                      ? "warning"
+                                      : "info"
+                                }
+                                size="sm"
+                              >
+                                {m(continuityAlertSeverityLabel(alert.severity))}
                               </Badge>
-                              <span className="truncate text-xs text-muted-foreground">
-                                {item.projectName ?? item.environmentLabel}
+                              <span className="text-sm font-medium text-foreground">
+                                {alert.title}
                               </span>
                             </div>
-                            <span className="line-clamp-1 text-sm font-medium text-foreground">
-                              {item.title}
-                            </span>
-                            <span className="line-clamp-1 text-xs text-muted-foreground">
-                              {m(continuityReasonLabel(item.primaryReason))}
-                            </span>
-                          </button>
-                        );
-                      })
-                    )}
-                  </div>
-                </aside>
-
-                <section
-                  className={
-                    mobileDetailOpen && selectedItem !== null
-                      ? "rounded-lg border border-border bg-card"
-                      : "hidden rounded-lg border border-border bg-card md:block"
-                  }
-                >
-                  {selectedItem === null ? (
-                    <div className="p-8">
-                      <Empty size="compact">
-                        <EmptyHeader>
-                          <EmptyMedia variant="icon">
-                            <ActivityIcon />
-                          </EmptyMedia>
-                          <EmptyTitle>
-                            <T>Select a thread</T>
-                          </EmptyTitle>
-                          <EmptyDescription>
-                            <T>
-                              Inspect stop reason, contract, workspace isolation, and audit history.
-                            </T>
-                          </EmptyDescription>
-                        </EmptyHeader>
-                      </Empty>
-                    </div>
-                  ) : (
-                    <ContinuityDetail
-                      key={`${selectedItem.environmentId}:${selectedItem.threadId}`}
-                      item={selectedItem}
-                      config={serverSnapshot?.config ?? null}
-                      onBack={() => setMobileDetailOpen(false)}
-                      onRefresh={handleRefresh}
-                      onContractSaved={(threadId) => {
-                        updateSearch({ thread: threadId });
-                        handleRefresh();
-                      }}
-                    />
-                  )}
-                </section>
-              </div>
-
-              {merged.unboundAlerts.length > 0 ? (
-                <section className="rounded-lg border border-border bg-card">
-                  <div className="border-b border-border px-4 py-3">
-                    <h2 className="text-sm font-semibold text-foreground">
-                      <T>
-                        Unbound alerts (<Var>{merged.unboundAlerts.length}</Var>)
-                      </T>
-                    </h2>
-                    <p className="text-xs text-muted-foreground">
-                      <T>Tracked separately so each root thread counts exactly once above.</T>
-                    </p>
-                  </div>
-                  <div className="divide-y divide-border">
-                    {merged.unboundAlerts.map((alert) => (
-                      <div key={alert.id} className="space-y-1 px-4 py-3">
-                        <div className="flex items-center gap-2">
-                          <Badge
-                            variant={
-                              alert.severity === "danger"
-                                ? "error"
-                                : alert.severity === "warn"
-                                  ? "warning"
-                                  : "info"
-                            }
-                            size="sm"
-                          >
-                            {m(continuityAlertSeverityLabel(alert.severity))}
-                          </Badge>
-                          <span className="text-sm font-medium text-foreground">{alert.title}</span>
-                        </div>
-                        <p className="text-xs text-muted-foreground">{alert.detail}</p>
+                            <p className="text-xs text-muted-foreground">{alert.detail}</p>
+                          </div>
+                        ))}
                       </div>
-                    ))}
-                  </div>
-                </section>
-              ) : null}
+                    </section>
+                  ) : null}
+                </>
+              )}
             </>
           )}
         </div>

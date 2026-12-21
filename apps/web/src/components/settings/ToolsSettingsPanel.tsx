@@ -1170,6 +1170,8 @@ function AgentMcpServerRows({
           }
         />
       ),
+      // Holds the agent filter's place, which wraps to its own line on a phone.
+      query.error === null ? <div aria-hidden className="h-8 min-w-40 sm:h-7" /> : undefined,
     );
   }
   const names = new Set(Object.keys(configs));

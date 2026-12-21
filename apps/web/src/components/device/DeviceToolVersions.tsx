@@ -10,12 +10,14 @@ export function DeviceToolVersions({
   kind,
   owner,
   error,
+  loading = false,
 }: {
   tools: ToolVersions | undefined;
   action?: ReactNode;
   kind?: keyof ToolVersions;
   owner?: string | undefined;
   error?: string | undefined;
+  loading?: boolean;
 }) {
   const selected = kind ? tools?.[kind] : undefined;
   const version =
@@ -47,7 +49,9 @@ export function DeviceToolVersions({
             ? `v${version}`
             : selected
               ? gt`Not installed`
-              : gt`Version unknown`
+              : loading
+                ? "…"
+                : gt`Version unknown`
           : error
             ? gt`Versions unavailable`
             : gt`Versions`}

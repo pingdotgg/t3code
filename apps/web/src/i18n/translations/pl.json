@@ -18951,9 +18951,7 @@
   "f0e943bdf993c7da": "Z jego menu na pasku bocznym.",
   "96e36e0333af5535": "Dokończone wątki",
   "ce399c8daf2eb57c": "Usunięte z Dokończonych.",
-  "b248f0d328e78d43": "Wczytywanie zarchiwizowanych wątków",
   "27c561953cf60eb0": "Nie udało się wczytać zarchiwizowanych wątków",
-  "d0091af66f464127": "Sprawdzanie połączonych środowisk.",
   "a1cf50ddc345b7f3": "Przeszukaj zarchiwizowane wątki",
   "7396d44bd1e6a2d7": "Wyczyść wyszukiwanie",
   "926ffb9be24c6190": "Przeszukiwanie zarchiwizowanych wiadomości…",
@@ -21342,7 +21340,6 @@
   "63e2c8e62b42ac1e": "Szukaj licencji",
   "c25215fb0fe7b236": "Uwagi open source są niedostępne",
   "dfabc4c20ab78d41": "Żadna licencja nie pasuje do tego wyszukiwania.",
-  "a6f0345697704afa": "Wczytywanie uwag open source…",
   "b52370a0dcac31a2": "Podgląd animacji panelu powtórek",
   "1ecf552066a9867c": ["Wyślij ", ["signal"]],
   "7048eb1a797cac72": [

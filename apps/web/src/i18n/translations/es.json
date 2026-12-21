@@ -17518,9 +17518,7 @@
   "f0e943bdf993c7da": "Desde su menú en la barra lateral.",
   "96e36e0333af5535": "Hilos resueltos",
   "ce399c8daf2eb57c": "Quitado de Resueltos.",
-  "b248f0d328e78d43": "Cargando hilos archivados",
   "27c561953cf60eb0": "No se pudieron cargar los hilos archivados",
-  "d0091af66f464127": "Comprobando los entornos conectados.",
   "a1cf50ddc345b7f3": "Buscar hilos archivados",
   "7396d44bd1e6a2d7": "Borrar búsqueda",
   "926ffb9be24c6190": "Buscando mensajes archivados…",
@@ -19829,7 +19827,6 @@
   "63e2c8e62b42ac1e": "Buscar licencias",
   "c25215fb0fe7b236": "Los avisos de código abierto no están disponibles",
   "dfabc4c20ab78d41": "Ninguna licencia coincide con esa búsqueda.",
-  "a6f0345697704afa": "Cargando avisos de código abierto…",
   "b52370a0dcac31a2": "Repetir la vista previa de la animación del panel",
   "1ecf552066a9867c": ["Enviar ", ["signal"]],
   "7048eb1a797cac72": [

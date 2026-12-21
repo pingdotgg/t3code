@@ -32,6 +32,7 @@ import { readLocalApi } from "../../localApi";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { findForMessageMatch, openThreadFindOnQuery } from "../chat/threadFindStore";
+import { LoadingLine } from "../LoadingLine";
 import { RelativeTime } from "../RelativeTime";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
 import { Button } from "../ui/button";
@@ -493,25 +494,18 @@ export function ArchivedThreadsPanel() {
             </PageEmptyTiles>
           </PageEmptyState>
         </SettingsSection>
+      ) : archivedGroups.length === 0 && isLoadingArchive ? (
+        <LoadingLine />
       ) : archivedGroups.length === 0 ? (
-        <SettingsSection
-          id={isLoadingArchive ? undefined : searchableSetting("archive").id}
-          title={searchableSetting("archive").title}
-        >
+        <SettingsSection {...searchableSetting("archive")}>
           <SettingsRow
             title={
               <span className="inline-flex items-center gap-2">
-                {isLoadingArchive ? (
-                  <Spinner size="sm" tone="muted" />
-                ) : (
-                  <ArchiveIcon className="size-3.5 text-muted-foreground" />
-                )}
-                {isLoadingArchive
-                  ? gt`Loading archived threads`
-                  : gt`Could not load archived threads`}
+                <ArchiveIcon className="size-3.5 text-muted-foreground" />
+                {gt`Could not load archived threads`}
               </span>
             }
-            description={isLoadingArchive ? gt`Checking connected environments.` : archiveError}
+            description={archiveError}
           />
         </SettingsSection>
       ) : (

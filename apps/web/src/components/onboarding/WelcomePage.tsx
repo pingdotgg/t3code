@@ -89,7 +89,11 @@ import {
 import { newProjectId, randomUUID } from "../../lib/utils";
 import { agentSessionImport } from "../../state/agentSessions";
 import { readProjects, useProjects, waitForProject } from "../../state/entities";
-import { useEnvironmentIdentities, usePrimaryEnvironmentId } from "../../state/environments";
+import {
+  useEnvironment,
+  useEnvironmentIdentities,
+  usePrimaryEnvironmentId,
+} from "../../state/environments";
 import {
   managedInstanceLocks,
   managedTelemetryOffMessage,
@@ -102,12 +106,14 @@ import { environmentProvidersIgnoringCheckedAtAtom, serverEnvironment } from "..
 import {
   readEnvironmentScope,
   useEnvironmentScope,
+  useEnvironmentSessionPending,
   useEnvironmentsWithScope,
 } from "../../state/session";
 import { terminalEnvironment } from "../../state/terminal";
 import { useThreadRunningTerminalIds } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { getProviderSummary } from "../settings/providerStatus";
+import { isConfigPending } from "../settings/scopedSettings";
 import { AddProviderInstanceDialog } from "../settings/AddProviderInstanceDialog";
 import { UseLocalModelDialog } from "../settings/UseLocalModelDialog";
 import { useDesktopCliCommand } from "../settings/CliCommandSettingsRow";
@@ -164,6 +170,13 @@ export function WelcomePage({
     gt`this computer`;
   const { readyCount } = useWelcomeAgents(environmentId);
   const agentReady = readyCount > 0;
+  const environment = useEnvironment(environmentId);
+  const sessionPending = useEnvironmentSessionPending(environmentId);
+  // Until both arrive the page would claim no agents and no permissions, then jump.
+  const pending =
+    environment !== null &&
+    (isConfigPending(environment) ||
+      (environment.connection.phase === "connected" && sessionPending));
   // Projects and the phone wait for an agent, unless Settings opened the page to import projects.
   const projectsOpen = agentReady || reviewProjects;
   // The phone and `mn` on PATH belong to the primary computer, so only it offers them.
@@ -329,72 +342,82 @@ export function WelcomePage({
         {isElectron ? <WorkspacePageHeader electron /> : null}
         <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both">
           <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col px-6 pt-12 pb-8 sm:pt-20">
-            <AgentsSection
-              environmentId={environmentId}
-              label={label}
-              isPrimary={isPrimary}
-              setupInstanceId={setupInstanceId}
-              onImportSourceEnabled={() => scans[0]?.refresh()}
-            />
-            {projectsOpen ? (
-              <div id={`projects:${environmentId}`}>
-                {scanRequested ? (
-                  <ProjectsSection
-                    environmentId={environmentId}
-                    scan={scans[0]}
-                    projectImport={projectImport}
-                    isImporting={isImporting}
-                    initiallyReviewing={reviewProjects}
-                  />
-                ) : (
-                  <FindProjectsSection
-                    environmentId={environmentId}
-                    disabled={isImporting}
-                    onFind={() => setScanRequested(true)}
-                  />
-                )}
-              </div>
-            ) : null}
-            {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
-            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
-              {projectsOpen ? (
-                <span />
-              ) : (
-                <span className="text-sm text-muted-foreground/60">
-                  {gt`Projects · after your first agent is ready`}
-                </span>
-              )}
-              <div className="flex items-center gap-3">
-                {onCancel === undefined ? null : (
-                  <InlineButton tone="muted" disabled={isImporting} onClick={onCancel}>
-                    <T context="verb, leaves without importing">Back</T>
-                  </InlineButton>
-                )}
-                {agentReady ? null : (
-                  <InlineButton tone="muted" disabled={isImporting} onClick={start}>
-                    <T>Start without an agent</T>
-                  </InlineButton>
-                )}
-                <Button disabled={!agentReady || isImporting} onClick={start}>
-                  {isImporting
-                    ? selected.length > 0
-                      ? gt`Importing…`
-                      : gt`Starting…`
-                    : newCount > 0
-                      ? gt`${plural(
-                          { count: newCount },
-                          {
-                            one: part`Import ${{ count: newCount }} project and start`,
-                            other: part`Import ${{ count: newCount }} projects and start`,
-                          },
-                        )}`
-                      : selected.length > 0
-                        ? gt`Import threads and start`
-                        : gt({ context: "verb, finishes setup" })`Start`}
-                </Button>
-              </div>
-            </div>
-            <TelemetryNotice environmentId={environmentId} />
+            {pending ? (
+              <p role="status" className="text-2xl font-semibold text-muted-foreground">
+                <T>
+                  Checking <Var>{label}</Var>…
+                </T>
+              </p>
+            ) : (
+              <>
+                <AgentsSection
+                  environmentId={environmentId}
+                  label={label}
+                  isPrimary={isPrimary}
+                  setupInstanceId={setupInstanceId}
+                  onImportSourceEnabled={() => scans[0]?.refresh()}
+                />
+                {projectsOpen ? (
+                  <div id={`projects:${environmentId}`}>
+                    {scanRequested ? (
+                      <ProjectsSection
+                        environmentId={environmentId}
+                        scan={scans[0]}
+                        projectImport={projectImport}
+                        isImporting={isImporting}
+                        initiallyReviewing={reviewProjects}
+                      />
+                    ) : (
+                      <FindProjectsSection
+                        environmentId={environmentId}
+                        disabled={isImporting}
+                        onFind={() => setScanRequested(true)}
+                      />
+                    )}
+                  </div>
+                ) : null}
+                {projectsOpen && showPhone ? <PhoneSection environmentId={environmentId} /> : null}
+                <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+                  {projectsOpen ? (
+                    <span />
+                  ) : (
+                    <span className="text-sm text-muted-foreground/60">
+                      {gt`Projects · after your first agent is ready`}
+                    </span>
+                  )}
+                  <div className="flex items-center gap-3">
+                    {onCancel === undefined ? null : (
+                      <InlineButton tone="muted" disabled={isImporting} onClick={onCancel}>
+                        <T context="verb, leaves without importing">Back</T>
+                      </InlineButton>
+                    )}
+                    {agentReady ? null : (
+                      <InlineButton tone="muted" disabled={isImporting} onClick={start}>
+                        <T>Start without an agent</T>
+                      </InlineButton>
+                    )}
+                    <Button disabled={!agentReady || isImporting} onClick={start}>
+                      {isImporting
+                        ? selected.length > 0
+                          ? gt`Importing…`
+                          : gt`Starting…`
+                        : newCount > 0
+                          ? gt`${plural(
+                              { count: newCount },
+                              {
+                                one: part`Import ${{ count: newCount }} project and start`,
+                                other: part`Import ${{ count: newCount }} projects and start`,
+                              },
+                            )}`
+                          : selected.length > 0
+                            ? gt`Import threads and start`
+                            : gt({ context: "verb, finishes setup" })`Start`}
+                    </Button>
+                  </div>
+                </div>
+                <TelemetryNotice environmentId={environmentId} />
+              </>
+            )}
           </div>
         </div>
       </div>

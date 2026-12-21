@@ -1023,6 +1023,7 @@ function DeviceIntegrationControls({
             <DeviceToolVersions
               action={versionActions("hub")}
               kind="hub"
+              loading={!loaded}
               tools={state.hosts.find((host) => host.kind === "local")?.tools}
             />
           </T>
@@ -1062,6 +1063,7 @@ function DeviceIntegrationControls({
             <DeviceToolVersions
               action={versionActions("agent")}
               kind="agent"
+              loading={!loaded}
               tools={state.hosts.find((host) => host.kind === "local")?.tools}
             />
           </T>

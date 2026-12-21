@@ -17583,9 +17583,7 @@
   "f0e943bdf993c7da": "Depuis son menu dans la barre latérale.",
   "96e36e0333af5535": "Fils clos",
   "ce399c8daf2eb57c": "Retiré de Clos.",
-  "b248f0d328e78d43": "Chargement des fils archivés",
   "27c561953cf60eb0": "Impossible de charger les fils archivés",
-  "d0091af66f464127": "Vérification des environnements connectés.",
   "a1cf50ddc345b7f3": "Rechercher dans les fils archivés",
   "7396d44bd1e6a2d7": "Effacer la recherche",
   "926ffb9be24c6190": "Recherche dans les messages archivés…",
@@ -19908,7 +19906,6 @@
   "63e2c8e62b42ac1e": "Rechercher des licences",
   "c25215fb0fe7b236": "Les mentions open source ne sont pas disponibles",
   "dfabc4c20ab78d41": "Aucune licence ne correspond à cette recherche.",
-  "a6f0345697704afa": "Chargement des mentions open source…",
   "b52370a0dcac31a2": "Rejouer l’aperçu de l’animation du panneau",
   "1ecf552066a9867c": ["Envoyer ", ["signal"]],
   "7048eb1a797cac72": [

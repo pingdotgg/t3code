@@ -22,6 +22,7 @@ import {
   type ThirdPartyLicenseEntry,
 } from "@t3tools/shared/thirdPartyLicenses";
 
+import { LoadingLine } from "../LoadingLine";
 import { Button } from "../ui/button";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
@@ -272,6 +273,14 @@ export function OpenSourceLicensesPanel() {
         })
       : null;
 
+  if (manifest === null && errorMessage === null) {
+    return (
+      <SettingsPageContainer>
+        <LoadingLine />
+      </SettingsPageContainer>
+    );
+  }
+
   return (
     <SettingsPageContainer>
       <SettingsSection
@@ -311,11 +320,7 @@ export function OpenSourceLicensesPanel() {
           </div>
         ) : errorMessage !== null ? (
           <LicenseManifestError message={errorMessage} onRetry={retry} />
-        ) : (
-          <p className="px-3 py-5 text-sm/6 text-muted-foreground sm:px-4">
-            <T>Loading open-source notices…</T>
-          </p>
-        )}
+        ) : null}
       </SettingsSection>
     </SettingsPageContainer>
   );

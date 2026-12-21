@@ -1,9 +1,13 @@
+import { useAtomValue } from "@effect/atom-react";
 import { EnvironmentId } from "@t3tools/contracts";
 import { Link } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
 import { FolderOpenIcon, FolderPlusIcon, LayersIcon } from "lucide-react";
+import { useState } from "react";
 
 import { openCommandPalette } from "../../commandPaletteBus";
+import { allReachableShellsLiveAtom } from "../../state/shell";
+import { LoadingLine } from "../LoadingLine";
 import { PageEmptyState } from "../PageEmptyState";
 import { Button } from "../ui/button";
 import { ProjectActionsSettings } from "./ProjectActionsSettings";
@@ -20,7 +24,10 @@ import { textDirection } from "~/textDirection";
 
 export function ProjectsSettings() {
   const gt = useGT();
-  const { search: value, scope, selectScope, groups } = useSettingsScope();
+  const { search: value, scope, selectScope, groups, configPending } = useSettingsScope();
+  const projectsReady = useAtomValue(allReachableShellsLiveAtom);
+  const [drawn, setDrawn] = useState(false);
+  if (!drawn && !configPending && (projectsReady || groups.length > 0)) setDrawn(true);
   const unavailable =
     scope.kind === "unavailable" ? (
       <SettingsPageContainer>
@@ -57,6 +64,10 @@ export function ProjectsSettings() {
         />
       ) : unavailable ? (
         unavailable
+      ) : !drawn ? (
+        <SettingsPageContainer>
+          <LoadingLine />
+        </SettingsPageContainer>
       ) : (
         <SettingsPageContainer className="min-h-full">
           <div className="flex flex-1 flex-col justify-center gap-4">

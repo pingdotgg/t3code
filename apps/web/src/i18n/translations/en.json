@@ -17315,9 +17315,7 @@
   "f0e943bdf993c7da": "From its menu in the sidebar.",
   "96e36e0333af5535": "Settled threads",
   "ce399c8daf2eb57c": "Cleared from Settled.",
-  "b248f0d328e78d43": "Loading archived threads",
   "27c561953cf60eb0": "Could not load archived threads",
-  "d0091af66f464127": "Checking connected environments.",
   "a1cf50ddc345b7f3": "Search archived threads",
   "7396d44bd1e6a2d7": "Clear search",
   "926ffb9be24c6190": "Searching archived messages…",
@@ -19599,7 +19597,6 @@
   "63e2c8e62b42ac1e": "Search licenses",
   "c25215fb0fe7b236": "Open-source notices are unavailable",
   "dfabc4c20ab78d41": "No licenses match that search.",
-  "a6f0345697704afa": "Loading open-source notices…",
   "b52370a0dcac31a2": "Replay panel animation preview",
   "1ecf552066a9867c": ["Send ", ["signal"]],
   "7048eb1a797cac72": [

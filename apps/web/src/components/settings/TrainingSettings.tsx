@@ -313,13 +313,13 @@ function EnvironmentTrainingSettings({
             </Badge>
           </div>
 
-          {capabilities ? (
-            <p className="truncate font-mono text-xs text-muted-foreground">
+          <p className="min-h-lh truncate font-mono text-xs text-muted-foreground">
+            {capabilities ? (
               <T>
                 Storage: <Var>{capabilities.activeStorageDir}</Var>
               </T>
-            </p>
-          ) : null}
+            ) : null}
+          </p>
 
           {mlxBackend && !mlxBackend.available && mlxBackend.unavailableReason ? (
             <Alert variant="warning">
