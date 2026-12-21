@@ -5217,7 +5217,19 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
+    checks: credentialCached((input) =>
+      Effect.gen(function* () {
+        const key = refCacheKey(input);
+        if (!(yield* Cache.has(checksCache, key))) {
+          // GitHub and Azure detail include the same checks, so checks asked for while it loads wait
+          // for it. A refresh changes the key, so they never wait for a read from before it.
+          const { api } = yield* requireProject(input);
+          if (api.kind === "github" || api.kind === "azure-devops")
+            yield* Effect.exit(Cache.getOption(detailCache, key));
+        }
+        return yield* Cache.get(checksCache, key);
+      }),
+    ),
     pollsChecks: (kind) =>
       registry
         .loaded()
