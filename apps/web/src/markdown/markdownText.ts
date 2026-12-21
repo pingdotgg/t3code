@@ -19,7 +19,7 @@ export function scriptNumber(tagName: string, text: string): string | null {
   const tag = tagName.toLowerCase();
   // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too.
   if (tag !== "sup" && tag !== "sub") return null;
-  if (!/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(text)) return null;
+  if (!/^\s*(?:[+−-]?\d+[+−-]?|[+−-])\s*$/u.test(text)) return null;
   const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
   return text
     .replace(/\+/gu, plus)

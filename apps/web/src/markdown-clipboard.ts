@@ -1019,7 +1019,9 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     const scripted = elementScriptNumber(element, element.textContent ?? "");
     if (scripted !== null) {
-      parts.push(scripted);
+      parts.push(
+        preformatted ? preformattedCellText(scripted) : scripted.replaceAll("\u00a0", CELL_NBSP),
+      );
       continue;
     }
     if (element.tagName === "BR") {
