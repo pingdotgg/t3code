@@ -136,6 +136,7 @@ import {
   deriveThreadPendingBackgroundTasks,
   deriveThreadStructureRuntime,
   limitRecoveryOwnsSnooze,
+  threadLimitNoticeResetAt,
 } from "@t3tools/client-runtime/state/thread-execution";
 import {
   resolveWorkflowOpening,
@@ -271,6 +272,10 @@ import {
   type SideChatParentPanel,
 } from "~/lib/sideChatPane";
 import { useOwnerWindow } from "~/lib/ownerWindow";
+import {
+  lockSelectionDuringTimelineDrag,
+  TIMELINE_SELECTION_DRAG_LOCK_CLASS,
+} from "~/lib/timelineSelectionDragLock";
 import { useThreadPopoutStore } from "~/threadPopoutStore";
 import {
   NO_PROVIDER_MODEL_SELECTION,
@@ -283,7 +288,7 @@ import {
   useClientSettingsHydrated,
   useEnvironmentSettings,
 } from "../hooks/useSettings";
-import { useDeadlinePassed, useNowAfterDeadlines } from "../hooks/useDeadline";
+import { useDeadlinePassed, useNowAfter, useNowAfterDeadlines } from "../hooks/useDeadline";
 import { usePanelAnimationSettings, usePanelPresence } from "../panelAnimations";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useWorktreeRepositoryChoices } from "../hooks/useWorktreeRepositoryChoices";
@@ -333,7 +338,7 @@ import {
 import { chatGitStatusAtom, NO_CHAT_GIT_STATUS_ATOM, vcsEnvironment } from "../state/vcs";
 import {
   type EnvironmentPresentation,
-  useEnvironment,
+  useEnvironmentLabel,
   useEnvironmentProvidersIgnoringCheckedAt,
   useEnvironments,
   usePrimaryEnvironment,
@@ -1161,7 +1166,7 @@ export default function ChatView(props: ChatViewProps) {
         );
   // A linked environment's agent may have delegated this thread from there.
   const delegatedFrom = activeThread?.delegatedFrom ?? null;
-  const delegatedFromEnvironment = useEnvironment(delegatedFrom?.environmentId ?? null);
+  const delegatedFromLabel = useEnvironmentLabel(delegatedFrom?.environmentId ?? null);
   const delegatedFromRef =
     delegatedFrom === null
       ? null
@@ -1231,9 +1236,9 @@ export default function ChatView(props: ChatViewProps) {
     const parentRef = delegatedFromRef;
     return {
       title: delegatedFromTitle ?? delegatedFrom.title,
-      environmentLabel: delegatedFromEnvironment?.label ?? activeThread?.linkOrigin?.label ?? "",
+      environmentLabel: delegatedFromLabel ?? activeThread?.linkOrigin?.label ?? "",
       // Only an environment this client is connected to can open the parent.
-      ...(delegatedFromEnvironment === null
+      ...(delegatedFromLabel === null
         ? {}
         : {
             open: (): void => {
@@ -1331,10 +1336,18 @@ export default function ChatView(props: ChatViewProps) {
     serverRuntime?.status === "failed" && serverRuntime.lastErrorClass === "usage_limit"
       ? (activeThreadShell?.latestRun ?? null)
       : null;
+  const snoozedUntilMs = activeThreadShell?.snoozedUntil
+    ? Date.parse(activeThreadShell.snoozedUntil)
+    : null;
+  const limitRecoveryNowMs = useNowAfter(snoozedUntilMs);
+  const limitRecoveryResetAt =
+    limitRecoveryRun === null || activeThreadShell === null
+      ? null
+      : threadLimitNoticeResetAt(activeThreadShell, limitRecoveryNowMs);
   // The recovery banner offers Wake now for a snooze it set.
   const limitRecoveryHoldsSnooze = limitRecoveryOwnsSnooze({
     runId: limitRecoveryRun?.runId,
-    resetAt: serverRuntime?.usageLimitResetAt,
+    resetAt: limitRecoveryResetAt,
     recovery: activeThreadShell?.limitRecovery,
     snoozedUntil: activeThreadShell?.snoozedUntil,
   });
@@ -3167,8 +3180,12 @@ export default function ChatView(props: ChatViewProps) {
       ? {
           runId: limitRecoveryRun.runId,
           errorCode: serverRuntime?.lastErrorCode ?? null,
-          resetAt: serverRuntime?.usageLimitResetAt ?? null,
-          stoppedAt: limitRecoveryRun.completedAt ?? activeThreadShell.updatedAt,
+          resetAt: limitRecoveryResetAt,
+          isRetry: limitRecoveryResetAt !== (activeThreadShell.runtime?.usageLimitResetAt ?? null),
+          stoppedAt:
+            limitRecoveryRun.completedAt ??
+            limitRecoveryRun.requestedAt ??
+            activeThreadShell.updatedAt,
           settled: activeThreadShell.settledOverride === "settled",
           requestPending: pendingApprovals.length > 0 || pendingUserInputs.length > 0,
           recovery: activeThreadShell.limitRecovery ?? null,
@@ -3558,11 +3575,12 @@ export default function ChatView(props: ChatViewProps) {
       composerDraftTarget,
       setThreadError,
     });
+  const canForkInView = !embedded || sideThreadKind === "side-chat";
   const forkEnabled = Boolean(
     activeThread &&
     canRunThreadCommand &&
     canOperateThread &&
-    !embedded &&
+    canForkInView &&
     !activeEnvironmentUnavailable,
   );
   const forkTargetAtom = environmentThreadDetails.latestForkTargetAtom(
@@ -3863,6 +3881,7 @@ export default function ChatView(props: ChatViewProps) {
           threadId={activeThread.id}
           optimisticMessages={optimisticUserMessages}
           editingRunId={queuedRunEdit.editingRunId}
+          isSavingEdit={queuedRunEdit.isSaving}
           workspaceMissing={missingWorkspace !== null}
           editBlockedReason={queuedRunEditBlockedReason(
             { openQuestionCount: pendingUserInputs.length },
@@ -4213,7 +4232,7 @@ export default function ChatView(props: ChatViewProps) {
               activeThreadLinkOrigin={
                 activeThreadShell?.linkOrigin == null
                   ? null
-                  : (delegatedFromEnvironment?.label ?? activeThreadShell.linkOrigin.label)
+                  : (delegatedFromLabel ?? activeThreadShell.linkOrigin.label)
               }
               activeProject={activeProject ?? null}
               parentThreadLink={headerParentThreadLink}
@@ -4274,6 +4293,10 @@ export default function ChatView(props: ChatViewProps) {
             />
             <div
               {...conversationArea}
+              onPointerDownCapture={(event) => {
+                if (!event.isPrimary || event.button !== 0) return;
+                lockSelectionDuringTimelineDrag(composerOverlayElement, view);
+              }}
               className="relative flex min-h-0 flex-1 flex-col bg-background"
             >
               <WorkspaceMutationIdContext value={workspaceMutationId}>
@@ -4359,9 +4382,7 @@ export default function ChatView(props: ChatViewProps) {
                   displayThreadKey={displayedTimelineKey}
                   announceTurnStatus={!isProviderSubagent}
                   onOpenToolDiff={parentPanel?.openToolDiff ?? onOpenToolDiffStable}
-                  {...(!embedded || sideThreadKind === "side-chat"
-                    ? { onForkFromRun: onForkFromRunStable }
-                    : {})}
+                  {...(canForkInView ? { onForkFromRun: onForkFromRunStable } : {})}
                   onOpenThread={onOpenRelatedThreadStable}
                   subagentRequests={subagentRequests}
                   parentThreadLink={parentThreadLink}
@@ -4419,11 +4440,12 @@ export default function ChatView(props: ChatViewProps) {
               }}
               inert={isRevertingCheckpoint}
               data-chat-composer-overlay="true"
-              className={
+              className={cn(
+                TIMELINE_SELECTION_DRAG_LOCK_CLASS,
                 isDraftHeroState
                   ? "pointer-events-none absolute inset-0 z-20 flex flex-col before:basis-[max(0px,calc(50%-5rem))] *:shrink-0 [@media(max-height:34rem)]:before:basis-[max(0px,calc(100%-12rem))]"
-                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2"
-              }
+                  : "pointer-events-none absolute inset-x-0 bottom-0 z-20 pt-1.5 sm:pt-2",
+              )}
             >
               <div ref={draftHeroTransitionGroupRef} className="chat-composer-lane w-full">
                 <div

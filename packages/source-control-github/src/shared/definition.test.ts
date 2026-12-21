@@ -69,6 +69,25 @@ describe("GitHub change request URLs", () => {
   });
 });
 
+describe("GitHub commit URLs", () => {
+  const parseCommit = (url: string) => definition.parseCommitUrl(new URL(url), false);
+
+  it("reads pull request changes commit URLs and rejects ranges or files paths", () => {
+    const sha = "0123456789abcdef0123456789abcdef01234567";
+    expect(parseCommit(`https://github.com/t3tools/t3code/pull/42/changes/${sha}`)).toEqual({
+      host: "github.com",
+      repository: "t3tools/t3code",
+      sha,
+    });
+    for (const url of [
+      `https://github.com/t3tools/t3code/pull/42/changes/${sha}..${sha}`,
+      `https://github.com/t3tools/t3code/pull/42/files/${sha}`,
+    ]) {
+      expect(parseCommit(url), url).toBeNull();
+    }
+  });
+});
+
 describe("GitHub CLI commands", () => {
   it("recognizes shell pull request creates, including gh's `new` alias", () => {
     for (const command of ["gh pr create --fill", "gh pr new --fill"]) {
@@ -115,9 +134,12 @@ describe("GitHub media URLs", () => {
       fetchUrl: "https://raw.githubusercontent.com/owner/repo/main/docs/shot.png",
       fileName: "shot.png",
     });
-    expect(media("https://github.com/owner/repo/assets/45952064/1a1842fb")?.fetchUrl).toBe(
-      "https://github.com/owner/repo/assets/45952064/1a1842fb",
-    );
+    expect(media("https://github.com/owner/repo/assets/45952064/1a1842fb")).toEqual({
+      fetchUrl: "https://github.com/owner/repo/assets/45952064/1a1842fb",
+      fileName: "1a1842fb",
+      kind: "unknown",
+      immutable: true,
+    });
     expect(media("https://media.githubusercontent.com/media/owner/repo/main/a.mp4")).toEqual({
       fetchUrl: "https://media.githubusercontent.com/media/owner/repo/main/a.mp4",
       fileName: "a.mp4",
