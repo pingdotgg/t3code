@@ -255,6 +255,24 @@ describe("thread execution presentation", () => {
       lastErrorClass: null,
     });
     expect(deriveResumableRunId(providerError, deriveThreadRuntime(providerError))).toBeNull();
+    const idleProviderError = {
+      ...providerError,
+      runs: [failed],
+    };
+    expect(deriveThreadRuntime(idleProviderError)).toMatchObject({
+      status: "failed",
+      lastErrorClass: "provider_error",
+    });
+    expect(deriveResumableRunId(idleProviderError, deriveThreadRuntime(idleProviderError))).toBe(
+      failed.id,
+    );
+    const heldQueuedProviderError = {
+      ...providerError,
+      runs: [failed, { ...queued, queueHeld: true }],
+    };
+    expect(
+      deriveResumableRunId(heldQueuedProviderError, deriveThreadRuntime(heldQueuedProviderError)),
+    ).toBeNull();
     const workspaceMissing = {
       ...projection,
       turnItems: [
