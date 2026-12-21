@@ -144,11 +144,20 @@ export function useSettingsEnvironmentFilter() {
       ),
     [availableTargets, selectedIds],
   );
-  const configPending = isSettingsConfigPending(
-    environments.filter(
-      ({ environmentId }) => selectedIds === null || selectedIds.has(environmentId),
-    ),
+  const selectedEnvironments = environments.filter(
+    ({ environmentId }) => selectedIds === null || selectedIds.has(environmentId),
   );
+  const configPending = isSettingsConfigPending(selectedEnvironments);
+  // A selected project waits only for its own environments, whatever state the others are in.
+  const projectMembers = projectGroups.find((group) => group.key === selectedProjectKey)?.members;
+  const scopeConfigPending =
+    selectedProjectKey === null
+      ? configPending
+      : isSettingsConfigPending(
+          selectedEnvironments.filter(({ environmentId }) =>
+            projectMembers?.some((member) => member.project.environmentId === environmentId),
+          ),
+        );
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -163,6 +172,7 @@ export function useSettingsEnvironmentFilter() {
       availableTargets,
       selectedTargets,
       configPending,
+      scopeConfigPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,
@@ -180,6 +190,7 @@ export function useSettingsEnvironmentFilter() {
       availableTargets,
       selectedTargets,
       configPending,
+      scopeConfigPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,

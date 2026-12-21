@@ -95,13 +95,6 @@ export function useSettingsScopeFilter() {
   const availableTargets = useAtomValue(settingsTargetsAtom);
   const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
   const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
-  const configPending = useAtomValue(environmentPresentations.presentationsAtom, (presentations) =>
-    isSettingsConfigPending(
-      Array.from(presentations).flatMap(([environmentId, presentation]) =>
-        selectedIds === null || selectedIds.has(environmentId) ? [presentation] : [],
-      ),
-    ),
-  );
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const groupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const m = useMessages();
@@ -132,6 +125,22 @@ export function useSettingsScopeFilter() {
     [projects, groupingMode, m, locale],
   );
 
+  // A selected project waits only for its own environments, whatever state the others are in.
+  const projectMembers = projectGroups.find((group) => group.key === selectedProjectKey)?.members;
+  const scopeConfigPending = useAtomValue(
+    environmentPresentations.presentationsAtom,
+    (presentations) =>
+      isSettingsConfigPending(
+        Array.from(presentations).flatMap(([environmentId, presentation]) =>
+          (selectedIds === null || selectedIds.has(environmentId)) &&
+          (selectedProjectKey === null ||
+            projectMembers?.some((member) => member.project.environmentId === environmentId))
+            ? [presentation]
+            : [],
+        ),
+      ),
+  );
+
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -145,7 +154,7 @@ export function useSettingsScopeFilter() {
   return {
     availableTargets,
     selectedTargets,
-    configPending,
+    scopeConfigPending,
     selectedIds,
     projectGroups,
     selectableProjectGroups,
