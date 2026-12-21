@@ -1105,6 +1105,12 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
+    ["error: parse error near line 3 of file /my dir/a.m", "/my dir/a.m", "3"],
+    [
+      String.raw`error: parse error near line 3 of file C:\my dir\a.m`,
+      String.raw`C:\my dir\a.m`,
+      "3",
+    ],
     ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
     ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
   ])("opens the file of the Octave or BibTeX error %j at its line", (line, path, row) => {
@@ -2255,12 +2261,6 @@ describe("extractTerminalLinks", () => {
     [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
-  });
-  it("links spaced Octave parse error paths at their line", () => {
-    const line = "error: parse error near line 3 of file /my dir/a.m";
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: "/my dir/a.m:3", start: 39, end: 50 },
-    ]);
   });
 });
 
