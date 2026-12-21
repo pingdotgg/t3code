@@ -4,7 +4,11 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
-import { makeWorkspaceWriters, tryReserveWorkspaceUpdate } from "../workspace/workspaceLease.ts";
+import {
+  allowsConcurrentStudioWorkspace,
+  makeWorkspaceWriters,
+  tryReserveWorkspaceUpdate,
+} from "../workspace/workspaceLease.ts";
 
 it.effect(
   "holds the writer through provider completion and keeps sibling worktrees independent",
@@ -50,6 +54,57 @@ it.effect(
       );
       expect(
         yield* write("/repo/tree", "retry", true, (writer) => Effect.succeed(writer.blocked)),
+      ).toBe(false);
+    }).pipe(Effect.provide(Path.layer)),
+);
+
+it.effect(
+  "allows concurrent turns in non-git Studio folders while keeping git checkouts exclusive",
+  () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const fs = FileSystem.makeNoop({
+        exists: (candidate) => Effect.succeed(candidate === "/git-studio/.git"),
+      });
+
+      expect(
+        yield* allowsConcurrentStudioWorkspace(fs, path, {
+          cwd: "/studios/company-launch",
+          worktreePath: null,
+          studioMainThreadId: "thread-main",
+        }),
+      ).toBe(true);
+
+      // A git repo (or subfolder inside one) converted into a Studio keeps its checkout lock.
+      expect(
+        yield* allowsConcurrentStudioWorkspace(fs, path, {
+          cwd: "/git-studio",
+          worktreePath: null,
+          studioMainThreadId: "thread-main",
+        }),
+      ).toBe(false);
+      expect(
+        yield* allowsConcurrentStudioWorkspace(fs, path, {
+          cwd: "/git-studio/packages/app",
+          worktreePath: null,
+          studioMainThreadId: "thread-main",
+        }),
+      ).toBe(false);
+
+      // Regular projects and explicit worktrees keep their checkout lock.
+      expect(
+        yield* allowsConcurrentStudioWorkspace(fs, path, {
+          cwd: "/studios/company-launch",
+          worktreePath: null,
+          studioMainThreadId: null,
+        }),
+      ).toBe(false);
+      expect(
+        yield* allowsConcurrentStudioWorkspace(fs, path, {
+          cwd: "/studios/company-launch",
+          worktreePath: "/worktrees/branch-a",
+          studioMainThreadId: "thread-main",
+        }),
       ).toBe(false);
     }).pipe(Effect.provide(Path.layer)),
 );
