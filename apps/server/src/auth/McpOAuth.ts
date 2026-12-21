@@ -626,17 +626,24 @@ export const layerMcpClientAuthenticator = Layer.effect(
   Effect.gen(function* () {
     const environmentAuth = yield* EnvironmentAuth.EnvironmentAuth;
     const environment = yield* ServerEnvironment.ServerEnvironment;
+    const serverSettings = yield* ServerSettings.ServerSettingsService;
     const environmentId = yield* environment.getEnvironmentId;
-    const hostedAppUrl = yield* hostedAppUrlConfig.pipe(
-      Effect.catch((cause) =>
-        Effect.logWarning("Outside MCP clients get app.t3.codes thread links", { cause }).pipe(
-          Effect.as(DEFAULT_HOSTED_APP_URL),
-        ),
-      ),
-    );
+    const connectAllowed = serverSettings.managedPolicy?.limits?.connect !== false;
+    const hostedAppUrl = connectAllowed
+      ? yield* hostedAppUrlConfig.pipe(
+          Effect.catch((cause) =>
+            Effect.logWarning("Outside MCP clients get app.t3.codes thread links", { cause }).pipe(
+              Effect.as(DEFAULT_HOSTED_APP_URL),
+            ),
+          ),
+        )
+      : undefined;
     return McpHttpServer.McpClientAuthenticator.of({
       authenticate: Effect.fn("McpHttpServer.McpClientAuthenticator.authenticate")(
         function (request) {
+          const threadLinkOrigin = connectAllowed
+            ? hostedAppUrl
+            : Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
           return environmentAuth.authenticateMcpClient(request).pipe(
             Effect.zipWith(
               Clock.currentTimeMillis,
@@ -650,7 +657,9 @@ export const layerMcpClientAuthenticator = Layer.effect(
                   access: client.access,
                   linked: client.peerLink,
                   linkExpiresAt: client.linkExpiresAt,
-                  ...(client.peerLink ? {} : { hostedAppUrl }),
+                  ...(client.peerLink || threadLinkOrigin === undefined
+                    ? {}
+                    : { hostedAppUrl: threadLinkOrigin }),
                 },
                 capabilities: new Set<McpInvocationContext.McpCapability>([
                   "orchestration",
