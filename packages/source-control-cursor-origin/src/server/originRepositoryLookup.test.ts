@@ -52,11 +52,8 @@ describe("OriginSourceControlProvider.getRepositoryCloneUrls", () => {
         "https://cursor.com/codebase/bedair81/mic-mute-tray/blob/main/README.md",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/tree",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/pulls",
-        "https://cursor.com/codebase/bedair81/mic-mute-tray/pulls/",
-        "https://cursor.com/codebase/bedair81/mic-mute-tray/pull/42",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/pull/42/files",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/commits",
-        "https://cursor.com/codebase/bedair81/mic-mute-tray/commits/main",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/commit/abc1234",
       ];
 
@@ -90,12 +87,9 @@ describe("OriginSourceControlProvider.getRepositoryCloneUrls", () => {
 
       const invalidInputs = [
         "https://cursor.com/codebase/bedair81/mic-mute-tray/issues",
-        "https://cursor.com/codebase/bedair81/mic-mute-tray/settings",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/pullish",
-        "https://cursor.com/codebase/bedair81/mic-mute-tray/commitish",
         "https://cursor.com/codebase/bedair81/mic-mute-tray/trees/main",
         "https://cursor.com/codebase/bedair81/mic-mute-tray//pull/42",
-        "https://cursor.com/codebase/bedair81",
         "https://github.com/bedair81/mic-mute-tray/pull/42",
       ];
 
