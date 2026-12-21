@@ -200,3 +200,43 @@ it("tells a screen reader which lines were removed and which were added", async 
     expect(text).toContain("export const name = 1;Removedconst limit = 10;Addedconst limit = 20;");
   });
 });
+
+it("hides a wrapped line too long for screen readers behind a note on its number", async () => {
+  const parsed = getRenderablePatch(
+    [
+      "diff --git a/data.txt b/data.txt",
+      "--- a/data.txt",
+      "+++ b/data.txt",
+      "@@ -1 +1,2 @@",
+      "-before",
+      "+short",
+      `+${"x".repeat(100_001)}`,
+      "",
+    ].join("\n"),
+  );
+  if (parsed?.kind !== "files") throw new Error("Expected file diffs");
+  const [entry] = buildFileDiffEntries(parsed.files);
+  let viewer: CodeViewHandle<undefined, undefined> | null = null;
+  await using screen = await render(
+    <StyledDiffCodeView
+      viewerRef={(value) => {
+        viewer = value;
+      }}
+      className="h-[600px] w-[800px]"
+      items={[{ type: "diff", id: entry!.fileKey, fileDiff: entry!.fileDiff }]}
+      options={{ theme: "pierre-dark", diffStyle: "unified", overflow: "wrap" }}
+    />,
+    { router: false },
+  );
+  await act(async () => viewer?.getInstance()?.render(true));
+
+  const shadow = [...screen.container.querySelectorAll("*")].find((element) =>
+    element.shadowRoot?.querySelector("[data-line]"),
+  )!.shadowRoot!;
+  const lines = [...shadow.querySelectorAll<HTMLElement>("[data-line]")];
+  expect(lines.map((line) => line.ariaHidden)).toEqual([null, null, "true"]);
+  const notes = [...shadow.querySelectorAll('[role="note"]')];
+  expect(notes.map((note) => note.ariaLabel)).toEqual([
+    "Added. This line is too long for screen readers. Disable line wrapping to read it.",
+  ]);
+});

@@ -265,6 +265,7 @@ function NativeSourceFileSurface(
 }
 
 function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
+  const gt = useGT();
   const usesAutomaticInsets = Platform.OS === "ios" && !props.embedded;
   const appTheme = useUniwindTheme();
   const foreground = appTheme["--color-foreground"];
@@ -372,6 +373,9 @@ function JavaScriptSourceFileSurface(props: SourceFileSurfaceProps) {
           fontSize: codeSurface.fontSize,
           rowHeight: codeSurface.rowHeight,
           wordBreak: codeWordBreak,
+          longLineNote: gt(
+            "This line is too long for screen readers. Disable line wrapping to read it.",
+          ),
         }),
       }}
       originWhitelist={["*"]}
