@@ -15,11 +15,11 @@ export function makeSpeechTextCorrector(
   const MATCH_THRESHOLD = 0.18;
 
   const ASCII_SIMPLE = /^[a-z0-9]+$/i;
-  const NON_ALNUM = /[^\p{L}\p{N}]+/gu;
+  const NON_ALNUM = /[^\p{L}\p{M}\p{N}]+/gu;
   const matchKey = (value: string) =>
     ASCII_SIMPLE.test(value)
       ? value.toLocaleLowerCase()
-      : value.replace(NON_ALNUM, "").toLocaleLowerCase();
+      : value.normalize("NFC").replace(NON_ALNUM, "").toLocaleLowerCase();
 
   const isAsciiKey = (value: string) => ASCII_SIMPLE.test(value);
 
