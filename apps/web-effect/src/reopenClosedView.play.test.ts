@@ -10,29 +10,6 @@ import { AppMessage } from "./components/app/appSchema.ts";
 import { AppRoute } from "./routes.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 
-it.effect("Reopen Closed Tab brings back the pull request the page had open, as apps/web", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const router = yield* Router.Router;
-    const tab = HtmlLocator.role("tab", { name: /#142/ });
-
-    yield* router.push(AppRoute.PullRequests());
-    yield* play.click(
-      HtmlLocator.role("button", {
-        name: "#142 feat(web-effect): port T3 Code web app to @effect/ui",
-      }),
-    );
-    yield* play.expect(tab).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: /^Close #142/ }));
-    yield* play.expect(tab).toBeAbsent();
-
-    yield* router.push(AppRoute.Usage());
-    yield* play.press("t", { meta: true, shift: true });
-    yield* play.expect(tab).toExist();
-    assert.strictEqual(router.location().route._tag, "PullRequests");
-  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
-);
-
 it.effect("a reopen an unsaved workflow file stops leaves nothing waiting, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

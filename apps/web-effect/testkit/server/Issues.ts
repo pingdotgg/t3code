@@ -1,4 +1,9 @@
-import { type IssueDetail, IssueOperationError, WS_METHODS } from "@t3tools/contracts";
+import {
+  type IssueDetail,
+  IssueOperationError,
+  type IssueTrackerConnectionList,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 
@@ -16,6 +21,8 @@ import type { FakeShell } from "./Shell.ts";
 export interface IssuesOptions {
   /** Issues the tracker holds whole (`fixtures/SourceControl.ts`); none unless set. */
   readonly hosted?: ReadonlyArray<MemoryIssue>;
+  /** Standalone trackers (such as Linear) and the projects bound to them; none unless set. */
+  readonly trackers?: IssueTrackerConnectionList;
 }
 
 const VIEWER = "julius";
@@ -101,6 +108,11 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
     };
   });
   answer(ctx.host, WS_METHODS.issuesDetail, (ref) => read(ref, (issue) => issue));
+  answer(
+    ctx.host,
+    WS_METHODS.issueTrackersList,
+    () => options.trackers ?? { trackers: [], bindings: {} },
+  );
   answer(ctx.host, WS_METHODS.issuesSummaries, ({ keys }) =>
     keys.flatMap((key) => {
       const issue = hosted.get(key);

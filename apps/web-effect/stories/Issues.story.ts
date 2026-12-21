@@ -1,7 +1,9 @@
+import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
@@ -9,14 +11,31 @@ import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
 import { initialMemoryIssues } from "../testkit/fixtures/SourceControl.ts";
-import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+import { underI18n } from "../src/i18n/I18n.test-fixtures.ts";
+import { IssueLinkCard } from "../src/components/issue/IssueLinkCard.ts";
 
 /** The issues page, over a tracker holding one open issue. */
 const issuesApp = Layer.mergeAll(
   makePlayApp({
     url: "/issues",
     primary: {
-      shell: { threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })] },
+      shell: {
+        threads: [
+          thread({
+            id: "thread-1",
+            projectId: "proj-1",
+            title: "Try Effect UI",
+            updatedAt: DateTime.makeUnsafe("2026-01-01T03:00:00.000Z"),
+          }),
+          thread({
+            id: "thread-2",
+            projectId: "proj-1",
+            title: "Port the sidebar",
+            updatedAt: DateTime.makeUnsafe("2026-01-01T02:00:00.000Z"),
+          }),
+        ],
+      },
       issues: { hosted: initialMemoryIssues() },
     },
   }),
@@ -70,13 +89,24 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "rocket" }));
       yield* play.expect(Locator.text("Reaction added")).toExist();
 
-      // apps/web links the issue to a thread picked from the environment's threads.
+      // apps/web links the issue to a thread picked from the environment's threads: the newest
+      // starts highlighted, the arrows move it, and Enter picks.
       yield* play.click(HtmlLocator.role("button", { name: "Link to thread" }));
-      yield* play.click(HtmlLocator.role("option", { name: /Try Effect UI/ }));
-      yield* play.expect(HtmlLocator.placeholder("Search threads or projects...")).toBeAbsent();
+      const input = HtmlLocator.placeholder("Search threads or projects...");
+      const highlighted = (name: string) =>
+        Locator.and(
+          HtmlLocator.role("option", { name: new RegExp(name) }),
+          Locator.attr("data-highlighted"),
+        );
+      yield* play.expect(highlighted("Try Effect UI")).toExist();
+      yield* play.focus(input);
+      yield* play.keydown(input, "ArrowDown");
+      yield* play.expect(highlighted("Port the sidebar")).toExist();
+      yield* play.keydown(input, "Enter");
+      yield* play.expect(input).toBeAbsent();
       const { primary } = yield* PlayServers;
       assert.deepStrictEqual(
-        primary.shell.thread("thread-1")?.issues?.map((link) => link.displayKey),
+        primary.shell.thread("thread-2")?.issues?.map((link) => link.displayKey),
         ["#98"],
       );
     }).pipe(Effect.provide(issuesApp)),
@@ -112,4 +142,69 @@ it.effect(
         .expect(HtmlLocator.role("menuitemcheckbox", { name: "ui", checked: true }))
         .toExist();
     }).pipe(Effect.provide(issuesApp)),
+);
+
+const LINEAR = IssueTrackerKind.make("linear");
+const linearIssue = (() => {
+  const [issue] = initialMemoryIssues();
+  return {
+    detail: {
+      ...issue!.detail,
+      tracker: LINEAR,
+      host: "linear.app",
+      scope: "WEB",
+      key: "WEB-17",
+      displayKey: "WEB-17",
+      title: "Linear links open their card",
+      url: "https://linear.app/acme/issue/WEB-17/linear-links",
+    },
+  };
+})();
+
+// The card draws inside the chat's markdown, whose custom elements the test host does not
+// render, so it is mounted alone here, over the same services and server.
+it.effect("a Linear link's card shows its issue through the project bound to Linear", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(underI18n(IssueLinkCard), {
+      url: "https://linear.app/acme/issue/WEB-17/linear-links",
+      anchorId: "linear-link",
+      environmentId: PRIMARY_ENVIRONMENT_ID,
+    });
+    yield* play.expect(Locator.text("Linear links open their card")).toExist();
+    yield* play.expect(Locator.text("WEB-17")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            issues: {
+              hosted: [linearIssue],
+              trackers: {
+                trackers: [
+                  {
+                    tracker: LINEAR,
+                    displayName: "Linear",
+                    host: "linear.app",
+                    scopeNoun: "team",
+                    credential: { label: "Personal API key", helpUrl: null },
+                    connected: true,
+                    account: "julius",
+                    detail: null,
+                    workspace: "acme",
+                    scopes: [],
+                  },
+                ],
+                bindings: { [ProjectId.make("proj-1")]: { tracker: LINEAR, scope: "WEB" } },
+              },
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );

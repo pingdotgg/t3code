@@ -36,7 +36,9 @@ const hosted = () =>
   );
 
 /** The pull requests page, over a host holding a two-layer stack: the bottom open, the top a draft. */
-const pullRequestsApp = (options: { readonly approvalAdvisory?: boolean } = {}) =>
+const pullRequestsApp = (
+  options: { readonly approvalAdvisory?: boolean; readonly holdActivity?: boolean } = {},
+) =>
   Layer.mergeAll(
     makePlayApp({
       url: "/pull-requests",
@@ -274,6 +276,20 @@ const approveTwice = Effect.gen(function* () {
   yield* play.click(HtmlLocator.role("button", { name: "Ready for review" }));
   return play;
 });
+
+it.effect(
+  "Summary shows placeholders, not Reviewers None and Comments (0), while activity loads (#59889)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(row(142));
+      yield* play.expect(Locator.text("Comments (…)")).toExist();
+      yield* play.expect(Locator.text("None")).toBeAbsent();
+      yield* (yield* PlayServers).primary.pullRequests.releaseActivity;
+      yield* play.expect(Locator.text("Comments (…)")).toBeAbsent();
+      yield* play.expect(Locator.text("Comments (1)")).toExist();
+    }).pipe(Effect.provide(pullRequestsApp({ holdActivity: true }))),
+);
 
 it.effect("a pull request approves from its header in two presses (#53235)", () =>
   Effect.gen(function* () {

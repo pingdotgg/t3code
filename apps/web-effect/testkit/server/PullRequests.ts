@@ -5,7 +5,9 @@ import {
   PullRequestUnavailableError,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 
 import {
@@ -27,6 +29,8 @@ export interface PullRequestsOptions {
   readonly hosted?: ReadonlyArray<MemoryPullRequest>;
   /** The viewer's approval only advises: they lack write access to the repository. */
   readonly approvalAdvisory?: boolean;
+  /** The host holds its activity reads until `releaseActivity`, as a slow host does. */
+  readonly holdActivity?: boolean;
 }
 
 const VIEWER = "julius";
@@ -192,7 +196,14 @@ export const install = (
         : pr.detail,
     ),
   );
-  answer(ctx.host, WS_METHODS.pullRequestsActivity, (ref) => read(ref, (pr) => pr.activity));
+  const activityHeld = Deferred.makeUnsafe<void>();
+  if (options.holdActivity !== true) Deferred.doneUnsafe(activityHeld, Exit.void);
+  answer(ctx.host, WS_METHODS.pullRequestsActivity, (ref) =>
+    Effect.andThen(
+      Deferred.await(activityHeld),
+      read(ref, (pr) => pr.activity),
+    ),
+  );
   answer(ctx.host, WS_METHODS.pullRequestsArtifacts, (ref) =>
     read(ref, () => ({ items: [], hasNextPage: false })),
   );
@@ -472,15 +483,15 @@ export const install = (
   // A pasted or picked pull request, read and checked out as git resolves it.
   const resolved = (reference: string) => {
     const number = Number(reference.match(/(\d+)\/?$/)?.[1]);
-    const pr = hosted.get(number);
-    if (pr === undefined) ctx.miss(`the pull request ${reference} names`);
+    const entry = entries().find((candidate) => candidate.number === number);
+    if (entry === undefined) ctx.miss(`the pull request ${reference} names`);
     return {
       number,
-      title: pr?.entry.title ?? reference,
+      title: entry?.title ?? reference,
       url: reference,
-      baseBranch: pr?.entry.baseBranch ?? "main",
-      headBranch: pr?.entry.headBranch ?? "feature",
-      state: pr?.entry.state ?? ("open" as const),
+      baseBranch: entry?.baseBranch ?? "main",
+      headBranch: entry?.headBranch ?? "feature",
+      state: entry?.state ?? ("open" as const),
     };
   };
   answer(ctx.host, WS_METHODS.gitResolvePullRequest, ({ reference }) => ({
@@ -505,6 +516,8 @@ export const install = (
     reviews,
     checkouts,
     hosted,
+    /** Lets the held activity reads answer. */
+    releaseActivity: Deferred.succeed(activityHeld, undefined),
     /** Every list read from now on fails, as a host whose sign-in lapsed. */
     failLists: () => {
       listsFail = true;

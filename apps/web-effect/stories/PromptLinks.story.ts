@@ -1,0 +1,116 @@
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { project, pullRequest } from "../testkit/FakeServer.ts";
+import { makePlayApp } from "../testkit/PlayApp.ts";
+
+const widgets = {
+  canonicalKey: "github.com/acme/widgets",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://github.com/acme/widgets.git",
+  },
+  displayName: "acme/widgets",
+};
+
+/** A link opened on a server whose project is a checkout of acme/widgets. */
+const linkApp = (url: string, options: { readonly archived?: boolean } = {}) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url,
+      primary: {
+        shell: {
+          projects: [
+            project({
+              id: "proj-1",
+              repositoryIdentity: widgets,
+              ...(options.archived === true ? { archivedAt: "2026-01-01T00:00:00.000Z" } : {}),
+            }),
+          ],
+        },
+      },
+    }),
+    TestGlobalEvents.layer,
+  );
+
+it.effect("a prompt link opens a draft in the repository's project with the prompt", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+    assert.match((yield* Router.Router).location().url, /^\/draft\//);
+    yield* play.expect(Locator.text("Fix the flaky test")).toExist();
+  }).pipe(Effect.provide(linkApp("/new?prompt=Fix%20the%20flaky%20test&repo=acme/widgets"))),
+);
+
+it.effect(
+  "a link to a repository this client lacks offers a clone, naming another host's, and an unreadable link says why",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.expect(Locator.text("You don't have acme/gadgets")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Clone acme/gadgets" })).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Use without project" })).toExist();
+
+      yield* router.replace(
+        AppRoute.NewThread({
+          search: { prompt: "Hello", repo: "https://bitbucket.org/acme/gadgets" },
+        }),
+      );
+      yield* play.expect(Locator.text("You don't have bitbucket.org/acme/gadgets")).toExist();
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Clone bitbucket.org/acme/gadgets" }))
+        .toExist();
+
+      yield* router.replace(AppRoute.NewThread({ search: { pr: "not-a-pull-request" } }));
+      yield* play.expect(Locator.text("Could not open the link")).toExist();
+      yield* play
+        .expect(Locator.text("This link names a pull request T3 Code cannot read."))
+        .toExist();
+    }).pipe(Effect.provide(linkApp("/new?prompt=Hello&repo=acme/gadgets"))),
+);
+
+it.effect("a prompt link skips an archived project of the repository, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("You don't have acme/widgets")).toExist();
+  }).pipe(Effect.provide(linkApp("/new?prompt=Hello&repo=acme/widgets", { archived: true }))),
+);
+
+it.effect("a pull request link with no thread asks before checking out, as apps/web", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    // Checkout runs the project's setup from the pull request's code, so the link only asks.
+    yield* play.expect(Locator.text("Check out acme/widgets#7?")).toExist();
+    assert.match(router.location().url, /^\/new\?/);
+    yield* play.click(HtmlLocator.role("button", { name: "Check out" }));
+    yield* play.expect(Locator.text("Prompt added from a link")).toExist();
+    assert.notMatch(router.location().url, /^\/new/);
+    yield* play.expect(Locator.text("Review the change")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/new?prompt=Review%20the%20change&pr=https%3A%2F%2Fgithub.com%2Facme%2Fwidgets%2Fpull%2F7",
+          primary: {
+            shell: { projects: [project({ id: "proj-1", repositoryIdentity: widgets })] },
+            pullRequests: {
+              entries: [
+                pullRequest({ number: 7, repository: "acme/widgets", headBranch: "fix/flake" }),
+              ],
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
