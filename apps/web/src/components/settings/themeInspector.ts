@@ -375,8 +375,10 @@ function activeVariantUtilities(element: Element): ReadonlyArray<string> {
   const isActive = (variant: string, attribute: string, value: string | undefined) => {
     if (variant === "dark" || variant === "light") return (variant === "dark") === isDark;
     if (variant === "focus-visible") return element.matches(":focus-visible");
-    const attributeValue = element.getAttribute(`${variant.slice(0, 4)}-${attribute}`);
-    if (variant.startsWith("aria-") && !variant.includes("[")) return attributeValue === "true";
+    const isAria = variant.startsWith("aria-");
+    const attributeValue = element.getAttribute(`${isAria ? "aria" : "data"}-${attribute}`);
+    // Tailwind's bare aria-foo: means [aria-foo="true"]; bare data-foo: only needs the attribute.
+    if (isAria && !variant.includes("[")) return attributeValue === "true";
     return attributeValue !== null && (value === undefined || attributeValue === value);
   };
   return [...element.classList].flatMap((className) => {

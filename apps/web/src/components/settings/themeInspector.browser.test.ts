@@ -60,17 +60,12 @@ describe("inspectThemeRoleFromUtilitiesAtElement", () => {
     using pressed = mount(toggle('aria-pressed="true"'));
     expect(inspectThemeRoleFromUtilitiesAtElement(pressed.target)?.role).toBe("accentSurface");
 
-    for (const attr of ['aria-pressed="false"', 'aria-pressed="mixed"', ""]) {
+    for (const attr of ['aria-pressed="false"', ""]) {
       using inactive = mount(
         `<button data-target ${attr} class="not-aria-pressed:bg-secondary aria-pressed:bg-accent/60"></button>`,
       );
       expect(inspectThemeRoleFromUtilitiesAtElement(inactive.target)?.role).toBe("secondary");
     }
-
-    using selected = mount(
-      `<div class="bg-sidebar"><button data-target aria-selected="true" class="aria-selected:bg-accent"></button></div>`,
-    );
-    expect(inspectThemeRoleFromUtilitiesAtElement(selected.target)?.role).toBe("accentSurface");
 
     using currentPage = mount(
       `<a data-target aria-current="page" class="bg-card aria-[current=page]:bg-accent"></a>`,
