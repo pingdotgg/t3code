@@ -252,9 +252,7 @@ const startLocalBackend = Effect.gen(function* () {
     yield* (yield* DesktopApplicationMenu.DesktopApplicationMenu).applySavedLanguage;
     const dialog = yield* ElectronDialog.ElectronDialog;
     if (Option.isSome(owner) && owner.value.serviceManaged) {
-      const { response } = yield* dialog.showMessageBox(
-        DesktopHomeOwner.serviceOwnedHomePrompt(environment.baseDir),
-      );
+      const { response } = yield* dialog.showMessageBox(DesktopHomeOwner.serviceOwnedHomePrompt());
       if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
         // bootstrap reads the setting again and opens the window without a local backend.
         yield* desktopSettings.setLocalEnvironmentEnabled(false);
