@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
@@ -155,6 +156,18 @@ describe("mobile model mentions", () => {
     const items = buildComposerModelItems([saved], slug, [provider(instanceId)]);
 
     expect(items.map((item) => item.id)).toEqual([`model:${saved.key}`]);
+  });
+
+  it("inserts a model right before a closing ** without breaking it or the reference", () => {
+    const [item] = buildComposerModelItems([option("traex:gpt-6.1")], "gpt", [provider("traex")]);
+    if (!item) throw new Error("Expected a model suggestion");
+    const { text } = resolveComposerCommandSelection({
+      draftMessage: "**use @gpt**",
+      trigger: { rangeStart: 6, rangeEnd: 10 },
+      item,
+    });
+    expect(text).toBe("**use model:traex/gpt-6.1**");
+    expect(collectComposerModelMentions(text).map((mention) => mention.model)).toEqual(["gpt-6.1"]);
   });
 
   it.each([

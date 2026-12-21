@@ -60,7 +60,8 @@ export interface ComposerModelMentionOccurrence {
 
 // Instance ids match ProviderInstanceId; model slugs may contain `/`, as in `opencode/anthropic/opus`.
 const MODEL_MENTION_PATTERN = /(?<![^\s,(["'])model:([a-zA-Z][a-zA-Z0-9_-]*)\/([^\s,"']+)/gu;
-const SENTENCE_PUNCTUATION = ".;:!?";
+// `*` and `~` close emphasis or strikethrough wrapped around the reference.
+const TRAILING_PUNCTUATION = ".;:!?*~";
 const CLOSING_BRACKETS: Readonly<Record<string, string>> = { ")": "(", "]": "[" };
 
 // Slugs like `foo(bar)` or `GPT-6.1-Sol[1m]` keep balanced brackets; prose wrapping them does not.
@@ -73,7 +74,7 @@ function trimModelSlug(slug: string): string {
     if (char === "(" || char === "[") open.push(char);
     else if (opening !== undefined && open.pop() !== opening) end = index;
   }
-  while (end > 0 && SENTENCE_PUNCTUATION.includes(slug[end - 1]!)) end -= 1;
+  while (end > 0 && TRAILING_PUNCTUATION.includes(slug[end - 1]!)) end -= 1;
   return slug.slice(0, end);
 }
 

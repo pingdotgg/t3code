@@ -469,7 +469,7 @@ function modelItems(
   }));
 }
 
-function replacementFor(item: CommandItem, pathTrailing = " "): string {
+function replacementFor(item: CommandItem, trailing = " "): string {
   switch (item.type) {
     case "command":
       return item.command === "side" || item.command === "btw" ? `/${item.command} ` : "";
@@ -478,13 +478,13 @@ function replacementFor(item: CommandItem, pathTrailing = " "): string {
     case "pull-request":
       return "";
     case "path":
-      return `${serializeComposerFileLink(item.path)}${pathTrailing}`;
+      return `${serializeComposerFileLink(item.path)}${trailing}`;
     case "skill":
       return `$${item.skill.name} `;
     case "provider-slash-command":
       return `/${item.command.name} `;
     case "model":
-      return `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+      return `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)}${trailing}`;
     case "model-picker":
       return "";
   }
@@ -937,7 +937,7 @@ function MenuPopover(props: {
       trigger,
       replacementFor(
         item,
-        item.type === "path"
+        item.type === "path" || item.type === "model"
           ? trailingBoundary(readComposerDraft(props.draftKey).text, trigger.rangeEnd)
           : undefined,
       ),

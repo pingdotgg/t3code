@@ -557,6 +557,26 @@ describe("model mention chips", () => {
     expect(modelAttrs(doc)).toEqual(expected);
     expect(serializeEditorDoc(doc).value).toBe(value);
   });
+
+  it.each(["**", "*", "~~"])(
+    "chips a reference right before a %s closer and keeps it styled",
+    (delimiter) => {
+      const value = `${delimiter}use model:codex/gpt-6.1${delimiter} now`;
+      const doc = ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, skillLabelFor, { isKnownModel: isCodexModel }),
+      );
+      doc.check();
+      const styled: string[] = [];
+      doc.descendants((node) => {
+        if (node.isInline && node.marks.length > 0)
+          styled.push(node.isText ? node.text! : node.type.name);
+      });
+      expect(modelAttrs(doc)).toEqual([chip]);
+      expect(styled).toEqual(["use ", "composer-model"]);
+      expect(serializeEditorDoc(doc).value).toBe(value);
+    },
+  );
 });
 
 describe("pasting into a path query", () => {

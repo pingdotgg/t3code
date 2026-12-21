@@ -11,6 +11,7 @@ import {
   composerMathRanges,
   type ComposerInlineToken,
 } from "@t3tools/shared/composerInlineTokens";
+import { trailingBoundary } from "./inlineContextReferences.ts";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type ComposerPromptSegment =
@@ -95,14 +96,14 @@ function forEachMentionMatch(
   });
 }
 
-// Like `$skill`, a typed reference waits for whitespace so `gpt-6` cannot chip while typing `gpt-6.1`.
+// Like `$skill`, a typed reference waits for whitespace (or a closing `**`) so `gpt-6` cannot chip while typing `gpt-6.1`.
 function collectModelTokens(
   text: string,
   inlineTokens: ReadonlyArray<{ start: number; end: number }>,
   references: ContextReferences,
 ) {
-  const mentions = collectComposerModelMentions(text).filter((mention) =>
-    /\s/.test(text[mention.end] ?? ""),
+  const mentions = collectComposerModelMentions(text).filter(
+    (mention) => /\s/.test(text[mention.end] ?? "") || trailingBoundary(text, mention.end) === "",
   );
   if (mentions.length === 0) return [];
   const taken = [
