@@ -22136,6 +22136,12 @@
   "71d97f138542bbf4": [["field"], " is required on ", ["target"], "."],
   "e54f751c41b4342b": "Use non-negative numbers for prices.",
   "ffcc98184d347eb2": ["Model mappings cannot form a cycle on ", ["target"], "."],
+  "31b0764fbf4b7d35": [
+    ["targets"],
+    " map this model. Remove them from \"Apply to\" or clear their mappings first."
+  ],
+  "479fd7841e2bcf7c": [["field"], " is required."],
+  "49a7a4ee4cebf518": "Model mappings cannot form a cycle.",
   "bb73dd0d9c91a45a": "Update server to map models",
   "00933e00ea3ba26b": "Could not save. Try again.",
   "99a4c3e88fad5453": "Limits",

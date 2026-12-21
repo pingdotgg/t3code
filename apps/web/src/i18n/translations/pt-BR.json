@@ -22437,6 +22437,12 @@
   "71d97f138542bbf4": [["field"], " é obrigatório em ", ["target"], "."],
   "e54f751c41b4342b": "Use números não negativos para os preços.",
   "ffcc98184d347eb2": ["Os mapeamentos de modelos não podem formar um ciclo em ", ["target"], "."],
+  "31b0764fbf4b7d35": [
+    ["targets"],
+    " mapeiam este modelo. Remova-os de \"Aplicar a\" ou limpe os mapeamentos deles primeiro."
+  ],
+  "479fd7841e2bcf7c": [["field"], " é obrigatório."],
+  "49a7a4ee4cebf518": "Os mapeamentos de modelos não podem formar um ciclo.",
   "bb73dd0d9c91a45a": "Atualize o servidor para mapear modelos",
   "00933e00ea3ba26b": "Não foi possível salvar. Tente novamente.",
   "99a4c3e88fad5453": "Limites",

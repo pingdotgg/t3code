@@ -22532,6 +22532,12 @@
     ["target"],
     "."
   ],
+  "31b0764fbf4b7d35": [
+    ["targets"],
+    " font correspondre ce modèle. Retirez-les de « Appliquer à » ou effacez d’abord leurs correspondances."
+  ],
+  "479fd7841e2bcf7c": [["field"], " est requis."],
+  "49a7a4ee4cebf518": "Les correspondances de modèles ne peuvent pas former de cycle.",
   "bb73dd0d9c91a45a": "Mettez à jour le serveur pour faire correspondre des modèles",
   "00933e00ea3ba26b": "Impossible d’enregistrer. Réessayez.",
   "99a4c3e88fad5453": "Limites",

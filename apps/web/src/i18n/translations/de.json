@@ -22505,6 +22505,12 @@
   "71d97f138542bbf4": [["field"], " ist auf ", ["target"], " erforderlich."],
   "e54f751c41b4342b": "Verwende nicht negative Zahlen für Preise.",
   "ffcc98184d347eb2": ["Modellzuordnungen dürfen auf ", ["target"], " keinen Zyklus bilden."],
+  "31b0764fbf4b7d35": [
+    ["targets"],
+    " ordnen dieses Modell zu. Entferne sie aus „Anwenden auf“ oder lösche zuerst ihre Zuordnungen."
+  ],
+  "479fd7841e2bcf7c": [["field"], " ist erforderlich."],
+  "49a7a4ee4cebf518": "Modellzuordnungen dürfen keinen Zyklus bilden.",
   "bb73dd0d9c91a45a": "Server aktualisieren, um Modelle zuzuordnen",
   "00933e00ea3ba26b": "Speichern fehlgeschlagen. Versuch es erneut.",
   "99a4c3e88fad5453": "Limits",

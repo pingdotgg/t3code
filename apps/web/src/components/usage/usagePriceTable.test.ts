@@ -103,8 +103,10 @@ describe("price table edits", () => {
     const targets = [target("a", {}), target("b", {}), target("c", {})];
     const forward = usagePriceTableErrors(targets, [row]).get("new:1");
     const reversed = usagePriceTableErrors([...targets].reverse(), [row]).get("new:1");
-    expect(forward).toBeDefined();
+    expect(forward).toBe("Output is required.");
     expect(forward).toBe(reversed);
+    const partly = usagePriceTableErrors([...targets, target("d", { example: price })], [row]);
+    expect(partly.get("new:1")).toBe("Output is required on a, b, and c.");
   });
 
   it("keeps each environment's reason when environments fail for different reasons", () => {

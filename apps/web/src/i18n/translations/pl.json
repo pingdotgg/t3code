@@ -24101,6 +24101,12 @@
   "71d97f138542bbf4": [["field"], " jest wymagane na ", ["target"], "."],
   "e54f751c41b4342b": "Używaj liczb nieujemnych dla cen.",
   "ffcc98184d347eb2": ["Mapowania modeli nie mogą tworzyć cyklu na ", ["target"], "."],
+  "31b0764fbf4b7d35": [
+    ["targets"],
+    " mapują ten model. Najpierw usuń je z „Zastosuj do” lub wyczyść ich mapowania."
+  ],
+  "479fd7841e2bcf7c": [["field"], " jest wymagane."],
+  "49a7a4ee4cebf518": "Mapowania modeli nie mogą tworzyć cyklu.",
   "bb73dd0d9c91a45a": "Zaktualizuj serwer, aby mapować modele",
   "00933e00ea3ba26b": "Nie udało się zapisać. Spróbuj ponownie.",
   "99a4c3e88fad5453": "Limity",

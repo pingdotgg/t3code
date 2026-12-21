@@ -1,4 +1,5 @@
-import { mSource, msg } from "gt-react";
+import { formatConjunctionList } from "@t3tools/client-runtime/list-format";
+import { getLocale, mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
 import {
@@ -77,13 +78,56 @@ export function usagePriceCell(
   };
 }
 
-export function usagePriceTableChanges(
+/** Why a row cannot be saved on one environment; worded once the affected environments are known. */
+type UsagePriceError =
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "mapped" }
+  | { readonly kind: "required"; readonly field: string }
+  | { readonly kind: "cycle" };
+
+const usagePriceErrorKey = (error: UsagePriceError) =>
+  error.kind === "text"
+    ? `text:${error.text}`
+    : error.kind === "required"
+      ? `required:${error.field}`
+      : error.kind;
+
+/** `omitLabels` drops the environment names when the reason applies to every environment saved to. */
+function usagePriceErrorText(
+  error: UsagePriceError,
+  labels: readonly string[],
+  resolve: MessageResolver,
+  omitLabels = false,
+) {
+  if (error.kind === "text") return error.text;
+  if (error.kind === "mapped") {
+    const target = formatConjunctionList(labels, getLocale(), resolve);
+    return labels.length > 1
+      ? resolve(
+          msg`${{ targets: target }} map this model. Remove them from "Apply to" or clear their mappings first.`,
+        )
+      : resolve(
+          msg`${{ target }} maps this model. Remove it from "Apply to" or clear its mapping first.`,
+        );
+  }
+  const target = omitLabels ? null : formatConjunctionList(labels, getLocale(), resolve);
+  if (error.kind === "required")
+    return target === null
+      ? resolve(msg`${{ field: error.field }} is required.`)
+      : resolve(msg`${{ field: error.field }} is required on ${{ target }}.`);
+  return target === null
+    ? resolve(msg("Model mappings cannot form a cycle."))
+    : resolve(msg`Model mappings cannot form a cycle on ${{ target }}.`);
+}
+
+function usagePriceTablePlan(
   target: UsagePriceTarget,
   drafts: readonly UsagePriceDraft[],
-  resolve: MessageResolver = mSource,
+  resolve: MessageResolver,
 ) {
   const changes: UsagePriceChange[] = [];
-  const errors = new Map<string, string>();
+  const errors = new Map<string, UsagePriceError>();
+  const text = (value: string): UsagePriceError => ({ kind: "text", text: value });
   for (const draft of drafts) {
     if (isEmptyUsagePriceDraft(draft)) continue;
     const model = draft.model.trim();
@@ -99,16 +143,12 @@ export function usagePriceTableChanges(
         draft.alias === undefined &&
         Object.values(draft.values).some((value) => value.trim() !== "")
       ) {
-        errors.set(
-          draft.id,
-          resolve(
-            msg`${{ target: target.label }} maps this model. Remove it from "Apply to" or clear its mapping first.`,
-          ),
-        );
+        errors.set(draft.id, { kind: "mapped" });
         continue;
       }
-      if (model === "") errors.set(draft.id, resolve(msg("Enter a model ID.")));
-      else if (alias === model) errors.set(draft.id, resolve(msg("Map to a different model.")));
+      if (model === "") errors.set(draft.id, text(resolve(msg("Enter a model ID."))));
+      else if (alias === model)
+        errors.set(draft.id, text(resolve(msg("Map to a different model."))));
       else {
         if (alias !== currentAlias) changes.push({ model, alias });
         if (modelPrice(target, model)) changes.push({ model, price: null });
@@ -132,12 +172,10 @@ export function usagePriceTableChanges(
       errors.set(
         draft.id,
         model === ""
-          ? resolve(msg("Enter a model ID."))
+          ? text(resolve(msg("Enter a model ID.")))
           : missing
-            ? resolve(
-                msg`${{ field: resolve(missing.label) }} is required on ${{ target: target.label }}.`,
-              )
-            : resolve(msg("Use non-negative numbers for prices.")),
+            ? { kind: "required", field: resolve(missing.label) }
+            : text(resolve(msg("Use non-negative numbers for prices."))),
       );
       continue;
     }
@@ -158,10 +196,7 @@ export function usagePriceTableChanges(
     const seen = new Set<string>();
     while (aliases.has(model)) {
       if (seen.has(model)) {
-        errors.set(
-          draft.id,
-          resolve(msg`Model mappings cannot form a cycle on ${{ target: target.label }}.`),
-        );
+        errors.set(draft.id, { kind: "cycle" });
         break;
       }
       seen.add(model);
@@ -171,14 +206,51 @@ export function usagePriceTableChanges(
   return { changes, errors };
 }
 
+export function usagePriceTableChanges(
+  target: UsagePriceTarget,
+  drafts: readonly UsagePriceDraft[],
+  resolve: MessageResolver = mSource,
+) {
+  const { changes, errors } = usagePriceTablePlan(target, drafts, resolve);
+  return {
+    changes,
+    errors: new Map(
+      [...errors].map(([id, error]) => [id, usagePriceErrorText(error, [target.label], resolve)]),
+    ),
+  };
+}
+
+/** One message per row: each reason once, naming the environments it applies to unless it is all of several. */
 export function usagePriceTableErrors(
   targets: readonly UsagePriceTarget[],
   drafts: readonly UsagePriceDraft[],
   resolve: MessageResolver = mSource,
 ) {
+  const checked = targets.filter((target) => target.unavailable === null && target.prices !== null);
+  const reasons = new Map<string, Map<string, { error: UsagePriceError; labels: string[] }>>();
+  for (const target of checked) {
+    for (const [id, error] of usagePriceTablePlan(target, drafts, resolve).errors) {
+      const row = reasons.get(id) ?? new Map();
+      reasons.set(id, row);
+      const key = usagePriceErrorKey(error);
+      const reason = row.get(key) ?? { error, labels: [] };
+      row.set(key, reason);
+      reason.labels.push(target.label);
+    }
+  }
   return new Map(
-    targets
-      .filter((target) => target.unavailable === null && target.prices !== null)
-      .flatMap((target) => [...usagePriceTableChanges(target, drafts, resolve).errors]),
+    [...reasons].map(([id, row]) => [
+      id,
+      [...row.values()]
+        .map(({ error, labels }) =>
+          usagePriceErrorText(
+            error,
+            labels,
+            resolve,
+            checked.length > 1 && labels.length === checked.length,
+          ),
+        )
+        .join(" "),
+    ]),
   );
 }

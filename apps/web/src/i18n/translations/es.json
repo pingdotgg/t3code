@@ -22416,6 +22416,12 @@
     ["target"],
     "."
   ],
+  "31b0764fbf4b7d35": [
+    ["targets"],
+    " asignan este modelo. Quítalos de \"Aplicar a\" o borra antes sus asignaciones."
+  ],
+  "479fd7841e2bcf7c": [["field"], " es obligatorio."],
+  "49a7a4ee4cebf518": "Las asignaciones de modelos no pueden formar un ciclo.",
   "bb73dd0d9c91a45a": "Actualiza el servidor para asignar modelos",
   "00933e00ea3ba26b": "No se pudo guardar. Inténtalo de nuevo.",
   "99a4c3e88fad5453": "Límites",

@@ -22268,6 +22268,12 @@
   "71d97f138542bbf4": [["field"], " krävs på ", ["target"], "."],
   "e54f751c41b4342b": "Använd icke-negativa tal för priser.",
   "ffcc98184d347eb2": ["Modellmappningar får inte bilda en cykel på ", ["target"], "."],
+  "31b0764fbf4b7d35": [
+    ["targets"],
+    " mappar den här modellen. Ta bort dem från ”Tillämpa på” eller rensa deras mappningar först."
+  ],
+  "479fd7841e2bcf7c": [["field"], " krävs."],
+  "49a7a4ee4cebf518": "Modellmappningar får inte bilda en cykel.",
   "bb73dd0d9c91a45a": "Uppdatera servern för att mappa modeller",
   "00933e00ea3ba26b": "Kunde inte spara. Försök igen.",
   "99a4c3e88fad5453": "Gränser",
