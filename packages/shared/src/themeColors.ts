@@ -51,7 +51,7 @@ const convertToOklch = converter("oklch");
 
 export function parseThemeColor(value: unknown): ParsedThemeColor | null {
   if (typeof value !== "string") return null;
-  const input = value.trim();
+  const input = value.trim().toLowerCase();
   const parsed = parse(input);
   if (!parsed) return null;
   const color = convertToOklch(parsed);

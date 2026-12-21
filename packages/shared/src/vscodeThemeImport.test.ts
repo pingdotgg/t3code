@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { themeColorToHex } from "./themeColors.ts";
+import { isThemeColor, themeColorToHex, toCanonicalThemeColor } from "./themeColors.ts";
 import { getThemeColorsForMode, parseThemeFile, THEME_FILE_VERSION } from "./themeFile.ts";
 import {
   pairVsCodeThemes,
@@ -254,5 +254,31 @@ describe("VS Code theme import", () => {
     ]);
     expect(numbered.map((theme) => theme.label)).toEqual(["Dracula", "Dracula 2"]);
     expect(numbered.map((theme) => theme.css)).toEqual([css, css]);
+  });
+});
+
+describe("theme color parsing", () => {
+  it.each([
+    "RGB(255, 0, 0)",
+    "RGBA(255, 0, 0, 0.5)",
+    "HSL(120 50% 50%)",
+    "HSLA(120, 50%, 50%, 0.5)",
+    "HWB(180 10% 20%)",
+    "OKLCH(0.62 0.2 280)",
+    "OKLAB(0.6 0.1 -0.1)",
+    "LAB(50 40 -20)",
+    "LCH(50 40 200)",
+    "color(DISPLAY-P3 1 0 0)",
+    "COLOR(srgb 0.2 0.4 0.6 / 0.5)",
+    "oklch(0.62 0.2 280 / NONE)",
+    "color(display-p3 1 0 0 / NONE)",
+    "Transparent",
+    "RebeccaPurple",
+  ])("parses case-insensitive CSS Color 4 input: %s", (input) => {
+    const expected = toCanonicalThemeColor(input.toLowerCase());
+    expect(expected).not.toBeNull();
+    expect(isThemeColor(input)).toBe(true);
+    expect(toCanonicalThemeColor(input)).toBe(expected);
+    expect(themeColorToHex(input)).toBe(themeColorToHex(input.toLowerCase()));
   });
 });
