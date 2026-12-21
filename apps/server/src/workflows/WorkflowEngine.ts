@@ -887,6 +887,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const ending = new Set<string>();
   const endCancelled = Effect.fn("WorkflowEngine.endCancelled")(function* (
     row: WorkflowStore.RunRow,
+    first = false,
   ) {
     const definition = definitionByTag.get(row.engine_tag);
     if (definition?.onEnd === undefined || ending.has(row.run_id)) return;
@@ -903,6 +904,9 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
       ) {
         return;
       }
+      // The cancel's own try counts as the first. Tries the body made at its `onEnd`, before it
+      // paused or while the cancel waited, are not this cleanup's.
+      if (first) yield* store.stepTriesReset(row.run_id, END_STEP);
       const payloadCodec = Schema.toCodecJson(definition.payload);
       const decode = Schema.decodeEffect(payloadCodec);
       const cleanup = decode(
@@ -1495,7 +1499,10 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     );
     // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
     // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
-    const cleanup = yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }), scope);
+    const cleanup = yield* Effect.forkIn(
+      endCancelled({ ...row, detail: reason ?? null }, true),
+      scope,
+    );
     yield* Fiber.join(cleanup).pipe(Effect.timeoutOption(CANCEL_WAITS));
   });
   const cancel: Workflows["Service"]["cancel"] = Effect.fn("Workflows.cancel")(
