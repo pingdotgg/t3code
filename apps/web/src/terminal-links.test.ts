@@ -404,6 +404,7 @@ describe("extractTerminalLinks", () => {
     ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
     ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
     ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
+    ["==12==    at 0x4018FA: main (/Users/dev/My App/main.c:7)", "/Users/dev/My App/main.c:7", 29],
   ])("opens the source of a valgrind frame in %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },

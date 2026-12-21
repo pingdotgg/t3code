@@ -94,8 +94,9 @@ const GDB_FRAME_LOCATION_PATTERN = new RegExp(
   "u",
 );
 // valgrind names a frame's source file after its function, e.g. `==12==    by 0x4018FA: main (m.c:3)`.
+// The path runs to the line, spaces included.
 const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
-  String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
+  String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((?! )((?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
   "du",
 );
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
