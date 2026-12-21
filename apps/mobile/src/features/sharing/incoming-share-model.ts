@@ -122,8 +122,39 @@ export function isOwnedShareFileUri(
 export interface IncomingShareFileReader {
   readonly readBase64: (uri: string) => Promise<string>;
   readonly removeOwnedFile: (uri: string) => Promise<void> | void;
+  readonly removeGeneratedFile?: (uri: string) => Promise<void> | void;
   readonly persistFile?: (uri: string, name: string) => Promise<string>;
   readonly readSize?: (uri: string) => Promise<number | null>;
+}
+
+/** Tracks app-created copies apart from incoming share URIs for cleanup and rollback. */
+export function createIncomingShareFileCleanup(
+  removeFile: (uri: string, appCreatedCopy: boolean) => Promise<void>,
+) {
+  const cleanupUris = new Set<string>();
+  const generatedUris = new Set<string>();
+  const persistedUris = new Set<string>();
+  return {
+    trackPersisted: (uri: string) => {
+      persistedUris.add(uri);
+    },
+    trackOwned: (uri: string) => {
+      cleanupUris.add(uri);
+    },
+    trackGenerated: (uri: string) => {
+      generatedUris.add(uri);
+    },
+    cleanup: async () => {
+      const uris = new Set([...cleanupUris, ...generatedUris]);
+      await Promise.all(
+        [...uris].map((uri) => removeFile(uri, persistedUris.has(uri) || generatedUris.has(uri))),
+      );
+    },
+    rollback: async () => {
+      const uris = new Set([...persistedUris, ...generatedUris]);
+      await Promise.all([...uris].map((uri) => removeFile(uri, true)));
+    },
+  };
 }
 
 export function selectIncomingShareAttachments(
@@ -506,10 +537,17 @@ export async function buildIncomingShareDraft(input: {
     } finally {
       await releaseOwnedFiles(
         input.fileReader,
-        [uri, payload.value, persistedImageUri, fittedImageUri].filter(
+        [uri, payload.value, persistedImageUri].filter(
           (candidate) => candidate !== retainedImageUri,
         ),
       );
+      if (fittedImageUri && fittedImageUri !== retainedImageUri) {
+        try {
+          await (input.fileReader.removeGeneratedFile ?? input.fileReader.removeOwnedFile)(
+            fittedImageUri,
+          );
+        } catch {}
+      }
     }
   }
 

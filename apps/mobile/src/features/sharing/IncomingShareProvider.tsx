@@ -18,6 +18,7 @@ import { CommonActions } from "@react-navigation/native";
 
 import {
   buildIncomingShareDraft,
+  createIncomingShareFileCleanup,
   isOwnedShareFileUri,
   selectIncomingShareAttachmentsForServer,
   type IncomingShareDestination,
@@ -99,8 +100,8 @@ async function readFileSize(uri: string): Promise<number | null> {
   return new File(uri).size ?? null;
 }
 
-/** `persisted` marks a copy this app saved itself, which needs no ownership check. */
-async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
+/** `appCreatedCopy` marks a copy this app created itself, which needs no ownership check. */
+async function removeOwnedFile(uri: string, appCreatedCopy = false): Promise<void> {
   if (!uri.startsWith("file:")) {
     return;
   }
@@ -108,7 +109,7 @@ async function removeOwnedFile(uri: string, persisted = false): Promise<void> {
     const { File, Paths } = await import("expo-file-system");
     // Delete only app-owned files; iOS open-in-place shares can reference the sender's original.
     const owned =
-      persisted ||
+      appCreatedCopy ||
       isOwnedShareFileUri(uri, {
         platform: Platform.OS,
         cacheUri: Paths.cache.uri,
@@ -160,8 +161,7 @@ const incomingShareInbox = new IncomingShareInbox({
   getPayloads: getIncomingSharePayloads,
   clearPayloads: clearSharedPayloads,
   buildDraft: async ({ payloads, id, createdAt }) => {
-    const cleanupUris = new Set<string>();
-    const persistedUris = new Set<string>();
+    const fileCleanup = createIncomingShareFileCleanup(removeOwnedFile);
     const hasGenericFilePayload = payloads.some((payload) =>
       ["file", "audio", "video"].includes(payload.shareType),
     );
@@ -180,13 +180,12 @@ const incomingShareInbox = new IncomingShareInbox({
             name,
             PROVIDER_SEND_TURN_MAX_FILE_BYTES,
           );
-          persistedUris.add(persistedUri);
+          fileCleanup.trackPersisted(persistedUri);
           return persistedUri;
         },
         readSize: readFileSize,
-        removeOwnedFile: (uri) => {
-          cleanupUris.add(uri);
-        },
+        removeOwnedFile: fileCleanup.trackOwned,
+        removeGeneratedFile: fileCleanup.trackGenerated,
       },
       id,
       createdAt,
@@ -194,14 +193,8 @@ const incomingShareInbox = new IncomingShareInbox({
     });
     return {
       draft,
-      cleanup: async () => {
-        await Promise.all(
-          [...cleanupUris].map((uri) => removeOwnedFile(uri, persistedUris.has(uri))),
-        );
-      },
-      rollback: async () => {
-        await Promise.all([...persistedUris].map((uri) => removeOwnedFile(uri, true)));
-      },
+      cleanup: fileCleanup.cleanup,
+      rollback: fileCleanup.rollback,
     };
   },
   cleanupReplayedPayloads: removeReplayedPayloadFiles,
