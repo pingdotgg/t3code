@@ -285,6 +285,11 @@ const mathGroup = (part: XmlNode[]) => {
   return /^[\p{L}\p{N}.,]*$/u.test(value) ? value : `(${value})`;
 };
 
+// Only a plain number or sign, not a fraction or another script, whose digits would run together.
+const plainMath = (node: XmlNode): boolean =>
+  node.name === "#text" ||
+  (/^(?:mn|mo|mi|mrow)$/.test(tagName(node)) && node.children.every(plainMath));
+
 const isAriaHidden = (node: XmlNode) => node.attrs["aria-hidden"]?.trim().toLowerCase() === "true";
 
 function navLabelText(node: XmlNode): string {
@@ -310,16 +315,19 @@ function labelText(node: XmlNode): string {
   // A MathML script such as Pandoc's $x^2$ reads the same way.
   if (tag === "msup" || tag === "msub") {
     const [base, script, extra] = node.children.filter((child) => child.name !== "#text");
-    // Only a plain number or sign, not a fraction or another script, whose digits would run together.
-    const plain = (child: XmlNode): boolean =>
-      child.name === "#text" ||
-      (/^(?:mn|mo|mi|mrow)$/.test(tagName(child)) && child.children.every(plain));
-    const value = script && !extra && plain(script) ? navLabelText(script).trim() : "";
+    const value = script && !extra && plainMath(script) ? navLabelText(script).trim() : "";
     const number = value ? scriptNumber(tag === "msup" ? "sup" : "sub", value) : undefined;
     if (base && number) return navLabelText(base) + number;
   }
   // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
   if (tag === "msqrt") return `√${mathGroup(node.children)}`;
+  // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
+  if (tag === "mroot") {
+    const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
+    const value = index && !extra && plainMath(index) ? navLabelText(index).trim() : "";
+    const number = value ? scriptNumber("sup", value) : undefined;
+    if (base && number) return `${number}√${mathGroup([base])}`;
+  }
   if (tag === "mfrac" && parseFloat(node.attrs.linethickness ?? "1") !== 0) {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
     if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
@@ -723,9 +731,10 @@ export async function openEpub(archive: JSZip) {
     }
 
     function embeddedAsset(source: string, kind: "raster" | "font" | "media"): string {
+      const bare = source.split("#", 1)[0]!;
       const header =
-        /^data:([\w.+-]+\/[\w.+-]+)?(?:;[ \t]*[\w.+-]+=(?:(?:[\w.+-]|%[0-9a-f]{2})+|"[^",;\\\r\n]*"))*;base64,/i.exec(
-          source,
+        /^data:([\w.+-]+\/[\w.+-]+)?(?:;[ \t]*[\w.+-]+=(?:(?:[\w.+-]|%[0-9a-f]{2})+|"[^",;\\\r\n]*"))*;[ \t]*base64[ \t]*,/i.exec(
+          bare,
         );
       if (!header) return "";
       // Browsers sniff a generic data URL's bytes; Fontello's embedded font CSS relies on it.
@@ -735,7 +744,7 @@ export async function openEpub(archive: JSZip) {
       const expectedMime =
         declared && (Object.hasOwn(legacy, declared) ? legacy[declared] : declared);
       if (expectedMime && !embeddedTypes[kind].includes(expectedMime)) return "";
-      const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${source}`;
+      const cacheKey = `${kind}:${svgDepth ? "embedded:" : "blob:"}${bare}`;
       const existing = resources.get(cacheKey);
       if (existing !== undefined) return existing;
       if (++resourceCount > 2048) return "";
@@ -744,10 +753,13 @@ export async function openEpub(archive: JSZip) {
         (kind === "raster" ? 8 : 24) * 1024 * 1024,
         32 * 1024 * 1024 - resourceSize,
       );
-      const base64 = source.slice(header[0].length).replace(/[\t\n\f\r ]/g, "");
-      if (base64.length > Math.ceil(maxBytes / 3) * 4) return "";
+      const rawBase64 = bare.slice(header[0].length);
       let bytes: Uint8Array<ArrayBuffer>;
       try {
+        const base64 = (
+          rawBase64.includes("%") ? decodeURIComponent(rawBase64) : rawBase64
+        ).replace(/[\t\n\f\r ]/g, "");
+        if (base64.length > Math.ceil(maxBytes / 3) * 4) return "";
         bytes = base64Bytes(base64);
       } catch {
         return "";
@@ -1111,7 +1123,7 @@ export async function openEpub(archive: JSZip) {
         const href = (node.attrs.src ?? "").trim();
         const embedded = /^data:/i.test(href);
         const src = embedded
-          ? embeddedAsset(href.split("#", 1)[0]!, "media")
+          ? embeddedAsset(href, "media")
           : await resource(localPath(archive, base, href));
         if (tag === "source" && !src) return "";
         if (src) props += attr("src", src + mediaFragment(href));
