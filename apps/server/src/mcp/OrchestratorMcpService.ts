@@ -3464,8 +3464,8 @@ const make = Effect.gen(function* () {
             .pipe(Effect.orElseSucceed(() => null));
           cursorParentId = ancestor?.lineage?.parentThreadId ?? null;
         }
-        const activeStretchId = yield* stretchBudgets.value
-          .resolveActiveStretchId(rootThreadId)
+        const stretchId = yield* stretchBudgets.value
+          .resolveActiveStretchId(rootThreadId, parentThread.id)
           .pipe(
             Effect.mapError((error) =>
               failure(
@@ -3474,21 +3474,11 @@ const make = Effect.gen(function* () {
               ),
             ),
           );
-        const stretch = StretchBudgetService.resolveStretchRoot({
-          createdBy: "agent",
-          creationSource: "mcp",
-          isCompletionWake: false,
-          hasRestartContinuation: false,
-          hasUsageLimitContinuation: false,
-          hasNotification: false,
-          existingStretchId: activeStretchId,
-          generateId: () => activeStretchId,
-        });
         const lease = yield* stretchBudgets.value
           .acquireDelegateLease({
-            stretchId: stretch.stretchId,
+            stretchId,
             rootThreadId,
-            initiator: threadCaller.initiator ?? stretch.initiator,
+            initiator: threadCaller.initiator ?? "delegated",
             depth,
             limits: currentSettings.agentSafety,
             taskId,
@@ -3506,16 +3496,16 @@ const make = Effect.gen(function* () {
             "invalid_request",
             lease.reason === "max_depth"
               ? `Delegation depth ${lease.depth} exceeds agent safety maxDepth (${lease.maxDepth}).`
-              : `Delegation refused: live delegate cap (${currentSettings.agentSafety.maxLiveDelegatesPerStretch}) reached for stretch ${stretch.stretchId}.`,
+              : `Delegation refused: live delegate cap (${currentSettings.agentSafety.maxLiveDelegatesPerStretch}) reached for stretch ${stretchId}.`,
           );
         }
         if (lease.status === "paused") {
           return yield* failure(
             "invalid_request",
-            `Stretch ${stretch.stretchId} is paused (${lease.snapshot.pauseReason ?? "budget reached"}). Ask the owner to click Continue before delegating more work.`,
+            `Stretch ${stretchId} is paused (${lease.snapshot.pauseReason ?? "budget reached"}). Ask the owner to click Continue before delegating more work.`,
           );
         }
-        return stretch.stretchId;
+        return stretchId;
       });
       const makeReleaseLeaseOnce = Effect.fnUntraced(function* (
         stretchId: string | null,

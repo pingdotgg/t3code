@@ -300,111 +300,90 @@ describe("StretchBudgetService", () => {
     }).pipe(Effect.provide(makeTestLayer())),
   );
 
-  it("resolveStretchRoot preserves stretchId on completion wake even when createdBy is user (A-F7)", () => {
-    let counter = 0;
-    const generateId = () => `generated-${++counter}`;
+  it.effect("starts a fresh stretch when a person sends a turn, and only then", () =>
+    Effect.gen(function* () {
+      const service = yield* StretchBudgetService.StretchBudgetService;
+      const sql = yield* SqlClient.SqlClient;
+      const limits = safetyLimits({ maxRunsPerStretch: 2 });
+      let ordinal = 0;
+      const startRun = Effect.fnUntraced(function* (
+        runId: string,
+        message: Record<string, unknown>,
+        run: Record<string, unknown> = {},
+      ) {
+        ordinal += 1;
+        const at = `2026-12-07T00:00:${String(ordinal).padStart(2, "0")}.000Z`;
+        const messageId = `message-${runId}`;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_messages (
+            message_id, thread_id, run_id, node_id, role, streaming, created_at, updated_at,
+            payload_json
+          ) VALUES (
+            ${messageId}, ${rootThreadId}, ${runId}, NULL, 'user', 0, ${at}, ${at},
+            ${JSON.stringify(message)}
+          )
+        `;
+        yield* sql`
+          INSERT INTO orchestration_v2_projection_runs (
+            run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at,
+            completed_at, payload_json
+          ) VALUES (
+            ${runId}, ${rootThreadId}, ${ordinal}, 'codex', NULL, 'running', ${at}, NULL,
+            ${JSON.stringify({ userMessageId: messageId, startedAt: at, ...run })}
+          )
+        `;
+      });
+      const finishRun = Effect.fnUntraced(function* (runId: string) {
+        const stretchId = yield* service.resolveActiveStretchId(rootThreadId);
+        yield* service.ensureStretch({ stretchId, rootThreadId, initiator: "user" });
+        yield* service.recordTurnUsage({
+          stretchId,
+          runId,
+          uncachedTokens: 0,
+          estimatedCostMicroUsd: 0,
+          limits,
+        });
+        return stretchId;
+      });
 
-    const completionWake = StretchBudgetService.resolveStretchRoot({
-      createdBy: "user",
-      creationSource: "web",
-      isCompletionWake: true,
-      hasRestartContinuation: false,
-      hasUsageLimitContinuation: false,
-      hasNotification: false,
-      existingStretchId: "stretch-existing",
-      generateId,
-    });
-    expect(completionWake).toEqual({
-      stretchId: "stretch-existing",
-      mintedNew: false,
-      initiator: "delegated",
-    });
+      yield* startRun("human-1", { createdBy: "user" });
+      const first = yield* finishRun("human-1");
 
-    const restartContinuation = StretchBudgetService.resolveStretchRoot({
-      createdBy: "user",
-      creationSource: "web",
-      isCompletionWake: false,
-      hasRestartContinuation: true,
-      hasUsageLimitContinuation: false,
-      hasNotification: false,
-      existingStretchId: "stretch-existing",
-      generateId,
-    });
-    expect(restartContinuation.stretchId).toBe("stretch-existing");
-    expect(restartContinuation.mintedNew).toBe(false);
+      const automatic: ReadonlyArray<
+        readonly [string, Record<string, unknown>, Record<string, unknown>?]
+      > = [
+        ["agent", { createdBy: "agent" }],
+        ["scheduled", { createdBy: "user", scheduledTaskId: "task-1" }],
+        ["wake", { createdBy: "user", notification: { kind: "delegated_task" } }],
+        ["compaction", { createdBy: "user", idleCompaction: "onReturn" }],
+        ["restart", { createdBy: "user" }, { restartContinuationOfRunId: "human-1" }],
+        ["limit", { createdBy: "user" }, { usageLimitContinuationOfRunId: "human-1" }],
+        ["continuity", { createdBy: "user" }, { continuityContinuationOfRunId: "human-1" }],
+        ["queued", { createdBy: "user" }, { startedAt: null }],
+      ];
+      for (const [runId, message, run] of automatic) {
+        yield* startRun(runId, message, run);
+        expect(yield* finishRun(runId), runId).toBe(first);
+      }
+      expect((yield* service.listPausedStretches()).map((stretch) => stretch.stretchId)).toEqual([
+        first,
+      ]);
 
-    const directHuman = StretchBudgetService.resolveStretchRoot({
-      createdBy: "user",
-      creationSource: "web",
-      isCompletionWake: false,
-      hasRestartContinuation: false,
-      hasUsageLimitContinuation: false,
-      hasNotification: false,
-      existingStretchId: "stretch-existing",
-      generateId,
-    });
-    expect(directHuman).toEqual({
-      stretchId: "generated-1",
-      mintedNew: true,
-      initiator: "user",
-    });
-
-    const scheduledNew = StretchBudgetService.resolveStretchRoot({
-      createdBy: "system",
-      creationSource: "scheduled_task",
-      isCompletionWake: false,
-      hasRestartContinuation: false,
-      hasUsageLimitContinuation: false,
-      hasNotification: false,
-      existingStretchId: null,
-      generateId,
-    });
-    expect(scheduledNew).toEqual({
-      stretchId: "generated-2",
-      mintedNew: true,
-      initiator: "scheduled",
-    });
-
-    const workflowPreserved = StretchBudgetService.resolveStretchRoot({
-      createdBy: "agent",
-      creationSource: "workflow",
-      isCompletionWake: false,
-      hasRestartContinuation: false,
-      hasUsageLimitContinuation: false,
-      hasNotification: false,
-      existingStretchId: "stretch-wf",
-      generateId,
-    });
-    expect(workflowPreserved).toEqual({
-      stretchId: "stretch-wf",
-      mintedNew: false,
-      initiator: "workflow",
-    });
-
-    const peerPreserved = StretchBudgetService.resolveStretchRoot({
-      createdBy: "agent",
-      creationSource: "peer_link",
-      isCompletionWake: false,
-      hasRestartContinuation: false,
-      hasUsageLimitContinuation: false,
-      hasNotification: false,
-      existingStretchId: "stretch-peer",
-      generateId,
-    });
-    expect(peerPreserved.initiator).toBe("peer");
-
-    const outsideClient = StretchBudgetService.resolveStretchRoot({
-      createdBy: "system",
-      creationSource: "outside_client",
-      isCompletionWake: false,
-      hasRestartContinuation: false,
-      hasUsageLimitContinuation: false,
-      hasNotification: false,
-      existingStretchId: "stretch-ext",
-      generateId,
-    });
-    expect(outsideClient.initiator).toBe("outside_client");
-  });
+      yield* startRun("human-2", { createdBy: "user" });
+      const second = yield* service.resolveActiveStretchId(rootThreadId);
+      expect(second).not.toBe(first);
+      expect(yield* service.listPausedStretches()).toEqual([]);
+      const lease = yield* service.acquireDelegateLease({
+        stretchId: second,
+        rootThreadId,
+        initiator: "delegated",
+        depth: 1,
+        limits,
+      });
+      expect(lease.status).toBe("acquired");
+      expect(yield* service.resolveActiveStretchId(rootThreadId)).toBe(second);
+    }).pipe(Effect.provide(makeTestLayer())),
+  );
 
   it("clampPeerEnvelope monotonically narrows depth and total delegates and rejects exhausted envelopes (B-F4)", () => {
     const localSafety = safetyLimits({

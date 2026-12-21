@@ -40,23 +40,6 @@ export class StretchBudgetError extends Schema.TaggedError<StretchBudgetError>()
   }
 }
 
-export interface ResolveStretchRootInput {
-  readonly createdBy: "user" | "agent" | "system";
-  readonly creationSource: string;
-  readonly isCompletionWake: boolean;
-  readonly hasRestartContinuation: boolean;
-  readonly hasUsageLimitContinuation: boolean;
-  readonly hasNotification: boolean;
-  readonly existingStretchId: string | null;
-  readonly generateId: () => string;
-}
-
-export interface ResolveStretchRootResult {
-  readonly stretchId: string;
-  readonly mintedNew: boolean;
-  readonly initiator: StretchInitiator;
-}
-
 export interface ClampPeerEnvelopeResult {
   readonly allowed: boolean;
   readonly effectiveMaxDepth: number;
@@ -133,54 +116,6 @@ export interface ReconcileLiveDelegatesResult {
   readonly releasedSlots: number;
 }
 
-function deriveNonUserInitiator(creationSource: string): Exclude<StretchInitiator, "user"> {
-  const normalized = creationSource.trim().toLowerCase();
-  if (normalized === "scheduled" || normalized.includes("schedule")) return "scheduled";
-  if (normalized === "workflow" || normalized.includes("workflow")) return "workflow";
-  if (normalized === "peer" || normalized.includes("peer")) return "peer";
-  if (
-    normalized === "outside_client" ||
-    normalized.includes("outside") ||
-    normalized.includes("external")
-  ) {
-    return "outside_client";
-  }
-  return "delegated";
-}
-
-export function resolveStretchRoot(input: ResolveStretchRootInput): ResolveStretchRootResult {
-  // Only an unprompted direct human turn resets the stretch budget; wakes and continuations inherit.
-  const isDirectHumanAction =
-    input.createdBy === "user" &&
-    !input.isCompletionWake &&
-    !input.hasRestartContinuation &&
-    !input.hasUsageLimitContinuation &&
-    !input.hasNotification;
-
-  if (isDirectHumanAction) {
-    return {
-      stretchId: input.generateId(),
-      mintedNew: true,
-      initiator: "user",
-    };
-  }
-
-  const initiator = deriveNonUserInitiator(input.creationSource);
-  if (input.existingStretchId !== null && input.existingStretchId.trim().length > 0) {
-    return {
-      stretchId: input.existingStretchId,
-      mintedNew: false,
-      initiator,
-    };
-  }
-
-  return {
-    stretchId: input.generateId(),
-    mintedNew: true,
-    initiator,
-  };
-}
-
 export function clampPeerEnvelope(
   envelope: PeerDelegationEnvelope,
   localSafety: AgentSafetyConfig,
@@ -233,8 +168,10 @@ export class StretchBudgetService extends Context.Service<
       ReadonlyArray<StretchBudgetSnapshot>,
       StretchBudgetError
     >;
+    /** The tree's current stretch, starting a new one when a person has sent a turn since the last. */
     readonly resolveActiveStretchId: (
       rootThreadId: ThreadId,
+      threadId?: ThreadId,
     ) => Effect.Effect<string, StretchBudgetError>;
     readonly reconcileLiveDelegates: () => Effect.Effect<
       ReconcileLiveDelegatesResult,
@@ -799,8 +736,66 @@ const make = Effect.gen(function* () {
     return yield* Effect.forEach(rows, (row) => decodeRow(row, "listPausedStretches"));
   });
 
+  const startHumanStretch = Effect.fnUntraced(function* (
+    rootThreadId: ThreadId,
+    stretchId: string,
+  ) {
+    const existing = yield* sql`
+      SELECT 1 FROM orchestration_v2_stretch_budgets WHERE stretch_id = ${stretchId}
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(toBudgetError("startHumanStretch", stretchId)),
+    );
+    if (existing.length > 0) return;
+    const now = yield* nowIso();
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* insertStretchIfAbsent(
+            { stretchId, rootThreadId, initiator: "user" },
+            now,
+            "startHumanStretch",
+          );
+          // The person is back, so earlier pauses no longer wait for a Continue.
+          yield* sql`
+            UPDATE orchestration_v2_stretch_budgets
+            SET pause_token = NULL, updated_at = ${now}
+            WHERE root_thread_id = ${rootThreadId}
+              AND stretch_id <> ${stretchId}
+              AND pause_token IS NOT NULL
+          `;
+        }),
+      )
+      .pipe(Effect.mapError(toBudgetError("startHumanStretch", stretchId)));
+  });
+
   const resolveActiveStretchId = Effect.fn("StretchBudgetService.resolveActiveStretchId")(
-    function* (rootThreadId: ThreadId): Effect.fn.Return<string, StretchBudgetError> {
+    function* (
+      rootThreadId: ThreadId,
+      threadId: ThreadId = rootThreadId,
+    ): Effect.fn.Return<string, StretchBudgetError> {
+      // Wakes, schedules and continuations inherit the stretch even when they carry the user's name.
+      const humanRuns = yield* sql<{ readonly run_id: string }>`
+        SELECT run.run_id
+        FROM orchestration_v2_projection_runs AS run
+        JOIN orchestration_v2_projection_messages AS message
+          ON message.message_id = json_extract(run.payload_json, '$.userMessageId')
+        WHERE run.thread_id IN (${rootThreadId}, ${threadId})
+          AND json_extract(run.payload_json, '$.startedAt') IS NOT NULL
+          AND json_extract(run.payload_json, '$.restartContinuationOfRunId') IS NULL
+          AND json_extract(run.payload_json, '$.usageLimitContinuationOfRunId') IS NULL
+          AND json_extract(run.payload_json, '$.continuityContinuationOfRunId') IS NULL
+          AND json_extract(message.payload_json, '$.createdBy') = 'user'
+          AND json_extract(message.payload_json, '$.scheduledTaskId') IS NULL
+          AND json_extract(message.payload_json, '$.notification') IS NULL
+          AND json_extract(message.payload_json, '$.idleCompaction') IS NULL
+        ORDER BY json_extract(run.payload_json, '$.startedAt') DESC, run.ordinal DESC
+        LIMIT 1
+      `.pipe(NodeSqliteClient.readOnly, Effect.mapError(toBudgetError("resolveActiveStretchId")));
+      const humanRunId = humanRuns[0]?.run_id;
+      if (humanRunId !== undefined) {
+        yield* startHumanStretch(rootThreadId, `stretch:${rootThreadId}:${humanRunId}`);
+      }
       const rows = yield* sql<{ readonly stretch_id: string }>`
         SELECT stretch_id
         FROM orchestration_v2_stretch_budgets
@@ -1006,7 +1001,7 @@ export const layerUsageReactor = Layer.effectDiscard(
             0,
           );
           const currentSettings = yield* settings.getSettings;
-          const stretchId = yield* stretchBudgets.resolveActiveStretchId(rootThreadId);
+          const stretchId = yield* stretchBudgets.resolveActiveStretchId(rootThreadId, thread.id);
           yield* stretchBudgets.ensureStretch({ stretchId, rootThreadId, initiator });
           yield* stretchBudgets.recordTurnUsage({
             stretchId,
