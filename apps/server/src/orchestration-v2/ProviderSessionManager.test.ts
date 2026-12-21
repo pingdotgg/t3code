@@ -2239,14 +2239,17 @@ it.effect(
             enabled: true,
             transport: {
               type: "stdio",
-              command: "exa-mcp",
+              command: "${HOME}/.local/bin/exa-mcp",
               args: ["--key=${EXA_API_KEY}"],
-              env: [{ name: "EXA_API_KEY", value: "exa-123", sensitive: true }],
+              env: [
+                { name: "EXA_API_KEY", value: "exa-123", sensitive: true },
+                { name: "HOME", value: "/tmp/exa-profile", sensitive: false },
+              ],
             },
           },
         },
       }).pipe(
-        Effect.provideService(HostProcess.Environment, {}),
+        Effect.provideService(HostProcess.Environment, { HOME: "/home/example" }),
         // No login shell to read on Windows, so only the environment counts.
         Effect.provideService(HostProcess.Platform, "win32"),
       );
@@ -2255,9 +2258,12 @@ it.effect(
           name: "exa",
           transport: {
             type: "stdio",
-            command: "exa-mcp",
+            command: "/home/example/.local/bin/exa-mcp",
             args: ["--key=exa-123"],
-            env: [{ name: "EXA_API_KEY", value: "exa-123", sensitive: true }],
+            env: [
+              { name: "EXA_API_KEY", value: "exa-123", sensitive: true },
+              { name: "HOME", value: "/tmp/exa-profile", sensitive: false },
+            ],
           },
         },
       ]);

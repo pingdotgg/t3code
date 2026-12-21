@@ -53,16 +53,17 @@ export function expandEnvironmentReferences(
     const variables = (list: ReadonlyArray<McpServerVariable>) =>
       list.map((variable) => ({ ...variable, value: expand(variable.value) }));
     const ownEnv = server.transport.type === "stdio" ? variables(server.transport.env) : [];
-    // The process starts with its own env set, so its command and args see those values first.
-    const expandCommand = expandWith(
+    // The started process sees its own env, so its args do too. The command is found by the
+    // launcher, which doesn't have that env, so it reads only the host's.
+    const expandArg = expandWith(
       (name) => ownEnv.find((variable) => variable.name === name)?.value ?? lookup(name),
     );
     const transport =
       server.transport.type === "stdio"
         ? {
             ...server.transport,
-            command: expandCommand(server.transport.command),
-            args: server.transport.args.map(expandCommand),
+            command: expand(server.transport.command),
+            args: server.transport.args.map(expandArg),
             env: ownEnv,
           }
         : {
