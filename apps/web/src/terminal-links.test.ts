@@ -709,6 +709,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [" ❯ tests/my dir/a.test.ts:3:13", "tests/my dir/a.test.ts:3:13", 3],
+    [" ❯ helper tests/my dir/util.ts:2:9", "tests/my dir/util.ts:2:9", 10],
+  ])("opens the spaced file of the Vitest error frame %j at its position", (line, text, start) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start, end: start + text.length }]);
+    expect(resolveTerminalLinkTarget(text, "/w")).toBe(`/w/${text}`);
+  });
+
+  it.each([
     [
       "my dir/t.rb:1:1: C: [Correctable] Style/FrozenStringLiteralComment: Missing frozen string literal comment.",
       "my dir/t.rb:1:1",
