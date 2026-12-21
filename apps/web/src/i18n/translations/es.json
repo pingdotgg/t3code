@@ -6148,32 +6148,32 @@
   "6201064c845571c1": "Vuelve a conectarte al entorno e inténtalo de nuevo.",
   "973ddef4f49f2163": "Dispositivo",
   "8d7d4c2cb1e435e6": ["Reintentando con el proveedor (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["El proveedor se recuperó (", ["progress"], " reintentos)"],
+        "one": ["El proveedor se recuperó (", ["progress"], " reintento)"],
         "other": ["El proveedor se recuperó (", ["progress"], " reintentos)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"],
+        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintento"],
         "other": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Error del proveedor tras ", ["progress"], " reintentos"],
+        "one": ["Error del proveedor tras ", ["progress"], " reintento"],
         "other": ["Error del proveedor tras ", ["progress"], " reintentos"]
       }
     ]
