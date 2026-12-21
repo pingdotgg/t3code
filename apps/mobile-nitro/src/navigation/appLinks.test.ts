@@ -182,6 +182,21 @@ describe("parseAppLink", () => {
     ).toEqual({ kind: "settings", screen: { name: "AddEnvironment", pairingUrl } });
   });
 
+  it("routes pair deep links on custom schemes to prefilled Add Environment", () => {
+    const pairingUrl = "https://box.example/#token=abc";
+    const encoded = encodeURIComponent(pairingUrl);
+    for (const scheme of ["t3code", "t3code-dev", "t3code-preview", "t3nitro", "t3nitro-dev"]) {
+      expect(parseAppLink(`${scheme}://pair?pairingUrl=${encoded}&autoConnect=1`)).toEqual({
+        kind: "settings",
+        screen: { name: "AddEnvironment", pairingUrl },
+      });
+    }
+    expect(parseAppLink(`t3code://pair/?pairingUrl=${encoded}`)).toEqual({
+      kind: "settings",
+      screen: { name: "AddEnvironment", pairingUrl },
+    });
+  });
+
   it("ignores parameters in a URL fragment", () => {
     expect(parseAppLink("https://app.t3.codes/new#prompt=foo")).toEqual({ kind: "new-chat" });
     expect(parseAppLink("t3nitro://connections/new#pairingUrl=https://evil.example/pair")).toEqual({
@@ -208,6 +223,14 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3code://settings/voice/other")).toBeNull();
     expect(parseAppLink("t3code://new/other")).toBeNull();
     expect(parseAppLink("t3code://new/project/extra")).toBeNull();
+    const encodedPairingUrl = encodeURIComponent("https://box.example/#token=abc");
+    expect(parseAppLink(`https://app.t3.codes/pair?pairingUrl=${encodedPairingUrl}`)).toBeNull();
+    expect(parseAppLink(`/pair?pairingUrl=${encodedPairingUrl}`)).toBeNull();
+    expect(parseAppLink(`t3code://pair/extra?pairingUrl=${encodedPairingUrl}`)).toBeNull();
+    expect(parseAppLink("t3code://pair")).toBeNull();
+    expect(parseAppLink("t3code://pair?pairingUrl=")).toBeNull();
+    expect(parseAppLink("t3code://pair?pairingUrl=%20%20")).toBeNull();
+    expect(parseAppLink(`t3code://pair#pairingUrl=${encodedPairingUrl}`)).toBeNull();
   });
 
   it("maps classic thread-preferences, voice/advanced, and new/project links", () => {

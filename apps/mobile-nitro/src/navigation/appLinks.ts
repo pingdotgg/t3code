@@ -192,8 +192,9 @@ export function parseAppLink(href: string): AppLink | null {
   const routeOnly = trimmed.split(/[?#]/)[0] ?? "";
   if (IGNORED_LIFECYCLE_LINK.test(routeOnly)) return null;
 
+  const isCustomScheme = APP_SCHEME.test(trimmed);
   let rest: string;
-  if (APP_SCHEME.test(trimmed)) {
+  if (isCustomScheme) {
     rest = trimmed.replace(APP_SCHEME, "");
   } else if (HOSTED_UNIVERSAL_LINK.test(trimmed)) {
     rest = trimmed.replace(/^https:\/\/app\.t3\.codes\/?/i, "");
@@ -316,6 +317,13 @@ export function parseAppLink(href: string): AppLink | null {
         { kind: "issue" as const, environmentId, projectId, tracker, scope, issueKey },
         host,
       );
+    }
+    case "pair": {
+      if (!isCustomScheme || segments.length !== 1) return null;
+      const pairingUrl = query.get("pairingUrl")?.trim();
+      return pairingUrl
+        ? { kind: "settings", screen: { name: "AddEnvironment", pairingUrl } }
+        : null;
     }
     case "connect-onboarding":
       return segments.length === 1
