@@ -1,6 +1,7 @@
 import { assert, it } from "@effect/vitest";
 import { AckPolicy } from "@nats-io/jetstream";
 import { headers } from "@nats-io/transport-node";
+import { SecretProviderId } from "@t3tools/contracts";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -16,6 +17,7 @@ import {
   connectionOptions,
   handleDelivery,
   readConfig,
+  readStatusConfiguration,
   UNREADABLE_CREDENTIALS,
   type Delivery,
 } from "./Transport.ts";
@@ -78,6 +80,11 @@ const optionsFor = (env: Record<string, string>) =>
     ),
   );
 
+const statusConfigurationFor = (env: Record<string, string>) =>
+  readStatusConfiguration.pipe(
+    Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env }))),
+  );
+
 it.effect("asks the secret provider again after an unreadable credential", () =>
   Effect.gen(function* () {
     const invalidated: Array<unknown> = [];
@@ -130,6 +137,15 @@ it.effect("requires a named credential and TLS outside loopback", () =>
     const loopback = yield* optionsFor(local);
     assert.isTrue(loopback.ignoreClusterUpdates);
     assert.isUndefined(loopback.authenticator);
+    assert.deepEqual(yield* statusConfigurationFor({ ...remote, ...credentials }), {
+      endpoint: "nats://broker.example.org:4222",
+      authentication: "secret-provider",
+      credentialProvider: SecretProviderId.make("work"),
+    });
+    assert.deepEqual(yield* statusConfigurationFor(local), {
+      endpoint: "nats://127.0.0.1:4222",
+      authentication: "none",
+    });
   }),
 );
 
@@ -151,6 +167,28 @@ it.effect("rejects unsafe endpoints and never drops a configured credential on l
       yield* optionsFor(env).pipe(Effect.flip);
     }
   }),
+);
+
+it.effect(
+  "omits credentials and invalid endpoints from service status without resolving secrets",
+  () =>
+    Effect.gen(function* () {
+      for (const endpoint of [
+        "nats://user:password@broker.example.org:4222",
+        "wss://broker.example.org/private-path",
+        "wss://broker.example.org?token=private-token",
+        "wss://broker.example.org#private-fragment",
+      ]) {
+        assert.deepEqual(
+          yield* statusConfigurationFor({ ...credentials, T3CODE_TROGON_NATS_URL: endpoint }),
+          { authentication: "secret-provider", credentialProvider: SecretProviderId.make("work") },
+        );
+      }
+      assert.deepEqual(yield* statusConfigurationFor(remote), {
+        endpoint: "nats://broker.example.org:4222",
+        authentication: "incomplete",
+      });
+    }),
 );
 
 it("refuses broad or lossy pre-provisioned consumers", () => {

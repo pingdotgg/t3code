@@ -7,15 +7,20 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { McpSchema, Tool } from "effect/ai";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as BrokerSandboxes from "../../../workspace/BrokerSandboxes.ts";
+import * as SandboxService from "../../../workspace/SandboxService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { liveThreadShell } from "../../McpToolAccess.testkit.ts";
 import * as SandboxHandlers from "./handlers.ts";
 import { SandboxToolkit } from "./tools.ts";
+
+const decodeMcpTool = Schema.decodeUnknownEffect(McpSchema.Tool);
 
 it.effect.each([
   "outside",
@@ -32,6 +37,9 @@ it.effect.each([
     const providerInstanceId = ProviderInstanceId.make("codex");
     const calls: unknown[] = [];
     const dependencies = Layer.mergeAll(
+      Layer.succeed(SandboxService.SandboxService, {
+        status: Effect.succeed({ broker: null, inventory: null, profiles: [], issues: [] }),
+      }),
       Layer.succeed(McpInvocationContext.McpInvocationContext, {
         environmentId: EnvironmentId.make("test"),
         requestNamespace: "test",
@@ -74,6 +82,18 @@ it.effect.each([
     );
     const result = yield* Effect.gen(function* () {
       const toolkit = yield* SandboxToolkit;
+      if (scenario === "allowed") {
+        const statusTool = SandboxToolkit.tools.sandbox_service_status;
+        const advertised = yield* decodeMcpTool({
+          name: statusTool.name,
+          inputSchema: Tool.getJsonSchema(statusTool),
+        });
+        expect(advertised.inputSchema.type).toBe("object");
+        const status = yield* toolkit
+          .handle("sandbox_service_status", {})
+          .pipe(Stream.unwrap, Stream.runCollect);
+        expect(status.at(-1)?.result).toMatchObject({ profiles: [], issues: [] });
+      }
       return yield* toolkit.handle("sandbox_exec", { command: "pwd" }).pipe(
         Stream.unwrap,
         Stream.runCollect,

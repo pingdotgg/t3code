@@ -284,6 +284,7 @@ import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as ManagedWorkspaceSlots from "./workspace/ManagedWorkspaceSlots.ts";
 import * as BrokerSandboxes from "./workspace/BrokerSandboxes.ts";
+import * as SandboxService from "./workspace/SandboxService.ts";
 import * as SandboxConversations from "./workspace/SandboxConversations.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
 import * as LayoutCommandApprovalWrites from "./workspace/LayoutCommandApprovalWrites.ts";
@@ -3506,6 +3507,7 @@ const layerWsRpc = (
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const managedWorkspaceSlots = yield* ManagedWorkspaceSlots.ManagedWorkspaceSlots;
         const brokerSandboxes = yield* BrokerSandboxes.BrokerSandboxes;
+        const sandboxService = yield* SandboxService.SandboxService;
         const sandboxConversations = yield* SandboxConversations.SandboxConversations;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         const taskFolders = yield* TaskFolders.TaskFolders;
@@ -4494,6 +4496,7 @@ const layerWsRpc = (
           [WS_METHODS.sandboxesListConversations]: (input) =>
             brokerSandboxes.listConversations(input),
           [WS_METHODS.sandboxesList]: () => brokerSandboxes.list,
+          [WS_METHODS.sandboxesServiceStatus]: () => sandboxService.status,
           [WS_METHODS.sandboxesCreate]: (input) => brokerSandboxes.create(input),
           [WS_METHODS.sandboxesDelete]: (input) => brokerSandboxes.remove(input.id),
           [WS_METHODS.sandboxesExec]: (input) => brokerSandboxes.exec(input),

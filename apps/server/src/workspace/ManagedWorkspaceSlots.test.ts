@@ -459,9 +459,27 @@ it.live(
       const config = ConfigProvider.layer(
         ConfigProvider.fromUnknown({ T3CODE_MANAGED_WORKSPACE_CONFIG: operator }),
       );
-      const inventory = yield* Effect.gen(function* () {
-        return yield* (yield* ManagedWorkspaceSlots.ManagedWorkspaceSlots).inventory;
+      const { inventory, snapshot } = yield* Effect.gen(function* () {
+        const service = yield* ManagedWorkspaceSlots.ManagedWorkspaceSlots;
+        return { inventory: yield* service.inventory, snapshot: yield* service.statusSnapshot };
       }).pipe(Effect.provide(ManagedWorkspaceSlots.layer.pipe(Layer.provide(config))));
+      assert.deepEqual(snapshot.inventory, {
+        configured: true,
+        configurationStatus: "ready",
+        configuredPoolCount: 1,
+        configuredSlotCount: 3,
+        executionModes: ["darwin_vm"],
+        profiles: ["test-darwin"],
+        recordedReservationCount: 3,
+        recordedHostReservationCount: 0,
+        recordedVmReservationCount: 3,
+        expiredReservationCount: 1,
+      });
+      assert.deepEqual(snapshot.targets, [
+        { binary, profile: "test-darwin", provider: "darwin_vm" },
+      ]);
+      assert.notInclude(JSON.stringify(snapshot.inventory), fixture);
+      assert.notInclude(JSON.stringify(snapshot.inventory), "private");
       assert.equal(inventory.configurationStatus, "ready");
       assert.deepEqual(inventory.projects, [
         {

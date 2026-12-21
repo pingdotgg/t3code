@@ -45,6 +45,7 @@ const RPC_AGGREGATES = {
   [WS_METHODS.sandboxesStartConversation]: "server",
   [WS_METHODS.sandboxesListConversations]: "server",
   [WS_METHODS.sandboxesList]: "server",
+  [WS_METHODS.sandboxesServiceStatus]: "server",
   [WS_METHODS.sandboxesCreate]: "server",
   [WS_METHODS.sandboxesDelete]: "server",
   [WS_METHODS.sandboxesExec]: "server",

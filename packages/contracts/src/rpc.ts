@@ -20,6 +20,7 @@ import {
   BrokerSandboxResource,
   BrokerSandboxResourceInput,
 } from "./brokerSandbox.ts";
+import { SandboxServiceStatus } from "./sandboxService.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -677,6 +678,7 @@ export const WS_METHODS = {
   serverGetConfig: "server.getConfig",
   serverGetSandboxInventory: "server.getSandboxInventory",
   sandboxesList: "sandboxes.list",
+  sandboxesServiceStatus: "sandboxes.serviceStatus",
   sandboxesListConversations: "sandboxes.listConversations",
   sandboxesStartConversation: "sandboxes.startConversation",
   sandboxesCreate: "sandboxes.create",
@@ -1389,6 +1391,11 @@ const WsSandboxesCreateRpc = Rpc.make(WS_METHODS.sandboxesCreate, {
   payload: BrokerSandboxCreateInput,
   success: BrokerSandboxResource,
   error: Schema.Union([BrokerSandboxError, EnvironmentAuthorizationError]),
+});
+const WsSandboxesServiceStatusRpc = Rpc.make(WS_METHODS.sandboxesServiceStatus, {
+  payload: Schema.Struct({}),
+  success: SandboxServiceStatus,
+  error: EnvironmentAuthorizationError,
 });
 const WsSandboxesDeleteRpc = Rpc.make(WS_METHODS.sandboxesDelete, {
   payload: BrokerSandboxResourceInput,
@@ -2996,6 +3003,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerGetSandboxInventoryRpc,
   WsSandboxesListRpc,
+  WsSandboxesServiceStatusRpc,
   WsSandboxesListConversationsRpc,
   WsSandboxesStartConversationRpc,
   WsSandboxesCreateRpc,

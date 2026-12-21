@@ -3,6 +3,7 @@ import {
   GitRefName,
   ProviderInstanceId,
   type ServerSandboxInventory,
+  type SandboxInventorySummary,
   ThreadId,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -21,6 +22,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import { withWorkspaceLease } from "./workspaceLease.ts";
+import type { SandboxStatusTarget } from "./SandboxStatusTarget.ts";
 
 const configurationPath = Config.option(Config.String("T3CODE_MANAGED_WORKSPACE_CONFIG"));
 const Repository = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/));
@@ -180,6 +182,13 @@ export class ManagedWorkspaceSlots extends Context.Service<
   ManagedWorkspaceSlots,
   {
     readonly inventory: Effect.Effect<ServerSandboxInventory, ManagedWorkspaceError>;
+    readonly statusSnapshot: Effect.Effect<
+      {
+        readonly inventory: SandboxInventorySummary;
+        readonly targets: ReadonlyArray<SandboxStatusTarget>;
+      },
+      ManagedWorkspaceError
+    >;
     readonly findProject: (
       projectRoot: string,
     ) => Effect.Effect<ManagedProject | null, ManagedWorkspaceError>;
@@ -402,6 +411,65 @@ const make = Effect.gen(function* () {
         expired: record.guestDeadlineMs !== null && record.guestDeadlineMs <= now,
       })),
     } satisfies ServerSandboxInventory;
+  });
+
+  const readStatusSnapshot = Effect.fn("ManagedWorkspaceSlots.readStatusSnapshot")(function* () {
+    const configuration = yield* configuredProjects.pipe(Effect.result);
+    const now = yield* Clock.currentTimeMillis;
+    const [counts] = yield* sql<{
+      total: number;
+      host: number;
+      vm: number;
+      expired: number;
+    }>`SELECT count(*) AS total,
+      coalesce(sum(CASE WHEN guest_config IS NULL THEN 1 ELSE 0 END), 0) AS host,
+      coalesce(sum(CASE WHEN guest_config IS NOT NULL THEN 1 ELSE 0 END), 0) AS vm,
+      coalesce(sum(CASE WHEN guest_deadline_ms <= ${now} THEN 1 ELSE 0 END), 0) AS expired
+      FROM managed_workspace_slots WHERE released = 0`.pipe(Effect.mapError(custodyError));
+    const projects = configuration._tag === "Success" ? configuration.success : [];
+    const pools = new Map(projects.map((project) => [project.poolRoot, project.slotCount]));
+    const targets =
+      platform === "win32"
+        ? []
+        : projects.flatMap((project) =>
+            project.guest === undefined
+              ? []
+              : [
+                  {
+                    binary: project.guest.binary,
+                    profile: project.guest.profile,
+                    provider: "darwin_vm" as const,
+                  },
+                ],
+          );
+    return {
+      inventory: {
+        configured: Option.isSome(operatorFile),
+        configurationStatus:
+          platform === "win32"
+            ? ("unsupported" as const)
+            : configuration._tag === "Failure"
+              ? ("error" as const)
+              : Option.isNone(operatorFile)
+                ? ("not-configured" as const)
+                : ("ready" as const),
+        configuredPoolCount: pools.size,
+        configuredSlotCount: [...pools.values()].reduce((total, count) => total + count, 0),
+        executionModes: [
+          ...new Set(
+            projects.map((project) =>
+              project.guest === undefined ? ("host" as const) : ("darwin_vm" as const),
+            ),
+          ),
+        ],
+        profiles: [...new Set(targets.map((target) => target.profile))].slice(0, 64),
+        recordedReservationCount: counts?.total ?? 0,
+        recordedHostReservationCount: counts?.host ?? 0,
+        recordedVmReservationCount: counts?.vm ?? 0,
+        expiredReservationCount: counts?.expired ?? 0,
+      } satisfies SandboxInventorySummary,
+      targets,
+    };
   });
 
   const findProject = Effect.fn("ManagedWorkspaceSlots.findProject")(function* (
@@ -973,6 +1041,7 @@ const make = Effect.gen(function* () {
 
   return ManagedWorkspaceSlots.of({
     inventory: readInventory(),
+    statusSnapshot: readStatusSnapshot(),
     findProject,
     acquire,
     rollback,

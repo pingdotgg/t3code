@@ -1,6 +1,7 @@
 import {
   BrokerSandboxExecInput,
   BrokerSandboxExecResult,
+  SandboxServiceStatus,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -8,6 +9,7 @@ import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as BrokerSandboxes from "../../../workspace/BrokerSandboxes.ts";
+import * as SandboxService from "../../../workspace/SandboxService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const SandboxExecTool = Tool.make("sandbox_exec", {
@@ -30,4 +32,19 @@ const SandboxExecTool = Tool.make("sandbox_exec", {
   .annotate(Tool.OpenWorld, false)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
 
-export const SandboxToolkit = Toolkit.make(SandboxExecTool);
+const SandboxServiceStatusTool = Tool.make("sandbox_service_status", {
+  description:
+    "Check this environment's configured sandbox gateway connections and recent worker heartbeats. Returns recorded resource counts and per-profile check timestamps. A worker heartbeat does not confirm that a sandbox can start. Does not create, execute in, or remove sandboxes.",
+  success: SandboxServiceStatus,
+  failure: OrchestratorMcpFailure,
+  failureMode: "return",
+  dependencies: [SandboxService.SandboxService, McpInvocationContext.McpInvocationContext],
+})
+  .annotate(Tool.Title, "Check sandbox services")
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(Tool.Idempotent, true)
+  .annotate(Tool.OpenWorld, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
+export const SandboxToolkit = Toolkit.make(SandboxExecTool, SandboxServiceStatusTool);

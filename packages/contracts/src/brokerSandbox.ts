@@ -23,6 +23,13 @@ export type BrokerSandboxResource = typeof BrokerSandboxResource.Type;
 export const BrokerSandboxList = Schema.Struct({
   configured: Schema.Boolean,
   conversationConfigured: Schema.optionalKey(Schema.Boolean),
+  configurationStatus: Schema.optionalKey(Schema.Literals(["not-configured", "ready", "error"])),
+  configuration: Schema.optionalKey(
+    Schema.Struct({
+      provider: Schema.Literal("e2b"),
+      profile: TrimmedNonEmptyString.check(Schema.isPattern(/^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/)),
+    }),
+  ),
   resources: Schema.Array(BrokerSandboxResource),
 });
 export type BrokerSandboxList = typeof BrokerSandboxList.Type;

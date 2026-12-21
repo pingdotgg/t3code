@@ -72,6 +72,7 @@ export type SettingsPath =
   | "/settings/worktrees"
   | "/settings/sandboxes"
   | "/settings/connections"
+  | "/settings/services"
   | "/settings/access"
   | "/settings/secrets"
   | "/settings/maintenance"
@@ -157,6 +158,7 @@ export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
   "/settings/source-control": msg("Source control & issues"),
   "/settings/worktrees": msg("Worktrees"),
   "/settings/connections": msg("Environments"),
+  "/settings/services": msg("Services"),
   "/settings/sandboxes": msg("Sandboxes"),
   "/settings/access": msg("Sharing & access"),
   "/settings/secrets": msg("Secrets"),
@@ -216,6 +218,7 @@ const ALL_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroup> = [
     heading: msg("Connections"),
     paths: [
       "/settings/connections",
+      "/settings/services",
       "/settings/sandboxes",
       "/settings/access",
       "/settings/secrets",
@@ -1416,6 +1419,16 @@ const SETTINGS_SEARCH_ITEMS = [
     providerSettingsOnly: true,
   },
   {
+    id: "services",
+    title: msg("Services"),
+    to: "/settings/services",
+    searchTerms: [
+      msg(
+        "trogon scheduler task clock sandbox sandboxes e2b darwin managed workspaces pools slots gateway heartbeat profiles connectivity broker connection configuration endpoint authentication timers sync",
+      ),
+    ],
+  },
+  {
     id: "scheduled-tasks",
     title: msg("Scheduled tasks"),
     to: "/settings/scheduled-tasks",
@@ -1894,6 +1907,7 @@ const SETTINGS_CATEGORY_SCOPES: Readonly<Record<SettingsPath, SettingsSearchScop
   "/settings/source-control": "environment-defaults",
   "/settings/worktrees": "project-defaults",
   "/settings/connections": "connections",
+  "/settings/services": null,
   "/settings/sandboxes": "connections",
   "/settings/access": "connections",
   "/settings/secrets": null,

@@ -95,10 +95,15 @@ writes. Use storage that honors flush requests.
 
 ## Check the clock status
 
-Settings, Scheduled Tasks shows the active clock, its owner, and whether the
-broker is connected or retrying. The `list_scheduled_tasks` MCP tool returns the
-same status as `clock`. A warning means timers are unconfirmed (a schedule
-command is still queued) or enabled tasks have no timer and will not run.
+Open **Settings → Services** to inspect the active task clock for each server.
+The Trogon scheduler shows its connection, timer synchronization, owner, and
+configured endpoint and authentication provider. **Scheduled tasks** links to
+these details from its clock status. Configuration comes from the server's
+environment variables; changing it requires a server restart.
+
+The `list_scheduled_tasks` MCP tool returns the same clock status as `clock`.
+A warning means timers are unconfirmed (a schedule command is still queued) or
+enabled tasks have no timer and will not run.
 
 ## Switch back to local timing
 

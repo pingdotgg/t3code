@@ -673,8 +673,8 @@ function ScheduledTaskEnvironmentList({
                     secondary={secondary}
                   />
                 }
+                detail={<ScheduledTaskClockBadge environmentId={environment.environmentId} />}
               >
-                <ScheduledTaskClockBadge environmentId={environment.environmentId} />
                 <ConnectionStatusDot
                   dotClassName={connectionPhaseDotClassName(environment.connection.phase)}
                   tooltipText={connectionStatusTitle(environment.connection, messages)}

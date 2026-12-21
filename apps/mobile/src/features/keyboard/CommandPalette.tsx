@@ -386,6 +386,23 @@ export function CommandPalette(props: {
         run: () => openSettings(navigation, "SettingsEnvironments"),
       },
       {
+        key: "services",
+        kind: "action",
+        title: gt`Services`,
+        searchTerms: [
+          "Trogon",
+          "NATS",
+          "scheduler",
+          "sandbox",
+          "workspace pools",
+          "heartbeat",
+          "gateway",
+          "connectivity",
+          "configuration",
+        ],
+        run: () => openSettings(navigation, "SettingsServices"),
+      },
+      {
         key: "scheduledTasks",
         kind: "action",
         title: gt`Scheduled tasks`,

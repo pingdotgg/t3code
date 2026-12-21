@@ -15,6 +15,7 @@ import {
   type BrokerSandboxListConversationsInput,
   type BrokerSandboxListConversationsResult,
   type BrokerSandboxResource,
+  type SandboxBrokerSummary,
 } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
@@ -30,6 +31,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProcessRunner from "../processRunner.ts";
+import type { SandboxStatusTarget } from "./SandboxStatusTarget.ts";
 
 const configurationPath = Config.option(Config.String("T3CODE_SANDBOX_CONFIG"));
 const BrokerConfiguration = Schema.Struct({
@@ -110,6 +112,13 @@ export class BrokerSandboxes extends Context.Service<
   BrokerSandboxes,
   {
     readonly list: Effect.Effect<BrokerSandboxList, BrokerSandboxError>;
+    readonly statusSnapshot: Effect.Effect<
+      {
+        readonly broker: SandboxBrokerSummary;
+        readonly targets: ReadonlyArray<SandboxStatusTarget>;
+      },
+      BrokerSandboxError
+    >;
     readonly listConversations: (
       input: BrokerSandboxListConversationsInput,
     ) => Effect.Effect<BrokerSandboxListConversationsResult, BrokerSandboxError>;
@@ -159,6 +168,11 @@ const make = Effect.gen(function* () {
       .pipe(Effect.flatMap(decodeConfiguration));
     return path.isAbsolute(decoded.binary) ? decoded : undefined;
   }).pipe(Effect.orElseSucceed(() => undefined));
+  const configurationStatus = Option.isNone(operatorFile)
+    ? "not-configured"
+    : configuration === undefined
+      ? "error"
+      : "ready";
   const encodedConfiguration =
     configuration === undefined
       ? undefined
@@ -309,7 +323,41 @@ const make = Effect.gen(function* () {
     return {
       configured: configuration !== undefined,
       conversationConfigured: configuration?.conversation !== undefined,
+      configurationStatus,
+      ...(configuration === undefined
+        ? {}
+        : { configuration: { provider: configuration.provider, profile: configuration.profile } }),
       resources,
+    } satisfies BrokerSandboxList;
+  });
+  const readStatusSnapshot = Effect.fn("BrokerSandboxes.readStatusSnapshot")(function* () {
+    const [row] = yield* sql<{
+      count: number;
+    }>`SELECT count(*) AS count FROM broker_sandboxes`.pipe(
+      Effect.mapError((cause) => new BrokerSandboxError({ category: "unavailable", cause })),
+    );
+    return {
+      broker: {
+        configured: configuration !== undefined,
+        conversationConfigured: configuration?.conversation !== undefined,
+        configurationStatus,
+        ...(configuration === undefined
+          ? {}
+          : {
+              configuration: { provider: configuration.provider, profile: configuration.profile },
+            }),
+        recordedResourceCount: row?.count ?? 0,
+      } satisfies SandboxBrokerSummary,
+      targets:
+        configuration === undefined
+          ? []
+          : ([
+              {
+                binary: configuration.binary,
+                profile: configuration.profile,
+                provider: configuration.provider,
+              },
+            ] satisfies ReadonlyArray<SandboxStatusTarget>),
     };
   });
   const create = Effect.fn("BrokerSandboxes.create")(function* (input: BrokerSandboxCreateInput) {
@@ -571,6 +619,7 @@ const make = Effect.gen(function* () {
   }, lock.withPermits(1));
   return BrokerSandboxes.of({
     list: lock.withPermits(1)(list),
+    statusSnapshot: readStatusSnapshot(),
     listConversations,
     create,
     remove,

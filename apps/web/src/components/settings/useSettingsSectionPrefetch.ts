@@ -1,9 +1,11 @@
 import { RegistryContext } from "@effect/atom-react";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { useContext } from "react";
 
 import { peerLinkEnvironment, usePeerLinkHosts } from "../../state/peerLinks";
 import { serverEnvironment } from "../../state/server";
+import { environmentSession, sessionHasScope } from "../../state/session";
 import { sourceControlEnvironment } from "../../state/sourceControl";
 import type { SettingsPath } from "./settingsSearch";
 import { useOptionalSettingsScope } from "./SettingsScopeContext";
@@ -30,6 +32,20 @@ export function useSettingsSectionPrefetch() {
         if (entry.connection.phase !== "connected" || entry.serverConfig === null) continue;
         const input = { environmentId: entry.environmentId, input: {} };
         registry.mount(serverEnvironment.scheduledTasksLive(input))();
+      }
+    }
+    if (to === "/settings/services") {
+      for (const entry of scope?.environments ?? []) {
+        if (entry.connection.phase !== "connected" || entry.serverConfig === null) continue;
+        if (
+          !sessionHasScope(
+            registry.get(environmentSession.sessionStateAtom(entry.environmentId)),
+            AuthOrchestrationReadScope,
+          )
+        )
+          continue;
+        const input = { environmentId: entry.environmentId, input: {} };
+        registry.mount(serverEnvironment.scheduledTaskClockLive(input))();
       }
     }
     if (to === "/settings/connections") {
