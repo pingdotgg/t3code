@@ -8,6 +8,7 @@ import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
@@ -492,3 +493,16 @@ it.effect(
       yield* play.expect(row(142)).toExist();
     }).pipe(Effect.provide(boxApp())),
 );
+
+it.effect("a machine that connects after the list opened is listed without Refresh", () => {
+  const connected = Deferred.makeUnsafe<void>();
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* (yield* Router.Router).push(AppRoute.PullRequests());
+    yield* play.expect(row(142)).toExist();
+    yield* play.expect(row(7)).toBeAbsent();
+    yield* Deferred.succeed(connected, undefined);
+    yield* play.expect(row(7)).toExist();
+    yield* play.expect(row(142)).toExist();
+  }).pipe(Effect.provide(boxApp((host) => host.setDeferInitialConfig(connected))));
+});

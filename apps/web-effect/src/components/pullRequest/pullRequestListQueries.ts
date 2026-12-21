@@ -42,6 +42,8 @@ export const ListArgs = Schema.Struct({
   server: Schema.NullOr(EnvironmentId),
   /** The chosen server's projects, which narrow the list to it. */
   serverProjects: Schema.Array(ProjectId),
+  /** With every server read, the machines connected now: one that connects later is read too. */
+  connected: Schema.Array(EnvironmentId),
 });
 export type ListArgs = typeof ListArgs.Type;
 

@@ -21,6 +21,7 @@ const args: ListArgs = {
   query: "",
   server: null,
   serverProjects: [],
+  connected: [],
 };
 
 const machines = (...ids: ReadonlyArray<string>) => ids.map((id) => EnvironmentId.make(id));

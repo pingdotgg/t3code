@@ -1,5 +1,6 @@
 import { Command, Component, Query, Router } from "effect/ui";
 import {
+  EnvironmentId,
   ISSUE_CANDIDATES_QUERY_MAX_LENGTH,
   IssueCandidates,
   IssueInvolvement,
@@ -35,13 +36,18 @@ export const ListArgs = Schema.Struct({
   assignee: Schema.String,
   query: Schema.String,
   hiddenProjects: Schema.Array(ProjectId),
+  /** The machines connected now: one that connects later is read too. */
+  connected: Schema.Array(EnvironmentId),
 });
 export type ListArgs = typeof ListArgs.Type;
 
 // apps/web cuts each URL filter to 200 characters, between grapheme clusters.
 const boundedText = (value: string | undefined) => boundIssueFilterText((value ?? "").trim());
 
-export const listArgsOf = (search: IssuesSearch): ListArgs => ({
+export const listArgsOf = (
+  search: IssuesSearch,
+  connected: ReadonlyArray<EnvironmentId> = [],
+): ListArgs => ({
   state: search.status,
   involvement: search.who,
   sort: search.order,
@@ -54,6 +60,7 @@ export const listArgsOf = (search: IssuesSearch): ListArgs => ({
   assignee: boundedText(search.assignee),
   query: boundedText(search.q),
   hiddenProjects: search.hideProjects ?? [],
+  connected,
 });
 
 function listInput(

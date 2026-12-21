@@ -1,15 +1,16 @@
-import { IssueTrackerKind, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, IssueTrackerKind, ProjectId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
-import { thread } from "../testkit/FakeServer.ts";
+import { project, thread } from "../testkit/FakeServer.ts";
 import { initialMemoryIssues } from "../testkit/fixtures/SourceControl.ts";
 import { makePlayApp, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { underI18n } from "../src/i18n/I18n.test-fixtures.ts";
@@ -208,3 +209,58 @@ it.effect("a Linear link's card shows its issue through the project bound to Lin
     ),
   ),
 );
+
+it.effect("a machine that connects after the issues list opened is listed without Refresh", () => {
+  const connected = Deferred.makeUnsafe<void>();
+  const buildBox = EnvironmentId.make("build-box");
+  const primaryIssue = initialMemoryIssues()[0]!;
+  const boxIssue = {
+    detail: {
+      ...primaryIssue.detail,
+      projectId: ProjectId.make("proj-box"),
+      projectTitle: "infra",
+      scope: "pingdotgg/infra",
+      key: "7",
+      displayKey: "#7",
+      title: "Pin the runner image",
+      url: "https://github.com/pingdotgg/infra/issues/7",
+    },
+  };
+  return Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(issue98).toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: /^#7 / })).toBeAbsent();
+    yield* Deferred.succeed(connected, undefined);
+    yield* play.expect(HtmlLocator.role("button", { name: /^#7 / })).toExist();
+    yield* play.expect(issue98).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/issues",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            issues: { hosted: [primaryIssue] },
+          },
+          saved: [
+            {
+              environmentId: buildBox,
+              label: "Build box",
+              shell: {
+                projects: [
+                  project({ id: "proj-box", title: "infra", workspaceRoot: "/srv/infra" }),
+                ],
+                threads: [],
+              },
+              issues: { hosted: [boxIssue] },
+              transport: (host) => host.setDeferInitialConfig(connected),
+            },
+          ],
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  );
+});

@@ -69,6 +69,7 @@ export function listArgsOf(
         ? []
         : (environments.find((environment) => environment.environmentId === server)?.projectIds ??
           []),
+    connected: server === null ? environments.map((environment) => environment.environmentId) : [],
   };
 }
 

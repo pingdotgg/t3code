@@ -1568,6 +1568,7 @@ function pageOf(h: Html.H<AppMessage>, model: AppState, page: PageContext) {
           route,
           projects: model.projects,
           labelEnvironments: page.connectedEnvironments.length > 1,
+          connected: page.connectedEnvironments.map((env) => env.environmentId),
           findRequest: page.listFind("Issues"),
           keybindings: page.keybindings,
         },

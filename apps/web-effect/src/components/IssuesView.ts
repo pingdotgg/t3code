@@ -6,6 +6,7 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { projectKey } from "@t3tools/client-runtime/state/entities";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import {
+  EnvironmentId,
   type IssueTrackerSummary,
   ScopedProjectRef,
   ScopedThreadRef,
@@ -131,6 +132,8 @@ export const IssuesProps = Schema.Struct({
   projects: Schema.optional(Schema.Array(ProjectItem)),
   /** Several environments are connected, so project names carry theirs. */
   labelEnvironments: Schema.optional(Schema.Boolean),
+  /** The connected environments, whose trackers the list reads. */
+  connected: Schema.optional(Schema.Array(EnvironmentId)),
   /** The page's route; its search holds the filters and the open issue. */
   route: Schema.optional(IssuesRoutes),
   /** The shell's pending find, by `seq`: the page focuses its search and emits `HandledFindRequest`. */
@@ -436,7 +439,12 @@ export const IssuesView = Html.component({
   queries: {
     list: {
       query: ListIssues,
-      args: ($) => ({ filters: listArgsOf({ ...routeOf($).search, q: $.model.sentQuery }) }),
+      args: ($) => ({
+        filters: listArgsOf(
+          { ...routeOf($).search, q: $.model.sentQuery },
+          $.props.connected ?? [],
+        ),
+      }),
     },
     // apps/web reads each tracker scope's labels and people once Filters opens.
     candidates: {
