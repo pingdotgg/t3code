@@ -610,14 +610,10 @@ const selectShellWorktreePath = (shell: EnvironmentThreadShell | null) =>
 const timelineSelectionDragCleanup = new WeakMap<HTMLElement, () => void>();
 
 // Prevents a downward drag selection in the timeline from entering the composer's contenteditable draft.
-function lockComposerSelectionDuringTimelineDrag(
-  overlay: HTMLElement | null,
-  ownerWindow: Window | null,
-) {
+function lockComposerSelectionDuringTimelineDrag(overlay: HTMLElement | null, ownerWindow: Window) {
   if (!overlay) return;
   timelineSelectionDragCleanup.get(overlay)?.();
   overlay.setAttribute("data-timeline-selection-drag", "");
-  if (!ownerWindow) return;
   const clear = () => {
     overlay.removeAttribute("data-timeline-selection-drag");
     ownerWindow.removeEventListener("pointerup", clear, true);
