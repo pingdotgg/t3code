@@ -129,7 +129,7 @@ export const HostDiskSnapshot = Schema.Struct({
   totalBytes: NonNegativeInt,
   /** True when T3 Code keeps its data or worktrees on this volume. */
   isT3Storage: Schema.optionalKey(Schema.Boolean),
-  /** True for a virtual disk stored as a file on another reported disk, such as WSL 2's ext4.vhdx. */
+  /** True for a virtual disk stored as a file on another reported disk, such as WSL 2's distro root. */
   virtualDisk: Schema.optionalKey(Schema.Boolean),
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;

@@ -534,14 +534,14 @@ export function parseLinuxMounts(
     }
   }
 
-  // WSL 2 keeps its Linux disks as .vhdx files on a Windows drive, so their capacity overlaps the
-  // drvfs drives listed next to them.
+  // WSL 2 keeps the distro root as an ext4.vhdx on a Windows drive, so its capacity overlaps the
+  // drvfs drives listed next to it.
   const keptMounts = [...kept.values()];
   const hasWslDrive = keptMounts.some(isWslDrive);
   return keptMounts.map((entry) => ({
     mount: entry.mount,
     isT3Storage: t3Keys.has(entry.key),
-    ...(hasWslDrive && !isWslDrive(entry) ? { virtualDisk: true } : {}),
+    ...(hasWslDrive && entry.mount === "/" ? { virtualDisk: true } : {}),
   }));
 }
 
