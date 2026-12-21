@@ -49,17 +49,33 @@ export function findDiffExcerpt(
       const content = contents[offset]!;
       return offset === partialIndex ? line.content.startsWith(content) : line.content === content;
     });
-  let match = nearIndex >= 0 && matchesAt(nearIndex) ? nearIndex : -1;
-  for (let index = 0; match !== nearIndex && index + quoted.length <= lines.length; index += 1) {
-    if (!matchesAt(index)) continue;
-    if (match < 0 || Math.abs(index - nearIndex) < Math.abs(match - nearIndex)) match = index;
-  }
-  if (match < 0) return null;
   const span =
     truncated && expectedLineCount !== undefined && Number.isInteger(expectedLineCount)
       ? Math.max(quoted.length, expectedLineCount)
       : quoted.length;
-  return { startIndex: match, endIndex: Math.min(match + span - 1, lines.length - 1) };
+  const fitsSpan = (index: number) => index + span <= lines.length;
+  if (nearIndex >= 0 && fitsSpan(nearIndex) && matchesAt(nearIndex)) {
+    return { startIndex: nearIndex, endIndex: nearIndex + span - 1 };
+  }
+  let fullMatch = -1;
+  let clippedMatch = -1;
+  for (let index = 0; index + quoted.length <= lines.length; index += 1) {
+    if (!matchesAt(index)) continue;
+    if (fitsSpan(index)) {
+      if (fullMatch < 0 || Math.abs(index - nearIndex) < Math.abs(fullMatch - nearIndex)) {
+        fullMatch = index;
+      }
+    } else if (
+      fullMatch < 0 &&
+      (clippedMatch < 0 || Math.abs(index - nearIndex) < Math.abs(clippedMatch - nearIndex))
+    ) {
+      clippedMatch = index;
+    }
+  }
+  const match = fullMatch >= 0 ? fullMatch : clippedMatch;
+  return match < 0
+    ? null
+    : { startIndex: match, endIndex: Math.min(match + span - 1, lines.length - 1) };
 }
 
 interface DiffExcerptMatch {

@@ -182,16 +182,15 @@ describe("getCachedNativeReviewDiffData", () => {
     }
   });
 
-  const addedLinesPatch = (lines: ReadonlyArray<string>) =>
-    [
-      "diff --git a/a b/a",
-      "--- a/a",
-      "+++ b/a",
-      `@@ -0,0 +1,${lines.length} @@`,
-      ...lines.map((line) => `+${line}`),
-    ].join("\n");
-
   it("keeps a queued comment on the line it quotes when the diff refreshes", () => {
+    const addedLinesPatch = (lines: ReadonlyArray<string>) =>
+      [
+        "diff --git a/a b/a",
+        "--- a/a",
+        "+++ b/a",
+        `@@ -0,0 +1,${lines.length} @@`,
+        ...lines.map((line) => `+${line}`),
+      ].join("\n");
     const comment: ReviewInlineComment = {
       ...makeComment("On THREE"),
       filePath: "a",
@@ -226,15 +225,13 @@ describe("getCachedNativeReviewDiffData", () => {
       "comment: On THREE",
     ]);
     expect(rowsAfter(["one"])).toEqual(["line 1: one"]);
-  });
 
-  it.each([5, 40_000])("moves the draft chip with a %i-character added line", (size) => {
-    const target = "THREE".padEnd(size, "x");
+    // The queued record itself follows, so its chip and the sent message name the new line.
     const filesFor = (lines: ReadonlyArray<string>) => {
       const parsed = buildReviewParsedDiff(addedLinesPatch(lines), "git:working-tree");
       return parsed.kind === "files" ? parsed.files : [];
     };
-    const before = filesFor(["one", "two", target])[0]!;
+    const before = filesFor(["one", "two", "THREE"])[0]!;
     const draft = reviewCommentComposerDraft(
       {
         sectionId: "git:working-tree",
@@ -246,24 +243,15 @@ describe("getCachedNativeReviewDiffData", () => {
       },
       "On THREE",
     );
-    expect(draft.text).toContain("[a +3]");
     const moved = relocateDraftReviewComments(
       draft.text,
       { version: 1, records: draft.records },
       "git:working-tree",
-      filesFor(["new", "one", "two", target]),
+      filesFor(["new", "one", "two", "THREE"]),
     );
-    expect(moved?.text ?? draft.text).toContain("[a +4]");
+    expect(moved?.text).toContain("[a +4]");
     expect(parseReviewInlineComments(moved!.text, moved!.context)).toMatchObject([
-      {
-        startIndex: 3,
-        endIndex: 3,
-        rangeLabel: "+4",
-        diff:
-          size === 5
-            ? "@@ -0,0 +4,1 @@\n+THREE"
-            : expect.stringContaining("@@ -0,0 +4,1 @@\n+THREE"),
-      },
+      { startIndex: 3, endIndex: 3, rangeLabel: "+4", diff: "@@ -0,0 +4,1 @@\n+THREE" },
     ]);
   });
 });

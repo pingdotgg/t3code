@@ -34,6 +34,19 @@ describe("findDiffExcerpt", () => {
     expect(
       findDiffExcerpt(lines, `@@ -0,0 +1,2 @@\n+alph\n${DIFF_EXCERPT_TRUNCATION_MARKER}`, 0, 2),
     ).toBeNull();
+
+    // A full-span match beats a clipped match at nearIndex when lines above were deleted.
+    expect(
+      findDiffExcerpt(
+        [
+          { change: "add", content: "snapshot-prefix-one" },
+          { change: "add", content: "snapshot-prefix-two" },
+        ],
+        `@@ -0,0 +2,2 @@\n+snapshot-prefix${DIFF_EXCERPT_TRUNCATION_MARKER}`,
+        1,
+        2,
+      ),
+    ).toEqual({ startIndex: 0, endIndex: 1 });
   });
 });
 
