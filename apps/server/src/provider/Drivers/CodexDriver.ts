@@ -370,7 +370,12 @@ export const CodexDriver: ProviderDriver<
       }
       const proxy = yield* Effect.acquireRelease(
         Effect.tryPromise({
-          try: () => startCodexChatCompletionsProxy({ baseUrl, apiKey }),
+          try: () =>
+            startCodexChatCompletionsProxy({
+              baseUrl,
+              apiKey,
+              ...(operation === "validate-endpoint" ? { rateLimitRetry: { maxRetries: 0 } } : {}),
+            }),
           catch: (cause) =>
             new ProviderSetupError({
               instanceId,
