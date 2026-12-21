@@ -16,11 +16,10 @@ type VoicePreviewBoundary = {
 };
 
 // Keep trailing spaces separate from each word so appending a word updates space in place without re-animating.
-function tokenizeVoicePreview(preview: SpeechStreamText | null): {
+function tokenizeVoicePreview(preview: SpeechStreamText): {
   readonly trimmed: string;
   readonly tokens: ReadonlyArray<WordToken>;
 } {
-  if (!preview) return { trimmed: "", tokens: [] };
   const combined = `${preview.committed}${preview.tentative}`;
   const trimmedStart = combined.length - combined.trimStart().length;
   const trimmed = combined.slice(trimmedStart).trimEnd();
@@ -71,6 +70,7 @@ export function resolveVoicePreview(
   preview: SpeechStreamText | null,
   boundary: VoicePreviewBoundary,
 ) {
+  if (!preview) return { text: "", words: [] };
   const { trimmed, tokens } = tokenizeVoicePreview(preview);
   const { leading, trailing } = previewBoundarySpaces(trimmed, boundary);
   const prefix = boundary.separator ?? leading;
