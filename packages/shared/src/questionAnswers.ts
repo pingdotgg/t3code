@@ -32,6 +32,59 @@ export function getQuestionAnswerText(
   return nested ? getQuestionAnswerText(nested.answers, question) : "";
 }
 
+const ATTACHMENT_PATH_SUFFIX =
+  /^("(?:[^"\\]|\\.)*")(?: \(text extracted to: "(?:[^"\\]|\\.)*"\))?$/;
+
+// Stored files are named by the server-made attachment id, so typed text that only names the file is kept.
+function isStoredAttachmentPath(quoted: string, attachmentId: string): boolean {
+  let fileName: string | undefined;
+  try {
+    fileName = String(JSON.parse(quoted)).split(/[\\/]/).at(-1);
+  } catch {
+    return false;
+  }
+  return fileName === attachmentId || fileName?.startsWith(`${attachmentId}.`) === true;
+}
+
+type AnswerAttachment = UserInputAttachmentAnswerPayload["attachmentsByQuestionId"][string][number];
+
+function isAttachmentPathBlock(text: string, attachments: readonly AnswerAttachment[]): boolean {
+  const lines = text.split("\n");
+  return (
+    lines.length === attachments.length &&
+    lines.every((line, index) => {
+      const attachment = attachments[index];
+      if (!attachment) return false;
+      const prefix = `Attached ${attachment.type} ${JSON.stringify(attachment.name)}: `;
+      if (!line.startsWith(prefix)) return false;
+      const path = ATTACHMENT_PATH_SUFFIX.exec(line.slice(prefix.length))?.[1];
+      return path !== undefined && isStoredAttachmentPath(path, attachment.id);
+    })
+  );
+}
+
+// Mirrors appendUserInputAttachmentPaths in apps/server/src/provider/userInputAttachments.ts.
+function stripAttachmentPathLines(
+  value: unknown,
+  attachments: readonly AnswerAttachment[] | undefined,
+): unknown {
+  if (!attachments || attachments.length === 0) return value;
+  if (typeof value === "string") {
+    if (isAttachmentPathBlock(value, attachments)) return "";
+    const lines = value.split("\n");
+    const start = lines.length - attachments.length;
+    return start >= 2 &&
+      lines[start - 1] === "" &&
+      isAttachmentPathBlock(lines.slice(start).join("\n"), attachments)
+      ? lines.slice(0, start - 1).join("\n")
+      : value;
+  }
+  if (!Array.isArray(value)) return value;
+  const last = value.at(-1);
+  if (typeof last !== "string" || !isAttachmentPathBlock(last, attachments)) return value;
+  return value.length === 1 ? "" : value.slice(0, -1);
+}
+
 /** Each answered question as an answered question card shows it. */
 export function questionAnswerEntries(
   answer: UserInputAttachmentAnswerPayload,
@@ -44,7 +97,7 @@ export function questionAnswerEntries(
   ]);
   return Array.from(ids, (id) => {
     const question = questions?.find((candidate) => candidate.id === id);
-    const value = answer.answers[id];
+    const value = stripAttachmentPathLines(answer.answers[id], answer.attachmentsByQuestionId[id]);
     return {
       id,
       question: answer.questionTextById?.[id] || question?.question,

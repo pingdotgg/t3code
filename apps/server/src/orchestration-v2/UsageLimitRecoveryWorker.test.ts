@@ -506,7 +506,7 @@ describe("limitRecoveryCommand arming", () => {
               )!;
               assert.include(
                 wake.text,
-                `${waiting.id} in child thread ${waiting.childThreadId} [failed]:\nclaudeAgent has reached its usage limit for claude-test, so this task did not start. The limit resets at ${resetAt}.`,
+                `[failed] in child thread ${waiting.childThreadId} (…${waiting.id.slice(-4)}):\nclaudeAgent has reached its usage limit for claude-test, so this task did not start. The limit resets at ${resetAt}.`,
               );
               const refusal = yield* service
                 .delegateTask(scope, { task: "Review again", mode: "async" })
