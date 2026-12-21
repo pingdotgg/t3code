@@ -93,6 +93,12 @@ const GDB_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=\) at )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+$`,
   "u",
 );
+// D's runtime names the source of an uncaught exception after its class, as compiled, e.g.
+// `core.exception.ArrayIndexError@m.d(3): index [3] is out of bounds`. The path runs to the line.
+const D_EXCEPTION_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^(?:\w+\.)*\w+@)(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+?\.di?\(\d+\)(?=: )`,
+  "u",
+);
 // valgrind names a frame's source file after its function, e.g. `==12==    by 0x4018FA: main (m.c:3)`.
 // The path runs to the line, spaces included.
 const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
@@ -1059,6 +1065,10 @@ function extractUnframedLinks(
   const valgrindFrameFile = valgrindFrame?.indices?.[1]
     ? { 0: valgrindFrame[1] ?? "", index: valgrindFrame.indices[1][0] }
     : null;
+  const dExceptionFile =
+    continues || !separatedLine.includes("@")
+      ? null
+      : D_EXCEPTION_LOCATION_PATTERN.exec(separatedLine);
   const rustcFile =
     continues || !separatedLine.includes("--> ")
       ? null
@@ -1108,6 +1118,7 @@ function extractUnframedLinks(
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
+      ...(dExceptionFile ? [dExceptionFile] : []),
       ...(rustcFile ? [rustcFile] : []),
       ...(psqlFile ? [psqlFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
