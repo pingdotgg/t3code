@@ -12896,8 +12896,8 @@
   "c93c25f45e6809ae": ["T3 Connect på ", ["environment"], " är offline"],
   "9a99e1e22d33fb41": ["Kan inte kontrollera T3 Connect på ", ["environment"]],
   "e1c4765720caf75a": "Logga in på T3 Connect",
-  "4f22714726648d59": [
-    "Appar som Poke och Claude körs i molnet. De behöver en publik adress för att nå ",
+  "cdf122f0fe27f46f": [
+    "Appar som ChatGPT och Claude körs i molnet. De behöver en publik adress för att nå ",
     ["environment"],
     "."
   ],
@@ -12967,8 +12967,9 @@
     }
   ],
   "bf753d700be48474": "Koden har gått ut.",
-  "1b5edbe56e62bc2c": "Öppna poke.com/integrations/new.",
-  "e9c8f29623ca868e": "Klistra in URL:en och lägg till integrationen.",
+  "5214eeab62a70758": "Öppna Marketplace och sedan Apps i OpenBot och välj Add custom.",
+  "8adfe62f7732742a": "Välj Streamable HTTP, ge servern namnet t3code och klistra in webbadressen.",
+  "dca23ce6d9ca8058": "Spara servern och logga sedan in.",
   "bf3820a32b27b806": "Öppna Customize och sedan Connectors i Claude.",
   "1c4f80ecded69e28": "Välj Add custom connector och klistra in URL:en.",
   "da6544f1b2a5ff37": "Gratisabonnemanget tillåter en anpassad anslutning.",

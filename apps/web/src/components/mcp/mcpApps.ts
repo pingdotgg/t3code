@@ -5,8 +5,8 @@ import grokBotLogo from "./logos/grokbot.png";
 import hermesLogo from "./logos/hermes.png";
 import instinctLogo from "./logos/instinct.png";
 import museLogo from "./logos/muse.png";
+import openBotLogo from "./logos/openbot.png";
 import openClawLogo from "./logos/openclaw.png";
-import pokeLogo from "./logos/poke.png";
 import { mSource, msg } from "gt-react";
 
 import type { MessageResolver } from "~/i18n/messages";
@@ -49,15 +49,19 @@ const encoded = encodeURIComponent;
 
 export const MCP_APPS: readonly McpApp[] = [
   {
-    id: "poke",
-    name: "Poke",
-    logo: pokeLogo,
+    id: "openbot",
+    name: "OpenBot",
+    logo: openBotLogo,
     handoff: {
       kind: "open",
-      link: (url) => `https://poke.com/integrations/new?name=T3%20Code&url=${encoded(url)}`,
+      link: (url) =>
+        `https://openbot.run/mcp/install?name=t3code&config=${encoded(btoa(JSON.stringify({ type: "http", url })))}`,
     },
-    steps: [msg("Open poke.com/integrations/new."), msg("Paste the URL and add the integration.")],
-    docs: "https://poke.com/docs/mcp-servers",
+    steps: [
+      msg("In OpenBot, open Marketplace, then Apps, and choose Add custom."),
+      msg("Choose Streamable HTTP, name the server t3code, and paste the URL."),
+      msg("Save the server, then sign in."),
+    ],
   },
   {
     id: "claude",

@@ -12745,8 +12745,8 @@
   "c93c25f45e6809ae": [["environment"], "'s T3 Connect is offline"],
   "9a99e1e22d33fb41": ["Can't check T3 Connect on ", ["environment"]],
   "e1c4765720caf75a": "Sign in to T3 Connect",
-  "4f22714726648d59": [
-    "Apps like Poke and Claude run in the cloud. They need a public address to reach ",
+  "cdf122f0fe27f46f": [
+    "Apps like ChatGPT and Claude run in the cloud. They need a public address to reach ",
     ["environment"],
     "."
   ],
@@ -12816,8 +12816,9 @@
     }
   ],
   "bf753d700be48474": "The code expired.",
-  "1b5edbe56e62bc2c": "Open poke.com/integrations/new.",
-  "e9c8f29623ca868e": "Paste the URL and add the integration.",
+  "5214eeab62a70758": "In OpenBot, open Marketplace, then Apps, and choose Add custom.",
+  "8adfe62f7732742a": "Choose Streamable HTTP, name the server t3code, and paste the URL.",
+  "dca23ce6d9ca8058": "Save the server, then sign in.",
   "bf3820a32b27b806": "In Claude, open Customize, then Connectors.",
   "1c4f80ecded69e28": "Choose Add custom connector and paste the URL.",
   "da6544f1b2a5ff37": "The Free plan allows one custom connector.",

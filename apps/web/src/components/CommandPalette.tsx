@@ -2083,7 +2083,7 @@ function OpenCommandPaletteDialog(props: {
       "mcp",
       "connector",
       "another app",
-      "poke",
+      "openbot",
       "claude",
       "chatgpt",
       "grok",

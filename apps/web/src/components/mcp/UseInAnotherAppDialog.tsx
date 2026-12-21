@@ -399,7 +399,7 @@ function GateScreen({
         <GateMessage
           title={gt`Sign in to T3 Connect`}
           lines={[
-            gt`Apps like Poke and Claude run in the cloud. They need a public address to reach ${{ environment: name }}.`,
+            gt`Apps like ChatGPT and Claude run in the cloud. They need a public address to reach ${{ environment: name }}.`,
             gt`T3 Connect gives ${{ environment: name }} that address. Each app still needs your approval.`,
           ]}
         >

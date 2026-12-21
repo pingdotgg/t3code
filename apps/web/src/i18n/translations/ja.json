@@ -12393,8 +12393,8 @@
   "c93c25f45e6809ae": [["environment"], " の T3 Connect はオフラインです"],
   "9a99e1e22d33fb41": [["environment"], " の T3 Connect を確認できません"],
   "e1c4765720caf75a": "T3 Connect にサインイン",
-  "4f22714726648d59": [
-    "Poke や Claude などのアプリはクラウドで実行されます。",
+  "cdf122f0fe27f46f": [
+    "ChatGPT や Claude などのアプリはクラウドで実行されます。",
     ["environment"],
     " に到達するには公開アドレスが必要です。"
   ],
@@ -12465,8 +12465,9 @@
     }
   ],
   "bf753d700be48474": "コードの期限が切れました。",
-  "1b5edbe56e62bc2c": "poke.com/integrations/new を開きます。",
-  "e9c8f29623ca868e": "URL を貼り付けて、インテグレーションを追加します。",
+  "5214eeab62a70758": "OpenBot で「マーケットプレイス」→「アプリ」の順に開き、「カスタムを追加」を選択します。",
+  "8adfe62f7732742a": "「Streamable HTTP」を選択し、サーバー名に t3code と入力して URL を貼り付けます。",
+  "dca23ce6d9ca8058": "サーバーを保存してからサインインします。",
   "bf3820a32b27b806": "Claude で [Customize]、[Connectors] の順に開きます。",
   "1c4f80ecded69e28": "[Add custom connector] を選び、URL を貼り付けます。",
   "da6544f1b2a5ff37": "Free プランではカスタムコネクタを 1 つ使用できます。",
