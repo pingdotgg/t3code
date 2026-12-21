@@ -1,11 +1,13 @@
 import {
+  type EnvironmentId,
   type ProjectId,
-  type WorkspaceListFoldersResult,
-  type WorkspaceTaskFolderResult,
+  type ReviewDiffFileStat,
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
   type ScopedThreadRef,
+  type WorkspaceListFoldersResult,
+  type WorkspaceTaskFolderResult,
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -214,6 +216,54 @@ export function reviewSectionForRepository<
 }
 
 type ReviewFile = NonNullable<ReviewDiffPreviewInput["file"]>;
+
+interface ReviewFilePatchInput {
+  readonly request: ReviewDiffPreviewInput & { readonly file: ReviewFile };
+  readonly cacheKey: string;
+  /** The preview this patch belongs to; its revisions refresh the patch. */
+  readonly preview?: ReviewDiffPreviewInput;
+}
+
+/**
+ * One patch query per row of an ordered file list, built on first use. A `diffFilePatch` lookup
+ * serializes its whole target, so a client keeps the returned function for as long as the list
+ * and the request hold instead of asking again for rows it already has.
+ */
+export function reviewFilePatchQueries<Query>(
+  diffFilePatch: (target: {
+    readonly environmentId: EnvironmentId;
+    readonly input: ReviewFilePatchInput;
+  }) => Query,
+  target: {
+    readonly environmentId: EnvironmentId;
+    readonly files: ReadonlyArray<Pick<ReviewDiffFileStat, "path" | "previousPath" | "changeType">>;
+    readonly sourceKind: ReviewFile["sourceKind"];
+    readonly input: Omit<ReviewFilePatchInput, "request"> & {
+      readonly request: Omit<ReviewDiffPreviewInput, "file">;
+    };
+  },
+): (index: number) => Query | null {
+  const queries: Array<Query | undefined> = [];
+  return (index) => {
+    const file = target.files[index];
+    if (!file) return null;
+    return (queries[index] ??= diffFilePatch({
+      environmentId: target.environmentId,
+      input: {
+        ...target.input,
+        request: {
+          ...target.input.request,
+          file: {
+            path: file.path,
+            previousPath: file.previousPath,
+            ...(file.changeType ? { changeType: file.changeType } : {}),
+            sourceKind: target.sourceKind,
+          },
+        },
+      },
+    }));
+  };
+}
 
 interface PatchCheckState {
   /** The newest preview this patch is known to match, or to have been read after. */
@@ -426,12 +476,7 @@ export function createReviewEnvironmentAtoms<R, E>(
         input.preview === undefined
           ? undefined
           : previewRevision({ environmentId, input: input.preview }, input.request.file, patch),
-      execute: (input: {
-        request: ReviewDiffPreviewInput & { file: ReviewFile };
-        cacheKey: string;
-        /** The preview this patch belongs to; its revisions refresh the patch. */
-        preview?: ReviewDiffPreviewInput;
-      }) =>
+      execute: (input: ReviewFilePatchInput) =>
         request(WS_METHODS.reviewGetDiffPreview, {
           ...input.request,
           includeFileFingerprints: true,
