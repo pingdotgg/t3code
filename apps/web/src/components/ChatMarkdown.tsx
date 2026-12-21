@@ -84,6 +84,7 @@ import React, {
   Suspense,
   type ComponentProps,
   type ClipboardEvent as ReactClipboardEvent,
+  type MouseEvent as ReactMouseEvent,
   use,
   memo,
   useEffect,
@@ -1409,6 +1410,15 @@ const CITATION_ENDS_BLOCK = new RegExp(
   String.raw`^[ \t]*(?:$|\n[ \t]*(?:\n|$)|\n[ \t>]*${LIST_MARKER})`,
 );
 
+// A native triple-click selects the whole paragraph, even when it lands on inline code.
+function selectInlineCodeOnTripleClick(event: ReactMouseEvent<HTMLElement>) {
+  if (event.detail < 3 || !(event.target instanceof Element)) return;
+  const code = event.target.closest(":not(pre) > code");
+  if (!code) return;
+  event.preventDefault();
+  window.getSelection()?.selectAllChildren(code);
+}
+
 function markdownHeadingRenderer(level: 1 | 2 | 3 | 4 | 5 | 6) {
   const Tag = `h${level}` as const;
   return function MarkdownHeading({
@@ -2634,6 +2644,7 @@ function ChatMarkdown({
         componentState.isStreaming && (!remounted || text !== textAtMount) ? "" : undefined
       }
       onCopy={handleCopy}
+      onMouseDown={selectInlineCodeOnTripleClick}
     >
       <ChatMarkdownRendererContext value={componentState}>{sources}</ChatMarkdownRendererContext>
       {localMediaPreview ? (

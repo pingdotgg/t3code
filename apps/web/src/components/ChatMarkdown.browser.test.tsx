@@ -1070,6 +1070,15 @@ describe("ChatMarkdown model mentions", () => {
 });
 
 describe("ChatMarkdown inline code selection", () => {
+  it("selects and copies only the inline code on triple-click", async () => {
+    setup();
+    await using screen = await renderText("Once signed in, `git push` over HTTPS will work.");
+    await userEvent.tripleClick(screen.getByText("git push"));
+    const selection = window.getSelection()!;
+    expect(selection.toString()).toBe("git push");
+    expect(chatMarkdownClipboardPayload(selection)?.text ?? selection.toString()).toBe("git push");
+  });
+
   it("selects the whole line on triple-click beside a favicon link or a file chip", async () => {
     setup();
     await using screen = await renderText(
