@@ -378,6 +378,8 @@ const make = Effect.gen(function* () {
   const scheduledLaunches = yield* Ref.make<ReadonlySet<CommandId>>(new Set());
   // Worktrees a launch is still creating; cancelling that launch removes them.
   const provisionalWorktrees = yield* Ref.make<ReadonlySet<string>>(new Set());
+  // Threads that joined a branch the user picked; it keeps its name even when it looks temporary.
+  const joinedBranchThreads = yield* Ref.make<ReadonlySet<ThreadId>>(new Set());
   yield* Effect.addFinalizer(() => Scope.close(preparationScope, Exit.void));
 
   const mapError =
@@ -751,6 +753,7 @@ const make = Effect.gen(function* () {
         threadId,
       )(`${name} is checked out in the project folder, so it can't open in a separate worktree.`);
     }
+    yield* Ref.update(joinedBranchThreads, (ids) => new Set(ids).add(threadId));
     return { type: "existing_worktree" as const, worktreePath: ref.worktreePath, branch: name };
   });
 
@@ -1197,10 +1200,11 @@ const make = Effect.gen(function* () {
       }
 
       // Only rename a branch this launch created; an opened or joined branch keeps its name.
+      const joinedBranch = (yield* Ref.get(joinedBranchThreads)).has(threadId);
       if (
         reused === undefined &&
-        input.workspaceStrategy.type === "worktree" &&
         !checkoutExisting &&
+        !joinedBranch &&
         worktreePath !== null &&
         branch !== null &&
         initialMessage !== undefined &&

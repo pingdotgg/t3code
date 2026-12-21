@@ -962,7 +962,7 @@ it.live("joins the worktree that already has the branch checked out", () =>
       yield* git.execute({
         operation: "launch-test",
         cwd: repo,
-        args: ["worktree", "add", "-b", "feature/login", existing],
+        args: ["worktree", "add", "-b", "t3/bbbb2222", existing],
       });
       const worktrees = () =>
         git
@@ -975,10 +975,10 @@ it.live("joins the worktree that already has the branch checked out", () =>
       const before = yield* worktrees();
       const fixture = makeLaunchFixture({ workspaceRoot: repo });
       yield* Effect.gen(function* () {
-        const launched = yield* checkoutExistingLaunch("feature/login", "join");
+        const launched = yield* checkoutExistingLaunch("t3/bbbb2222", "join");
         const settled = yield* preparationSettled(launched.threadId);
         assert.equal(settled.thread.worktreePath, existing);
-        assert.equal(settled.thread.branch, "feature/login");
+        assert.equal(settled.thread.branch, "t3/bbbb2222");
         assert.equal(yield* worktrees(), before);
       }).pipe(Effect.provide(fixture.layer));
     }),
