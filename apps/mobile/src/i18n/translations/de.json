@@ -2399,6 +2399,7 @@
   "c77fb2068a5a56ec": "Anbieter",
   "034a77be6f19e5b8": "Anbieter aktualisieren",
   "56d3f4a265db57b9": "Wird aktualisiert…",
+  "0060ff5cf9a00e6d": "Anbieterreihenfolge zurücksetzen",
   "43958d41c4759e96": "Version unbekannt",
   "bae722e02c33e562": [["version"], " · Neueste ", ["latest"]],
   "02d00026151dc9b2": "Aktualisiere diesen Anbieter auf dem Rechner der Umgebung.",
@@ -12359,6 +12360,8 @@
   "cc6d88f9820517a8": "Aktualisiere die Desktop-App auf diesem Rechner.",
   "41b67c1c5549c994": [["product"], " auf diesem Rechner aktualisieren und neu starten."],
   "3ca016f9b59fd6a9": "Anbieterstatus aktualisiert.",
+  "1f089b88d8447eb6": [["provider"], " nach oben verschieben"],
+  "224edbc635c7b80f": [["provider"], " nach unten verschieben"],
   "765b349b61bb515d": "Diese Umgebung ist auf diesem Gerät nicht mehr gespeichert.",
   "7489306a36fff015": "Verbinde diese Umgebung, um sie zu verwalten.",
   "3acb3ded546dd009": [

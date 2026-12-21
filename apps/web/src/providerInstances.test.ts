@@ -5,6 +5,7 @@ import {
   deriveProviderInstanceEntries,
   getDefaultProviderInstanceModel,
   isProviderInstancePickerReady,
+  providerInstanceEntriesFor,
   resolveDefaultProviderModelSelection,
   resolveProviderInstanceInitials,
   resolveSelectableProviderInstance,
@@ -373,6 +374,34 @@ describe("resolveProviderInstanceInitials", () => {
       "AN",
       "BO",
       "BA",
+    ]);
+  });
+});
+
+describe("providerInstanceEntriesFor", () => {
+  it("applies explicit providerOrder ahead of driver grouping", () => {
+    const providers = [
+      provider({ provider: ProviderDriverKind.make("codex"), instanceId: "codex" }),
+      provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claudeAgent" }),
+      provider({ provider: ProviderDriverKind.make("claudeAgent"), instanceId: "claude_work" }),
+      provider({ provider: ProviderDriverKind.make("opencode"), instanceId: "opencode" }),
+      provider({ provider: ProviderDriverKind.make("antigravity"), instanceId: "antigravity" }),
+    ];
+    const entries = providerInstanceEntriesFor(
+      providers,
+      {
+        providerInstances: {},
+        projectSettingsOverrides: {},
+        providerOrder: ["claude_work", "antigravity", "claudeAgent", "opencode"],
+      },
+      null,
+    );
+    expect(entries.map((entry) => entry.instanceId)).toEqual([
+      "claude_work",
+      "antigravity",
+      "claudeAgent",
+      "opencode",
+      "codex",
     ]);
   });
 });

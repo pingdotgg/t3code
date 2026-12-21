@@ -18361,6 +18361,8 @@
   "589d377cc1945adc": ["Återställa leverantören ", ["provider"], " till standardvärdena?"],
   "a8c47158ab868bc5": "Den stängs också av.",
   "83df3974f69b8f9e": "Kunde inte återställa leverantörsinstansen",
+  "2fef51d698073c19": "Återställ leverantörsordning till standard",
+  "0060ff5cf9a00e6d": "Återställ leverantörsordning",
   "0886ab613479add3": "Uppdaterar leverantörer",
   "70637b2572ccdabd": "Begränsade behörigheter",
   "edfb4e1dda239c75": [
@@ -18368,6 +18370,7 @@
     ["environment"],
     " men inte ändra deras inställningar."
   ],
+  "43fd32392b3c8d95": "Leverantörer, föredragna först",
   "9445febcf106dd58": "Leverantörsinstansen är inte längre tillgänglig på den här enheten.",
   "414fa5c5df73621c": "Inga leverantörer konfigurerade.",
   "caba0d2991f8a230": "Avancerat",
@@ -18377,6 +18380,7 @@
   "8c1ea46356f640a8": "Minska intervall för leverantörens hälsokontroll",
   "a36126c542953a4f": "Intervall för leverantörens hälsokontroll i sekunder",
   "0992fd545f355637": "Öka intervall för leverantörens hälsokontroll",
+  "1dfb42b86ccf3151": ["Ändra ordning på ", ["provider"], ", position ", ["position"]],
   "dafdcff7a36c60ef": "Grok Build-konto",
   "5c1087e4c251fd0e": "Använder CURSOR_API_KEY. Ta bort den från leverantörens miljö för att logga in via webbläsaren.",
   "8692642720160391": ["Återställ leverantörsinställningar för ", ["provider"], " till standard"],

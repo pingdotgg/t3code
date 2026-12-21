@@ -2411,6 +2411,7 @@
   "c77fb2068a5a56ec": "Leverantörer",
   "034a77be6f19e5b8": "Uppdatera leverantörer",
   "56d3f4a265db57b9": "Uppdaterar…",
+  "0060ff5cf9a00e6d": "Återställ leverantörsordning",
   "43958d41c4759e96": "Okänd version",
   "bae722e02c33e562": [["version"], " · Senaste ", ["latest"]],
   "02d00026151dc9b2": "Uppdatera leverantören på miljöns dator.",
@@ -12223,6 +12224,8 @@
   "cc6d88f9820517a8": "Uppdatera skrivbordsappen på den här datorn.",
   "41b67c1c5549c994": ["Uppdatera och starta om ", ["product"], " på den här datorn."],
   "3ca016f9b59fd6a9": "Leverantörsstatusen uppdaterades.",
+  "1f089b88d8447eb6": ["Flytta ", ["provider"], " upp"],
+  "224edbc635c7b80f": ["Flytta ", ["provider"], " ned"],
   "765b349b61bb515d": "Miljön är inte längre sparad på den här enheten.",
   "7489306a36fff015": "Anslut miljön för att hantera den.",
   "3acb3ded546dd009": [

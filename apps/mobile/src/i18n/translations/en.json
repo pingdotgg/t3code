@@ -2403,6 +2403,7 @@
   "c77fb2068a5a56ec": "Providers",
   "034a77be6f19e5b8": "Refresh providers",
   "56d3f4a265db57b9": "Refreshing…",
+  "0060ff5cf9a00e6d": "Reset provider order",
   "43958d41c4759e96": "Version unknown",
   "bae722e02c33e562": [["version"], " · Latest ", ["latest"]],
   "02d00026151dc9b2": "Update this provider on the environment's machine.",
@@ -12133,6 +12134,8 @@
   "cc6d88f9820517a8": "Update the desktop app on this machine.",
   "41b67c1c5549c994": ["Update and restart ", ["product"], " on this machine."],
   "3ca016f9b59fd6a9": "Provider status refreshed.",
+  "1f089b88d8447eb6": ["Move ", ["provider"], " up"],
+  "224edbc635c7b80f": ["Move ", ["provider"], " down"],
   "765b349b61bb515d": "This environment is no longer saved on this device.",
   "7489306a36fff015": "Connect this environment to manage it.",
   "3acb3ded546dd009": [

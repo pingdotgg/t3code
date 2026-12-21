@@ -794,6 +794,7 @@ interface ProviderInstanceCardProps {
   readonly isUpdating?: boolean | undefined;
   readonly onAcceptUrlAuth?: ((action: AcpRegistryUrlAuthAction) => void) | undefined;
   readonly environmentId?: EnvironmentId | undefined;
+  readonly leadingControl?: ReactNode;
   readonly secretSources?: ReadonlyArray<SecretSource>;
   readonly projectOverride?: ProjectOverrideControl | undefined;
   readonly acpProjects?:
@@ -865,6 +866,7 @@ export function ProviderInstanceCard({
   isUpdating = false,
   onAcceptUrlAuth,
   environmentId,
+  leadingControl,
   acpProjects = EMPTY_ACP_PROJECTS,
   secretSources = NO_SECRET_SOURCES,
   projectOverride,
@@ -1238,6 +1240,9 @@ export function ProviderInstanceCard({
             : "hover:bg-muted/25",
         )}
       >
+        {leadingControl ? (
+          <span className="relative z-10 -ms-1.5 flex shrink-0 items-center">{leadingControl}</span>
+        ) : null}
         <div
           className={cn(
             "pointer-events-none flex min-w-0 flex-1 items-start gap-3 rounded-md text-left transition-opacity",

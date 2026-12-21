@@ -29,6 +29,7 @@ import {
   resolveReviewGuideModelSelection,
   resolveSourceControlWriterModelSelection,
   resolveSpeechPostProcessingModelSelection,
+  sortByProviderOrder,
 } from "./serverSettings.ts";
 
 const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
@@ -117,6 +118,33 @@ describe("serverSettings helpers", () => {
       browserArtifactsAfterDays: null,
       logsAfterDays: 30,
     });
+  });
+
+  it("sorts listed provider ids first and dedupes providerOrder patches", () => {
+    const items = [
+      { id: "codex" },
+      { id: "claudeAgent" },
+      { id: "opencode" },
+      { id: "antigravity" },
+    ];
+    expect(
+      sortByProviderOrder(
+        items,
+        ["claudeAgent", "missing", "antigravity", "claudeAgent"],
+        (item) => item.id,
+      ).map((item) => item.id),
+    ).toEqual(["claudeAgent", "antigravity", "codex", "opencode"]);
+
+    const patched = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      providerOrder: [
+        ProviderInstanceId.make("claudeAgent"),
+        ProviderInstanceId.make("antigravity"),
+        ProviderInstanceId.make("claudeAgent"),
+        ProviderInstanceId.make("opencode"),
+      ],
+    });
+    expect(patched.providerOrder).toEqual(["claudeAgent", "antigravity", "opencode"]);
+    expect(applyServerSettingsPatch(patched, { providerOrder: [] }).providerOrder).toEqual([]);
   });
 
   it("keeps a source control host's saved tokens when a patch sets another host's token", () => {

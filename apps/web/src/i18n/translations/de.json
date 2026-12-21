@@ -18554,6 +18554,8 @@
   "589d377cc1945adc": ["Den Anbieter ", ["provider"], " auf die Standardwerte zurücksetzen?"],
   "a8c47158ab868bc5": "Er wird außerdem ausgeschaltet.",
   "83df3974f69b8f9e": "Anbieterinstanz konnte nicht zurückgesetzt werden",
+  "2fef51d698073c19": "Anbieterreihenfolge auf Standard zurücksetzen",
+  "0060ff5cf9a00e6d": "Anbieterreihenfolge zurücksetzen",
   "0886ab613479add3": "Anbieter werden aktualisiert",
   "70637b2572ccdabd": "Eingeschränkte Berechtigungen",
   "edfb4e1dda239c75": [
@@ -18561,6 +18563,7 @@
     ["environment"],
     " anzeigen, aber ihre Einstellungen nicht ändern."
   ],
+  "43fd32392b3c8d95": "Anbieter, bevorzugte zuerst",
   "9445febcf106dd58": "Diese Anbieterinstanz ist auf diesem Gerät nicht mehr verfügbar.",
   "414fa5c5df73621c": "Keine Anbieter konfiguriert.",
   "caba0d2991f8a230": "Erweitert",
@@ -18570,6 +18573,7 @@
   "8c1ea46356f640a8": "Intervall der Anbieter-Zustandsprüfung verringern",
   "a36126c542953a4f": "Intervall der Anbieter-Zustandsprüfung in Sekunden",
   "0992fd545f355637": "Intervall der Anbieter-Zustandsprüfung erhöhen",
+  "1dfb42b86ccf3151": [["provider"], " verschieben, Position ", ["position"]],
   "dafdcff7a36c60ef": "Grok Build-Konto",
   "5c1087e4c251fd0e": "CURSOR_API_KEY wird verwendet. Entferne ihn aus der Umgebung dieses Anbieters, um die Browser-Anmeldung zu nutzen.",
   "8692642720160391": ["Anbietereinstellungen für ", ["provider"], " auf Standard zurücksetzen"],

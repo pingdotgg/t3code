@@ -205,6 +205,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         instance: { driver: ProviderDriverKind.make("pi"), enabled: true },
       });
       yield* service.updateSettings({
+        providerOrder: [removed, kept],
         favorites: [
           { provider: removed, model: "anthropic/claude-fable-5-2" },
           { provider: kept, model: "sol" },
@@ -226,6 +227,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       });
 
       assert.isUndefined(settings.providerInstances[removed]);
+      assert.deepEqual(settings.providerOrder, [kept]);
       assert.deepEqual(settings.favorites, [{ provider: kept, model: "sol" }]);
       assert.deepEqual(settings.providerModelPreferences, {
         [kept]: { hiddenModels: ["astra"], modelOrder: [] },

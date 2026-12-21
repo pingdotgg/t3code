@@ -19945,6 +19945,8 @@
   "589d377cc1945adc": ["Przywrócić dostawcę ", ["provider"], " do ustawień domyślnych?"],
   "a8c47158ab868bc5": "Zostanie on również wyłączony.",
   "83df3974f69b8f9e": "Nie udało się przywrócić instancji dostawcy",
+  "2fef51d698073c19": "Przywróć domyślną kolejność dostawców",
+  "0060ff5cf9a00e6d": "Resetuj kolejność dostawców",
   "0886ab613479add3": "Odświeżanie dostawców",
   "70637b2572ccdabd": "Ograniczone uprawnienia",
   "edfb4e1dda239c75": [
@@ -19952,6 +19954,7 @@
     ["environment"],
     ", ale nie może zmieniać ich ustawień."
   ],
+  "43fd32392b3c8d95": "Dostawcy, preferowani najpierw",
   "9445febcf106dd58": "Ta instancja dostawcy nie jest już dostępna na tym urządzeniu.",
   "414fa5c5df73621c": "Brak skonfigurowanych dostawców.",
   "caba0d2991f8a230": "Zaawansowane",
@@ -19961,6 +19964,7 @@
   "8c1ea46356f640a8": "Zmniejsz interwał sprawdzania kondycji dostawcy",
   "a36126c542953a4f": "Interwał sprawdzania kondycji dostawcy w sekundach",
   "0992fd545f355637": "Zwiększ interwał sprawdzania kondycji dostawcy",
+  "1dfb42b86ccf3151": ["Zmień kolejność ", ["provider"], ", pozycja ", ["position"]],
   "dafdcff7a36c60ef": "Konto Grok Build",
   "5c1087e4c251fd0e": "Używa CURSOR_API_KEY. Usuń go ze środowiska tego dostawcy, aby użyć logowania przez przeglądarkę.",
   "8692642720160391": ["Przywróć domyślne ustawienia dostawcy ", ["provider"]],

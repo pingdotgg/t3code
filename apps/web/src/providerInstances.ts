@@ -20,6 +20,7 @@ import {
   resolveProviderInstanceInitials,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
+import { sortByProviderOrder } from "@t3tools/shared/serverSettings";
 
 export { normalizeProviderAccentColor, resolveProviderInstanceInitials, shouldShowInstanceBadge };
 
@@ -176,19 +177,21 @@ function applyProviderInstanceBranding(
 
 export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
-  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides"> &
+    Partial<Pick<ServerSettings, "providerOrder">>,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return pipe(
     deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
-    sortProviderInstanceEntries,
+    (entries) => sortProviderInstanceEntries(entries, settings.providerOrder),
   );
 }
 
-/** Picker order: each driver's default instance first, then its custom instances. */
+/** Picker order: saved providerOrder first, then each driver's default instance and its customs. */
 export function sortProviderInstanceEntries(
   entries: ReadonlyArray<ProviderInstanceEntry>,
+  providerOrder: ReadonlyArray<string> = [],
 ): ReadonlyArray<ProviderInstanceEntry> {
   const byKind = new Map<ProviderDriverKind, ProviderInstanceEntry[]>();
   for (const entry of entries) {
@@ -205,7 +208,7 @@ export function sortProviderInstanceEntries(
     const customs = bucket.filter((entry) => !entry.isDefault);
     sorted.push(...defaults, ...customs);
   }
-  return sorted;
+  return sortByProviderOrder(sorted, providerOrder, (entry) => entry.instanceId);
 }
 
 function getProviderInstanceEntry(

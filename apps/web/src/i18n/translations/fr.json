@@ -18560,6 +18560,8 @@
   ],
   "a8c47158ab868bc5": "Il sera aussi désactivé.",
   "83df3974f69b8f9e": "Impossible de réinitialiser l’instance du fournisseur",
+  "2fef51d698073c19": "Réinitialiser l’ordre des fournisseurs par défaut",
+  "0060ff5cf9a00e6d": "Réinitialiser l’ordre des fournisseurs",
   "0886ab613479add3": "Actualisation des fournisseurs",
   "70637b2572ccdabd": "Autorisations limitées",
   "edfb4e1dda239c75": [
@@ -18567,6 +18569,7 @@
     ["environment"],
     " mais pas modifier leurs paramètres."
   ],
+  "43fd32392b3c8d95": "Fournisseurs, préférés en premier",
   "9445febcf106dd58": "Cette instance de fournisseur n’est plus disponible sur cet appareil.",
   "414fa5c5df73621c": "Aucun fournisseur configuré.",
   "caba0d2991f8a230": "Avancé",
@@ -18576,6 +18579,7 @@
   "8c1ea46356f640a8": "Diminuer l’intervalle de vérification de l’état des fournisseurs",
   "a36126c542953a4f": "Intervalle de vérification de l’état des fournisseurs en secondes",
   "0992fd545f355637": "Augmenter l’intervalle de vérification de l’état des fournisseurs",
+  "1dfb42b86ccf3151": ["Réordonner ", ["provider"], ", position ", ["position"]],
   "dafdcff7a36c60ef": "Compte Grok Build",
   "5c1087e4c251fd0e": "Utilise CURSOR_API_KEY. Retirez-la de l’environnement de ce fournisseur pour vous connecter via le navigateur.",
   "8692642720160391": [

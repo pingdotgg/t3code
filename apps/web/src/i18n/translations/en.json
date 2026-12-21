@@ -18248,6 +18248,8 @@
   "589d377cc1945adc": ["Reset the ", ["provider"], " provider to its defaults?"],
   "a8c47158ab868bc5": "It will also be turned off.",
   "83df3974f69b8f9e": "Could not reset provider instance",
+  "2fef51d698073c19": "Reset provider order to default",
+  "0060ff5cf9a00e6d": "Reset provider order",
   "0886ab613479add3": "Refreshing providers",
   "70637b2572ccdabd": "Limited permissions",
   "edfb4e1dda239c75": [
@@ -18255,6 +18257,7 @@
     ["environment"],
     "'s providers but can't change their settings."
   ],
+  "43fd32392b3c8d95": "Providers, preferred first",
   "9445febcf106dd58": "This provider instance is no longer available on this device.",
   "414fa5c5df73621c": "No providers configured.",
   "caba0d2991f8a230": "Advanced",
@@ -18264,6 +18267,7 @@
   "8c1ea46356f640a8": "Decrease provider health check interval",
   "a36126c542953a4f": "Provider health check interval in seconds",
   "0992fd545f355637": "Increase provider health check interval",
+  "1dfb42b86ccf3151": ["Reorder ", ["provider"], ", position ", ["position"]],
   "dafdcff7a36c60ef": "Grok Build account",
   "5c1087e4c251fd0e": "Using CURSOR_API_KEY. Remove it from this provider's environment to use browser sign-in.",
   "8692642720160391": ["Reset ", ["provider"], " provider settings to default"],

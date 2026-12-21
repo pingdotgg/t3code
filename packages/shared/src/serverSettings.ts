@@ -54,6 +54,23 @@ export function isModelSelectionProviderEnabled(
   return resolveTextGenerationSelectionEnabled(settings, null, selection.instanceId);
 }
 
+/** Stable order: listed ids first in saved order, unlisted items keep their incoming order. */
+export function sortByProviderOrder<T>(
+  items: ReadonlyArray<T>,
+  providerOrder: ReadonlyArray<string>,
+  getId: (item: T) => string,
+): Array<T> {
+  if (providerOrder.length === 0 || items.length < 2) return [...items];
+  const rank = new Map<string, number>();
+  for (const id of providerOrder) {
+    if (!rank.has(id)) rank.set(id, rank.size);
+  }
+  const unlisted = rank.size;
+  return [...items].sort(
+    (left, right) => (rank.get(getId(left)) ?? unlisted) - (rank.get(getId(right)) ?? unlisted),
+  );
+}
+
 const TEXT_GENERATION_FALLBACK_DRIVERS = [
   "codex",
   "claudeAgent",
@@ -605,6 +622,9 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.providerInstances !== undefined
       ? { providerInstances: patch.providerInstances }
+      : {}),
+    ...(patch.providerOrder !== undefined
+      ? { providerOrder: [...new Set(patch.providerOrder)] }
       : {}),
     // A set layout replaces the old one whole, so `{}` restores the stock layout.
     ...(patch.defaultSidebarRowLayout !== undefined

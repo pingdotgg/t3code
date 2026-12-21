@@ -2429,6 +2429,7 @@
   "c77fb2068a5a56ec": "Proveedores",
   "034a77be6f19e5b8": "Actualizar proveedores",
   "56d3f4a265db57b9": "Actualizando…",
+  "0060ff5cf9a00e6d": "Restablecer orden de proveedores",
   "43958d41c4759e96": "Versión desconocida",
   "bae722e02c33e562": [["version"], " · Última ", ["latest"]],
   "02d00026151dc9b2": "Actualiza este proveedor en la máquina del entorno.",
@@ -12339,6 +12340,8 @@
   "cc6d88f9820517a8": "Actualiza la app de escritorio en esta máquina.",
   "41b67c1c5549c994": ["Actualiza y reinicia ", ["product"], " en esta máquina."],
   "3ca016f9b59fd6a9": "Estado de los proveedores actualizado.",
+  "1f089b88d8447eb6": ["Subir ", ["provider"]],
+  "224edbc635c7b80f": ["Bajar ", ["provider"]],
   "765b349b61bb515d": "Este entorno ya no está guardado en este dispositivo.",
   "7489306a36fff015": "Conecta este entorno para gestionarlo.",
   "3acb3ded546dd009": [

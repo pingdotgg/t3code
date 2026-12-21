@@ -7,7 +7,7 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 
-import { hydrateCachedProvider } from "./providerStatusCache.ts";
+import { hydrateCachedProvider, orderProviderSnapshots } from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -99,6 +99,22 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         modelsIncomplete: true,
         message: cachedCodex.message,
       },
+    );
+  });
+
+  it("orders provider snapshots by saved providerOrder before built-in driver order", () => {
+    const providers = [
+      makeProvider(ProviderDriverKind.make("codex")),
+      makeProvider(ProviderDriverKind.make("claudeAgent")),
+      makeProvider(ProviderDriverKind.make("opencode")),
+      makeProvider(ProviderDriverKind.make("antigravity")),
+    ];
+
+    assert.deepStrictEqual(
+      orderProviderSnapshots(providers, ["claudeAgent", "antigravity", "opencode"]).map(
+        (provider) => provider.instanceId,
+      ),
+      ["claudeAgent", "antigravity", "opencode", "codex"],
     );
   });
 });

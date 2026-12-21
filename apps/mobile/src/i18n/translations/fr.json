@@ -2442,6 +2442,7 @@
   "c77fb2068a5a56ec": "Fournisseurs",
   "034a77be6f19e5b8": "Actualiser les fournisseurs",
   "56d3f4a265db57b9": "Actualisation…",
+  "0060ff5cf9a00e6d": "Réinitialiser l’ordre des fournisseurs",
   "43958d41c4759e96": "Version inconnue",
   "bae722e02c33e562": [["version"], " · Dernière ", ["latest"]],
   "02d00026151dc9b2": "Mettez à jour ce fournisseur sur la machine de l’environnement.",
@@ -12389,6 +12390,8 @@
   "cc6d88f9820517a8": "Mettez à jour l’app de bureau sur cette machine.",
   "41b67c1c5549c994": ["Mettez à jour et redémarrez ", ["product"], " sur cette machine."],
   "3ca016f9b59fd6a9": "Statut des fournisseurs actualisé.",
+  "1f089b88d8447eb6": ["Monter ", ["provider"]],
+  "224edbc635c7b80f": ["Descendre ", ["provider"]],
   "765b349b61bb515d": "Cet environnement n’est plus enregistré sur cet appareil.",
   "7489306a36fff015": "Connectez cet environnement pour le gérer.",
   "3acb3ded546dd009": [

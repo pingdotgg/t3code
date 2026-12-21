@@ -18500,6 +18500,8 @@
   "589d377cc1945adc": ["Redefinir o provedor ", ["provider"], " para os padrões?"],
   "a8c47158ab868bc5": "Ele também será desativado.",
   "83df3974f69b8f9e": "Não foi possível redefinir a instância do provedor",
+  "2fef51d698073c19": "Redefinir ordem dos provedores para o padrão",
+  "0060ff5cf9a00e6d": "Redefinir ordem dos provedores",
   "0886ab613479add3": "Atualizando provedores",
   "70637b2572ccdabd": "Permissões limitadas",
   "edfb4e1dda239c75": [
@@ -18507,6 +18509,7 @@
     ["environment"],
     ", mas não pode alterar as configurações deles."
   ],
+  "43fd32392b3c8d95": "Provedores, preferidos primeiro",
   "9445febcf106dd58": "Esta instância do provedor não está mais disponível neste dispositivo.",
   "414fa5c5df73621c": "Nenhum provedor configurado.",
   "caba0d2991f8a230": "Avançado",
@@ -18516,6 +18519,7 @@
   "8c1ea46356f640a8": "Diminuir o intervalo de verificação dos provedores",
   "a36126c542953a4f": "Intervalo de verificação dos provedores em segundos",
   "0992fd545f355637": "Aumentar o intervalo de verificação dos provedores",
+  "1dfb42b86ccf3151": ["Reordenar ", ["provider"], ", posição ", ["position"]],
   "dafdcff7a36c60ef": "Conta do Grok Build",
   "5c1087e4c251fd0e": "Usando CURSOR_API_KEY. Remova-a do ambiente deste provedor para entrar pelo navegador.",
   "8692642720160391": ["Redefinir as configurações do provedor ", ["provider"], " para o padrão"],

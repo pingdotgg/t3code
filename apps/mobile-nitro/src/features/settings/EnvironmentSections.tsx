@@ -13,6 +13,7 @@ import {
   signsInThroughConnect,
 } from "@t3tools/client-runtime/connection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { moveProviderOrder, pendingProviderOrder } from "@t3tools/client-runtime/provider-order";
 import {
   runAtomCommand,
   squashAtomCommandFailure,
@@ -24,9 +25,11 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
+  AuthSettingsWriteScope,
   type EnvironmentId,
   type ServerProvider,
 } from "@t3tools/contracts";
+import { sortByProviderOrder } from "@t3tools/shared/serverSettings";
 import * as Option from "effect/Option";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
@@ -63,6 +66,19 @@ function failureText(
   return failure instanceof Error
     ? (errorDisplayMessage(failure, resolve) ?? failure.message)
     : resolve(msg("The action could not be completed. Try again."));
+}
+
+function ReorderArrow(props: {
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly onPress: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <Pressable onPress={props.enabled ? props.onPress : () => undefined} layout={{ padding: 6 }}>
+      <Icon name={props.name} size={15} color={props.enabled ? theme.muted : theme.tertiary} />
+    </Pressable>
+  );
 }
 
 /** The saved routes in the order the client tries them, reorderable and removable. */
@@ -122,12 +138,6 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
       routeId: connectionRouteId(route.target),
     });
 
-  const arrow = (name: string, enabled: boolean, onPress: () => void) => (
-    <Pressable onPress={enabled ? onPress : () => undefined} layout={{ padding: 6 }}>
-      <Icon name={name} size={15} color={enabled ? theme.muted : theme.tertiary} />
-    </Pressable>
-  );
-
   return (
     <GroupedSection
       title={m(msg("Routes"))}
@@ -173,8 +183,16 @@ export function RoutesSection(props: { readonly environmentId: EnvironmentId }) 
                     </Text>
                   </Pressable>
                 ) : null}
-                {arrow("chevron.up", index > 0, () => move(index, index - 1))}
-                {arrow("chevron.down", index < routes.length - 1, () => move(index, index + 1))}
+                <ReorderArrow
+                  name="chevron.up"
+                  enabled={index > 0}
+                  onPress={() => move(index, index - 1)}
+                />
+                <ReorderArrow
+                  name="chevron.down"
+                  enabled={index < routes.length - 1}
+                  onPress={() => move(index, index + 1)}
+                />
                 {canRemoveRoute(routes, route) ? (
                   <Pressable
                     onPress={() => {
@@ -385,14 +403,19 @@ const PROVIDER_UPDATE_LABELS = {
   unchanged: msg("Update unchanged"),
 } as const;
 
-/** Each enabled provider's version, with refresh and in-place updates. */
+/** Each enabled provider's version, with refresh, ordering, and in-place updates. */
 export function ProvidersSection(props: { readonly environmentId: EnvironmentId }) {
   const m = useMessages();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const canRead = useEnvironmentScope(props.environmentId, AuthOrchestrationReadScope);
   const canManage = useEnvironmentScope(props.environmentId, AuthProvidersManageScope);
+  const canWriteSettings = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
+  const [pendingOrder, setPendingOrder] = useState<{
+    readonly ids: ReadonlyArray<string>;
+    readonly baseKey: string;
+  } | null>(null);
   const [updatingProviders, setUpdatingProviders] = useState<
     ReadonlySet<ServerProvider["instanceId"]>
   >(() => new Set());
@@ -403,6 +426,60 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
     (provider) =>
       provider.updateState?.status === "running" || provider.updateState?.status === "queued",
   );
+  const savedEnabledProviders = config.providers.filter((provider) => provider.enabled);
+  const savedEnabledIds = savedEnabledProviders.map((provider) => provider.instanceId);
+  const savedOrderKey = savedEnabledIds.join("\0");
+  const shownPendingOrder =
+    pendingOrder !== null && pendingOrder.baseKey === savedOrderKey
+      ? pendingProviderOrder(pendingOrder.ids, savedEnabledIds)
+      : null;
+  if (pendingOrder !== null && shownPendingOrder === null) setPendingOrder(null);
+  const enabledProviders =
+    shownPendingOrder === null
+      ? savedEnabledProviders
+      : sortByProviderOrder(
+          savedEnabledProviders,
+          shownPendingOrder,
+          (provider) => provider.instanceId,
+        );
+  const enabledIds = enabledProviders.map((provider) => provider.instanceId);
+  const canReorderProviders =
+    canWriteSettings &&
+    config.environment.capabilities.providerOrder === true &&
+    !refreshing &&
+    !providerBusy &&
+    updatingProviders.size === 0;
+  const reorderProvider = (from: number, to: number) => {
+    if (!canReorderProviders) return;
+    const allIds = config.providers.map((provider) => provider.instanceId);
+    const nextOrder = moveProviderOrder(allIds, enabledIds, from, to);
+    const enabledIdSet = new Set<string>(enabledIds);
+    setPendingOrder({
+      ids: nextOrder.filter((id) => enabledIdSet.has(id)),
+      baseKey: savedOrderKey,
+    });
+    setError(null);
+    void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+      environmentId: props.environmentId,
+      input: { patch: { providerOrder: nextOrder } },
+    }).then((result) => {
+      if (result._tag === "Failure") {
+        setPendingOrder(null);
+        setError(failureText(result, mNow));
+      }
+    });
+  };
+  const resetProviderOrder = () => {
+    if (!canReorderProviders) return;
+    setPendingOrder(null);
+    setError(null);
+    void runAtomCommand(appAtomRegistry, serverEnvironment.updateSettings, {
+      environmentId: props.environmentId,
+      input: { patch: { providerOrder: [] } },
+    }).then((result) => {
+      setError(failureText(result, mNow));
+    });
+  };
   const runRefresh = async () => {
     if (refreshingRef.current || providerBusy || updatingProvidersRef.current.size > 0) return;
     refreshingRef.current = true;
@@ -447,47 +524,69 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
         disabled={!canRead || refreshing || providerBusy || updatingProviders.size > 0}
         onPress={() => void runRefresh()}
       />
-      {config.providers
-        .filter((provider) => provider.enabled)
-        .map((provider) => {
-          const name = provider.displayName ?? provider.driver;
-          const installed = provider.installed
-            ? (provider.version ?? m(msg("Version unknown")))
-            : m(msg("Not installed"));
-          const latest = provider.versionAdvisory?.latestVersion;
-          const update = provider.updateState;
-          const providerUpdating = updatingProviders.has(provider.instanceId);
-          return (
-            <View key={provider.instanceId}>
-              <TextBlock
-                title={name}
-                lines={[
-                  latest == null
-                    ? installed
-                    : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
-                  update === undefined || update.status === "idle"
-                    ? undefined
-                    : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
-                  provider.compatibilityAdvisory?.message,
-                  provider.unavailableReason ?? provider.message,
-                  provider.versionAdvisory?.status === "behind_latest" &&
-                  !provider.versionAdvisory.canUpdate
-                    ? m(msg("Update this provider on the environment's machine."))
-                    : undefined,
-                ]}
+      {canReorderProviders && config.settings.providerOrder.length > 0 ? (
+        <ActionRow
+          icon="arrow.uturn.backward"
+          title={m(msg("Reset provider order"))}
+          disabled={!canReorderProviders}
+          onPress={resetProviderOrder}
+        />
+      ) : null}
+      {enabledProviders.map((provider, index) => {
+        const name = provider.displayName ?? provider.driver;
+        const installed = provider.installed
+          ? (provider.version ?? m(msg("Version unknown")))
+          : m(msg("Not installed"));
+        const latest = provider.versionAdvisory?.latestVersion;
+        const update = provider.updateState;
+        const providerUpdating = updatingProviders.has(provider.instanceId);
+        return (
+          <View key={provider.instanceId}>
+            <TextBlock
+              title={name}
+              accessory={
+                canReorderProviders && enabledProviders.length > 1 ? (
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 2 }}>
+                    <ReorderArrow
+                      name="chevron.up"
+                      enabled={index > 0}
+                      onPress={() => reorderProvider(index, index - 1)}
+                    />
+                    <ReorderArrow
+                      name="chevron.down"
+                      enabled={index < enabledProviders.length - 1}
+                      onPress={() => reorderProvider(index, index + 1)}
+                    />
+                  </View>
+                ) : undefined
+              }
+              lines={[
+                latest == null
+                  ? installed
+                  : m(msg`${{ version: installed }} · Latest ${{ latest }}`),
+                update === undefined || update.status === "idle"
+                  ? undefined
+                  : (update.message ?? m(PROVIDER_UPDATE_LABELS[update.status])),
+                provider.compatibilityAdvisory?.message,
+                provider.unavailableReason ?? provider.message,
+                provider.versionAdvisory?.status === "behind_latest" &&
+                !provider.versionAdvisory.canUpdate
+                  ? m(msg("Update this provider on the environment's machine."))
+                  : undefined,
+              ]}
+            />
+            {canUpdateProvider(provider) ? (
+              <ActionRow
+                icon="arrow.up.circle"
+                title={m(msg`Update ${{ provider: name }}`)}
+                busy={providerUpdating}
+                disabled={!canManage || refreshing || providerUpdating}
+                onPress={() => runProviderUpdate(provider)}
               />
-              {canUpdateProvider(provider) ? (
-                <ActionRow
-                  icon="arrow.up.circle"
-                  title={m(msg`Update ${{ provider: name }}`)}
-                  busy={providerUpdating}
-                  disabled={!canManage || refreshing || providerUpdating}
-                  onPress={() => runProviderUpdate(provider)}
-                />
-              ) : null}
-            </View>
-          );
-        })}
+            ) : null}
+          </View>
+        );
+      })}
       {error === null ? null : <Note tone="danger">{error}</Note>}
     </GroupedSection>
   );

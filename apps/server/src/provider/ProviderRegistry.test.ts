@@ -3200,6 +3200,120 @@ it.layer(
       );
     });
 
+    it.effect(
+      "republishes providers in the new order on a providerOrder-only settings update",
+      () =>
+        Effect.gen(function* () {
+          const makeStaticInstance = (driverName: "claudeAgent" | "opencode" | "antigravity") => {
+            const driver = ProviderDriverKind.make(driverName);
+            const instanceId = ProviderInstanceId.make(driverName);
+            const snapshot: ServerProvider = {
+              instanceId,
+              driver,
+              status: "ready",
+              enabled: true,
+              installed: true,
+              auth: { status: "authenticated" },
+              checkedAt: "2026-06-10T00:00:00.000Z",
+              version: "1.0.0",
+              models: [],
+              slashCommands: [],
+              skills: [],
+            };
+            return {
+              instanceId,
+              driverKind: driver,
+              continuationIdentity: {
+                driverKind: driver,
+                continuationKey: `${driverName}:instance:${driverName}`,
+              },
+              displayName: undefined,
+              enabled: true,
+              snapshot: {
+                resolveMaintenance: () =>
+                  Effect.succeed(
+                    makeManualOnlyProviderMaintenanceCapabilities({
+                      provider: driver,
+                      packageName: null,
+                    }),
+                  ),
+                getSnapshot: Effect.succeed(snapshot),
+                refresh: Effect.succeed(snapshot),
+                streamChanges: Stream.empty,
+                applyUsageLimits: () => Effect.void,
+              },
+              orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+              textGeneration: {} as ProviderInstance["textGeneration"],
+            } satisfies ProviderInstance;
+          };
+
+          const instances = [
+            makeStaticInstance("claudeAgent"),
+            makeStaticInstance("opencode"),
+            makeStaticInstance("antigravity"),
+          ];
+          const mutableServerSettings = yield* makeMutableServerSettingsService(
+            decodeServerSettings(encodedDefaultServerSettings),
+          );
+          const layerInstanceRegistry = Layer.succeed(
+            ProviderInstanceRegistry.ProviderInstanceRegistry,
+            {
+              getInstance: (instanceId) =>
+                Effect.succeed(instances.find((candidate) => candidate.instanceId === instanceId)),
+              listInstances: Effect.succeed(instances),
+              listUnavailable: Effect.succeed([]),
+              streamChanges: Stream.empty,
+              subscribeChanges: Effect.flatMap(PubSub.unbounded<void>(), PubSub.subscribe),
+            },
+          );
+          const scope = yield* Scope.make();
+          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
+          const runtimeServices = yield* Layer.build(
+            ProviderRegistry.layer.pipe(
+              Layer.provide(layerUnusedMutator),
+              Layer.provideMerge(layerInstanceRegistry),
+              Layer.provideMerge(
+                Layer.succeed(ServerSettingsModule.ServerSettingsService, mutableServerSettings),
+              ),
+              Layer.provideMerge(ModelManifest.layerTest),
+              Layer.provideMerge(ProviderLatestVersions.layer),
+              Layer.provideMerge(
+                ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-registry-order-" }),
+              ),
+              Layer.provideMerge(layerTestHttpClient),
+              Layer.provideMerge(layerBackgroundPolicyAlwaysRun),
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ).pipe(Scope.provide(scope));
+
+          yield* Effect.gen(function* () {
+            const registry = yield* ProviderRegistry.ProviderRegistry;
+            assert.deepStrictEqual(
+              (yield* registry.getProviders).map((provider) => provider.instanceId),
+              ["claudeAgent", "opencode", "antigravity"],
+            );
+
+            const nextPublished = yield* Stream.toPull(registry.streamChanges);
+            yield* mutableServerSettings.updateSettings({
+              providerOrder: [
+                ProviderInstanceId.make("claudeAgent"),
+                ProviderInstanceId.make("antigravity"),
+                ProviderInstanceId.make("opencode"),
+              ],
+            });
+            const [reordered] = yield* nextPublished;
+            assert.deepStrictEqual(
+              reordered?.map((provider) => provider.instanceId),
+              ["claudeAgent", "antigravity", "opencode"],
+            );
+            assert.deepStrictEqual(
+              (yield* registry.getProviders).map((provider) => provider.instanceId),
+              ["claudeAgent", "antigravity", "opencode"],
+            );
+          }).pipe(Effect.provide(runtimeServices));
+        }),
+    );
+
     it.effect("re-probes when settings change the codex binaryPath", () =>
       Effect.gen(function* () {
         const firstMissing = `t3code_codex_first_`;

@@ -445,6 +445,7 @@ function SecretInput(props: {
 /** Plain multi-line text inside a grouped card, for status and details. */
 export function TextBlock(props: {
   readonly title?: string;
+  readonly accessory?: ReactNode;
   readonly lines: ReadonlyArray<string | null | undefined>;
   readonly tone?: "danger";
 }) {
@@ -454,10 +455,17 @@ export function TextBlock(props: {
   );
   return (
     <View layout={{ gap: 4, paddingLeft: 18, paddingRight: 18, paddingTop: 14, paddingBottom: 14 }}>
-      {props.title === undefined ? null : (
+      {props.title === undefined ? null : props.accessory === undefined ? (
         <Text fontSize={17} color={theme.foreground} numberOfLines={0}>
           {props.title}
         </Text>
+      ) : (
+        <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text fontSize={17} color={theme.foreground} numberOfLines={0} layout={{ flex: 1 }}>
+            {props.title}
+          </Text>
+          {props.accessory}
+        </View>
       )}
       {lines.length === 0 ? null : (
         <Text

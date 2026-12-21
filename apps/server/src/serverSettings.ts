@@ -298,6 +298,7 @@ export function applyProviderInstanceMutation(
     ...settings,
     ...cleared,
     providerInstances,
+    providerOrder: settings.providerOrder.filter((id) => id !== mutation.instanceId),
     projectSettingsOverrides,
     favorites:
       settings.favorites?.filter((favorite) => favorite.provider !== mutation.instanceId) ?? null,

@@ -18469,6 +18469,8 @@
   ],
   "a8c47158ab868bc5": "También se desactivará.",
   "83df3974f69b8f9e": "No se pudo restablecer la instancia del proveedor",
+  "2fef51d698073c19": "Restablecer el orden de proveedores al predeterminado",
+  "0060ff5cf9a00e6d": "Restablecer orden de proveedores",
   "0886ab613479add3": "Actualizando proveedores",
   "70637b2572ccdabd": "Permisos limitados",
   "edfb4e1dda239c75": [
@@ -18476,6 +18478,7 @@
     ["environment"],
     ", pero no cambiar sus ajustes."
   ],
+  "43fd32392b3c8d95": "Proveedores, preferidos primero",
   "9445febcf106dd58": "Esta instancia del proveedor ya no está disponible en este dispositivo.",
   "414fa5c5df73621c": "No hay proveedores configurados.",
   "caba0d2991f8a230": "Avanzado",
@@ -18485,6 +18488,7 @@
   "8c1ea46356f640a8": "Reducir el intervalo de comprobación de estado de proveedores",
   "a36126c542953a4f": "Intervalo de comprobación de estado de proveedores en segundos",
   "0992fd545f355637": "Aumentar el intervalo de comprobación de estado de proveedores",
+  "1dfb42b86ccf3151": ["Reordenar ", ["provider"], ", posición ", ["position"]],
   "dafdcff7a36c60ef": "Cuenta de Grok Build",
   "5c1087e4c251fd0e": "Usando CURSOR_API_KEY. Quítala del entorno de este proveedor para iniciar sesión en el navegador.",
   "8692642720160391": [

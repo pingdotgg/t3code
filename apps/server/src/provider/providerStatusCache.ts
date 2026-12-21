@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { sortByProviderOrder } from "@t3tools/shared/serverSettings";
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
@@ -44,14 +45,17 @@ const driverRank = (driver: string): number => {
 
 export const orderProviderSnapshots = (
   providers: ReadonlyArray<ServerProvider>,
-): ReadonlyArray<ServerProvider> =>
-  [...providers].toSorted(
+  providerOrder: ReadonlyArray<string> = [],
+): ReadonlyArray<ServerProvider> => {
+  const builtInOrdered = [...providers].toSorted(
     (left, right) =>
       driverRank(left.driver) - driverRank(right.driver) ||
       left.driver.localeCompare(right.driver) ||
       (left.displayName ?? "").localeCompare(right.displayName ?? "") ||
       left.instanceId.localeCompare(right.instanceId),
   );
+  return sortByProviderOrder(builtInOrdered, providerOrder, (provider) => provider.instanceId);
+};
 
 export const isCachedProviderCorrelated = (input: {
   readonly cachedProvider: ServerProvider;

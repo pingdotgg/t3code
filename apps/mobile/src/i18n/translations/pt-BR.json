@@ -2437,6 +2437,7 @@
   "c77fb2068a5a56ec": "Provedores",
   "034a77be6f19e5b8": "Atualizar provedores",
   "56d3f4a265db57b9": "Atualizando…",
+  "0060ff5cf9a00e6d": "Redefinir ordem dos provedores",
   "43958d41c4759e96": "Versão desconhecida",
   "bae722e02c33e562": [["version"], " · Mais recente ", ["latest"]],
   "02d00026151dc9b2": "Atualize este provedor na máquina do ambiente.",
@@ -12326,6 +12327,8 @@
   "cc6d88f9820517a8": "Atualize o app desktop nesta máquina.",
   "41b67c1c5549c994": ["Atualize e reinicie o ", ["product"], " nesta máquina."],
   "3ca016f9b59fd6a9": "Status dos provedores atualizado.",
+  "1f089b88d8447eb6": ["Mover ", ["provider"], " para cima"],
+  "224edbc635c7b80f": ["Mover ", ["provider"], " para baixo"],
   "765b349b61bb515d": "Este ambiente não está mais salvo neste dispositivo.",
   "7489306a36fff015": "Conecte este ambiente para gerenciá-lo.",
   "3acb3ded546dd009": [

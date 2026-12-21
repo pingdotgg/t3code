@@ -2544,6 +2544,7 @@
   "c77fb2068a5a56ec": "Dostawcy",
   "034a77be6f19e5b8": "Odśwież dostawców",
   "56d3f4a265db57b9": "Odświeżanie…",
+  "0060ff5cf9a00e6d": "Resetuj kolejność dostawców",
   "43958d41c4759e96": "Nieznana wersja",
   "bae722e02c33e562": [["version"], " · Najnowsza ", ["latest"]],
   "02d00026151dc9b2": "Zaktualizuj tego dostawcę na maszynie środowiska.",
@@ -13351,6 +13352,8 @@
   "cc6d88f9820517a8": "Zaktualizuj aplikację desktopową na tej maszynie.",
   "41b67c1c5549c994": ["Zaktualizuj i uruchom ponownie ", ["product"], " na tej maszynie."],
   "3ca016f9b59fd6a9": "Stan dostawców odświeżony.",
+  "1f089b88d8447eb6": ["Przesuń ", ["provider"], " w górę"],
+  "224edbc635c7b80f": ["Przesuń ", ["provider"], " w dół"],
   "765b349b61bb515d": "To środowisko nie jest już zapisane na tym urządzeniu.",
   "7489306a36fff015": "Połącz to środowisko, aby nim zarządzać.",
   "3acb3ded546dd009": [
