@@ -420,6 +420,11 @@ export const make = Effect.gen(function* () {
     yield* Ref.set(activeRef, previous);
     const previousRunning = yield* previous.child.isRunning.pipe(Effect.orElseSucceed(() => false));
     if (previousRunning) {
+      const previousUsesHttp2 =
+        previous.automaticHttp2 || (yield* Ref.get(previous.protocol)) === "http2";
+      if (previousUsesHttp2) {
+        yield* Ref.set(http2Ref, true);
+      }
       if ((yield* Ref.get(ipv4OnlyRef)) && !previous.automaticIpv4) {
         yield* rollBackIpv4("restored previous connector");
       } else if (previous.automaticIpv4) {
@@ -1013,23 +1018,22 @@ export const make = Effect.gen(function* () {
           }
           case "unregistered":
             return Effect.logInfo("Relay client tunnel connection unregistered", attributes);
-          case "warning":
+          case "warning": {
+            const trackIpv6 =
+              isIpv6DialErrorOutput(line) && !edgeIpVersionChosenByUser
+                ? noteIpv6Failure()
+                : Effect.void;
             if (isQuicTimeoutOutput(line)) {
-              return noteQuicStall(line).pipe(
+              return trackIpv6.pipe(
+                Effect.andThen(noteQuicStall(line)),
                 Effect.andThen(
                   Effect.logWarning("Relay client reported a transport warning", attributes),
                 ),
               );
             }
             if (isQuicRegistrationTimeoutOutput(line)) {
-              return noteQuicStartupFailure(connector).pipe(
-                Effect.andThen(
-                  Effect.logWarning("Relay client reported a transport warning", attributes),
-                ),
-              );
-            }
-            if (isIpv6DialErrorOutput(line) && !edgeIpVersionChosenByUser) {
-              return noteIpv6Failure().pipe(
+              return trackIpv6.pipe(
+                Effect.andThen(noteQuicStartupFailure(connector)),
                 Effect.andThen(
                   Effect.logWarning("Relay client reported a transport warning", attributes),
                 ),
@@ -1039,16 +1043,24 @@ export const make = Effect.gen(function* () {
               rejectedRegistrations += 1;
               if (rejectedRegistrations >= TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
                 rejectedRegistrations = 0;
-                return Effect.logWarning(
-                  "Relay client tunnel was rejected; requesting recovery",
-                  attributes,
-                ).pipe(
+                return trackIpv6.pipe(
+                  Effect.andThen(
+                    Effect.logWarning(
+                      "Relay client tunnel was rejected; requesting recovery",
+                      attributes,
+                    ),
+                  ),
                   Effect.andThen(Queue.offer(recoveryRequests, connector.config)),
                   Effect.asVoid,
                 );
               }
             }
-            return Effect.logWarning("Relay client reported a transport warning", attributes);
+            return trackIpv6.pipe(
+              Effect.andThen(
+                Effect.logWarning("Relay client reported a transport warning", attributes),
+              ),
+            );
+          }
           case "debug": {
             const metricsAddress = RELAY_CLIENT_METRICS_LINE.exec(line)?.[1];
             return metricsAddress
@@ -1105,6 +1117,9 @@ export const make = Effect.gen(function* () {
       yield* startPinnedRelayClientRetries;
     }
     if (executable.status !== "available") {
+      if ((yield* Ref.get(ipv4OnlyRef)) && !superseded?.automaticIpv4) {
+        yield* rollBackIpv4("failed to resolve relay client");
+      }
       return {
         status: "failed",
         providerKind: "cloudflare_tunnel",
@@ -1183,7 +1198,11 @@ export const make = Effect.gen(function* () {
                 tunnelName: config.tunnelName,
               }).pipe(
                 Effect.andThen(Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
-                Effect.andThen(http2 ? rollBackHttp2("failed to start") : Effect.void),
+                Effect.andThen(
+                  http2 && !superseded?.automaticHttp2
+                    ? rollBackHttp2("failed to start")
+                    : Effect.void,
+                ),
                 Effect.andThen(
                   ipv4Only && !superseded?.automaticIpv4
                     ? rollBackIpv4("failed to start")
