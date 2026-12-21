@@ -47,3 +47,81 @@ it("reopens the existing panel and selects a running terminal in its split", () 
     ).terminalIds,
   ).toEqual([]);
 });
+
+it("unmaximizes the right panel when revealing a drawer terminal", () => {
+  const panels = useRightPanelStore.getState();
+  panels.open(threadRef, "diff");
+  panels.setMaximized(threadRef, true);
+
+  revealThreadTerminal(threadRef, "drawer-terminal");
+
+  const panelState = selectThreadRightPanelState(
+    useRightPanelStore.getState().byThreadKey,
+    threadRef,
+  );
+  expect(panelState).toMatchObject({
+    isOpen: true,
+    activeSurfaceId: "diff",
+  });
+  expect(panelState.maximized).toBeUndefined();
+  expect(
+    selectThreadTerminalUiState(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+      threadRef,
+    ),
+  ).toMatchObject({
+    terminalOpen: true,
+    activeTerminalId: "drawer-terminal",
+    terminalIds: ["drawer-terminal"],
+  });
+});
+
+it("leaves an unmaximized right panel untouched when revealing a drawer terminal", () => {
+  const panels = useRightPanelStore.getState();
+  panels.open(threadRef, "diff");
+  const before = useRightPanelStore.getState().byThreadKey;
+  let notifications = 0;
+  const unsubscribe = useRightPanelStore.subscribe(() => {
+    notifications += 1;
+  });
+
+  try {
+    revealThreadTerminal(threadRef, "drawer-terminal");
+  } finally {
+    unsubscribe();
+  }
+
+  expect(useRightPanelStore.getState().byThreadKey).toBe(before);
+  expect(notifications).toBe(0);
+  expect(
+    selectThreadTerminalUiState(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+      threadRef,
+    ),
+  ).toMatchObject({
+    terminalOpen: true,
+    activeTerminalId: "drawer-terminal",
+    terminalIds: ["drawer-terminal"],
+  });
+});
+
+it("keeps a maximized right panel maximized when revealing a panel terminal", () => {
+  const panels = useRightPanelStore.getState();
+  panels.openTerminal(threadRef, "panel-terminal");
+  panels.setMaximized(threadRef, true);
+
+  revealThreadTerminal(threadRef, "panel-terminal");
+
+  expect(
+    selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef),
+  ).toMatchObject({
+    isOpen: true,
+    maximized: true,
+  });
+  expect(
+    selectThreadTerminalUiState(
+      useTerminalUiStateStore.getState().terminalUiStateByThreadKey,
+      threadRef,
+    ).terminalIds,
+  ).toEqual([]);
+});
