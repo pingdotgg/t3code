@@ -1129,6 +1129,47 @@ it.effect("resolves a branch's base once while its refs and branch config are un
       assert.equal((yield* driver.statusDetailsLocal(cwd)).aheadCount, 1);
       yield* git(cwd, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"]);
       assert.equal((yield* driver.statusDetailsLocal(cwd)).aheadCount, 0);
+
+      // A stale check hands what it read to the resolution that follows it.
+      const validationReads = () => {
+        const counts = [
+          reads.refDirectories,
+          spawnedArgs.filter((args) => args.includes("--list") && args.includes("config")).length,
+        ];
+        reads.refDirectories = 0;
+        spawnedArgs.length = 0;
+        return counts;
+      };
+      validationReads();
+      yield* driver.statusDetailsLocal(cwd);
+      const unchanged = validationReads();
+      yield* git(cwd, ["config", "--file", includedConfig, "user.name", "Changed"]);
+      yield* driver.statusDetailsLocal(cwd);
+      assert.deepStrictEqual(validationReads(), unchanged);
+
+      // Git rejects a ref that names a missing object, so repairing it changes the base.
+      const repaired = yield* makeTmpDir();
+      yield* initRepoWithCommit(repaired);
+      yield* git(repaired, ["branch", "-m", "main", "master"]);
+      yield* git(repaired, ["checkout", "-b", "feature"]);
+      yield* git(repaired, ["commit", "--allow-empty", "-m", "feature"]);
+      yield* writeTextFile(repaired, ".git/refs/heads/main", `${"0".repeat(39)}1\n`);
+      assert.equal((yield* driver.statusDetailsLocal(repaired)).aheadCount, 1);
+      yield* git(repaired, ["update-ref", "refs/heads/main", "HEAD"]);
+      yield* git(repaired, ["pack-refs", "--all"]);
+      assert.equal((yield* driver.statusDetailsLocal(repaired)).aheadCount, 0);
+
+      // A branch named like the remote's HEAD makes Git's answer about that HEAD ambiguous.
+      yield* git(repaired, ["remote", "add", "origin", includeDir]);
+      yield* git(repaired, ["update-ref", "refs/remotes/origin/trunk", "HEAD~1"]);
+      yield* git(repaired, [
+        "symbolic-ref",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/trunk",
+      ]);
+      assert.equal((yield* driver.statusDetailsLocal(repaired)).aheadCount, 1);
+      yield* git(repaired, ["branch", "refs/remotes/origin/HEAD", "main"]);
+      assert.equal((yield* driver.statusDetailsLocal(repaired)).aheadCount, 0);
     }),
   ).pipe(Effect.provide(layerTest)),
 );

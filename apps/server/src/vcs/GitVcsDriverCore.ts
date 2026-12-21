@@ -3726,10 +3726,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   });
 
+  const exactRefExists = (cwd: string, ref: string) =>
+    executeGit(
+      "GitVcsDriver.resolveComparisonBaseRef",
+      cwd,
+      ["show-ref", "--verify", "--quiet", ref],
+      { allowNonZeroExit: true },
+    ).pipe(Effect.map((result) => result.exitCode === 0));
+
   const resolveComparisonBaseRef = Effect.fn("resolveComparisonBaseRef")(function* (
     cwd: string,
     baseRef: string,
-    readsRef?: (ref: string) => Effect.Effect<void>,
+    refExists: (ref: string) => Effect.Effect<boolean, GitCommandError> = (ref) =>
+      exactRefExists(cwd, ref),
   ) {
     const comparisonRef =
       baseRef.startsWith("refs/heads/") || baseRef.startsWith("refs/remotes/")
@@ -3738,14 +3747,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? `refs/remotes/${baseRef}`
           : null;
     if (comparisonRef === null) return null;
-    if (readsRef) yield* readsRef(comparisonRef);
-    const resolved = yield* executeGit(
-      "GitVcsDriver.resolveComparisonBaseRef",
-      cwd,
-      ["show-ref", "--verify", "--quiet", comparisonRef],
-      { allowNonZeroExit: true },
-    );
-    return resolved.exitCode === 0 ? { baseRef, comparisonRef } : null;
+    return (yield* refExists(comparisonRef)) ? { baseRef, comparisonRef } : null;
   });
 
   // Tracking may point to a different remote than the primary one. Resolve its
@@ -3772,17 +3774,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     trace?: {
       dependsOnRemoteOfCurrent: boolean;
       degraded: boolean;
-      // Called before each read of a ref's state, so what it records is never newer than the answer.
-      readonly readsRef?: (ref: string) => Effect.Effect<void>;
+      // Called before each read of a ref's state, so what it records is never newer than the
+      // answer. Returns whether the recorded state says the ref exists.
+      readonly readsRef?: (ref: string) => Effect.Effect<boolean | undefined>;
       readonly readsUnnamedRefs?: () => void;
     },
   ) {
-    const readsRef = (ref: string) => trace?.readsRef?.(ref) ?? Effect.void;
+    const readsRef = (ref: string) => trace?.readsRef?.(ref) ?? Effect.undefined;
+    // Git can reject a ref whose file looks valid, such as one naming a missing object. An answer
+    // the recorded state does not explain depends on more than that state.
+    const refExistsRead = Effect.fnUntraced(function* (
+      ref: string,
+      exists: Effect.Effect<boolean, GitCommandError>,
+    ) {
+      const recorded = yield* readsRef(ref);
+      const actual = yield* exists;
+      if (recorded !== actual) trace?.readsUnnamedRefs?.();
+      return actual;
+    });
+    const exactRefExistsRead = (ref: string) => refExistsRead(ref, exactRefExists(cwd, ref));
     const branchExistsRead = (name: string) =>
-      Effect.andThen(readsRef(`refs/heads/${name}`), branchExists(cwd, name));
+      refExistsRead(`refs/heads/${name}`, branchExists(cwd, name));
     const remoteBranchExistsRead = (remoteName: string, name: string) =>
-      Effect.andThen(
-        readsRef(`refs/remotes/${remoteName}/${name}`),
+      refExistsRead(
+        `refs/remotes/${remoteName}/${name}`,
         remoteBranchExists({ cwd, remoteName, refName: name }),
       );
     // Git follows the upstream through symbolic refs such as a remote's HEAD and names only where
@@ -3796,7 +3811,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       configuredBaseRef?.startsWith("refs/heads/") ||
       configuredBaseRef?.startsWith("refs/remotes/")
     ) {
-      const base = yield* resolveComparisonBaseRef(cwd, configuredBaseRef, readsRef);
+      const base = yield* resolveComparisonBaseRef(cwd, configuredBaseRef, exactRefExistsRead);
       if (base !== null) {
         const shortRef = configuredBaseRef.replace(/^refs\/remotes\//, "");
         return {
@@ -3807,7 +3822,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     }
 
     const configuredBaseBranch = (yield* readBranchBase(cwd, refName)) ?? "";
-    const configuredBase = yield* resolveComparisonBaseRef(cwd, configuredBaseBranch, readsRef);
+    const configuredBase = yield* resolveComparisonBaseRef(
+      cwd,
+      configuredBaseBranch,
+      exactRefExistsRead,
+    );
     if (
       configuredBase !== null &&
       configuredBaseBranch.includes("/") &&
@@ -3834,7 +3853,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       primaryRemoteName === null
         ? Effect.succeed(null)
         : Effect.andThen(
-            readsRef(`refs/remotes/${primaryRemoteName}/HEAD`),
+            // rev-parse also tries the name under these prefixes and answers nothing when two match.
+            Effect.forEach(
+              ["", "refs/heads/", "refs/remotes/"].map(
+                (prefix) => `${prefix}refs/remotes/${primaryRemoteName}/HEAD`,
+              ),
+              readsRef,
+              { discard: true },
+            ),
             resolveDefaultBranchName(cwd, primaryRemoteName),
           ),
       ...DEFAULT_BASE_BRANCH_CANDIDATES.map(Effect.succeed),
@@ -4043,15 +4069,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     refStates: ReadonlyArray<readonly [string, string]>,
   ) =>
     sha256Hex(["refs", config, ...refStates.map(([ref, state]) => `${ref}=${state}`)].join("\0"));
+  const CheckedBaseBranchInputs = Context.Reference<
+    { readonly inputs: BaseBranchInputs; readonly allRefsStamp: string | undefined } | undefined
+  >("t3/vcs/CheckedBaseBranchInputs", { defaultValue: () => undefined });
   // The stamp lives in the value, not the key: a key per stamp would leave every superseded
   // stamp's entry behind until capacity evicts it, since TTL only expires a key that is read again.
   const baseBranchCache = yield* Cache.makeWith(
     Effect.fnUntraced(function* (key: BaseBranchCacheKey) {
-      const inputs = yield* readBaseBranchInputs(key.cwd).pipe(Effect.orElseSucceed(() => null));
+      const checked = yield* CheckedBaseBranchInputs;
+      const inputs =
+        checked?.inputs ??
+        (yield* readBaseBranchInputs(key.cwd).pipe(Effect.orElseSucceed(() => null)));
       const allRefsStamp =
         inputs === null
           ? null
-          : yield* stampAllBaseBranchRefs(inputs).pipe(Effect.orElseSucceed(() => null));
+          : (checked?.allRefsStamp ??
+            (yield* stampAllBaseBranchRefs(inputs).pipe(Effect.orElseSucceed(() => null))));
       // The refs this resolution asks Git about. A later hit is checked against these alone and
       // skips the walk above; null once an answer depended on a ref it cannot name. Both stamps
       // are read before the answers they cover, so a ref changed meanwhile fails the next check.
@@ -4060,10 +4093,14 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         dependsOnRemoteOfCurrent: false,
         degraded: false,
         readsRef: Effect.fnUntraced(function* (ref: string) {
-          if (inputs === null || refStates === null || refStates.has(ref)) return;
-          const state = yield* readBaseBranchRefState(inputs, ref);
-          if (state === null) refStates = null;
-          else refStates?.set(ref, state);
+          if (inputs === null || refStates === null) return undefined;
+          const state = refStates.get(ref) ?? (yield* readBaseBranchRefState(inputs, ref));
+          if (state === null) {
+            refStates = null;
+            return undefined;
+          }
+          refStates?.set(ref, state);
+          return !state.endsWith("absent");
         }),
         readsUnnamedRefs: () => {
           refStates = null;
@@ -4101,14 +4138,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     function* (cwd: string, refs: ReadonlyArray<string> | null) {
       const inputs = yield* readBaseBranchInputs(cwd);
       if (inputs === null) return null;
-      if (refs === null) return yield* stampAllBaseBranchRefs(inputs);
+      if (refs === null) {
+        const stamp = yield* stampAllBaseBranchRefs(inputs);
+        return { inputs, stamp, allRefsStamp: stamp };
+      }
       const refStates: Array<readonly [string, string]> = [];
       for (const ref of refs) {
         const state = yield* readBaseBranchRefState(inputs, ref);
-        if (state === null) return null;
+        if (state === null) return { inputs, stamp: null, allRefsStamp: undefined };
         refStates.push([ref, state]);
       }
-      return yield* stampBaseBranchRefs(inputs.config, refStates);
+      return {
+        inputs,
+        stamp: yield* stampBaseBranchRefs(inputs.config, refStates),
+        allRefsStamp: undefined,
+      };
     },
     Effect.orElseSucceed(() => null),
   );
@@ -4122,14 +4166,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const allowRemoteOfCurrent = options?.allowRemoteOfCurrent === true;
       const cacheKey = new BaseBranchCacheKey({ ...key, allowRemoteOfCurrent });
       const cached = yield* Cache.getOption(baseBranchCache, cacheKey);
+      let checked: Effect.Success<ReturnType<typeof readCurrentBaseBranchInputsStamp>> = null;
       if (Option.isSome(cached)) {
-        const inputsStamp = yield* readCurrentBaseBranchInputsStamp(cwd, cached.value.refs);
-        if (inputsStamp !== null && inputsStamp === cached.value.inputsStamp) {
+        checked = yield* readCurrentBaseBranchInputsStamp(cwd, cached.value.refs);
+        if (
+          checked !== null &&
+          checked.stamp !== null &&
+          checked.stamp === cached.value.inputsStamp
+        ) {
           return cached.value.base;
         }
         yield* Cache.invalidate(baseBranchCache, cacheKey);
       }
-      const entry = yield* Cache.get(baseBranchCache, cacheKey);
+      // A stale check has just read what the refill starts by reading.
+      const entry = yield* Cache.get(baseBranchCache, cacheKey).pipe(
+        Effect.provideService(CheckedBaseBranchInputs, checked ?? undefined),
+      );
       // A fallback forced by a failed remote lookup must not outlive the failure.
       if (entry.degraded || entry.inputsStamp === null) {
         yield* Cache.invalidate(baseBranchCache, cacheKey);
