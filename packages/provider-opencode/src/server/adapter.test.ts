@@ -984,7 +984,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           ev.user(promptIds[1]!),
           ev.status("busy"),
           ev.text("part-before-retry", "msg-before", "Starting"),
-          retryEvent(`You've hit your session limit · Resets at ${expectedRetryResetAt}`, next, 1),
+          retryEvent("You've hit your session limit · Resets at 2026-12-19T21:00:00Z", next, 1),
+          retryEvent(
+            "You've hit your session limit · Resets at 2026-12-19T16:21:00-06:00",
+            next,
+            2,
+          ),
+          retryEvent("Rate limit exceeded", next, 3),
           ev.text("part-empty", "msg-retry", ""),
           ev.error("APIError", { message: "Rate limit exceeded" }),
         );
@@ -993,7 +999,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         if (terminal.status === "failed") {
           assert.equal(terminal.failure.class, "usage_limit");
           assert.equal(terminal.failure.resetAt, expectedRetryResetAt);
-          assert.equal(terminal.retry?.attempt, 1);
+          assert.equal(terminal.retry?.attempt, 3);
           assert.isDefined(terminal.retryStartedAt);
         }
         const failedEvent = yield* harness.awaitEventOf(
@@ -1004,7 +1010,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           failedEvent.turnItem.type === "error"
             ? failedEvent.turnItem
             : assert.fail("expected failed error turn item");
-        assert.equal(failed.retry?.attempt, 1);
+        assert.equal(failed.retry?.attempt, 3);
         assert.equal(failed.failure.resetAt, expectedRetryResetAt);
 
         const goTurn = yield* thread.startTurn("third");
@@ -1019,11 +1025,12 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             message: goMessage,
             label: "open settings",
           }),
-          ev.error("APIError", { message: "Rate limit exceeded" }),
+          ev.error("UnknownError", { message: "too_many_requests" }),
         );
         const goTerminal = yield* goTurn.awaitTerminal();
         assert.equal(goTerminal.status, "failed");
         if (goTerminal.status === "failed") {
+          assert.equal(goTerminal.failure.class, "usage_limit");
           assert.isUndefined(goTerminal.failure.resetAt);
           assert.equal(goTerminal.retry?.retryDelayMs, 60_000);
         }

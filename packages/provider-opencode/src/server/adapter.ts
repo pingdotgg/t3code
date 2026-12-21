@@ -137,24 +137,21 @@ interface ActiveOpenCodeRetry {
   readonly startedAt: DateTime.Utc;
 }
 
-// OpenCode's claude-agent reports a spent Claude plan as provider.unknown with Claude's own text.
-const usageLimitFromMessage = (message: string | undefined) => {
-  if (!message) return undefined;
-  if (/^You've hit your [^\n·]*\blimit\b/.test(message)) {
-    return { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null };
-  }
-  return /\b(?:usage|rate)[ -]?limit\b|\btoo many requests\b|\bquota\b|\busage exceeded\b|\bfree messages\b/iu.test(
+const isUsageLimitMessage = (message: string) =>
+  /^You've hit your [^\n·]*\blimit\b/.test(message) ||
+  /\b(?:usage|rate)[ _-]?limit\b|\btoo[ _]many[ _]requests\b|\bquota\b|\busage exceeded\b|\bfree messages\b/iu.test(
     message,
-  )
-    ? { resetAt: null }
-    : undefined;
-};
+  );
+
+// OpenCode may run in a different time zone, so only accept an explicit offset or UTC.
+const explicitResetAt = (message: string) =>
+  /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:\d\d))\.?\s*$/iu.exec(message)?.[1] ?? null;
 
 const withRetryResetAt = (
-  failure: OrchestrationV2ProviderFailure | undefined,
+  failure: OrchestrationV2ProviderFailure,
   retryFailure: OrchestrationV2ProviderFailure | undefined,
-): OrchestrationV2ProviderFailure | undefined =>
-  failure?.class === "usage_limit" &&
+): OrchestrationV2ProviderFailure =>
+  failure.class === "usage_limit" &&
   failure.resetAt === undefined &&
   retryFailure?.resetAt !== undefined
     ? { ...failure, resetAt: retryFailure.resetAt }
@@ -166,9 +163,10 @@ const openCodeRetryFailure = (
 ): Pick<ActiveOpenCodeRetry, "failure"> & { readonly retryDelayMs: number } => {
   const message = readableProviderErrorMessage(status.message);
   const reason = status.action?.reason;
-  const limit = usageLimitFromMessage(message);
   const usageLimit =
-    reason === "account_rate_limit" || reason === "free_tier_limit" || limit !== undefined;
+    reason === "account_rate_limit" ||
+    reason === "free_tier_limit" ||
+    isUsageLimitMessage(message ?? "");
   // OpenCode may use retry-after-ms for next and retry-after for the reset message.
   const next = Number.isFinite(status.next) ? status.next : nowMs;
   return {
@@ -177,7 +175,7 @@ const openCodeRetryFailure = (
       code: reason ?? null,
       class: usageLimit ? "usage_limit" : "provider_error",
       retryable: true,
-      resetAt: limit?.resetAt ?? null,
+      resetAt: usageLimit ? explicitResetAt(message ?? "") : null,
     }),
     retryDelayMs: Math.max(0, Math.trunc(next - nowMs)),
   };
@@ -1654,7 +1652,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               maxAttempts: null,
               retryDelayMs,
             },
-            failure,
+            failure: withRetryResetAt(failure, turn.retry?.failure),
             startedAt: turn.retry?.startedAt ?? now,
           };
           yield* emitRetry(state, turn, "running");
@@ -2658,8 +2656,10 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 lastError = turn.contextOverflow.message;
               }
               if (status === "failed" && terminal?.failure !== undefined) {
-                const failure = withRetryResetAt(terminal.failure, turn.retry?.failure);
-                if (failure !== undefined) terminal = { ...terminal, failure };
+                terminal = {
+                  ...terminal,
+                  failure: withRetryResetAt(terminal.failure, turn.retry?.failure),
+                };
               }
               turn.finalized = true;
               if (turn.priorWakeSettled !== null)
@@ -3608,16 +3608,14 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                     );
               const error = event.properties.error;
               const message = openCodeErrorMessage(event);
-              const limit =
-                error?.name === "APIError" && error.data.statusCode !== 402
-                  ? usageLimitFromMessage(message)
-                  : undefined;
               const usageLimit =
-                limit !== undefined ||
-                (error?.name === "APIError" && error.data.statusCode === 429);
+                error?.name === "APIError"
+                  ? error.data.statusCode === 429 ||
+                    (error.data.statusCode !== 402 && isUsageLimitMessage(message))
+                  : error?.name === "UnknownError" && isUsageLimitMessage(message);
               const failure = makeProviderFailure({
                 message,
-                resetAt: limit?.resetAt ?? null,
+                resetAt: usageLimit ? explicitResetAt(message) : null,
                 code: error?.name ?? null,
                 class: usageLimit ? "usage_limit" : "provider_error",
               });
