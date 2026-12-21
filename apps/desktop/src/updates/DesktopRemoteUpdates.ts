@@ -348,18 +348,27 @@ export const listen: Effect.Effect<
                 );
                 return true;
               }
-              yield* Ref.set(
-                preparedUpdateRef,
-                Option.some({
-                  requestId: request.requestId,
-                  channel: request.channel,
-                  targetVersion: request.targetVersion,
-                  downloadedVersion: state.downloadedVersion,
-                  status: "prepared",
-                  expiresAt:
-                    (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL),
-                }),
+              const downloadedVersion = state.downloadedVersion;
+              const expiresAt =
+                (yield* Clock.currentTimeMillis) + Duration.toMillis(PREPARED_UPDATE_TTL);
+              // Check cancellation inside Ref.modify so a cancel completing before raceFirst
+              // subscribes or before this write cannot leave a stale prepared entry.
+              const prepared = yield* Ref.modify(preparedUpdateRef, (current) =>
+                Deferred.isDoneUnsafe(cancellation)
+                  ? ([false, current] as const)
+                  : ([
+                      true,
+                      Option.some({
+                        requestId: request.requestId,
+                        channel: request.channel,
+                        targetVersion: request.targetVersion,
+                        downloadedVersion,
+                        status: "prepared" as const,
+                        expiresAt,
+                      }),
+                    ] as const),
               );
+              if (!prepared) return true;
               yield* publishReport(state, { outcome: "ready-to-install" }, request.requestId);
               yield* logInfo("remote update prepared", { requestId: request.requestId });
               return true;
