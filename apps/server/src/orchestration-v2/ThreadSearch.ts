@@ -430,32 +430,6 @@ export const olderSettledTitleCandidatesQuery = (
     ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
 `;
 
-const archivedTitleCandidatesQuery = (
-  sql: SqlClient.SqlClient,
-  { projectIds }: { readonly projectIds: string | null },
-) => sql`
-  SELECT
-    threads.thread_id AS id,
-    threads.project_id AS "projectId",
-    json_extract(threads.payload_json, '$.title') AS title,
-    json_extract(threads.payload_json, '$.branch') AS branch,
-    json_extract(threads.payload_json, '$.pullRequests') AS "pullRequests",
-    json_extract(threads.payload_json, '$.linkedPullRequest') AS "linkedPullRequest",
-    json_extract(threads.payload_json, '$.branchPullRequest') AS "branchPullRequest",
-    json_extract(threads.payload_json, '$.issues') AS issues,
-    json_extract(threads.payload_json, '$.opens') AS opens,
-    json_extract(threads.payload_json, '$.createdAt') AS "createdAt",
-    json_extract(threads.payload_json, '$.createdBy') AS "createdBy",
-    json_extract(threads.payload_json, '$.pinnedAt') AS "pinnedAt",
-    projects.title AS "projectTitle"
-  FROM orchestration_v2_projection_threads AS threads
-  INNER JOIN projection_projects AS projects
-    ON projects.project_id = threads.project_id
-  WHERE ${searchableArchivedThreadCondition(sql, "threads")}
-    AND projects.deleted_at IS NULL
-    ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
-`;
-
 // Filter hidden subagents and side chats before the hit limit; JS checks word starts and ranking.
 // Both paths narrow Latin tokens with Latin-1 and Extended-A/B/Additional accent variants.
 // Without an index that serves the query, scan the same eligible messages;
@@ -798,22 +772,6 @@ interface CachedSubject {
   readonly base: ThreadSearchSubject & { readonly id: ThreadId };
 }
 
-const ArchivedTitleRow = Schema.Struct({
-  id: ThreadId,
-  projectId: ProjectId,
-  title: Schema.String,
-  branch: Schema.NullOr(Schema.String),
-  pullRequests: Schema.NullOr(Schema.Array(ThreadPullRequestLink)),
-  linkedPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
-  branchPullRequest: Schema.NullOr(ThreadLinkedPullRequest),
-  issues: Schema.NullOr(Schema.Array(ThreadIssueLink)),
-  opens: Schema.Unknown,
-  createdAt: IsoDateTime,
-  createdBy: Schema.NullOr(Schema.String),
-  pinnedAt: Schema.NullOr(Schema.String),
-  projectTitle: Schema.String,
-});
-
 interface OlderSettledSubject extends CachedSubject {
   readonly environmentLabel: string | null;
 }
@@ -937,9 +895,9 @@ export const make = Effect.gen(function* () {
   // One multi-path extract returns the scored fields in decodeTitleCandidateFields order. A
   // payload that is not JSON yields NULL, which fails to decode as the whole payload did.
   const titleCandidates = SqlSchema.findAll({
-    Request: Schema.Struct({ projectId: Schema.NullOr(ProjectId) }),
+    Request: Schema.Struct({ projectIds: Schema.NullOr(TokenList), archived: Schema.Boolean }),
     Result: TitleCandidateRow,
-    execute: ({ projectId }) => sql`
+    execute: ({ projectIds, archived }) => sql`
       SELECT
         threads.thread_id AS id,
         CASE WHEN json_valid(threads.payload_json) THEN json_extract(
@@ -952,9 +910,9 @@ export const make = Effect.gen(function* () {
       FROM orchestration_v2_projection_threads AS threads
       INNER JOIN projection_projects AS projects
         ON projects.project_id = threads.project_id
-      WHERE ${searchableThreadCondition(sql, "threads")}
+      WHERE ${archived ? searchableArchivedThreadCondition(sql, "threads") : searchableThreadCondition(sql, "threads")}
         AND projects.deleted_at IS NULL
-        ${projectId === null ? sql`` : sql`AND threads.project_id = ${projectId}`}
+        ${projectIds === null ? sql`` : sql`AND threads.project_id IN (SELECT value FROM json_each(${projectIds}))`}
     `,
   });
 
@@ -965,14 +923,6 @@ export const make = Effect.gen(function* () {
     }),
     Result: OlderSettledTitleRow,
     execute: (request) => olderSettledTitleCandidatesQuery(sql, request),
-  });
-
-  const archivedTitleCandidates = SqlSchema.findAll({
-    Request: Schema.Struct({
-      projectIds: Schema.NullOr(TokenList),
-    }),
-    Result: ArchivedTitleRow,
-    execute: (request) => archivedTitleCandidatesQuery(sql, request),
   });
 
   const archivedSearchableIds = SqlSchema.findAll({
@@ -1253,6 +1203,20 @@ export const make = Effect.gen(function* () {
       Effect.mapError((cause) => new ThreadSearchError({ operation: "decode", cause })),
     );
 
+  // Archived threads read and decode as active ones do, so the two cannot drift apart.
+  const archivedTitleSubjects = Effect.fn("ThreadSearch.archivedTitleSubjects")(function* (
+    projectIds: ReadonlyArray<ProjectId> | null,
+    environmentLabel: string | null,
+  ) {
+    const rows = yield* read(titleCandidates({ projectIds, archived: true }));
+    const subjects = yield* Effect.forEach(rows, titleCandidateSubject);
+    // Being settled ranks a thread below unsettled ones, which means nothing once archived.
+    return subjects.map((subject): TitleCandidateSubject => ({
+      ...subject,
+      base: { ...subject.base, environmentLabel, settled: false },
+    }));
+  });
+
   const searchThreads: ThreadSearch["Service"]["searchThreads"] = Effect.fn(
     "ThreadSearch.searchThreads",
   )(function* (input) {
@@ -1263,7 +1227,7 @@ export const make = Effect.gen(function* () {
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     // Agents call this rarely, and a project has hundreds of threads, not
     // millions, so ranking every active thread in memory stays cheap.
-    const rows = yield* read(titleCandidates({ projectId: effectiveProjectId }));
+    const rows = yield* read(titleCandidates({ projectIds, archived: false }));
     const { subjects: candidates, kept } = yield* reuseSubjects(
       rows,
       titleCandidateSubjects,
@@ -1314,45 +1278,12 @@ export const make = Effect.gen(function* () {
       return { matches: activeHits };
     }
 
-    const archivedRowToSubject = (
-      row: typeof ArchivedTitleRow.Type,
-      environmentLabel: string | null = null,
-    ): TitleCandidateSubject => {
-      const opens = Option.getOrNull(decodeThreadOpens(row.opens));
-      return {
-        fields: "",
-        projectTitle: row.projectTitle,
-        projectId: row.projectId,
-        title: row.title,
-        createdAt: row.createdAt,
-        createdBy: row.createdBy,
-        base: {
-          id: row.id,
-          title: row.title,
-          branch: row.branch,
-          projectTitle: row.projectTitle,
-          environmentLabel,
-          pullRequests: threadSearchPullRequests({
-            pullRequests: row.pullRequests ?? undefined,
-            linkedPullRequest: row.linkedPullRequest,
-            branchPullRequest: row.branchPullRequest,
-          }),
-          ...(row.issues ? { issues: row.issues } : {}),
-          activityAt: Date.parse(row.createdAt),
-          opens,
-          untouchedAutomated: isUntouchedAutomated(row.createdBy, null, 0, opens),
-          settled: false,
-          pinned: row.pinnedAt !== null,
-        },
-      };
-    };
-
-    const archivedCandidates = yield* read(archivedTitleCandidates({ projectIds }));
+    const archivedCandidates = yield* archivedTitleSubjects(projectIds, null);
     const archivedTitleById = new Map(
-      archivedCandidates.map((row) => [row.id, row.title] as const),
+      archivedCandidates.map((subject) => [subject.base.id, subject.title] as const),
     );
     const archivedTitleRanked = yield* rankTitles({
-      candidates: archivedCandidates.map((row) => archivedRowToSubject(row)),
+      candidates: archivedCandidates,
       normalizedQuery,
       now,
       picks: false,
@@ -1407,37 +1338,8 @@ export const make = Effect.gen(function* () {
   )(function* ({ query, projectIds, environmentLabel, messageThreadIds }) {
     const normalizedQuery = foldSearchQuery(query);
     const now = DateTime.toEpochMillis(yield* DateTime.now);
-    const candidates = yield* read(archivedTitleCandidates({ projectIds: projectIds ?? null }));
     const ranked = yield* rankTitles({
-      candidates: candidates.map((row) => {
-        const opens = Option.getOrNull(decodeThreadOpens(row.opens));
-        return {
-          fields: "",
-          projectTitle: row.projectTitle,
-          projectId: row.projectId,
-          title: row.title,
-          createdAt: row.createdAt,
-          createdBy: row.createdBy,
-          base: {
-            id: row.id,
-            title: row.title,
-            branch: row.branch,
-            projectTitle: row.projectTitle,
-            environmentLabel: environmentLabel ?? null,
-            pullRequests: threadSearchPullRequests({
-              pullRequests: row.pullRequests ?? undefined,
-              linkedPullRequest: row.linkedPullRequest,
-              branchPullRequest: row.branchPullRequest,
-            }),
-            ...(row.issues ? { issues: row.issues } : {}),
-            activityAt: Date.parse(row.createdAt),
-            opens,
-            untouchedAutomated: isUntouchedAutomated(row.createdBy, null, 0, opens),
-            settled: false,
-            pinned: row.pinnedAt !== null,
-          },
-        };
-      }),
+      candidates: yield* archivedTitleSubjects(projectIds ?? null, environmentLabel ?? null),
       normalizedQuery,
       now,
       picks: false,

@@ -110,6 +110,7 @@ const thread = (
     interactionMode: "default",
     branch: null,
     worktreePath: null,
+    pullRequests: [],
     linkedPullRequest: overrides.linkedPullRequest ?? null,
     branchPullRequest: overrides.branchPullRequest ?? null,
     ...(overrides.issues === undefined ? {} : { issues: overrides.issues }),
