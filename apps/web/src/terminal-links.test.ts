@@ -552,7 +552,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
     [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
-  ])("opens the spaced file of the Ruff location %j at its position", (line, text, start) => {
+    [" --> my dir/lib.zig:11:2", "my dir/lib.zig:11:2", 5],
+  ])("opens the spaced file of the arrow location %j at its position", (line, text, start) => {
     expect(extractTerminalLinks(line, "/w")).toEqual([
       { kind: "path", text, start, end: start + text.length },
     ]);
@@ -2647,6 +2648,21 @@ describe("extractTerminalLinks", () => {
       text: "my at work dir/a.jq:3",
       start: 43,
       end: 62,
+    });
+  });
+
+  it("links spaced Typst and Gleam box-arrow locations", () => {
+    expect(extractTerminalLinks("  ┌─ my dir/doc.typ:3:5")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/doc.typ:3:5",
+      start: 5,
+      end: 23,
+    });
+    expect(extractTerminalLinks("  ┌─ /my dir/src/app.gleam:3:5")[0]).toMatchObject({
+      kind: "path",
+      text: "/my dir/src/app.gleam:3:5",
+      start: 5,
+      end: 30,
     });
   });
 });
