@@ -33,19 +33,6 @@ describe("resolveEventKeys", () => {
     expect(keys.has("w")).toBe(true);
   });
 
-  it("resolves the Settings accelerator typed on a letter key as the comma alone", () => {
-    const dvorak = event(",", { code: "KeyW", metaKey: true });
-    const azerty = event(",", { code: "KeyM", ctrlKey: true });
-    expect([...resolveEventKeys(dvorak)]).toEqual([","]);
-    expect([...resolveEventKeys(azerty)]).toEqual([","]);
-  });
-
-  it("keeps the physical letter for other symbols a layout without Latin letters types", () => {
-    // XKB's Russian (phonetic, Dvorak) types ";" on KeyZ and has no "z": Ctrl+Z is still Undo.
-    const keys = resolveEventKeys(event(";", { code: "KeyZ", ctrlKey: true }));
-    expect(keys.has("z")).toBe(true);
-  });
-
   it("does not add the physical letter for a named key from a layout's navigation layer", () => {
     const keys = resolveEventKeys(
       event("ArrowRight", { code: "KeyF", ctrlKey: true, shiftKey: true }),
@@ -87,6 +74,33 @@ describe("matchesKeybindingShortcutModifiers", () => {
 });
 
 describe("matchesKeybindingShortcut", () => {
+  it("keeps the Settings chord on a letter key apart from the letter only where the layout has that letter elsewhere", () => {
+    const modW = { ...shortcut("w"), modKey: true };
+    const modComma = { ...shortcut(","), modKey: true };
+    const cmdComma = event(",", { code: "KeyW", metaKey: true });
+    const ctrlComma = event(",", { code: "KeyW", ctrlKey: true });
+    const dvorak = new Map([
+      ["KeyW", ","],
+      ["Comma", "w"],
+    ]);
+    const russianPhoneticDvorak = new Map([
+      ["KeyW", ","],
+      ["Comma", "в"],
+    ]);
+
+    expect(matchesKeybindingShortcut(cmdComma, modW, "MacIntel")).toBe(false);
+    expect(matchesKeybindingShortcut(cmdComma, modComma, "MacIntel")).toBe(true);
+    expect(matchesKeybindingShortcut(ctrlComma, modW, "Linux", dvorak)).toBe(false);
+    expect(matchesKeybindingShortcut(ctrlComma, modComma, "Linux", dvorak)).toBe(true);
+    // Physical Ctrl+W is the only way to close on a layout without a Latin "w".
+    expect(matchesKeybindingShortcut(ctrlComma, modW, "Linux", russianPhoneticDvorak)).toBe(true);
+    expect(matchesKeybindingShortcut(ctrlComma, modW, "Linux")).toBe(true);
+    // Ctrl+, is not the macOS Settings accelerator, so an explicit ctrl+w binding still matches.
+    expect(
+      matchesKeybindingShortcut(ctrlComma, { ...shortcut("w"), ctrlKey: true }, "MacIntel"),
+    ).toBe(true);
+  });
+
   it("treats AltGraph text entry as typing, not a Ctrl+Alt chord, off macOS", () => {
     const ctrlAltEuro = { ...shortcut("€"), ctrlKey: true, altKey: true };
     const typed = event("€", { ctrlKey: true, altKey: true });

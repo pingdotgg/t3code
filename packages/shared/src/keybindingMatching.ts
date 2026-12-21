@@ -169,14 +169,28 @@ export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
   return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
 }
 
-// "CmdOrCtrl+," is the desktop menu's Settings accelerator, matched by the typed character. Dvorak
-// types "," on KeyW and AZERTY on KeyM, so that chord must not also close a tab as mod+w. The event
-// alone cannot tell Dvorak from a layout without Latin letters, so no other symbol is singled out.
-export function isSettingsAccelerator(
-  event: Pick<ShortcutEventLike, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
-): boolean {
-  return event.key === "," && event.metaKey !== event.ctrlKey && !event.shiftKey && !event.altKey;
+// The menu's Settings accelerator ("CmdOrCtrl+,") matches the typed character, and Dvorak types ","
+// on KeyW, so that chord must not also be mod+w. Returns the physical letter to drop, unless it is
+// the only way to reach the letter: XKB's Russian (phonetic, Dvorak) has "," on KeyW and no "w".
+// macOS layouts without Latin letters type Latin under Cmd; elsewhere only the layout map can tell.
+export function settingsAcceleratorLetterKey(
+  event: Pick<ShortcutEventLike, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
+  isMac: boolean,
+  keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
+): string | undefined {
+  if (event.key !== "," || event.shiftKey || event.altKey) return undefined;
+  if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return undefined;
+  const letter = event.code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase();
+  if (!letter || isMac) return letter;
+  return LAYOUT_MAP_CODES.some((code) => keyboardLayoutMap?.get(code)?.toLowerCase() === letter)
+    ? letter
+    : undefined;
 }
+
+const LAYOUT_MAP_CODES: readonly string[] = [
+  ...Object.keys(EVENT_CODE_SHORTCUT_KEYS),
+  ...Array.from({ length: 26 }, (_, index) => `Key${String.fromCharCode(65 + index)}`),
+];
 
 export function resolveEventKeys(
   event: ShortcutEventLike,
@@ -194,8 +208,7 @@ export function resolveEventKeys(
   const bracketKey = shiftedBracketKey(event);
   if (bracketKey) keys.add(bracketKey);
   // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
-  const typesCharacter =
-    (event.key.length === 1 && !isSettingsAccelerator(event)) || event.key === "Dead";
+  const typesCharacter = event.key.length === 1 || event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
@@ -250,6 +263,11 @@ export function createKeybindingShortcutMatcher(
             isMac && event.altKey ? keyboardLayoutMap : undefined,
             allowDottedIFallback,
           );
+  // A duplicated symbol's letter key already resolved as its letter above and keeps it.
+  const settingsLetterKey = letterKey
+    ? undefined
+    : settingsAcceleratorLetterKey(event, isMac, keyboardLayoutMap);
+  if (settingsLetterKey) keys.delete(settingsLetterKey);
   return {
     keys,
     matches: (shortcut) =>
