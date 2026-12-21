@@ -14,13 +14,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). A socket that died during suspension or a
   network change can give no close event. On a brief app switch, give the probe a head start
-  before dialing. After a long suspension, dial immediately. On the same remote route, give
-  the probe time to recover from a lost packet as the radio wakes, even if the new socket
-  opens first. A confirmed disconnect ends the wait. Ignore queued frames until the silence
-  check starts counting new traffic. Drop a replacement that closes while it waits.
-  A network change alone starts the dial but keeps the route's usual silence rules. A faster
-  handshake cannot prove a live socket failed. Once a fresh host check proves the old
-  address works but the socket is silent, prefer that address over a pending fallback.
+  before dialing. Dial immediately after a long suspension or a network change. Use the
+  first fully synchronized socket. A faster handshake cannot prove the old socket failed,
+  so let its probe finish even after the switch. Ignore queued frames until the silence
+  check starts counting new traffic.
   On resume, dial the last live route while checking higher-priority addresses. In both
   route orders, hold a ready session for the rest of the route check window measured from
   resume or the latest change of network type. Checks run together. Choose in saved
@@ -100,10 +97,11 @@ active connections stay manageable without extending the credential's lifetime.
   Update only the saved copy, and only if absent or older at write time. Skip threads with a
   reader or resume snapshot because that state seeds the next open and can overwrite the copy.
 - A preferred LAN address can answer a host check before a healthy tunnel answers its probe.
-  Dial the checked route while the probe runs. Decide when the socket is ready, giving the
-  probe a short grace period. If the old socket failed or the probe is still unanswered,
-  refresh all reads. A failed upgrade leaves the old lease in place and cools down the route.
-- A move between live routes keeps successful reads. Give requests, including commands that
+  Keep the fallback and probe running during the upgrade. A proxy can allow HTTP but
+  silently drop the upgrade. Limit that wait and cool down a failed route before redialing.
+- A move between live routes keeps successful reads. If the old probe fails or misses
+  its deadline, refresh reads made before the switch. A later switch can finish first,
+  so keep track of which socket served each read. Give requests, including commands that
   stream progress, time to finish. Retry pending or failed reads on the new socket, even
   when the old transport fails before the new session is published. Subscriptions, activity
   reports and HTTP origin checks follow the physical socket and never hold up a move.

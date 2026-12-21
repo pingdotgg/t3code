@@ -718,6 +718,10 @@ function environmentConnectionAtoms<R, ER>(
   return family;
 }
 
+const queryRevisions = Atom.family((revision: SubscriptionRef.SubscriptionRef<number>) =>
+  Atom.subscriptionRef(revision),
+);
+
 const queryConnectionAtomsByRuntime = new WeakMap<
   object,
   (environmentId: EnvironmentIdType) => Atom.Atom<EnvironmentConnection | number | null>
@@ -737,7 +741,7 @@ function queryConnectionAtoms<R, ER>(
     Atom.make((get) => {
       const next = AsyncResult.getOrElse(get(connectionAtom(environmentId)), () => null);
       return next?.[0].phase === "connected" && Option.isSome(next[1])
-        ? RpcSession.querySessionId(next[1].value)
+        ? RpcSession.querySession(next[1].value).id
         : next;
     }),
   );
@@ -852,13 +856,19 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           switch (connectionState.phase) {
             case "connected": {
               if (Option.isNone(session)) return Effect.never;
+              const query = RpcSession.querySession(session.value);
+              if (query.revision) {
+                get.subscribe(queryRevisions(query.revision), (first) => {
+                  if (query.position < first) get.refreshSelf();
+                });
+              }
               // Only an answered read may ignore a live move. A transport failure
               // can arrive before the replacement is published.
               let stop: (() => void) | undefined = get.registry.subscribe(transport, (result) => {
                 const next = AsyncResult.getOrElse(result, () => null);
                 if (next?.[0].phase !== "connected" || Option.isNone(next[1])) return;
                 const current = next[1].value;
-                if (current !== session.value && RpcSession.querySessionId(current) === key) {
+                if (current !== session.value && RpcSession.querySession(current).id === key) {
                   get.refreshSelf();
                 }
               });

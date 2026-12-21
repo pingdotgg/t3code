@@ -16,7 +16,8 @@ import {
   subscribe,
   subscribeDynamicWithSession,
 } from "../rpc/client.ts";
-import { querySessionId } from "../rpc/session.ts";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { querySession } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as SharedSubscriptions from "./sharedSubscriptions.ts";
 
@@ -209,7 +210,15 @@ const make = Effect.gen(function* () {
           ),
         ),
       ).pipe(
-        Stream.map(([session, revision]) => `${querySessionId(session)}:${revision}`),
+        // The query already refreshes on a missed probe. Only reset deduplication
+        // for the next signal, or both subscriptions will trigger the same read.
+        Stream.mapEffect(([session, revision]) => {
+          const query = querySession(session);
+          return Effect.map(
+            query.revision ? SubscriptionRef.get(query.revision) : Effect.succeed(0),
+            (first) => `${query.id}:${first}:${revision}`,
+          );
+        }),
         Stream.changes,
       ),
     idleTimeToLive: IDLE_TIME_TO_LIVE,

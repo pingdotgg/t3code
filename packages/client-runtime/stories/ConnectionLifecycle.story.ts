@@ -195,6 +195,10 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.settle(),
         Story.advance("400 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
+        Story.Host.configure(box, "probe continues after takeover", (host) => {
+          expect(host.sockets.slice(-2).map((socket) => socket.readyState)).toEqual([1, 1]);
+        }),
+        Story.advance("1 second"),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
       );
     },
@@ -208,12 +212,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     return Story.make({ name: "replacement-closes", hosts: [box] })(
       Story.Client.registerBearer(box),
       Story.Client.awaitConnected(box),
-      Connection.setEndpoint(box, { socketOpenDelay: "100 millis" }),
+      Connection.setEndpoint(box, { socketOpenDelay: "300 millis" }),
       Story.Host.setProbeBehavior(box, { mode: "ok", delay: "400 millis" }),
       Story.Network.wakeup("application-active-long"),
       Story.settle(),
       Story.advance("200 millis"),
-      Story.Host.configure(box, "drop the replacement", (host) => host.sockets[1]!.serverClose()),
+      Story.Host.configure(box, "drop the replacement", (host) => host.sockets[1]!.failHandshake()),
       Story.advance("1 second"),
       Story.Client.expectConnected(box, { generation: 1 }),
       Story.Host.configure(box, "only the original is open", (host) => {
@@ -240,10 +244,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Network.wakeup("network-changed"),
       Story.settle(),
       Story.advance("450 millis"),
+      Story.Client.expectConnected(box, { generation: 3 }),
       Connection.expectTransport(box, { socketCount: 5 }),
       Story.Network.wakeup("network-changed"),
       Story.advance("3 seconds"),
-      Story.Client.expectConnected(box, { generation: 3 }),
+      Story.Client.expectConnected(box, { generation: 4 }),
       Story.Host.configure(box, "discard the ready cellular socket", (host) => {
         expect(host.sockets.slice(3).map((socket) => socket.readyState)).toEqual([3, 3, 1]);
       }),
@@ -306,9 +311,9 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.settle(),
       Story.advance("200 millis"),
       Connection.pushDiscovery(box, { availableEditors: ["zed"] }),
-      Story.advance("900 millis"),
+      Story.advance("700 millis"),
       Story.Client.expectConnected(box, { generation: 1 }),
-      Story.advance("100 millis"),
+      Story.advance("200 millis"),
       Story.Client.expectConnected(box, { generation: 2 }),
       Connection.expectTransport(box, { socketCount: 2 }),
     );

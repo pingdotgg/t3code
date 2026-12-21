@@ -41,6 +41,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcClientError from "effect/rpc/RpcClientError";
@@ -298,23 +299,33 @@ function withIdleOnlyClientPings(
   });
 }
 
-const querySessions = new WeakMap<RpcSession, number>();
+// A replacement can be in use before the old probe answers. Only reads made
+// before the last missed probe need to refresh, even across overlapping moves.
+interface QuerySession {
+  readonly id: number;
+  readonly revision?: SubscriptionRef.SubscriptionRef<number>;
+  readonly position: number;
+}
+
+const querySessions = new WeakMap<RpcSession, QuerySession>();
 const retiringSessions = new WeakSet<RpcSession>();
 let nextQuerySession = 0;
 
-/** A live route change keeps settled reads, but streams still follow the physical session. */
-export function querySessionId(session: RpcSession): number {
+export function querySession(session: RpcSession): QuerySession {
   const existing = querySessions.get(session);
-  if (existing !== undefined) return existing;
-  const id = ++nextQuerySession;
-  querySessions.set(session, id);
-  return id;
+  if (existing) return existing;
+  const current = { id: ++nextQuerySession, position: 0 };
+  querySessions.set(session, current);
+  return current;
 }
 
 export function continueQueries(previous: RpcSession, next: RpcSession) {
-  if (previous.isDisconnected?.()) return;
+  const current = querySession(previous);
+  if (!current.revision || previous.isDisconnected?.()) return;
   retiringSessions.add(previous);
-  querySessions.set(next, querySessionId(previous));
+  const position = current.position + 1;
+  querySessions.set(next, { ...current, position });
+  return SubscriptionRef.update(current.revision, (last) => Math.max(last, position));
 }
 
 export function isRetiring(session: RpcSession) {
@@ -694,8 +705,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                     ackedChunksByRequest.set(id, 0);
                   }
                 } else if (message._tag === "Exit") {
-                  const id = String(message.requestId);
-                  finishRequest(id);
+                  // Hand off the final reply before closing an otherwise idle socket.
+                  return handle(message).pipe(
+                    Effect.tap(() => Effect.sync(() => finishRequest(String(message.requestId)))),
+                  );
                 } else if (message._tag === "Defect" || message._tag === "ClientProtocolError") {
                   // A failed transport is not idle. Let the disconnect end the lease.
                   transportEnded = true;
@@ -1183,7 +1196,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       Effect.withSpan("clientRuntime.connection.rpcSession.probe"),
     );
 
-    return {
+    const session = {
       client: protocolClient,
       initialConfig,
       subscribeServerConfig,
@@ -1200,6 +1213,12 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;
+    querySessions.set(session, {
+      id: ++nextQuerySession,
+      revision: yield* SubscriptionRef.make(0),
+      position: 0,
+    });
+    return session;
   });
 
   return RpcSessionFactory.of({ connect });
