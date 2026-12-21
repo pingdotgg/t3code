@@ -1,11 +1,37 @@
 import {
+  beforeCanceledEscapes,
   stripSavedOsc,
   terminalOutputCollapseRedraws,
   terminalOutputPlainText,
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-export const notebookPlainText = (text: string) => terminalOutputPlainText(stripSavedOsc(text));
+// Rewrites each DCS, SOS, PM or APC string that ESC opens and something ends, across lines.
+// 8-bit openers are letters in latin-1 text ("ž" is 0x9E), so they never reach past their line.
+function replaceEscStrings(
+  text: string,
+  replace: (before: string, controlString: string) => string,
+): string {
+  const start = /\u001b\0*[PX^_]/gu;
+  const end = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
+  let result = "";
+  let cursor = 0;
+  for (let match = start.exec(text); match; match = start.exec(text)) {
+    end.lastIndex = start.lastIndex;
+    const terminator = end.exec(text);
+    if (!terminator) break;
+    // A bare ESC ends the string and begins the next command.
+    const stop = terminator.index + (terminator[0] === "\u001b" ? 0 : terminator[0].length);
+    result += replace(text.slice(cursor, match.index), text.slice(match.index, stop));
+    cursor = start.lastIndex = stop;
+  }
+  return result + text.slice(cursor);
+}
+
+export const notebookPlainText = (
+  text: string,
+  stripControls: (text: string) => string = terminalOutputPlainText,
+) => stripControls(replaceEscStrings(stripSavedOsc(text), beforeCanceledEscapes));
 
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;
@@ -22,7 +48,11 @@ export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  text = stripSavedOsc(text).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
+  // A payload that spans lines joins its first row, where replay hides it like any other.
+  text = replaceEscStrings(
+    stripSavedOsc(text),
+    (before, controlString) => before + controlString.replace(/\r?\n/gu, ""),
+  ).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
   if (!LINE_EDIT.test(text) && !CONTROL_STRING.test(text))
     return terminalOutputCollapseRedraws(stripControls(text));
 

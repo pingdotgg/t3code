@@ -1749,7 +1749,7 @@ function savedStringTerminator(text: string, start: number, osc: boolean) {
 }
 
 // Removing a title must not let the next character finish a command its ESC canceled.
-function beforeCanceledEscapes(text: string): string {
+export function beforeCanceledEscapes(text: string): string {
   let end = text.length;
   for (let at = end - 1; at >= 0 && text[at] !== "\n"; at -= 1) {
     if (text[at] !== ESC && text[at] !== "\u009b") continue;
