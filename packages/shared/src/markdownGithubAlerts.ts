@@ -46,6 +46,7 @@ function readGithubAlert(node: MarkdownAstNode): void {
 export function remarkGithubAlerts() {
   return (tree: MarkdownAstNode) => {
     const visit = (node: MarkdownAstNode) => {
+      if (node.type === "paragraph" || node.type === "heading" || node.type === "table") return;
       node.children?.forEach(visit);
       readGithubAlert(node);
     };
