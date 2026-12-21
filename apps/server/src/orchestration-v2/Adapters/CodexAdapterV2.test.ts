@@ -18265,15 +18265,19 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             ? [event.turnItem]
             : [],
         );
-        assert.lengthOf(fileChanges, 1);
-        assert.equal(fileChanges[0]?.fileName, "/w/c.ts");
-        assert.deepEqual(fileChanges[0]?.changes, [
+        assert.deepEqual(
+          fileChanges.map((item) => item.status),
+          ["running", "completed"],
+        );
+        assert.equal(fileChanges[0]?.id, fileChanges[1]?.id);
+        assert.equal(fileChanges[1]?.fileName, "/w/c.ts");
+        assert.deepEqual(fileChanges[1]?.changes, [
           { operation: "update", path: "/w/d.ts", oldPath: "/w/c.ts" },
           { operation: "delete", path: "/w/e.ts" },
           { operation: "add", path: "/w/a.ts" },
         ]);
         assert.equal(
-          fileChanges[0]?.diffStr,
+          fileChanges[1]?.diffStr,
           [
             'diff --git "a//w/c.ts" "b//w/d.ts"',
             '--- "a//w/c.ts"',
