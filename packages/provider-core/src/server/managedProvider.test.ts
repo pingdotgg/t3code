@@ -669,23 +669,49 @@ describe("makeManagedServerProvider", () => {
             auth,
           };
         };
-        const route = yield* Ref.make(native);
+        const windows = [
+          { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
+        ] as const;
+        const route = yield* Ref.make(gateway("tenant-a", "alice"));
+        const checking = yield* Deferred.make<void>();
+        const publish = yield* Deferred.make<void>();
+        const started = yield* Deferred.make<void>();
+        const finish = yield* Deferred.make<void>();
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
           haveSettingsChanged: (a, b) => a.enabled !== b.enabled,
-          initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Ref.get(route),
-          checkUsageLimits: Effect.undefined,
+          initialSnapshot: () =>
+            Effect.succeed({
+              ...initialSnapshot,
+              driver: native.driver,
+              installed: false,
+              instanceId: native.instanceId,
+            }),
+          checkProvider: Effect.gen(function* () {
+            yield* Deferred.succeed(checking, undefined);
+            yield* Deferred.await(publish);
+            return yield* Ref.get(route);
+          }),
+          checkUsageLimits: Effect.gen(function* () {
+            yield* Deferred.succeed(started, undefined);
+            yield* Deferred.await(finish);
+            return native.usageLimits;
+          }),
           refreshInterval: "1 hour",
         });
-        yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
+        // A turn can publish during the first check, before there is any subscription snapshot.
+        yield* Deferred.await(checking);
+        yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:02:00.000Z", windows });
+        yield* Deferred.succeed(publish, undefined);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+        yield* Ref.set(route, native);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits, native.usageLimits);
+        const pending = yield* Effect.forkChild(provider.refreshUsage!());
+        yield* Deferred.await(started);
         yield* Ref.set(route, gateway("tenant-a", "alice"));
         assert.isUndefined((yield* provider.refresh).usageLimits);
-        const windows = [
-          { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
-        ] as const;
         yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:05:00.000Z", windows });
         yield* Ref.set(route, gateway("tenant-a", "carol"));
         assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
@@ -697,6 +723,10 @@ describe("makeManagedServerProvider", () => {
           auth: { status: "unknown" },
         });
         assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+        // A late subscription result must not win when the warning hides the endpoint.
+        yield* Deferred.succeed(finish, undefined);
+        yield* Fiber.join(pending);
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows, windows);
         yield* Ref.set(route, gateway("tenant-a", "bob"));
         yield* provider.refreshUsage!();
         const changedLogin = yield* provider.getSnapshot;
