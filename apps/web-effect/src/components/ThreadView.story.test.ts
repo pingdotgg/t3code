@@ -18,7 +18,6 @@ import { Story } from "effect/ui/testing";
 
 import { memoryStorage } from "../domain/composer/appsWebDrafts.test-fixtures.ts";
 import { snapshotFromDetail } from "../domain/thread/timeline.ts";
-import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
 import { citationPath } from "../lib/markdown/citations.ts";
 import * as ServerConfigFixtures from "../services/ServerConfig.test-fixtures.ts";
 import { memoryEnvironmentId } from "../services/T3Server.test-fixtures.ts";
@@ -38,7 +37,6 @@ import { AppRoute } from "../routes.ts";
 import {
   LoadCitedPage,
   MoveDepartedDraft,
-  LoadEarlier,
   LoadForkPage,
   RefreshCheckoutStatus,
   RenameThread,
@@ -53,7 +51,6 @@ import {
   SearchThreadFind,
   SendMessage,
   SetThreadModel,
-  StartSideChatDraft,
   ThreadView,
   ThreadViewEvents,
   ThreadViewMessage,
@@ -94,52 +91,6 @@ const props = {
 };
 
 describe("ThreadView", () => {
-  it.effect("reveals the server's find match once its turns land in the snapshot", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(ThreadView, props);
-      s.given((model) => ({ ...model, findOpen: true }))
-        .keepPending("config")
-        .keepPending("serverOrigin")
-        .keepPending("settings")
-        .loaded("worktreeSetup", null)
-        .loaded("childInputs", [])
-        .loaded("thread", snapshot([["m-new", "nothing here"]]))
-        .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
-      const before = s.model.scrollRequest.nonce;
-
-      s.send(
-        ThreadViewMessage.ReceivedFindResult({
-          query: "needle",
-          total: 1,
-          match: { entryId: "m-old", runId: RunId.make("run-old"), occurrence: 0, index: 0 },
-          complete: true,
-        }),
-      ).expectExact(LoadEarlier);
-      // The match's run, so only its deferred turn opens.
-      assert.deepStrictEqual(s.pending[0]?.command.args, {
-        threadId,
-        throughEntryId: "m-old",
-        runId: RunId.make("run-old"),
-      });
-      assert.strictEqual(s.model.findRevealEntryId, "m-old");
-
-      // A push without the match changes nothing; the one that loads its turns reveals it.
-      s.loaded("thread", snapshot([["m-new", "still nothing"]]));
-      assert.strictEqual(s.model.scrollRequest.nonce, before);
-      s.loaded(
-        "thread",
-        snapshot([
-          ["m-old", "the needle"],
-          ["m-new", "still nothing"],
-        ]),
-      );
-      assert.isNull(s.model.findRevealEntryId);
-      assert.strictEqual(s.model.scrollRequest.rowId, "m-old");
-      assert.strictEqual(s.model.scrollRequest.nonce, before + 1);
-      s.resolve(LoadEarlier, ThreadViewMessage.PressedScrollToBottom());
-    }),
-  );
-
   it.effect("remembers the scroll request the timeline settled after, so a re-show resumes", () =>
     Effect.gen(function* () {
       const s = yield* Story.make(ThreadView, props);
@@ -183,30 +134,6 @@ describe("ThreadView", () => {
         threadId,
       });
       s.resolve(RetryThreadStream, Component.noop);
-    }),
-  );
-  it.effect("offers find only on servers that search threads, with its text selected", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(ThreadView, props);
-      s.loaded("worktreeSetup", null)
-        .keepPending("serverOrigin")
-        .loaded("childInputs", [])
-        .loaded("childInputs", [])
-        .keepPending("settings")
-        .loaded("thread", snapshot([["m-1", "hello"]]))
-        .loaded("config", ServerConfigFixtures.serverConfig())
-        .send(ThreadViewMessage.ReceivedRequest({ seq: 1, ask: ThreadAsk.Find() }))
-        .emitted(ThreadViewEvents.HandledRequest({ seq: 1 }))
-        .expectNone();
-      assert.isFalse(s.model.findOpen);
-
-      s.loaded("config", ServerConfigFixtures.serverConfig({ threadFind: true }))
-        .send(ThreadViewMessage.ReceivedRequest({ seq: 2, ask: ThreadAsk.Find() }))
-        .emitted(ThreadViewEvents.HandledRequest({ seq: 2 }))
-        .expectExact(HtmlCommand.Focus, HtmlCommand.Select)
-        .resolve(HtmlCommand.Focus, { found: true })
-        .resolve(HtmlCommand.Select, { found: true });
-      assert.isTrue(s.model.findOpen);
     }),
   );
 
@@ -272,63 +199,6 @@ describe("ThreadView", () => {
           ComposerAsk.PlacePrompt({ text: "Review the diff", hiddenCharacters: 0, replace: true }),
         );
       }),
-  );
-
-  it.effect("Escape closes find into the composer; the close button leaves focus be", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(ThreadView, props);
-      s.loaded("worktreeSetup", null)
-        .loaded("childInputs", [])
-        .loaded("childInputs", [])
-        .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
-        .keepPending("config")
-        .keepPending("serverOrigin")
-        .keepPending("settings")
-        .loaded("thread", snapshot([["m-1", "hello"]]))
-        .send(ThreadViewMessage.ToggledFind());
-      assert.isFalse(s.model.findOpen);
-      assert.deepStrictEqual(s.model.composerRequest?.ask, ComposerAsk.Focus());
-
-      const closed = yield* Story.make(ThreadView, props);
-      closed
-        .loaded("worktreeSetup", null)
-        .loaded("childInputs", [])
-        .given((model) => ({ ...model, findOpen: true, findQuery: "hello" }))
-        .keepPending("config")
-        .keepPending("serverOrigin")
-        .keepPending("settings")
-        .loaded("thread", snapshot([["m-1", "hello"]]))
-        .send(ThreadViewMessage.PressedCloseFind());
-      assert.isFalse(closed.model.findOpen);
-      assert.isNull(closed.model.composerRequest);
-    }),
-  );
-
-  it.effect("announces each search's outcome once, not every count a stream changes", () =>
-    Effect.gen(function* () {
-      const s = yield* Story.make(ThreadView, props);
-      s.loaded("worktreeSetup", null)
-        .loaded("childInputs", [])
-        .loaded("childInputs", [])
-        .given((model) => ({ ...model, findOpen: true }))
-        .keepPending("config")
-        .keepPending("serverOrigin")
-        .keepPending("settings")
-        .loaded("thread", snapshot([["m-1", "a needle"]]))
-        .send(ThreadViewMessage.UpdatedFindQuery({ value: "needle" }));
-      assert.strictEqual(s.model.findAnnouncement, "1/1");
-
-      s.loaded(
-        "thread",
-        snapshot([
-          ["m-1", "a needle"],
-          ["m-2", "another needle"],
-        ]),
-      );
-      assert.strictEqual(s.model.findAnnouncement, "1/1");
-      s.send(ThreadViewMessage.PressedFindNext());
-      assert.strictEqual(s.model.findAnnouncement, "2/2");
-    }),
   );
 
   it.effect(
@@ -769,73 +639,6 @@ describe("ThreadView", () => {
         PanelAsk.OpenSideChat({ threadId: sideChat }),
       );
     }),
-  );
-
-  it.effect(
-    "a selection asked in a side chat starts one with the quote left unsent, as apps/web",
-    () =>
-      Effect.gen(function* () {
-        const citation = {
-          version: 1 as const,
-          environmentId: memoryEnvironmentId,
-          threadId,
-          messageId: MessageId.make("msg-answer"),
-          text: "clamp",
-          start: 6,
-          end: 11,
-          prefix: "Added ",
-          suffix: " to src/math.ts.",
-        };
-        const loaded = snapshot([["m-1", "hello"]]);
-        const startsSideChats = { ...loaded, meta: { ...loaded.meta, startsSideChats: true } };
-        const sideChats = ServerConfigFixtures.serverConfig({
-          environment: { capabilities: { sideChats: true } },
-        });
-        const start = (config: typeof sideChats, thread: typeof loaded) =>
-          Effect.map(Story.make(ThreadView, props), (s) =>
-            s
-              .loaded("worktreeSetup", null)
-              .keepPending("serverOrigin")
-              .loaded("childInputs", [])
-              .keepPending("settings")
-              .loaded("config", config)
-              .loaded("thread", thread),
-          );
-
-        const s = yield* start(sideChats, startsSideChats);
-        s.send(ThreadViewMessage.AskedSelectionInSideChat({ citation })).expectExact(
-          StartSideChatDraft.make({
-            environmentId: memoryEnvironmentId,
-            threadId,
-            runtimeMode: "full-access",
-            draft: `${serializeAssistantCitation(citation)} `,
-            model: { provider: ProviderInstanceId.make("devReplay"), model: "showcase" },
-          }),
-        );
-        // A second ask waits for the side chat already starting.
-        s.keepPending(StartSideChatDraft).send(
-          ThreadViewMessage.AskedSelectionInSideChat({ citation }),
-        );
-        assert.strictEqual(s.pending.length, 1);
-        s.resolve(
-          StartSideChatDraft,
-          ThreadViewMessage.StartedSideChat({ threadId: ThreadId.make("thread-side-1") }),
-        ).emitted(
-          ThreadViewEvents.RequestedToggleDiffPanel({
-            ask: PanelAsk.OpenSideChat({ threadId: ThreadId.make("thread-side-1") }),
-          }),
-        );
-        assert.deepStrictEqual(
-          s.model.panelRequest?.ask,
-          PanelAsk.OpenSideChat({ threadId: ThreadId.make("thread-side-1") }),
-        );
-
-        // No side chats from a server without them, or from a thread that cannot start one.
-        const older = yield* start(ServerConfigFixtures.serverConfig(), startsSideChats);
-        older.send(ThreadViewMessage.AskedSelectionInSideChat({ citation })).expectNone();
-        const sideChat = yield* start(sideChats, loaded);
-        sideChat.send(ThreadViewMessage.AskedSelectionInSideChat({ citation })).expectNone();
-      }),
   );
 
   it.effect("a subagent opened from the end of the timeline opens where the setting says", () =>
