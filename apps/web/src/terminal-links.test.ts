@@ -716,6 +716,33 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["my dir/a_test.cc:3: Failure", "my dir/a_test.cc:3", ["dir/a_test.cc:3"]],
+    ["/tmp/my dir/a_test.cc:3: Failure", "/tmp/my dir/a_test.cc:3", ["/tmp/my", "dir/a_test.cc:3"]],
+    [
+      "my dir/d_test.cpp:4: ERROR: CHECK( 1 == 2 ) is NOT correct!",
+      "my dir/d_test.cpp:4",
+      ["dir/d_test.cpp:4"],
+    ],
+  ])(
+    "opens the spaced source of the test failure %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it("keeps prose before a C source location out of its link", () => {
+    expect(extractTerminalLinks("see src/a.cc:3").map((link) => [link.text, link.inner])).toEqual([
+      ["src/a.cc:3", undefined],
+    ]);
+  });
+
   it("links no file for a cpplint error on standard input", () => {
     const line = "-:1:  Missing space after ,  [whitespace/comma] [3]";
     expect(extractTerminalLinks(line).filter((match) => match.start === 0)).toEqual([]);
@@ -1082,6 +1109,22 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
     ]);
+  });
+
+  it.each([
+    ["lua: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["luac: my dir/s.lua:1: unexpected symbol near '='", "my dir/s.lua:1", ["dir/s.lua:1"]],
+    ["lua: /tmp/my dir/t.lua:2: boom", "/tmp/my dir/t.lua:2", ["/tmp/my", "dir/t.lua:2"]],
+    ["\tmy dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["        my dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
+  ])("opens the spaced Lua script in %j, with its bare paths as fallbacks", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
   });
 
   it.each([
@@ -1507,6 +1550,21 @@ describe("extractTerminalLinks", () => {
       "web typecheck src/a.ts:3:7",
       ["src/a.ts:3:7"],
     ],
+    [
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      String.raw`    C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      "src/my dir/foo.cpp(10): error C2065: 'x': undeclared identifier",
+      "src/my dir/foo.cpp(10)",
+      ["src/my", "dir/foo.cpp(10)"],
+    ],
     ["Found 1 error in src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
     [
       "Found 2 errors in the same file, starting at: src/my file.ts:3",
@@ -1515,7 +1573,7 @@ describe("extractTerminalLinks", () => {
     ],
     ["     2  src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
   ])(
-    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    "links the spaced compiler path in %j whole and keeps the paths inside it as fallbacks",
     (line, text, inner) => {
       expect(
         extractTerminalLinks(line).map((link) => [

@@ -1229,6 +1229,32 @@ describe("terminalLinkAtPositionWithRange", () => {
       range: { start: { x: 0, y: 0 }, end: { x: 18, y: 0 } },
     });
   });
+
+  it("keeps the bare compiler path after the normalized fallback of a prefixed one", () => {
+    const line = "#8 12.34 /src/Program.cs(3,5): error CS1002: ; expected";
+    const rows: GhosttyRow[] = [
+      {
+        cells: Array.from(line, (character) => cell(character)),
+        text: line,
+        isWrapContinuation: false,
+        wrapsToNext: false,
+      },
+    ];
+    const chain: string[] = [];
+    for (
+      let link = terminalLinkAtPositionWithRange(rows, 0, 14);
+      link;
+      link = link.fallback ?? null
+    ) {
+      chain.push(link.text);
+    }
+    expect(chain).toEqual([
+      "#8 12.34 /src/Program.cs(3,5)",
+      "#8 12.34 /src/Program.cs:3:5",
+      "/src/Program.cs(3,5)",
+      "/src/Program.cs:3:5",
+    ]);
+  });
 });
 
 describe("isTerminalCopyShortcut", () => {
