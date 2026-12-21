@@ -1160,7 +1160,7 @@ function firstSentence(unlinked: string): string | undefined {
       const inner = span.slice(ticks.length, -ticks.length).replace(/`+/g, "");
       return `\0${code.push(inner.replace(/\s+/g, " ")) - 1}\0`;
     }),
-  ).trim();
+  ).trimStart();
   // CJK sentences end in full-width marks with no space after them.
   const end = /(?<!(?:^|\s)["'“‘])[.?!؟۔।॥]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
   return end
