@@ -581,18 +581,19 @@ export function createVcsActionManager<R, E>(
           }),
           Effect.ensuring(invalidateCachedVcsRefs(registry, target)),
           Effect.tap(() => clearOwnedState),
-          Effect.tapError((error) =>
-            Effect.sync(() => {
-              const current = registry.get(stateAtom);
-              if (current.actionId === input.actionId && current.isRunning) {
-                registry.set(
-                  stateAtom,
-                  failVcsActionState("run_change_request", input.actionId, error),
-                );
-              }
-            }),
+          Effect.onError((cause) =>
+            Cause.hasInterruptsOnly(cause)
+              ? clearOwnedState
+              : Effect.sync(() => {
+                  const current = registry.get(stateAtom);
+                  if (current.actionId === input.actionId && current.isRunning) {
+                    registry.set(
+                      stateAtom,
+                      failVcsActionState("run_change_request", input.actionId, Cause.squash(cause)),
+                    );
+                  }
+                }),
           ),
-          Effect.onInterrupt(() => clearOwnedState),
         );
       }),
     });

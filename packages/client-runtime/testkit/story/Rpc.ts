@@ -535,10 +535,21 @@ export const Rpc = {
           })
           .pipe(Scope.provide(scope));
         yield* session.ready;
+        yield* TestClock.adjust(0);
         expect(session.transport).toBe("noise");
         expect(session.authSessionState?.permissions).toEqual(["orchestration:read"]);
         expect(yield* session.inboundFrames).toBeGreaterThan(0);
+        expect(yield* session.awaitingReply).toBe(false);
         expect(wsConstructorCalls).toBe(0);
+        const configReq = wire.sentRequests(WS_METHODS.subscribeServerConfig)[0]!;
+        expect(wire.sentAcks(configReq.id)).toHaveLength(1);
+        for (let count = 2; count <= 4; count += 1) {
+          wire.sendChunk(configReq.id, [
+            { version: 1, type: "keybindingsUpdated", payload: { keybindings: [], issues: [] } },
+          ]);
+          yield* TestClock.adjust(0);
+          expect(wire.sentAcks(configReq.id)).toHaveLength(count);
+        }
       }),
     );
   },
