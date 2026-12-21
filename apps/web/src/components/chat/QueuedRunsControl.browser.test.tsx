@@ -325,6 +325,9 @@ it("plays and pauses a queued recording without sending or moving the message", 
     expect(row.element().querySelector("audio")?.currentTime ?? 0).toBeGreaterThan(0);
   });
   await row.getByRole("button", { name: "Pause recording" }).click();
+  await vi.waitFor(() => {
+    expect(row.element().querySelector("audio")?.paused).toBe(true);
+  });
   await expect.element(play).toBeVisible();
   expect(state.commandCalls).toBe(0);
 });
