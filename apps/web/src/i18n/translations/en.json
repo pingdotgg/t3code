@@ -2790,6 +2790,7 @@
   "1519e7e4a83d00bb": "Failed to connect. Reconnecting...",
   "279a88b41264b2ee": "Pull request routing preferences are unavailable on this client.",
   "6321741d2a855181": "This environment does not have a saved connection endpoint.",
+  "bd28f7d3d2bdf9c8": "This sandbox was deleted. Its threads stay readable on this device.",
   "d1e6755c9ba29266": [
     "That address claims to be ",
     ["host"],
@@ -23927,6 +23928,8 @@
   "9b7c89f999a91a4a": "Approval for new devices is off, so a revoked device signed in to your S3 Connect account can connect again on its own.",
   "af36b7fe2e8d5d9b": "Control plane",
   "6a4179c7bae88893": "Control plane address",
+  "6e5cbcc9f5b1b97d": "Remove old sandbox connections",
+  "ad6934787c5ea8f3": "Reset old sandbox connection removal to default",
   "1fadce9b62e9c85a": ["Control plane default (", ["profile"], ")"],
   "d29f134184d3b261": "Control plane default",
   "7f2c72f89e74a282": ["Local sbx default (", ["profile"], ")"],
@@ -23958,7 +23961,18 @@
   "5f143a145763508f": "profile",
   "5e903ad8b646ff26": "changed",
   "4b41a33da0c2c3f6": "file",
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Older than ", ["count"], " day"],
+        "other": ["Older than ", ["count"], " days"]
+      }
+    ]
+  ],
   "44956ff5c8ae5d77": "An sbxctl control plane (https://…) to manage sandboxes through; they open through S3 Connect. Empty uses the sbx on this machine.",
+  "4b21e62478b2eb71": "Removes saved sandbox connections, and this server's links to sandboxes, that have not been used for this long. Pinned and connected ones stay.",
   "31df6fd624f5f8b4": "Default profile used on this device when creating sandboxes through this control plane.",
   "b62b00308852e424": "Default profile used on this device when creating sandboxes with local sbx.",
   "66d3d4a164c29509": "Asking the control plane…",
@@ -24119,6 +24133,7 @@
   "953e1369c8ca271c": "ask before rewind revert message keep changes files",
   "3620e276272a6a7b": "sandbox default profile override",
   "a1c20a8c011e9287": "sandbox default profile sbx sbxctl control plane cloud compute",
+  "bee375302e926254": "sandbox connections old stale remove clean up prune days links",
   "effc2fd451f5d21b": "default machine environment new thread start remote computer",
   "3fe3ea2336e727a4": "A private sandbox prepares a fix. A maintainer reviews it before it goes live.",
   "ab96bea8f668f60b": "What should S3 Code do differently?",

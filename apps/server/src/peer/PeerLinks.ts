@@ -12,6 +12,7 @@ import {
   PeerLinkError,
   type PeerLinkName,
   type PeerLinkSummary,
+  sandboxNameFromLabel,
 } from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
@@ -135,6 +136,13 @@ export class PeerLinks extends Context.Service<
       environmentId: EnvironmentId,
       expiresAt: DateTime.Utc,
     ) => Effect.Effect<void>;
+    /**
+     * Unlinks sandboxes neither linked nor reached in the last `retentionDays` days, as `unlink`
+     * does. Other machines' links stay. Succeeds with the unlinked environments.
+     */
+    readonly pruneStaleSandboxLinks: (
+      retentionDays: number,
+    ) => Effect.Effect<ReadonlyArray<EnvironmentId>, PeerLinkError>;
   }
 >()("t3/peer/PeerLinks") {}
 
@@ -238,6 +246,20 @@ export const LoopbackHost = Context.Reference<(host: string) => boolean>(
   "t3/peer/PeerLinks/LoopbackHost",
   { defaultValue: () => isLocalLoopbackHost },
 );
+
+/** Links to sandboxes, by their `sbx-<name>` label, last linked or reached before `cutoff`. */
+const staleSandboxLinks = (
+  links: ReadonlyArray<Pick<PeerLink, "environmentId" | "label" | "linkedAt" | "lastReachedAt">>,
+  cutoff: DateTime.Utc,
+): ReadonlyArray<EnvironmentId> =>
+  links.flatMap((link) => {
+    if (sandboxNameFromLabel(link.label) === null) return [];
+    const lastUsed =
+      link.lastReachedAt !== null && DateTime.isGreaterThan(link.lastReachedAt, link.linkedAt)
+        ? link.lastReachedAt
+        : link.linkedAt;
+    return DateTime.isLessThan(lastUsed, cutoff) ? [link.environmentId] : [];
+  });
 
 /** Whether a peer holds a linked agent to its limits and keeps its work within its link. */
 const linkLimitsHold = (peer: { readonly capabilities: ExecutionEnvironmentCapabilities }) =>
@@ -858,6 +880,31 @@ const make = Effect.gen(function* () {
       WHERE environment_id = ${environmentId} AND expires_at < ${DateTime.formatIso(expiresAt)}
     `.pipe(Effect.asVoid, Effect.ignoreCause({ log: true }));
 
+  const pruneStaleSandboxLinks: PeerLinks["Service"]["pruneStaleSandboxLinks"] = Effect.fn(
+    "PeerLinks.pruneStaleSandboxLinks",
+  )(function* (retentionDays) {
+    const links = yield* Effect.forEach(yield* readRows, toLink);
+    const cutoff = DateTime.subtract(yield* DateTime.now, { days: retentionDays });
+    const stale = staleSandboxLinks(links, cutoff);
+    const removed = yield* Effect.forEach(stale, (environmentId) =>
+      unlink(environmentId).pipe(
+        Effect.map((result) => (result.removed ? [environmentId] : [])),
+        Effect.catch((cause) =>
+          Effect.logWarning("Could not unlink an old sandbox", { environmentId, cause }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      ),
+    );
+    const unlinked = removed.flat();
+    if (unlinked.length > 0) {
+      yield* Effect.logInfo(
+        `Unlinked ${unlinked.length} sandbox(es) unused for ${retentionDays} days.`,
+      );
+    }
+    return unlinked;
+  });
+
   return PeerLinks.of({
     disabled,
     link,
@@ -869,6 +916,7 @@ const make = Effect.gen(function* () {
     resolve,
     recordOutcome,
     recordExpiry,
+    pruneStaleSandboxLinks,
   });
 });
 

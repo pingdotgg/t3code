@@ -6,18 +6,68 @@ import { Fragment, useState } from "react";
 import { useNavigation } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
-import { msg } from "gt-i18n";
+import { msg, part, plural } from "gt-i18n";
 
-import { useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import type { SettingsRoutes } from "../../routes.ts";
 import { cloudAccountAtom, relayEnvironmentDiscovery } from "../../state/cloud.ts";
 import { environmentPresentations } from "../../state/environments.ts";
+import {
+  preferencesAtom,
+  preferencesLoadedAtom,
+  savePreferences,
+} from "../../state/preferences.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { GroupedSection } from "../../ui/Grouped.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { ChoiceRow } from "./controls.tsx";
 import { CloudEnvironmentRows, ConnectionEnvironmentRow } from "./EnvironmentRows.tsx";
+
+const RETENTION_DAY_CHOICES: ReadonlyArray<number> = [1, 3, 7, 14, 30];
+
+const retentionLabel = (count: number, m: MessageResolver) =>
+  m(
+    msg`${plural({ count }, { one: part`Older than ${{ count }} day`, other: part`Older than ${{ count }} days` })}`,
+  );
+
+/** How old a sandbox connection saved on this device may get before it is removed. */
+function SandboxConnectionRetentionSection() {
+  const m = useMessages();
+  const loaded = useAtomValue(preferencesLoadedAtom);
+  const retentionDays = useAtomValue(preferencesAtom).sandboxConnectionRetentionDays;
+  const choices =
+    retentionDays === null || RETENTION_DAY_CHOICES.includes(retentionDays)
+      ? RETENTION_DAY_CHOICES
+      : [...RETENTION_DAY_CHOICES, retentionDays].sort((a, b) => a - b);
+  return (
+    <GroupedSection
+      title={m(msg("Remove old sandbox connections"))}
+      footer={m(
+        msg(
+          "Removes sandbox connections saved on this device that have not been used for this long. Pinned and connected ones stay.",
+        ),
+      )}
+    >
+      {choices.map((days) => (
+        <ChoiceRow
+          key={days}
+          title={retentionLabel(days, m)}
+          selected={loaded && retentionDays === days}
+          onPress={() => void savePreferences({ sandboxConnectionRetentionDays: days })}
+        />
+      ))}
+      <ChoiceRow
+        key="never"
+        title={m(msg("Never"))}
+        selected={loaded && retentionDays === null}
+        onPress={() => void savePreferences({ sandboxConnectionRetentionDays: null })}
+      />
+    </GroupedSection>
+  );
+}
 
 /** apps/mobile's Environments page: this device's environments, then T3 Connect's. */
 export function EnvironmentsScreen() {
@@ -161,6 +211,9 @@ export function EnvironmentsScreen() {
           )
         ) : null}
         <CloudEnvironmentRows key="cloud" connected={cloud} onOpenEnvironment={open} />
+        <View key="sandbox-retention" layout={{ paddingTop: 20 }}>
+          <SandboxConnectionRetentionSection />
+        </View>
       </ScrollPage>
     </View>
   );

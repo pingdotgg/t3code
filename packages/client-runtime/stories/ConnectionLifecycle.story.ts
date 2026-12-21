@@ -1,7 +1,11 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import * as Story from "../testkit/story/Story.ts";
+
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 const { Auth, Connection } = Story;
 
@@ -930,4 +934,87 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Connection.expectState(approvalBox, { minAttempt: 4 }),
     );
   });
+
+  it.effect(
+    "removes switched-off sandbox connections past the retention and keeps the connected and the rest",
+    () => {
+      const stale = Story.Host.define("env-sbx-stale", {
+        label: "sbx-stale",
+        httpBaseUrl: "https://sbx-stale.example.test",
+      });
+      const live = Story.Host.define("env-sbx-live", {
+        label: "sbx-live",
+        httpBaseUrl: "https://sbx-live.example.test",
+      });
+      const laptop = Story.Host.define("env-laptop", {
+        label: "Laptop",
+        httpBaseUrl: "https://laptop.example.test",
+      });
+      const removed: Array<string> = [];
+
+      return Story.make({ name: "prune-stale-sandbox-connections", hosts: [stale, live, laptop] })(
+        Story.Client.registerBearer(stale),
+        Story.Client.registerBearer(live),
+        Story.Client.registerBearer(laptop),
+        Story.Client.awaitConnected(stale, { minGeneration: 1 }),
+        Story.Client.awaitConnected(live, { minGeneration: 1 }),
+        Story.Client.awaitConnected(laptop, { minGeneration: 1 }),
+        Story.Client.setEnabled(stale, false),
+        Story.Client.setEnabled(laptop, false),
+        Story.Client.awaitPhase(stale, "available"),
+        Story.do("expect activity saved on register and connect", (state) => {
+          expect(state.storage.connectionActivity.get(stale.environmentId)).toMatchObject({
+            addedAt: expect.any(Number),
+            lastConnectedAt: expect.any(Number),
+          });
+        }),
+        Story.do("age every saved connection's activity by ten days", (state) => {
+          for (const [id, activity] of state.storage.connectionActivity) {
+            state.storage.connectionActivity.set(id, {
+              ...activity,
+              addedAt: activity.addedAt - 10 * DAY_MS,
+              lastConnectedAt: (activity.lastConnectedAt ?? activity.addedAt) - 10 * DAY_MS,
+            });
+          }
+        }),
+        Story.Client.restart(),
+        Story.Client.awaitConnected(live),
+        Story.do(
+          "pause a gone sandbox that holds threads, then let it connect once listed",
+          (state) =>
+            Effect.gen(function* () {
+              const registry = state.registry();
+              const reason = () =>
+                registry.entries.pipe(
+                  SubscriptionRef.get,
+                  Effect.map((entries) => entries.get(stale.environmentId)?.unsupportedReason),
+                );
+              const gone = {
+                retentionDays: 30,
+                isGone: (id: string) => id === stale.environmentId,
+                hasLocalThreads: () => true,
+              };
+              expect(yield* registry.pruneStaleSandboxConnections(gone)).toEqual([]);
+              expect(yield* reason()).toEqual(expect.stringContaining("deleted"));
+              yield* registry.pruneStaleSandboxConnections({ retentionDays: 30 });
+              expect(yield* reason()).toBeUndefined();
+            }),
+        ),
+        Story.do("prune with a one-day retention", (state) =>
+          state
+            .registry()
+            .pruneStaleSandboxConnections({ retentionDays: 1 })
+            .pipe(Effect.map((ids) => removed.push(...ids))),
+        ),
+        Story.do("expect only the stale sandbox removed", (state) => {
+          expect(removed).toEqual([stale.environmentId]);
+          expect(state.storage.targetsByEnv.has(stale.environmentId)).toBe(false);
+          expect(state.storage.connectionActivity.has(stale.environmentId)).toBe(false);
+          expect(state.storage.removedEnvs.has(stale.environmentId)).toBe(true);
+          expect(state.storage.targetsByEnv.has(live.environmentId)).toBe(true);
+          expect(state.storage.targetsByEnv.has(laptop.environmentId)).toBe(true);
+        }),
+      );
+    },
+  );
 });

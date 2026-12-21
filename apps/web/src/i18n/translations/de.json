@@ -2847,6 +2847,7 @@
   "1519e7e4a83d00bb": "Verbindung fehlgeschlagen. Verbinde neu...",
   "279a88b41264b2ee": "Einstellungen für das Pull-Request-Routing sind auf diesem Client nicht verfügbar.",
   "6321741d2a855181": "Diese Umgebung hat keinen gespeicherten Verbindungsendpunkt.",
+  "bd28f7d3d2bdf9c8": "Diese Sandbox wurde gelöscht. Ihre Threads bleiben auf diesem Gerät lesbar.",
   "d1e6755c9ba29266": [
     "Diese Adresse gibt sich als ",
     ["host"],
@@ -24317,6 +24318,8 @@
   "9b7c89f999a91a4a": "Die Genehmigung neuer Geräte ist aus, daher kann sich ein widerrufenes Gerät, das bei deinem T3-Connect-Konto angemeldet ist, von selbst wieder verbinden.",
   "af36b7fe2e8d5d9b": "Control plane",
   "6a4179c7bae88893": "Control plane address",
+  "6e5cbcc9f5b1b97d": "Alte Sandbox-Verbindungen entfernen",
+  "ad6934787c5ea8f3": "Entfernen alter Sandbox-Verbindungen auf Standard zurücksetzen",
   "1fadce9b62e9c85a": ["Standard der Steuerungsebene (", ["profile"], ")"],
   "d29f134184d3b261": "Standard der Steuerungsebene",
   "7f2c72f89e74a282": ["Lokaler sbx-Standard (", ["profile"], ")"],
@@ -24348,7 +24351,18 @@
   "5f143a145763508f": "profile",
   "5e903ad8b646ff26": "geändert",
   "4b41a33da0c2c3f6": "Datei",
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Älter als ", ["count"], " Tag"],
+        "other": ["Älter als ", ["count"], " Tage"]
+      }
+    ]
+  ],
   "44956ff5c8ae5d77": "Eine sbxctl-Steuerungsebene (https://…), über die Sandboxes verwaltet werden; sie öffnen sich über S3 Connect. Leer verwendet das sbx auf diesem Rechner.",
+  "4b21e62478b2eb71": "Entfernt gespeicherte Sandbox-Verbindungen und die Links dieses Servers zu Sandboxes, die so lange nicht benutzt wurden. Angeheftete und verbundene bleiben erhalten.",
   "31df6fd624f5f8b4": "Standardprofil, das auf diesem Gerät beim Erstellen von Sandboxes über diese Steuerungsebene verwendet wird.",
   "b62b00308852e424": "Standardprofil, das auf diesem Gerät beim Erstellen von Sandboxes mit lokalem sbx verwendet wird.",
   "66d3d4a164c29509": "Asking the control plane…",
@@ -24509,6 +24523,7 @@
   "953e1369c8ca271c": "fragen vor zurückspulen zurücksetzen nachricht änderungen behalten dateien",
   "3620e276272a6a7b": "sandbox standardprofil profil überschreibung",
   "a1c20a8c011e9287": "sandbox standardprofil sbx sbxctl steuerungsebene cloud compute",
+  "bee375302e926254": "sandbox verbindungen alt veraltet entfernen aufräumen bereinigen tage links",
   "effc2fd451f5d21b": "standard rechner umgebung neuer thread start remote computer",
   "3fe3ea2336e727a4": "Eine private Sandbox bereitet eine Korrektur vor. Vor der Veröffentlichung prüft ein Teammitglied die Änderung.",
   "ab96bea8f668f60b": "Was sollte S3 Code anders machen?",

@@ -2837,6 +2837,7 @@
   "1519e7e4a83d00bb": "Det gick inte att ansluta. Återansluter...",
   "279a88b41264b2ee": "Inställningar för routning av pull requests är inte tillgängliga i den här klienten.",
   "6321741d2a855181": "Den här miljön har ingen sparad anslutningsslutpunkt.",
+  "bd28f7d3d2bdf9c8": "Den här sandlådan har tagits bort. Dess trådar går fortfarande att läsa på den här enheten.",
   "d1e6755c9ba29266": [
     "Den adressen påstår sig vara ",
     ["host"],
@@ -24078,6 +24079,8 @@
   "9b7c89f999a91a4a": "Godkännande för nya enheter är avstängt, så en återkallad enhet som är inloggad på ditt S3 Connect-konto kan ansluta igen på egen hand.",
   "af36b7fe2e8d5d9b": "Control plane",
   "6a4179c7bae88893": "Control plane address",
+  "6e5cbcc9f5b1b97d": "Ta bort gamla sandlådeanslutningar",
+  "ad6934787c5ea8f3": "Återställ borttagning av gamla sandlådeanslutningar till standard",
   "1fadce9b62e9c85a": ["Kontrollplanets standard (", ["profile"], ")"],
   "d29f134184d3b261": "Kontrollplanets standard",
   "7f2c72f89e74a282": ["Lokal sbx-standard (", ["profile"], ")"],
@@ -24109,7 +24112,18 @@
   "5f143a145763508f": "profile",
   "5e903ad8b646ff26": "ändrad",
   "4b41a33da0c2c3f6": "fil",
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Äldre än ", ["count"], " dag"],
+        "other": ["Äldre än ", ["count"], " dagar"]
+      }
+    ]
+  ],
   "44956ff5c8ae5d77": "Ett sbxctl-kontrollplan (https://…) att hantera sandlådor genom; de öppnas via S3 Connect. Tomt använder sbx på den här datorn.",
+  "4b21e62478b2eb71": "Tar bort sparade sandlådeanslutningar, och den här serverns länkar till sandlådor, som inte har använts så länge. Fästa och anslutna finns kvar.",
   "31df6fd624f5f8b4": "Standardprofil som används på den här enheten när sandlådor skapas via det här kontrollplanet.",
   "b62b00308852e424": "Standardprofil som används på den här enheten när sandlådor skapas med lokal sbx.",
   "66d3d4a164c29509": "Asking the control plane…",
@@ -24270,6 +24284,7 @@
   "953e1369c8ca271c": "fråga innan spola tillbaka återställ meddelande behåll ändringar filer",
   "3620e276272a6a7b": "sandbox sandlåda standardprofil profil åsidosättning",
   "a1c20a8c011e9287": "sandbox sandlåda standardprofil sbx sbxctl kontrollplan moln datorresurser",
+  "bee375302e926254": "sandlåda anslutningar gamla inaktuella ta bort rensa dagar länkar",
   "effc2fd451f5d21b": "standard maskin miljö ny tråd starta fjärr dator",
   "3fe3ea2336e727a4": "En privat sandlåda förbereder en korrigering. En projektansvarig granskar den före publicering.",
   "ab96bea8f668f60b": "Vad borde S3 Code göra annorlunda?",

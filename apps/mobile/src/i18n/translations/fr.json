@@ -2388,6 +2388,20 @@
   "bae722e02c33e562": [["version"], " · Dernière ", ["latest"]],
   "02d00026151dc9b2": "Mettez à jour ce fournisseur sur la machine de l’environnement.",
   "028bf979f151d2a6": ["Mettre à jour ", ["provider"]],
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Plus de ", ["count"], " jour"],
+        "many": ["Plus de ", ["count"], " jours"],
+        "other": ["Plus de ", ["count"], " jours"]
+      }
+    ]
+  ],
+  "6e5cbcc9f5b1b97d": "Supprimer les anciennes connexions de sandbox",
+  "fb747046b6827934": "Supprime les connexions de sandbox enregistrées sur cet appareil qui n'ont pas servi depuis cette durée. Celles épinglées ou connectées sont conservées.",
+  "f9f3f5a213e56730": "Jamais",
   "8a8ff278f0e01f14": "Actualiser les environnements cloud",
   "27c4ea0622dd8d08": "Aucun environnement connecté pour l’instant.",
   "20fb17df3ae85930": "Touchez + pour en ajouter une.",
@@ -7280,6 +7294,7 @@
   "1519e7e4a83d00bb": "Échec de la connexion. Reconnexion...",
   "279a88b41264b2ee": "Les préférences de routage des pull requests ne sont pas disponibles sur ce client.",
   "6321741d2a855181": "Cet environnement n’a pas de point de terminaison de connexion enregistré.",
+  "bd28f7d3d2bdf9c8": "Cette sandbox a été supprimée. Ses fils restent lisibles sur cet appareil.",
   "d1e6755c9ba29266": [
     "Cette adresse prétend être ",
     ["host"],
@@ -14584,6 +14599,7 @@
   "c1686e1830394685": "Profils",
   "2852bfd2be032043": "Ouvrez un profil pour voir et modifier vos propres paramètres pour celui-ci. Ils sont conservés par le plan de contrôle et vous suivent donc sur chaque appareil.",
   "6fe4ecb7088b3a50": "This control plane has no profiles yet.",
+  "307bfe7f8e8254f9": "Supprimer les anciennes connexions",
   "81259b9d40148479": "Could not create profile",
   "4a823c3b43732ace": "New profile",
   "9f2514616a437f87": "e.g. api",

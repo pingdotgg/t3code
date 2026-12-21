@@ -20,7 +20,8 @@ import {
   validateSandboxProviderName,
 } from "@t3tools/shared/sandbox/controlPlane";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT } from "gt-react-native";
+import { DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS } from "@t3tools/contracts/settings";
+import { part, plural, T, useGT } from "gt-react-native";
 import { useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -33,7 +34,7 @@ import { ListActionRow } from "../../components/ui/ListActionRow";
 import { ListRow } from "../../components/ui/ListRow";
 import { Menu } from "../../components/ui/Menu";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
-import { saveMobilePreferences } from "../../state/preferences";
+import { mobilePreferencesAtom, saveMobilePreferences } from "../../state/preferences";
 import {
   controlPlaneAccountAtom,
   invalidateSandboxStatus,
@@ -106,6 +107,8 @@ export function SandboxControlPlaneRouteScreen() {
           />
         </SettingsSection>
 
+        <SandboxConnectionRetentionSection />
+
         {saved !== null ? <ControlPlaneAccountSection /> : null}
 
         {saved !== null ? (
@@ -156,6 +159,56 @@ export function SandboxControlPlaneRouteScreen() {
         {saved !== null && hostId !== null ? <ControlPlaneTeamSection hostId={hostId} /> : null}
       </ScrollView>
     </SettingsScreen>
+  );
+}
+
+const RETENTION_DAY_CHOICES: ReadonlyArray<number> = [1, 3, 7, 14, 30];
+
+function retentionLabel(gt: ReturnType<typeof useGT>, count: number) {
+  return gt`${plural(
+    { count },
+    {
+      one: part`Older than ${{ count }} day`,
+      other: part`Older than ${{ count }} days`,
+    },
+  )}`;
+}
+
+/** How old a sandbox connection saved on this device may get before it is removed. */
+function SandboxConnectionRetentionSection() {
+  const gt = useGT();
+  const preferences = useAtomValue(mobilePreferencesAtom);
+  const savePreferences = useAtomCommand(saveMobilePreferences);
+  const saved = AsyncResult.isSuccess(preferences)
+    ? preferences.value.sandboxConnectionRetentionDays
+    : undefined;
+  const retentionDays = saved === undefined ? DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS : saved;
+  const choices =
+    retentionDays === null || RETENTION_DAY_CHOICES.includes(retentionDays)
+      ? RETENTION_DAY_CHOICES
+      : [...RETENTION_DAY_CHOICES, retentionDays].sort((a, b) => a - b);
+  return (
+    <SettingsSection
+      footer={gt`Removes sandbox connections saved on this device that have not been used for this long. Pinned and connected ones stay.`}
+    >
+      <MenuSelectRow
+        label={gt`Remove old connections`}
+        value={retentionDays === null ? gt`Never` : retentionLabel(gt, retentionDays)}
+        actions={[
+          ...choices.map((days) => ({
+            id: String(days),
+            title: retentionLabel(gt, days),
+            state: retentionDays === days ? ("on" as const) : ("off" as const),
+          })),
+          { id: "never", title: gt`Never`, state: retentionDays === null ? "on" : "off" },
+        ]}
+        onSelect={(id) =>
+          void savePreferences({
+            sandboxConnectionRetentionDays: id === "never" ? null : Number(id),
+          })
+        }
+      />
+    </SettingsSection>
   );
 }
 

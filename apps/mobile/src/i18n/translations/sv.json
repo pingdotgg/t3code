@@ -2358,6 +2358,19 @@
   "bae722e02c33e562": [["version"], " · Senaste ", ["latest"]],
   "02d00026151dc9b2": "Uppdatera leverantören på miljöns dator.",
   "028bf979f151d2a6": ["Uppdatera ", ["provider"]],
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Äldre än ", ["count"], " dag"],
+        "other": ["Äldre än ", ["count"], " dagar"]
+      }
+    ]
+  ],
+  "6e5cbcc9f5b1b97d": "Ta bort gamla sandlådeanslutningar",
+  "fb747046b6827934": "Tar bort sandlådeanslutningar som sparats på den här enheten och inte har använts så länge. Fästa och anslutna finns kvar.",
+  "f9f3f5a213e56730": "Aldrig",
   "8a8ff278f0e01f14": "Uppdatera molnmiljöer",
   "27c4ea0622dd8d08": "Inga miljöer anslutna än.",
   "20fb17df3ae85930": "Tryck på + för att lägga till en.",
@@ -7213,6 +7226,7 @@
   "1519e7e4a83d00bb": "Det gick inte att ansluta. Återansluter...",
   "279a88b41264b2ee": "Inställningar för routning av pull requests är inte tillgängliga i den här klienten.",
   "6321741d2a855181": "Den här miljön har ingen sparad anslutningsslutpunkt.",
+  "bd28f7d3d2bdf9c8": "Den här sandlådan har tagits bort. Dess trådar går fortfarande att läsa på den här enheten.",
   "d1e6755c9ba29266": [
     "Den adressen påstår sig vara ",
     ["host"],
@@ -14383,6 +14397,7 @@
   "c1686e1830394685": "Profiler",
   "2852bfd2be032043": "Öppna en profil för att se och ändra dina egna inställningar för den. De sparas av kontrollplanet, så de följer med dig till alla enheter.",
   "6fe4ecb7088b3a50": "This control plane has no profiles yet.",
+  "307bfe7f8e8254f9": "Ta bort gamla anslutningar",
   "81259b9d40148479": "Could not create profile",
   "4a823c3b43732ace": "New profile",
   "9f2514616a437f87": "e.g. api",

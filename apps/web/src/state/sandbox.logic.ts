@@ -380,18 +380,15 @@ export function resolvePreferredNewThreadProjectRef(input: {
  */
 /**
  * Determines whether a deleted sandbox environment can be removed from the connection catalog.
- * Disabled entries and hydrated environments with zero threads are cleaned up automatically;
- * enabled environments that still hold cached threads (or have not hydrated yet) are kept so
- * chat history stays readable with a deleted indicator.
+ * Disabled entries, and enabled ones holding no threads this client knows of, are removed. A
+ * deleted sandbox never connects, so a shell that never loaded means no threads, not unknown.
+ * One still holding cached threads is kept, paused, so its chat history stays readable.
  */
 export function shouldForgetDeletedSandboxEnvironment(input: {
   readonly enabled: boolean;
-  readonly shellLoaded: boolean;
   readonly threadCount: number;
 }): boolean {
-  if (!input.enabled) return true;
-  if (!input.shellLoaded) return false;
-  return input.threadCount === 0;
+  return !input.enabled || input.threadCount === 0;
 }
 
 /**

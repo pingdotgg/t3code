@@ -2375,6 +2375,20 @@
   "bae722e02c33e562": [["version"], " · Última ", ["latest"]],
   "02d00026151dc9b2": "Actualiza este proveedor en la máquina del entorno.",
   "028bf979f151d2a6": ["Actualizar ", ["provider"]],
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Con más de ", ["count"], " día"],
+        "many": ["Con más de ", ["count"], " días"],
+        "other": ["Con más de ", ["count"], " días"]
+      }
+    ]
+  ],
+  "6e5cbcc9f5b1b97d": "Quitar conexiones de sandbox antiguas",
+  "fb747046b6827934": "Quita las conexiones de sandbox guardadas en este dispositivo que no se han usado durante este tiempo. Las fijadas y las conectadas se mantienen.",
+  "f9f3f5a213e56730": "Nunca",
   "8a8ff278f0e01f14": "Actualizar entornos en la nube",
   "27c4ea0622dd8d08": "Aún no hay entornos conectados.",
   "20fb17df3ae85930": "Toca + para añadir una.",
@@ -7249,6 +7263,7 @@
   "1519e7e4a83d00bb": "No se pudo conectar. Reconectando...",
   "279a88b41264b2ee": "Las preferencias de enrutamiento de pull requests no están disponibles en este cliente.",
   "6321741d2a855181": "Este entorno no tiene un endpoint de conexión guardado.",
+  "bd28f7d3d2bdf9c8": "Este sandbox se eliminó. Sus hilos siguen disponibles para leer en este dispositivo.",
   "d1e6755c9ba29266": [
     "Esa dirección dice ser ",
     ["host"],
@@ -14530,6 +14545,7 @@
   "c1686e1830394685": "Perfiles",
   "2852bfd2be032043": "Abre un perfil para ver y cambiar tus propios ajustes para él. Los guarda el plano de control, así que te siguen a todos tus dispositivos.",
   "6fe4ecb7088b3a50": "This control plane has no profiles yet.",
+  "307bfe7f8e8254f9": "Quitar conexiones antiguas",
   "81259b9d40148479": "Could not create profile",
   "4a823c3b43732ace": "New profile",
   "9f2514616a437f87": "e.g. api",

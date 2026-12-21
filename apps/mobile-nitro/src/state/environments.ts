@@ -1,4 +1,5 @@
 import { ConnectionOnboarding } from "@t3tools/client-runtime/connection";
+import { startSandboxConnectionPruning } from "@t3tools/client-runtime/state/connections";
 import { createEnvironmentPresentationAtoms } from "@t3tools/client-runtime/state/presentation";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
@@ -12,11 +13,12 @@ import {
 } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { environmentCatalog } from "./environmentCatalog.ts";
-import { preferencesAtom } from "./preferences.ts";
+import { preferencesAtom, readPreferences } from "./preferences.ts";
 import { appAtomRegistry } from "./registry.ts";
 import { serverEnvironment } from "./server.ts";
 
@@ -67,6 +69,56 @@ export const isDeletedSandboxEnvironmentAtom = Atom.family((environmentId: Envir
 
 export function isDeletedSandboxEnvironment(environmentId: EnvironmentId): boolean {
   return appAtomRegistry.get(isDeletedSandboxEnvironmentAtom(environmentId));
+}
+
+/** Threads this device holds from an environment; a deleted sandbox that never loaded holds none. */
+function localThreadCount(environmentId: EnvironmentId): number {
+  return Option.match(
+    appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot,
+    {
+      onNone: () => 0,
+      onSome: (snapshot) => snapshot.threads.length + snapshot.archivedThreads.length,
+    },
+  );
+}
+
+const deletedSandboxIdsAtom = Atom.make((get): string => {
+  const ids: Array<EnvironmentId> = [];
+  for (const environmentId of get(environmentCatalog.catalogValueAtom).entries.keys()) {
+    if (get(isDeletedSandboxEnvironmentAtom(environmentId))) ids.push(environmentId);
+  }
+  return ids.join("\n");
+}).pipe(Atom.withLabel("nitro:sandbox:deleted-ids"));
+
+/**
+ * Removes this device's sandbox connections older than the preference, and deleted sandboxes'
+ * as they are found (pausing those holding threads), for the app's life.
+ */
+export function startOldSandboxConnectionPruning(): () => void {
+  let retentionDays = readPreferences().sandboxConnectionRetentionDays;
+  return startSandboxConnectionPruning({
+    registry: appAtomRegistry,
+    command: environmentCatalog.pruneStaleSandboxConnections,
+    options: () => ({
+      retentionDays: readPreferences().sandboxConnectionRetentionDays,
+      isGone: isDeletedSandboxEnvironment,
+      hasLocalThreads: (environmentId) => localThreadCount(environmentId) > 0,
+    }),
+    subscribe: (onChange) => {
+      const stopPreferences = appAtomRegistry.subscribe(preferencesAtom, (preferences) => {
+        if (preferences.sandboxConnectionRetentionDays === retentionDays) return;
+        retentionDays = preferences.sandboxConnectionRetentionDays;
+        onChange();
+      });
+      const stopDeleted = appAtomRegistry.subscribe(deletedSandboxIdsAtom, (ids) => {
+        if (ids !== "") onChange();
+      });
+      return () => {
+        stopPreferences();
+        stopDeleted();
+      };
+    },
+  });
 }
 
 export async function forgetDeletedSandboxEnvironment(environmentId: EnvironmentId): Promise<void> {

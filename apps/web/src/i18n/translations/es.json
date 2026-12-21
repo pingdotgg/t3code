@@ -2832,6 +2832,7 @@
   "1519e7e4a83d00bb": "No se pudo conectar. Reconectando...",
   "279a88b41264b2ee": "Las preferencias de enrutamiento de pull requests no están disponibles en este cliente.",
   "6321741d2a855181": "Este entorno no tiene un endpoint de conexión guardado.",
+  "bd28f7d3d2bdf9c8": "Este sandbox se eliminó. Sus hilos siguen disponibles para leer en este dispositivo.",
   "d1e6755c9ba29266": [
     "Esa dirección dice ser ",
     ["host"],
@@ -24232,6 +24233,8 @@
   "9b7c89f999a91a4a": "La aprobación de nuevos dispositivos está desactivada, así que un dispositivo revocado con sesión iniciada en tu cuenta de S3 Connect puede volver a conectarse por sí solo.",
   "af36b7fe2e8d5d9b": "Control plane",
   "6a4179c7bae88893": "Control plane address",
+  "6e5cbcc9f5b1b97d": "Quitar conexiones de sandbox antiguas",
+  "ad6934787c5ea8f3": "Restablecer la eliminación de conexiones de sandbox antiguas",
   "1fadce9b62e9c85a": ["Predeterminado del plano de control (", ["profile"], ")"],
   "d29f134184d3b261": "Predeterminado del plano de control",
   "7f2c72f89e74a282": ["Predeterminado de sbx local (", ["profile"], ")"],
@@ -24263,7 +24266,19 @@
   "5f143a145763508f": "profile",
   "5e903ad8b646ff26": "cambiado",
   "4b41a33da0c2c3f6": "archivo",
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Con más de ", ["count"], " día"],
+        "many": ["Con más de ", ["count"], " días"],
+        "other": ["Con más de ", ["count"], " días"]
+      }
+    ]
+  ],
   "44956ff5c8ae5d77": "Un plano de control de sbxctl (https://…) para gestionar los sandboxes; se abren a través de S3 Connect. Vacío usa el sbx de esta máquina.",
+  "4b21e62478b2eb71": "Quita las conexiones de sandbox guardadas, y los enlaces de este servidor a sandboxes, que no se han usado durante este tiempo. Las fijadas y las conectadas se mantienen.",
   "31df6fd624f5f8b4": "Perfil predeterminado usado en este dispositivo al crear sandboxes a través de este plano de control.",
   "b62b00308852e424": "Perfil predeterminado usado en este dispositivo al crear sandboxes con sbx local.",
   "66d3d4a164c29509": "Asking the control plane…",
@@ -24424,6 +24439,7 @@
   "953e1369c8ca271c": "preguntar antes rebobinar revertir mensaje conservar cambios archivos",
   "3620e276272a6a7b": "sandbox perfil predeterminado anulación",
   "a1c20a8c011e9287": "sandbox perfil predeterminado sbx sbxctl plano de control nube cómputo",
+  "bee375302e926254": "sandbox conexiones antiguas obsoletas quitar limpiar eliminar días enlaces",
   "effc2fd451f5d21b": "máquina entorno predeterminado hilo nuevo iniciar remoto equipo",
   "3fe3ea2336e727a4": "Un entorno aislado privado prepara una corrección. Un responsable la revisa antes de publicarla.",
   "ab96bea8f668f60b": "¿Qué debería hacer S3 Code de otra manera?",

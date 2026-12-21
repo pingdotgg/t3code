@@ -641,6 +641,7 @@ function decodeSettingsFile(
           continueThreadsAfterServerUpdate: false,
           usageHistoryRetentionDays: "unlimited",
           requireConnectDeviceApproval: true,
+          sandboxLinkRetentionDays: null,
           enablePreviewTunnel: false,
           enableAgentBrowserAccess: false,
           enableAgentLinkedEnvironments: false,

@@ -1,8 +1,11 @@
 import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom } from "effect/reactivity";
+import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -14,6 +17,7 @@ import {
   type StoredPullRequestRoutingPermission,
 } from "../connection/pullRequestRoutingPermissions.ts";
 import {
+  type AtomCommand,
   createAtomCommandScheduler,
   createRuntimeCommand,
   environmentSessionGenerationAtom,
@@ -198,6 +202,15 @@ export function createEnvironmentCatalogAtoms<R, E>(
         Effect.flatMap((registry) => registry.setPinned(input.environmentId, input.pinned)),
       ),
   });
+  const pruneStaleSandboxConnections = createRuntimeCommand(runtime, {
+    label: "environment-catalog:prune-stale-sandbox-connections",
+    scheduler: commandScheduler,
+    concurrency: serial,
+    execute: (options: EnvironmentRegistry.PruneSandboxConnectionsOptions) =>
+      EnvironmentRegistry.EnvironmentRegistry.pipe(
+        Effect.flatMap((registry) => registry.pruneStaleSandboxConnections(options)),
+      ),
+  });
   const removeRoute = createRuntimeCommand(runtime, {
     label: "environment-catalog:remove-route",
     scheduler: commandScheduler,
@@ -248,5 +261,58 @@ export function createEnvironmentCatalogAtoms<R, E>(
     checkHttpOrigin,
     setEnabled,
     setPinned,
+    pruneStaleSandboxConnections,
+  };
+}
+
+/** Waits for saved connections to try connecting once, so one still in use counts as connected. */
+const SANDBOX_PRUNE_FIRST_DELAY = Duration.seconds(30);
+const SANDBOX_PRUNE_INTERVAL = Duration.hours(1);
+
+/**
+ * Clears out deleted sandboxes' connections at once, then also removes old ones shortly after
+ * start, hourly, and whenever `subscribe` reports a change. Returns a stop function.
+ */
+export function startSandboxConnectionPruning<E>(input: {
+  readonly registry: AtomRegistry.AtomRegistry;
+  readonly command: AtomCommand<
+    EnvironmentRegistry.PruneSandboxConnectionsOptions,
+    ReadonlyArray<EnvironmentIdType>,
+    E
+  >;
+  readonly options: () => EnvironmentRegistry.PruneSandboxConnectionsOptions;
+  readonly subscribe?: (onChange: () => void) => () => void;
+}): () => void {
+  let started = false;
+  const run = (options: () => EnvironmentRegistry.PruneSandboxConnectionsOptions) =>
+    Effect.suspend(() => input.command.run(input.registry, options())).pipe(
+      Effect.ignoreCause({ log: true }),
+    );
+  const prune = run(input.options);
+  const fibers = new Set<Fiber.Fiber<unknown>>();
+  const fork = (effect: Effect.Effect<unknown>) => {
+    const fiber = Effect.runFork(effect);
+    fibers.add(fiber);
+    fiber.addObserver(() => fibers.delete(fiber));
+  };
+  // The age rule waits: a sandbox still in use has not reconnected yet at start.
+  fork(run(() => ({ ...input.options(), retentionDays: null })));
+  fork(
+    Effect.sleep(SANDBOX_PRUNE_FIRST_DELAY).pipe(
+      Effect.andThen(
+        Effect.sync(() => {
+          started = true;
+        }),
+      ),
+      Effect.andThen(prune.pipe(Effect.repeat(Schedule.spaced(SANDBOX_PRUNE_INTERVAL)))),
+    ),
+  );
+  const unsubscribe = input.subscribe?.(() => {
+    fork(started ? prune : run(() => ({ ...input.options(), retentionDays: null })));
+  });
+  return () => {
+    unsubscribe?.();
+    for (const fiber of fibers) Effect.runFork(Fiber.interrupt(fiber));
+    fibers.clear();
   };
 }

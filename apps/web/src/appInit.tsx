@@ -63,7 +63,7 @@ import { startWorkspaceFocus } from "./lib/workspaceFocus";
 import { startI18n, whenLocaleReady } from "./i18n/runtime";
 import { guardDomAgainstPageTranslation } from "./lib/pageTranslationGuard";
 import { registerOpenFavoriteEditorCommand } from "./components/chat/OpenInPickerShortcut";
-import { sandboxSleepStatesAtom } from "./state/sandbox";
+import { sandboxSleepStatesAtom, startOldSandboxConnectionPruning } from "./state/sandbox";
 import { environmentThreadShells, threadEnvironment } from "./state/threads";
 import { registerThreadMoveRouter } from "./state/threadMove";
 import {
@@ -331,6 +331,7 @@ export function startAppServices(): AppRouter {
   startBrowserChromeThemeSync(router);
   startDefaultThemeAdoption();
   startModelPreferencesMigration();
+  startOldSandboxConnectionPruning();
   startGitHubStarPromptSync();
   startAgentOpenedPreviews();
   if (isElectron) startElectronBrowserHost();

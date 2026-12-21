@@ -24,6 +24,16 @@ export const StoredLastConnectedRoute = Schema.Struct({
 });
 export type StoredLastConnectedRoute = typeof StoredLastConnectedRoute.Type;
 
+/** When a saved environment was added and last connected, in epoch milliseconds. */
+export const StoredConnectionActivity = Schema.Struct({
+  environmentId: EnvironmentId,
+  addedAt: Schema.Number,
+  lastConnectedAt: Schema.optionalKey(Schema.Number),
+  /** `addedAt` is when this device first saw a connection saved before it recorded activity. */
+  estimated: Schema.optionalKey(Schema.Literal(true)),
+});
+export type StoredConnectionActivity = typeof StoredConnectionActivity.Type;
+
 export const ConnectionCatalogDocument = Schema.Struct({
   schemaVersion: Schema.Literal(1),
   targets: Schema.Array(PersistedConnectionTarget),
@@ -42,6 +52,7 @@ export const ConnectionCatalogDocument = Schema.Struct({
     Schema.withDecodingDefaultKey(Effect.succeed([])),
   ),
   lastConnectedRoutes: Schema.optionalKey(Schema.Array(StoredLastConnectedRoute)),
+  connectionActivity: Schema.optionalKey(Schema.Array(StoredConnectionActivity)),
 });
 export type ConnectionCatalogDocument = typeof ConnectionCatalogDocument.Type;
 
@@ -207,6 +218,15 @@ export function removeConnectionFromCatalog(
     pinnedEnvironmentIds: options?.preservePin
       ? next.pinnedEnvironmentIds
       : removeCatalogValue(next.pinnedEnvironmentIds, (value) => value, environmentId),
+    ...(next.connectionActivity === undefined
+      ? {}
+      : {
+          connectionActivity: removeCatalogValue(
+            next.connectionActivity,
+            (value) => value.environmentId,
+            environmentId,
+          ),
+        }),
     ...(next.githubRoutingPermissions === undefined
       ? {}
       : {
@@ -317,6 +337,30 @@ export function putRemoteDpopTokenInCatalog(
       document.remoteDpopTokens,
       (value) => value.environmentId,
       token,
+    ),
+  };
+}
+
+export function connectionActivityFromCatalog(
+  document: ConnectionCatalogDocument,
+): ReadonlyMap<EnvironmentId, StoredConnectionActivity> {
+  return new Map((document.connectionActivity ?? []).map((entry) => [entry.environmentId, entry]));
+}
+
+/** Saves the activity of a registered environment; an environment no route names is skipped. */
+export function setConnectionActivityInCatalog(
+  document: ConnectionCatalogDocument,
+  activity: StoredConnectionActivity,
+): ConnectionCatalogDocument {
+  if (!document.targets.some((target) => target.environmentId === activity.environmentId)) {
+    return document;
+  }
+  return {
+    ...document,
+    connectionActivity: replaceCatalogValue(
+      document.connectionActivity ?? [],
+      (value) => value.environmentId,
+      activity,
     ),
   };
 }

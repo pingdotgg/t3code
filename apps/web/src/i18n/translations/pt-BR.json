@@ -2826,6 +2826,7 @@
   "1519e7e4a83d00bb": "Falha ao conectar. Reconectando...",
   "279a88b41264b2ee": "As preferências de roteamento de pull requests não estão disponíveis neste cliente.",
   "6321741d2a855181": "Este ambiente não tem um endpoint de conexão salvo.",
+  "bd28f7d3d2bdf9c8": "Este sandbox foi excluído. Os threads dele continuam legíveis neste dispositivo.",
   "d1e6755c9ba29266": [
     "Esse endereço afirma ser ",
     ["host"],
@@ -24237,6 +24238,8 @@
   "9b7c89f999a91a4a": "A aprovação de novos dispositivos está desativada, então um dispositivo revogado conectado à sua conta S3 Connect pode se conectar novamente sozinho.",
   "af36b7fe2e8d5d9b": "Control plane",
   "6a4179c7bae88893": "Control plane address",
+  "6e5cbcc9f5b1b97d": "Remover conexões de sandbox antigas",
+  "ad6934787c5ea8f3": "Redefinir a remoção de conexões de sandbox antigas para o padrão",
   "1fadce9b62e9c85a": ["Padrão do plano de controle (", ["profile"], ")"],
   "d29f134184d3b261": "Padrão do plano de controle",
   "7f2c72f89e74a282": ["Padrão do sbx local (", ["profile"], ")"],
@@ -24268,7 +24271,19 @@
   "5f143a145763508f": "profile",
   "5e903ad8b646ff26": "alterado",
   "4b41a33da0c2c3f6": "arquivo",
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Com mais de ", ["count"], " dia"],
+        "many": ["Com mais de ", ["count"], " dias"],
+        "other": ["Com mais de ", ["count"], " dias"]
+      }
+    ]
+  ],
   "44956ff5c8ae5d77": "Um plano de controle do sbxctl (https://…) para gerenciar os sandboxes; eles abrem pelo S3 Connect. Vazio usa o sbx desta máquina.",
+  "4b21e62478b2eb71": "Remove as conexões de sandbox salvas, e os links deste servidor para sandboxes, que não foram usadas por esse tempo. As fixadas e as conectadas permanecem.",
   "31df6fd624f5f8b4": "Perfil padrão usado neste dispositivo ao criar sandboxes por meio deste plano de controle.",
   "b62b00308852e424": "Perfil padrão usado neste dispositivo ao criar sandboxes com o sbx local.",
   "66d3d4a164c29509": "Asking the control plane…",
@@ -24429,6 +24444,7 @@
   "953e1369c8ca271c": "perguntar antes voltar reverter mensagem manter alterações arquivos",
   "3620e276272a6a7b": "sandbox perfil padrão substituição",
   "a1c20a8c011e9287": "sandbox perfil padrão sbx sbxctl plano de controle nuvem computação",
+  "bee375302e926254": "sandbox conexões antigas obsoletas remover limpar dias links",
   "effc2fd451f5d21b": "máquina ambiente padrão nova thread iniciar remoto computador",
   "3fe3ea2336e727a4": "Um sandbox privado prepara uma correção. Um responsável a revisa antes da publicação.",
   "ab96bea8f668f60b": "O que o S3 Code deveria fazer diferente?",

@@ -121,6 +121,19 @@ export const SidebarAutoSettleAfterDays = Schema.Number.check(
 );
 export type SidebarAutoSettleAfterDays = typeof SidebarAutoSettleAfterDays.Type;
 const DEFAULT_SIDEBAR_AUTO_SETTLE_AFTER_DAYS: SidebarAutoSettleAfterDays = 7;
+const MIN_SANDBOX_CONNECTION_RETENTION_DAYS = 1;
+const MAX_SANDBOX_CONNECTION_RETENTION_DAYS = 365;
+/** Days a sandbox connection may go unused before it is removed. Null keeps them all. */
+export const SandboxConnectionRetentionDays = Schema.NullOr(
+  Schema.Int.check(
+    Schema.isBetween({
+      minimum: MIN_SANDBOX_CONNECTION_RETENTION_DAYS,
+      maximum: MAX_SANDBOX_CONNECTION_RETENTION_DAYS,
+    }),
+  ),
+);
+export type SandboxConnectionRetentionDays = typeof SandboxConnectionRetentionDays.Type;
+export const DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS: SandboxConnectionRetentionDays = 3;
 
 export const MAX_SNOOZE_PRESET_MINUTES = 30 * 24 * 60;
 export const MAX_SNOOZE_PRESETS = 8;
@@ -694,6 +707,10 @@ export const ClientSettingsSchema = Schema.Struct({
   sandboxControlPlaneUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   // Preferred sandbox profile name when using a control plane. "" follows the control plane's default.
   sandboxDefaultProfile: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
+  // This device's saved sandbox connections unused this long are removed.
+  sandboxConnectionRetentionDays: SandboxConnectionRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS)),
+  ),
 });
 export type ClientSettings = typeof ClientSettingsSchema.Type;
 export type ClientSettingsPatch = Partial<ClientSettings>;
@@ -1556,6 +1573,10 @@ export const ServerSettings = Schema.Struct({
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
   ),
+  /** Links to sandboxes unused this long are removed from this server. */
+  sandboxLinkRetentionDays: SandboxConnectionRetentionDays.pipe(
+    Schema.withDecodingDefault(Effect.succeed(DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS)),
+  ),
 
   enableAgentBrowserAccess: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(true))),
   /** Allow agents to see and call linked-environment tools (and receive linked-environment instructions). */
@@ -2386,6 +2407,7 @@ export const ServerSettingsPatch = Schema.Struct({
   continueThreadsAfterServerUpdate: Schema.optionalKey(Schema.Boolean),
   keepAwakeWhileAgentsWork: Schema.optionalKey(Schema.Boolean),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
+  sandboxLinkRetentionDays: Schema.optionalKey(SandboxConnectionRetentionDays),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enableAgentLinkedEnvironments: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),

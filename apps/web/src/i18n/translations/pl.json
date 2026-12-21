@@ -3482,6 +3482,7 @@
   "1519e7e4a83d00bb": "Nie udało się połączyć. Ponowne łączenie...",
   "279a88b41264b2ee": "Preferencje routingu pull requestów są niedostępne w tym kliencie.",
   "6321741d2a855181": "To środowisko nie ma zapisanego punktu końcowego połączenia.",
+  "bd28f7d3d2bdf9c8": "Ten sandbox został usunięty. Jego wątki nadal można czytać na tym urządzeniu.",
   "d1e6755c9ba29266": [
     "Ten adres podaje się za ",
     ["host"],
@@ -25925,6 +25926,8 @@
   "9b7c89f999a91a4a": "Zatwierdzanie nowych urządzeń jest wyłączone, więc odwołane urządzenie zalogowane do Twojego konta S3 Connect może połączyć się ponownie samodzielnie.",
   "af36b7fe2e8d5d9b": "Control plane",
   "6a4179c7bae88893": "Control plane address",
+  "6e5cbcc9f5b1b97d": "Usuwaj stare połączenia z sandboxami",
+  "ad6934787c5ea8f3": "Przywróć domyślne usuwanie starych połączeń z sandboxami",
   "1fadce9b62e9c85a": ["Domyślny profil płaszczyzny sterowania (", ["profile"], ")"],
   "d29f134184d3b261": "Domyślny profil płaszczyzny sterowania",
   "7f2c72f89e74a282": ["Domyślny profil lokalnego sbx (", ["profile"], ")"],
@@ -25956,7 +25959,20 @@
   "5f143a145763508f": "profile",
   "5e903ad8b646ff26": "zmienione",
   "4b41a33da0c2c3f6": "plik",
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Starsze niż ", ["count"], " dzień"],
+        "few": ["Starsze niż ", ["count"], " dni"],
+        "many": ["Starsze niż ", ["count"], " dni"],
+        "other": ["Starsze niż ", ["count"], " dnia"]
+      }
+    ]
+  ],
   "44956ff5c8ae5d77": "Płaszczyzna sterowania sbxctl (https://…) do zarządzania piaskownicami; otwierają się przez S3 Connect. Puste używa sbx na tym komputerze.",
+  "4b21e62478b2eb71": "Usuwa zapisane połączenia z sandboxami oraz linki tego serwera do sandboxów, które nie były używane przez ten czas. Przypięte i połączone zostają.",
   "31df6fd624f5f8b4": "Domyślny profil używany na tym urządzeniu podczas tworzenia piaskownic przez tę płaszczyznę sterowania.",
   "b62b00308852e424": "Domyślny profil używany na tym urządzeniu podczas tworzenia piaskownic z lokalnym sbx.",
   "66d3d4a164c29509": "Asking the control plane…",
@@ -26117,6 +26133,7 @@
   "953e1369c8ca271c": "pytaj przed przewiń cofnij wiadomość zachowaj zmiany pliki",
   "3620e276272a6a7b": "sandbox piaskownica domyślny profil nadpisanie",
   "a1c20a8c011e9287": "piaskownica sandbox domyślny profil sbx sbxctl płaszczyzna sterowania chmura obliczenia",
+  "bee375302e926254": "sandbox połączenia stare nieaktualne usuń wyczyść dni linki",
   "effc2fd451f5d21b": "domyślna maszyna środowisko nowy wątek start zdalny komputer",
   "3fe3ea2336e727a4": "Poprawka powstaje w prywatnej piaskownicy. Przed publikacją sprawdza ją opiekun projektu.",
   "ab96bea8f668f60b": "Co S3 Code powinien robić inaczej?",

@@ -6,6 +6,7 @@ import {
   StoredOrchestrationShellSnapshot,
   StoredOrchestrationThreadSnapshot,
   decodeOrDiscardOrchestrationCache,
+  connectionActivityFromCatalog,
   lastConnectedRoutesFromCatalog,
   putRemoteDpopTokenInCatalog,
   registerConnectionInCatalog,
@@ -14,6 +15,7 @@ import {
   removeConnectionFromCatalog,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setConnectionActivityInCatalog,
   setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
   replaceCatalogValue,
@@ -799,6 +801,10 @@ export const layer = Layer.effectContext(
         Effect.map(lastConnectedRoutesFromCatalog),
         Effect.mapError((cause) => persistenceError("list-targets", cause)),
       ),
+      listActivity: catalog.read.pipe(
+        Effect.map(connectionActivityFromCatalog),
+        Effect.mapError((cause) => persistenceError("list-targets", cause)),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
@@ -849,6 +855,11 @@ export const layer = Layer.effectContext(
           .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
           .pipe(Effect.mapError((cause) => persistenceError("set-connection-routes", cause)));
       }),
+      setActivity: Effect.fn("Persistence.ConnectionRegistrationStore.setActivity")((activity) =>
+        catalog
+          .update((document) => setConnectionActivityInCatalog(document, activity))
+          .pipe(Effect.mapError((cause) => persistenceError("set-connection-routes", cause))),
+      ),
     });
     const profileStore = ProfileStore.make({
       get: (connectionId) =>

@@ -162,6 +162,7 @@ describe("decodePreferences", () => {
         breakdown: "time",
       },
       sandboxNameScript: "latin",
+      sandboxConnectionRetentionDays: 7,
     } as const;
     expect(decodePreferences(encodePreferences(preferences))).toEqual(preferences);
   });

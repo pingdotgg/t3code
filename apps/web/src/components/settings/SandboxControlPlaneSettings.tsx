@@ -2,18 +2,24 @@ import { useAtomValue } from "@effect/atom-react";
 import { collectSandboxProviders } from "@t3tools/client-runtime/state/sandbox-logic";
 import type { EnvironmentId, SandboxProfileSetting, SandboxStatusResult } from "@t3tools/contracts";
 import {
+  DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
+  type SandboxConnectionRetentionDays,
+} from "@t3tools/contracts/settings";
+import {
   validateProfileName,
   validateSandboxProviderName,
 } from "@t3tools/shared/sandbox/controlPlane";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { T, useGT, Var } from "gt-react";
+import { part, plural, T, useGT, Var } from "gt-react";
 import { useState } from "react";
 
 import {
   getClientSettings,
   updateClientSettings,
   useClientSettings,
+  usePrimarySettingsAvailable,
+  useUpdatePrimarySettings,
 } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
 import {
@@ -61,6 +67,7 @@ export function SandboxControlPlaneSettings({
   };
   return (
     <>
+      <SandboxConnectionRetentionRow />
       <SettingsRow
         title={gt`Control plane`}
         description={
@@ -90,6 +97,82 @@ export function SandboxControlPlaneSettings({
         <LocalSandboxDefaultProfile environmentId={environmentId} />
       ) : null}
     </>
+  );
+}
+
+const RETENTION_DAY_CHOICES = [1, 3, 7, 14, 30] as const;
+const RETENTION_OFF = "off";
+
+function retentionLabel(gt: ReturnType<typeof useGT>, count: number) {
+  return gt`${plural(
+    { count },
+    {
+      one: part`Older than ${{ count }} day`,
+      other: part`Older than ${{ count }} days`,
+    },
+  )}`;
+}
+
+/**
+ * How old a sandbox connection may get before it is removed: this device's saved connections,
+ * and the links this app's own server keeps to sandboxes.
+ */
+function SandboxConnectionRetentionRow() {
+  const gt = useGT();
+  const retentionDays = useClientSettings((settings) => settings.sandboxConnectionRetentionDays);
+  const primaryAvailable = usePrimarySettingsAvailable();
+  const updatePrimarySettings = useUpdatePrimarySettings();
+  const choices: ReadonlyArray<number> =
+    retentionDays === null ||
+    (RETENTION_DAY_CHOICES as ReadonlyArray<number>).includes(retentionDays)
+      ? RETENTION_DAY_CHOICES
+      : [...RETENTION_DAY_CHOICES, retentionDays].sort((a, b) => a - b);
+  const set = (next: SandboxConnectionRetentionDays) => {
+    void updateClientSettings({ sandboxConnectionRetentionDays: next });
+    if (primaryAvailable) updatePrimarySettings({ sandboxLinkRetentionDays: next });
+  };
+  return (
+    <SettingsRow
+      id="sandbox-connection-retention"
+      title={gt`Remove old sandbox connections`}
+      description={
+        <T>
+          Removes saved sandbox connections, and this server&apos;s links to sandboxes, that have
+          not been used for this long. Pinned and connected ones stay.
+        </T>
+      }
+      resetAction={
+        retentionDays !== DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS ? (
+          <SettingResetButton
+            ariaLabel={gt`Reset old sandbox connection removal to default`}
+            onClick={() => set(DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS)}
+          />
+        ) : null
+      }
+      control={
+        <Select
+          value={retentionDays === null ? RETENTION_OFF : String(retentionDays)}
+          onValueChange={(next) => {
+            if (typeof next !== "string") return;
+            set(next === RETENTION_OFF ? null : Number(next));
+          }}
+        >
+          <SelectTrigger size="sm" aria-label={gt`Remove old sandbox connections`}>
+            <SelectValue>
+              {retentionDays === null ? gt`Never` : retentionLabel(gt, retentionDays)}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {choices.map((days) => (
+              <SelectItem key={days} value={String(days)}>
+                {retentionLabel(gt, days)}
+              </SelectItem>
+            ))}
+            <SelectItem value={RETENTION_OFF}>{gt`Never`}</SelectItem>
+          </SelectPopup>
+        </Select>
+      }
+    />
   );
 }
 

@@ -3,6 +3,13 @@ import * as Schema from "effect/Schema";
 export const SANDBOX_CREATED_BY_TAG_KEY = "created-by";
 export const SANDBOX_CREATED_BY_TAG_VALUE = "t3";
 
+/** `<name>` from a label of the form `sbx <name>` or `sbx-<name>`, which names a sandbox's machine. */
+export function sandboxNameFromLabel(label: string): string | null {
+  const match = /^sbx(?:\s+|-)(.+)$/i.exec(label.trim());
+  const name = match?.[1]?.trim();
+  return name && name.length > 0 ? name : null;
+}
+
 export const SandboxState = Schema.Literals(["awake", "asleep"]);
 export type SandboxState = typeof SandboxState.Type;
 

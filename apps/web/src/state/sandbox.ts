@@ -1,4 +1,5 @@
 import { canWakeDisconnectedSandbox } from "@t3tools/client-runtime/state/sandbox-logic";
+import { startSandboxConnectionPruning } from "@t3tools/client-runtime/state/connections";
 import {
   EnvironmentSupervisor,
   RelayConnectionRegistration,
@@ -65,7 +66,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useLocalStorage, writeLocalStorageValue } from "../hooks/useLocalStorage";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { Atom, type AtomRegistry } from "effect/reactivity";
 import { useAtomValue } from "@effect/atom-react";
 import { getMessages, msg } from "gt-react";
 import { useEffect } from "react";
@@ -77,7 +78,12 @@ import { environmentCatalog } from "../connection/catalog";
 import { connectPairing, connectSshEnvironment } from "../connection/onboarding";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { displaySandboxName } from "@t3tools/shared/sandbox/sandboxNames";
-import { getClientSettings, updateClientSettings, useClientSettings } from "../hooks/useSettings";
+import {
+  getClientSettings,
+  subscribeClientSettings,
+  updateClientSettings,
+  useClientSettings,
+} from "../hooks/useSettings";
 import { newProjectId } from "../lib/utils";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readProjects, readThreadShells, waitForProject } from "./entities";
@@ -464,33 +470,32 @@ function recordDeletedSandboxEnvironmentIds(environmentIds: Iterable<Environment
   );
 }
 
+/**
+ * Threads this client holds from an environment, cached or live. A deleted sandbox never
+ * connects, so a shell that never loaded holds none.
+ */
+function localThreadCount(environmentId: EnvironmentId): number {
+  return Option.match(
+    appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot,
+    {
+      onNone: () => 0,
+      onSome: (snapshot) => snapshot.threads.length + snapshot.archivedThreads.length,
+    },
+  );
+}
+
 function filterForgettableDeletedSandboxIds(
   environmentIds: ReadonlyArray<EnvironmentId>,
   catalogEntries: ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>,
 ): EnvironmentId[] {
-  const forgettable: EnvironmentId[] = [];
-  for (const environmentId of environmentIds) {
+  return environmentIds.filter((environmentId) => {
     const entry = catalogEntries.get(environmentId);
-    if (!entry || entry.target._tag === "PrimaryConnectionTarget") continue;
-    const shellResult = appAtomRegistry.get(environmentShell.stateAtom(environmentId));
-    const shellLoaded = AsyncResult.isSuccess(shellResult);
-    const threadCount = shellLoaded
-      ? Option.match(shellResult.value.snapshot, {
-          onNone: () => 0,
-          onSome: (snapshot) => snapshot.threads.length + snapshot.archivedThreads.length,
-        })
-      : 0;
-    if (
-      shouldForgetDeletedSandboxEnvironment({
-        enabled: entry.enabled,
-        shellLoaded,
-        threadCount,
-      })
-    ) {
-      forgettable.push(environmentId);
-    }
-  }
-  return forgettable;
+    if (!entry || entry.target._tag === "PrimaryConnectionTarget") return false;
+    return shouldForgetDeletedSandboxEnvironment({
+      enabled: entry.enabled,
+      threadCount: localThreadCount(environmentId),
+    });
+  });
 }
 
 function forgetDeletedSandboxEnvironments(environmentIds: ReadonlyArray<EnvironmentId>): void {
@@ -787,6 +792,8 @@ export const sandboxEnvironment = {
                 recordDeletedSandboxEnvironmentIds(retainedDeletedIds);
               }
               forgetDeletedSandboxEnvironments(forgettableIds);
+              // Pauses the retained ones, so they stop retrying a sandbox that is gone.
+              if (retainedDeletedIds.length > 0) pruneSandboxConnectionsNow();
               if (entries.size > 0) {
                 const validCatalogIds = new Set(entries.keys());
                 prunePersistedSandboxIds(forgettableIds, validCatalogIds);
@@ -2878,4 +2885,42 @@ export async function connectAndPrepareSandboxEnvironment(
     sandboxName,
     sandboxWorkdir: connection.sandboxWorkdir,
   };
+}
+
+function sandboxConnectionPruneOptions() {
+  const hostEnvironmentId = appAtomRegistry.get(sandboxHostEnvironmentIdAtom);
+  return {
+    retentionDays: getClientSettings().sandboxConnectionRetentionDays,
+    sandboxIds: appAtomRegistry.get(persistedSandboxIdsAtom),
+    isGone: isDeletedSandboxEnvironment,
+    hasLocalThreads: (environmentId: EnvironmentId) => localThreadCount(environmentId) > 0,
+    ...(hostEnvironmentId === null ? {} : { keep: new Set([hostEnvironmentId]) }),
+  };
+}
+
+/** Removes deleted and old sandbox connections now, pausing deleted ones that hold threads. */
+function pruneSandboxConnectionsNow(): void {
+  void runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.pruneStaleSandboxConnections,
+    sandboxConnectionPruneOptions(),
+    { reportFailure: false, reportDefect: false },
+  );
+}
+
+/** Removes this device's sandbox connections older than the setting, for the page's life. */
+export function startOldSandboxConnectionPruning(): () => void {
+  let retentionDays = getClientSettings().sandboxConnectionRetentionDays;
+  return startSandboxConnectionPruning({
+    registry: appAtomRegistry,
+    command: environmentCatalog.pruneStaleSandboxConnections,
+    options: sandboxConnectionPruneOptions,
+    subscribe: (onChange) =>
+      subscribeClientSettings(() => {
+        const next = getClientSettings().sandboxConnectionRetentionDays;
+        if (next === retentionDays) return;
+        retentionDays = next;
+        onChange();
+      }),
+  });
 }

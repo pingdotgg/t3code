@@ -132,6 +132,10 @@ vi.mock("../connection/catalog", async () => {
             registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
           }),
       },
+      pruneStaleSandboxConnections: {
+        label: "prune",
+        run: () => E.succeed([]),
+      },
       remove: {
         label: "remove",
         run: (_registry: unknown, environmentId: EnvironmentId) =>
@@ -547,6 +551,36 @@ describe("sandboxes in direct mode", () => {
     expect(mocks.removedEnvironments).toEqual([envEmpty]);
     expect(isDeletedSandboxEnvironment(envEmpty)).toBe(false);
     expect(mocks.preferences.sandboxEnvironments).toEqual({ [envWithArchived]: "archived-box" });
+  });
+
+  it("drops deleted sandboxes that never loaded a shell, and keeps ones holding threads", async () => {
+    const neverLoaded = EnvironmentId.make("sbx-never-loaded");
+    const withThreads = EnvironmentId.make("sbx-with-threads");
+    const entry = (environmentId: EnvironmentId, name: string) => ({
+      profile: Option.none(),
+      alternateRoutes: [],
+      enabled: true,
+      target: { _tag: "RelayConnectionTarget", environmentId, label: `sbx ${name}` },
+    });
+    mocks.catalogEntries.set(neverLoaded, entry(neverLoaded, "gone-box"));
+    mocks.catalogEntries.set(withThreads, entry(withThreads, "history-box"));
+    registry().set(mocks.catalogAtom, { entries: new Map(mocks.catalogEntries) });
+    mocks.shellSnapshots.set(withThreads, {
+      threads: [{ id: ThreadId.make("t-1"), projectId: ProjectId.make("p1") }],
+      archivedThreads: [],
+    });
+    mocks.fetch.mockImplementation(async (_url: string, init: RequestInit) =>
+      String(init.body).includes('"profile","ls"')
+        ? called(0, JSON.stringify({ defaultProfile: "team", profiles: [{ name: "team" }] }))
+        : called(0, JSON.stringify([])),
+    );
+
+    await settle(sandboxStatusAtom(CONTROL_PLANE_SANDBOX_HOST));
+    await vi.waitFor(() => {
+      expect(mocks.removedEnvironments).toEqual([neverLoaded]);
+      expect(mocks.preferences.deletedSandboxEnvironmentIds).toEqual([withThreads]);
+    });
+    expect(isDeletedSandboxEnvironment(withThreads)).toBe(true);
   });
 
   it("reconciles relay sandboxes by s3EnvironmentId and persists discovered names", async () => {

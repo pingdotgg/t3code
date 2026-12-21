@@ -18,7 +18,12 @@ import {
   PullRequestMergeMethod,
   SidebarProjectGroupingMode,
 } from "@t3tools/contracts";
-import { SandboxNameScript, ToolCallVisibility } from "@t3tools/contracts/settings";
+import {
+  DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
+  SandboxConnectionRetentionDays,
+  SandboxNameScript,
+  ToolCallVisibility,
+} from "@t3tools/contracts/settings";
 import {
   DEFAULT_USAGE_PAGE_PREFERENCES,
   UsagePagePreferences,
@@ -318,6 +323,8 @@ const Preferences = Schema.Struct({
   usageLimitsShowUsed: Schema.Boolean,
   usagePagePreferences: UsagePagePreferences,
   sandboxNameScript: SandboxNameScript,
+  /** Days a saved sandbox connection may go unused before it is removed; null keeps them. */
+  sandboxConnectionRetentionDays: SandboxConnectionRetentionDays,
 });
 export type Preferences = typeof Preferences.Type;
 
@@ -376,6 +383,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   usageLimitsShowUsed: false,
   usagePagePreferences: DEFAULT_USAGE_PAGE_PREFERENCES,
   sandboxNameScript: "latin",
+  sandboxConnectionRetentionDays: DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
 };
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
@@ -631,6 +639,11 @@ export function decodePreferences(raw: string | undefined): Preferences {
       SandboxNameScript,
       record.sandboxNameScript,
       DEFAULT_PREFERENCES.sandboxNameScript,
+    ),
+    sandboxConnectionRetentionDays: fieldOr(
+      SandboxConnectionRetentionDays,
+      record.sandboxConnectionRetentionDays,
+      DEFAULT_PREFERENCES.sandboxConnectionRetentionDays,
     ),
   };
 }

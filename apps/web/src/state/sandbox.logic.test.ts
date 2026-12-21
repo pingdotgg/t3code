@@ -881,34 +881,9 @@ describe("formatSandboxDisplayLabel", () => {
   });
 
   it("retains deleted sandbox catalog entries that still hold chats", () => {
-    expect(
-      shouldForgetDeletedSandboxEnvironment({
-        enabled: false,
-        shellLoaded: false,
-        threadCount: 3,
-      }),
-    ).toBe(true);
-    expect(
-      shouldForgetDeletedSandboxEnvironment({
-        enabled: true,
-        shellLoaded: false,
-        threadCount: 0,
-      }),
-    ).toBe(false);
-    expect(
-      shouldForgetDeletedSandboxEnvironment({
-        enabled: true,
-        shellLoaded: true,
-        threadCount: 0,
-      }),
-    ).toBe(true);
-    expect(
-      shouldForgetDeletedSandboxEnvironment({
-        enabled: true,
-        shellLoaded: true,
-        threadCount: 2,
-      }),
-    ).toBe(false);
+    expect(shouldForgetDeletedSandboxEnvironment({ enabled: false, threadCount: 3 })).toBe(true);
+    expect(shouldForgetDeletedSandboxEnvironment({ enabled: true, threadCount: 0 })).toBe(true);
+    expect(shouldForgetDeletedSandboxEnvironment({ enabled: true, threadCount: 2 })).toBe(false);
   });
 
   it("determines whether settling a thread should put its sandbox to sleep", () => {

@@ -9,6 +9,7 @@ import {
 import {
   ConnectionCatalogDocument,
   EMPTY_CONNECTION_CATALOG_DOCUMENT,
+  connectionActivityFromCatalog,
   lastConnectedRoutesFromCatalog,
   Persistence,
   putRemoteDpopTokenInCatalog,
@@ -19,6 +20,7 @@ import {
   replaceCatalogValue,
   setConnectionEnabledInCatalog,
   setConnectionPinnedInCatalog,
+  setConnectionActivityInCatalog,
   setLastConnectedRouteInCatalog,
   setRoutesInCatalog,
 } from "@t3tools/client-runtime/platform";
@@ -140,6 +142,10 @@ export const layer = Layer.effectContext(
         Effect.map(lastConnectedRoutesFromCatalog),
         Effect.mapError(targetError("list-targets")),
       ),
+      listActivity: catalog.read.pipe(
+        Effect.map(connectionActivityFromCatalog),
+        Effect.mapError(targetError("list-targets")),
+      ),
     });
     const registrationStore = Persistence.ConnectionRegistrationStore.of({
       register: Effect.fn("Persistence.ConnectionRegistrationStore.register")(
@@ -180,6 +186,11 @@ export const layer = Layer.effectContext(
       )((environmentId, routeId) =>
         catalog
           .update((document) => setLastConnectedRouteInCatalog(document, environmentId, routeId))
+          .pipe(Effect.mapError(targetError("set-connection-routes"))),
+      ),
+      setActivity: Effect.fn("Persistence.ConnectionRegistrationStore.setActivity")((activity) =>
+        catalog
+          .update((document) => setConnectionActivityInCatalog(document, activity))
           .pipe(Effect.mapError(targetError("set-connection-routes"))),
       ),
     });

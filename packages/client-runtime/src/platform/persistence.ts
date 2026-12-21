@@ -15,6 +15,7 @@ import { MarkedText } from "../errors/translatable.ts";
 import type { ConnectionRegistration } from "../connection/catalog.ts";
 import type { DeferredShellSnapshot } from "../state/shellPullRequests.ts";
 import type { ConnectionTarget, PersistedConnectionTarget } from "../connection/model.ts";
+import type { StoredConnectionActivity } from "./storageDocument.ts";
 import type { ShellCacheOrigin } from "./orchestrationCache.ts";
 
 export type { ShellCacheOrigin };
@@ -65,6 +66,10 @@ export class ConnectionTargetStore extends Context.Service<
       ReadonlyMap<EnvironmentId, string>,
       ConnectionPersistenceError
     >;
+    readonly listActivity: Effect.Effect<
+      ReadonlyMap<EnvironmentId, StoredConnectionActivity>,
+      ConnectionPersistenceError
+    >;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionTargetStore") {}
 
@@ -102,6 +107,9 @@ export class ConnectionRegistrationStore extends Context.Service<
     readonly setLastConnectedRoute: (
       environmentId: EnvironmentId,
       routeId: string | null,
+    ) => Effect.Effect<void, ConnectionPersistenceError>;
+    readonly setActivity: (
+      activity: StoredConnectionActivity,
     ) => Effect.Effect<void, ConnectionPersistenceError>;
   }
 >()("@t3tools/client-runtime/platform/persistence/ConnectionRegistrationStore") {}

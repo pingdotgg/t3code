@@ -40,6 +40,7 @@ import * as Connectivity from "../src/connection/connectivity.ts";
 import * as ConnectionWakeups from "../src/connection/wakeups.ts";
 import * as ClientCapabilities from "../src/platform/capabilities.ts";
 import * as Persistence from "../src/platform/persistence.ts";
+import type { StoredConnectionActivity } from "../src/platform/storageDocument.ts";
 import * as PlatformConnectionSource from "../src/platform/source.ts";
 import type { AppStateSource } from "../src/rpc/backgroundActivity.ts";
 import { EnvironmentQueryStore } from "../src/state/queryPersistence.ts";
@@ -60,6 +61,7 @@ export interface InMemoryStorage {
   readonly removedEnvs: Set<EnvironmentId>;
   readonly pinnedEnvs: Set<EnvironmentId>;
   readonly lastConnectedRoutes: Map<EnvironmentId, string>;
+  readonly connectionActivity: Map<EnvironmentId, StoredConnectionActivity>;
   readonly awaitLastConnectedRoute: (
     environmentId: EnvironmentId,
     expectedRouteId: string | undefined,
@@ -139,6 +141,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
   const removedEnvs = new Set<EnvironmentId>();
   const pinnedEnvs = new Set<EnvironmentId>();
   const lastConnectedRoutes = new Map<EnvironmentId, string>();
+  const connectionActivity = new Map<EnvironmentId, StoredConnectionActivity>();
   const lastConnectedRouteWaiters = new Set<() => void>();
   const notifyLastConnectedRouteWaiters = () => {
     for (const notify of lastConnectedRouteWaiters) notify();
@@ -188,6 +191,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
     removedEnvs,
     pinnedEnvs,
     lastConnectedRoutes,
+    connectionActivity,
     awaitLastConnectedRoute,
     profiles,
     credentials,
@@ -216,6 +220,9 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
           listPinned: Effect.sync(() => Array.from(pinnedEnvs)),
           listLastConnectedRoutes: Effect.sync(
             () => new Map<EnvironmentId, string>(lastConnectedRoutes),
+          ),
+          listActivity: Effect.sync(
+            () => new Map<EnvironmentId, StoredConnectionActivity>(connectionActivity),
           ),
         }),
       );
@@ -309,6 +316,7 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
             disabledEnvs.delete(environmentId);
             dpopTokens.delete(environmentId);
             lastConnectedRoutes.delete(environmentId);
+            connectionActivity.delete(environmentId);
             removedEnvs.add(environmentId);
             if (options?.preservePin !== true) {
               pinnedEnvs.delete(environmentId);
@@ -338,6 +346,12 @@ export const makeInMemoryStorage = (): InMemoryStorage => {
               if (routes.some((route) => connectionRouteId(route) === routeId)) {
                 lastConnectedRoutes.set(environmentId, routeId);
                 notifyLastConnectedRouteWaiters();
+              }
+            }),
+          setActivity: (activity) =>
+            Effect.sync(() => {
+              if (targetsByEnv.has(activity.environmentId)) {
+                connectionActivity.set(activity.environmentId, activity);
               }
             }),
         }),

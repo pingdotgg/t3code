@@ -6,6 +6,7 @@ import {
   type SandboxProfileInfo,
   type SandboxProfileProvider,
   type SandboxStatusResult,
+  sandboxNameFromLabel,
 } from "@t3tools/contracts";
 import {
   mergeSandboxProviders,
@@ -494,13 +495,6 @@ function catalogEntryHasHttpOrigin(entry: ConnectionCatalogEntry, httpBaseUrl: s
   );
 }
 
-/** Extracts `<name>` from a catalog label prefixed with `sbx <name>` or `sbx-<name>`. */
-function extractSandboxNameFromLabel(label: string): string | null {
-  const match = /^sbx(?:\s+|-)(.+)$/i.exec(label.trim());
-  const name = match?.[1]?.trim();
-  return name && name.length > 0 ? name : null;
-}
-
 /** All catalog labels that identify a sandbox (`<name>`, `sbx <name>`, `sbx-<name>`, SSH host, Tailscale host). */
 export function sandboxLabelsForEntry(
   sandbox: Pick<SandboxEntry, "name" | "sshHost"> & {
@@ -552,11 +546,11 @@ export function extractSandboxNameFromCatalogEntry(entry: ConnectionCatalogEntry
   }
 
   for (const profile of catalogEntryProfiles(entry)) {
-    const extracted = extractSandboxNameFromLabel(profile.label);
+    const extracted = sandboxNameFromLabel(profile.label);
     if (extracted !== null) return extracted;
   }
 
-  return extractSandboxNameFromLabel(entry.target.label);
+  return sandboxNameFromLabel(entry.target.label);
 }
 
 /**

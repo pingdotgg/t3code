@@ -2,6 +2,7 @@ import { routineSpan } from "@t3tools/shared/routineSpan";
 import { msg } from "gt-i18n";
 import { translatableDetail } from "../errors/translatable.ts";
 import { EnvironmentId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
@@ -38,6 +39,8 @@ import type {
 } from "./model.ts";
 import { ConnectionBlockedError } from "./model.ts";
 import * as Persistence from "../platform/persistence.ts";
+import type { StoredConnectionActivity } from "../platform/storageDocument.ts";
+import { selectStaleSandboxConnections } from "./sandboxPruning.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as ConnectionWakeups from "./wakeups.ts";
@@ -95,6 +98,28 @@ export class PlatformEnvironmentRemovalError extends Schema.TaggedError<Platform
   override get message(): string {
     return `Platform-managed environment ${this.environmentId} cannot be removed.`;
   }
+}
+
+/** Stops a deleted sandbox's connection retrying while its threads stay readable here. */
+const DELETED_SANDBOX_PAUSE = new ConnectionBlockedError({
+  reason: "unsupported",
+  ...translatableDetail(msg("This sandbox was deleted. Its threads stay readable on this device.")),
+});
+
+/** A connection's last use is saved at most this often while it stays connected. */
+const ACTIVITY_WRITE_INTERVAL_MS = 60 * 60 * 1000;
+
+export interface PruneSandboxConnectionsOptions {
+  /** Null keeps every connection, and only stamps untracked ones. */
+  readonly retentionDays: number | null;
+  /** Saved sandboxes whose label does not say so. */
+  readonly sandboxIds?: ReadonlySet<EnvironmentId>;
+  /** Whether the sandbox behind a connection is known to be deleted. */
+  readonly isGone?: (environmentId: EnvironmentId) => boolean;
+  /** Whether this device holds threads from the environment, which a removal would lose. */
+  readonly hasLocalThreads?: (environmentId: EnvironmentId) => boolean;
+  /** Kept whatever their age, such as the environment that runs sandboxes. */
+  readonly keep?: ReadonlySet<EnvironmentId>;
 }
 
 interface RegistrationOptions {
@@ -202,6 +227,15 @@ export class EnvironmentRegistry extends Context.Service<
       environmentId: EnvironmentId,
       error: ConnectionBlockedError | null,
     ) => Effect.Effect<void, Persistence.ConnectionPersistenceError>;
+    /**
+     * Removes saved sandbox connections unused for longer than the retention, and those whose
+     * sandbox is gone; one still holding this device's threads is paused instead until it ages
+     * out. Primary, platform, pinned and connected environments stay, and connecting ones unless
+     * gone. Succeeds with the removed ids.
+     */
+    readonly pruneStaleSandboxConnections: (
+      options: PruneSandboxConnectionsOptions,
+    ) => Effect.Effect<ReadonlyArray<EnvironmentId>>;
     readonly state: (
       environmentId: EnvironmentId,
     ) => Effect.Effect<SupervisorConnectionState, EnvironmentNotRegisteredError>;
@@ -262,6 +296,7 @@ export const make = Effect.gen(function* () {
   const disabledEnvironmentIds = new Set(yield* storage.listDisabled);
   const initialPinnedEnvironmentIds = new Set(yield* storage.listPinned);
   const initialLastConnectedRoutes = yield* storage.listLastConnectedRoutes;
+  const initialActivity = yield* storage.listActivity;
   const loadRoute = Effect.fn("EnvironmentRegistry.loadRoute")(function* (
     target: ConnectionTarget,
   ) {
@@ -323,6 +358,48 @@ export const make = Effect.gen(function* () {
   const lastConnectedRoutes = yield* Ref.make<ReadonlyMap<EnvironmentId, string>>(
     initialLastConnectedRoutes,
   );
+  const connectionActivity =
+    yield* Ref.make<ReadonlyMap<EnvironmentId, StoredConnectionActivity>>(initialActivity);
+
+  const saveActivity = (activity: StoredConnectionActivity) =>
+    Ref.update(connectionActivity, (current) =>
+      new Map(current).set(activity.environmentId, activity),
+    ).pipe(
+      Effect.andThen(registrations.setActivity(activity)),
+      Effect.catch((error) =>
+        Effect.logWarning("Could not save when a connection was used.", {
+          environmentId: activity.environmentId,
+          error,
+        }),
+      ),
+    );
+
+  const forgetActivity = (environmentId: EnvironmentId) =>
+    Ref.update(connectionActivity, (current) => {
+      if (!current.has(environmentId)) return current;
+      const next = new Map(current);
+      next.delete(environmentId);
+      return next;
+    });
+
+  const recordConnected = Effect.fn("EnvironmentRegistry.recordConnected")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const now = yield* Clock.currentTimeMillis;
+    const previous = (yield* Ref.get(connectionActivity)).get(environmentId);
+    if (
+      previous?.lastConnectedAt !== undefined &&
+      now - previous.lastConnectedAt < ACTIVITY_WRITE_INTERVAL_MS
+    ) {
+      return;
+    }
+    yield* saveActivity({
+      environmentId,
+      addedAt: previous?.addedAt ?? now,
+      lastConnectedAt: now,
+      ...(previous?.estimated === true ? { estimated: true as const } : {}),
+    });
+  });
   interface LeaseLock {
     readonly semaphore: Semaphore.Semaphore;
     readonly users: number;
@@ -409,6 +486,9 @@ export const make = Effect.gen(function* () {
     routeId: string,
   ) {
     if ((yield* Ref.get(platformEnvironmentIds)).has(environmentId)) return;
+    if ((yield* Ref.get(persistedEnvironmentIds)).has(environmentId)) {
+      yield* recordConnected(environmentId);
+    }
     if ((yield* Ref.get(lastConnectedRoutes)).get(environmentId) === routeId) return;
     yield* Ref.update(lastConnectedRoutes, (current) =>
       new Map(current).set(environmentId, routeId),
@@ -743,6 +823,10 @@ export const make = Effect.gen(function* () {
           new Set(current).add(environmentId),
         );
         yield* forgetLastConnectedRoute(environmentId);
+        if (previous === undefined) {
+          const addedAt = yield* Clock.currentTimeMillis;
+          yield* saveActivity({ environmentId, addedAt });
+        }
         yield* installEntryLocked(entry);
         return true;
       }),
@@ -1041,6 +1125,7 @@ export const make = Effect.gen(function* () {
       return next;
     });
     yield* forgetLastConnectedRoute(environmentId);
+    yield* forgetActivity(environmentId);
     yield* SubscriptionRef.update(entries, (current) => {
       const next = new Map(current);
       next.delete(environmentId);
@@ -1452,6 +1537,93 @@ export const make = Effect.gen(function* () {
     );
   });
 
+  const pruneStaleSandboxConnections = Effect.fn(
+    "EnvironmentRegistry.pruneStaleSandboxConnections",
+  )(function* (options: PruneSandboxConnectionsOptions) {
+    const now = yield* Clock.currentTimeMillis;
+    const keep = new Set([...(yield* Ref.get(platformEnvironmentIds)), ...(options.keep ?? [])]);
+    const connecting = new Set<EnvironmentId>();
+    for (const [environmentId, lease] of yield* SubscriptionRef.get(serviceScopes)) {
+      const phase = (yield* SubscriptionRef.get(lease.supervisor.state)).phase;
+      if (phase === "connected") {
+        keep.add(environmentId);
+        yield* recordConnected(environmentId);
+      } else if (phase === "connecting") {
+        connecting.add(environmentId);
+      }
+    }
+    const persisted = yield* Ref.get(persistedEnvironmentIds);
+    const stale = selectStaleSandboxConnections({
+      entries: new Map(
+        [...(yield* SubscriptionRef.get(entries))].filter(([id]) => persisted.has(id)),
+      ),
+      activity: yield* Ref.get(connectionActivity),
+      retentionDays: options.retentionDays,
+      now,
+      keep,
+      connecting,
+      ...(options.sandboxIds === undefined ? {} : { sandboxIds: options.sandboxIds }),
+      ...(options.isGone === undefined ? {} : { isGone: options.isGone }),
+      ...(options.hasLocalThreads === undefined
+        ? {}
+        : { hasLocalThreads: options.hasLocalThreads }),
+    });
+    yield* Effect.forEach(
+      stale.stamp,
+      (environmentId) => saveActivity({ environmentId, addedAt: now, estimated: true }),
+      { discard: true },
+    );
+    yield* Effect.forEach(
+      stale.pause,
+      (environmentId) => setCompatibility(environmentId, DELETED_SANDBOX_PAUSE),
+      { discard: true },
+    );
+    // A sandbox listed again, or no longer known to be gone, may connect again.
+    for (const [environmentId, entry] of yield* SubscriptionRef.get(entries)) {
+      if (
+        entry.unsupportedReason === DELETED_SANDBOX_PAUSE.message &&
+        options.isGone?.(environmentId) !== true
+      ) {
+        yield* setCompatibility(environmentId, null);
+      }
+    }
+    const removed = yield* Effect.forEach(stale.remove, (environmentId) =>
+      withLeaseLock(
+        environmentId,
+        Effect.gen(function* () {
+          // A connection that connected or was pinned since the selection stays.
+          const entry = (yield* SubscriptionRef.get(entries)).get(environmentId);
+          if (entry === undefined || entry.pinned === true) return false;
+          const lease = (yield* SubscriptionRef.get(serviceScopes)).get(environmentId);
+          if (
+            lease !== undefined &&
+            (yield* SubscriptionRef.get(lease.supervisor.state)).phase === "connected"
+          ) {
+            return false;
+          }
+          yield* removeLocked(environmentId);
+          return true;
+        }),
+      ).pipe(
+        Effect.catch((error) =>
+          Effect.logWarning("Could not remove an old sandbox connection.", {
+            environmentId,
+            error,
+          }).pipe(Effect.as(false)),
+        ),
+      ),
+    );
+    const removedIds = stale.remove.filter((_, index) => removed[index] === true);
+    if (removedIds.length > 0 || stale.pause.length > 0) {
+      yield* Effect.logInfo("Cleaned up sandbox connections.", {
+        removed: removedIds.length,
+        paused: stale.pause.length,
+        retentionDays: options.retentionDays,
+      });
+    }
+    return removedIds;
+  });
+
   return EnvironmentRegistry.of({
     entries,
     networkStatus,
@@ -1469,6 +1641,7 @@ export const make = Effect.gen(function* () {
     setEnabled,
     setPinned,
     setCompatibility,
+    pruneStaleSandboxConnections,
     state,
     stateChanges,
     run,

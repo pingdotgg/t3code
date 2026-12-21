@@ -2486,6 +2486,21 @@
   "bae722e02c33e562": [["version"], " · Najnowsza ", ["latest"]],
   "02d00026151dc9b2": "Zaktualizuj tego dostawcę na maszynie środowiska.",
   "028bf979f151d2a6": ["Zaktualizuj ", ["provider"]],
+  "ccbf7123999a8a20": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Starsze niż ", ["count"], " dzień"],
+        "few": ["Starsze niż ", ["count"], " dni"],
+        "many": ["Starsze niż ", ["count"], " dni"],
+        "other": ["Starsze niż ", ["count"], " dnia"]
+      }
+    ]
+  ],
+  "6e5cbcc9f5b1b97d": "Usuwaj stare połączenia z sandboxami",
+  "fb747046b6827934": "Usuwa połączenia z sandboxami zapisane na tym urządzeniu, które nie były używane przez ten czas. Przypięte i połączone zostają.",
+  "f9f3f5a213e56730": "Nigdy",
   "8a8ff278f0e01f14": "Odśwież środowiska chmurowe",
   "27c4ea0622dd8d08": "Nie połączono jeszcze żadnych środowisk.",
   "20fb17df3ae85930": "Tap + to add one.",
@@ -7972,6 +7987,7 @@
   "1519e7e4a83d00bb": "Nie udało się połączyć. Łączenie ponownie...",
   "279a88b41264b2ee": "Preferencje routingu pull requestów są niedostępne na tym kliencie.",
   "6321741d2a855181": "To środowisko nie ma zapisanego punktu końcowego połączenia.",
+  "bd28f7d3d2bdf9c8": "Ten sandbox został usunięty. Jego wątki nadal można czytać na tym urządzeniu.",
   "d1e6755c9ba29266": [
     "Ten adres podaje się za ",
     ["host"],
@@ -15644,6 +15660,7 @@
   "c1686e1830394685": "Profile",
   "2852bfd2be032043": "Otwórz profil, aby zobaczyć i zmienić własne ustawienia dla niego. Przechowuje je warstwa sterowania, więc masz je na każdym urządzeniu.",
   "6fe4ecb7088b3a50": "This control plane has no profiles yet.",
+  "307bfe7f8e8254f9": "Usuwaj stare połączenia",
   "81259b9d40148479": "Could not create profile",
   "4a823c3b43732ace": "New profile",
   "9f2514616a437f87": "e.g. api",

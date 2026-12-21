@@ -1748,6 +1748,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("sandbox default profile sbx sbxctl control plane cloud compute")],
   },
   {
+    id: "sandbox-connection-retention",
+    title: msg("Remove old sandbox connections"),
+    to: "/settings/connections",
+    targetId: "sandbox-control-plane",
+    searchTerms: [msg("sandbox connections old stale remove clean up prune days links")],
+  },
+  {
     id: "new-thread-environment",
     title: msg("Environment for new threads"),
     to: "/settings/connections",

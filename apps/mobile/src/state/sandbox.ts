@@ -13,6 +13,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { matchSandboxModel } from "@t3tools/client-runtime/multiple-models";
+import { startSandboxConnectionPruning } from "@t3tools/client-runtime/state/connections";
 import {
   createSandboxEnvironmentAtoms,
   normalizeSandboxControlPlaneUrl,
@@ -29,6 +30,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
+  DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS,
   type EnvironmentId,
   type ModelSelection,
   type ProviderDriverKind,
@@ -403,7 +405,16 @@ function reconcileSandboxStatus(status: SandboxStatusResult): void {
     }
   }
   void pruneDeletedSandboxEnvironmentIds(pruneIds);
-  void recordDeletedSandboxEnvironmentIds(recordIds);
+  // A deleted sandbox never connects: without threads held here it is dropped, and with them it
+  // stays, paused, so its chats remain readable without retrying.
+  const forgettableIds = recordIds.filter(
+    (id) => entries.get(id)?.enabled !== true || localThreadCount(id) === 0,
+  );
+  const retainedIds = recordIds.filter((id) => !forgettableIds.includes(id));
+  void forgetDeletedSandboxEnvironments(forgettableIds);
+  void recordDeletedSandboxEnvironmentIds(retainedIds).then(() => {
+    if (retainedIds.length > 0) pruneSandboxConnectionsNow();
+  });
 }
 
 async function controlPlaneForRequest(): Promise<SandboxControlPlane | undefined> {
@@ -1444,27 +1455,47 @@ export function useIsDeletedSandboxEnvironment(environmentId: EnvironmentId | nu
 
 /** Drops a deleted sandbox environment from the saved catalog and preferences. */
 export async function forgetDeletedSandboxEnvironment(environmentId: EnvironmentId): Promise<void> {
-  setDeletedSandboxOverrides([environmentId], false);
-  await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
-    label: "sandbox:forget-environment",
-    reportFailure: false,
-    reportDefect: false,
-  });
+  await forgetDeletedSandboxEnvironments([environmentId]);
+}
+
+async function forgetDeletedSandboxEnvironments(
+  environmentIds: ReadonlyArray<EnvironmentId>,
+): Promise<void> {
+  if (environmentIds.length === 0) return;
+  const removed = new Set<string>(environmentIds);
+  setDeletedSandboxOverrides(environmentIds, false);
+  for (const environmentId of environmentIds) {
+    await runAtomCommand(appAtomRegistry, environmentCatalog.remove, environmentId, {
+      label: "sandbox:forget-environment",
+      reportFailure: false,
+      reportDefect: false,
+    });
+  }
   await runAtomCommand(
     appAtomRegistry,
     saveMobilePreferences,
     {
       transform: (current) => ({
         sandboxEnvironments: Object.fromEntries(
-          Object.entries(current.sandboxEnvironments ?? {}).filter(([id]) => id !== environmentId),
+          Object.entries(current.sandboxEnvironments ?? {}).filter(([id]) => !removed.has(id)),
         ),
         deletedSandboxEnvironmentIds: (current.deletedSandboxEnvironmentIds ?? []).filter(
-          (id) => id !== environmentId,
+          (id) => !removed.has(id),
         ),
       }),
     },
     { label: "sandbox:forget-environment", reportFailure: false, reportDefect: false },
   );
+}
+
+/** Threads this device holds from an environment; a deleted sandbox that never loaded holds none. */
+function localThreadCount(environmentId: EnvironmentId): number {
+  const shellSnapshot = Option.getOrNull(
+    appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot,
+  );
+  return shellSnapshot !== null
+    ? shellSnapshot.threads.length + shellSnapshot.archivedThreads.length
+    : appAtomRegistry.get(environmentThreadShells.environmentThreadIndexAtom(environmentId)).size;
 }
 
 /**
@@ -1478,16 +1509,55 @@ export async function forgetRemovedSandbox(
 ): Promise<void> {
   const environmentId = sandboxConnectedEnvironmentId(sandbox);
   if (environmentId === null) return;
-  const shellSnapshot = Option.getOrNull(
-    appAtomRegistry.get(environmentShell.stateValueAtom(environmentId)).snapshot,
-  );
-  const threadCount =
-    shellSnapshot !== null
-      ? shellSnapshot.threads.length + shellSnapshot.archivedThreads.length
-      : appAtomRegistry.get(environmentThreadShells.environmentThreadIndexAtom(environmentId)).size;
-  if (threadCount > 0) {
+  if (localThreadCount(environmentId) > 0) {
     await recordDeletedSandboxEnvironmentIds([environmentId]);
+    pruneSandboxConnectionsNow();
     return;
   }
   await forgetDeletedSandboxEnvironment(environmentId);
+}
+
+function sandboxConnectionRetentionDays() {
+  const saved = savedPreferences().sandboxConnectionRetentionDays;
+  return saved === undefined ? DEFAULT_SANDBOX_CONNECTION_RETENTION_DAYS : saved;
+}
+
+function sandboxConnectionPruneOptions() {
+  const preferences = savedPreferences();
+  return {
+    retentionDays: sandboxConnectionRetentionDays(),
+    sandboxIds: new Set(Object.keys(preferences.sandboxEnvironments ?? {}) as Array<EnvironmentId>),
+    isGone: isDeletedSandboxEnvironment,
+    hasLocalThreads: (environmentId: EnvironmentId) => localThreadCount(environmentId) > 0,
+    ...(preferences.sandboxHostEnvironmentId === undefined
+      ? {}
+      : { keep: new Set([preferences.sandboxHostEnvironmentId as EnvironmentId]) }),
+  };
+}
+
+/** Removes deleted and old sandbox connections now, pausing deleted ones that hold threads. */
+function pruneSandboxConnectionsNow(): void {
+  void runAtomCommand(
+    appAtomRegistry,
+    environmentCatalog.pruneStaleSandboxConnections,
+    sandboxConnectionPruneOptions(),
+    { reportFailure: false, reportDefect: false },
+  );
+}
+
+/** Removes this device's sandbox connections older than the preference, for the app's life. */
+export function startOldSandboxConnectionPruning(): () => void {
+  let retentionDays = sandboxConnectionRetentionDays();
+  return startSandboxConnectionPruning({
+    registry: appAtomRegistry,
+    command: environmentCatalog.pruneStaleSandboxConnections,
+    options: sandboxConnectionPruneOptions,
+    subscribe: (onChange) =>
+      appAtomRegistry.subscribe(mobilePreferencesAtom, () => {
+        const next = sandboxConnectionRetentionDays();
+        if (next === retentionDays) return;
+        retentionDays = next;
+        onChange();
+      }),
+  });
 }

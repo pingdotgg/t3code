@@ -1,5 +1,5 @@
 import { ThreadSwipePreferences } from "@t3tools/client-runtime/state/thread-list";
-import { ReadAloudSettings } from "@t3tools/contracts";
+import { ReadAloudSettings, SandboxConnectionRetentionDays } from "@t3tools/contracts";
 import {
   decodeUsagePagePreferences,
   type UsagePagePreferences,
@@ -45,6 +45,7 @@ import * as MobileDatabase from "./mobile-database";
 import * as MobileSecureStorage from "./mobile-secure-storage";
 import { MobileStorageDecodeError, MobileStorageEncodeError } from "./mobile-storage";
 
+const isSandboxConnectionRetentionDays = Schema.is(SandboxConnectionRetentionDays);
 const PREFERENCES_KEY = "t3code.preferences";
 const PREFERENCES_FALLBACK_KEY = "t3code.preferences.fallback";
 const encodeJson = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
@@ -214,6 +215,8 @@ export interface Preferences {
   readonly sandboxControlPlaneUrl?: string;
   /** Preferred sandbox profile name on this device. Empty/unset follows the host or control plane default. */
   readonly sandboxDefaultProfile?: string;
+  /** Days a saved sandbox connection may go unused before it is removed; null keeps them. Unset is 3. */
+  readonly sandboxConnectionRetentionDays?: number | null;
   /** The environment whose server sandbox requests go through. Unset picks a connected one. */
   readonly sandboxHostEnvironmentId?: string;
   /** Saved environments known to be sandboxes, by environment id, with each sandbox's name. */
@@ -344,6 +347,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     workflowQuestionKind?: string;
     sandboxControlPlaneUrl?: string;
     sandboxDefaultProfile?: string;
+    sandboxConnectionRetentionDays?: number | null;
     sandboxHostEnvironmentId?: string;
     sandboxEnvironments?: Readonly<Record<string, string>>;
     deletedSandboxEnvironmentIds?: readonly string[];
@@ -581,6 +585,9 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (typeof parsed.sandboxDefaultProfile === "string") {
     preferences.sandboxDefaultProfile = parsed.sandboxDefaultProfile;
+  }
+  if (isSandboxConnectionRetentionDays(parsed.sandboxConnectionRetentionDays)) {
+    preferences.sandboxConnectionRetentionDays = parsed.sandboxConnectionRetentionDays;
   }
   if (typeof parsed.sandboxHostEnvironmentId === "string") {
     preferences.sandboxHostEnvironmentId = parsed.sandboxHostEnvironmentId;

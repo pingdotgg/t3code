@@ -100,7 +100,7 @@ Link two T3 Code machines so agents on one can launch, message, delegate to, and
 2. Links are one-way (tick **Also link … back** for two-way) and do not chain. Links expire after 30 days of inactivity and can be revoked in **Settings → Sharing & access** or **Forget**.
 
 - **Access boundary**: Agents never get more permissions on the target than the link's access level or their own thread mode. Below Full access, linked agents can only modify threads they started and skip project setup scripts.
-- **Sandboxes**: A sandbox you open from S3 Code is linked to the machine that opened it, at the access its profile gives (full access by default), when your sbxctl profile has `[t3_link] enabled = true`. Removing the sandbox removes the link.
+- **Sandboxes**: A sandbox you open from S3 Code is linked to the machine that opened it, at the access its profile gives (full access by default), when your sbxctl profile has `[t3_link] enabled = true`. Removing the sandbox removes the link. Sandbox links and saved sandbox connections unused for 3 days are removed; change the age or turn this off under **Settings → Environments → Sandboxes → Remove old sandbox connections** (on mobile, in the sandbox settings, or under Environments in the new app). A deleted sandbox's connection goes right away, unless it holds chats: then it stops reconnecting and its chats stay readable until it ages out.
 - **Delegation**: Agents can target a linked machine with `delegate_task`, or ask you to link an unlinked machine via an in-thread approval card.
 
 ### Read a linked machine's threads

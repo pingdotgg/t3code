@@ -637,3 +637,40 @@ it.effect(
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
+
+it.effect(
+  "unlinks sandboxes neither linked nor reached within the retention, and no other machine",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* TestClock.setTime(Date.parse("2026-06-10T00:00:00.000Z"));
+        const a = yield* makeA(laptop);
+        const linkTo = Effect.fn(function* (descriptor: ExecutionEnvironmentDescriptor) {
+          const peer = yield* serveApart(descriptor);
+          const pairing = yield* peer.auth.issuePairingCredential({
+            access: "auto",
+            purpose: "peer-link",
+          });
+          yield* a.links.link({ url: peer.url, pairingCode: pairing.credential, access: "auto" });
+          return peer;
+        });
+        const stale = yield* linkTo(descriptorOf("environment-sbx-stale", "sbx-stale"));
+        yield* linkTo(descriptorOf("environment-sbx-reached", "sbx-reached"));
+        yield* linkTo(descriptorOf("environment-other-box", "Other box"));
+        const old = "2026-06-01T00:00:00.000Z";
+        yield* a.sql`UPDATE peer_environment_links SET linked_at = ${old}, last_reached_at = ${old}`;
+        yield* a.sql`
+        UPDATE peer_environment_links SET last_reached_at = '2026-06-09T00:00:00.000Z'
+        WHERE environment_id = 'environment-sbx-reached'
+      `;
+
+        expect(yield* a.links.pruneStaleSandboxLinks(3)).toEqual(["environment-sbx-stale"]);
+        expect((yield* a.links.names).map((link) => link.environmentId).toSorted()).toEqual([
+          "environment-other-box",
+          "environment-sbx-reached",
+        ]);
+        // Like unlinking by hand, the sandbox's session there ends too.
+        expect(yield* linkedSessions(stale)).toEqual([]);
+      }),
+    ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
