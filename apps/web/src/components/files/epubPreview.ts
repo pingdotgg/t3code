@@ -330,10 +330,11 @@ function labelText(node: XmlNode): string {
   // where it has a positive width, as the page shows, so the title does not read 5kg or x=1y=2.
   if (tag === "mspace") {
     const width = node.attrs.width?.trim() ?? "";
-    const named = /^(?:(?:very){0,2}(?:thin|thick)|medium)mathspace$/.test(width);
-    const length =
-      /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:px|in|cm|mm|pt|pc|q|r?(?:em|ex|ch|cap|ic|lh)|(?:[sld]?v|cq)(?:[whib]|min|max))$/i;
-    return named || (length.test(width) && parseFloat(width) > 0) ? " " : "";
+    if (/^(?:(?:very){0,2}(?:thin|thick)|medium)mathspace$/.test(width)) return " ";
+    const length = /^\+?((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z]+)$/i.exec(width);
+    const unit =
+      /^(?:px|in|cm|mm|pt|pc|q|r?(?:em|ex|ch|cap|ic|lh)|(?:[sld]?v|cq)(?:[whib]|min|max))$/i;
+    return length && Number(length[1]) > 0 && unit.test(length[2]!) ? " " : "";
   }
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
@@ -365,19 +366,22 @@ function labelText(node: XmlNode): string {
   const parts = node.children.map(navLabelText);
   // As in the document text, a MathML space only parts a word or number from the next one; beside
   // an operator it is left out, so $a \, + b$ reads a+b.
-  node.children.forEach((child, index) => {
-    if (tagName(child) !== "mspace" || parts[index] !== " ") return;
-    const before = parts.slice(0, index).join("").trimEnd().slice(-1);
-    const after = parts
-      .slice(index + 1)
-      .join("")
-      .trimStart()
-      .slice(0, 1);
-    if (
-      (before && !/[\p{L}\p{M}\p{Nd})]/u.test(before)) ||
-      (after && !/[\p{L}\p{Nd}(]/u.test(after))
-    )
-      parts[index] = "";
+  const after: string[] = [];
+  for (let index = parts.length - 1, next = ""; index >= 0; index--) {
+    after[index] = next;
+    next = parts[index]!.trimStart().slice(0, 1) || next;
+  }
+  let before = "";
+  parts.forEach((part, index) => {
+    if (part === " " && tagName(node.children[index]!) === "mspace") {
+      const next = after[index]!;
+      if (
+        (before && !/[\p{L}\p{M}\p{Nd})]/u.test(before)) ||
+        (next && !/[\p{L}\p{Nd}(]/u.test(next))
+      )
+        parts[index] = "";
+    }
+    before = part.trimEnd().slice(-1) || before;
   });
   return parts.join("");
 }

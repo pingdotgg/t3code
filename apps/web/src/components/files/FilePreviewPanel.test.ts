@@ -1319,7 +1319,8 @@ describe("document preview contents", () => {
         "b.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>${math(
           '<mn>1</mn><mspace width="1em"/><mn>2</mn><mspace width="thinmathspace"/><mn>3</mn>' +
-            '<mspace width="-0.167em"/><mn>4</mn><mspace width="0em"/><mn>5</mn><mspace/><mn>6</mn>',
+            '<mspace width="-0.167em"/><mn>4</mn><mspace width="0em"/><mn>5</mn><mspace/><mn>6</mn>' +
+            '<mspace width="5e-1em"/><mn>7</mn>',
         )} ${math('<mi>a</mi><mspace width="0.167em"/><mo>+</mo><mspace width="0.167em"/><mi>b</mi>')}</h1></body></html>`,
       );
     const book = await openEpub(archive);
@@ -1327,7 +1328,7 @@ describe("document preview contents", () => {
       { index: 0, title: "Lifting 5 kg and 10 000 stars" },
       { index: 1, title: "Case x=1 y=2" },
     ]);
-    expect((await book.page(1)).title).toBe("1 2 3456 a+b");
+    expect((await book.page(1)).title).toBe("1 2 3456 7 a+b");
   });
 
   it("leaves MathML annotations out of EPUB chapter titles", async () => {
