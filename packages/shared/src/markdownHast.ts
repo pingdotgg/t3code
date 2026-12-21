@@ -146,6 +146,7 @@ function moveColorSchemeSourcesToImage(picture: MarkdownImageHastNode) {
 
 export function rehypePreserveImageSourceMeta() {
   return (tree: MarkdownImageHastNode) => {
+    let hasImage = false;
     const visit = (node: MarkdownImageHastNode) => {
       const src = node.properties?.src;
       const title = node.properties?.title;
@@ -153,6 +154,7 @@ export function rehypePreserveImageSourceMeta() {
         moveColorSchemeSourcesToImage(node);
       }
       if (node.type === "element" && node.tagName === "img") {
+        hasImage = true;
         node.properties = {
           ...node.properties,
           ...(typeof src === "string" && isWindowsDrivePathHref(src) ? { dataLocalSrc: src } : {}),
@@ -167,7 +169,7 @@ export function rehypePreserveImageSourceMeta() {
     };
 
     visit(tree);
-    markStandaloneImages(tree);
+    if (hasImage) markStandaloneImages(tree);
   };
 }
 
