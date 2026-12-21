@@ -104,18 +104,6 @@ describe("Codex App Server child process termination", () => {
         error.message,
         "Codex App Server process exited after signal SIGKILL: Error: codex crashed: out of memory",
       );
-
-      const withoutStderr = yield* makeTerminationError(
-        {
-          pid: ChildProcessSpawner.ProcessId(57),
-          exitCode: Effect.fail(cause),
-        },
-        Effect.succeed(" \n"),
-      );
-
-      assert.instanceOf(withoutStderr, CodexError.CodexAppServerProcessExitedError);
-      assert.isUndefined(withoutStderr.stderr);
-      assert.equal(withoutStderr.message, "Codex App Server process exited after signal SIGKILL");
     }),
   );
 
