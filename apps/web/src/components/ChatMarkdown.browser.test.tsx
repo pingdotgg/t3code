@@ -331,6 +331,34 @@ it("paints the block and the repeated word being read aloud, and clears them on 
   expect(painted("t3-read-aloud-block")).toEqual([]);
 });
 
+it("paints the block and word being read aloud in a popped-out thread's window", async () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  onTestFinished(() => frame.remove());
+  const popout = frame.contentWindow as Window & typeof globalThis;
+  const markdown = "Hello from the pop-out.";
+  await using _screen = await render(
+    createPortal(
+      <div ref={readAloudHighlightRoot("popout-reply")}>
+        <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
+      </div>,
+      popout.document.body,
+    ),
+  );
+  const reading = readAloudController.start("popout-reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  onTestFinished(() => readAloudController.stop());
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  await act(() => readAloudWords.emit({ start: 0, end: 5 }));
+  // A window paints only the highlights in its own registry.
+  const painted = (name: string) => [...(popout.CSS.highlights.get(name) ?? [])].map(String);
+  expect(painted("t3-read-aloud-block")).toEqual([markdown]);
+  expect(painted("t3-read-aloud-word")).toEqual(["Hello"]);
+  readAloudController.stop();
+  await reading;
+});
+
 it("reads from a clicked block or a selected point only while that reply is read", async () => {
   const markdown =
     "Intro.\n\nSecond **part** here.\n\n- First item\n- Second item\n\n```sh\nls\n```\n\n| Step | Result |\n| --- | --- |\n| Read | 1 file |\n| Edit | 12 passed |";
