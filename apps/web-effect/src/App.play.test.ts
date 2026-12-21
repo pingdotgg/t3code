@@ -405,9 +405,11 @@ it.effect("starts while its domain Layer is still building", () =>
     yield* play.expect(Locator.text("Try Effect UI")).toExist();
   }).pipe(
     Effect.provide(
-      Layer.mergeAll(Router.memory({ routes: AppRoute, url: "/" }), appHostLayer).pipe(
-        Layer.provideMerge(TestHost.layer()),
-      ),
+      Layer.mergeAll(
+        Router.memory({ routes: AppRoute, url: "/" }),
+        LayersFixtures.memoryPageLocation("/"),
+        appHostLayer,
+      ).pipe(Layer.provideMerge(TestHost.layer())),
     ),
   ),
 );

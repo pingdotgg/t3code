@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AtomRegistry } from "effect/reactivity";
 import { Router } from "effect/ui";
@@ -5,6 +6,7 @@ import { TestHtmlHost } from "effect/ui/html/testing";
 import { TestHost } from "effect/ui/testing";
 import { AppRoute } from "../routes.ts";
 import * as FakeMicrophone from "../../testkit/FakeMicrophone.ts";
+import { PageLocation } from "./connection/platform.ts";
 import * as MediaReader from "./MediaReader.ts";
 import * as T3ServerFixtures from "./T3Server.test-fixtures.ts";
 import * as AttachmentUploadsFixtures from "./AttachmentUploads.test-fixtures.ts";
@@ -45,6 +47,15 @@ import * as ComposerApiFixtures from "./ComposerApi.test-fixtures.ts";
 import * as SettingsCoreApiFixtures from "./SettingsCoreApi.test-fixtures.ts";
 import * as EnvironmentsFixtures from "./Environments.test-fixtures.ts";
 import * as EnvironmentServicesFixtures from "./EnvironmentServices.test-fixtures.ts";
+
+const MEMORY_PAGE_ORIGIN = "http://memory.test";
+
+/** The page's address, at `url` as the memory Router starts it. */
+export const memoryPageLocation = (url: string) =>
+  Layer.succeed(PageLocation, {
+    origin: MEMORY_PAGE_ORIGIN,
+    href: Effect.succeed(new URL(url, MEMORY_PAGE_ORIGIN).href),
+  });
 
 export const PRIMARY_MEMORY_ENVIRONMENT = {
   environmentId: memoryEnvironmentId,
@@ -160,6 +171,7 @@ const appServices = (options: AppTestOptions) =>
         ...(options.history === undefined ? {} : { history: options.history }),
       }),
     ),
+    Layer.merge(memoryPageLocation(options.url ?? "/")),
   );
 
 /**

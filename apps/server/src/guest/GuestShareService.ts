@@ -74,7 +74,7 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as AnalyticsService from "../telemetry/AnalyticsService.ts";
-import { guestShareView, guestThreadModel } from "./guestView.ts";
+import { guestShareView, guestThreadModel } from "@t3tools/shared/guestShareView";
 import {
   classifyGuestUploads,
   GUEST_UPLOAD_HEADER_BYTES,

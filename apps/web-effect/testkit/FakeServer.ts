@@ -12,6 +12,7 @@ import type * as Effect from "effect/Effect";
 import * as Attachments from "./server/Attachments.ts";
 import * as Commands from "./server/Commands.ts";
 import * as Connections from "./server/Connections.ts";
+import * as Guests from "./server/Guests.ts";
 import type { RoutedRequest, RouteReply, ServerContext } from "./server/Context.ts";
 import * as PullRequests from "./server/PullRequests.ts";
 import * as Secrets from "./server/Secrets.ts";
@@ -184,6 +185,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     sourceControl: SourceControl.install(ctx, options.sourceControl),
     pullRequests: PullRequests.install(ctx, options.pullRequests),
     connections: Connections.install(ctx, options.connections),
+    guests: Guests.install(ctx, shell, threads),
   };
   router.addAnswered();
   answerAll(host, options.answers ?? {});

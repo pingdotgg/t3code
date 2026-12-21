@@ -108,6 +108,22 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
     };
   };
 
+  /** The thread's opening snapshot on a stream, as the server sends it. */
+  const snapshotOf = (
+    threadId: string,
+    acceptsGap: boolean,
+  ): Extract<OrchestrationV2ThreadStreamItem, { kind: "snapshot" }> | undefined => {
+    const projection = projectionOf(threadId);
+    return projection === undefined
+      ? undefined
+      : {
+          kind: "snapshot",
+          snapshotSequence: sequenceOf(threadId),
+          projection,
+          ...historyOf(threadId, acceptsGap),
+        };
+  };
+
   const loads = ctx.route(
     "/api/orchestration/threads/:threadId/bounded",
     ({ url, params: { threadId = "" } }) =>
@@ -127,44 +143,46 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
         );
       }),
   );
-  const historyReads = ctx.route(
-    "/api/orchestration/threads/:threadId/history",
-    ({ url, params: { threadId = "" } }) =>
-      Effect.sync(() => {
-        const cursor = url.searchParams.get("cursor") ?? "";
-        const earlier = timelines[threadId]?.earlier ?? [];
-        const gap = cursor === GAP_CURSOR ? timelines[threadId]?.gap : undefined;
-        const work = gap ?? timelines[threadId]?.work?.[cursor];
-        if (work !== undefined) {
-          // A gap's cursor pages back like any other, so the older history follows it.
-          const next = gap !== undefined && earlier.length > 0 ? pageCursor(0) : null;
-          return Response.json(
-            encodeHistoryPage({
-              snapshotSequence: sequenceOf(threadId),
-              items: work.items,
-              nextCursor: next,
-              hasMoreHistory: next !== null,
-              ...(work.messages === undefined ? {} : { messages: work.messages }),
-            }),
-          );
-        }
-        const index = earlier.findIndex((_, candidate) => pageCursor(candidate) === cursor);
-        const page = earlier[index];
-        if (page === undefined) {
-          ctx.miss(`history page ${cursor} of ${threadId}`);
-          return new Response("not found", { status: 404 });
-        }
-        const more = index + 1 < earlier.length;
+  /** The page of a thread's history `cursor` names, as the server answers it. */
+  const historyPage = (threadId: string, cursor: string) =>
+    Effect.sync(() => {
+      const earlier = timelines[threadId]?.earlier ?? [];
+      const gap = cursor === GAP_CURSOR ? timelines[threadId]?.gap : undefined;
+      const work = gap ?? timelines[threadId]?.work?.[cursor];
+      if (work !== undefined) {
+        // A gap's cursor pages back like any other, so the older history follows it.
+        const next = gap !== undefined && earlier.length > 0 ? pageCursor(0) : null;
         return Response.json(
           encodeHistoryPage({
             snapshotSequence: sequenceOf(threadId),
-            items: page.items,
-            nextCursor: more ? pageCursor(index + 1) : null,
-            hasMoreHistory: more,
-            ...(page.messages === undefined ? {} : { messages: page.messages }),
+            items: work.items,
+            nextCursor: next,
+            hasMoreHistory: next !== null,
+            ...(work.messages === undefined ? {} : { messages: work.messages }),
           }),
         );
-      }),
+      }
+      const index = earlier.findIndex((_, candidate) => pageCursor(candidate) === cursor);
+      const page = earlier[index];
+      if (page === undefined) {
+        ctx.miss(`history page ${cursor} of ${threadId}`);
+        return new Response("not found", { status: 404 });
+      }
+      const more = index + 1 < earlier.length;
+      return Response.json(
+        encodeHistoryPage({
+          snapshotSequence: sequenceOf(threadId),
+          items: page.items,
+          nextCursor: more ? pageCursor(index + 1) : null,
+          hasMoreHistory: more,
+          ...(page.messages === undefined ? {} : { messages: page.messages }),
+        }),
+      );
+    });
+  const historyReads = ctx.route(
+    "/api/orchestration/threads/:threadId/history",
+    ({ url, params: { threadId = "" } }) =>
+      historyPage(threadId, url.searchParams.get("cursor") ?? ""),
   );
   const streams = subscription(
     ctx.host,
@@ -174,19 +192,11 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       afterSequence,
       acceptHistoryGap,
     }): ReadonlyArray<OrchestrationV2ThreadStreamItem> => {
-      const projection = projectionOf(threadId);
-      if (projection === undefined || afterSequence === sequenceOf(threadId)) {
+      const snapshot = snapshotOf(threadId, acceptHistoryGap === true);
+      if (snapshot === undefined || afterSequence === sequenceOf(threadId)) {
         return [{ kind: "synchronized" }];
       }
-      return [
-        {
-          kind: "snapshot",
-          snapshotSequence: sequenceOf(threadId),
-          projection,
-          ...historyOf(threadId, acceptHistoryGap === true),
-        },
-        { kind: "synchronized" },
-      ];
+      return [snapshot, { kind: "synchronized" }];
     },
   );
   const projectionReads = answer(
@@ -213,6 +223,8 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
   return {
     loads,
     historyReads,
+    historyPage,
+    snapshotOf,
     streams,
     projectionReads,
     suggestions,

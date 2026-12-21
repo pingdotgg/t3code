@@ -38,6 +38,10 @@
       "types": "./src/guestShareDecider.ts",
       "import": "./src/guestShareDecider.ts"
     },
+    "./guestShareView": {
+      "types": "./src/guestShareView.ts",
+      "import": "./src/guestShareView.ts"
+    },
     "./orchestrationV2QueuedRuns": {
       "types": "./src/orchestrationV2QueuedRuns.ts",
       "import": "./src/orchestrationV2QueuedRuns.ts"

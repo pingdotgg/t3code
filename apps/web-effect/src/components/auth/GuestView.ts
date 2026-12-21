@@ -29,6 +29,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { storedSessionJson } from "../../lib/storage.ts";
 
+import { PageLocation } from "../../services/connection/platform.ts";
 import * as OnboardingApi from "../../services/OnboardingApi.ts";
 import { Alert, Button, Input, Spinner, Textarea } from "../../ui/index.ts";
 import { Icons } from "../Icons.ts";
@@ -136,46 +137,46 @@ export class ReadGuestEntry extends Command.Service<ReadGuestEntry>()("guest/Rea
   success: GuestMessage,
 }) {
   static readonly layer = this.toLayer(
-    Effect.map(
-      OnboardingApi.OnboardingApi,
-      (api) =>
-        ({ entry: given }) =>
-          Effect.gen(function* () {
-            const entry =
-              given ??
-              (yield* Effect.sync(() => {
-                const location = globalThis.location;
-                if (location === undefined) return { credential: null, shareId: null };
-                let credential = "";
-                try {
-                  credential = decodeURIComponent(location.hash.slice(1)).trim();
-                } catch {
-                  credential = "";
-                }
-                const rawShareId =
-                  credential !== ""
-                    ? inviteShareId(credential)
-                    : new URLSearchParams(location.search).get(GUEST_SHARE_PARAM);
-                // The share id arrives in the page's URL.
-                const shareId =
-                  rawShareId === null ? null : Option.getOrNull(decodeGuestShareId(rawShareId));
-                globalThis.history?.replaceState(
-                  globalThis.history.state,
-                  "",
-                  shareId === null
-                    ? location.pathname
-                    : `${location.pathname}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
-                );
-                return { credential: credential === "" ? null : credential, shareId };
-              }));
-            // Without an invite to redeem, the stream checks the session itself.
-            const hasSession =
-              entry.shareId === null
-                ? false
-                : entry.credential === null || (yield* api.guestSession(entry.shareId));
-            return GuestMessage.CompletedReadEntry({ ...entry, hasSession });
-          }),
-    ),
+    Effect.gen(function* () {
+      const api = yield* OnboardingApi.OnboardingApi;
+      const page = yield* PageLocation;
+      return ({ entry: given }) =>
+        Effect.gen(function* () {
+          const href = yield* page.href;
+          const entry =
+            given ??
+            (yield* Effect.sync(() => {
+              const location = new URL(href);
+              let credential = "";
+              try {
+                credential = decodeURIComponent(location.hash.slice(1)).trim();
+              } catch {
+                credential = "";
+              }
+              const rawShareId =
+                credential !== ""
+                  ? inviteShareId(credential)
+                  : new URLSearchParams(location.search).get(GUEST_SHARE_PARAM);
+              // The share id arrives in the page's URL.
+              const shareId =
+                rawShareId === null ? null : Option.getOrNull(decodeGuestShareId(rawShareId));
+              globalThis.history?.replaceState(
+                globalThis.history.state,
+                "",
+                shareId === null
+                  ? location.pathname
+                  : `${location.pathname}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`,
+              );
+              return { credential: credential === "" ? null : credential, shareId };
+            }));
+          // Without an invite to redeem, the stream checks the session itself.
+          const hasSession =
+            entry.shareId === null
+              ? false
+              : entry.credential === null || (yield* api.guestSession(entry.shareId));
+          return GuestMessage.CompletedReadEntry({ ...entry, hasSession });
+        });
+    }),
   );
 }
 
