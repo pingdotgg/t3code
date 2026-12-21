@@ -117,7 +117,13 @@ export function ReadAloudMarkdownText(
                 void (
                   from === null
                     ? readAloudController.start(readAloud.id, readAloud.markdown, settings)
-                    : readAloudController.start(readAloud.id, readAloud.markdown, settings, from)
+                    : readAloudController.start(
+                        readAloud.id,
+                        readAloud.markdown,
+                        settings,
+                        from,
+                        true,
+                      )
                 ).then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
               }
             : undefined

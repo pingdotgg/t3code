@@ -48,7 +48,7 @@ function railTooltip(
   return parts.join(" · ");
 }
 
-interface ProjectRailProps {
+export interface ProjectRailProps {
   readonly entries: readonly RailEntry[];
   readonly machineByEnvironmentId?: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly visibleProjectKeys: ReadonlySet<string>;

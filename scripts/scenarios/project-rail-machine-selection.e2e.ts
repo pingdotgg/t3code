@@ -39,10 +39,9 @@ test(
       await expect(repository).toHaveAttribute("aria-selected", "true");
       await browser.keyboard.press("Escape");
       await screen
-        .getByRole("navigation", "Threads")
-        .getByText("Local rail thread", { exact: true })
-        .secondaryTap();
-      await screen.getByText("Show all projects", { exact: true }).tap();
+        .getByRole("navigation", "Projects")
+        .getByRole("button", "All projects", { exact: true })
+        .tap();
       await expect(icons.first()).toHaveAttribute("aria-pressed", "false");
       await filter.tap();
       await repository.tap();
