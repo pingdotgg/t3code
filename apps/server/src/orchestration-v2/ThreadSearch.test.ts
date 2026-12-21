@@ -1119,8 +1119,9 @@ it.layer(layerTest)("ThreadSearch.searchThreads", (it) => {
         matches.map((match) => match.threadId),
         [narrow],
       );
+      // Every payload_json must sit inside a JSON function; anything else selects the whole payload.
       const wholePayloadReads = traced.queries.filter(({ query }) =>
-        /payload_json\s+AS\b/i.test(query),
+        /\bpayload_json\b/.test(query.replace(/\bjson_\w+\(\s*(?:\w+\.)?payload_json\b/g, "")),
       ).length;
       assert.equal(wholePayloadReads, 0, "searchThreads read whole thread payloads");
     }),
