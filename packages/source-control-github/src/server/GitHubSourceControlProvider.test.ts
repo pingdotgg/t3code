@@ -646,6 +646,45 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("explains a repository name GitHub refuses", () => {
+    let githubErrors = ["Repository creation failed.", "name already exists on this account"];
+    const { layer } = harness({
+      remotes: "",
+      api: {
+        rest: (input) =>
+          input.path === "user"
+            ? Effect.succeed(restResponse({ login: "me" }))
+            : Effect.fail(
+                new GitHubRequestPolicy.GitHubApiResponseError({
+                  host: "github.com",
+                  operation: "createRepository",
+                  status: 422,
+                  githubErrors,
+                }),
+              ),
+      },
+    });
+    return Effect.gen(function* () {
+      const gh = yield* GitHubSourceControlProvider.make;
+      const create = gh
+        .createRepository({ cwd: "/repo", repository: "me/taken", visibility: "private" })
+        .pipe(Effect.flip);
+      const taken = yield* create;
+      assert.strictEqual(taken.reason, "invalid");
+      assert.strictEqual(
+        userFacingSourceControlDetail(taken.cause),
+        "This repository name is already in use. Choose a different name and try again.",
+      );
+      githubErrors = ["Repository creation failed.", "name invalid"];
+      assert.strictEqual(
+        userFacingSourceControlDetail((yield* create).cause),
+        "GitHub rejected this repository name. Choose a different name and try again.",
+      );
+      githubErrors = ["Repository creation failed.", "visibility can't be private"];
+      assert.isUndefined(userFacingSourceControlDetail((yield* create).cause));
+    }).pipe(Effect.provide(layer));
+  });
+
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
     return Effect.gen(function* () {
