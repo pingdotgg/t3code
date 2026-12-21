@@ -1,4 +1,6 @@
-import { expect, it } from "vite-plus/test";
+import { setLocale } from "gt-react";
+import { expect, it, vi } from "vite-plus/test";
+import { decodeImagePreview } from "./decodeImagePreview";
 import workerUrl from "./imageDecode.worker.ts?worker&url";
 import photoUrl from "../../../test/fixtures/images/photo.heic?url";
 
@@ -48,5 +50,267 @@ it("decodes HEIC under the desktop content security policy", async () => {
   } finally {
     controller.abort();
     frame.remove();
+  }
+});
+
+function stripTiff(rowsPerStrip: number) {
+  // libtiff's default 8 KB strips hold one row of a 4K RGB image, so strips track height.
+  const rows = 2049;
+  const pixels = 122 + rows * 8;
+  const bytes = new ArrayBuffer(pixels + rows);
+  const view = new DataView(bytes);
+  view.setUint16(0, 0x4949);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true);
+  const tags = [
+    [256, 3, 1, 1],
+    [257, 3, 1, rows],
+    [258, 3, 1, 8],
+    [259, 3, 1, 1],
+    [262, 3, 1, 1],
+    [273, 4, rows, 122],
+    [277, 3, 1, 1],
+    [278, 3, 1, 1],
+    [279, 4, rows, 122 + rows * 4],
+  ];
+  view.setUint16(8, tags.length, true);
+  tags.forEach(([tag, type, count, value], index) => {
+    const entry = 10 + index * 12;
+    view.setUint16(entry, tag!, true);
+    view.setUint16(entry + 2, type!, true);
+    view.setUint32(entry + 4, count!, true);
+    if (type === 3) view.setUint16(entry + 8, value!, true);
+    else view.setUint32(entry + 8, value!, true);
+  });
+  for (let row = 0; row < rows; row++) {
+    view.setUint32(122 + row * 4, pixels + row, true);
+    view.setUint32(122 + (rows + row) * 4, 1, true);
+  }
+  view.setUint16(10 + 7 * 12 + 8, rowsPerStrip, true);
+  return { bytes, rows };
+}
+
+it("decodes a TIFF with one strip per row and rejects strips beyond its rows", async () => {
+  for (const [rowsPerStrip, expected] of [
+    [1, null],
+    [2, "Unsupported TIFF strip layout."],
+  ] as const) {
+    const { bytes, rows } = stripTiff(rowsPerStrip);
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      const decoded = decodeImagePreview(src, false, new AbortController().signal);
+      if (expected) await expect(decoded).rejects.toThrow(expected);
+      else {
+        const bitmap = await createImageBitmap(await decoded);
+        expect([bitmap.width, bitmap.height]).toEqual([1, rows]);
+        bitmap.close();
+      }
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  }
+});
+
+it("reports a decode failure in the language on screen when the worker replies", async () => {
+  await setLocale("en");
+  await using _english = { [Symbol.asyncDispose]: () => setLocale("en") };
+  const src = URL.createObjectURL(new Blob([stripTiff(2).bytes]));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+  const read = window.fetch.bind(window);
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    await setLocale("de");
+    return read(input, init);
+  });
+
+  await expect(decodeImagePreview(src, false, new AbortController().signal)).rejects.toThrow(
+    "Nicht unterstütztes TIFF-Streifenlayout.",
+  );
+});
+
+it("decodes a TIFF with a large ICC profile and still caps aliased metadata", async () => {
+  // LUT-based ICC profiles often exceed 512 KiB; aliases of one profile retain one copy each.
+  const profile = 550 * 1024;
+  for (const [type, copies, expected] of [
+    [7, 1, null],
+    [7, 15, "This TIFF has too much or truncated metadata."],
+    [2, 1, "This TIFF has too much or truncated metadata."],
+  ] as const) {
+    const tags = [
+      [256, 3, 1, 1],
+      [257, 3, 1, 1],
+      [258, 3, 1, 8],
+      [259, 3, 1, 1],
+      [262, 3, 1, 1],
+      [273, 4, 1, 0],
+      [277, 3, 1, 1],
+      [278, 3, 1, 1],
+      [279, 4, 1, 1],
+      ...Array.from({ length: copies }, (_, copy) => [34675 + copy, type, profile, 0]),
+    ];
+    const data = 14 + tags.length * 12;
+    tags[5]![3] = data;
+    for (const tag of tags.slice(9)) tag[3] = data + 1;
+    const bytes = new ArrayBuffer(data + 1 + profile);
+    const view = new DataView(bytes);
+    view.setUint16(0, 0x4949);
+    view.setUint16(2, 42, true);
+    view.setUint32(4, 8, true);
+    view.setUint16(8, tags.length, true);
+    tags.forEach(([tag, type, count, value], index) => {
+      const entry = 10 + index * 12;
+      view.setUint16(entry, tag!, true);
+      view.setUint16(entry + 2, type!, true);
+      view.setUint32(entry + 4, count!, true);
+      if (type === 3) view.setUint16(entry + 8, value!, true);
+      else view.setUint32(entry + 8, value!, true);
+    });
+    const src = URL.createObjectURL(new Blob([bytes]));
+    try {
+      const decoded = decodeImagePreview(src, false, new AbortController().signal);
+      if (expected) await expect(decoded).rejects.toThrow(expected);
+      else {
+        const bitmap = await createImageBitmap(await decoded);
+        expect([bitmap.width, bitmap.height]).toEqual([1, 1]);
+        bitmap.close();
+      }
+    } finally {
+      URL.revokeObjectURL(src);
+    }
+  }
+});
+
+it("keeps channel order and alpha when decoding an 8-bit RGBA TIFF", async () => {
+  const samples = [10, 20, 30, 255, 200, 100, 50, 0];
+  const tags = [
+    [256, 3, 1, 2],
+    [257, 3, 1, 1],
+    [258, 3, 1, 8],
+    [259, 3, 1, 1],
+    [262, 3, 1, 2],
+    [273, 4, 1, 0],
+    [277, 3, 1, 4],
+    [278, 3, 1, 1],
+    [279, 4, 1, samples.length],
+    [338, 3, 1, 2],
+  ];
+  const data = 14 + tags.length * 12;
+  tags[5]![3] = data;
+  const bytes = new ArrayBuffer(data + samples.length);
+  const view = new DataView(bytes);
+  view.setUint16(0, 0x4949);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true);
+  view.setUint16(8, tags.length, true);
+  tags.forEach(([tag, type, count, value], index) => {
+    const entry = 10 + index * 12;
+    view.setUint16(entry, tag!, true);
+    view.setUint16(entry + 2, type!, true);
+    view.setUint32(entry + 4, count!, true);
+    if (type === 3) view.setUint16(entry + 8, value!, true);
+    else view.setUint32(entry + 8, value!, true);
+  });
+  new Uint8Array(bytes, data).set(samples);
+  const src = URL.createObjectURL(new Blob([bytes]));
+  using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+
+  const bitmap = await createImageBitmap(
+    await decodeImagePreview(src, false, new AbortController().signal),
+  );
+  const context = new OffscreenCanvas(2, 1).getContext("2d")!;
+  context.drawImage(bitmap, 0, 0);
+  bitmap.close();
+  const pixels = context.getImageData(0, 0, 2, 1).data;
+  expect(Array.from(pixels.subarray(0, 4))).toEqual([10, 20, 30, 255]);
+  expect(pixels[7]).toBe(0);
+});
+
+function paletteTiff(colors: ReadonlyArray<readonly [number, number, number]>) {
+  const entries = 256;
+  const width = colors.length;
+  const cmap = new Uint16Array(entries * 3);
+  colors.forEach(([r, g, b], index) => {
+    cmap[index] = r;
+    cmap[entries + index] = g;
+    cmap[entries * 2 + index] = b;
+  });
+  const tags = [
+    [256, 3, 1, width],
+    [257, 3, 1, 1],
+    [258, 3, 1, 8],
+    [259, 3, 1, 1],
+    [262, 3, 1, 3],
+    [273, 4, 1, 0],
+    [277, 3, 1, 1],
+    [278, 3, 1, 1],
+    [279, 4, 1, width],
+    [320, 3, cmap.length, 0],
+  ];
+  const dataOffset = 14 + tags.length * 12;
+  const cmapOffset = dataOffset + width;
+  tags[5]![3] = dataOffset;
+  tags[9]![3] = cmapOffset;
+  const bytes = new ArrayBuffer(cmapOffset + cmap.byteLength);
+  const view = new DataView(bytes);
+  view.setUint16(0, 0x4949);
+  view.setUint16(2, 42, true);
+  view.setUint32(4, 8, true);
+  view.setUint16(8, tags.length, true);
+  tags.forEach(([tag, type, count, value], index) => {
+    const entry = 10 + index * 12;
+    view.setUint16(entry, tag!, true);
+    view.setUint16(entry + 2, type!, true);
+    view.setUint32(entry + 4, count!, true);
+    if (type === 3 && count === 1) view.setUint16(entry + 8, value!, true);
+    else view.setUint32(entry + 8, value!, true);
+  });
+  const indices = new Uint8Array(bytes, dataOffset, width);
+  for (let i = 0; i < width; i++) indices[i] = i;
+  cmap.forEach((value, index) => view.setUint16(cmapOffset + index * 2, value, true));
+  return bytes;
+}
+
+it("matches libtiff color scaling for 8-bit and 16-bit palette TIFFs", async () => {
+  const swatches: ReadonlyArray<readonly [number, number, number]> = [
+    [255, 0, 0],
+    [0, 255, 0],
+    [0, 0, 255],
+    [200, 100, 50],
+  ];
+  const cases = [
+    {
+      name: "8-bit colormap",
+      colors: swatches,
+      expected: swatches.flatMap(([r, g, b]) => [r, g, b, 255]),
+    },
+    {
+      name: "16-bit shifted colormap",
+      colors: swatches.map(([r, g, b]) => [r << 8, g << 8, b << 8] as const),
+      expected: swatches.flatMap(([r, g, b]) => [r, g, b, 255]),
+    },
+    {
+      name: "16-bit multiplied colormap",
+      colors: swatches.map(([r, g, b]) => [r * 257, g * 257, b * 257] as const),
+      expected: swatches.flatMap(([r, g, b]) => [r, g, b, 255]),
+    },
+    {
+      name: "16-bit boundary at 256",
+      colors: [
+        [255, 0, 0],
+        [256, 0, 0],
+      ] as const,
+      expected: [0, 0, 0, 255, 1, 0, 0, 255],
+    },
+  ];
+  for (const testCase of cases) {
+    const src = URL.createObjectURL(new Blob([paletteTiff(testCase.colors)]));
+    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
+    const bitmap = await createImageBitmap(
+      await decodeImagePreview(src, false, new AbortController().signal),
+    );
+    const context = new OffscreenCanvas(testCase.colors.length, 1).getContext("2d")!;
+    context.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const pixels = Array.from(context.getImageData(0, 0, testCase.colors.length, 1).data);
+    expect(pixels, testCase.name).toEqual(testCase.expected);
   }
 });

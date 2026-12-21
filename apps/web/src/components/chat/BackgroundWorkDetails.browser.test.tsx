@@ -37,7 +37,7 @@ vi.mock(import("../../state/orchestration"), async (importOriginal) => {
 });
 
 import { render } from "../../../test/render";
-import { backgroundWorkNowItem } from "./ThreadActivityBanners";
+import { backgroundWorkNowItems } from "./ThreadActivityBanners";
 import { ThreadNow } from "./ThreadNow";
 
 it("offers to open a subagent running in a linked environment", async () => {
@@ -46,85 +46,23 @@ it("offers to open a subagent running in a linked environment", async () => {
     <ThreadNow
       attention={null}
       goal={null}
-      work={backgroundWorkNowItem({
-        environmentId: EnvironmentId.make("mac"),
-        threadId: ThreadId.make("parent"),
-        tasks: [
-          {
-            taskId: "remote-task",
-            itemId: remoteItemId,
-            kind: "subagent",
-            description: "Implement Anzen",
-          },
-        ],
-        turnItems: [
-          {
-            id: remoteItemId,
-            threadId: ThreadId.make("parent"),
-            runId: null,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "running",
-            title: "Implement Anzen",
-            startedAt: null,
-            completedAt: null,
-            updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-            type: "subagent",
-            subagentId: NodeId.make("subagent-1"),
-            origin: "app_owned",
-            driver: ProviderDriverKind.make("remote"),
-            providerInstanceId: ProviderInstanceId.make("remote"),
-            childThreadId: null,
-            remoteChild: {
-              environmentId: EnvironmentId.make("boat"),
-              threadId: ThreadId.make("remote-child"),
-              label: "Boat",
-            },
-            prompt: "",
-            result: null,
-          },
-        ],
-        stopDisabled: false,
-        stopping: false,
-        onStop: async () => undefined,
-        onOpenThread: () => undefined,
-      })}
-    />,
-  );
-  await screen.getByRole("button", { name: "Details", exact: true }).click();
-  await expect
-    .element(page.getByRole("dialog").getByRole("button", { name: "Open subagent" }))
-    .toBeVisible();
-});
-
-it("offers Details for a task the line already shows only when the line is cut off", async () => {
-  const view = (width: number) => (
-    <div style={{ width }}>
-      <ThreadNow
-        attention={null}
-        goal={null}
-        work={backgroundWorkNowItem({
-          environmentId: EnvironmentId.make("test"),
-          threadId: ThreadId.make("thread"),
+      work={
+        backgroundWorkNowItems({
+          environmentId: EnvironmentId.make("mac"),
+          threadId: ThreadId.make("parent"),
+          locale: undefined,
           tasks: [
             {
-              taskId: "shell-task",
-              itemId: TurnItemId.make("shell-item"),
-              kind: "command",
-              description: "sleep 600 && echo done",
-              command: "sleep 600 && echo done",
-              awaited: true,
+              taskId: "remote-task",
+              itemId: remoteItemId,
+              kind: "subagent",
+              description: "Implement Anzen",
             },
           ],
-          // A running command whose output can stream, as OpenCode reports a background shell.
           turnItems: [
             {
-              id: TurnItemId.make("shell-item"),
-              threadId: ThreadId.make("thread"),
+              id: remoteItemId,
+              threadId: ThreadId.make("parent"),
               runId: null,
               nodeId: null,
               providerThreadId: null,
@@ -133,19 +71,90 @@ it("offers Details for a task the line already shows only when the line is cut o
               parentItemId: null,
               ordinal: 1,
               status: "running",
-              title: null,
-              startedAt: null,
+              title: "Implement Anzen",
+              startedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
               completedAt: null,
               updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
-              type: "command_execution",
-              input: "sleep 600 && echo done",
+              type: "subagent",
+              subagentId: NodeId.make("subagent-1"),
+              origin: "app_owned",
+              driver: ProviderDriverKind.make("remote"),
+              providerInstanceId: ProviderInstanceId.make("remote"),
+              childThreadId: null,
+              remoteChild: {
+                environmentId: EnvironmentId.make("boat"),
+                threadId: ThreadId.make("remote-child"),
+                label: "Boat",
+              },
+              prompt: "",
+              result: null,
             },
           ],
           stopDisabled: false,
           stopping: false,
           onStop: async () => undefined,
           onOpenThread: () => undefined,
-        })}
+        }).background
+      }
+    />,
+  );
+  await screen.getByRole("button", { name: "Details", exact: true }).click();
+  const details = page.getByRole("region", { name: "Background work" });
+  await expect.element(details.getByRole("heading", { name: "Subagents" })).toBeVisible();
+  const agent = details.getByRole("button", { name: "Open subagent: Implement Anzen" });
+  await expect.element(agent.getByText("Running")).toBeVisible();
+  await screen.getByRole("button", { name: "Hide", exact: true }).click();
+  await expect.element(details).not.toBeInTheDocument();
+});
+
+it("offers Details for a task the line already shows only when the line is cut off", async () => {
+  const view = (width: number) => (
+    <div style={{ width }}>
+      <ThreadNow
+        attention={null}
+        goal={null}
+        work={
+          backgroundWorkNowItems({
+            environmentId: EnvironmentId.make("test"),
+            threadId: ThreadId.make("thread"),
+            locale: undefined,
+            tasks: [
+              {
+                taskId: "shell-task",
+                itemId: TurnItemId.make("shell-item"),
+                kind: "command",
+                description: "sleep 600 && echo done",
+                command: "sleep 600 && echo done",
+                awaited: true,
+              },
+            ],
+            // A running command whose output can stream, as OpenCode reports a background shell.
+            turnItems: [
+              {
+                id: TurnItemId.make("shell-item"),
+                threadId: ThreadId.make("thread"),
+                runId: null,
+                nodeId: null,
+                providerThreadId: null,
+                providerTurnId: null,
+                nativeItemRef: null,
+                parentItemId: null,
+                ordinal: 1,
+                status: "running",
+                title: null,
+                startedAt: null,
+                completedAt: null,
+                updatedAt: DateTime.makeUnsafe("2026-11-09T00:00:00Z"),
+                type: "command_execution",
+                input: "sleep 600 && echo done",
+              },
+            ],
+            stopDisabled: false,
+            stopping: false,
+            onStop: async () => undefined,
+            onOpenThread: () => undefined,
+          }).background
+        }
       />
     </div>
   );
@@ -158,8 +167,12 @@ it("offers Details for a task the line already shows only when the line is cut o
 
   await screen.rerender(view(160));
   await screen.getByRole("button", { name: "Details", exact: true }).click();
-  await expect.element(page.getByRole("dialog").getByText("sleep 600 && echo done")).toBeVisible();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
+  await expect
+    .element(
+      page.getByRole("region", { name: "Background work" }).getByText("sleep 600 && echo done"),
+    )
+    .toBeVisible();
+  await screen.getByRole("button", { name: "Hide", exact: true }).click();
 
   // Once the command prints, Details shows its output even when the line fits.
   commandOutputAtom = commandOutput("ready\n");

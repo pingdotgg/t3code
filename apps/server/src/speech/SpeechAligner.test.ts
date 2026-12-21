@@ -1,10 +1,13 @@
 import { it } from "@effect/vitest";
+import { EMPTY_SPEECH_SYNTHESIS_CATALOG } from "@t3tools/contracts";
 import { describe, expect, vi } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 
 import * as LocalSpeechSynthesis from "./LocalSpeechSynthesis.ts";
 import * as SpeechAligner from "./SpeechAligner.ts";
+import { speechSentenceSpans } from "./synthesisAudio.ts";
 
 const RATE = 24_000;
 const ENCODER_DELAY = 1105 / RATE;
@@ -27,13 +30,23 @@ const setup = (options: {
   );
   const layer = SpeechAligner.layer.pipe(
     Layer.provide(
-      Layer.mock(LocalSpeechSynthesis.LocalSpeechSynthesis)({
-        wordTiming: Effect.succeed({
-          state: options.installed ? "installed" : "downloadable",
-          size: 205_171_744,
+      Layer.succeed(
+        LocalSpeechSynthesis.LocalSpeechSynthesis,
+        LocalSpeechSynthesis.LocalSpeechSynthesis.of({
+          catalog: Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          download: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          cancel: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          prepare: () => Effect.void,
+          link: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          remove: () => Effect.succeed(EMPTY_SPEECH_SYNTHESIS_CATALOG),
+          stream: () => Stream.empty,
+          wordTiming: Effect.succeed({
+            state: options.installed ? "installed" : "downloadable",
+            size: 205_171_744,
+          }),
+          align,
         }),
-        align,
-      }),
+      ),
     ),
   );
   return { align, layer };
@@ -143,6 +156,27 @@ it.effect("has no session until the word timing model is installed", () => {
   return Effect.gen(function* () {
     const aligner = yield* SpeechAligner.SpeechAligner;
     expect(yield* aligner.session("Alpha beta.", "en")).toBeUndefined();
+    expect(fake.align).not.toHaveBeenCalled();
+  }).pipe(Effect.provide(fake.layer));
+});
+
+it.effect("keeps CJK sentence spans split without whitespace", () => {
+  const fake = setup({ installed: true });
+  return Effect.gen(function* () {
+    const aligner = yield* SpeechAligner.SpeechAligner;
+    const text = "こんにちは。元気ですか？";
+    const [first, second] = speechSentenceSpans(text);
+    const session = (yield* aligner.session(text, "ja"))!;
+    yield* session.push({ pcm: silence(1), rate: RATE, startSeconds: 0, span: first! });
+    const firstWords = yield* session.push({
+      pcm: silence(1),
+      rate: RATE,
+      startSeconds: 1,
+      span: second!,
+    });
+    const secondWords = yield* session.finish;
+    expect(spoken(text, firstWords)).toEqual(["こんにちは。"]);
+    expect(spoken(text, secondWords)).toEqual(["元気ですか？"]);
     expect(fake.align).not.toHaveBeenCalled();
   }).pipe(Effect.provide(fake.layer));
 });
