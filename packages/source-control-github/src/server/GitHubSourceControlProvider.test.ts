@@ -646,6 +646,40 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("uses GitHub's repository name field and code even when the message differs", () =>
+    Effect.gen(function* () {
+      const http = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json(
+              {
+                errors: [
+                  {
+                    field: "description",
+                    code: "custom",
+                    message: "name already exists on this account",
+                  },
+                  { field: "name", code: "invalid", message: "Validation failed" },
+                ],
+              },
+              { status: 422 },
+            ),
+          ),
+        ),
+      );
+      const api = yield* GitHubRest.make.pipe(Effect.provideService(HttpClient.HttpClient, http));
+      const gh = yield* GitHubSourceControlProvider.make.pipe(
+        Effect.provideService(GitHubRest.GitHubRest, api),
+      );
+      const error = yield* Effect.flip(
+        gh.createRepository({ cwd: "/repo", repository: "notes", visibility: "private" }),
+      );
+      assert.strictEqual(error.reason, "invalid");
+      assert.strictEqual(error.validationError, "name-invalid");
+    }).pipe(Effect.provide(harness({ remotes: "" }).layer)),
+  );
+
   it.effect("looks up a bare repository name under the signed-in account on that host", () => {
     const requests: Array<string> = [];
     return Effect.gen(function* () {
