@@ -2,6 +2,7 @@ import { resolvePullRequestDetailChecks } from "@t3tools/client-runtime/pull-req
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import { changeRequestTermKind } from "../pullRequest/changeRequestTerm";
 import { T, useGT, useMessages, Var, select, plural, part as gtPart } from "gt-react";
+import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { PullRequestChangeBreakdownRows } from "../pullRequest/PullRequestChangeBreakdownStat";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import { preloadPullRequestDetailPanel } from "./rightPanelSurfacePreload";
@@ -40,9 +41,9 @@ import {
   describePullRequestChecks,
   isPullRequestConflicting,
   resolvePullRequestMergeMethod,
-  allowedPullRequestMergeMethods,
   resolveThreadPanelPullRequestAction,
 } from "../pullRequest/pullRequestDetail.logic";
+import { allowedPullRequestMergeMethods } from "@t3tools/client-runtime/pull-request-actions";
 import { PullRequestChecksPopover } from "../pullRequest/PullRequestChecksPopover";
 import {
   pullRequestChecksState,
@@ -114,6 +115,7 @@ export function ThreadDetailsPrRow({
   composerTarget?: ComposerThreadTarget | undefined;
 }) {
   const gt = useGT();
+  const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const m = useMessages();
   const serverConfigs = useServerConfigs();
   const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
@@ -201,7 +203,7 @@ export function ThreadDetailsPrRow({
   const checksState = detail === null ? "none" : classifyPullRequestChecks(detail.checks);
   const checksRollup = detail === null ? null : pullRequestChecksState(detail.checks);
   const selectedMergeMethod = resolvePullRequestMergeMethod(
-    allowedPullRequestMergeMethods(detail),
+    detail ? allowedPullRequestMergeMethods(detail) : [],
     null,
     resolveProjectDefaultMergeMethod(),
     lastSelectedMergeMethod,
@@ -403,11 +405,12 @@ export function ThreadDetailsPrRow({
                     {gt`${plural(
                       { count: detail.changedFiles },
                       {
-                        one: gtPart`${{ formatted: detail.changedFiles.toLocaleString() }} file`,
-                        other: gtPart`${{ formatted: detail.changedFiles.toLocaleString() }} files`,
+                        one: gtPart`${{ formatted: formatCount(detail.changedFiles) }} file`,
+                        other: gtPart`${{ formatted: formatCount(detail.changedFiles) }} files`,
                       },
                     )}`}
                     <PullRequestDiffStat
+                      formatCount={formatCount}
                       additions={detail.additions}
                       deletions={detail.deletions}
                     />
@@ -415,6 +418,7 @@ export function ThreadDetailsPrRow({
                 </div>
                 {reference !== null && (detail.additions > 0 || detail.deletions > 0) ? (
                   <PullRequestChangeBreakdownRows
+                    formatCount={formatCount}
                     environmentId={environmentId}
                     reference={reference}
                     className="pl-5 text-foreground/75"

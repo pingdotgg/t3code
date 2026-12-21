@@ -81,6 +81,10 @@ import type {
   ViewerPermissions,
 } from "./pullRequestReads.graphql.ts";
 import type {
+  ConversationComment,
+  ConversationThreads,
+  ConversationThreadComments,
+  PullRequestConversation,
   ReactionGroup,
   ReviewDismissals,
   ReviewThreadComments,
@@ -337,23 +341,30 @@ export function buildReviewSubmission(input: {
   readonly comments: ReadonlyArray<PullRequestReviewCommentDraft>;
   readonly expectedHeadSha?: string | undefined;
 }): typeof ReviewSubmissionSchema.Type {
+  const comments = new Map<string, (typeof ReviewSubmissionSchema.Type)["comments"][number]>();
+  for (const comment of input.comments) {
+    const end = gitHubReviewPosition(comment.position);
+    const start =
+      comment.startPosition === undefined ? null : gitHubReviewPosition(comment.startPosition);
+    // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
+    const ranged = start !== null && (start.line !== end.line || start.side !== end.side);
+    const anchor = {
+      path: comment.path,
+      ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
+      ...end,
+    };
+    // GitHub answers 500 when one review holds two comments at the same position, so drafts
+    // sharing a position (range start included) are sent as one comment.
+    const key = JSON.stringify(anchor);
+    const previous = comments.get(key);
+    const body = previous === undefined ? comment.body : `${previous.body}\n\n${comment.body}`;
+    comments.set(key, { ...anchor, body });
+  }
   return {
     ...(input.expectedHeadSha === undefined ? {} : { commit_id: input.expectedHeadSha }),
     event: REVIEW_EVENTS[input.verdict],
     body: input.body,
-    comments: input.comments.map((comment) => {
-      const end = gitHubReviewPosition(comment.position);
-      const start =
-        comment.startPosition === undefined ? null : gitHubReviewPosition(comment.startPosition);
-      // GitHub refuses a start that is the end itself, so a one-line range is sent as one line.
-      const ranged = start !== null && (start.line !== end.line || start.side !== end.side);
-      return {
-        path: comment.path,
-        ...(ranged ? { start_line: start.line, start_side: start.side } : {}),
-        ...end,
-        body: comment.body,
-      };
-    }),
+    comments: [...comments.values()],
   };
 }
 
@@ -1165,7 +1176,8 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
-  const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+  const rollup = nodesOf(pr.commits)[0]?.commit.statusCheckRollup;
+  const contexts = rollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
   return {
     ...(removal === undefined || !("id" in removal)
@@ -1201,7 +1213,18 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
               ],
       ),
       labels: nodesOf(pr.labels),
-      statusCheckRollup: toCheckContexts(nodesOf(contexts)),
+      statusCheckRollup:
+        rollup != null && contexts === undefined
+          ? [
+              {
+                context: "Overall check status",
+                state: rollup.state,
+                description:
+                  "Individual checks are unavailable with the current GitHub credential.",
+                targetUrl: `${pr.url}/checks`,
+              },
+            ]
+          : toCheckContexts(nodesOf(contexts)),
     }),
     headRepositoryNameWithOwner: trimmed(pr.headRepository?.nameWithOwner),
     maintainerCanModify: pr.maintainerCanModify,
@@ -1374,14 +1397,16 @@ function toCheckContexts(nodes: ReadonlyArray<CheckContext>): ReadonlyArray<GitH
   );
 }
 
-export function toPullRequestCheckContextsPage(result: PullRequestCheckContexts.Result): {
+export function toPullRequestCheckContextsPage(
+  result: PullRequestCheckContexts.Result | PullRequestCore.Result,
+): {
   readonly headSha: string;
   readonly contexts: ReadonlyArray<GitHubCheckContext>;
   readonly nextCursor: string | null;
 } | null {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
-  const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+  const contexts = pr.commits.nodes?.[0]?.commit.statusCheckRollup?.contexts;
   return {
     headSha: pr.headRefOid,
     contexts: toCheckContexts(nodesOf(contexts)),
@@ -1459,7 +1484,7 @@ export function reviewThreadConversation(
 }
 
 function toDismissalEntries(
-  connection: ReviewThreadsPullRequest["reviewDismissals"],
+  connection: ReviewThreadsPullRequest["reviewDismissals"] | undefined,
 ): Map<string, string> {
   const entries = new Map<string, string>();
   for (const node of nodesOf(connection)) {
@@ -1483,8 +1508,11 @@ export function toReviewDismissalsPage(result: ReviewDismissals.Result): {
   };
 }
 
-function toThreadComment(comment: ThreadComment, viewer: string | null): PullRequestThreadComment {
-  const reviewUrl = trimmed(comment.pullRequestReview?.url);
+function toThreadComment(
+  comment: ThreadComment | ConversationComment,
+  viewer: string | null,
+): PullRequestThreadComment {
+  const reviewUrl = "pullRequestReview" in comment ? trimmed(comment.pullRequestReview?.url) : null;
   return {
     id: comment.id,
     author: toActor(comment.author),
@@ -1493,7 +1521,9 @@ function toThreadComment(comment: ThreadComment, viewer: string | null): PullReq
     editedAt: comment.lastEditedAt,
     url: trimmed(comment.url),
     ...(reviewUrl === null ? {} : { reviewUrl }),
-    reactions: toReactions(comment.reactionGroups, viewer),
+    ...("reactionGroups" in comment
+      ? { reactions: toReactions(comment.reactionGroups, viewer) }
+      : {}),
   };
 }
 
@@ -1502,7 +1532,10 @@ type ReviewThreadsPullRequest = NonNullable<
 >;
 
 /** A page of threads and the people commenting on them, whichever query carried it. */
-function toReviewThreadEntries(threads: ReviewThreadPage, viewer: string | null) {
+function toReviewThreadEntries(
+  threads: ReviewThreadPage | ConversationThreads,
+  viewer: string | null,
+) {
   const threadNodes = nodesOf(threads);
   const entries = threadNodes.flatMap((thread): ReadonlyArray<GitHubReviewThreadEntry> => {
     const path = thread.path || null;
@@ -1625,13 +1658,41 @@ export function toReviewThreadPage(result: ReviewThreads.Result): GitHubReviewTh
   };
 }
 
-export function toReviewThreadCommentsPage(result: ReviewThreadComments.Result): {
+export function toConversationPage(result: PullRequestConversation.Result) {
+  const pr = result.repository?.pullRequest;
+  if (pr == null) return null;
+  return {
+    missingCursor: [pr.comments, pr.reviews, pr.reviewThreads, pr.reviewDismissals].some(
+      (connection) => connection?.pageInfo.hasNextPage && !trimmed(connection.pageInfo.endCursor),
+    ),
+    remarks: toComments({ comments: nodesOf(pr.comments), reviews: nodesOf(pr.reviews) }),
+    threads: pr.reviewThreads ? toReviewThreadEntries(pr.reviewThreads, null).entries : [],
+    dismissals: toDismissalEntries(pr.reviewDismissals),
+    commentsAfter: nextCursorOf(pr.comments?.pageInfo),
+    reviewsAfter: nextCursorOf(pr.reviews?.pageInfo),
+    threadsAfter: nextCursorOf(pr.reviewThreads?.pageInfo),
+    dismissalsAfter: nextCursorOf(pr.reviewDismissals?.pageInfo),
+  };
+}
+
+export function reviewBody(comment: PullRequestComment, dismissals: ReadonlyMap<string, string>) {
+  // GitHub stores dismissal reasons on timeline events. Some bot reviews contain only HTML comments.
+  return comment.kind === "review" &&
+    comment.reviewState?.toUpperCase() === "DISMISSED" &&
+    comment.body.replace(/<!--[\s\S]*?-->/g, "").trim().length === 0
+    ? (dismissals.get(comment.id) ?? comment.body)
+    : comment.body;
+}
+
+export function toReviewThreadCommentsPage(
+  result: ReviewThreadComments.Result | ConversationThreadComments.Result,
+): {
   readonly belongsToPullRequest: boolean;
   readonly comments: ReadonlyArray<PullRequestThreadComment>;
   readonly hiddenCount: number;
   readonly nextCursor: string | null;
 } {
-  const viewer = trimmed(result.viewer.login);
+  const viewer = "viewer" in result ? trimmed(result.viewer.login) : null;
   const thread = result.node?.__typename === "PullRequestReviewThread" ? result.node : null;
   const pullRequestId = result.repository?.pullRequest?.id;
   const loaded = nodesOf(thread?.comments);

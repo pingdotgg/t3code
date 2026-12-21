@@ -24,6 +24,7 @@ import * as Stream from "effect/Stream";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitManager from "../git/GitManager.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { makeLinkedThreadsChangeDetector } from "../pullRequest/linkedThreads.ts";
@@ -91,9 +92,9 @@ const resolveProjectForPullRequestDiscovery = Effect.fn(
   options?: { readonly refresh?: boolean },
 ) {
   // Post-turn discovery refreshes 15-minute identity caches because agents may add remotes.
-  const repositoryIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-    refresh: options?.refresh ?? false,
-  });
+  const repositoryIdentity = yield* repositoryIdentities
+    .resolve(project.workspaceRoot, { refresh: options?.refresh ?? false })
+    .pipe(Effect.orElseSucceed(() => null));
   return {
     project: { ...project, repositoryIdentity },
     repository: sourceControlDefinitions.repositorySelector(repositoryIdentity),
@@ -148,7 +149,14 @@ export const make = Effect.gen(function* () {
   const readThreadSnapshot = ({ threadId, backfill }: RefreshRequest) =>
     orchestrator.getPullRequestSnapshot(
       threadId === null
-        ? { excludeSubagents: true, unsettledOnly: !(backfill || pendingBackfill.size > 0) }
+        ? {
+            excludeSubagents: true,
+            settled: backfill
+              ? { recent: BACKFILL_THREADS }
+              : pendingBackfill.size > 0
+                ? { threadIds: [...pendingBackfill.keys()] }
+                : "none",
+          }
         : { threadId },
     );
 
@@ -182,13 +190,13 @@ export const make = Effect.gen(function* () {
       cwds,
       (cwd) =>
         Effect.gen(function* () {
-          const local = yield* git.localStatus({ cwd });
-          if (!local.isRepo || local.refName === null || local.isDefaultRef) return;
+          const branch = yield* git.readNonDefaultBranch(cwd);
+          if (branch === null) return;
           // A worktree thread's repositories are on its branch. A scope recorded before the
           // thread moved still names the shared checkout, whose branch is someone else's.
-          if (thread.worktreePath !== null && local.refName !== thread.branch) return;
+          if (thread.worktreePath !== null && branch !== thread.branch) return;
           const detected = yield* git.branchPullRequest(
-            { cwd, branch: local.refName },
+            { cwd, branch },
             { refresh, confirmTerminal: false },
           );
           if (detected === null || detected.state !== "open") return;
@@ -244,23 +252,10 @@ export const make = Effect.gen(function* () {
     const projects = new Map(projectShells.map((project) => [project.id, project]));
     const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
     if (request.backfill) {
-      // Nothing records a lookup that found no pull request, so every start repeats this.
-      // Only the most recently updated threads are read; older ones wait for their own events.
-      const candidates = snapshotThreads.filter(
-        (thread) =>
-          thread.archivedAt === null &&
-          thread.branch !== null &&
-          (thread.settledOverride === "settled" || thread.settledAt !== null) &&
-          thread.branchPullRequest == null,
-      );
-      const recent = candidates
-        .toSorted(
-          (left, right) =>
-            DateTime.toEpochMillis(right.updatedAt) - DateTime.toEpochMillis(left.updatedAt),
-        )
-        .slice(0, BACKFILL_THREADS);
-      for (const thread of recent) {
-        pendingBackfill.set(thread.id, BACKFILL_ATTEMPTS);
+      for (const thread of snapshotThreads) {
+        if (thread.settledOverride === "settled" || thread.settledAt !== null) {
+          pendingBackfill.set(thread.id, BACKFILL_ATTEMPTS);
+        }
       }
     }
     const visibleThreadIds = new Set(
@@ -436,9 +431,9 @@ export const make = Effect.gen(function* () {
               { cwd, branch: first.branch },
               { freshGitState: true },
             );
-            const currentIdentity = yield* repositoryIdentities.resolve(project.workspaceRoot, {
-              refresh: true,
-            });
+            const currentIdentity = yield* repositoryIdentities
+              .resolve(project.workspaceRoot, { refresh: true })
+              .pipe(Effect.orElseSucceed(() => null));
             if (
               current === null ||
               current.number !== detected.number ||
@@ -534,6 +529,7 @@ export const make = Effect.gen(function* () {
       return synchronize(request);
     }).pipe(
       Effect.provideService(GitVcsDriver.BackgroundGitWork, true),
+      Effect.provideService(VcsProcess.Background, true),
       Effect.catchCauseIf(
         (cause) => !Cause.hasInterruptsOnly(cause),
         (cause) =>

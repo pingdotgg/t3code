@@ -11,7 +11,9 @@ import {
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
@@ -23,6 +25,8 @@ import {
 import {
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
+  makeThreadCacheWriteOrder,
+  storedThreadIsOlderThan,
 } from "./threadCacheEncoding.ts";
 
 const environmentId = EnvironmentId.make("environment-thread-cache");
@@ -93,6 +97,61 @@ const stored = (projection: OrchestrationV2ThreadProjection) => ({
 });
 
 describe("cooperative thread cache encoding", () => {
+  it.effect("reads a stored record's sequence from its head in both formats", () =>
+    Effect.gen(function* () {
+      // Thread ids have no length cap, so the sequence can sit far into the record.
+      const longId = ThreadId.make("a".repeat(1100));
+      const projection = projectionWith(3);
+      const long = {
+        ...stored({ ...projection, thread: { ...projection.thread, id: longId } }),
+        threadId: longId,
+      };
+      for (const format of ["full", "compact"] as const) {
+        const encode = makeStoredThreadSnapshotEncoder({ format });
+        for (const record of [stored(projection), long]) {
+          const raw = Option.getOrThrow(yield* encode(record));
+          expect(storedThreadIsOlderThan(raw, 8)).toBe(true);
+          expect(storedThreadIsOlderThan(raw, 7)).toBe(false);
+        }
+      }
+      expect(storedThreadIsOlderThan(undefined, 0)).toBe(true);
+      // A record whose sequence cannot be read is left for a reader to discard.
+      expect(storedThreadIsOlderThan("{}", 8)).toBe(false);
+    }),
+  );
+
+  it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
+    Effect.gen(function* () {
+      const order = makeThreadCacheWriteOrder();
+      const startSave = Effect.fn(function* (environment: string) {
+        const started = yield* Deferred.make<() => boolean>();
+        const finish = yield* Deferred.make<void>();
+        const fiber = yield* order
+          .save(environment, v2ThreadId, (isLatest) =>
+            Deferred.succeed(started, isLatest).pipe(Effect.andThen(Deferred.await(finish))),
+          )
+          .pipe(Effect.forkChild);
+        const isLatest = yield* Deferred.await(started);
+        return {
+          isLatest,
+          end: Deferred.succeed(finish, undefined).pipe(Effect.andThen(Fiber.join(fiber))),
+        };
+      });
+      const other = yield* startSave("other");
+      const old = yield* startSave(environmentId);
+      order.clearEnvironment(environmentId);
+      expect(old.isLatest()).toBe(false);
+      const current = yield* startSave(environmentId);
+      yield* old.end;
+      expect(current.isLatest()).toBe(true);
+      order.removeThread(environmentId, v2ThreadId);
+      expect(current.isLatest()).toBe(false);
+      expect(other.isLatest()).toBe(true);
+      yield* current.end;
+      yield* other.end;
+    }),
+  );
+
   it.effect("matches the plain encoding across chunks, cold and after rows change", () =>
     Effect.gen(function* () {
       const encode = makeStoredThreadSnapshotEncoder({ format: "full" });
