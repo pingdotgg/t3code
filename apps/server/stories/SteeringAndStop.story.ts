@@ -7,6 +7,7 @@ import {
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
+import { type CommandBuilder, projectionOf } from "../testkit/story/ThreadCommands.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 
@@ -189,6 +190,52 @@ describe("Spec: Steering & Completion Races", () => {
       Story.runs(t1, ["interrupted", "queued:held"]),
     );
   });
+
+  it.effect(
+    "[#62409] a steer sent during workspace preparation is part of the first prompt",
+    () => {
+      const t1 = Thread.ref("steer-during-preparation");
+      const sendAfterPreparation: CommandBuilder = {
+        _tag: "CommandBuilder",
+        label: 'send "first" after workspace preparation',
+        threadId: t1,
+        build: (ctx, threadId) =>
+          Effect.succeed({
+            type: "message.dispatch",
+            commandId: ctx.nextCommandId("send"),
+            threadId,
+            messageId: ctx.nextMessageId("send"),
+            text: "first",
+            attachments: [],
+            dispatchMode: { type: "defer_start" },
+            createdBy: "user",
+            creationSource: "web",
+          }),
+      };
+      const releasePreparedRun: CommandBuilder = {
+        _tag: "CommandBuilder",
+        label: "workspace ready",
+        threadId: t1,
+        build: (ctx, threadId) =>
+          projectionOf(ctx.orchestrator, threadId).pipe(
+            Effect.map(({ runs }) => ({
+              type: "prepared-run.release" as const,
+              commandId: ctx.nextCommandId("release"),
+              threadId,
+              runId: runs.find((run) => run.status === "preparing")!.id,
+            })),
+          ),
+      };
+      return story(
+        Story.when(Thread.create(t1)),
+        Story.when(sendAfterPreparation),
+        Story.runs(t1, ["preparing"]),
+        Story.when(Thread.steer(t1, "correction")),
+        Story.when(releasePreparedRun),
+        Story.turnStarts(t1, /first[\s\S]*correction/),
+      );
+    },
+  );
 
   it.effect(
     "queues a steering message until turn completion when the provider declines steering",
