@@ -39,7 +39,7 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { Spinner } from "../ui/spinner";
 import { WorktreeSetupCard } from "./WorktreeSetupCard";
 import { cn } from "~/lib/utils";
-import { markdownProseDirection, textDirection, type TextDirection } from "~/textDirection";
+import { textDirection, type TextDirection } from "~/textDirection";
 import { type TimestampFormat } from "@t3tools/contracts/settings";
 import {
   TimelineRowCtx,
@@ -63,7 +63,11 @@ import {
   ReasoningTraceContent,
   SimpleWorkEntryRow,
 } from "./TimelineWorkEntryRow";
-import { sliceThoughtPreviewSource, thoughtPreviewMarkdown } from "./TimelineWorkEntryRow.logic";
+import {
+  sliceThoughtPreviewSource,
+  thoughtPreviewDirection,
+  thoughtPreviewMarkdown,
+} from "./TimelineWorkEntryRow.logic";
 import { formatWorkingTimerNow } from "./TimelineWorkGroupRows.logic";
 import { useMcpServerIcon } from "./McpServerIconsContext";
 
@@ -779,11 +783,7 @@ export function LiveWorkEntryTimelineRow({
             label
           )
         }
-        dir={
-          thoughtPreview === null
-            ? undefined
-            : markdownProseDirection(thoughtPreview, { flatten: true })
-        }
+        dir={thoughtPreview === null ? undefined : thoughtPreviewDirection(thoughtPreview)}
         iconName={workEntryIconName(row.entry)}
         toolIcon={row.entry.toolIcon ?? row.entry.toolSource?.icon ?? serverIcon}
         failed={failed}
