@@ -10874,7 +10874,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           readonly completedAt: DateTime.Utc;
           readonly createdAt?: DateTime.Utc;
           readonly finalAnswer?: boolean;
-          /** False skips the node: only its text changed, and nothing reads a running one. */
           readonly includeNode?: boolean;
         }) {
           const ordinal = yield* resolveItemOrdinal(input.context, input.nativeItemId);
@@ -10926,8 +10925,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               if (context === null || context.nativeTurnId !== update.turnId) return;
               const item = context.assistant.streamItems.get(update.itemId);
               if (item === undefined || update.text.length === 0) return;
-              // A flush every 50ms re-sent an unchanged running node that the run's streaming
-              // filter always drops. Send it the first time and when the message completes.
               const firstEmission = !context.assistant.emittedNativeItemIds.has(update.itemId);
               context.assistant.emittedNativeItemIds.add(update.itemId);
               yield* publishAssistantArtifacts({
