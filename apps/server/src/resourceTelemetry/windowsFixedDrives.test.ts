@@ -79,4 +79,55 @@ module.exports = {
       expect(second).toBeNull();
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("does not terminate a timed-out worker that may still be loading a native module", () =>
+    Effect.gen(function* () {
+      // Terminating a worker while Koffi initializes can abort the whole process on Windows
+      // (napi_throw FATAL ERROR, exit 134), so a timeout must only detach the worker.
+      const channelName = "windows-fixed-drives-no-terminate";
+      const stalledPath = yield* writeFakeKoffiModule(`
+const { BroadcastChannel } = require("node:worker_threads");
+const { spawnSync } = require("node:child_process");
+new BroadcastChannel(${JSON.stringify(channelName)}).postMessage("loading");
+spawnSync(process.execPath, ["-e", "setTimeout(() => {}, 5_000)"]);
+module.exports = {};
+`);
+      const layer = Layer.mergeAll(
+        Layer.succeed(HostProcess.Platform, "win32"),
+        Layer.succeed(NativeModulePath, stalledPath),
+        Layer.succeed(NativeWorkerGate, { inFlight: false }),
+      );
+
+      const loadingChannel = yield* Effect.acquireRelease(
+        Effect.sync(() => new NodeWorkerThreads.BroadcastChannel(channelName)),
+        (channel) => Effect.sync(() => channel.close()),
+      );
+      const loading = new Promise((resolve) => {
+        loadingChannel.onmessage = resolve;
+      });
+
+      const originalTerminate = NodeWorkerThreads.Worker.prototype.terminate;
+      let terminateCalls = 0;
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          NodeWorkerThreads.Worker.prototype.terminate = function (this: NodeWorkerThreads.Worker) {
+            terminateCalls++;
+            return originalTerminate.call(this);
+          };
+        }),
+        () =>
+          Effect.sync(() => {
+            NodeWorkerThreads.Worker.prototype.terminate = originalTerminate;
+          }),
+      );
+
+      const fiber = yield* Effect.forkChild(
+        readWindowsFixedDrivesNative().pipe(Effect.provide(layer)),
+      );
+      yield* Effect.promise(() => loading);
+      yield* TestClock.adjust("2 seconds");
+      expect(yield* Fiber.join(fiber)).toBeNull();
+      expect(terminateCalls).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
