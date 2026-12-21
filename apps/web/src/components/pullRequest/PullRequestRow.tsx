@@ -2,7 +2,7 @@ import type { PullRequestAction } from "@t3tools/contracts";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { contextMenuSourceOf } from "../../contextMenuSource";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
-import { T, useMessages } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { EyeIcon, SearchIcon, type LucideIcon } from "lucide-react";
 import { PullRequestChangeBreakdownStat } from "./PullRequestChangeBreakdownStat";
 import { PullRequestStackPopover } from "./PullRequestStackPopover";
@@ -17,6 +17,7 @@ import { cn } from "~/lib/utils";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 
 import { PullRequestChecksPopover } from "./PullRequestChecksPopover";
+import { PullRequestGlyph, type PullRequestGlyphIcon } from "./pullRequestIcons";
 import { pullRequestPanelReference } from "./usePullRequestDetail";
 import { openOnHostLabel, showPullRequestLinkContextMenu } from "./pullRequestLinkContextMenu";
 import {
@@ -29,12 +30,13 @@ import {
 } from "./PullRequestListRow";
 import { PullRequestPrivateMark } from "./PullRequestDetailLayout";
 import {
+  PullRequestDiffStat,
   PullRequestLabelChip,
+  pullRequestChecksStatePresentation,
   resolvePullRequestConflict,
   resolvePullRequestState,
   reviewDecisionPresentation,
 } from "./pullRequestPresentation";
-import type { PullRequestGlyphIcon } from "./pullRequestIcons";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 const LABEL_SLOTS = [
@@ -90,15 +92,67 @@ function PullRequestRowStatusWord({
   );
 }
 
+/** The checks popover trigger's words, for a dormant row. */
+function PullRequestRowChecksWord({
+  checksState,
+  label,
+}: {
+  checksState: NonNullable<EnvironmentPullRequestEntry["checksState"]>;
+  label: ReactNode;
+}) {
+  const gt = useGT();
+  const resolve = useMessages();
+  const presentation = pullRequestChecksStatePresentation(checksState, resolve);
+  return (
+    <span className="inline-flex min-w-0 shrink items-center gap-1">
+      <presentation.Icon
+        aria-hidden
+        className={cn("size-3 shrink-0", presentation.toneClassName)}
+      />
+      {label}
+      <span className="sr-only">{gt`Checks: ${{ summary: presentation.label }}`}</span>
+    </span>
+  );
+}
+
+/** The stack menu trigger's words, for a dormant row. */
+function PullRequestRowStackWord({
+  membership,
+}: {
+  membership: NonNullable<EnvironmentPullRequestEntry["stack"]>;
+}) {
+  const gt = useGT();
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-xs font-normal text-muted-foreground">
+      <PullRequestGlyph.stack aria-hidden className="size-3" />
+      <span aria-hidden>
+        {membership.position}/{membership.size}
+      </span>
+      <span className="sr-only">
+        {gt`Stack ${{ number: membership.number }}, layer ${{ position: membership.position }} of ${{ size: membership.size }}`}
+      </span>
+    </span>
+  );
+}
+
 /**
  * What an open pull request waits on, in words: failing checks first, then conflicts, requested
  * changes, a draft, your review, running checks, a missing review, and last ready or passing.
  * Null when there is nothing to say, so the row keeps its time-only layout.
  */
-function pullRequestRowStatus(entry: EnvironmentPullRequestEntry, resolve: MessageResolver) {
+function pullRequestRowStatus(
+  entry: EnvironmentPullRequestEntry,
+  resolve: MessageResolver,
+  dormant: boolean,
+) {
   if (entry.state !== "open") return null;
   const checks = (label: ReactNode) =>
-    entry.checksState === undefined ? null : (
+    entry.checksState === undefined ? null : dormant ? (
+      <PullRequestRowChecksWord
+        checksState={entry.checksState}
+        label={<span className="truncate">{label}</span>}
+      />
+    ) : (
       <PullRequestChecksPopover
         checksState={entry.checksState}
         environmentId={entry.environmentId}
@@ -188,6 +242,7 @@ function PullRequestRowImpl({
   closing = false,
   sweeping = false,
   onCloseSweepStart,
+  dormant = false,
 }: {
   entry: EnvironmentPullRequestEntry;
   selected: boolean;
@@ -206,6 +261,8 @@ function PullRequestRowImpl({
   closing?: boolean;
   sweeping?: boolean;
   onCloseSweepStart?: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
+  /** Far from view: the same words, without popovers, menus or quick actions. */
+  dormant?: boolean;
 }) {
   const m = useMessages();
   const { Icon, providerName, terminology } = getSourceControlPresentationForKind(entry.provider);
@@ -216,7 +273,7 @@ function PullRequestRowImpl({
       data-pull-request-stats-key={statsKey}
       data-pull-request-key={statsKey}
       className={cn(
-        "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:56.5px]",
+        "flex items-center rounded-md [content-visibility:auto] [contain-intrinsic-block-size:auto_56.5px]",
         selected
           ? "bg-accent forced-colors:outline-2 forced-colors:outline-solid forced-colors:-outline-offset-2"
           : "hover:bg-accent/60",
@@ -269,7 +326,9 @@ function PullRequestRowImpl({
           }
           status={
             <>
-              {entry.stack ? (
+              {entry.stack && dormant ? (
+                <PullRequestRowStackWord membership={entry.stack} />
+              ) : entry.stack ? (
                 <PullRequestStackPopover
                   environmentId={entry.environmentId}
                   reference={{
@@ -284,18 +343,28 @@ function PullRequestRowImpl({
                   }
                 />
               ) : null}
-              <PullRequestChangeBreakdownStat
-                environmentId={entry.environmentId}
-                reference={{
-                  projectId: entry.projectId,
-                  host: entry.host,
-                  repository: entry.repository,
-                  number: entry.number,
-                }}
-                additions={entry.additions}
-                deletions={entry.deletions}
-                className="font-mono"
-              />
+              {dormant ? (
+                <span className="inline-flex">
+                  <PullRequestDiffStat
+                    additions={entry.additions}
+                    deletions={entry.deletions}
+                    className="font-mono"
+                  />
+                </span>
+              ) : (
+                <PullRequestChangeBreakdownStat
+                  environmentId={entry.environmentId}
+                  reference={{
+                    projectId: entry.projectId,
+                    host: entry.host,
+                    repository: entry.repository,
+                    number: entry.number,
+                  }}
+                  additions={entry.additions}
+                  deletions={entry.deletions}
+                  className="font-mono"
+                />
+              )}
             </>
           }
           metaClassName="@container/pr-row-meta"
@@ -341,12 +410,12 @@ function PullRequestRowImpl({
               {entry.labels.length > 0 ? <PullRequestRowLabels labels={entry.labels} /> : null}
             </>
           }
-          metaStatus={pullRequestRowStatus(entry, resolve)}
+          metaStatus={pullRequestRowStatus(entry, resolve, dormant)}
           updatedAt={entry.updatedAt}
           layout="page"
         />
       </button>
-      {hostActions.size > 0 ? (
+      {!dormant && hostActions.size > 0 ? (
         <PullRequestSpeedActions
           entry={entry}
           hostActions={hostActions}

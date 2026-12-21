@@ -2,8 +2,9 @@ import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
 import { type EnvironmentPullRequestEntry } from "@t3tools/client-runtime/pull-request-list-merge";
 import { EyeIcon, LayersIcon, PenLineIcon, UsersIcon, type LucideIcon } from "lucide-react";
 import { useMessages } from "gt-react";
-import { Fragment, useDeferredValue, type RefCallback } from "react";
+import { Fragment, useRef, useState, type RefCallback } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { Separator } from "../ui/separator";
 import {
@@ -24,17 +25,90 @@ const GROUP_ICONS: Record<string, LucideIcon> = {
 };
 
 const MATCHED_ELSEWHERE_SCORE = 10;
-const FIRST_PAINT_ROWS = 24;
+// Rows past this stay dormant until the observer sees them near the scrolled view.
+const RICH_LEADING_ROWS = 20;
+const RICH_ROW_MARGIN = "480px";
+// A row the user is using keeps its full content even when scrolled away.
+const ENGAGED_ROW_SELECTOR =
+  '[data-pull-request-action-pending="true"], [data-popup-open], [aria-expanded="true"]';
 
-function firstPaintGroups<Group extends { entries: ReadonlyArray<unknown> }>(
-  groups: ReadonlyArray<Group>,
-): ReadonlyArray<Group> {
-  let left = FIRST_PAINT_ROWS;
-  return groups.flatMap((group) => {
-    const entries = group.entries.slice(0, left);
-    left -= entries.length;
-    return entries.length === 0 ? [] : [{ ...group, entries }];
+function rowEngaged(row: Element) {
+  return row.contains(document.activeElement) || row.querySelector(ENGAGED_ROW_SELECTOR) !== null;
+}
+
+function scrollRoot(node: HTMLElement) {
+  for (let parent = node.parentElement; parent !== null; parent = parent.parentElement) {
+    if (/auto|scroll/.test(getComputedStyle(parent).overflowY)) return parent;
+  }
+  return null;
+}
+
+/**
+ * Keys of rows within reach of the scrolled view. Rows outside it render as plain text shells, so
+ * a long list mounts popovers, tooltips and quick actions only for the rows a user can reach.
+ */
+function useNearRows() {
+  const [near, setNear] = useState<ReadonlySet<string>>(() => new Set());
+  const nearKeys = useRef(new Set<string>());
+  const heldRows = useRef(new Set<HTMLElement>());
+  const rows = useRef(new Set<HTMLElement>());
+  const observer = useRef<IntersectionObserver | null>(null);
+  const windowed = typeof IntersectionObserver !== "undefined";
+  // Rows attach before the list that holds them, so the list starts observing all of them at once.
+  const listRef = useStableCallback((list: HTMLDivElement | null) => {
+    if (list === null || !windowed) return;
+    const next = new IntersectionObserver(
+      (records) => {
+        const keys = nearKeys.current;
+        let changed = false;
+        const release = (row: HTMLElement) => {
+          const key = row.dataset.pullRequestKey;
+          if (key !== undefined && keys.delete(key)) changed = true;
+        };
+        for (const row of heldRows.current) {
+          if (rowEngaged(row)) continue;
+          heldRows.current.delete(row);
+          release(row);
+        }
+        for (const record of records) {
+          const row = record.target as HTMLElement;
+          const key = row.dataset.pullRequestKey;
+          if (key === undefined) continue;
+          if (record.isIntersecting) {
+            heldRows.current.delete(row);
+            if (!keys.has(key)) {
+              keys.add(key);
+              changed = true;
+            }
+          } else if (keys.has(key) && rowEngaged(row)) {
+            heldRows.current.add(row);
+          } else {
+            release(row);
+          }
+        }
+        if (changed) setNear(new Set(keys));
+      },
+      { root: scrollRoot(list), rootMargin: RICH_ROW_MARGIN },
+    );
+    observer.current = next;
+    for (const row of rows.current) next.observe(row);
+    return () => {
+      next.disconnect();
+      if (observer.current === next) observer.current = null;
+    };
   });
+  const observeRow = (row: HTMLElement) => {
+    rows.current.add(row);
+    observer.current?.observe(row);
+    return () => {
+      rows.current.delete(row);
+      heldRows.current.delete(row);
+      observer.current?.unobserve(row);
+      const key = row.dataset.pullRequestKey;
+      if (key !== undefined) nearKeys.current.delete(key);
+    };
+  };
+  return { windowed, near, listRef, observeRow };
 }
 
 function PullRequestGroupHeader({
@@ -91,30 +165,44 @@ export function PullRequestListGroups({
   sweepingKeys: ReadonlySet<string>;
   onCloseSweepStart: (entry: EnvironmentPullRequestEntry, event: PointerEvent) => void;
 }) {
-  // Every row mounts tooltips and actions; painting a first screenful before the rest keeps
-  // opening the page from blocking on the whole list.
-  const shownGroups = useDeferredValue(groups, firstPaintGroups(groups));
-  const counts = new Map(groups.map((group) => [group.key, group.entries.length]));
+  const { windowed, near, listRef, observeRow } = useNearRows();
+  // Every row takes this as its ref, so a new identity would detach and reattach them all.
+  const rowRef = useStableCallback((row: HTMLDivElement) => {
+    const releaseStats = statsRef(row);
+    const releaseRow = observeRow(row);
+    return () => {
+      releaseRow();
+      releaseStats?.();
+    };
+  });
+  const groupOffsets: number[] = [];
+  let rowCount = 0;
+  for (const group of groups) {
+    groupOffsets.push(rowCount);
+    rowCount += group.entries.length;
+  }
   return (
     <PullRequestSpeedModeProvider>
-      <div className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}>
-        {shownGroups.map((group) => (
+      <div
+        ref={listRef}
+        className={cn("space-y-3", sweepingKeys.size > 0 && "**:pointer-events-none")}
+      >
+        {groups.map((group, groupIndex) => (
           <div key={group.key}>
             {group.label ? (
-              <PullRequestGroupHeader
-                group={group}
-                count={counts.get(group.key) ?? group.entries.length}
-              />
+              <PullRequestGroupHeader group={group} count={group.entries.length} />
             ) : null}
             {group.entries.map((entry, index) => {
               const entryKey = pullRequestEntryKey(entry);
               const environmentLabel = environmentLabels?.get(entry.environmentId);
+              const closing = closingKeys.has(entryKey);
+              const sweeping = sweepingKeys.has(entryKey);
               return (
                 <Fragment key={entryKey}>
                   {index > 0 ? <Separator /> : null}
                   <PullRequestRow
                     statsKey={entryKey}
-                    statsRef={statsRef}
+                    statsRef={rowRef}
                     entry={entry}
                     showProjectTitle
                     showProvider={showProvider}
@@ -133,9 +221,16 @@ export function PullRequestListGroups({
                     onIntent={onIntent}
                     hostActions={hostActionsOf(entry)}
                     onActed={onActed}
-                    closing={closingKeys.has(entryKey)}
-                    sweeping={sweepingKeys.has(entryKey)}
+                    closing={closing}
+                    sweeping={sweeping}
                     onCloseSweepStart={onCloseSweepStart}
+                    dormant={
+                      windowed &&
+                      (groupOffsets[groupIndex] ?? 0) + index >= RICH_LEADING_ROWS &&
+                      !near.has(entryKey) &&
+                      !closing &&
+                      !sweeping
+                    }
                   />
                 </Fragment>
               );
