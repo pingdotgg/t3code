@@ -721,43 +721,63 @@ describe("local placement worker", () => {
     }),
   );
 
-  it.effect("compacts right after a turn whose account takes no next turn, once", () =>
-    Effect.gen(function* () {
-      const nowMs = Date.parse("2026-11-21T18:00:00.000Z");
-      // At the switch point, but the session resets soon: the run finishes here, the next moves.
-      const { worker, dispatched } = yield* harness({
-        thread: profileThread({ status: "queued", latestRunId: RunId.make("run-queued") }),
-        settings: codingSettings(),
-        nowMs: () => nowMs,
-        queued: [{ id: "run-queued", userMessageId: "msg-user" }],
-        sources: [
-          {
-            id: UsageLimitSourceId.make("hub"),
-            kind: "cliproxy",
-            label: "hub",
-            checkedAt: "2026-11-21T18:00:00.000Z",
-            accounts: [
-              {
-                id: "claude-david",
-                driver: ProviderDriverKind.make("claudeAgent"),
-                models: [david.model],
-                usageLimits: {
-                  checkedAt: "2026-11-21T18:00:00.000Z",
-                  windows: [
-                    {
-                      id: "five_hour",
-                      kind: "session",
-                      label: "Session",
-                      usedPercent: 97,
-                      resetsAt: "2026-11-21T18:10:00.000Z",
-                    },
-                  ],
-                },
+  // At the switch point, but the session resets soon: the run finishes here, the next moves.
+  const fullDavid = (nowMs: () => number) =>
+    harness({
+      thread: profileThread({ status: "queued", latestRunId: RunId.make("run-queued") }),
+      settings: codingSettings(),
+      nowMs,
+      queued: [{ id: "run-queued", userMessageId: "msg-user" }],
+      sources: [
+        {
+          id: UsageLimitSourceId.make("hub"),
+          kind: "cliproxy",
+          label: "hub",
+          checkedAt: "2026-11-21T18:00:00.000Z",
+          accounts: [
+            {
+              id: "claude-david",
+              driver: ProviderDriverKind.make("claudeAgent"),
+              models: [david.model],
+              usageLimits: {
+                checkedAt: "2026-11-21T18:00:00.000Z",
+                windows: [
+                  {
+                    id: "five_hour",
+                    kind: "session",
+                    label: "Session",
+                    usedPercent: 97,
+                    resetsAt: "2026-11-21T18:10:00.000Z",
+                  },
+                ],
               },
-            ],
-          },
-        ],
-      });
+            },
+          ],
+        },
+      ],
+    });
+  /** Sets each queued run's status: the handover `/compact`'s, and the other runs'. */
+  const settleRuns = (
+    state: { runs: Array<Record<string, unknown>> },
+    compact: string,
+    others = "queued",
+  ) => {
+    state.runs = state.runs.map((run) => ({
+      ...run,
+      status: String(run.userMessageId).startsWith("placement-handover-compact:")
+        ? compact
+        : others,
+    }));
+    return String(
+      state.runs.find((run) => String(run.userMessageId).startsWith("placement-handover-compact:"))
+        ?.id,
+    );
+  };
+
+  it.effect("queues one /compact for a thread whose account takes no next turn", () =>
+    Effect.gen(function* () {
+      let now = Date.parse("2026-11-21T18:00:00.000Z");
+      const { worker, dispatched, state } = yield* fullDavid(() => now);
       yield* worker.sweep();
       expect(dispatched.map((cmd) => cmd.type)).toEqual(["message.dispatch", "queued-run.reorder"]);
       expect(dispatched[0]).toMatchObject({
@@ -766,9 +786,47 @@ describe("local placement worker", () => {
         dispatchMode: { type: "queue_after_active" },
       });
       expect(dispatched[1]).toMatchObject({ beforeRunId: "run-queued" });
+      // Neither that `/compact` running on david nor a wake there after it queues another.
+      const compact = settleRuns(state, "running");
+      state.thread = profileThread({ activeRunId: compact, latestRunId: compact });
+      now += 31_000;
+      yield* worker.sweep();
+      settleRuns(state, "completed");
+      state.thread = profileThread({ activeRunId: RunId.make("run-wake") });
+      now += 31_000;
       yield* worker.sweep();
       expect(dispatched).toHaveLength(2);
     }),
+  );
+
+  it.effect(
+    "moves a handed-over thread whose wake hit the limit instead of waiting for the reset",
+    () =>
+      Effect.gen(function* () {
+        let now = Date.parse("2026-11-21T18:00:00.000Z");
+        const { worker, dispatched, state, arms } = yield* fullDavid(() => now);
+        yield* worker.sweep();
+        now += 31_000;
+        settleRuns(state, "completed", "completed");
+        state.thread = profileThread({
+          status: "failed",
+          activityRunStatus: undefined,
+          activeRunId: null,
+          latestRunId: RunId.make("run-wake"),
+          lastErrorClass: "usage_limit",
+          usageLimitResetAt: "2026-11-21T18:10:00.000Z",
+          latestRunCompletedAt: DateTime.makeUnsafe(now - 1_000),
+        });
+        yield* worker.sweep();
+        expect(arms).toEqual([]);
+        expect(dispatched.slice(2)).toEqual([
+          expect.objectContaining({
+            type: "message.dispatch",
+            modelSelection: one,
+            expectedLatestRunId: "run-wake",
+          }),
+        ]);
+      }),
   );
 
   it.effect("starts the continuation on its own when the run before it hit its limit", () =>
