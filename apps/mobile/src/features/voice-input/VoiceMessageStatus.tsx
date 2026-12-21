@@ -137,7 +137,11 @@ export function VoiceItemStatus(props: {
   return (
     <View className={cn("min-w-0 gap-1", compact ? "w-60 max-w-full" : "w-full")}>
       <View className={cn("min-w-0 flex-row items-center", compact ? "gap-1.5" : "gap-2")}>
-        <View className="w-5 items-center justify-center">
+        <View
+          accessibilityElementsHidden
+          className="w-5 items-center justify-center"
+          importantForAccessibility="no-hide-descendants"
+        >
           {inFlight ? (
             <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
           ) : (
@@ -251,7 +255,9 @@ export function VoiceItemStatus(props: {
           </View>
         )}
       </View>
-      {progress.fraction === null ? null : <VoiceProgressMeter fraction={progress.fraction} />}
+      {progress.fraction === null ? null : (
+        <VoiceProgressMeter key={item.id} fraction={progress.fraction} />
+      )}
     </View>
   );
 }
