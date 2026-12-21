@@ -656,6 +656,7 @@ export const Composer = memo(function Composer(props: {
     queuedEdit === null ? composerKey : queuedEditDraftKey(composerKey, queuedEdit.runId);
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
+  const shownDraftKey = useRef(draftKey);
   const selection = useRef<Selection | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
@@ -753,6 +754,11 @@ export const Composer = memo(function Composer(props: {
     selectionStart = text.length,
     selectionEnd = selectionStart,
   ) => {
+    // A send can end while the editor shows another draft, such as a queued message being edited.
+    if (shownDraftKey.current !== draftKey) {
+      setComposerDraftText(draftKey, text);
+      return;
+    }
     draftRef.current = text;
     track(text, { start: selectionStart, end: selectionEnd });
     setDraft(text);
@@ -821,7 +827,6 @@ export const Composer = memo(function Composer(props: {
     if (saved !== "") latestReplaceDraft.current(saved);
   }, [draftsReady, draftKey]);
   // The native editor holds its own text, so it takes the other draft's when an edit opens or ends.
-  const shownDraftKey = useRef(draftKey);
   useLayoutEffect(() => {
     if (shownDraftKey.current === draftKey) return;
     shownDraftKey.current = draftKey;
