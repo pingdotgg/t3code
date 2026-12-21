@@ -3483,7 +3483,11 @@ const RTF_SYMBOLS = new Map([
   ["_", "\u2011"],
   ["-", ""],
 ]);
-const rtfListBullet = (code: number) => (code === 0xf0b7 ? "•" : code === 0xf0a7 ? "▪" : "");
+// Word's Symbol and Wingdings list bullets, decoded as the web preview does.
+const RTF_LIST_BULLETS = new Map([
+  [0xf0b7, "\u2022"],
+  [0xf0a7, "\u25aa"],
+]);
 // A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}` or
 // Word's `{\super\u8722\'2d3}`. Fallback text after \u is skipped by the \uc count in effect.
 const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
@@ -3633,7 +3637,7 @@ function* rtfParts(
       state.listText &&
       symbolCharsetFonts.has(state.font) &&
       !fontCodePages.has(state.font) &&
-      rtfListBullet(0xf000 + byte);
+      RTF_LIST_BULLETS.get(0xf000 + byte);
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
     if (bullet || (!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
       yield* flushBytes();
@@ -3829,7 +3833,7 @@ function* rtfParts(
         } else if (control === "u") {
           const code = value < 0 ? value + 65536 : value;
           const glyph =
-            (state.listText && rtfListBullet(code)) ||
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
             (symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16)));
           if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
