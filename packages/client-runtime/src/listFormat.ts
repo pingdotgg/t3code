@@ -7,8 +7,12 @@ export function formatConjunctionList(
   locale: string,
   resolve: M = mSource,
 ): string {
-  if (typeof Intl.ListFormat === "function") {
-    return new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
+  if (typeof Intl !== "undefined" && typeof Intl.ListFormat === "function") {
+    try {
+      return new Intl.ListFormat(locale, { type: "conjunction" }).format(items);
+    } catch {
+      // Fall back to resolve-based joining when the runtime or locale rejects Intl.ListFormat.
+    }
   }
   if (items.length <= 1) return items[0] ?? "";
   if (items.length === 2) {

@@ -37,6 +37,7 @@ import {
   type T3ToolSummaryCall,
 } from "@t3tools/client-runtime/t3ToolSummary";
 import { mSource, msg, plural, part } from "gt-i18n";
+import { formatConjunctionList } from "../listFormat.ts";
 import { t3ToolSentence } from "./t3ToolSentences.ts";
 import type { M } from "gt-i18n";
 
@@ -851,7 +852,10 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
 
 const clauseListFormatters = new Map<string, Intl.ListFormat>();
 
-function getClauseListFormatter(locale: string | undefined): Intl.ListFormat {
+function getClauseListFormatter(locale: string | undefined): Intl.ListFormat | null {
+  if (typeof Intl === "undefined" || typeof Intl.ListFormat !== "function") {
+    return null;
+  }
   const effectiveLocale = locale?.trim() || "en";
   // Chinese narrow conjunction uses enumeration comma (、) without spaces or awkward "和".
   const style = /^zh(?:-|$)/i.test(effectiveLocale) ? "narrow" : "long";
@@ -861,17 +865,29 @@ function getClauseListFormatter(locale: string | undefined): Intl.ListFormat {
     try {
       formatter = new Intl.ListFormat(effectiveLocale, { style, type: "conjunction" });
     } catch {
-      formatter = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+      try {
+        formatter = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
+      } catch {
+        return null;
+      }
     }
     clauseListFormatters.set(cacheKey, formatter);
   }
   return formatter;
 }
 
-function joinClauses(items: ReadonlyArray<string>, locale: string | undefined): string {
+function joinClauses(items: ReadonlyArray<string>, locale: string | undefined, resolve: M): string {
   const trimmed = items.map((item) => item.trim()).filter((item) => item.length > 0);
   if (trimmed.length < 2) return trimmed[0] ?? "";
-  return getClauseListFormatter(locale).format(trimmed);
+  const formatter = getClauseListFormatter(locale);
+  if (formatter !== null) {
+    return formatter.format(trimmed);
+  }
+  const effectiveLocale = locale?.trim() || "en";
+  if (/^zh(?:-|$)/i.test(effectiveLocale)) {
+    return trimmed.join("、");
+  }
+  return formatConjunctionList(trimmed, effectiveLocale, resolve);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {
@@ -1012,7 +1028,7 @@ export function summarizeToolGroup(
   if (sources.size > 0) {
     const sourceValues = [...sources.values()];
     const sourceNames = [...new Set(sourceValues.map((source) => source.name))];
-    const names = joinClauses(sourceNames, locale);
+    const names = joinClauses(sourceNames, locale, resolve);
     const allIntegrations = sourceValues.every((source) => source.kind === "integration");
     labels.unshift(
       allIntegrations
@@ -1058,7 +1074,7 @@ export function summarizeToolGroup(
       ? label
       : label.charAt(0).toLowerCase() + label.slice(1),
   );
-  const summary = joinClauses(sentenceLabels, locale);
+  const summary = joinClauses(sentenceLabels, locale, resolve);
   return { summary, hasFailure: summaries.some((group) => group.failedCount > 0) };
 }
 
