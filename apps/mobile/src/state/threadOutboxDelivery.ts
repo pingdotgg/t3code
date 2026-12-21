@@ -17,6 +17,7 @@ import {
 import { threadFamilyRead, type ThreadFamilyRead } from "@t3tools/client-runtime/state/threads";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import {
   AuthOrchestrationOperateScope,
   CommandId,
@@ -77,7 +78,6 @@ import {
   resolveThreadOutboxDispatchStep,
   resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
-  shouldRetryThreadOutboxDelivery,
   threadOutboxRetryDelayMs,
   type QueuedThreadCreation,
   type QueuedThreadMessage,

@@ -1,11 +1,12 @@
 import { EnvironmentId, PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
-import { shouldRetryThreadOutboxDelivery } from "../state/thread-outbox-model";
+import { shouldRetryThreadOutboxDelivery } from "@t3tools/client-runtime/state/thread-outbox";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "@effect/vitest";
 import { beforeEach, vi } from "vite-plus/test";
 
 const mocks = vi.hoisted(() => ({
   canOperate: true,
+  translated: undefined as string | undefined,
   fileExists: true,
   fileReadable: true,
   documentUri: "file:///documents",
@@ -44,6 +45,14 @@ vi.mock("@t3tools/client-runtime/state/runtime", async () => {
       mocks.settledEffect(Effect, () => mocks.executeAtomQuery(...args)),
     runAtomCommand: mocks.runAtomCommand,
     squashAtomCommandFailure: (result: { readonly error: unknown }) => result.error,
+  };
+});
+
+vi.mock(import("../i18n/messages"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    m: ((...args) => mocks.translated ?? actual.m(...args)) as typeof actual.m,
   };
 });
 
@@ -208,6 +217,7 @@ function removeCallsFor(attachmentId: string): number {
 describe("prepareTurnAttachments", () => {
   beforeEach(() => {
     mocks.canOperate = true;
+    mocks.translated = undefined;
     mocks.fileExists = true;
     mocks.fileReadable = true;
     mocks.documentUri = "file:///documents";
@@ -804,6 +814,16 @@ describe("prepareTurnAttachments", () => {
         expect(mocks.deleteFile).not.toHaveBeenCalled();
         expect(removeCallsFor(MINTED_ID)).toBe(1);
       }),
+  );
+
+  it.effect("retries an upload that found no connection in every app language", () =>
+    Effect.gen(function* () {
+      mocks.translated = "未连接到该环境。";
+      mocks.readAtom.mockReturnValue(Option.none());
+      const failure = yield* Effect.flip(prepare({ environmentId, attachments: [file] }));
+      expect(shouldRetryThreadOutboxDelivery(failure)).toBe(true);
+      expect(mocks.upload).not.toHaveBeenCalled();
+    }),
   );
 
   it.effect.each([

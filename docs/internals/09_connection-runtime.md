@@ -77,6 +77,9 @@ active connections stay manageable without extending the credential's lifetime.
   the next open, and a reader saves it without a sequence check when it leaves, so a page the
   store refused could be written over a newer copy. The store replaces only an absent or older
   copy, checked at the write, because another tab can save in between.
+- Attachment bytes travel on their own HTTP request, so a running upload must outlive a lost socket:
+  on a link that drops often, an upload that starts over each time never finishes. Only its start
+  needs the connection.
 - A replay cursor is a sequence number plus the `eventLogId` it came with. A database restored from
   a backup hands out the same numbers again, so a number alone can name a history the server no
   longer has. Keep, save and send the two together; the server answers a pair it does not hold

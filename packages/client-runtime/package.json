@@ -507,6 +507,10 @@
       "types": "./src/state/threadSort.ts",
       "default": "./src/state/threadSort.ts"
     },
+    "./state/thread-outbox": {
+      "types": "./src/state/threadOutbox.ts",
+      "default": "./src/state/threadOutbox.ts"
+    },
     "./state/thread-tree": {
       "types": "./src/state/threadTree.ts",
       "default": "./src/state/threadTree.ts"
