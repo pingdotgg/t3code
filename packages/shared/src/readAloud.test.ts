@@ -260,6 +260,17 @@ it("cues a file's name and lines where its path holds them, and leaves out the w
   expect(word("line", true)?.cue).toEqual({ text: "line", occurrence: 0 });
   expect(word("20", true)?.cue).toEqual({ text: "20", occurrence: 1 });
   expect(word("app.ts", true)?.cue).toEqual({ text: "app.ts", occurrence: 1 });
+  // A reference link is read from its first definition, its said words cued like an inline link's.
+  const reference = "See [app.ts][a].\n\n[a]: src/app.ts#L12\n[a]: src/app.ts#L99";
+  const referenced = readAloudSpeech(reference, false);
+  expect(referenced.text).toBe("See app.ts line 12.");
+  const cue = (text: string) => {
+    const at = referenced.text.indexOf(text);
+    return readAloudPosition(referenced, at, at + text.length)?.word.cue;
+  };
+  expect(cue("app.ts")).toEqual({ text: "app.ts", occurrence: 0 });
+  expect(cue("12")).toEqual({ text: "12", occurrence: 0 });
+  expect(cue("line")).toBeNull();
 });
 
 it("leaves rendered formulas out of the cues a renderer searches its text for", () => {
