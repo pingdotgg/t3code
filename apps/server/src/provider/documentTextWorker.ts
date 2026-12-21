@@ -2096,13 +2096,16 @@ function xml(
             : "○";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
+    // A list box shows its selected options and a combo box, text or date field its current value; a cleared field shows nothing.
     if (
       extension === ".odt" &&
       (node.name === "option" ||
         node.name === "listbox" ||
         node.name === "combobox" ||
-        node.name === "text") &&
+        node.name === "text" ||
+        node.name === "textarea" ||
+        node.name === "formatted-text" ||
+        node.name === "date") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
@@ -2115,7 +2118,9 @@ function xml(
       } else if (node.name !== "option" && node.attrs.id) {
         const choice =
           node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
-        if (choice) odtControls.set(node.attrs.id, choice);
+        // Writer saves a cleared date field as the zero date.
+        if (choice && !(node.name === "date" && choice === "0000-00-00"))
+          odtControls.set(node.attrs.id, choice);
       }
     }
     const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
