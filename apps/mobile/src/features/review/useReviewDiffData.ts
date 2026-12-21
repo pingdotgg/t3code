@@ -154,6 +154,8 @@ export function useReviewDiffData(input: {
   readonly selectedSection: ReviewSectionItem | null;
   readonly draftMessage: string;
   readonly draftContext: OrchestrationMessageContext | undefined;
+  /** Keeps one file visible even when test files are hidden. */
+  readonly includePath?: string | undefined;
   /** Shows one folder of a turn's patch; `folders` lists every folder, NUL-separated. */
   readonly repositoryFilter: { readonly folder: string; readonly folders: string } | null;
 }) {
@@ -321,8 +323,8 @@ export function useReviewDiffData(input: {
     );
   }, [inlineReviewComments, selectedSectionId]);
   const shownDiff = useMemo(
-    () => filterPullRequestTestFiles(parsedDiff, hideTestFiles),
-    [parsedDiff, hideTestFiles],
+    () => filterPullRequestTestFiles(parsedDiff, hideTestFiles, input.includePath),
+    [parsedDiff, hideTestFiles, input.includePath],
   );
   const fileFilter = {
     ...hideTestFilesPreference,

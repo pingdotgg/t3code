@@ -26,6 +26,7 @@ import { UsageLimitRecoveryCard } from "./UsageLimitRecoveryCard";
 import { threadHandoffClosesComposer } from "@t3tools/client-runtime/state/peerLinks";
 import { ThreadHandoffCard } from "./ThreadHandoffCard";
 import { useFocusEffect, useIsFocused, useNavigation } from "@react-navigation/native";
+import { useStableCallback } from "../../lib/useStableCallback";
 import { useAppActive } from "../../lib/appState";
 import {
   effectiveSnoozed,
@@ -1542,7 +1543,7 @@ function ThreadDetailBody(
     });
   };
 
-  const handleCiteAssistantText = async (citation: AssistantCitation) => {
+  const handleCiteAssistantText = useStableCallback(async (citation: AssistantCitation) => {
     const key = props.composerDraftKey;
     if (!canCiteAssistantText || key === null) return;
     const signal = threadScope.current.signal;
@@ -1563,9 +1564,9 @@ function ThreadDetailBody(
     }
     insertComposerDraftText(key, value, target);
     editor?.focus();
-  };
+  });
 
-  const handleUseArtifactTemplate = (template: CodexArtifactTemplate) => {
+  const handleUseArtifactTemplate = useStableCallback((template: CodexArtifactTemplate) => {
     const draftMessage =
       props.composerDraftKey === null ? "" : getComposerDraftSnapshot(props.composerDraftKey).text;
     const nextDraft = appendCodexArtifactTemplateUsePrompt(draftMessage, template);
@@ -1574,7 +1575,7 @@ function ThreadDetailBody(
       composerEditorRef.current?.focus();
       composerEditorRef.current?.setSelection({ start: nextDraft.length, end: nextDraft.length });
     });
-  };
+  });
 
   const handleScrollToEnd = () => {
     void Haptics.selectionAsync();

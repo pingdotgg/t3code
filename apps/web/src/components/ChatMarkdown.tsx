@@ -160,7 +160,7 @@ import { cn } from "../lib/utils";
 import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { resolveWorkspaceRepositoryIdForPath, useDiffPanelStore } from "../diffPanelStore";
-import { repositoryFilePath } from "@t3tools/client-runtime/state/thread-repositories";
+import { findLatestTurnChangingFile } from "@t3tools/client-runtime/state/thread-checkpoints";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
   preloadIssueDetailPanel,
@@ -229,7 +229,7 @@ import {
 import type { Element as HastElement, Root as HastRoot } from "hast";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import { splitMarkdownBlocks } from "./chat/markdownStreamBlocks";
+import { splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { MarkdownMermaidCodeBlock } from "./chat/MarkdownMermaidCodeBlock";
 import { MarkdownTable } from "./chat/MarkdownTable";
 import { MarkdownDetails } from "./chat/MarkdownDetails";
@@ -1098,42 +1098,19 @@ function useChatMarkdownState(
     const linkPath = fileLinkMeta.workspaceRelativePath;
     if (!threadRef || linkPath === null || !cwd || cwd !== threadPanelRoot(threadRef)) return null;
     if (scopedThreadKey(rightPanelHostRef(threadRef)) !== scopedThreadKey(threadRef)) return null;
-    for (const summary of readThreadCheckpointSummaries(threadRef).toReversed()) {
-      const paths = new Set([
-        ...summary.files.map((file) => file.path),
-        ...(summary.repositories ?? []).flatMap(({ relativePath, files }) =>
-          relativePath === undefined || relativePath.startsWith("../")
-            ? []
-            : files.map((file) => repositoryFilePath(relativePath, file.path)),
-        ),
-      ]);
-      const found: ReadonlyArray<string> = paths.has(linkPath)
-        ? [linkPath]
-        : needsWorkspaceBasenameLookup(linkPath)
-          ? [...paths].filter((changed) => changed.endsWith(`/${linkPath}`))
-          : [];
-      // A turn that lists only some of its files can hide another file with the same name.
-      const truncated =
-        summary.filesTotal !== undefined ||
-        summary.repositories?.some((repository) => repository.filesTotal !== undefined);
-      const [path] = found;
-      if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
-        return () => {
-          const resourceId = resolveWorkspaceRepositoryIdForPath(
-            readThreadShell(threadRef)?.workspace,
-            cwd,
-          );
-          if (resourceId) {
-            useDiffPanelStore.getState().selectRepository(threadRef, resourceId);
-          }
-          useDiffPanelStore.getState().selectTurn(threadRef, summary.runId, path);
-          useRightPanelStore.getState().open(threadRef, "diff");
-        };
+    const found = findLatestTurnChangingFile(readThreadCheckpointSummaries(threadRef), linkPath);
+    if (found === null) return null;
+    return () => {
+      const resourceId = resolveWorkspaceRepositoryIdForPath(
+        readThreadShell(threadRef)?.workspace,
+        cwd,
+      );
+      if (resourceId) {
+        useDiffPanelStore.getState().selectRepository(threadRef, resourceId);
       }
-      // Never fall back to an older turn past an ambiguous or incomplete one.
-      if (found.length > 0 || truncated) return null;
-    }
-    return null;
+      useDiffPanelStore.getState().selectTurn(threadRef, found.summary.runId, found.path);
+      useRightPanelStore.getState().open(threadRef, "diff");
+    };
   };
   const fileLinkChip = (
     fileLinkMeta: MarkdownFileLinkMeta,

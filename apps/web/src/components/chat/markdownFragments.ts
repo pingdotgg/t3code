@@ -1,4 +1,5 @@
 import type { MouseEvent as ReactMouseEvent } from "react";
+import { githubHeadingSlug } from "@t3tools/shared/markdownStreamBlocks";
 
 import { hastPlainTextDeep } from "./markdownHast.logic";
 
@@ -78,15 +79,6 @@ type HeadingHastNode = {
   properties?: Record<string, unknown>;
   children?: HeadingHastNode[];
 };
-
-// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
-export function githubHeadingSlug(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
-    .replace(/ /g, "-");
-}
 
 /**
  * Like the sanitizer's ids, they carry the `user-content-` prefix so they cannot clobber app

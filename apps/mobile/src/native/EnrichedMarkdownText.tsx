@@ -1,16 +1,11 @@
 import { useUiTranslation } from "../lib/useUiTranslation";
 import { decodeComposerContextFragment } from "@t3tools/shared/composerContextClipboard";
 import {
-  markdownForNativeRendering,
-  markdownWithFileEmbeds,
-  markdownForNativeParsing,
-  markdownWithInlineFileLinks,
-  markdownWithTableBreaks,
-  markdownWithTextDirection,
   resolveNativeMarkdownSegments,
   splitNativeMarkdownImages,
   type ResolvedNativeMarkdownSegment,
 } from "../lib/markdownDocument";
+import { nativeMarkdown } from "../lib/nativeMarkdownStream";
 import { useGT } from "gt-react-native";
 import { isValidElement, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Platform, Share, StyleSheet, useWindowDimensions, View } from "react-native";
@@ -525,24 +520,15 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
         : props.markdown,
     [props.markdown, props.skills, props.userMessage],
   );
-  const { markdown, fileHrefs } = useMemo(() => {
-    const fileLink = inlineCodeFileLinkRegexFor(windowsDrivePaths);
-    if (!fileEmbedLabel) {
-      return {
-        markdown: markdownWithTextDirection(
-          markdownForNativeRendering(markdownSource, fileLink),
-          mathEnabled,
-        ),
-        fileHrefs: new Set<string>(),
-      };
-    }
-    const content = markdownWithInlineFileLinks(markdownForNativeParsing(markdownSource), fileLink);
-    const files = markdownWithFileEmbeds(content, fileEmbedLabel);
-    return {
-      ...files,
-      markdown: markdownWithTextDirection(markdownWithTableBreaks(files.markdown), mathEnabled),
-    };
-  }, [markdownSource, fileEmbedLabel, mathEnabled, windowsDrivePaths]);
+  const { markdown, fileHrefs } = useMemo(
+    () =>
+      nativeMarkdown(markdownSource, {
+        fileLink: inlineCodeFileLinkRegexFor(windowsDrivePaths),
+        math: mathEnabled,
+        fileEmbedLabel,
+      }),
+    [markdownSource, fileEmbedLabel, mathEnabled, windowsDrivePaths],
+  );
   const textLinkRegex = useMemo(
     () => enrichedTextLinkRegex(props.skills, props.models),
     [props.skills, props.models],
