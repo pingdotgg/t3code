@@ -11,6 +11,7 @@ import {
   isListedThreadLineage,
   type OrchestrationV2ShellSnapshot,
   type ScopedThreadRef,
+  type ServerConfig as ServerConfigValue,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -19,14 +20,30 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
+import { EnvironmentServers } from "@t3tools/client-runtime/state/server";
+
+import { tagHiddenThreadIds } from "../../model.ts";
+import { hiddenThreadTagChanges } from "../ServerConfig.ts";
 
 type Seen = Parameters<typeof threadsThatWentIdle>[0];
 
-/** The rows the sidebar lists, as client-runtime's navigation thread shells. */
-const listedThreads = (environmentId: EnvironmentId, snapshot: OrchestrationV2ShellSnapshot) => {
+/**
+ * The rows the sidebar lists, as client-runtime's navigation thread shells: a thread the
+ * environment's tag filter hides is left out too.
+ */
+const listedThreads = (
+  environmentId: EnvironmentId,
+  snapshot: OrchestrationV2ShellSnapshot,
+  hiddenTags: ReadonlyArray<string> | null,
+) => {
   const requests = pendingSubagentRequestsByThread(snapshot.threads);
+  const hidden =
+    hiddenTags === null ? null : tagHiddenThreadIds(environmentId, snapshot, hiddenTags);
   return snapshot.threads
-    .filter((thread) => isListedThreadLineage(thread.lineage))
+    .filter(
+      (thread) =>
+        isListedThreadLineage(thread.lineage) && (hidden === null || !hidden.has(thread.id)),
+    )
     .map((thread) => {
       const request = requests.get(thread.id);
       return presentThreadShell(
@@ -47,6 +64,10 @@ export const startIdleThreadPageSaver = (input: {
   readonly snapshots: (
     environmentId: EnvironmentId,
   ) => Stream.Stream<Option.Option<OrchestrationV2ShellSnapshot>>;
+  /** The tags the environment's tag filter hides, null while it is off. */
+  readonly hiddenTags: (
+    environmentId: EnvironmentId,
+  ) => Stream.Stream<ReadonlyArray<string> | null>;
   readonly save: (ref: ScopedThreadRef) => Effect.Effect<void>;
 }) => {
   // Outlives a restart of the environment streams, so a change to the list loses no transition.
@@ -54,11 +75,12 @@ export const startIdleThreadPageSaver = (input: {
   const saveIdlePages = (environmentId: EnvironmentId) =>
     input.snapshots(environmentId).pipe(
       Stream.filterMap((snapshot) => Result.fromOption(snapshot, () => undefined)),
-      Stream.mapEffect((snapshot) =>
+      Stream.zipLatest(input.hiddenTags(environmentId)),
+      Stream.mapEffect(([snapshot, hiddenTags]) =>
         Effect.map(DateTime.now, (now) => {
           const result = threadsThatWentIdle(
             seenByEnvironment.get(environmentId) ?? new Map(),
-            listedThreads(environmentId, snapshot),
+            listedThreads(environmentId, snapshot, hiddenTags),
             DateTime.formatIso(now),
           );
           seenByEnvironment.set(environmentId, result.seen);
@@ -95,11 +117,17 @@ export const layer = Layer.effectDiscard(
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const queue = yield* ThreadCommandQueue.ThreadCommandQueue;
     const threads = yield* EnvironmentThreads.EnvironmentThreads;
+    const servers = yield* EnvironmentServers.EnvironmentServers;
     yield* startIdleThreadPageSaver({
       environmentIds: SubscriptionRef.changes(registry.entries).pipe(
         Stream.map((entries) => [...entries.keys()]),
       ),
       snapshots: queue.snapshots,
+      hiddenTags: (environmentId) =>
+        servers.config(environmentId).pipe(
+          Stream.filter((config): config is ServerConfigValue => config !== null),
+          hiddenThreadTagChanges,
+        ),
       save: threads.saveLatestPage,
     });
   }),
