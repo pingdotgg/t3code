@@ -19,6 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -2705,15 +2706,28 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           >;
           onDisk.threadGroupsEnabled = true;
           onDisk.snoozeLimitedThreads = true;
-          yield* fs.writeFileString(config.settingsPath, JSON.stringify(onDisk, null, 2));
+          const edited = JSON.stringify(onDisk, null, 2);
+          yield* fs.writeFileString(config.settingsPath, edited);
+          const editedAt = DateTime.toDateUtc(DateTime.makeUnsafe(55_000));
+          yield* fs.utimes(config.settingsPath, editedAt, editedAt);
 
           const reloaded = yield* Effect.gen(function* () {
             const service = yield* ServerSettingsModule.ServerSettingsService;
-            yield* TestClock.setTime(30_000);
+            yield* TestClock.setTime(70_000);
             const afterBoot = yield* service.getSettings;
             assert.equal(afterBoot.syncedSettings.threadGroupsEnabled?.value, true);
-            assert.isAbove(afterBoot.syncedSettings.threadGroupsEnabled?.stamp.ms ?? 0, 20_000);
             assert.equal(afterBoot.syncedSettings.snoozeLimitedThreads?.stamp.ms, 0);
+            assert.equal(yield* fs.readFileString(config.settingsPath), edited);
+            const newer = yield* service.updateSettings({
+              mergeSyncedSettings: {
+                threadGroupsEnabled: {
+                  value: false,
+                  stamp: { ms: 60_000, counter: 0, envId: peerEnv },
+                },
+              },
+            });
+            assert.isFalse(newer.threadGroupsEnabled);
+            assert.equal(afterBoot.syncedSettings.threadGroupsEnabled?.stamp.ms, 55_000);
             yield* service.updateSettings({ syncSettingsEnabled: false });
             yield* service.updateSettings({ hideTaggedThreads: true });
             const resumed = yield* service.updateSettings({ syncSettingsEnabled: true });

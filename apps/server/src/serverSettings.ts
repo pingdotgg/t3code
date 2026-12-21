@@ -1153,6 +1153,12 @@ const make = Effect.gen(function* () {
     },
   );
 
+  // Restarting must not give an unchanged hand-edit a newer stamp than a later peer edit.
+  const diskEditTime = fs.stat(settingsPath).pipe(
+    Effect.map(({ mtime }) => Option.getOrNull(mtime)?.getTime()),
+    Effect.orElseSucceed(() => undefined),
+  );
+
   const loadSettingsFromDisk = Effect.gen(function* () {
     let settings = managed.defaults;
     let legacyProviders: Readonly<Record<string, unknown>> | undefined;
@@ -1279,7 +1285,7 @@ const make = Effect.gen(function* () {
             previousSettings: previous?.disk ?? null,
             previousResolved: previous?.resolved,
             envId: environmentId,
-            nowMs: yield* Clock.currentTimeMillis,
+            nowMs: (previous ? undefined : yield* diskEditTime) ?? (yield* Clock.currentTimeMillis),
             ...syncOptions,
           }).settings
         : settingsFileTrusted &&
