@@ -2555,6 +2555,13 @@ code {
   max-width: none;
 }
 
+/* The last column is flush, so its text ends at the viewport's clip edge and italic ink past
+   the text box is cut. This padding, offset by MarkdownTable's -me-1, keeps the table in place.
+   (Safari lacks overflow-clip-margin.) */
+.chat-markdown .chat-markdown-table-container [data-slot="scroll-area-viewport"] {
+  padding-inline-end: 0.25rem;
+}
+
 /* Keep overflow discoverable when the edge fade falls between columns. */
 .chat-markdown
   .chat-markdown-table-container
