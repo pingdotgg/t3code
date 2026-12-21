@@ -160,6 +160,7 @@
     "previewTunnel": false,
     "worktreeLayoutCommands": false,
     "linkedEnvironments": false,
+    "remoteEnvironments": false,
     "providers": {
       "allowedDrivers": [
         "codex",

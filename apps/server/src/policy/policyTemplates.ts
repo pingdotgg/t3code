@@ -138,6 +138,12 @@ const policies = (): ReadonlyArray<Policy> => [
     toggle: "LinkedEnvironments",
   },
   {
+    id: "RemoteEnvironments",
+    title: "Allow desktop connections to other machines",
+    help: "Disabled stops the desktop app connecting to T3 Code on other machines by pairing, T3 Connect or SSH. Saved environments are hidden until allowed again.",
+    toggle: "RemoteEnvironments",
+  },
+  {
     id: "Telemetry",
     title: "Allow usage data",
     help: "Disabled stops T3 Code from sending product usage data and relay connection traces. Enabled cannot turn them on for a user who turned them off.",

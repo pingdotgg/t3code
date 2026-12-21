@@ -1,7 +1,10 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
-import { ConnectionCatalogDocument } from "@t3tools/client-runtime/platform";
+import {
+  ConnectionCatalogDocument,
+  EMPTY_CONNECTION_CATALOG_DOCUMENT,
+} from "@t3tools/client-runtime/platform";
 import { EnvironmentId, type PersistedSavedEnvironmentRecord } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Base64 from "effect/encoding/Base64";
@@ -13,10 +16,12 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
+import { getConnectionCatalog, setConnectionCatalog } from "../ipc/methods/connectionCatalog.ts";
 import * as DesktopSavedEnvironments from "../settings/DesktopSavedEnvironments.ts";
 import * as DesktopConfig from "./DesktopConfig.ts";
 import * as DesktopConnectionCatalogStore from "./DesktopConnectionCatalogStore.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
+import * as DesktopManagedPolicy from "./DesktopManagedPolicy.ts";
 
 const textDecoder = new TextDecoder();
 const textEncoder = new TextEncoder();
@@ -107,6 +112,37 @@ const withStore = <A, E, R>(
 describe("DesktopConnectionCatalogStore", () => {
   const emptyCatalog =
     '{"schemaVersion":1,"targets":[],"profiles":[],"credentials":[],"remoteDpopTokens":[],"disabledEnvironmentIds":[]}';
+
+  it.effect(
+    "hides saved machines and preserves the catalog while policy blocks remote access",
+    () =>
+      withStore(
+        Effect.gen(function* () {
+          const store = yield* DesktopConnectionCatalogStore.DesktopConnectionCatalogStore;
+          const catalog = JSON.stringify({
+            ...EMPTY_CONNECTION_CATALOG_DOCUMENT,
+            targets: [{ _tag: "RelayConnectionTarget", environmentId: "remote", label: "Remote" }],
+          });
+          assert.isTrue(yield* store.set(catalog));
+          assert.isNull(yield* getConnectionCatalog.handler(undefined));
+          const error = yield* Effect.flip(Effect.asVoid(setConnectionCatalog.handler(catalog)));
+          assert.equal(
+            error.message,
+            "Example's policy does not allow connecting to T3 Code on other machines.",
+          );
+          assert.isTrue(yield* setConnectionCatalog.handler(emptyCatalog));
+          assert.deepStrictEqual(yield* store.get, Option.some(catalog));
+        }).pipe(
+          Effect.provide(
+            DesktopManagedPolicy.layerTest({
+              schemaVersion: 1,
+              organization: "Example",
+              limits: { remoteEnvironments: false },
+            }),
+          ),
+        ),
+      ),
+  );
 
   it.effect("persists and reads an encrypted connection catalog", () =>
     withStore(
