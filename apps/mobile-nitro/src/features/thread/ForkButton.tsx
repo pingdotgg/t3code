@@ -3,6 +3,7 @@ import { resolveV2ItemSupport } from "@t3tools/client-runtime/state/item-support
 import { isAtomCommandInterrupted, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  AuthOrchestrationOperateScope,
   type OrchestrationV2ProjectedTurnItem,
   type ScopedThreadRef,
   type RunId,
@@ -16,6 +17,7 @@ import { m as mNow } from "../../i18n/messages.ts";
 import { randomUUID } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
+import { useEnvironmentScope } from "../../state/server.ts";
 import {
   environmentThreadDetails,
   environmentThreadShells,
@@ -61,6 +63,11 @@ export const ForkButton = memo(function ForkButton(props: {
   /** Precomputed from the current thread's projection to avoid per-row threadAtom subscriptions. */
   readonly canFork?: boolean | undefined;
 }) {
+  const canOperate = useEnvironmentScope(
+    props.threadRef.environmentId,
+    AuthOrchestrationOperateScope,
+  );
+  if (!canOperate) return null;
   if (props.canFork !== undefined) {
     if (!props.canFork || props.projectedItem.item.runId === null) return null;
     return <ForkButtonAction threadRef={props.threadRef} projectedItem={props.projectedItem} />;
