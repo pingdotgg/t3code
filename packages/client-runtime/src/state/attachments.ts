@@ -10,6 +10,7 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import { GENERIC_MIME_TYPES, imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { mSource, msg, plural, part } from "gt-i18n";
 import type { M } from "gt-i18n";
 import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
@@ -231,7 +232,10 @@ export function formatAttachmentSize(
   if (sizeBytes === 0) return resolve(msg("0 bytes"));
   const kilobytes = Math.max(1, Math.ceil(sizeBytes / 1024));
   // Pick the unit after rounding, so 1023.5 KB reads "1.0 MB", not "1024 KB".
-  if (kilobytes < 1024) return resolve(msg`${{ size: kilobytes }} KB`);
+  if (kilobytes < 1024) {
+    const size = kilobytes.toLocaleString(locale, { useGrouping: false });
+    return resolve(msg`${{ size }} KB`);
+  }
   let format = megabyteFormats.get(locale);
   if (!format) {
     format = new Intl.NumberFormat(locale, {
@@ -264,4 +268,21 @@ export function fileAttachmentTooLargeMessage(
             )}`,
           );
   return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
+}
+
+/**
+ * The type a previewed file is added to a draft with: what its source reported, except that an
+ * image reported as nothing or as a generic type takes the type its first bytes show.
+ */
+export function previewFileMimeType(input: {
+  readonly kind: "image" | "video";
+  readonly reportedType: string;
+  readonly head: Uint8Array;
+}): string {
+  const reported = input.reportedType.split(";", 1)[0]?.trim() ?? "";
+  const sniffed =
+    input.kind === "image" && (reported === "" || GENERIC_MIME_TYPES.has(reported))
+      ? imageMimeTypeFromBytes(input.head)
+      : null;
+  return sniffed ?? reported;
 }

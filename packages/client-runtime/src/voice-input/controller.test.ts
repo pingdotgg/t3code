@@ -308,6 +308,15 @@ describe("resolveTranscriptCommit", () => {
       selection: { start: 0, end: 0 },
     });
   });
+
+  it("keeps the draft when its whole text was selected as dictation started", () => {
+    const text = "first dictation. second dictation.";
+    const captured = draft({ text, selection: { start: 0, end: text.length } });
+    const result = resolveTranscriptCommit(captured, captured, "third dictation", "en-US");
+    expect(result).toMatchObject({ kind: "commit" });
+    expect(result.kind === "commit" && result.text).toContain(text);
+    expect(result.kind === "commit" && result.text).toContain("third dictation");
+  });
 });
 
 describe("VoiceInputController", () => {
