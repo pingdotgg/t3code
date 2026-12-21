@@ -3,6 +3,7 @@ import * as VcsStatusBroadcaster from "../vcs/VcsStatusBroadcaster.ts";
 import {
   type PullRequestActionInput,
   type PullRequestDetail,
+  PullRequestOperationError,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 // @effect-diagnostics nodeBuiltinImport:off
@@ -6568,6 +6569,58 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       );
       expect(notListed.message).toContain("does not list it yet");
       expect(created(unlisted.providerCalls)).toHaveLength(1);
+
+      // A host claiming draft creation that still opens a non-draft PR has it drafted, and fails
+      // when it cannot be, instead of staying silent.
+      const nonDraftCreated = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [{ ...open, isDraft: false }]],
+          createsDraftChangeRequests: true,
+        },
+        pullRequests: {
+          runAction: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "runAction",
+                detail: "This Forgejo server does not treat the WIP title prefix as a draft.",
+              }),
+            ),
+        },
+      });
+      const stillReady = yield* Effect.flip(
+        nonDraftCreated.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          draft: true,
+        }),
+      );
+      expect(stillReady.message).toContain("does not treat the WIP title prefix as a draft");
+
+      const repairedDraft = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [{ ...open, isDraft: false }]],
+          createsDraftChangeRequests: true,
+        },
+        pullRequests: {
+          runAction: () => Effect.undefined,
+        },
+      });
+      expect(
+        yield* repairedDraft.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          draft: true,
+        }),
+      ).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        isDraft: true,
+      });
 
       // A new PR asked for as a draft is opened as one, never ready first.
       const newActions: Array<PullRequestActionInput> = [];
