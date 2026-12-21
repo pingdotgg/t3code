@@ -87,6 +87,10 @@ describe("liveThoughtLine", () => {
   ])("stops at a non-Latin sentence end in %j", (thought, expected) => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
+
+  it("does not stop at a quoted punctuation mark", () => {
+    expect(liveThoughtLine('Split on "." and trim. Then test.')).toBe('Split on "." and trim.');
+  });
 });
 
 function commandItem(
