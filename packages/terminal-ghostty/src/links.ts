@@ -132,10 +132,11 @@ const CRYSTAL_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ +from )(?! )(?:${BARE_CHAR}|[ /])+\.cr:\d+:\d+(?= in ')`,
   "u",
 );
-// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`.
+// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`,
+// or before Rust 1.73 after the message: `thread 'main' panicked at 'boom', my crate/src/main.rs:2:5`.
 // Only a path with a space is read here; any other keeps its usual link.
 const RUST_PANIC_LOCATION_PATTERN = new RegExp(
-  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):$`,
+  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?:'.*', )?(?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):?$`,
   "du",
 );
 // Vitest names an error frame's source relative to its root, after the function if any, e.g.

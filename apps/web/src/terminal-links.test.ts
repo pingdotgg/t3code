@@ -1441,6 +1441,11 @@ describe("extractTerminalLinks", () => {
       "/tmp/my crate/src/main.rs:2:5",
       ["/tmp/my", "crate/src/main.rs:2:5"],
     ],
+    [
+      "thread 'main' panicked at 'boom', my dir/src/main.rs:12:5",
+      "my dir/src/main.rs:12:5",
+      ["dir/src/main.rs:12:5"],
+    ],
   ])(
     "opens the spaced Rust source of the panic %j, with its bare paths as fallbacks",
     (line, text, inner) => {
