@@ -56,6 +56,18 @@ const HTML_BREAK = /^<\/?br[\s/>]/i;
 /** Marks a spoken character that the markdown does not contain, such as an added full stop. */
 const ADDED = -1;
 
+// A single token (such as base64 in a code block) can exceed the engine's argument limit.
+function sourceRange(sources: readonly number[]) {
+  let start = Infinity;
+  let end = -Infinity;
+  for (const source of sources) {
+    if (source === ADDED) continue;
+    start = Math.min(start, source);
+    end = Math.max(end, source + 1);
+  }
+  return { start, end };
+}
+
 /** A spoken block: its range in the spoken text and the markdown range it was read from. */
 export interface ReadAloudBlock {
   readonly spokenStart: number;
@@ -209,8 +221,8 @@ function sayAs(
     const said = wordsFor(match[0]);
     if (!said) continue;
     const sources = run.sources.slice(match.index, match.index + match[0].length);
-    const shown = sources.filter((source) => source !== ADDED);
-    if (shown.length) named.push({ start: Math.min(...shown), end: Math.max(...shown) + 1 });
+    const shown = sourceRange(sources);
+    if (shown.start < shown.end) named.push(shown);
     parts.push(
       { text: run.text.slice(from, match.index), sources: run.sources.slice(from, match.index) },
       padded({
@@ -792,15 +804,12 @@ export function readAloudPosition(
     cached = { edges, shown: blockShown, shownBefore };
     blockCues.set(block, cached);
   }
-  const wordSources = speech.sources
-    .slice(spokenStart, spokenEnd)
-    .filter((source) => source !== ADDED);
-  if (wordSources.length === 0) return null;
+  const word = sourceRange(speech.sources.slice(spokenStart, spokenEnd));
+  if (word.start >= word.end) return null;
   return {
     block: cached.edges,
     word: {
-      start: Math.min(...wordSources),
-      end: Math.max(...wordSources) + 1,
+      ...word,
       cue: cue(spokenStart, spokenEnd) ?? null,
     },
   };
@@ -943,9 +952,9 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
     return range !== undefined && range.start < end;
   };
   const spoken = comparedWords(speech.text).map((word) => {
-    const sources = speech.sources.slice(word.start, word.end).filter((at) => at !== ADDED);
-    const sourceStart = Math.min(...sources);
-    const sourceEnd = Math.max(...sources) + 1;
+    const { start: sourceStart, end: sourceEnd } = sourceRange(
+      speech.sources.slice(word.start, word.end),
+    );
     const drawn = overlapsFormula(sourceStart, sourceEnd);
     return { ...word, sourceStart, sourceEnd, drawn };
   });
