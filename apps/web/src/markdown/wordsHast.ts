@@ -14,7 +14,10 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
+import {
+  GITHUB_ALERT_MARKER,
+  GITHUB_ALERT_MARKER_PREFIX,
+} from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
@@ -190,6 +193,35 @@ const markdownHardBreaks = new WeakSet<Element>();
 /** Whether `node` is a Markdown hard line break from Words, not a raw HTML `<br>`. */
 export function isMarkdownHardBreak(node: ElementContent | undefined): boolean {
   return node?.type === "element" && markdownHardBreaks.has(node);
+}
+
+const escapedAlertQuotes = new WeakSet<Element>();
+
+/** Whether `quote` opens with an alert marker its source escaped or entity-encoded. */
+export function isEscapedAlertQuote(quote: Element): boolean {
+  return escapedAlertQuotes.has(quote);
+}
+
+const WRITTEN_ALERT_MARKER = /(?<!\\)\[!(?=(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])/gi;
+
+// A loop, not recursion: raw HTML can nest deeper than the call stack.
+function blockquotes(root: Root): Element[] {
+  const found: Element[] = [];
+  const pending: Array<Root | Element> = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.type === "element" && node.tagName === "blockquote") found.push(node);
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      const child = node.children[index]!;
+      if (child.type === "element") pending.push(child);
+    }
+  }
+  return found;
+}
+
+function opensWithAlertMarker(quote: Element): boolean {
+  const paragraph = quote.children.find((child) => child.type === "element");
+  const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
+  return first?.type === "text" && GITHUB_ALERT_MARKER_PREFIX.test(first.value);
 }
 
 /**
@@ -487,6 +519,27 @@ function parse(markdown: string, options: RenderOptions): Root {
         if (probed[index]?.raw === false) markdownHardBreaks.add(hardBreaks[index]!.element);
       }
     }
+  }
+  const quotes = markdown.includes(">") ? blockquotes(root) : [];
+  if (quotes.some(opensWithAlertMarker)) {
+    // Escaped and entity-written markers render as the same text. Respelling each marker written
+    // as is leaves the block structure alone, so a quote still showing one got it from an escape.
+    const probed = blockquotes(
+      tokenize(
+        decoder.decode(
+          renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
+            ...options,
+            sourcePositions: true,
+          }),
+        ),
+        offsetOf,
+      ).root,
+    );
+    quotes.forEach((quote, index) => {
+      const twin = probed[index];
+      if (twin && opensWithAlertMarker(twin) && opensWithAlertMarker(quote))
+        escapedAlertQuotes.add(quote);
+    });
   }
   if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
     verifyPositions(positioned, render(true).positioned);
@@ -868,12 +921,14 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
   let offset = 0;
   for (const { index, path } of absoluteFilePathMatches(value)) {
     if (index > offset) parts.push({ type: "text", value: value.slice(offset, index) });
+    // A path in prose holds no escapes: `%20` in it is part of the file's name.
+    const href = path.replaceAll("%", "%25");
     // A drive path links as a Markdown link to it does; ChatMarkdown keeps it text on a host
     // that cannot open drive paths.
     parts.push(
       isWindowsDrivePath(path)
-        ? link(driveFileUrl(path), path, { dataBareDrivePath: "" })
-        : link(path, path),
+        ? link(driveFileUrl(href), path, { dataBareDrivePath: "" })
+        : link(href, path),
     );
     offset = index + path.length;
   }
@@ -1073,6 +1128,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         const match = insight
           ? ([insight[0], "insight"] as const)
           : alert &&
+              !escapedAlertQuotes.has(child) &&
               (hardBreak ||
                 (leadingSpace === 0 &&
                   (alert[0].endsWith("\n") || paragraph.children.length === 1)))
