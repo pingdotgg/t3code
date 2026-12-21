@@ -174,6 +174,7 @@ describe("orderDiffFilesForReview", () => {
   it("keeps imports on code lines that look like comment lines", () => {
     for (const lines of [
       ['/* eslint-disable */ import { z } from "./z";'],
+      [' * import { a } from "./a"; */ import { z } from "./z";'],
       ["import", '  * as z from "./z";'],
       ["class A {", '  * import /* lazy */ () { yield import("./z"); }', "}"],
       ["class A {", '  * export<T>(): Generator<T> { yield import("./z"); }', "}"],
