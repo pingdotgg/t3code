@@ -41,6 +41,17 @@ describe("HTML in native Markdown", () => {
     }
   });
 
+  it("ends a short HTML comment at once, as a browser does", () => {
+    for (const comment of ["<!-->", "<!--->"]) {
+      expect(
+        markdownForNativeRendering(
+          `${comment}<a href="https://example.com">/tmp/a.ts</a><!-- normal -->`,
+          ENRICHED_INLINE_FILE_LINK_REGEX,
+        ),
+      ).toBe("[/tmp/a.ts](<https://example.com>)");
+    }
+  });
+
   it("preserves screenshot URLs and captions from GitHub HTML image embeds", () => {
     expect(
       markdownHtmlContent(

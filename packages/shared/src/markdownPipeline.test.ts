@@ -724,16 +724,18 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "/tmp/b.ts",
       "/tmp/c.ts",
     ]);
-    // SVG and template anchors and links do not; HTML in a foreignObject does.
+    // SVG and template anchors and links do not, and keep their own labels; a block ends them.
     expect(links('<a>one <svg><a href="x"></a></svg> /tmp/a.ts</a> /tmp/b.ts')).toEqual([
       "/tmp/b.ts",
     ]);
     expect(links("<a>one <template>[two](https://example.com)</template> /tmp/a.ts</a>")).toEqual([
       "https://example.com",
     ]);
+    expect(links('See <svg><a href="x"><text>/tmp/a.ts</text></a></svg> end')).toEqual([]);
     expect(
-      links('<a>one <svg><foreignObject><a href="x">two</a></foreignObject></svg> /tmp/a.ts</a>'),
-    ).toEqual(["/tmp/a.ts"]);
+      links('Use <math> here.\n\nSee <a href="https://e.com">/tmp/x.ts</a> /tmp/y.ts'),
+    ).toEqual(["/tmp/y.ts"]);
+    expect(links("Wrap it in an <svg> tag.\n\n<a>/tmp/x.ts</a>")).toEqual([]);
     // Referenced footnotes render at the end, each closed by its backlink.
     expect(links("See[^1]. <a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>")).toEqual([
       "https://example.com",

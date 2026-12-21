@@ -16,7 +16,7 @@ const RAW_HTML_TAG_PATTERN =
  */
 export function scanRawHtmlAnchors(rawType: "raw" | "html") {
   return (tree: RawHtmlAnchorNode) => {
-    const anchors: Array<RawHtmlAnchorNode | null> = [];
+    let anchors: Array<RawHtmlAnchorNode | null> = [];
     const anchorAt = new Map<RawHtmlAnchorNode, RawHtmlAnchorNode | null>();
     const bare = new Set<RawHtmlAnchorNode>();
     const footnoteDefs = new Map<string, RawHtmlAnchorNode>();
@@ -40,14 +40,38 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
       for (const anchor of anchors.splice(0)) if (anchor) bare.add(anchor);
     };
     let rawTextTag: string | undefined;
-    // SVG, MathML and template content never close an HTML anchor; foreignObject holds HTML again.
-    const scopes: string[] = [];
-    const closesAnchors = () =>
-      !rawTextTag &&
-      !scopes.includes("template") &&
-      (scopes.length === 0 || scopes.at(-1) === "foreignobject");
+    // The anchor text here sits in: `null` for an attributed one, `undefined` for none.
+    const enclosing = (): RawHtmlAnchorNode | null | undefined =>
+      anchors.length > 0
+        ? anchors[0] === null
+          ? null
+          : anchors.at(-1)!
+        : scopes.at(-1)?.enclosing;
+    // SVG, MathML and template content keep their own anchors, which never close one around them.
+    const scopes: Array<{
+      tag: string;
+      outer: typeof anchors;
+      enclosing: ReturnType<typeof enclosing>;
+    }> = [];
+    const openScopes = new Map<string, number>();
+    const leaveScope = () => {
+      closeAnchors();
+      const scope = scopes.pop()!;
+      openScopes.set(scope.tag, openScopes.get(scope.tag)! - 1);
+      anchors = scope.outer;
+    };
+    // A block's end leaves them, as `</p>` leaves foreign content in a browser.
+    const leaveScopes = () => {
+      while (scopes.length > 0) leaveScope();
+    };
     const visit = (node: RawHtmlAnchorNode) => {
       if (rawType === "html" && node.type === "footnoteDefinition") return;
+      const block =
+        node.type === "paragraph" ||
+        node.type === "heading" ||
+        node.type === "tableCell" ||
+        /^(?:p|h[1-6]|t[dh])$/.test(node.tagName ?? "");
+      if (block) leaveScopes();
       if (node.type === rawType && typeof node.value === "string") {
         const tags = new RegExp(RAW_HTML_TAG_PATTERN);
         let offset = 0;
@@ -71,16 +95,14 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
             /^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)$/.test(opening)
           ) {
             rawTextTag = opening;
-          } else if (
-            opening &&
-            (/^(?:svg|math|template)$/.test(opening) ||
-              (opening === "foreignobject" && scopes.at(-1) === "svg"))
-          ) {
-            if (!tag.endsWith("/>")) scopes.push(opening);
-          } else if (closing && scopes.includes(closing)) {
-            scopes.splice(scopes.lastIndexOf(closing));
-          } else if (!closesAnchors()) {
-            continue;
+          } else if (opening && /^(?:svg|math|template)$/.test(opening)) {
+            if (tag.endsWith("/>")) continue;
+            scopes.push({ tag: opening, outer: anchors, enclosing: enclosing() });
+            openScopes.set(opening, (openScopes.get(opening) ?? 0) + 1);
+            anchors = [];
+          } else if (closing && openScopes.get(closing)) {
+            while (scopes.at(-1)!.tag !== closing) leaveScope();
+            leaveScope();
           } else if (opening === "a") {
             const isBare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
             if (!isBare || anchors[0] !== null) closeAnchors();
@@ -89,8 +111,9 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
             if (anchors.pop()) closeAnchors();
           }
         }
-      } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
-        anchorAt.set(node, rawTextTag || anchors[0] === null ? null : anchors.at(-1)!);
+      } else if (rawType === "html" && node.type === "text") {
+        const anchor = rawTextTag ? null : enclosing();
+        if (anchor !== undefined) anchorAt.set(node, anchor);
       }
       // Markdown links render as anchors: they close raw ones, including any opened in their label.
       // The linker skips their labels.
@@ -99,13 +122,14 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
         node.type === "linkReference" ||
         node.type === "footnoteReference" ||
         node.tagName === "a";
-      if (link && closesAnchors()) closeAnchors();
+      if (link && !rawTextTag) closeAnchors();
       if (link && rawType === "html") {
         collectFootnoteRefs(node);
         return;
       }
       node.children?.forEach(visit);
-      if (link && closesAnchors()) closeAnchors();
+      if (link && !rawTextTag) closeAnchors();
+      if (block) leaveScopes();
     };
 
     if (rawType === "html") {
@@ -117,11 +141,12 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
         const definition = footnoteDefs.get(id);
         if (!definition) continue;
         definition.children?.forEach(visit);
-        if (closesAnchors()) closeAnchors();
+        if (!rawTextTag) closeAnchors();
       }
     } else {
       visit(tree);
     }
+    leaveScopes();
     closeAnchors();
     return {
       bare,

@@ -110,6 +110,14 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
   [
+    "<a>one [two](https://example.com) /tmp/a.ts</a> /tmp/b.ts",
+    '<p dir="ltr">&#x3C;a>one <a href="https://example.com">two</a> <a href="/tmp/a.ts">/tmp/a.ts</a> <a href="/tmp/b.ts">/tmp/b.ts</a></p>',
+  ],
+  [
+    '<a><a href="x">/tmp/a.ts</a> /tmp/b.ts</a> /tmp/c.ts',
+    '<p dir="ltr">&#x3C;a><a href="x">/tmp/a.ts</a> <a href="/tmp/b.ts">/tmp/b.ts</a> <a href="/tmp/c.ts">/tmp/c.ts</a></p>',
+  ],
+  [
     'Open <a href="docs/safe.md" HREF="/etc/passwd">the guide</a>',
     '<p dir="ltr">Open <a href="docs/safe.md">the guide</a></p>',
   ],

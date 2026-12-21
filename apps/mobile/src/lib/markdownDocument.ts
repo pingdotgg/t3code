@@ -93,7 +93,7 @@ export function decodeHtmlEntities(value: string): string {
   );
 }
 
-const HTML_TAG = /<!--[\s\S]*?-->|<\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
+const HTML_TAG = /<!--(?:>|->|[\s\S]*?-->)|<\/?[a-z](?:[^>"']|"[^"]*"|'[^']*')*>/gi;
 
 function attribute(tag: string, name: string): string | null {
   const attributes = /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g;
