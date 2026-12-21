@@ -19,6 +19,7 @@ import {
   type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
+import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { resolveServerBackgroundActivitySettings } from "@t3tools/shared/backgroundActivitySettings";
 import {
   clearProjectSettingsOverrides,
@@ -71,15 +72,6 @@ export function isConnectedWithConfig(
   environment: Pick<ScopedSettingsEnvironment, "connection" | "serverConfig">,
 ) {
   return environment.connection.phase === "connected" && environment.serverConfig !== null;
-}
-
-export function isConfigPending(
-  environment: Pick<ScopedSettingsEnvironment, "connection" | "serverConfig">,
-) {
-  return (
-    environment.connection.phase === "connecting" ||
-    (environment.connection.phase === "connected" && environment.serverConfig === null)
-  );
 }
 
 /**
@@ -169,7 +161,7 @@ export function selectScopedSettingsEnvironments<T extends ScopedSettingsEnviron
     connectedEnvironments.find((candidate) => candidate.environmentId === primaryEnvironmentId) ??
     connectedEnvironments[0] ??
     null;
-  const configPending = connectedEnvironments.length === 0 && environments.some(isConfigPending);
+  const configPending = isSettingsConfigPending(environments);
   return { environments, connectedEnvironments, environment, configPending };
 }
 

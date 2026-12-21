@@ -449,7 +449,7 @@ export function ServerSettingsScreen() {
   const theme = useTheme();
   const m = useMessages();
   const environmentMenu = useSettingsEnvironmentMenu();
-  const { selectedTargets, selectedIds, projectGroups, selectedProjectKey } =
+  const { selectedTargets, selectedIds, scopeConfigPending, projectGroups, selectedProjectKey } =
     useSettingsScopeFilter();
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const projectSelected = selectedProjectKey !== null;
@@ -570,9 +570,11 @@ export function ServerSettingsScreen() {
         {navBar}
         <SettingsPage lazy>
           <Note>
-            {projectSelected
-              ? m(msg("Select a project with a checkout on a connected environment."))
-              : m(msg("Connect an environment to change its settings."))}
+            {scopeConfigPending
+              ? m(msg("Loading…"))
+              : projectSelected
+                ? m(msg("Select a project with a checkout on a connected environment."))
+                : m(msg("Connect an environment to change its settings."))}
           </Note>
         </SettingsPage>
       </View>
