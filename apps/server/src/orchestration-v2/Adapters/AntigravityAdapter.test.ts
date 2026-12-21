@@ -541,7 +541,7 @@ const openRunningCommand = Effect.fn("openRunningCommand")(function* (
     readonly skipInitialReply?: boolean;
     readonly skipInitialUsage?: boolean;
     readonly hasPendingReply?: (options?: {
-      readonly includePendingUserInput?: boolean;
+      readonly kind?: "wake" | "any" | "user_input";
     }) => Effect.Effect<boolean>;
     readonly onFollowUpPrompt?: (input: {
       readonly attempt: number;
@@ -2221,7 +2221,7 @@ describe("AntigravityAdapter work after the prompt ends", () => {
   describe("deferred mid-turn prompt steers", () => {
     const openSteerHarness = (
       hasPendingReply?: (options?: {
-        readonly includePendingUserInput?: boolean;
+        readonly kind?: "wake" | "any" | "user_input";
       }) => Effect.Effect<boolean>,
     ) =>
       openRunningCommand(
@@ -2538,12 +2538,12 @@ describe("AntigravityAdapter work after the prompt ends", () => {
       "leaves an unanswered steer pending for requeue when the open-reply quiet limit expires",
       () =>
         Effect.gen(function* () {
-          const observedIncludeUserInput: Array<boolean> = [];
+          const observedKinds: Array<"wake" | "any" | "user_input"> = [];
           const agy = yield* openSteerHarness((pendingOptions) =>
             Effect.sync(() => {
-              const include = pendingOptions?.includePendingUserInput === true;
-              observedIncludeUserInput.push(include);
-              return include;
+              const kind = pendingOptions?.kind ?? "wake";
+              observedKinds.push(kind);
+              return kind === "any" || kind === "user_input";
             }),
           );
           const steerId = MessageId.make("message-antigravity-dropped-steer");
@@ -2563,10 +2563,84 @@ describe("AntigravityAdapter work after the prompt ends", () => {
           yield* TestClock.adjust("2 minutes");
           const terminal = yield* turn.awaitTerminal();
           assert.equal(terminal.status, "completed");
-          assert.isAtLeast(observedIncludeUserInput.filter(Boolean).length, 2);
+          assert.deepEqual(observedKinds, ["any", "user_input"]);
           // Steer stays pending (never falsely marked completed) so Orchestrator requeues it.
           assert.deepEqual(steerEvents(agy.harness.events()), [[steerId, "pending", false]]);
         }).pipe(Effect.provide(layerSession)),
+    );
+
+    it.effect.each([
+      {
+        label: "unread high-priority inbox wake",
+        setup: (profile: Effect.Success<ReturnType<typeof makeAgyProfile>>) =>
+          Effect.all([
+            profile.writeJson(SESSION_ID, "messages", "wake-high.json", {
+              id: "wake-high",
+              sender: `${SESSION_ID}/task-1`,
+              priority: "MESSAGE_PRIORITY_HIGH",
+              timestamp: "2026-12-20T00:00:00.000Z",
+            }),
+            profile.writeTranscript(SESSION_ID, [
+              { step_index: 1, type: "USER_INPUT", status: "DONE", content: "Follow-up steer" },
+              {
+                step_index: 2,
+                type: "PLANNER_RESPONSE",
+                status: "DONE",
+                content: "Answered steer.",
+              },
+            ]),
+          ]).pipe(Effect.asVoid),
+      },
+      {
+        label: "trailing waking SYSTEM_MESSAGE",
+        setup: (profile: Effect.Success<ReturnType<typeof makeAgyProfile>>) =>
+          profile.writeTranscript(SESSION_ID, [
+            { step_index: 1, type: "USER_INPUT", status: "DONE", content: "Follow-up steer" },
+            { step_index: 2, type: "PLANNER_RESPONSE", status: "DONE", content: "Answered steer." },
+            {
+              step_index: 3,
+              type: "SYSTEM_MESSAGE",
+              status: "DONE",
+              content: "priority=MESSAGE_PRIORITY_HIGH task done",
+            },
+          ]),
+      },
+    ])("completes an answered steer when quiet limit expires on an unrelated $label", ({ setup }) =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-wake-answered-steer-");
+        yield* profile.appendStep(14, 3, "prompt 1");
+        yield* setup(profile);
+        const agy = yield* openRunningCommand(
+          {},
+          {
+            profileDirectory: profile.dir,
+            agentVersion: "1.5.11",
+            holdsFirstPrompt: true,
+            initialToolCalls: [u.thought("Working on prompt 1.")],
+            skipInitialReply: true,
+            skipInitialUsage: true,
+          },
+        );
+        const steerId = MessageId.make("message-antigravity-answered-steer-wake");
+        const turn = yield* agy.thread.startTurn("prompt 1");
+        yield* agy.harness.awaitEventOf(
+          "turn_item.updated",
+          (e) => e.turnItem.type === "reasoning",
+        );
+        yield* turn.steer("Follow-up steer", { messageId: steerId });
+        yield* agy.send(u.msg("Answered steer."));
+        yield* agy.send(AGY_USAGE);
+        yield* agy.releaseSteer;
+
+        yield* Queue.take(agy.promptSettledWithBackgroundWork);
+        yield* TestClock.adjust("2 minutes");
+        const terminal = yield* turn.awaitTerminal();
+        assert.equal(terminal.status, "completed");
+        assert.deepEqual(steerEvents(agy.harness.events()), [
+          [steerId, "pending", false],
+          [steerId, "completed", false],
+        ]);
+      }).pipe(Effect.provide(layerSession)),
     );
 
     // regression: #51206 agy left the steer's session/prompt open after its final reply

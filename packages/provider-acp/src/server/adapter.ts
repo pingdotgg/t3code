@@ -848,7 +848,7 @@ export interface AcpAdapterFlavor {
    */
   readonly hasPendingReply?: (
     sessionId: string,
-    options?: { readonly includePendingUserInput?: boolean },
+    options?: { readonly kind?: "wake" | "any" | "user_input" },
   ) => Effect.Effect<boolean>;
   /** The model the agent ran the session's latest reply on, when ACP does not report it. */
   readonly executedModel?: (sessionId: string) => Effect.Effect<string | undefined>;
@@ -11866,7 +11866,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             const pendingReply =
               !replyOpen && flavor.hasPendingReply !== undefined
                 ? yield* flavor.hasPendingReply(context.nativeThreadId, {
-                    includePendingUserInput: hasPendingSteers,
+                    kind: hasPendingSteers ? "any" : "wake",
                   })
                 : false;
             if (!stillCurrent()) return;
@@ -11885,7 +11885,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
               context.pendingPromptSteers.length > 0 &&
               flavor.hasPendingReply !== undefined
                 ? yield* flavor.hasPendingReply(context.nativeThreadId, {
-                    includePendingUserInput: true,
+                    kind: "user_input",
                   })
                 : false;
             if (!stillCurrent()) return;
@@ -12855,7 +12855,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     !context.interrupted &&
                     flavor.hasPendingReply !== undefined
                       ? yield* flavor.hasPendingReply(context.nativeThreadId, {
-                          includePendingUserInput: hasPendingSteers,
+                          kind: hasPendingSteers ? "any" : "wake",
                         })
                       : false;
                   const pendingSteerReply =
@@ -12866,7 +12866,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                     hasPendingSteers &&
                     flavor.hasPendingReply !== undefined
                       ? yield* flavor.hasPendingReply(context.nativeThreadId, {
-                          includePendingUserInput: true,
+                          kind: "any",
                         })
                       : false;
                   if (context.finalized) return;

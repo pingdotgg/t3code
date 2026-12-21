@@ -545,9 +545,7 @@ export function makeAntigravityAcpAdapterFlavor(
             readAntigravityPendingReply({
               profileDirectory,
               sessionId,
-              ...(pendingOptions?.includePendingUserInput === true
-                ? { includePendingUserInput: true }
-                : {}),
+              ...(pendingOptions?.kind !== undefined ? { kind: pendingOptions.kind } : {}),
             }),
           readPromptBackgroundActivity: (sessionId: string, agentStartedAt: number) =>
             readAntigravityPromptBackgroundActivity({
