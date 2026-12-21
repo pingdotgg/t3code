@@ -325,8 +325,9 @@ const LINE_AFTER_PATH_PATTERN = /^(?:(?::| on|,)? | \((?=line \d+\)))line (\d+)\
 const DASH_ERROR = String.raw`: (\d+): (?:(?:Syntax error: |arithmetic expression: |set: Illegal option -|exit: Illegal number: |cd: can't cd to ).*\S|Bad substitution|(?:\.: )?cannot (?:open|create) [^:]+: (?:No such file|Directory nonexistent|Permission denied)|shift: can't shift that many|local: not in a function|read: arg count|[^:]+: (?:not found|Permission denied|parameter not set(?: or null)?|is read only))\s*$`;
 const DASH_LINE_AFTER_PATH_PATTERN = new RegExp(`^${DASH_ERROR}`, "u");
 // `sh deploy.sh` names the script without a slash, so only the error after it makes it a path.
+// The path runs to the error, spaces included, as `sh "my dir/b.sh"` prints it.
 const DASH_SCRIPT_NAME_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${DASH_ERROR})`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${DASH_ERROR})`,
   "u",
 );
 // The `: 3: ` of groovyc, read only when Groovy's own ` @ line 3, column 13.` repeats the line at the end.
@@ -927,6 +928,8 @@ function extractUnframedLinks(
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
+  // A line cut off by the viewport does not show where its message ends.
+  const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
@@ -946,10 +949,11 @@ function extractUnframedLinks(
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
+    (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, SWIG, hadolint, checkbashisms, Raku or groovyc path or a Go frame may instead separate a build
-  // prefix or other paths, so its bare paths stay fallbacks.
+  // roff, SWIG, hadolint, checkbashisms, Raku, groovyc or dash path or a Go frame may instead separate
+  // a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -957,8 +961,6 @@ function extractUnframedLinks(
     ...urlMatches,
   ]).filter((match) => !mayIncludeProse(match) || isPath(match));
   const goConfigFile = GO_CONFIG_LOCATION_PATTERN.exec(separatedLine);
-  // A line cut off by the viewport does not show where its message ends.
-  const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const swiftFile =
     continues || !separatedLine.includes(", line ")
       ? null
@@ -1036,7 +1038,7 @@ function extractUnframedLinks(
     "path",
     [
       ...(goConfigFile ? [goConfigFile] : []),
-      ...(dashScript ? [dashScript] : []),
+      ...(dashScript && dashScript !== spaced ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
       ...(rakuFile ? [rakuFile] : []),
       ...(phpFile && !phpInFolder ? [phpFile] : []),
