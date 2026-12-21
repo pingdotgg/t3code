@@ -80,6 +80,7 @@ const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
 
 const MAX_TRANSCRIPTS_PER_SOURCE = 5000;
+const SOURCE_CONCURRENCY = 3;
 
 const MAX_DISCOVERY_OPERATIONS_PER_SOURCE = MAX_TRANSCRIPTS_PER_SOURCE * 4;
 const MAX_METADATA_BYTES_PER_SOURCE = 64 * 1024 * 1024;
@@ -205,6 +206,15 @@ const decodeCodexHistoryBase = Schema.decodeUnknownOption(
 // Original rollouts end in their thread ID, rewound ones in `<thread ID>_<rollout ID>`.
 const CODEX_ROLLOUT_ID_PATTERN =
   /-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))?\.jsonl(?:\.zst)?$/i;
+const codexThreadId = (filePath: string) => CODEX_ROLLOUT_ID_PATTERN.exec(filePath)?.[1];
+// Newest first. On an mtime tie the later path wins: Codex rollout paths sort by their
+// start time, and a rewound rollout's `_<rollout ID>` sorts after its original's `.jsonl`.
+const compareTranscriptsNewestFirst = (
+  left: { readonly mtimeMs: number; readonly filePath: string },
+  right: { readonly mtimeMs: number; readonly filePath: string },
+) =>
+  right.mtimeMs - left.mtimeMs ||
+  (left.filePath < right.filePath ? 1 : left.filePath > right.filePath ? -1 : 0);
 // Codex zstd-compresses older rollouts; their byte limits and offsets count decompressed bytes.
 const COMPRESSED_TRANSCRIPT_SUFFIX = ".jsonl.zst";
 const isCompressedTranscript = (filePath: string) =>
@@ -978,6 +988,40 @@ function isT3ManagedWorktree(
   );
 }
 
+const MAX_NATIVE_METADATA_RECORD_BYTES = 4 * 1024;
+// Below the streaming reader's depth limit, so a record it rejects never reaches JSON.parse.
+const MAX_NATIVE_METADATA_RECORD_CONTAINERS = 128;
+const metadataRecordDecoder = new TextDecoder();
+
+/**
+ * Parses a short complete metadata record natively when the streaming reader would see the
+ * same value, or returns undefined to defer to it. Escapes, a repeated cwd key and
+ * `__proto__` are the cases where the two can disagree.
+ */
+function parseShortMetadataRecord(bytes: Uint8Array): { readonly value: unknown } | undefined {
+  if (bytes.byteLength > MAX_NATIVE_METADATA_RECORD_BYTES) return undefined;
+  let containers = 0;
+  for (const byte of bytes) {
+    if ((byte === 0x7b || byte === 0x5b) && ++containers > MAX_NATIVE_METADATA_RECORD_CONTAINERS) {
+      return undefined;
+    }
+  }
+  const text = metadataRecordDecoder.decode(bytes);
+  const cwdKey = text.indexOf('"cwd"');
+  if (
+    text.includes("\\u") ||
+    text.includes('"__proto__"') ||
+    (cwdKey !== -1 && text.includes('"cwd"', cwdKey + 1))
+  ) {
+    return undefined;
+  }
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
 // false stops metadata scanning for an excluded rollout, even if later records contain a cwd.
 function extractCwd(parsed: unknown, source: AgentSessionSource): string | null | false {
   if (typeof parsed !== "object" || parsed === null) return null;
@@ -1407,8 +1451,12 @@ export const make = Effect.gen(function* () {
                   }
                 },
               });
-            let reader = createReader();
-            let decoder = new TextDecoder();
+            const createRecordReader = () => ({
+              reader: createReader(),
+              decoder: new TextDecoder(),
+            });
+            // Built on demand: short complete records parse natively and never need one.
+            let record: ReturnType<typeof createRecordReader> | undefined;
             let recordStarted = false;
             const reserveRecord = () => {
               if (
@@ -1423,10 +1471,12 @@ export const make = Effect.gen(function* () {
               return true;
             };
             const finishRecord = () => {
-              reader.write(decoder.decode());
-              const value = reader.finish();
-              reader = createReader();
-              decoder = new TextDecoder();
+              let value: unknown;
+              if (record !== undefined) {
+                record.reader.write(record.decoder.decode());
+                value = record.reader.finish();
+              }
+              record = undefined;
               recordStarted = false;
               selectedBytes = 0;
               return extractCwd(value, source);
@@ -1436,9 +1486,22 @@ export const make = Effect.gen(function* () {
               while (start < chunk.byteLength) {
                 const newline = chunk.indexOf(10, start);
                 const end = newline === -1 ? chunk.byteLength : newline;
+                if (!recordStarted && newline !== -1 && end > start) {
+                  const parsed = parseShortMetadataRecord(chunk.subarray(start, end));
+                  if (parsed !== undefined) {
+                    if (!reserveRecord()) return null;
+                    const cwd = extractCwd(parsed.value, source);
+                    if (cwd !== null) return cwd;
+                    start = newline + 1;
+                    continue;
+                  }
+                }
                 if (end > start) {
                   recordStarted = true;
-                  reader.write(decoder.decode(chunk.subarray(start, end), { stream: true }));
+                  record ??= createRecordReader();
+                  record.reader.write(
+                    record.decoder.decode(chunk.subarray(start, end), { stream: true }),
+                  );
                   if (topLevelCwd !== null) return reserveRecord() ? topLevelCwd : null;
                 }
                 if (newline === -1) return undefined;
@@ -1874,7 +1937,7 @@ export const make = Effect.gen(function* () {
       const projectRoots = yield* readCodexProjectRoots(homePath);
       return {
         transcripts: transcripts.map((transcript) => {
-          const threadId = CODEX_ROLLOUT_ID_PATTERN.exec(transcript.filePath)?.[1];
+          const threadId = codexThreadId(transcript.filePath);
           const roots = threadId === undefined ? undefined : projectRoots.get(threadId);
           return roots === undefined ? transcript : { ...transcript, projectRoots: roots };
         }),
@@ -1994,7 +2057,11 @@ export const make = Effect.gen(function* () {
       source,
       providerInstanceId: group.providerInstanceId,
       homePath: group.homePath,
-      threadCount: group.transcripts.length,
+      threadCount:
+        source === "codex"
+          ? new Set(group.transcripts.map(({ filePath }) => codexThreadId(filePath) ?? filePath))
+              .size
+          : group.transcripts.length,
       lastActiveAtMs: group.lastActiveAtMs,
       transcripts: group.transcripts,
     }));
@@ -2111,11 +2178,12 @@ export const make = Effect.gen(function* () {
       }),
       ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
     );
-    const raw: Array<RawCandidate> = [];
-    let truncated = false;
-    let metadataTruncated = false;
-
-    for (const [source, homes] of homesBySource) {
+    // Sources share no budget or state, so their file I/O overlaps; results keep source order.
+    const collectSource = Effect.fnUntraced(function* (
+      source: AgentSessionSource,
+      homes: ReadonlyArray<{ homePath: string; providerInstanceId: ProviderInstanceId }>,
+    ) {
+      let truncated = false;
       const transcriptCandidates: Array<TranscriptCandidate> = [];
       const discover =
         source === "claudeAgent"
@@ -2161,10 +2229,7 @@ export const make = Effect.gen(function* () {
         transcriptCandidates.push(...result.transcripts);
       }
 
-      transcriptCandidates.sort(
-        (left, right) =>
-          right.mtimeMs - left.mtimeMs || left.filePath.localeCompare(right.filePath),
-      );
+      transcriptCandidates.sort(compareTranscriptsNewestFirst);
       if (transcriptCandidates.length > MAX_TRANSCRIPTS_PER_SOURCE) {
         truncated = true;
       }
@@ -2175,16 +2240,22 @@ export const make = Effect.gen(function* () {
         recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
         truncated: false,
       };
-      raw.push(
-        ...(yield* groupTranscriptsByCwd(
-          source,
-          selectedTranscripts,
-          metadataBudget,
-          importedByFile,
-        )),
+      const candidates = yield* groupTranscriptsByCwd(
+        source,
+        selectedTranscripts,
+        metadataBudget,
+        importedByFile,
       );
-      metadataTruncated ||= metadataBudget.truncated;
-    }
+      return { candidates, truncated, metadataTruncated: metadataBudget.truncated };
+    });
+    const results = yield* Effect.forEach(
+      homesBySource,
+      ([source, homes]) => collectSource(source, homes),
+      { concurrency: SOURCE_CONCURRENCY },
+    );
+    const raw = results.flatMap((result) => result.candidates);
+    const truncated = results.some((result) => result.truncated);
+    const metadataTruncated = results.some((result) => result.metadataTruncated);
 
     return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
   });
@@ -2406,12 +2477,9 @@ export const make = Effect.gen(function* () {
       }
     }
 
-    eligibleTranscripts.sort((left, right) => {
-      if (left.transcript.mtimeMs !== right.transcript.mtimeMs) {
-        return right.transcript.mtimeMs - left.transcript.mtimeMs;
-      }
-      return left.transcript.filePath.localeCompare(right.transcript.filePath);
-    });
+    eligibleTranscripts.sort((left, right) =>
+      compareTranscriptsNewestFirst(left.transcript, right.transcript),
+    );
 
     const completedByFile = Map.groupBy(
       completedSources,
@@ -2506,6 +2574,14 @@ export const make = Effect.gen(function* () {
     return Stream.fromIteratorSucceed(eligibleTranscripts.values(), 1).pipe(
       Stream.mapEffect(({ candidate, transcript }) =>
         Effect.gen(function* () {
+          // A rewind leaves the older rollouts on disk. Keep them for history_base,
+          // but don't spend another import slot on a thread we've already read.
+          if (candidate.source === "codex") {
+            const id = codexThreadId(transcript.filePath);
+            if (id && importedSessions.has(`${candidate.providerInstanceId}\0${id}`)) {
+              return Option.none<AgentSessionRecentThread>();
+            }
+          }
           const completed = completedByFile.get(
             `${candidate.providerInstanceId}\0${transcript.filePath}`,
           );
