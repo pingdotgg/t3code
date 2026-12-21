@@ -1,8 +1,10 @@
 import {
+  PositiveInt,
   PREVIEW_AUTOMATION_V1_OPERATIONS,
   PreviewAutomationClientDisconnectedError,
   PreviewAutomationControlInterruptedError,
   PreviewAutomationControlReason,
+  PreviewAutomationTabHolder,
   PreviewAutomationExecutionError,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   PreviewAutomationInvalidSelectorError,
@@ -169,6 +171,15 @@ const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope)
 
 const isPreviewTabId = Schema.is(PreviewTabId);
 const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
+const decodeControlDetail = Schema.decodeUnknownOption(
+  Schema.Struct({
+    reason: PreviewAutomationControlReason,
+    tabHolders: Schema.optional(
+      Schema.Array(PreviewAutomationTabHolder).check(Schema.isMaxLength(16)),
+    ),
+    remainingTabHolderThreads: Schema.optional(PositiveInt),
+  }),
+);
 
 const readResultTabId = (result: unknown): PreviewTabId | null | undefined => {
   if (typeof result !== "object" || result === null || !("tabId" in result)) return undefined;
@@ -287,11 +298,27 @@ const classifyResponseError = (
       });
     }
     case "PreviewAutomationControlInterruptedError": {
-      const reason = decodeControlReason(error.detail);
+      const simpleReason = decodeControlReason(error.detail);
+      const structured = Option.isNone(simpleReason)
+        ? decodeControlDetail(error.detail)
+        : Option.none();
+      const reason = Option.isSome(simpleReason)
+        ? simpleReason.value
+        : Option.isSome(structured)
+          ? structured.value.reason
+          : undefined;
+      const holders =
+        context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID && Option.isSome(structured)
+          ? structured.value
+          : undefined;
       return new PreviewAutomationControlInterruptedError({
         ...context,
         ...remoteDiagnostics,
-        ...(Option.isSome(reason) ? { reason: reason.value } : {}),
+        ...(reason === undefined ? {} : { reason }),
+        ...(holders?.tabHolders === undefined ? {} : { tabHolders: holders.tabHolders }),
+        ...(holders?.remainingTabHolderThreads === undefined
+          ? {}
+          : { remainingTabHolderThreads: holders.remainingTabHolderThreads }),
       });
     }
     case "PreviewAutomationInvalidSelectorError": {

@@ -525,7 +525,7 @@ const layerProjectDeletionTest = Layer.mergeAll(
   Layer.provideMerge(
     ResourceCleanupService.layer.pipe(
       Layer.provide(layerScheduledTasksForCleanup),
-      Layer.provide(PreviewManager.layer),
+      Layer.provideMerge(PreviewManager.layer),
       Layer.provide(layerTerminalManagerTest),
     ),
   ),
@@ -697,13 +697,14 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
   );
 
   it.effect.each(["archive", "thread delete", "project delete"] as const)(
-    "%s releases the thread's devices and keeps them booted",
+    "%s releases the thread's devices and previews while keeping devices booted",
     (lifecycle) =>
       Effect.gen(function* () {
         const projects = yield* ProjectService.ProjectService;
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const devices = yield* DeviceService.DeviceService;
+        const previews = yield* PreviewManager.PreviewManager;
         yield* devices.configure({ enabled: true, agentAccessEnabled: true });
         const projectId = ProjectId.make(`device-cleanup-project:${lifecycle}`);
         const threadId = ThreadId.make(`device-cleanup-thread:${lifecycle}`);
@@ -730,8 +731,10 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
             worktreePath: null,
           });
           yield* devices.open({ threadId: id, deviceId: "phone", platform: "ios" });
+          yield* previews.open({ threadId: id, runtime: "server" });
         }
         const otherSessions = yield* devices.sessionsForThread(otherThreadId);
+        const otherPreviews = (yield* previews.list({ threadId: otherThreadId })).sessions;
 
         const commandId = CommandId.make(`device-cleanup:${lifecycle}`);
         if (lifecycle === "project delete") {
@@ -747,6 +750,11 @@ it.layer(layerProjectDeletionTest)("project deletion during thread commands", (i
 
         assert.deepEqual(yield* devices.sessionsForThread(threadId), []);
         assert.deepEqual(yield* devices.sessionsForThread(otherThreadId), otherSessions);
+        assert.deepEqual((yield* previews.list({ threadId })).sessions, []);
+        assert.deepEqual(
+          (yield* previews.list({ threadId: otherThreadId })).sessions,
+          otherPreviews,
+        );
         assert.isTrue((yield* devices.state).devices[0]?.booted);
       }),
   );

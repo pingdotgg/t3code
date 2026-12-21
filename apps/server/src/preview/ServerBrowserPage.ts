@@ -59,7 +59,16 @@ export const toOperationError = (
     return new ServerBrowserOperationError({
       tag: "PreviewAutomationControlInterruptedError",
       message: cause.message,
-      detail: cause.reason,
+      detail:
+        cause.tabHolders === undefined && cause.remainingTabHolderThreads === undefined
+          ? cause.reason
+          : {
+              reason: cause.reason,
+              ...(cause.tabHolders === undefined ? {} : { tabHolders: cause.tabHolders }),
+              ...(cause.remainingTabHolderThreads === undefined
+                ? {}
+                : { remainingTabHolderThreads: cause.remainingTabHolderThreads }),
+            },
     });
   if (isServerBrowserOperationError(cause)) return cause;
   const message = cause instanceof Error ? cause.message : String(cause);
