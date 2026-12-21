@@ -8,6 +8,8 @@ import {
 
 const ESC_STRING_END = /\u001b(?:\0*\\)?|\u009c|[\u0018\u001a]/gu;
 const OSC_END = /\u001b(?:\0*\\)?|\u009c|[\u0007\u0018\u001a]/gu;
+// No final byte, CAN, SUB or non-ASCII character, any of which would end the CSI first.
+const UNFINISHED_CSI = /^\u001b\0*\[[\0-\u0017\u0019\u001c-?]*$/u;
 
 // Rewrites each DCS, SOS, PM or APC string that ESC opens, across lines. One that nothing
 // ends, as in output cut off inside an image, runs to the end of the text.
@@ -43,11 +45,12 @@ function dropCanceledEscapes(text: string): string {
     if (esc === -1) return result + text.slice(cursor);
     if (esc > cursor) {
       const span = text.slice(cursor, esc);
-      const kept = beforeCanceledEscapes(span);
+      // A 7-bit CSI with no final byte stays open across lines until this ESC cancels it.
+      const kept = UNFINISHED_CSI.test(span) ? "" : beforeCanceledEscapes(span);
       const dropped = span.slice(kept.length);
       // Live output runs controls inside a CSI, so a carriage return still starts a redraw.
       result += /^(?:\u001b\0*\[|\u009b)/u.test(dropped)
-        ? kept + dropped.replace(/[^\u0007\b\t\v\f\r]/gu, "")
+        ? kept + dropped.replace(/[^\u0007\b\t\n\v\f\r]/gu, "")
         : kept;
     }
     let after = esc + 1;

@@ -120,6 +120,7 @@ it("drops unfinished CSI sequences canceled by a later escape", () => {
   // A carriage return inside the canceled CSI still runs, so the redraw replaces the row.
   expect(notebookStreamText("50%\u001b[1\r\u001b[K100%\n")).toBe("100%\n");
   expect(notebookPlainText("status: \u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe("status: OK\n");
+  expect(notebookPlainText("a\u001b[12;34\n\u001b[32mOK\u001b[0m\n")).toBe("a\nOK\n");
   expect(notebookStripEscStrings("a\u001b[12;34\u001b]0;title\u001b\\b")).toBe(
     "a\u001b]0;title\u001b\\b",
   );
