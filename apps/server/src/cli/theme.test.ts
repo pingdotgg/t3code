@@ -7,6 +7,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
@@ -167,6 +168,56 @@ describe("t3 theme", () => {
         assert.equal(NodeFS.readFileSync(publishedPath, "utf8"), previous);
       } finally {
         NodeFS.chmodSync(userdataDir, 0o755);
+      }
+    }),
+  );
+
+  it.effect("treats a blank --base-dir as unset so T3CODE_HOME is still honored", () =>
+    Effect.gen(function* () {
+      for (const blank of ["", "   "]) {
+        const homeDir = makeBaseDir();
+        const envHome = makeBaseDir();
+
+        yield* runCli(["theme", "set", "ocean", "--base-dir", blank]).pipe(
+          Effect.provide(
+            ConfigProvider.layer(ConfigProvider.fromEnv({ env: { T3CODE_HOME: envHome } })),
+          ),
+          Effect.provideService(HostProcess.HomeDirectory, homeDir),
+        );
+
+        assert.equal(readSettings(envHome).defaultTheme, "ocean");
+        assert.equal(NodeFS.existsSync(settingsPathFor(NodePath.join(homeDir, ".t3"))), false);
+      }
+    }),
+  );
+
+  it.effect("treats a blank --base-dir as unset so a running dev server is still followed", () =>
+    Effect.gen(function* () {
+      for (const blank of ["", "   "]) {
+        const homeDir = makeBaseDir();
+        const devDir = NodePath.join(homeDir, ".t3", "dev");
+        NodeFS.mkdirSync(devDir, { recursive: true });
+        NodeFS.writeFileSync(
+          NodePath.join(devDir, "server-runtime.json"),
+          JSON.stringify({
+            version: 1,
+            pid: process.pid,
+            port: 3773,
+            origin: "http://localhost:3773",
+            startedAt: "2026-01-01T00:00:00.000Z",
+          }),
+        );
+
+        yield* runCli(["theme", "set", "ocean", "--base-dir", blank]).pipe(
+          Effect.provide(ConfigProvider.layer(ConfigProvider.fromEnv({ env: {} }))),
+          Effect.provideService(HostProcess.HomeDirectory, homeDir),
+        );
+
+        const devSettings = JSON.parse(
+          NodeFS.readFileSync(NodePath.join(devDir, "settings.json"), "utf8"),
+        ) as Record<string, unknown>;
+        assert.equal(devSettings.defaultTheme, "ocean");
+        assert.equal(NodeFS.existsSync(settingsPathFor(NodePath.join(homeDir, ".t3"))), false);
       }
     }),
   );
