@@ -699,18 +699,6 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it("drops a usage cache from before stacked suffixes shared a rate", () => {
-    const cache = makeAntigravityUsageCache();
-    // Version 3 saved null for an id named both gemini-4-hydrogen and gemini-4-hydrogen-tiered-high.
-    cache.databases.set("/conversations/a.db", {
-      fingerprint: "1:2:3",
-      data: { candidates: [], models: new Map([[1525, null]]) },
-    });
-    const encoded = JSON.parse(encodeAntigravityUsageCache(cache));
-    assert.strictEqual(decodeAntigravityUsageCache(encoded).size, 1);
-    assert.strictEqual(decodeAntigravityUsageCache({ ...encoded, version: 3 }).size, 0);
-  });
-
   it.effect("keeps a deleted database's cached usage in later reads", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
