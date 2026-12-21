@@ -635,6 +635,7 @@ export function resolveThreadDetailsUsageSelection(input: {
   runtimeProviderInstanceId: ProviderInstanceId | null;
   threadSelection: ModelSelection | null;
 }): { providerInstanceId: ProviderInstanceId | null; model: string | null } {
+  // Stay on the started thread's bound instance unless the composer explicitly picks another provider.
   const threadProviderInstanceId =
     input.runtimeProviderInstanceId ?? input.threadSelection?.instanceId ?? null;
   const composerSelectsAnotherProvider =
@@ -650,11 +651,9 @@ export function resolveThreadDetailsUsageSelection(input: {
   return {
     providerInstanceId,
     model:
-      input.composerSelection?.instanceId === providerInstanceId
-        ? input.composerSelection.model
-        : input.threadSelection?.instanceId === providerInstanceId
-          ? input.threadSelection.model
-          : input.activeUsageModel,
+      [input.composerSelection, input.threadSelection].find(
+        (selection) => selection?.instanceId === providerInstanceId,
+      )?.model ?? input.activeUsageModel,
   };
 }
 
