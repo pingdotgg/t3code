@@ -259,7 +259,8 @@ function WorkspaceColumns(
   const openNewTask = startNewTask;
   // The cover detail rail needs room for thread tools above the fixed tabs.
   const compose = useWorkspaceCompose();
-  // Pages a hidden tab opens as it's shown belong to the tab, so they appear in place.
+  // Animating a detail change during prewarm can leave the columns at their pre-rotation size.
+  // The page a tab opens with should also appear in place on first selection.
   const headerOnly = use(NativeWorkspaceTabActivityContext)?.headerOnly === true;
   const [shownPages, setShownPages] = useState({ headerOnly, keys: new Set<string>() });
   if (shownPages.headerOnly !== headerOnly)
@@ -427,7 +428,7 @@ function WorkspaceColumns(
                 screenKey={screenKey}
                 descriptor={descriptor}
                 attached={props.detail.some((current) => current.key === route.key)}
-                animatesPush={!shownPages.keys.has(route.key)}
+                animatesPush={!headerOnly && !shownPages.keys.has(route.key)}
                 onDismiss={handleNativeDismiss}
                 onAppearance={followAppearance}
                 navigation={props.navigation}
