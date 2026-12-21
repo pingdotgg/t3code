@@ -1218,6 +1218,9 @@ it.effect("picks the same base after each change to its candidate refs", () =>
             "origin/master",
             1,
           ],
+          // A branch named like origin/HEAD makes Git's lookup of it ambiguous.
+          [[["branch", "refs/remotes/origin/HEAD"]], "origin/main", 0],
+          [[["branch", "-D", "refs/remotes/origin/HEAD"]], "origin/master", 1],
           // A dangling origin/HEAD falls back to the default names.
           [[["update-ref", "-d", "refs/remotes/origin/master"]], "origin/main", 0],
           [

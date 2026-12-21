@@ -4043,14 +4043,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
     if (defaultBranch === undefined || defaultBranch === refName) return null;
     // Local defaults decide the base if the remote lookup still finds no origin.
-    const [targetExists, ...localDefaults] = yield* Effect.all(
+    // rev-parse resolves `refs/remotes/origin/HEAD` by its DWIM rules too, and prints nothing
+    // when one of these also exists, so their presence changes the base with the file unchanged.
+    const ambiguousOriginHead = [
+      "refs/heads/refs/remotes/origin/HEAD",
+      "refs/remotes/refs/remotes/origin/HEAD",
+      "refs/remotes/refs/remotes/origin/HEAD/HEAD",
+    ];
+    const [targetExists, ...rest] = yield* Effect.all(
       [
         plainRefExists(`refs/remotes/origin/${defaultBranch}`),
         ...DEFAULT_BASE_BRANCH_CANDIDATES.map((name) => plainRefExists(`refs/heads/${name}`)),
+        ...ambiguousOriginHead.map(plainRefExists),
       ],
       { concurrency: "unbounded" },
     );
-    return targetExists === true && !localDefaults.includes(null)
+    const localDefaults = rest.slice(0, DEFAULT_BASE_BRANCH_CANDIDATES.length);
+    const ambiguous = rest.slice(DEFAULT_BASE_BRANCH_CANDIDATES.length);
+    return targetExists === true &&
+      !localDefaults.includes(null) &&
+      ambiguous.every((exists) => exists === false)
       ? ["origin-head", defaultBranch, ...localDefaults.map(String)]
       : null;
   });
