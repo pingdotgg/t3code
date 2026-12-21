@@ -13,6 +13,57 @@ describe("Spec: Delegated Completion Delivery", () => {
 
   const taskReference = /^.*task_status .*"taskId":"node:delegated-task:[^"]+"}$/;
 
+  it.effect(
+    "records ordinary runs at execution and keeps the thread total separate from its delegate",
+    () => {
+      const parent = Thread.ref("usage-parent");
+      const child = Thread.ref("usage-child");
+      const turnTokenUsage = {
+        usageScope: "main_agent",
+        usageStatus: "complete",
+        hasSubagents: false,
+        inputTokens: 11,
+        outputTokens: 4,
+        cachedInputTokens: 6,
+        cacheCreationTokens: 1,
+        reasoningTokens: 2,
+      } as const;
+      return story(
+        Story.runningTurn(parent, "delegate"),
+        Story.when(Thread.delegate(parent, "review", { as: child, completionWake: "always" })),
+        Story.turnStarts(child),
+        Story.projection(parent, (p) => {
+          assert.isNull(p.runs[0]?.usageLimitsAtStart);
+          assert.isUndefined(p.runs[0]?.usage);
+        }),
+        Story.emit(Provider.turnCompleted(parent, { turnTokenUsage })),
+        Story.emit(Provider.assistantMessage(child, "REVIEW_COMPLETE")),
+        Story.emit(
+          Provider.turnCompleted(child, {
+            turnTokenUsage: { ...turnTokenUsage, inputTokens: 100 },
+          }),
+        ),
+        Story.turnStarts(parent, /REVIEW_COMPLETE/),
+        Story.emit(Provider.turnCompleted(parent, { turnTokenUsage })),
+        Story.runs(parent, ["completed", "completed"]),
+        Story.projection(parent, (p) => {
+          assert.equal(p.subagents[0]?.usage?.tokens.totalTokens, 104);
+          assert.equal(p.runs[0]?.usage?.tokens.totalTokens, 15);
+          assert.equal(p.runs[1]?.usage?.tokens.totalTokens, 15);
+          assert.deepEqual(p.threadTokens, {
+            status: "complete",
+            inputTokens: 22,
+            outputTokens: 8,
+            totalTokens: 30,
+            cachedInputTokens: 12,
+            cacheCreationTokens: 2,
+            reasoningTokens: 4,
+          });
+        }),
+      );
+    },
+  );
+
   it.effect("waits for an unread child steer before waking the parent", () => {
     const parent = Thread.ref("steer-parent");
     const child = Thread.ref("steer-child");

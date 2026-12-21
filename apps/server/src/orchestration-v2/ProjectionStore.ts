@@ -13,6 +13,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { HANDOFF_COMMAND_OUTPUT_CHARS } from "@t3tools/provider-core/server/handoffBudget";
+import { threadTokens } from "./DelegatedTaskUsage.ts";
 import { makeThreadFind } from "./ThreadFind.ts";
 import { isSlashCommandMessage } from "./ContextHandoffDelivery.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -835,6 +836,15 @@ export interface ProjectionStoreV2Shape {
     ReadonlyMap<MessageId, OrchestrationV2ConversationMessage>,
     ProjectionStoreV2Error
   >;
+  readonly countOverlappingThreads: (
+    run: Pick<OrchestrationV2Run, "threadId" | "providerInstanceId">,
+    from: string,
+    to: string,
+  ) => Effect.Effect<number, ProjectionStoreV2Error>;
+  readonly getPendingRunUsage: () => Effect.Effect<
+    ReadonlyArray<OrchestrationV2Run>,
+    ProjectionStoreV2Error
+  >;
   readonly getThreadRecords: <K extends ProjectionRecordField>(
     threadId: ThreadId,
     fields: ReadonlyArray<K>,
@@ -1397,6 +1407,10 @@ function preserveRunRecordedFields(
     ...(next.explicitQueue === undefined && current.explicitQueue !== undefined
       ? { explicitQueue: current.explicitQueue }
       : {}),
+    ...(current.usageLimitsAtStart === undefined
+      ? {}
+      : { usageLimitsAtStart: current.usageLimitsAtStart }),
+    ...(current.usage === undefined ? {} : { usage: current.usage }),
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
     ...(current.output !== undefined ? { output: current.output } : {}),
   };
@@ -1528,6 +1542,14 @@ export function applyToProjection(
                 restartCancelledBackgroundWork: event.payload.restartCancelledBackgroundWork,
               }
             : run,
+        ),
+      };
+    case "run.usage-recorded":
+      return {
+        ...projection,
+        threadTokens: event.payload.threadTokens,
+        runs: projection.runs.map((run) =>
+          run.id === event.payload.runId ? { ...run, usage: event.payload.usage } : run,
         ),
       };
     case "run.output-submitted":
@@ -1810,6 +1832,9 @@ const encodeRunPayload = Schema.encodeEffect(Schema.fromJsonString(Orchestration
 const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.restartCancelledBackgroundWork),
 );
+const encodeRunUsage = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.usage),
+);
 const encodeRunOutput = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.output),
 );
@@ -1917,6 +1942,9 @@ const decodeProviderSessionPayload = Schema.decodeUnknownEffect(
 );
 const decodeProviderThreadPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderThreadJsonSchema),
+);
+const decodeTurnReport = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema.fields.turnTokenUsage),
 );
 const decodeProviderTurnPayload = Schema.decodeUnknownEffect(
   Schema.fromJsonString(OrchestrationV2ProviderTurnJsonSchema),
@@ -2921,30 +2949,31 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       WHERE owned.owner_node_id IS NOT NULL AND owner.thread_id = ${threadId}
     `;
 
-    const keepRecordedRunField = (payload: Statement.Fragment, path: string) => sql`
-      CASE
-        WHEN json_type(excluded.payload_json, ${path}) IS NULL
-          AND json_type(orchestration_v2_projection_runs.payload_json, ${path}) IS NOT NULL
-        THEN json_set(
-          ${payload},
-          ${path},
-          orchestration_v2_projection_runs.payload_json -> ${path}
-        )
+    // json_insert skips an existing path. The root always exists, so targeting
+    // it when a field is absent avoids materializing a null on old runs.
+    const retainMissingField = (payload: Statement.Fragment, path: string) => sql`
+      json_insert(
+        ${payload},
+        CASE WHEN json_type(orchestration_v2_projection_runs.payload_json, ${path}) IS NULL
+          THEN '$' ELSE ${path} END,
+        orchestration_v2_projection_runs.payload_json -> ${path}
+      )
+    `;
+    // The first baseline, terminal reading and submitted output outlive any
+    // lifecycle writer working from an earlier copy of this run.
+    const retainRecordedField = (payload: Statement.Fragment, path: string) => sql`
+      CASE WHEN json_type(orchestration_v2_projection_runs.payload_json, ${path}) IS NOT NULL
+        THEN json_set(${payload}, ${path}, orchestration_v2_projection_runs.payload_json -> ${path})
         ELSE ${payload}
       END
     `;
-    // Only a submission sets the output; a lifecycle write carries it as it was when read.
-    const keepRecordedRunOutput = (payload: Statement.Fragment) => sql`
-      CASE
-        WHEN json_type(orchestration_v2_projection_runs.payload_json, '$.output') IS NOT NULL
-        THEN json_set(
-          ${payload},
-          '$.output',
-          json_extract(orchestration_v2_projection_runs.payload_json, '$.output')
-        )
-        ELSE ${payload}
-      END
-    `;
+    const runUpdate = ["$.usageLimitsAtStart", "$.usage", "$.output"].reduce(
+      retainRecordedField,
+      ["$.delegatedCompletion", "$.restartCancelledBackgroundWork", "$.explicitQueue"].reduce(
+        retainMissingField,
+        sql`excluded.payload_json` as Statement.Fragment,
+      ),
+    );
 
     // Shared SQL predicates for turn-fold metadata so bounded snapshots and paged history agree.
     const assistantHasAttachmentsSql = (itemAlias: Statement.Fragment) => sql`
@@ -3301,15 +3330,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status = excluded.status,
                 requested_at = excluded.requested_at,
                 completed_at = excluded.completed_at,
-                payload_json = ${keepRecordedRunOutput(
-                  keepRecordedRunField(
-                    keepRecordedRunField(
-                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                      "$.restartCancelledBackgroundWork",
-                    ),
-                    "$.explicitQueue",
-                  ),
-                )}
+                payload_json = ${runUpdate}
             `);
               break;
             }
@@ -3327,6 +3348,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               )
               WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
             `);
+              break;
+            }
+            case "run.usage-recorded": {
+              const usageJson = yield* encodeRunUsage(event.payload.usage);
+              writes.push(sql`
+                UPDATE orchestration_v2_projection_runs
+                SET payload_json = json_set(payload_json, '$.usage', json(${usageJson}))
+                WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
+              `);
               break;
             }
             case "run.output-submitted": {
@@ -5322,6 +5352,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       );
     });
 
+    // A window can omit both old attempts and the turn reused by a steer. Read just
+    // the ownership keys and token reports for the whole local thread.
+    const readThreadTokens = Effect.fn("ProjectionStore.readThreadTokens")(function* (
+      threadId: ThreadId,
+    ) {
+      const attempts = yield* sql<
+        Pick<OrchestrationV2RunAttempt, "id" | "providerThreadId" | "providerTurnId" | "status">
+      >`
+        SELECT attempt_id AS id, provider_thread_id AS providerThreadId, provider_turn_id AS providerTurnId, status
+        FROM orchestration_v2_projection_run_attempts
+        WHERE thread_id = ${threadId}
+      `;
+      const turns = yield* sql<
+        Pick<OrchestrationV2ProviderTurn, "id" | "providerThreadId" | "runAttemptId" | "status"> & {
+          readonly report: string | null;
+        }
+      >`
+        SELECT provider_turn_id AS id, provider_thread_id AS providerThreadId,
+          run_attempt_id AS runAttemptId, status, json_extract(payload_json, '$.turnTokenUsage') AS report
+        FROM orchestration_v2_projection_provider_turns
+        WHERE thread_id = ${threadId} AND status NOT IN ('pending','running')
+      `;
+      return threadTokens(
+        attempts,
+        yield* Effect.forEach(turns, (turn) =>
+          turn.report === null
+            ? Effect.succeed(turn)
+            : decodeTurnReport(turn.report).pipe(
+                Effect.map((turnTokenUsage) => ({ ...turn, turnTokenUsage })),
+              ),
+        ),
+      );
+    });
+
     const readCanonicalProjection = Effect.fn("ProjectionStore.readCanonicalProjection")(
       function* (
         threadId: ThreadId,
@@ -6670,6 +6734,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           thread,
           runs,
           attempts,
+          ...(fields === undefined && window === undefined
+            ? {
+                threadTokens: threadTokens(attempts, providerTurns),
+              }
+            : fields === undefined || fields.includes("threadTokens")
+              ? { threadTokens: yield* readThreadTokens(threadId) }
+              : {}),
           nodes,
           subagents,
           providerSessions,
@@ -9774,6 +9845,50 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         return yield* decodeForkRunIds(rows[0]?.run_ids ?? "[]");
       },
       (effect, threadId) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+    );
+
+    const countOverlappingThreads: ProjectionStoreV2Shape["countOverlappingThreads"] = (
+      run,
+      from,
+      to,
+    ) =>
+      sql<{ readonly count: number }>`
+        SELECT count(*) AS count FROM (
+          -- App-owned delegates have real runs. Their task's started_at can precede
+          -- execution, including a queued turn that never started.
+          SELECT thread_id FROM orchestration_v2_projection_runs
+          WHERE provider_instance_id = ${run.providerInstanceId}
+            AND thread_id <> ${run.threadId}
+            AND COALESCE(completed_at, 'infinity') > ${from}
+            AND json_valid(payload_json)
+            AND json_extract(payload_json, '$.startedAt') < ${to}
+          UNION
+          -- A provider-native child can have a task and no run of its own.
+          SELECT child_thread_id FROM orchestration_v2_projection_subagents
+          WHERE origin = 'provider_native' AND child_thread_id IS NOT NULL
+            AND provider_instance_id = ${run.providerInstanceId}
+            AND child_thread_id <> ${run.threadId}
+            AND COALESCE(completed_at, 'infinity') > ${from}
+            AND (completed_at IS NOT NULL OR status IN ('running','waiting'))
+            AND started_at < ${to}
+        )
+      `.pipe(
+        Effect.map((rows) => rows[0]?.count ?? 0),
+        Effect.mapError(controlReadError(run.threadId)),
+      );
+
+    const getPendingRunUsage = Effect.fn("ProjectionStore.getPendingRunUsage")(
+      function* () {
+        const rows = yield* sql<PayloadRow>`
+        SELECT payload_json FROM orchestration_v2_projection_runs
+        WHERE status IN ('completed','failed','cancelled','interrupted')
+          AND json_valid(payload_json)
+          AND json_type(payload_json, '$.usageLimitsAtStart') IS NOT NULL
+          AND json_type(payload_json, '$.usage') IS NULL
+      `;
+        return yield* Effect.forEach(rows, (row) => decodeRunPayload(row.payload_json));
+      },
+      Effect.mapError((cause) => new ProjectionStoreSetupError({ cause })),
     );
 
     const getThreadRecords: ProjectionStoreV2Shape["getThreadRecords"] = (
@@ -14138,6 +14253,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getProviderControlContext: readOnReader(getProviderControlContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
+      countOverlappingThreads: readOnReader(countOverlappingThreads),
+      getPendingRunUsage: readOnReader(getPendingRunUsage),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),
       getUnreadableThreadIds: readOnReader(getUnreadableThreadIds),
       getThreadSnapshot: readOnReader(getThreadSnapshot),

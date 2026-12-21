@@ -22,10 +22,40 @@ concurrency:
 
 jobs:
   check-and-test:
-    name: Typecheck and delegate usage tests
+    name: Typecheck and thread usage tests
     if: github.repository != 'pingdotgg/t3code'
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    env:
+      CHECK_FILES: >-
+        apps/server/src/mcp/OrchestratorMcpService.activity.test.ts
+        apps/server/src/mcp/OrchestratorMcpService.test.ts
+        apps/server/src/mcp/OrchestratorMcpService.ts
+        apps/server/src/orchestration-v2/DelegatedTaskUsage.test.ts
+        apps/server/src/orchestration-v2/DelegatedTaskUsage.ts
+        apps/server/src/orchestration-v2/Orchestrator.ts
+        apps/server/src/orchestration-v2/ProjectionStore.test.ts
+        apps/server/src/orchestration-v2/ProjectionStore.ts
+        apps/server/src/orchestration-v2/ProviderTurnStartService.ts
+        apps/server/src/orchestration-v2/ThreadManagementService.ts
+        apps/server/src/peer/RemoteDelegation.test.ts
+        apps/server/src/peer/RemoteDelegation.ts
+        apps/server/src/persistence/Migrations.ts
+        apps/server/src/persistence/Migrations/173_RunUsageIndexes.ts
+        apps/server/src/relay/AgentAwarenessRelay.ts
+        apps/server/stories/DelegatedTasks.story.ts
+        apps/server/testkit/story/ProviderEvents.ts
+        apps/web/src/components/ChatView.tsx
+        apps/web/src/components/chat/ThreadDetailsCard.tsx
+        apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx
+        apps/web/src/components/chat/ThreadDetailsPanel.tsx
+        apps/web/src/components/chat/ThreadDetailsThreadUsage.tsx
+        apps/web/src/components/chat/threadDetailsItems.test.ts
+        apps/web/src/components/chat/threadDetailsItems.ts
+        packages/client-runtime/src/state/orchestrationV2Projection.test.ts
+        packages/client-runtime/src/state/orchestrationV2Projection.ts
+        packages/contracts/src/orchestrationV2.ts
+        packages/contracts/src/orchestratorMcp.ts
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -39,21 +69,41 @@ jobs:
       - name: Setup Vite+ and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --filter=. --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/contracts...
+          install-args: --filter=. --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/contracts... --filter=@t3tools/web... --filter=@t3tools/client-runtime...
 
       - name: Format check
-        run: vp fmt --check packages/contracts/src/orchestrationV2.ts packages/contracts/src/orchestratorMcp.ts apps/server/src/mcp/OrchestratorMcpService.ts apps/server/src/mcp/OrchestratorMcpService.test.ts apps/server/src/orchestration-v2/DelegatedTaskUsage.ts apps/server/src/orchestration-v2/DelegatedTaskUsage.test.ts apps/server/src/orchestration-v2/Orchestrator.ts apps/server/src/orchestration-v2/ProjectionStore.ts apps/server/src/orchestration-v2/ThreadManagementService.ts apps/server/src/peer/RemoteDelegation.ts apps/server/src/peer/RemoteDelegation.test.ts apps/server/stories/DelegatedTasks.story.ts apps/server/testkit/story/ProviderEvents.ts
+        run: vp fmt --check .github/workflows/fork-ci.yml $CHECK_FILES
 
       - name: Run delegate usage and MCP server tests
         working-directory: apps/server
-        run: vp test run src/orchestration-v2/DelegatedTaskUsage.test.ts src/mcp/OrchestratorMcpService.test.ts src/peer/RemoteDelegation.test.ts stories/DelegatedTasks.story.ts
+        run: vp test run src/orchestration-v2/DelegatedTaskUsage.test.ts src/mcp/OrchestratorMcpService.test.ts src/peer/RemoteDelegation.test.ts src/mcp/OrchestratorMcpService.activity.test.ts stories/DelegatedTasks.story.ts src/orchestration-v2/ProjectionStore.test.ts
+
+      - name: Run client projection tests
+        working-directory: packages/client-runtime
+        run: vp test run src/state/orchestrationV2Projection.test.ts
+
+      - name: Install Chromium
+        run: node apps/web/node_modules/playwright/cli.js install --only-shell chromium
+
+      - name: Test Thread details
+        working-directory: apps/web
+        env:
+          VITE_THREAD_USAGE_SCREENSHOTS: "1"
+        run: vp test run src/components/chat/threadDetailsItems.test.ts src/components/chat/ThreadDetailsPanel.browser.test.tsx
+
+      - name: Upload Thread usage screenshots
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: thread-usage
+          path: apps/web/src/components/chat/__screenshots__/usage-*.png
+          if-no-files-found: error
 
       - name: Run contracts tests
         working-directory: packages/contracts
         run: vp test run --config ../../vite.config.ts --dir . --passWithNoTests
 
       - name: Lint and typecheck changed files
-        run: vp exec effect-tsgo vp check --no-fmt packages/contracts/src/orchestrationV2.ts packages/contracts/src/orchestratorMcp.ts apps/server/src/mcp/OrchestratorMcpService.ts apps/server/src/mcp/OrchestratorMcpService.test.ts apps/server/src/orchestration-v2/DelegatedTaskUsage.ts apps/server/src/orchestration-v2/DelegatedTaskUsage.test.ts apps/server/src/orchestration-v2/Orchestrator.ts apps/server/src/orchestration-v2/ProjectionStore.ts apps/server/src/orchestration-v2/ThreadManagementService.ts apps/server/src/peer/RemoteDelegation.ts apps/server/src/peer/RemoteDelegation.test.ts apps/server/stories/DelegatedTasks.story.ts apps/server/testkit/story/ProviderEvents.ts
+        run: vp exec effect-tsgo vp check --no-fmt $CHECK_FILES
 
   build-windows:
     name: Build Windows x64 installer

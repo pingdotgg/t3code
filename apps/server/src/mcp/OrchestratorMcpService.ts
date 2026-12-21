@@ -1196,7 +1196,7 @@ function threadDetail(
   scope: McpInvocationScope,
   projection: Pick<
     OrchestrationV2ThreadProjection,
-    "thread" | "runs" | "runtimeRequests" | "providerTurns"
+    "thread" | "runs" | "runtimeRequests" | "providerTurns" | "threadTokens"
   >,
   runCount: number,
   itemCount: number,
@@ -1208,6 +1208,7 @@ function threadDetail(
   const backgroundWork = threadBackgroundWork(shell);
   const pendingBackgroundTasks = backgroundWork.pendingBackgroundTasks ?? [];
   return {
+    ...(projection.threadTokens === undefined ? {} : { threadTokens: projection.threadTokens }),
     threadId: projection.thread.id,
     projectId: projection.thread.projectId,
     title: projection.thread.title,
@@ -1280,6 +1281,7 @@ function threadRun(
 ): OrchestratorMcpThreadRun {
   const executedModel = runExecutedModel(projection, run);
   return {
+    ...(run.usage === undefined ? {} : { usage: run.usage }),
     runId: run.id,
     ordinal: run.ordinal,
     status: run.status,
@@ -1879,7 +1881,7 @@ const make = Effect.gen(function* () {
     }
     // Long threads hold thousands of runs; the read shows only the recent and active ones.
     const [records, runCount] = yield* Effect.all([
-      threadManagement.getProjectThreadRecords(input, ["runs", "runtimeRequests"], {
+      threadManagement.getProjectThreadRecords(input, ["runs", "runtimeRequests", "threadTokens"], {
         latestRunLimit: runLimit,
         runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
         runtimeRequestStatuses: ["pending"],

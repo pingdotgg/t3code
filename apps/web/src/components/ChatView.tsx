@@ -4838,6 +4838,14 @@ export default function ChatView(props: ChatViewProps) {
                   onAddProjectScript={saveProjectScriptStable}
                   onUpdateProjectScript={updateProjectScriptStable}
                   onDeleteProjectScript={deleteProjectScriptStable}
+                  threadUsage={
+                    isSubagentThread || !serverProjection?.threadTokens
+                      ? null
+                      : {
+                          threadTokens: serverProjection.threadTokens,
+                          runs: serverProjection.runs,
+                        }
+                  }
                   usage={{
                     providerInstanceId: activeProviderInstanceId,
                     model: activeUsageModel,

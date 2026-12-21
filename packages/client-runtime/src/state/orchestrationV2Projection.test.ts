@@ -26,6 +26,7 @@ import {
   applyOrchestrationV2ProjectionEvent,
   applyOrchestrationV2ThreadTextDelta,
   getProjectionArrayReplacementIndex,
+  threadUsageRuns,
 } from "./orchestrationV2Projection.ts";
 
 const now = DateTime.makeUnsafe("2026-06-20T00:00:00.000Z");
@@ -372,6 +373,49 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         occurredAt: now,
         payload,
       }) as OrchestrationV2DomainEvent;
+
+    it("keeps the full total and terminal reading through late writes on a partial timeline", () => {
+      const threadTokens = {
+        status: "complete",
+        totalTokens: 110,
+        inputTokens: 90,
+        outputTokens: 20,
+        cachedInputTokens: 10,
+        cacheCreationTokens: 5,
+        reasoningTokens: 3,
+      } as const;
+      const usage = {
+        tokens: { ...threadTokens, inputTokens: 10, totalTokens: 30 },
+        subscription: {
+          scope: "account",
+          providerInstanceId: run.providerInstanceId,
+          sharedThreadCount: 1,
+          windows: [],
+        },
+      } as const;
+      const started = { ...run, usageLimitsAtStart: null };
+      const recorded = applyOrchestrationV2ProjectionEvent(
+        windowOf([started], []),
+        {
+          id: EventId.make("event-usage"),
+          type: "run.usage-recorded",
+          threadId,
+          occurredAt: now,
+          payload: { runId, usage, threadTokens },
+        },
+        { partialTimeline: true },
+      );
+      const replayed = applyOrchestrationV2ProjectionEvent(recorded, runEvent(run), {
+        partialTimeline: true,
+      });
+      expect(replayed?.threadTokens).toEqual(threadTokens);
+      expect(replayed?.runs[0]).toMatchObject({ usage, usageLimitsAtStart: null });
+      const latest = { ...run, completedAt: DateTime.add(now, { seconds: 1 }) };
+      expect(threadUsageRuns([steerRun, { ...queuedRun, startedAt: null }, latest])).toEqual([
+        latest,
+        steerRun,
+      ]);
+    });
 
     it("shows a queued run that starts after a newer steer raised the watermark", () => {
       const steerItems = [

@@ -75,6 +75,7 @@ import {
   type PreparedBackgroundCompaction,
 } from "./BackgroundCompaction.ts";
 import * as BackgroundCompactionService from "./BackgroundCompactionService.ts";
+import { cachedUsageLimits } from "./DelegatedTaskUsage.ts";
 import * as ProviderUsageAnalytics from "../telemetry/ProviderUsageAnalytics.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { canForkBusySourceNatively, isActiveRun } from "./CommandPolicy.ts";
@@ -3061,6 +3062,19 @@ export const layer: Layer.Layer<
       };
       const runningRun: OrchestrationV2Run = {
         ...run,
+        ...(run.startedAt === null &&
+        run.usageLimitsAtStart === undefined &&
+        run.delegatedTaskId === undefined &&
+        projection.thread.delegatedFrom == null &&
+        projection.thread.lineage.relationshipToParent !== "subagent"
+          ? {
+              usageLimitsAtStart:
+                (yield* cachedUsageLimits(
+                  Option.getOrUndefined(providerRegistry),
+                  run.providerInstanceId,
+                )) ?? null,
+            }
+          : {}),
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
         status: "running",
         startedAt: run.startedAt ?? now,

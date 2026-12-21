@@ -19,6 +19,7 @@ import {
   delegatedTokens,
   subscriptionUsage,
   terminalUsageLimits,
+  threadTokens,
   usageSummary,
 } from "./DelegatedTaskUsage.ts";
 
@@ -105,6 +106,35 @@ describe("delegated usage", () => {
       otherUsage: { inputTokens: 16, outputTokens: 4 },
       models: ["one", "two"],
     });
+  });
+
+  it("counts a steered turn once across attempts and ignores an in-flight turn", () => {
+    const steer = { ...retry, providerTurnId: first.providerTurnId };
+    const tokens = delegatedTokens(
+      [first, steer],
+      [
+        turn(first, complete),
+        { ...turn(retry, complete), status: "running" },
+        {
+          ...turn(first, complete),
+          id: ProviderTurnId.make("native"),
+          providerThreadId: ProviderThreadId.make("child"),
+        },
+      ],
+    );
+    assert.deepEqual(tokens, delegatedTokens([first], [turn(first, complete)]));
+  });
+
+  it("includes finished turns of a still-running multi-turn attempt without downgrading the total", () => {
+    const active = { ...first, status: "running" as const, providerTurnId: retry.providerTurnId };
+    const tokens = threadTokens(
+      [active],
+      [
+        turn(first, complete),
+        { ...turn(retry, complete), runAttemptId: first.id, status: "running" },
+      ],
+    );
+    assert.deepEqual(tokens, delegatedTokens([first], [turn(first, complete)]));
   });
 
   it("distinguishes partial counts from context-window usage and a measured zero", () => {

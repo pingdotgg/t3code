@@ -527,6 +527,7 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
+  threadTokens: Schema.optional(OrchestrationV2DelegatedTaskUsage.fields.tokens),
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,
@@ -577,6 +578,7 @@ export const OrchestratorMcpThreadDetail = Schema.Struct({
 export type OrchestratorMcpThreadDetail = typeof OrchestratorMcpThreadDetail.Type;
 
 export const OrchestratorMcpThreadRun = Schema.Struct({
+  usage: Schema.optional(OrchestrationV2DelegatedTaskUsage),
   runId: RunId,
   ordinal: PositiveInt,
   status: OrchestrationV2RunStatus,

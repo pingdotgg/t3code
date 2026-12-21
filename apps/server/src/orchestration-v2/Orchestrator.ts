@@ -19997,6 +19997,86 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ),
     );
   });
+  // Probe separately from dispatch and queue promotion. A checkpoint can repeat the
+  // terminal event, so serialize samplings and check the persisted result first.
+  const usageUpdates = yield* KeyedLock.makeRunner<ThreadId>();
+  const recordRunUsage = Effect.fn("Orchestrator.recordRunUsage")(
+    function* (terminal: OrchestrationV2Run, recovering: boolean) {
+      const { threadId, id: runId } = terminal;
+      const { runs } = yield* projectionStore.getThreadRecords(threadId, ["runs"], {
+        runIds: [runId],
+      });
+      const run = runs[0];
+      if (
+        !run ||
+        run.usage !== undefined ||
+        run.usageLimitsAtStart === undefined ||
+        run.startedAt === null ||
+        run.completedAt === null ||
+        delegatedTaskTerminalStatus(run.status) === null
+      )
+        return;
+      const before = run.usageLimitsAtStart ?? undefined;
+      // A reading after a restart could include hours of unrelated work.
+      const after = recovering
+        ? undefined
+        : yield* terminalUsageLimits(providerRegistry, run.providerInstanceId, run.completedAt);
+      const subscription = subscriptionUsage(run.providerInstanceId, before, after);
+      const completed = DateTime.toEpochMillis(run.completedAt);
+      const started = DateTime.toEpochMillis(run.startedAt);
+      const from = Math.min(started, before ? Date.parse(before.checkedAt) : started);
+      const to = Math.max(completed, after ? Date.parse(after.checkedAt) : completed);
+      const sharedThreadCount = yield* projectionStore.countOverlappingThreads(
+        run,
+        DateTime.formatIso(DateTime.makeUnsafe(from)),
+        DateTime.formatIso(DateTime.makeUnsafe(to)),
+      );
+      const { attempts, providerTurns, threadTokens } = yield* projectionStore.getThreadRecords(
+        threadId,
+        ["attempts", "providerTurns", "threadTokens"],
+        { usageRunIds: [runId] },
+      );
+      if (!threadTokens) return;
+      yield* writeSystemEvents([
+        {
+          type: "run.usage-recorded",
+          threadId,
+          runId,
+          cleanup: true,
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: yield* DateTime.now,
+          payload: {
+            runId,
+            threadTokens,
+            usage: {
+              tokens: delegatedTokens(attempts, providerTurns),
+              subscription: {
+                ...subscription,
+                sharedThreadCount,
+                windows: subscription.windows.map((window) =>
+                  window.status === "available" &&
+                  Date.parse(window.afterCheckedAt ?? "") < completed
+                    ? { ...window, status: "stale" as const, observedDeltaPercentagePoints: null }
+                    : window,
+                ),
+              },
+            },
+          },
+        },
+      ]);
+    },
+    (effect, run) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Failed to record thread usage", {
+            threadId: run.threadId,
+            runId: run.id,
+            cause,
+          }),
+        ),
+      ),
+  );
+
   const handleRunUpdate = Effect.fn("Orchestrator.handleRunUpdate")(
     function* (stored: OrchestrationV2StoredEvent, afterCaptureFailure = false) {
       if (stored.event.type !== "run.updated") return;
@@ -20007,6 +20087,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       // The keyed semaphores are neither reentrant nor deadlock-aware.
       const terminal = delegatedTaskTerminalStatus(run.status) !== null;
       if (terminal) checkedSteers.delete(threadId);
+      if (
+        terminal &&
+        run.status !== "rolled_back" &&
+        run.startedAt !== null &&
+        run.usage === undefined &&
+        run.delegatedTaskId === undefined
+      ) {
+        yield* usageUpdates.run(threadId, recordRunUsage(run, false));
+      }
       const awaitingCapture = terminal && (yield* awaitsCheckpointCapture(run));
       if (awaitingCapture) yield* reactAfterFailedCapture(stored);
       if (terminal && !awaitingCapture) {
@@ -20278,6 +20367,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   const recoverDelegatedTasks = Effect.gen(function* () {
+    yield* projectionStore.getPendingRunUsage().pipe(
+      Effect.flatMap((runs) =>
+        Effect.forEach(runs, (run) => usageUpdates.run(run.threadId, recordRunUsage(run, true)), {
+          discard: true,
+        }),
+      ),
+      Effect.catchCause((cause) =>
+        Effect.logWarning("Failed to find unfinished usage records", { cause }),
+      ),
+    );
     // Settle unread steers first. Stop can discard one without another run update to notify the parent.
     yield* projectionStore.getRecoveryThreadIds("unread-steers").pipe(
       Effect.flatMap((threadIds) =>

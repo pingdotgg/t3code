@@ -437,11 +437,34 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             ...[3, 4, 5, 6, 7, 8].map((number) => pullRequestLink(number, "open", false)),
           ],
         });
+        const tokens = {
+          status: "complete",
+          inputTokens: 12,
+          outputTokens: 8,
+          totalTokens: 20,
+          cachedInputTokens: 6,
+          cacheCreationTokens: 0,
+          reasoningTokens: 2,
+        } as const;
+        const usage = {
+          tokens,
+          subscription: {
+            scope: "account",
+            providerInstanceId: parentInstanceId,
+            sharedThreadCount: 2,
+            windows: [],
+          },
+        } as const;
         let currentRuns: ReadonlyArray<OrchestrationV2Run> = [
           makeRun({ id: activeRunId, ordinal: 1, status: "running" }),
-          makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
+          {
+            ...makeRun({ id: cancelledRunId, ordinal: 2, status: "cancelled" }),
+            startedAt: now,
+            usage,
+          },
         ];
-        const currentProjection = () => makeProjection(baseParentShell, { runs: currentRuns });
+        const currentProjection = () =>
+          makeProjection(baseParentShell, { runs: currentRuns, threadTokens: tokens });
 
         const layer = layerService({
           getTimelinePage: () =>
@@ -488,6 +511,8 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(result.thread.pinned).toBe(true);
           expect(result.thread.blockedOnThreadWait).toBe(true);
           const encoded = yield* encodeThreadRead(result);
+          expect(encoded.thread.threadTokens).toEqual(tokens);
+          expect(encoded.recentRuns[0]?.usage).toEqual(usage);
           expect(encoded.thread.pendingBackgroundTasks).toEqual([
             { taskId: "task-subagent", runId: earlierRunId, kind: "subagent", childThreadId },
             { taskId: "legacy", kind: "command" },

@@ -30,6 +30,7 @@ import {
   ThreadDetailsUsage,
   type ThreadDetailsUsageInput,
 } from "./ThreadDetailsUsage";
+import { ThreadDetailsThreadUsage } from "./ThreadDetailsThreadUsage";
 import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
@@ -103,6 +104,7 @@ interface ThreadDetailsPanelProps extends Pick<
   onUpdateProjectScript: ComponentProps<typeof ProjectScriptsControl>["onUpdateScript"];
   onDeleteProjectScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
   usage: ThreadDetailsUsageInput;
+  threadUsage?: ComponentProps<typeof ThreadDetailsThreadUsage> | null;
   taskList: TaskListPlan | null;
 }
 
@@ -337,6 +339,10 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 showLineage={visible.lineage}
                 showSideChats={visible.sideChats}
               />
+            ) : null,
+          threadUsage:
+            visible.threadUsage && !props.draftId && props.threadUsage ? (
+              <ThreadDetailsThreadUsage key={props.threadId} {...props.threadUsage} />
             ) : null,
           tasks:
             visible.tasks && props.taskList ? (

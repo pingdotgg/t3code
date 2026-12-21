@@ -150,6 +150,22 @@ type Turn = Pick<
   "id" | "providerThreadId" | "runAttemptId" | "status" | "turnTokenUsage"
 >;
 
+// An active attempt can already own completed turns. Count those without
+// treating its current, unfinished turn as a missing token report.
+export function threadTokens(
+  attempts: ReadonlyArray<Attempt & Pick<OrchestrationV2RunAttempt, "status">>,
+  turns: ReadonlyArray<Turn>,
+) {
+  return delegatedTokens(
+    attempts.map((attempt) =>
+      attempt.status === "running" || attempt.status === "pending"
+        ? { ...attempt, providerTurnId: null }
+        : attempt,
+    ),
+    turns,
+  );
+}
+
 export function delegatedTokens(
   attempts: ReadonlyArray<Attempt>,
   turns: ReadonlyArray<Turn>,

@@ -973,6 +973,39 @@ export const OrchestrationV2UsageLimits = Schema.Struct({
 });
 export type OrchestrationV2UsageLimits = typeof OrchestrationV2UsageLimits.Type;
 
+export const OrchestrationV2DelegatedTaskUsage = Schema.Struct({
+  tokens: Schema.Struct({
+    status: Schema.Literals(["complete", "partial", "unavailable"]),
+    inputTokens: NonNegativeInt,
+    cachedInputTokens: NonNegativeInt,
+    cacheCreationTokens: NonNegativeInt,
+    outputTokens: NonNegativeInt,
+    reasoningTokens: NonNegativeInt,
+    totalTokens: NonNegativeInt,
+    otherUsage: Schema.optional(
+      Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
+    ),
+    models: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
+  }),
+  subscription: Schema.Struct({
+    scope: Schema.Literal("account"),
+    sharedThreadCount: Schema.optional(NonNegativeInt),
+    providerInstanceId: ProviderInstanceId,
+    windows: Schema.Array(
+      Schema.Struct({
+        ...usageWindowFields,
+        status: Schema.Literals(["available", "unavailable", "reset", "stale"]),
+        beforeUsedPercent: usedPercent,
+        afterUsedPercent: usedPercent,
+        observedDeltaPercentagePoints: Schema.NullOr(Schema.Number),
+        beforeCheckedAt: Schema.NullOr(IsoDateTime),
+        afterCheckedAt: Schema.NullOr(IsoDateTime),
+      }),
+    ),
+  }),
+});
+export type OrchestrationV2DelegatedTaskUsage = typeof OrchestrationV2DelegatedTaskUsage.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -1000,6 +1033,9 @@ export const OrchestrationV2Run = Schema.Struct({
   delegatedTaskId: Schema.optional(NodeId),
   /** A linked delegate is a regular thread here, with its task row on the other machine. */
   delegatedUsageLimitsAtStart: Schema.optional(OrchestrationV2UsageLimits),
+  /** Null records a first start without a reading. A retry must not replace it. */
+  usageLimitsAtStart: Schema.optional(Schema.NullOr(OrchestrationV2UsageLimits)),
+  usage: Schema.optional(OrchestrationV2DelegatedTaskUsage),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
@@ -1023,6 +1059,12 @@ export const OrchestrationV2Run = Schema.Struct({
   output: Schema.optional(OrchestrationV2RunOutput),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
+
+const OrchestrationV2RunUsageRecorded = Schema.Struct({
+  runId: RunId,
+  usage: OrchestrationV2DelegatedTaskUsage,
+  threadTokens: OrchestrationV2DelegatedTaskUsage.fields.tokens,
+});
 
 export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   runId: RunId,
@@ -1194,38 +1236,6 @@ export const OrchestrationV2RemoteTaskChild = Schema.Struct({
   stopCount: Schema.optional(NonNegativeInt),
 });
 export type OrchestrationV2RemoteTaskChild = typeof OrchestrationV2RemoteTaskChild.Type;
-
-export const OrchestrationV2DelegatedTaskUsage = Schema.Struct({
-  tokens: Schema.Struct({
-    status: Schema.Literals(["complete", "partial", "unavailable"]),
-    inputTokens: NonNegativeInt,
-    cachedInputTokens: NonNegativeInt,
-    cacheCreationTokens: NonNegativeInt,
-    outputTokens: NonNegativeInt,
-    reasoningTokens: NonNegativeInt,
-    totalTokens: NonNegativeInt,
-    otherUsage: Schema.optional(
-      Schema.Struct({ inputTokens: NonNegativeInt, outputTokens: NonNegativeInt }),
-    ),
-    models: Schema.optional(Schema.Array(TrimmedNonEmptyString)),
-  }),
-  subscription: Schema.Struct({
-    scope: Schema.Literal("account"),
-    providerInstanceId: ProviderInstanceId,
-    windows: Schema.Array(
-      Schema.Struct({
-        ...usageWindowFields,
-        status: Schema.Literals(["available", "unavailable", "reset", "stale"]),
-        beforeUsedPercent: usedPercent,
-        afterUsedPercent: usedPercent,
-        observedDeltaPercentagePoints: Schema.NullOr(Schema.Number),
-        beforeCheckedAt: Schema.NullOr(IsoDateTime),
-        afterCheckedAt: Schema.NullOr(IsoDateTime),
-      }),
-    ),
-  }),
-});
-export type OrchestrationV2DelegatedTaskUsage = typeof OrchestrationV2DelegatedTaskUsage.Type;
 
 export const OrchestrationV2Subagent = Schema.Struct({
   id: NodeId,
@@ -2624,6 +2634,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("run.usage-recorded"),
+    payload: OrchestrationV2RunUsageRecorded,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run-attempt.created"),
     payload: OrchestrationV2RunAttempt,
   }),
@@ -2716,6 +2731,7 @@ export const OrchestrationV2DomainEvent = Schema.Union([
 export type OrchestrationV2DomainEvent = typeof OrchestrationV2DomainEvent.Type;
 
 export const OrchestrationV2ThreadProjection = Schema.Struct({
+  threadTokens: Schema.optional(OrchestrationV2DelegatedTaskUsage.fields.tokens),
   thread: OrchestrationV2AppThread,
   runs: Schema.Array(OrchestrationV2Run),
   attempts: Schema.Array(OrchestrationV2RunAttempt),
@@ -3505,6 +3521,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run.output-submitted"),
     payload: OrchestrationV2RunOutputSubmitted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("run.usage-recorded"),
+    payload: OrchestrationV2RunUsageRecorded,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,

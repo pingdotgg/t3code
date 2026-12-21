@@ -9497,6 +9497,162 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     }),
   );
 
+  it.effect(
+    "counts distinct executing threads across the sample including finished delegates",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const from = yield* DateTime.now;
+        const middle = DateTime.add(from, { seconds: 2 });
+        const to = DateTime.add(from, { seconds: 4 });
+        const accountRun = (
+          threadId: ThreadId,
+          runId: RunId,
+          start: DateTime.Utc,
+          overrides: Parameters<typeof makeRun>[3] = {},
+        ) =>
+          makeRun(threadId, runId, start, {
+            providerInstanceId: ProviderInstanceId.make("overlap-account"),
+            ...overrides,
+          });
+        const subject = accountRun(ThreadId.make("usage"), RunId.make("subject"), from, {
+          completedAt: to,
+        });
+        const delegate = ThreadId.make("delegate");
+        for (const candidate of [
+          subject,
+          accountRun(delegate, RunId.make("finished"), from, {
+            completedAt: middle,
+            delegatedTaskId: NodeId.make("task"),
+          }),
+          accountRun(delegate, RunId.make("again"), middle, { ordinal: 2, completedAt: to }),
+          accountRun(ThreadId.make("active"), RunId.make("active"), middle, { status: "running" }),
+          accountRun(ThreadId.make("queued"), RunId.make("queued"), middle, { status: "queued" }),
+          accountRun(ThreadId.make("other"), RunId.make("other"), middle, {
+            providerInstanceId: ProviderInstanceId.make("other"),
+          }),
+          accountRun(ThreadId.make("early"), RunId.make("early"), from),
+          accountRun(ThreadId.make("late"), RunId.make("late"), to, { status: "running" }),
+        ]) {
+          if (candidate.ordinal === 1)
+            yield* store.apply(
+              threadCreatedEvent(
+                "create-" + candidate.threadId,
+                makeThread(candidate.threadId, from),
+              ),
+            );
+          yield* store.apply(runEvent("event-" + candidate.id, "run.created", candidate));
+        }
+        for (const [origin, childThreadId] of [
+          ["provider_native", ThreadId.make("native-child")],
+          ["provider_native", ThreadId.make("active")],
+          ["app_owned", ThreadId.make("queued")],
+        ] as const) {
+          yield* store.apply({
+            id: EventId.make("task-" + childThreadId),
+            type: "subagent.updated",
+            threadId: subject.threadId,
+            occurredAt: to,
+            payload: {
+              id: NodeId.make("node-" + childThreadId),
+              threadId: subject.threadId,
+              runId: subject.id,
+              parentNodeId: NodeId.make("parent"),
+              origin,
+              createdBy: "agent",
+              driver,
+              providerInstanceId: subject.providerInstanceId,
+              providerThreadId: null,
+              childThreadId,
+              nativeTaskRef: null,
+              prompt: "review",
+              title: null,
+              model: null,
+              result: null,
+              status: "completed",
+              startedAt: middle,
+              completedAt: to,
+              updatedAt: to,
+            },
+          });
+        }
+        assert.equal(
+          yield* store.countOverlappingThreads(
+            subject,
+            DateTime.formatIso(from),
+            DateTime.formatIso(to),
+          ),
+          3,
+        );
+        assert.equal(
+          yield* store.countOverlappingThreads(
+            subject,
+            DateTime.formatIso(from),
+            DateTime.formatIso(middle),
+          ),
+          1,
+        );
+      }),
+  );
+
+  it.effect("retains the first quota baseline and recovers only unfinished measurements", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("usage-recovery");
+      const runId = RunId.make("usage-recovery-run");
+      const run = makeRun(threadId, runId, now);
+      const baseline = { checkedAt: DateTime.formatIso(now), windows: [] };
+      yield* store.apply(threadCreatedEvent("create-usage", makeThread(threadId, now)));
+      yield* store.apply(
+        runEvent("start", "run.created", {
+          ...run,
+          status: "running",
+          completedAt: null,
+          usageLimitsAtStart: baseline,
+        }),
+      );
+      yield* store.apply(runEvent("end", "run.updated", { ...run, usageLimitsAtStart: null }));
+      const pending = yield* store.getPendingRunUsage();
+      assert.deepEqual(
+        pending.find((candidate) => candidate.id === runId)?.usageLimitsAtStart,
+        baseline,
+      );
+      const tokens = {
+        status: "complete",
+        inputTokens: 12,
+        outputTokens: 3,
+        totalTokens: 15,
+        cachedInputTokens: 1,
+        cacheCreationTokens: 0,
+        reasoningTokens: 1,
+      } as const;
+      const usage = {
+        tokens,
+        subscription: {
+          scope: "account",
+          providerInstanceId: run.providerInstanceId,
+          sharedThreadCount: 2,
+          windows: [],
+        },
+      } as const;
+      yield* store.apply({
+        id: EventId.make("record-usage"),
+        type: "run.usage-recorded",
+        threadId,
+        runId,
+        occurredAt: now,
+        cleanup: true,
+        payload: { runId, usage, threadTokens: tokens },
+      });
+      yield* store.apply(runEvent("checkpoint", "run.updated", run));
+      assert.deepEqual((yield* store.getThreadProjection(threadId)).runs[0]?.usage, usage);
+      assert.isFalse(
+        (yield* store.getPendingRunUsage()).some((candidate) => candidate.id === runId),
+      );
+    }),
+  );
+
   it.effect("preserves delegated completion ownership across stale run and task updates", () =>
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;

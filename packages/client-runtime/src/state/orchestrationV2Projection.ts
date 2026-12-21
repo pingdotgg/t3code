@@ -13,7 +13,7 @@ import type {
   PlanId,
   TurnItemId,
 } from "@t3tools/contracts";
-import type * as DateTime from "effect/DateTime";
+import * as DateTime from "effect/DateTime";
 import {
   restoreSubagentBodies,
   restoreTurnItemBodies,
@@ -24,6 +24,19 @@ import {
   isOrchestrationV2TurnItemVisible,
   withPreviousProviderTurnUsage,
 } from "@t3tools/shared/orchestrationV2Timeline";
+
+type UsageRun = Pick<OrchestrationV2Run, "id" | "ordinal" | "completedAt" | "startedAt" | "usage">;
+
+export function threadUsageRuns(runs: ReadonlyArray<UsageRun>) {
+  // A queued run can start after a higher ordinal. The latest reading follows completion.
+  return runs
+    .filter((run) => run.completedAt !== null && run.startedAt !== null)
+    .sort(
+      (left, right) =>
+        DateTime.toEpochMillis(right.completedAt!) - DateTime.toEpochMillis(left.completedAt!) ||
+        right.ordinal - left.ordinal,
+    );
+}
 
 export type ApplyOrchestrationV2ProjectionEventOptions = {
   readonly partialTimeline?: boolean;
@@ -393,10 +406,16 @@ export function applyOrchestrationV2ProjectionEvent(
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
       const known = base.runs.find((run) => run.id === event.payload.id);
-      const run =
-        event.payload.output === undefined && known?.output !== undefined
-          ? { ...event.payload, output: known.output }
-          : event.payload;
+      const run = {
+        ...event.payload,
+        ...(known?.output !== undefined && event.payload.output === undefined
+          ? { output: known.output }
+          : {}),
+        ...(known?.usageLimitsAtStart === undefined
+          ? {}
+          : { usageLimitsAtStart: known.usageLimitsAtStart }),
+        ...(known?.usage === undefined ? {} : { usage: known.usage }),
+      };
       const next = { ...base, runs: upsertEntity(base.runs, run) };
       const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
       const wasQueued = known?.status === "queued";
@@ -414,6 +433,14 @@ export function applyOrchestrationV2ProjectionEvent(
                 restartCancelledBackgroundWork: event.payload.restartCancelledBackgroundWork,
               }
             : run,
+        ),
+      };
+    case "run.usage-recorded":
+      return {
+        ...projection,
+        threadTokens: event.payload.threadTokens,
+        runs: projection.runs.map((run) =>
+          run.id === event.payload.runId ? { ...run, usage: event.payload.usage } : run,
         ),
       };
     case "run.output-submitted":
