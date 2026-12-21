@@ -1154,7 +1154,7 @@ const maxThoughtPrefix = 1024;
 
 function firstSentence(text: string): string | undefined {
   // CJK sentences end in full-width marks with no space after them.
-  const end = /[.?!]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
+  const end = /[.?!؟۔।॥]["'”’)]?(?=\s)|[。！？]["'”’）」』]?/.exec(text);
   return end ? text.slice(0, end.index + end[0].length) : undefined;
 }
 
@@ -1173,7 +1173,7 @@ export function liveThoughtLine(markdown: string): string {
   ) {
     const prefix = markdown.slice(0, blankLine.lastIndex);
     blankLine.lastIndex *= 2;
-    if (!/[.?!][^\s\p{L}\p{N}.?!]*\s|[。！？]/u.test(prefix)) continue;
+    if (!/[.?!؟۔।॥][^\s\p{L}\p{N}.?!؟۔।॥]*\s|[。！？]/u.test(prefix)) continue;
     const unlinked = unlinkedText(prefix);
     if (unlinked.includes("[")) continue;
     // Code spans only decide which `**` are kept, so they matter only when the prefix has some.
