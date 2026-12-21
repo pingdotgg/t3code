@@ -2406,6 +2406,36 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread?.title).toBe("Fix the failing login test");
   });
 
+  it("titles a Codex session after the request when a ! shell command was interrupted", () => {
+    const userText = (text: string) =>
+      encodeTranscriptRecord({
+        type: "response_item",
+        payload: { type: "message", role: "user", content: [{ type: "input_text", text }] },
+      });
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        encodeTranscriptRecord({ type: "session_meta", payload: { id: "codex-session" } }),
+        userText(
+          "<user_shell_command>\n<command>\nnpm run dev\n</command>\n<result>\nExit code: 130\n</result>\n</user_shell_command>",
+        ),
+        // Pressing Esc on `!npm run dev` makes Codex record this marker as a user turn.
+        userText(
+          "<turn_aborted>\nThe user interrupted the previous turn on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>",
+        ),
+        encodeTranscriptRecord({
+          type: "event_msg",
+          payload: { type: "user_message", message: "Fix the failing login test" },
+        }),
+      ].join("\n"),
+      source: "codex",
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      fallbackSessionId: "fallback",
+      lastActiveAtMs: Date.parse("2026-08-25T08:00:00.000Z"),
+    });
+
+    expect(thread?.title).toBe("Fix the failing login test");
+  });
+
   it("titles a Codex session whose first prompt carries an image after the prompt text", () => {
     const thread = AgentSessionScanner.parseAgentSessionTranscript({
       contents: [
