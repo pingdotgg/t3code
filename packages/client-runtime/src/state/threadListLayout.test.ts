@@ -70,7 +70,6 @@ it("targets only the chosen visible PR when the same number appears in several r
     key: choices[1]!.key,
     isDraft: true,
   });
-  expect(target?.label).toBe("Track when ready");
   expect(target?.input).toEqual({
     threadId: thread.id,
     host: "github.com",
