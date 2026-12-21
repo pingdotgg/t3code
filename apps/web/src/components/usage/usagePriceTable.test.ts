@@ -1,6 +1,10 @@
 import { EnvironmentId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
-import { usagePriceTableChanges, type UsagePriceDraft } from "./usagePriceTable";
+import {
+  usagePriceTableChanges,
+  usagePriceTableErrors,
+  type UsagePriceDraft,
+} from "./usagePriceTable";
 import type { UsagePriceTarget } from "./usagePriceTargets";
 
 const price = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 8 };
@@ -87,5 +91,28 @@ describe("price table edits", () => {
     expect(mapped.errors.get("model:example")).toBe(
       'b maps this model. Remove it from "Apply to" or clear its mapping first.',
     );
+  });
+
+  it("reports a new row's missing price the same whichever environment is listed last", () => {
+    const row: UsagePriceDraft = {
+      id: "new:1",
+      model: "example",
+      isNew: true,
+      values: { inputCostPerMillionTokens: "2" },
+    };
+    const targets = [target("a", {}), target("b", {}), target("c", {})];
+    const forward = usagePriceTableErrors(targets, [row]).get("new:1");
+    const reversed = usagePriceTableErrors([...targets].reverse(), [row]).get("new:1");
+    expect(forward).toBeDefined();
+    expect(forward).toBe(reversed);
+  });
+
+  it("keeps each environment's reason when environments fail for different reasons", () => {
+    const errors = usagePriceTableErrors(
+      [target("a", {}, { example: "other-model" }), target("b", {})],
+      [draft({ inputCostPerMillionTokens: "2" })],
+    );
+    expect(errors.get("model:example")).toContain("a maps this model");
+    expect(errors.get("model:example")).toContain("Output is required");
   });
 });
