@@ -399,7 +399,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 />
               ) : null}
 
-              <div className="p-2 group-has-[>section>:last-child:not(:empty)]/details-items:hidden">
+              {/* `:not(:empty)` instead of `>*` makes WebKit restyle the page for each added icon. */}
+              <div className="p-2 group-has-[>section>:last-child>*]/details-items:hidden">
                 <ThreadDetailsControl
                   size="xs"
                   variant="ghost"

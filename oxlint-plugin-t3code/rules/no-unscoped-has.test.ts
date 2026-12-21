@@ -65,6 +65,20 @@ describe("t3code/no-unscoped-has", () => {
     `const className = "[:has(>input)]:p-2 not-[:has(>[data-slot=icon])]:ps-2";`,
   );
 
+  rule.valid(
+    "allows a negated position that styles the element itself",
+    `const className = "has-[[data-x]:not(:empty)]:p-2 [.x:has([data-y=':not(:empty)']):not(:empty):has(.z)~&]:p-2 group-has-[[data-x]>*]:p-2";`,
+  );
+
+  rule.invalid(
+    "reports a negated position in the :has() of another element",
+    `const className = "group-has-[[data-x]:not(:empty)]/row:p-2 [.x:has(>a:not(:first-child)):has(>b)~&]:p-2";`,
+    (output) => {
+      assert.match(output, /group-has-\[\[data-x\]:not\(:empty\)\]/);
+      assert.match(output, /\[\.x:has\(>a:not\(:first-child\)\):has\(>b\)~&\]/);
+    },
+  );
+
   rule.invalid(
     "reports a sibling :has() with nothing anchoring it",
     `const className = "[&+:has([data-chat-composer-form])_[data-chat-composer-form]]:before:rounded-none";`,
