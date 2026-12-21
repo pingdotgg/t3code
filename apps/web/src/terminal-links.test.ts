@@ -476,6 +476,19 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["#0 /Users/dev/My Sites/shop/index.php(3): A->f()", "/Users/dev/My Sites/shop/index.php(3)"],
+    [
+      "#12 C:\\xampp\\htdocs\\my site\\index.php(4): include()",
+      "C:\\xampp\\htdocs\\my site\\index.php(4)",
+    ],
+  ])("opens the spaced script of the PHP stack frame %j", (line, text) => {
+    const start = line.indexOf(text);
+    expect(extractTerminalLinks(line)).toMatchObject([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("leaves a php -l error cut off by the viewport unlinked", () => {
     expect(
       extractTerminalLinks(
