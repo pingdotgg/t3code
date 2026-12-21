@@ -24,8 +24,10 @@ later keeps its notice in the file that holds it.
 
 - **Tools.** `desktop_observe` (a screenshot of one display, the front app, the pointer and every
   ink mark) and `desktop_act` (one command per line). They live in the server so every client and
-  every provider gets them as MCP tools. The thread's own agent plans; frames go only to the
-  provider that thread already uses.
+  every provider gets them as MCP tools. The thread's own agent plans. Frames go to the
+  provider that thread uses, and, when the person sets an actor model, to that model's provider
+  too: `desktop_step` hands routine steps to it
+  ([20_tandem-planner-actor.md](20_tandem-planner-actor.md)).
 - **Helper.** `native/desktop-control/` (`DesktopControl.swift`, `PointerEngine.swift`,
   `CaptureEngine.swift`, `CursorEngine.swift`, `InkEngine.swift`, `BlossomView.swift`,
   `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped only in

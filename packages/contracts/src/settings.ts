@@ -1627,6 +1627,17 @@ export const ServerSettings = Schema.Struct({
     Schema.withDecodingDefault(Effect.succeed("")),
     secretSetting,
   ),
+  /**
+   * The vision model that looks and clicks for `desktop_step`; null leaves the tool off. A model
+   * API from Settings > Providers. See docs/internals/20_tandem-planner-actor.md.
+   */
+  desktopControlActorModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
+  /** The model for threads the Tandem pill starts; null uses the default model. */
+  desktopControlPlannerModelSelection: Schema.NullOr(ModelSelection).pipe(
+    Schema.withDecodingDefault(Effect.succeed(null)),
+  ),
   /** New T3 Connect device keys wait for approval from someone already trusted here. */
   requireConnectDeviceApproval: Schema.Boolean.pipe(
     Schema.withDecodingDefault(Effect.succeed(false)),
@@ -2479,6 +2490,8 @@ export const ServerSettingsPatch = Schema.Struct({
   enableDesktopControl: Schema.optionalKey(Schema.Boolean),
   desktopControlClickFinderUrl: Schema.optionalKey(Schema.String),
   desktopControlClickFinderKey: Schema.optionalKey(SettingsSecretValue),
+  desktopControlActorModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
+  desktopControlPlannerModelSelection: Schema.optionalKey(Schema.NullOr(ModelSelection)),
   requireConnectDeviceApproval: Schema.optionalKey(Schema.Boolean),
   enableAgentBrowserAccess: Schema.optionalKey(Schema.Boolean),
   enablePreviewTunnel: Schema.optionalKey(Schema.Boolean),

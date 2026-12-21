@@ -4,11 +4,14 @@ import {
   DesktopControlError,
   DesktopObserveInput,
   DesktopObserveResult,
+  DesktopStepInput,
+  DesktopStepResult,
   OrchestratorMcpFailure,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
+import * as Actor from "../../../desktopControl/Actor.ts";
 import * as DesktopControl from "../../../desktopControl/DesktopControl.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -51,5 +54,21 @@ const DesktopActTool = Tool.make("desktop_act", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
 
+const DesktopStepTool = Tool.make("desktop_step", {
+  description:
+    "Hand routine desktop steps to Tandem's actor, a fast vision model: for each step it finds the target on screen, clicks or types, and checks the expected result, without sending you screenshots. Use it for steps like opening an app, clicking a sidebar item or typing in a composer; describe targets in words, not pixels. It hands back with a reason when a target is missing or ambiguous, or when the screen doesn't show what you expected; then look with desktop_observe and decide. A user stop works as in desktop_act.",
+  parameters: DesktopStepInput,
+  success: DesktopStepResult,
+  failure,
+  dependencies: [...dependencies, Actor.Actor],
+})
+  .annotate(Tool.Title, "Hand steps to Tandem's actor")
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWithTandemActor);
+
 export const DesktopObserveToolkit = Toolkit.make(DesktopObserveTool);
+export const DesktopStepToolkit = Toolkit.make(DesktopStepTool);
 export const DesktopActToolkit = Toolkit.make(DesktopActTool);
