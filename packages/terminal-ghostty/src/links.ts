@@ -177,9 +177,10 @@ const C_SOURCE_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=:? ?$|: )`,
   "u",
 );
-// Google Test and doctest do not quote a path with a space in a folder, e.g. `my dir/a_test.cc:3: Failure`.
+// Google Test, doctest and Catch2 do not quote a path with a space in a folder, e.g.
+// `my dir/a_test.cc:3: Failure` and Catch2's `my dir/t.cpp:4: FAILED:` (compact: `: failed: `).
 const C_TEST_SPACED_LOCATION_PATTERN = new RegExp(
-  String.raw`^(?=[^:]* )(?=[^:]*\/)(?!\s|In file included from )(?:${BARE_CHAR}|[ /])+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=: (?:Failure$|ERROR: ))`,
+  String.raw`^(?=[^:]* )(?=[^:]*\/)(?!\s|In file included from )(?:${BARE_CHAR}|[ /])+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=: (?:Failure$|ERROR: |FAILED:$|failed: ))`,
   "u",
 );
 // pydocstyle names a Python file as given, with the definition after the line, e.g.
