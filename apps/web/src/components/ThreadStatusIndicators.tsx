@@ -58,11 +58,11 @@ import { textDirection } from "../textDirection";
 import {
   preloadPullRequestDetailPanel,
   preloadThreadPullRequestsPanel,
-  preloadThreadTerminalDrawer,
 } from "./chat/rightPanelSurfacePreload";
 import { Button } from "./ui/button";
 import { revealThreadTerminal } from "../lib/revealThreadTerminal";
 import { threadPopoutWindow } from "../threadPopoutStore";
+import { preloadThreadTerminalDrawer } from "./PersistentThreadTerminals";
 
 import { useEnvironmentQuery } from "../state/query";
 import {

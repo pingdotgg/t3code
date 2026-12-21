@@ -44,13 +44,13 @@ test(
         return send.call(this, data);
       };
     });
-    // Let Vite's ?import&url module resolve so the terminal can attach before the Wasm arrives.
+    // The app loads the renderer once at startup; hold only the fetch the panel terminal makes.
     let holdRenderer = false;
     let releaseRenderer = () => {};
     const rendererHeld = new Promise<void>((resolve) => {
       releaseRenderer = resolve;
     });
-    await browser.route(/ghostty-vt[^/?]*\.wasm$/, async (route) => {
+    await browser.route(/ghostty-vt[^/?]*\.wasm(?!\?url)/, async (route) => {
       if (holdRenderer) await rendererHeld;
       await route.continue();
     });

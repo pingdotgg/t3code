@@ -1,9 +1,6 @@
 import { lazyPanel } from "../../lib/lazyPanel";
 import type { RightPanelSurface } from "../../rightPanelStore";
 
-export const ThreadTerminalDrawer = lazyPanel(() => import("../ThreadTerminalDrawer"));
-export const preloadThreadTerminalDrawer = ThreadTerminalDrawer.preload;
-
 export const PullRequestDetailPanel = lazyPanel(async () => ({
   default: (await import("../pullRequest/PullRequestDetailPanel")).PullRequestDetailPanel,
 }));
