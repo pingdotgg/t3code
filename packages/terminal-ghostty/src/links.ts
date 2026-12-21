@@ -256,13 +256,13 @@ const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
 // Raku ends each frame with its script as run, e.g. `in block <unit> at t.raku line 2`.
 const RAKU_FRAME_FILE_PATTERN = new RegExp(
-  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?= line \d+$)`,
+  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?:mod|test)?(?= line \d+$)`,
   "u",
 );
 // A script path with spaces runs from the frame's ` at `, after the kind and name, e.g.
 // `in sub f at my dir/t.raku line 1`. Anchored so a sub named `at` is not read as part of the path.
 const RAKU_SPACED_FRAME_PATTERN = new RegExp(
-  String.raw`^\s*in \S+ \S* at (?!\s)((?:${BARE_CHAR}|[ /])+\.raku) line \d+$`,
+  String.raw`^\s*in \S+ \S* at (?!\s)((?:${BARE_CHAR}|[ /])+\.raku(?:mod|test)?) line \d+$`,
   "du",
 );
 // `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`, and
@@ -996,7 +996,7 @@ function extractUnframedLinks(
   const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
-    continues || !separatedLine.includes(".raku line ")
+    continues || !separatedLine.includes(".raku") || !separatedLine.includes(" line ")
       ? null
       : RAKU_SPACED_FRAME_PATTERN.exec(separatedLine);
   const rakuSpacedFile = rakuFrame?.indices?.[1]
@@ -1061,7 +1061,7 @@ function extractUnframedLinks(
       ? null
       : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
   const rakuFile =
-    continues || !separatedLine.includes(".raku line ")
+    continues || !separatedLine.includes(".raku") || !separatedLine.includes(" line ")
       ? null
       : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
