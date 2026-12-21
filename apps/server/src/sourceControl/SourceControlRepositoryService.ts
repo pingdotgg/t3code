@@ -39,7 +39,11 @@ import * as SourceControlProvider from "@t3tools/source-control-core/server/Sour
 import * as SourceControlProviderRegistry from "./SourceControlProviderRegistry.ts";
 import { sourceControlDefinitions } from "./sourceControlDefinitions.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { cloneUrlForProtocol, cloneUrlProtocol } from "@t3tools/shared/cloneUrl";
+import {
+  cloneUrlForProtocol,
+  cloneUrlProtocol,
+  withoutRemoteUrlCredentials,
+} from "@t3tools/shared/cloneUrl";
 const isSourceControlRepositoryError = Schema.is(SourceControlRepositoryError);
 const isSourceControlProviderError = Schema.is(SourceControlProviderError);
 const isGitCommandError = Schema.is(GitCommandError);
@@ -196,7 +200,11 @@ function fallbackClone(
 ): CloneFallback | null {
   const protocol = cloneUrlProtocol(prepared.cloneUrl);
   if (protocol === "ssh") {
-    if (input.protocol === "ssh") return null;
+    if (
+      input.protocol === "ssh" ||
+      withoutRemoteUrlCredentials(prepared.cloneUrl) !== prepared.cloneUrl
+    )
+      return null;
     const url =
       prepared.repository?.sshUrl === prepared.cloneUrl
         ? prepared.repository.url

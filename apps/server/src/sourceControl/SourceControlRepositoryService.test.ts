@@ -314,6 +314,22 @@ it.effect("retries a clone over HTTPS when the SSH login is refused", () =>
   }),
 );
 
+it.effect.each(["git+ssh", "ssh+git"])("preserves the fallback rules for %s", (scheme) =>
+  Effect.gen(function* () {
+    const urls: Array<string> = [];
+    const remoteUrl = `${scheme}://git@github.com/octocat/t3code.git`;
+    yield* cloneInTemporaryDirectory(rejectingSsh(urls), { remoteUrl });
+    assert.deepStrictEqual(urls, [remoteUrl, "https://github.com/octocat/t3code.git"]);
+
+    const credentialed = remoteUrl.replace("git@", "git:example@");
+    const attempts: Array<string> = [];
+    yield* Effect.flip(
+      cloneInTemporaryDirectory(rejectingSsh(attempts), { remoteUrl: credentialed }),
+    );
+    assert.deepStrictEqual(attempts, [credentialed]);
+  }),
+);
+
 it.effect("retries an Azure SSH URL using its HTTPS host and repository path", () =>
   Effect.gen(function* () {
     const remoteUrl = "git@ssh.dev.azure.com:v3/Fabrikam/Project1/fab_repo";
