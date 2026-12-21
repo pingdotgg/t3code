@@ -805,7 +805,8 @@ export function parseGoalCommand(message: {
   const match = /^\/goal(?:\s+([\s\S]*))?$/u.exec(message.text.trim());
   if (match === null) return null;
   const argument = (match[1] ?? "").trim();
-  switch (argument.toLowerCase()) {
+  const lowered = argument.toLowerCase();
+  switch (lowered) {
     case "":
     case "edit":
       return { type: "show" };
@@ -816,6 +817,7 @@ export function parseGoalCommand(message: {
     case "resume":
       return { type: "resume" };
     default:
+      if (/^edit\s/u.test(lowered)) return { type: "show" };
       return { type: "set", objective: argument };
   }
 }
