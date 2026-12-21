@@ -407,6 +407,7 @@ describe("synchronized mobile model visibility", () => {
 
     expect(resolveDefaultableModelSelection(config, visible, null)).toEqual(visible);
     expect(resolveDefaultableModelSelection(config, remembered, null)).toBeNull();
+    expect(resolveSelectableModelSelection(config, remembered, null)).toBeNull();
   });
 
   it("keeps a saved default alias on its catalog row and hides that row by its slug", () => {
