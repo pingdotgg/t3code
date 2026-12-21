@@ -8,7 +8,6 @@ import type * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as NodeCrypto from "node:crypto";
 import * as NodeNet from "node:net";
 import {
-  isLocalLoopbackHost,
   isPrivateNetworkHost,
   isSharedAddressSpaceHost,
   isTailnetHost,
@@ -198,11 +197,9 @@ export function isDirectRouteRequest(request: HttpServerRequest.HttpServerReques
   if (request.headers["cf-ray"] !== undefined) return false;
   const address = resolveClientIpAddress(request);
   if (address === undefined || NodeNet.isIP(address) === 0) return false;
-  // A LAN proxy can carry public traffic. Tailscale Serve forwards from loopback.
+  // A proxy can carry public traffic even on loopback. Tailscale Serve forwards a tailnet IP.
   if (isForwarded(request)) {
-    return (
-      isLocalLoopbackHost(address) || isTailnetHost(address) || isSharedAddressSpaceHost(address)
-    );
+    return isTailnetHost(address) || isSharedAddressSpaceHost(address);
   }
   return isPrivateNetworkHost(address);
 }
