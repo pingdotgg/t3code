@@ -607,6 +607,40 @@ it.effect.each(["interrupt"] as const)(
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
+it.effect("checkpoint private objects are removed after a transient Busy", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-checkpoint-busy-" });
+    const { checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    // Windows reports Busy while a killed Git child or LFS filter still holds a file open.
+    let busy = true;
+    const captureDriver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(FileSystem.FileSystem, {
+        ...fs,
+        remove: (target, options) => {
+          if (busy && path.basename(target).startsWith("tmp_objdir-t3-checkpoint-")) {
+            busy = false;
+            return Effect.fail(
+              PlatformError.systemError({ _tag: "Busy", module: "FileSystem", method: "remove" }),
+            );
+          }
+          return fs.remove(target, options);
+        },
+      }),
+    );
+    yield* captureDriver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
+    assert.isFalse(busy);
+    assert.deepEqual(
+      (yield* fs.readDirectory(path.join(cwd, ".git/objects"))).filter((name) =>
+        name.startsWith("tmp_objdir-t3-checkpoint-"),
+      ),
+      [],
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
 // A file no older than the index that recorded it is racy: Git must read it, not trust its stat.
 // 2100-01-01, in seconds.
 const racyFileTime = 4_102_444_800;
