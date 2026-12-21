@@ -6,12 +6,10 @@ const NodeFS = require("node:fs");
 
 const SOCKET_LINK = /^socket:\[(\d+)\]$/;
 
-parentPort.on("message", ({ id, pids, inodes, budget }) => {
-  const wanted = new Set(inodes);
-  const found = new Set();
-  const owners = [];
+parentPort.on("message", ({ pids, inodes, budget }) => {
+  const owners = new Map();
   for (const pid of pids) {
-    if (found.size === wanted.size || budget <= 0) break;
+    if (owners.size === inodes.size || budget <= 0) break;
     let fds;
     try {
       fds = NodeFS.readdirSync(`/proc/${pid}/fd`);
@@ -29,17 +27,14 @@ parentPort.on("message", ({ id, pids, inodes, budget }) => {
         continue;
       }
       const inode = SOCKET_LINK.exec(link)?.[1];
-      if (inode !== undefined && wanted.has(inode) && !found.has(inode)) {
-        found.add(inode);
-        matched.push(inode);
-      }
+      if (inodes.has(inode) && !owners.has(inode)) matched.push(inode);
     }
     if (matched.length === 0) continue;
     let processName = null;
     try {
       processName = NodeFS.readFileSync(`/proc/${pid}/comm`, "utf8").trim() || null;
     } catch {}
-    for (const inode of matched) owners.push([inode, Number(pid), processName]);
+    for (const inode of matched) owners.set(inode, { pid: Number(pid), processName });
   }
-  parentPort.postMessage({ id, owners, budget });
+  parentPort.postMessage({ owners: [...owners], budget });
 });
