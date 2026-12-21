@@ -718,8 +718,8 @@ describe("DocumentText", () => {
         const plain = "<IPython.core.display.JSON object>";
         // Keep the IDs in the fixture as written. JSON.stringify would round them before extraction.
         const results = '{"results":[9007199254740992,9007199254740993,-9007199254740993]}';
-        // A whole-notebook reviver exhausts the 192 MiB worker heap on this 8 MB display.
-        const ignored = `[${'{"x":0},'.repeat(1_000_000)}0]`;
+        // Restoring digits in this unshown 16 MB display exhausts the 192 MiB worker heap.
+        const ignored = `[${"[9007199254740993],".repeat(875_000)}0]`;
         NodeFS.writeFileSync(
           path,
           `{"cells":[{"cell_type":"code","source":"display(results)","outputs":[

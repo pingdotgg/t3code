@@ -15,7 +15,7 @@ import {
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
-import { keepUnsafeInteger, RawJson } from "../utils/jsonIntegers.ts";
+import { keepUnsafeInteger } from "../utils/jsonIntegers.ts";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -3058,58 +3058,92 @@ const stripNotebookControls = (text: string) =>
     terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
   );
 
-// A JSON.parse reviver retains source metadata for every value, which can exhaust the
-// worker heap even when a large display is never shown. Visit only once, on demand,
-// and restore the original digits in the already parsed display values.
-function restoreNotebookIntegers(book: unknown, source: string) {
-  if (!/(?:\[|,|:)\s*-?\d{16}/u.test(source)) return;
-  // A later duplicate can supersede an earlier match. Record only numbers we actually change.
-  const originals: { parent: object; key: string | number; value: number }[] = [];
+// cells[i].outputs[j].data["application/json"] source spans, keyed by the parsed `data`
+// object. Only offsets are kept, so displays shown as plain text cost nothing.
+function notebookJsonSpans(book: unknown, text: string) {
+  const spans = new Map<object, [start: number, end: number]>();
+  if (!/(?:\[|,|:)\s*-?\d{16}/u.test(text)) return spans;
+  const found = new Map<string, [start: number, end: number]>();
+  let depth = 0;
+  let open: { key: string; start: number } | undefined;
+  const isJsonDisplay = (path: (string | number)[]) =>
+    path.length === 6 &&
+    path[0] === "cells" &&
+    path[2] === "outputs" &&
+    path[4] === "data" &&
+    path[5] === "application/json";
+  const begin = (
+    offset: number,
+    _length: number,
+    _line: number,
+    _column: number,
+    getPath: () => (string | number)[],
+  ) => {
+    if (depth++ === 6 && isJsonDisplay(getPath()))
+      open = { key: getPath().join("\0"), start: offset };
+  };
+  const finish = (offset: number, length: number) => {
+    if (--depth === 6 && open) {
+      // A later duplicate key wins, as in JSON.parse.
+      found.set(open.key, [open.start, offset + length]);
+      open = undefined;
+    }
+  };
   try {
-    visitJson(source, {
-      onLiteralValue(value: unknown, offset, length, _line, _column, getPath) {
-        // A short exponent like 1e16 can be the last value of a duplicate key.
-        if (typeof value !== "number" || Math.abs(value) <= Number.MAX_SAFE_INTEGER) return;
-        const path = getPath();
-        // cells[i].outputs[j].data["application/json"], including a scalar display.
-        if (
-          path[0] !== "cells" ||
-          path[2] !== "outputs" ||
-          path[4] !== "data" ||
-          path[5] !== "application/json"
-        )
-          return;
-        const key = path.pop()!;
-        // Walk only own properties. A duplicate key can replace an earlier subtree.
-        let parent = book;
-        for (const part of path) {
-          if (!parent || typeof parent !== "object") return;
-          parent = Object.getOwnPropertyDescriptor(parent, part)?.value;
-        }
-        if (!parent || typeof parent !== "object") return;
-        const current: unknown = Object.getOwnPropertyDescriptor(parent, key)?.value;
-        // Only restore tokens that round to the value JSON.parse kept, even after a prior match.
-        const parsed = RawJson.isRawJSON(current) ? Number(current.rawJSON) : current;
-        if (parsed !== value) return;
-        const digits = source.slice(offset, offset + length);
-        const restored = keepUnsafeInteger(String(key), value, { source: digits });
-        if (current === restored) return;
-        if (typeof current === "number") originals.push({ parent, key, value: current });
-        Reflect.set(parent, key, restored);
+    visitJson(text, {
+      onObjectBegin: begin,
+      onArrayBegin: begin,
+      onObjectEnd: finish,
+      onArrayEnd: finish,
+      onLiteralValue(_value, offset, length, _line, _column, getPath) {
+        if (depth === 6 && isJsonDisplay(getPath()))
+          found.set(getPath().join("\0"), [offset, offset + length]);
       },
     });
   } catch (error) {
-    // The visitor may have stopped before the last occurrence of a duplicate key.
     if (!(error instanceof RangeError)) throw error;
-    for (const { parent, key, value } of originals) Reflect.set(parent, key, value);
+    return spans;
+  }
+  for (const [key, span] of found) {
+    // Walk only own properties: an earlier duplicate subtree may no longer exist.
+    let data: unknown = book;
+    for (const part of key.split("\0").slice(0, 5)) {
+      data =
+        data && typeof data === "object"
+          ? Object.getOwnPropertyDescriptor(data, part)?.value
+          : undefined;
+    }
+    if (data && typeof data === "object") spans.set(data, span);
+  }
+  return spans;
+}
+
+// JSON.parse rounds integers above 2^53, so distinct 64-bit IDs would print alike. Re-read
+// a shown display from its source with the digits kept, unless it is past the output limit.
+function exactNotebookJson(
+  data: object,
+  value: unknown,
+  text: string,
+  spans: () => Map<object, [number, number]>,
+) {
+  const span = spans().get(data);
+  if (!span || span[1] - span[0] > MAX_OUTPUT) return value;
+  const display = text.slice(span[0], span[1]);
+  if (!/\d{16}/u.test(display)) return value;
+  try {
+    return JSON.parse(display, keepUnsafeInteger) as unknown;
+  } catch {
+    return value;
   }
 }
 
 function* notebook(source: string): Generator<TextPart, void> {
-  const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));
+  const json = source.replace(/^\uFEFF/u, "");
+  const book: unknown = JSON.parse(json);
   if (!book || typeof book !== "object" || !("cells" in book) || !Array.isArray(book.cells))
     throw new Error("Invalid notebook");
-  let checkedIntegers = false;
+  let jsonSpans: Map<object, [number, number]> | undefined;
+  const spans = () => (jsonSpans ??= notebookJsonSpans(book, json));
   function* lines(value: unknown): Generator<string, void> {
     if (typeof value === "string") yield value;
     else if (Array.isArray(value))
@@ -3179,12 +3213,10 @@ function* notebook(source: string): Generator<TextPart, void> {
           "application/json" in output.data &&
           (!NOTEBOOK_OUTPUT_TEXT.test(text) || text.trim() === "<IPython.core.display.JSON object>")
         ) {
-          if (!checkedIntegers) {
-            checkedIntegers = true;
-            restoreNotebookIntegers(book, source);
-          }
           try {
-            text = JSON.stringify(output.data["application/json"]);
+            text = JSON.stringify(
+              exactNotebookJson(output.data, output.data["application/json"], json, spans),
+            );
           } catch {
             // Extremely nested display data need not hide the rest of the notebook.
           }
