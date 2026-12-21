@@ -195,6 +195,8 @@ describe("detectComposerTrigger", () => {
     "at 12:30",
     "smile :)",
     "pause :...",
+    "nice :-)",
+    "oh no :-(",
   ])("does not open the skill menu for the amount in %j", (text) =>
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
