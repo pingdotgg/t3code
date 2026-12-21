@@ -13,12 +13,13 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
@@ -94,6 +95,9 @@ interface HarnessOptions {
   readonly asset?: AntigravityCliReleaseAsset | null;
   readonly archive?: Buffer;
   readonly body?: Stream.Stream<Uint8Array> | undefined;
+  readonly download?: (
+    request: HttpClientRequest.HttpClientRequest,
+  ) => HttpClientResponse.HttpClientResponse;
   readonly platform?: NodeJS.Platform;
   readonly arch?: NodeJS.Architecture;
   readonly path?: string;
@@ -102,7 +106,8 @@ interface HarnessOptions {
   readonly spawner?: ChildProcessSpawner.ChildProcessSpawner["Service"];
   readonly validate?: AntigravityInstallation.AntigravityInstallationOptions["validate"];
   readonly useDefaultValidation?: boolean;
-  readonly connectTimeout?: boolean;
+  /** Fails every download request before it connects, after offering here. */
+  readonly refusedConnections?: Queue.Queue<void>;
   readonly manifest?: Effect.Effect<ModelManifest.ModelManifestData>;
   readonly native?: boolean;
   readonly nativeVersion?: string;
@@ -213,16 +218,23 @@ const makeHarness = Effect.fn("test.makeAntigravityInstallation")(function* (
               );
             });
           }
-          if (options.connectTimeout) {
-            return Effect.fail(
-              new HttpClientError.HttpClientError({
-                reason: new HttpClientError.TransportError({
-                  request,
-                  cause: new Error("Connect Timeout Error (attempted address: dl.google.com:443)"),
-                }),
-              }),
+          if (options.refusedConnections) {
+            return Queue.offer(options.refusedConnections, undefined).pipe(
+              Effect.andThen(
+                Effect.fail(
+                  new HttpClientError.HttpClientError({
+                    reason: new HttpClientError.TransportError({
+                      request,
+                      cause: new Error(
+                        "Connect Timeout Error (attempted address: dl.google.com:443)",
+                      ),
+                    }),
+                  }),
+                ),
+              ),
             );
           }
+          if (options.download) return Effect.succeed(options.download(request));
           const response = HttpClientResponse.fromWeb(request, new Response(null));
           return Effect.succeed(
             Object.defineProperty(response, "stream", {
@@ -710,6 +722,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     }),
   );
 
+  it.effect("resumes a download after the connection drops mid-stream", () =>
+    Effect.gen(function* () {
+      const archive = completeArchive;
+      const asset = yield* releaseAsset(archive);
+      const dropAfter = 10;
+      let attempts = 0;
+      const { installation } = yield* makeHarness({
+        archive,
+        asset,
+        previous: true,
+        download: (request) => {
+          attempts += 1;
+          const range = /^bytes=(\d+)-$/u.exec(request.headers["range"] ?? "");
+          const start = range ? Number(range[1]) : 0;
+          const body = archive.subarray(start);
+          const response = HttpClientResponse.fromWeb(
+            request,
+            new Response(null, {
+              status: range ? 206 : 200,
+              headers: {
+                "accept-ranges": "bytes",
+                etag: '"antigravity-test"',
+                "content-length": String(body.byteLength),
+                ...(range
+                  ? {
+                      "content-range": `bytes ${start}-${archive.byteLength - 1}/${archive.byteLength}`,
+                    }
+                  : {}),
+              },
+            }),
+          );
+          const stream =
+            attempts === 1
+              ? Stream.make(body.subarray(0, dropAfter)).pipe(
+                  Stream.concat(
+                    Stream.fail(
+                      new HttpClientError.HttpClientError({
+                        reason: new HttpClientError.DecodeError({
+                          request,
+                          response,
+                          cause: new TypeError("terminated"),
+                        }),
+                      }),
+                    ),
+                  ),
+                )
+              : Stream.make(body);
+          return Object.defineProperty(response, "stream", { value: stream });
+        },
+      });
+      yield* installation.start;
+      expect(yield* terminalState(installation)).toMatchObject({
+        phase: "succeeded",
+        installedVersion: assetVersion,
+      });
+    }),
+  );
+
   it.effect.each([
     { name: "checksum mismatch", completeAsset: { sha512: "2".repeat(128) } },
     { name: "short download", archive: completeArchive.subarray(0, -1), completeAsset: {} },
@@ -744,9 +814,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     "names the connection failure instead of disk space when the download cannot connect",
     () =>
       Effect.gen(function* () {
-        const { installation, validations } = yield* makeHarness({ connectTimeout: true });
+        const refusedConnections = yield* Queue.unbounded<void>();
+        const { installation, validations } = yield* makeHarness({ refusedConnections });
         yield* installation.start;
+        for (const backoff of ["1 second", "3 seconds", "7 seconds"] as const) {
+          yield* Queue.take(refusedConnections);
+          yield* TestClock.adjust(backoff);
+        }
         const state = yield* terminalState(installation);
+        expect(yield* Queue.size(refusedConnections)).toBe(1);
         expect(state.phase).toBe("failed");
         expect(state.message).not.toMatch(/disk space/i);
         expect(state.message).toMatch(/connect|network|download/i);
