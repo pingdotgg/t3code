@@ -12,6 +12,7 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -37,6 +38,14 @@ import * as EventSink from "./EventSink.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import {
+  makeMessage,
+  makeRun,
+  makeThread,
+  messageUpdatedEvent,
+  runEvent,
+  threadCreatedEvent,
+} from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -479,6 +488,79 @@ it.effect(
       expect(waited.run?.status).toBe("completed");
     }).pipe(Effect.provide(layer));
   },
+);
+
+it.effect(
+  "waitForThread follows a promoted message back to the queue when steering is declined",
+  () =>
+    Effect.gen(function* () {
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const sink = yield* EventSink.EventSinkV2;
+      const now = yield* DateTime.now;
+      const thread = makeThread(ThreadId.make("thread:promoted"), now);
+      const active = makeRun(thread.id, RunId.make("active"), now, { status: "running" });
+      const original = makeRun(thread.id, RunId.make("original"), now, {
+        ordinal: 2,
+        status: "cancelled",
+        startedAt: null,
+        completedAt: now,
+      });
+      const message = makeMessage(thread.id, original.userMessageId, now, {
+        role: "user",
+        runId: active.id,
+      });
+      // Send now cancelled the queued run and moved its message into the active turn.
+      yield* sink.write({
+        events: [
+          threadCreatedEvent("thread", thread),
+          runEvent("active", "run.created", active),
+          runEvent("original", "run.created", original),
+          messageUpdatedEvent("promoted", message),
+        ],
+      });
+      const waiter = yield* threads
+        .waitForThread({
+          threadId: thread.id,
+          projectId: thread.projectId,
+          runId: original.id,
+          untilDelegatedWorkSettled: true,
+          timeoutMs: 15_000,
+        })
+        .pipe(Effect.forkChild);
+      yield* TestClock.adjust(0);
+
+      const retry = makeRun(thread.id, RunId.make("retry"), now, {
+        ordinal: 3,
+        userMessageId: message.id,
+        status: "queued",
+      });
+      yield* sink.write({
+        events: [
+          runEvent("retry", "run.created", retry),
+          messageUpdatedEvent("requeued", { ...message, runId: retry.id }),
+          runEvent("active-done", "run.updated", {
+            ...active,
+            status: "completed",
+            completedAt: now,
+          }),
+        ],
+      });
+      yield* TestClock.adjust(0);
+      expect(waiter.pollUnsafe()).toBeUndefined();
+      yield* sink.write({
+        events: [
+          runEvent("retry-done", "run.updated", {
+            ...retry,
+            status: "completed",
+            startedAt: now,
+            completedAt: now,
+          }),
+        ],
+      });
+      const waited = yield* Fiber.join(waiter);
+      expect(waited.run?.id).toBe(retry.id);
+      expect(waited.resultRun?.id).toBe(retry.id);
+    }).pipe(Effect.provide(makeLayer())),
 );
 
 it.effect("forceStopThread refuses once a newer run has started without killing anything", () => {
