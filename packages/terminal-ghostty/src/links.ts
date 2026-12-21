@@ -70,11 +70,11 @@ const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[
 const SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 const COMPILER_POSITION = String.raw`\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) [A-Z]+\d+:|${SEVERITY})`;
 const LOCATION =
-  /(?:\.[\p{L}\p{N}_-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
+  /(?:\.[\p{L}\p{N}_+-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
 const WORD_LOCATION =
   /(?:,|:| on)? line \d+\b|: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$/u;
-const PATH_NAME = /^(?:[A-Za-z]:[\\/])?[^:"'`<>|\r\n]+$/u;
-const FILE_NAME = /\.[\p{L}\p{N}_-]+$/u;
+const PATH_NAME = /^(?:[A-Za-z]:[\\/])?(?:[^:"'`<>|\r\n]|(?<=[\p{L}\p{N}])'(?=[\p{L}\p{N}]))+$/u;
+const FILE_NAME = /\.[\p{L}\p{N}_+-]+$/u;
 const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
 
 // A label can touch the path ("tool:C:/a.c:1"). Don't consume the drive or a URL scheme.
@@ -100,7 +100,12 @@ function diagnosticStart(before: string, after: string) {
   const field = [...before.matchAll(FIELD)].at(-1);
   if (field) return field.index + field[0].length;
   if (/^(?: on)? line /u.test(after) && !/^(?:[│ ]*on |In )/u.test(before)) {
+    // A folder can itself contain " in ", as in "in /work in progress/a.js on line 3".
+    const rooted = [...before.matchAll(/ (?:at|in) (?=(?:[A-Za-z]:|\.{1,2}|~)?[\\/])/gu)].at(-1);
     const at = Math.max(before.lastIndexOf(" at "), before.lastIndexOf(" in "));
+    if (rooted && (after.startsWith(" on line ") || /[\\/]/u.test(before.slice(at + 4)))) {
+      return rooted.index + rooted[0].length;
+    }
     if (at >= 0) return at + 4;
   }
   if (after.startsWith(" # ")) return before.indexOf(" ") + 1;
@@ -114,7 +119,7 @@ function hasLineMarker(prefix: string, name: string, after: string) {
     return DASH_LINE_AFTER_PATH_PATTERN.test(after) || GROOVY_LINE_AFTER_PATH_PATTERN.test(after);
   if (/[\\/]/u.test(name)) return true;
   if (!FILE_NAME.test(name) && !(prefix && /^\w+$/u.test(name))) return false;
-  if (name.includes(" ")) return after.startsWith(": line ");
+  if (name.includes(" ")) return after.startsWith(": ");
   if (after.startsWith(", line "))
     return prefix.endsWith(" file ") && /^, line \d+\.?$/u.test(after);
   if (after.startsWith(" on line ")) return prefix.includes(": ");
@@ -123,10 +128,10 @@ function hasLineMarker(prefix: string, name: string, after: string) {
   return true;
 }
 
-function diagnosticPath(line: string): LinkCandidate | undefined {
+function diagnosticPath(line: string, continues: boolean): LinkCandidate | undefined {
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   if (line.length > 4096) return;
-  const leading = LINE_BEFORE_FILE_PATTERN.exec(line);
+  const leading = !continues && LINE_BEFORE_FILE_PATTERN.exec(line);
   if (leading) {
     const index = leading.index + leading[0].length;
     const name = line.slice(index).trimEnd();
@@ -141,6 +146,9 @@ function diagnosticPath(line: string): LinkCandidate | undefined {
     const before = line.slice(0, end - position.length);
     // A diagnostic range like :2:7-9 opens at the first column.
     const after = line.slice(end).replace(/^-\d+(?=: )/u, "");
+    // A message can wrap below the viewport after a complete compiler location.
+    const compilerPosition = position.startsWith("(") || /^:\d+:\d+$/u.test(position);
+    if (continues && (!compilerPosition || !/^(?: - |: )/u.test(after))) return;
     const start = diagnosticStart(before, after);
     const name = before.slice(start);
     if (!validDiagnosticPath(name) || /^\d+(?:\.\d+)+$/u.test(name)) return;
@@ -152,7 +160,11 @@ function diagnosticPath(line: string): LinkCandidate | undefined {
     if (!name.includes(" ")) {
       if (hasDirectory && before.charAt(start - 1) !== ":" && !position.startsWith("(")) return;
     } else {
-      if (!hasDirectory && !position.startsWith("(") && !/^: (?:error|warning)\b/iu.test(after))
+      if (
+        !hasDirectory &&
+        !position.startsWith("(") &&
+        !/^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after)
+      )
         return;
       if (after && !start && !ROOT.test(name) && !/^(?::| - | (?:[A-Z]+\d+|at |in ))/u.test(after))
         return;
@@ -160,7 +172,7 @@ function diagnosticPath(line: string): LinkCandidate | undefined {
     }
     return { 0: line.slice(start, end), index: start };
   }
-  if (!word) return;
+  if (!word || continues) return;
   const before = line.slice(0, word.index);
   const after = line.slice(word.index);
   const start = diagnosticStart(before, after);
@@ -871,7 +883,7 @@ function extractUnframedLinks(
     folder !== undefined && /\s/u.test(folder)
       ? [...spacedFolderCandidates(line, separatedLine, folder)]
       : [];
-  const diagnostic = continues ? undefined : diagnosticPath(line);
+  const diagnostic = diagnosticPath(line, continues);
   const spaced =
     diagnostic?.[0].includes(" ") &&
     !folderPaths.some(

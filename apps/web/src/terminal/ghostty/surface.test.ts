@@ -1341,6 +1341,9 @@ describe("terminalLinkAtPositionWithRange", () => {
     expect(terminalLinkAtPositionWithRange(rows, 7, 2)?.text).toBe("./a.log");
     const scrolled = [...rows, row(" in cache", true)];
     expect(terminalLinkAtPositionWithRange(scrolled, 7, 2)?.text).toBe("./a.log");
+    const diagnostic = row("my file.ts:3:7 - error TS2322: Type", false, true);
+    expect(terminalLinkAtPositionWithRange([diagnostic], 0, 5)?.text).toBe("my file.ts:3:7");
+    expect(terminalLinkAtPositionWithRange([row("my file.ts:3:7", false, true)], 0, 5)).toBeNull();
     expect(terminalLinkAtPositionWithRange(rows, 1, 4)).toEqual({
       text: "https://example.com/reference",
       range: {
