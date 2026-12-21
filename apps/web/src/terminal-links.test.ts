@@ -148,6 +148,21 @@ describe("extractTerminalLinks", () => {
     ).toEqual(["/Users/jane/My", "Apps/a.ts"]);
   });
 
+  it("keeps Nim's spaced position on a path under the terminal's spaced folder", () => {
+    const text = "/Users/jane/My App/t.nim(1, 14)";
+    expect(
+      extractTerminalLinks(`${text} Error: type mismatch: got 'string'`, "/Users/jane/My App"),
+    ).toEqual([
+      {
+        kind: "path",
+        text,
+        start: 0,
+        end: text.length,
+        fallback: { text: "/Users/jane/My App/t.nim:1:14", end: text.length },
+      },
+    ]);
+  });
+
   it.each(["see README.md, Node.js v22 on 127.0.0.1:3000", "  notes.txt 3:10  saved"])(
     "does not treat prose or unsupported locations as a path: %s",
     (line) => {
