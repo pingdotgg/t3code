@@ -1,18 +1,10 @@
-import { initializeGT } from "gt-react-native/testing";
-import { describe, expect, it, vi } from "vite-plus/test";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { getMessages, initializeGT } from "gt-react-native/testing";
+import { describe, expect, it } from "vite-plus/test";
 
-vi.mock("../../connection/runtime", () => ({
-  connectionAtomRuntime: {
-    fn: vi.fn(),
-  },
-}));
-
-vi.mock("../../state/use-composer-drafts", () => ({
-  archiveCloudComposerDrafts: vi.fn(),
-}));
-
+import { DEFAULT_LOCALE } from "../../i18n/locales";
 import plTranslations from "../../i18n/translations/pl.json";
-import { CloudDraftArchiveError } from "./cloud-drafts";
+import { CloudDraftArchiveError } from "./cloud-draft-archive-error";
 
 describe("CloudDraftArchiveError", () => {
   it("uses singular phrasing for one cloud environment and plural for multiple", () => {
@@ -35,9 +27,14 @@ describe("CloudDraftArchiveError", () => {
     );
   });
 
-  it("uses singular phrasing in the Polish catalog for one cloud environment", () => {
-    initializeGT({ defaultLocale: "en", locale: "pl", translations: { pl: plTranslations } });
-    using _gt = { [Symbol.dispose]: () => initializeGT() };
+  it("uses singular phrasing in the Polish catalog for one cloud environment", async () => {
+    initializeGT({
+      defaultLocale: DEFAULT_LOCALE,
+      locale: "pl",
+      translations: { pl: plTranslations },
+    });
+    using _gt = { [Symbol.dispose]: () => initializeGT({ defaultLocale: DEFAULT_LOCALE }) };
+    const resolve = await getMessages();
 
     const single = new CloudDraftArchiveError({
       environmentCount: 1,
@@ -50,10 +47,10 @@ describe("CloudDraftArchiveError", () => {
       cause: new Error("disk full"),
     });
 
-    expect(single.message).toBe(
+    expect(errorDisplayMessage(single, resolve)).toBe(
       "Nie udało się zachować lokalnych szkiców dla 1 środowiska chmurowego przed wylogowaniem.",
     );
-    expect(multiple.message).toBe(
+    expect(errorDisplayMessage(multiple, resolve)).toBe(
       "Nie udało się zachować lokalnych szkiców dla 2 środowisk chmurowych przed wylogowaniem.",
     );
   });
