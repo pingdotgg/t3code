@@ -45,7 +45,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   about them. A transport failure without an HTTP response does not invalidate the cached token.
   The tunnel can move before the token expires, so check with the relay after a failed dial.
   Limit those checks across wakes and keep the token when the address has not changed.
-  While another lookup is suppressed, use the normal ticket timeout so a slow tunnel can recover.
+  If the short ticket request times out and the address stays the same, retry once with the
+  normal timeout in the same attempt. Backoff can outlast the interval between relay checks.
   A device that wants a route independent of the relay pairs directly instead: over its
   Connect session it asks for a pairing code bound to that session's DPoP key (`bindToSessionKey`),
   so a code read off a plain-HTTP LAN is useless to anyone else, and redeems it on the found

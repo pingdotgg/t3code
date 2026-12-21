@@ -168,6 +168,15 @@ interface UnreachableRelayEndpoint {
   readonly failure: ConnectionAttemptError;
 }
 
+// A short ticket timeout can mean a moved tunnel or just a slow one. Retry the
+// latter in this attempt, even when retry backoff outlasts the relay cooldown.
+function unchangedTunnel({
+  token,
+  failure,
+}: UnreachableRelayEndpoint): Effect.Effect<IssuedDpopToken, ConnectionAttemptError> {
+  return failure.reason === "timeout" ? Effect.succeed({ token }) : Effect.fail(failure);
+}
+
 function mapDpopSocketError(
   error: RemoteEnvironmentAuthError | ConnectionAttemptError,
   connectionMethod: "relay" | "direct",
@@ -443,14 +452,12 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
             : Effect.void,
         ),
       );
-      // A silent tunnel may have moved. Only exchange the new bootstrap if it
-      // did. Otherwise let the supervisor retry with the original credential.
       if (
         unreachable &&
         bootstrap.endpoint.httpBaseUrl === unreachable.token.endpoint.httpBaseUrl &&
         bootstrap.endpoint.wsBaseUrl === unreachable.token.endpoint.wsBaseUrl
       ) {
-        return yield* unreachable.failure;
+        return yield* unchangedTunnel(unreachable);
       }
       const descriptor = yield* fetchDescriptor(bootstrap.endpoint.httpBaseUrl, "relay").pipe(
         Effect.provideService(HttpClient.HttpClient, httpClient),
@@ -567,7 +574,9 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         // Repeated wakes can reset the supervisor's backoff while the phone is offline.
         if (recheck && owner) {
           const at = yield* Clock.monotonicTimeNanos;
-          if (owner.recheckAt !== undefined && at < owner.recheckAt) return yield* recheck.failure;
+          if (owner.recheckAt !== undefined && at < owner.recheckAt) {
+            return { issued: unchangedTunnel(recheck), fromCache: true };
+          }
           owner.recheckAt = at + RELAY_RECHECK_INTERVAL_NANOS;
         }
         const id = {};
@@ -582,6 +591,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
               Effect.gen(function* () {
                 const { token } = issued;
                 yield* assertSession(identity);
+                if (token === recheck?.token) return issued;
                 yield* tokenStore
                   .put(token)
                   .pipe(Effect.withSpan("environment.authorization.accessToken.persist"));
@@ -940,18 +950,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
     }
     if (selected.fromCache) {
-      // A short timeout lets us find a moved tunnel quickly. While relay discovery
-      // is on cooldown it would only keep a slow, unchanged tunnel from connecting.
-      const owner = tokenOwners.get(input.expectedEnvironmentId);
-      const retryingTunnel =
-        endpoint === undefined &&
-        owner?.accessToken === selected.token.accessToken &&
-        owner.recheckAt !== undefined &&
-        (yield* Clock.monotonicTimeNanos) < owner.recheckAt;
-      const cachedSocket = yield* openSocket(
-        selected,
-        retryingTunnel ? undefined : CACHED_ENDPOINT_SOCKET_TIMEOUT_MS,
-      );
+      const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
       if (Result.isSuccess(cachedSocket)) {
         yield* assertSession(selected.identity);
         return cachedSocket.success;

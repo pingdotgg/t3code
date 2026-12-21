@@ -436,7 +436,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
-  it.effect("gives a slow unchanged tunnel a full ticket timeout after rediscovery", () => {
+  it.effect("retries a slow unchanged tunnel in the same attempt with its original token", () => {
     const box = Story.Host.define("slow-tunnel", {
       label: "Laptop",
       httpBaseUrl: "https://slow.example.test",
@@ -453,9 +453,11 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
       Auth.saveRelayToken(box, "original"),
       Auth.rememberCounts(box),
       Story.Connection.setEndpoint(box, { httpDelay: "3200 millis" }),
-      Story.Client.restart(),
-      Story.Connection.stepUntil(box, { step: "500 millis", maxSteps: 30, connected: true }),
-      Story.Client.expectConnected(box),
+      Auth.startAttempt(box, { as: "slow", kind: "dpop" }),
+      Story.advance("3100 millis"),
+      Auth.expectAttempt("slow", "pending"),
+      Story.advance("3300 millis"),
+      Auth.expectAttempt("slow", { sharedToken: { count: 1 } }),
       Auth.expectDpopCache(box, { relaySameAs: "original" }),
       Auth.expectCounts(box, { relayConnectsDelta: 1, tokenExchangesDelta: 0 }),
     );
@@ -519,6 +521,7 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
         Story.Host.setHttpSilent(box, true),
         Auth.startAttempt(box, { as: "silent", kind: "dpop" }),
         Story.advance("3100 millis"),
+        Story.advance("10100 millis"),
         Auth.expectAttempt("silent", { failed: { reason: "timeout" } }),
         Auth.expectDpopCache(box, { relaySameAs: "before-silence" }),
         Story.Host.setHttpSilent(box, false),

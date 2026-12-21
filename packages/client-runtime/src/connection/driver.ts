@@ -83,12 +83,12 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 export interface ConnectionConnectOptions {
   readonly retry?: boolean;
   readonly replacing?: PreparedConnection;
+  readonly onResume?: Effect.Effect<void>;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
   readonly silentRouteOffset?: number;
-  /** Remembered or switch-target route that keeps its own head start ahead of same-kind peers. */
-  readonly prioritizedRouteId?: string;
+  readonly priority?: { readonly routeId: string; readonly preflighted: boolean };
 }
 
 export class ConnectionDriver extends Context.Service<
@@ -127,9 +127,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
   const refusedRouteIds: Array<string> = [];
   const attemptedRouteIds: Array<string> = [];
   // Each route gets its own scope so a half-open session closes before the next try.
-  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute) {
+  const attempt = Effect.fnUntraced(function* (route: ConnectionRoute, parent = attemptScope) {
     attemptedRouteIds.push(connectionRouteId(route.target));
-    const routeScope = yield* Scope.fork(attemptScope);
+    const routeScope = yield* Scope.fork(parent);
     const result = yield* connectRoute(route).pipe(
       Scope.provide(routeScope),
       Effect.onError((cause) => Scope.close(routeScope, Exit.failCause(cause))),
@@ -156,8 +156,8 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
     // Scoped to this tier so a transient error in the non-cooled tier never skips silent fallbacks
     // in the cooled tier.
     let tierHasTransient = false;
-    const attemptInTier = (route: ConnectionRoute) =>
-      attempt(route).pipe(
+    const attemptInTier = (route: ConnectionRoute, parent = attemptScope) =>
+      attempt(route, parent).pipe(
         Effect.tap((result) =>
           Effect.sync(() => {
             if (result._tag === "Failure" && result.failure._tag === "ConnectionTransientError") {
@@ -176,20 +176,66 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (result.failure.reason === "unsupported") return yield* result.failure;
       return undefined;
     }
-    const checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
+    let checks = yield* Effect.forEach(routes, (route) => Effect.forkChild(checkRoute(route)));
     const headStart =
       routeOrder === "responsive"
         ? yield* Effect.forkChild(Effect.sleep(ROUTE_CHECK_HEAD_START_MS))
         : undefined;
+    // On resume, race the previous route against the public checks already
+    // running ahead of it. A silent LAN must not delay a working tunnel.
+    const previous = options?.replacing;
+    const activeIndex = previous
+      ? routes.findIndex(
+          (route) => connectionRouteId(route.target) === connectionRouteId(previous.target),
+        )
+      : -1;
+    if (activeIndex > 0 && options?.onResume) {
+      const better = checks.slice(0, activeIndex);
+      const resume = yield* Effect.raceAllFirst([
+        options.onResume.pipe(Effect.as(true)),
+        ...better.map((check) => Fiber.join(check).pipe(Effect.as(false))),
+        ...(headStart ? [Fiber.join(headStart).pipe(Effect.as(false))] : []),
+      ]);
+      if (resume) {
+        const provisional = yield* Scope.fork(attemptScope);
+        const dial = yield* attemptInTier(routes[activeIndex]!, provisional).pipe(
+          Effect.forkIn(provisional),
+        );
+        const answered = Effect.raceAllFirst(
+          better.map((check, index) =>
+            Fiber.join(check).pipe(
+              Effect.flatMap((result) =>
+                result === "answered" ? Effect.succeed(index) : Effect.never,
+              ),
+            ),
+          ),
+        );
+        const first = yield* Effect.raceFirst(Fiber.join(dial), answered);
+        if (typeof first !== "number" && first._tag === "Success")
+          return { ...first.success, refusedRouteIds, attemptedRouteIds };
+        // A half-open socket may take a second to close. Do not make LAN wait for it.
+        yield* Scope.close(provisional, Exit.void).pipe(
+          Effect.forkIn(attemptScope, { startImmediately: true, uninterruptible: true }),
+        );
+        const index = typeof first === "number" ? first : activeIndex;
+        const result = typeof first === "number" ? yield* attemptInTier(routes[first]!) : first;
+        if (result._tag === "Success")
+          return { ...result.success, refusedRouteIds, attemptedRouteIds };
+        if (result.failure.reason === "unsupported") return yield* result.failure;
+        routes = routes.filter((_, position) => position !== index);
+        checks = checks.filter((_, position) => position !== index);
+      }
+    }
     const silent: Array<{ readonly route: ConnectionRoute; readonly index: number }> = [];
     const stillSilent: typeof silent = [];
     for (let start = 0; start < routes.length;) {
       const kind = connectionRouteKind(routes[start]!);
       let end = start + 1;
-      const isPrioritized =
-        options?.prioritizedRouteId !== undefined &&
-        connectionRouteId(routes[start]!.target) === options.prioritizedRouteId;
-      if (headStart !== undefined && !isPrioritized) {
+      const priority =
+        options?.priority?.routeId === connectionRouteId(routes[start]!.target)
+          ? options.priority
+          : undefined;
+      if (headStart !== undefined && !priority) {
         while (end < routes.length && connectionRouteKind(routes[end]!) === kind) {
           end += 1;
         }
@@ -197,7 +243,9 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
       if (end - start === 1) {
         const route = routes[start]!;
         const checked = Fiber.join(checks[start]!);
-        const check = yield* headStart === undefined
+        // A live preflight proved this route works. Giving it only the startup
+        // head start can switch a slow LAN straight back to the same tunnel.
+        const check = yield* headStart === undefined || priority?.preflighted
           ? checked
           : Effect.raceFirst(checked, Fiber.join(headStart).pipe(Effect.as<RouteCheck>("silent")));
         if (check === "silent") {

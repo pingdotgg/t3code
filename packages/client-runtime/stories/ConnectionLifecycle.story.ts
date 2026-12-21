@@ -498,9 +498,14 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           socketSilent: false,
           httpDelay: "100 millis",
         }),
+        Connection.setEndpoint(box, {
+          origin: "https://tunnel-routes.example.test",
+          socketOpenDelay: "220 millis",
+        }),
+        Story.Network.wakeup("application-active-long"),
+        Story.advance("10 millis"),
         Story.Network.wakeup("network-changed"),
-        Story.settle(),
-        Story.advance("40 millis"),
+        Story.advance("30 millis"),
         Story.Host.configure(box, "lose cellular before LAN answers", (host) => {
           host.sockets[3]!.serverClose();
         }),

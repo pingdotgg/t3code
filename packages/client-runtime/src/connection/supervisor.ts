@@ -476,7 +476,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             ...routes.filter((candidate) => candidate !== route),
           ]),
           cooledDownRouteIds: undefined,
-          prioritizedRouteId: preferred.value,
+          priority: { routeId: preferred.value, preflighted: true },
         };
       }
     }
@@ -498,11 +498,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
                   ...routes.filter((candidate) => candidate !== route),
                 ]),
           cooledDownRouteIds,
-          prioritizedRouteId: startup.value,
+          priority: { routeId: startup.value, preflighted: false },
         };
       }
     }
-    return { entry: latest, cooledDownRouteIds, prioritizedRouteId: undefined };
+    return { entry: latest, cooledDownRouteIds, priority: undefined };
   });
 
   const makeRouteLearner = Effect.fnUntraced(function* (
@@ -917,9 +917,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ...(plan.cooledDownRouteIds === undefined
           ? {}
           : { cooledDownRouteIds: plan.cooledDownRouteIds }),
-        ...(plan.prioritizedRouteId === undefined
-          ? {}
-          : { prioritizedRouteId: plan.prioritizedRouteId }),
+        ...(plan.priority === undefined ? {} : { priority: plan.priority }),
         retry: retryingSetup,
         silentRouteOffset: Math.max(0, attempt - 1),
       },
@@ -1050,23 +1048,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const replacementSynchronizedRoutes = yield* Ref.make(0);
   const connectReplacement = Effect.fnUntraced(function* (
     lease: ConnectedLease,
-    preferCurrentRoute: boolean,
+    onResume: Effect.Effect<void>,
   ) {
     const latest = yield* Ref.get(currentEntry);
-    const routes = connectionRoutes(latest);
-    const activeId = connectionRouteId(lease.prepared.target);
-    const active = routes.find((route) => connectionRouteId(route.target) === activeId);
-    // On a network change the LAN may be back. Publishing a tunnel first
-    // would reload mounted queries twice on the way home.
-    const preferred =
-      preferCurrentRoute && active && active !== routes[0]
-        ? entryWithRoutes(latest, [active, ...routes.filter((route) => route !== active)])
-        : latest;
     const scope = yield* Scope.make();
     const cooledDownRouteIds = yield* activeCooldownIds;
     // Only read-ahead subscriptions see this socket until the old path fails.
     const dial = driver.connect(
-      preferred,
+      latest,
       Effect.fnUntraced(function* (progress) {
         if (progress.stage !== "synchronizing")
           return yield* setLease(replacementSession, Option.none());
@@ -1086,6 +1075,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       {
         ...(cooledDownRouteIds === undefined ? {} : { cooledDownRouteIds }),
         replacing: lease.prepared,
+        onResume,
       },
     );
     return yield* traceEstablishment(dial, 1, lease.generation + 1, Option.none()).pipe(
@@ -1400,18 +1390,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       yield* armSilentSocketCheck(next);
       let resumeDue: Fiber.Fiber<void> | undefined;
-      const startReplacement = Effect.fnUntraced(function* (preferCurrentRoute: boolean) {
+      // Resume and network events can arrive in either order during the same probe.
+      const resumed = yield* Deferred.make<void>();
+      const startReplacement = Effect.gen(function* () {
         yield* Ref.set(replacementSynchronizedRoutes, 0);
-        replacement = yield* connectReplacement(lease, preferCurrentRoute).pipe(
+        replacement = yield* connectReplacement(lease, Deferred.await(resumed)).pipe(
           Effect.forkIn(supervisorScope),
         );
       });
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (signal._tag !== "Wakeup") return;
+        if (isResume(signal)) yield* Deferred.succeed(resumed, undefined);
+        const failed = replacementStatus(replacement) === "failed";
+        if (failed) yield* dropReplacement;
         const dialNow =
           !replacement && (signal.reason === "network-changed" || isLongResume(signal));
-        if (dialNow) yield* startReplacement(isLongResume(signal));
-        if (resuming && !dialNow) return;
+        if (dialNow) yield* startReplacement;
+        if (resuming && !dialNow && !failed) return;
         resuming ||= isResume(signal);
         if (!resuming) return;
         if (resumeDue) yield* Fiber.interrupt(resumeDue);
@@ -1464,7 +1459,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ResumeDue") {
           resumeDue = undefined;
-          if (!replacement) yield* startReplacement(true);
+          if (replacementStatus(replacement) === "failed") yield* dropReplacement;
+          if (!replacement) yield* startReplacement;
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
@@ -1558,17 +1554,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const switchingTo = yield* Ref.get(preferredRouteId);
     const usedStartupHint =
       Option.isNone(switchingTo) && Option.isSome(yield* Ref.get(startupRouteId));
-    const pending = replacement;
+    // A candidate can close between winning the probe and being adopted.
+    if (replacement !== undefined) retryingSetup = true;
+    if (replacementStatus(replacement) === "failed") yield* dropReplacement;
+    const adopting = replacement;
     const seamless = replacementReady;
-    if (pending !== undefined) {
-      retryingSetup = true;
-      yield* Effect.addFinalizer(() => closeReplacement(pending));
+    if (adopting !== undefined) {
+      yield* Effect.addFinalizer(() => closeReplacement(adopting));
       replacement = undefined;
       replacementReady = false;
     }
-    // One that already failed decides nothing, so this attempt connects afresh.
-    const adopting = replacementStatus(pending) === "failed" ? undefined : pending;
-    if (!seamless || adopting === undefined) {
+    if (!seamless) {
       yield* clearLease;
       if (adopting !== undefined) {
         yield* setState(
@@ -1739,7 +1735,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if (options?.rememberConnectedRoute !== undefined) {
       yield* options.rememberConnectedRoute(activeRouteId).pipe(Effect.forkIn(supervisorScope));
     }
-    if (usedStartupHint || adopting !== undefined) {
+    // A replacement already checked the higher-priority routes in parallel.
+    if (usedStartupHint) {
       yield* requestBetterRouteCheck(connectedLease);
     }
 
