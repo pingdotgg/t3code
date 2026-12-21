@@ -10,6 +10,7 @@ import {
   type FakeHost,
   type FakeHostOptions,
   makeFakeHost,
+  unaccounted,
 } from "@t3tools/client-runtime/testkit/FakeHost";
 import {
   type FakePlatform,
@@ -81,26 +82,28 @@ export interface PlayHost extends FakeServerOptions {
   readonly serverConfig?: FakeHostOptions["serverConfig"];
   /** Replaces the default capabilities: uploads, fresh context, worktree bootstrap, voice, peer links. */
   readonly capabilities?: FakeHostOptions["capabilities"];
-  /** Answers more of this server's RPCs and HTTP routes before the Play mounts. */
-  readonly setup?: (server: FakeServer) => void;
+  /**
+   * Sets the server's session and transport before the Play mounts, such as a session that needs
+   * pairing or a config held back. Replies are the `answers` option's.
+   */
+  readonly transport?: (host: FakeHost) => void;
 }
 
 /**
- * Requests no fake server answered fail the Play: a missing answer leaves the app waiting, which
- * reads as an element missing. A failing Play lists them beside its own error.
+ * What a fake server was asked and never accounted for fails the Play: a missing answer leaves
+ * the app waiting, which reads as an element missing. The list joins the Play's own failure, so
+ * a missing element is printed with the request that left it missing.
  */
-const failOnUnanswered = (hosts: ReadonlyArray<FakeHost>) =>
-  Effect.addFinalizer((exit) =>
+const failOnUnaccounted = (servers: ReadonlyArray<FakeServer>) =>
+  Effect.addFinalizer(() =>
     Effect.suspend(() => {
-      const unanswered = hosts.flatMap((host) => [
-        ...host.unansweredRequests.map((request) => `${host.environmentId}: ${request.tag}`),
-        ...host.unhandledHttpRequests.map(
-          (request) => `${host.environmentId}: HTTP ${request.method} ${request.pathname}`,
-        ),
+      const problems = servers.flatMap((server) => [
+        ...unaccounted(server.host),
+        ...server.misses.map((miss) => `${miss}, which the story never gave it nor asserted`),
       ]);
-      if (unanswered.length === 0) return Effect.void;
-      const message = `Requests the fake servers never answered:\n  ${unanswered.join("\n  ")}`;
-      return exit._tag === "Success" ? Effect.die(new Error(message)) : Effect.logError(message);
+      if (problems.length === 0) return Effect.void;
+      const message = `The fake servers were left with requests the story did not account for:\n  ${problems.join("\n  ")}\nGive the data in the server's options, or change a reply with \`answers\`.`;
+      return Effect.die(new Error(message));
     }),
   );
 
@@ -149,9 +152,8 @@ const makeServer = Effect.fn("PlayApp.makeServer")(function* (host: PlayHost) {
   });
   // A real server never mints an id twice, even across the visits a story reopens the page for.
   const idPrefix = (yield* (yield* SecureRandom.SecureRandom).uuidV4()).slice(0, 8);
-  const server = makeFakeServer(fake, { idPrefix, ...host });
-  host.setup?.(server);
-  return server;
+  host.transport?.(fake);
+  return makeFakeServer(fake, { idPrefix, ...host });
 }, Effect.provide(SecureRandom.layerWebCrypto));
 
 const servers = (options: PlayAppOptions) =>
@@ -163,7 +165,7 @@ const servers = (options: PlayAppOptions) =>
     });
     const saved = yield* Effect.forEach(options.saved ?? [], (host) => makeServer(host));
     const all = [primary, ...saved];
-    yield* failOnUnanswered(all.map((server) => server.host));
+    yield* failOnUnaccounted(all);
     const byOrigin = new Map<string, FakeHost>();
     for (const { host } of all) for (const origin of host.origins) byOrigin.set(origin, host);
     const relay = yield* makeFakeRelay(TEST_RELAY_URL);

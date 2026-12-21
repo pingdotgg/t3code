@@ -43,7 +43,6 @@ import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { reject } from "../testkit/FakeWire.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { thread, refusal } from "../testkit/FakeServer.ts";
 
@@ -168,7 +167,7 @@ it.effect.each([true, false])(
       yield* play.click(HtmlLocator.role("button", { name: "Attach files" }));
       yield* TestFiles.choose([original]);
       yield* play.expect(HtmlLocator.role("button", { name: "Remove shot.png" })).toExist();
-      const uploads = (yield* PlayServers).primary.uploads;
+      const uploads = (yield* PlayServers).primary.attachments.uploads;
       assert.strictEqual(uploads.length, 1);
       assert.strictEqual(uploads[0]?.size === original.size, !resize);
     }).pipe(Effect.scoped, Effect.provide(Layer.merge(playComposer(), TestFiles.layer)));
@@ -188,12 +187,14 @@ it.effect("a failed upload stays as its chip, and Send uploads it again", () => 
       .toBeAbsent();
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    assert.strictEqual(server.uploads.length, 2);
-    assert.strictEqual(server.messages()[0]?.attachments.length, 1);
+    assert.strictEqual(server.attachments.uploads.length, 2);
+    assert.strictEqual(server.commands.messages()[0]?.attachments.length, 1);
   }).pipe(
     // The first upload fails, as a dropped connection would; the retry goes through.
     Effect.provide(
-      playComposer({ upload: () => Effect.sync(() => (attempts++ === 0 ? 503 : 200)) }),
+      playComposer({
+        attachments: { upload: () => Effect.sync(() => (attempts++ === 0 ? 503 : 200)) },
+      }),
     ),
   );
 });
@@ -241,7 +242,7 @@ it.effect("a rewound file uploads again and goes with the send, not as unavailab
       },
     });
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
-    assert.strictEqual(server.uploads.length, 1);
+    assert.strictEqual(server.attachments.uploads.length, 1);
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     const [message] = yield* sentMessages;
     assert.deepStrictEqual(
@@ -279,14 +280,14 @@ it.effect(
     }).pipe(
       Effect.provide(
         playComposer({
-          setup: (server) =>
-            reject(
-              server.host,
-              WS_METHODS.assetsCreateUrl,
-              new AssetAttachmentNotFoundError({
-                resource: { _tag: "attachment", attachmentId: "upload-voice" },
-              }),
-            ),
+          answers: {
+            [WS_METHODS.assetsCreateUrl]: () =>
+              Effect.fail(
+                new AssetAttachmentNotFoundError({
+                  resource: { _tag: "attachment", attachmentId: "upload-voice" },
+                }),
+              ),
+          },
         }),
       ),
     ),
@@ -328,7 +329,7 @@ it.effect("a picked image keeps its uploaded bytes in the saved draft", () =>
         threadKey({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") }),
       ),
     );
-    const uploaded = server.uploads[0]?.attachmentId ?? "";
+    const uploaded = server.attachments.uploads[0]?.attachmentId ?? "";
     assert.match(draft.imageBytes?.[uploaded] ?? "", /^data:image\/png;base64,/);
   }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );
@@ -346,7 +347,10 @@ it.effect("a draft saved while its file was uploading reopens with that file to 
       Effect.scoped,
       // The upload never lands before the page reloads.
       Effect.provide(
-        composerApp({ url: "/threads/thread-1", primary: { upload: () => Effect.never } }),
+        composerApp({
+          url: "/threads/thread-1",
+          primary: { attachments: { upload: () => Effect.never } },
+        }),
       ),
     );
     yield* Effect.gen(function* () {
@@ -367,7 +371,7 @@ it.effect(
   "a draft saved while its image was uploading reopens with that image uploading again",
   () =>
     Effect.gen(function* () {
-      const held = { primary: { upload: () => Effect.never } } as const;
+      const held = { primary: { attachments: { upload: () => Effect.never } } } as const;
       const stored = yield* Effect.gen(function* () {
         const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
         // With text in the prompt the image gets its own chip, as in apps/web.
@@ -388,7 +392,7 @@ it.effect(
         const chip = (yield* editorChips).find((record) => record.title === "shot.png");
         assert.deepInclude(chip, { upload: "uploading" });
         assert.isNotNull(chip?.previewUrl ?? null);
-        assert.strictEqual(server.uploads.length, 1);
+        assert.strictEqual(server.attachments.uploads.length, 1);
       }).pipe(
         Effect.scoped,
         Effect.provide(composerApp({ url: "/threads/thread-1", storage: stored, ...held })),
@@ -421,10 +425,10 @@ it.effect("a drawing saved over a draft image takes its chip and is sent in its 
     yield* lightbox.saveEdit({ key: shot.id, file: pngFile("shot.png") });
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     const [message] = yield* sentMessages;
-    assert.strictEqual(server.uploads.length, 1);
+    assert.strictEqual(server.attachments.uploads.length, 1);
     assert.deepStrictEqual(
       message?.attachments.map((attachment) => attachment.id),
-      [server.uploads[0]?.attachmentId],
+      [server.attachments.uploads[0]?.attachmentId],
     );
   }).pipe(Effect.provide(playComposer())),
 );
@@ -447,7 +451,7 @@ it.effect("an image too large to compress does not take the last attachment slot
       new File(["notes"], "notes.txt", { type: "text/plain" }),
     ]);
     yield* TestClock.adjust("1 second");
-    assert.strictEqual(server.uploads.length, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
+    assert.strictEqual(server.attachments.uploads.length, PROVIDER_SEND_TURN_MAX_ATTACHMENTS);
     yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
   }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
 );
@@ -479,8 +483,10 @@ it.effect("a failed send comes back after what was typed since, its files too, a
   }).pipe(
     Effect.provide(
       playComposer({
-        dispatch: (command) =>
-          Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
+        commands: {
+          decide: (command) =>
+            Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
+        },
       }),
     ),
   );
@@ -526,7 +532,9 @@ it.effect(
       yield* play.expect(HtmlLocator.role("button", { name: "Preview shot.png" })).toExist();
       assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );
@@ -538,7 +546,7 @@ it.effect("an empty image is refused without a broken tile", () =>
     yield* TestClock.adjust("1 second");
     yield* play.expect(Locator.text("'empty.png' could not be read as an image.")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: "Preview empty.png" })).toBeAbsent();
-    assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+    assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 0);
     assert.deepStrictEqual(yield* editorChips, []);
   }).pipe(Effect.provide(playComposer())),
 );
@@ -552,13 +560,13 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("See notes "));
       yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
       yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
-      assert.lengthOf(server.uploads, 1);
+      assert.lengthOf(server.attachments.uploads, 1);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       yield* play.expect(Locator.text("Retry or remove failed uploads before sending.")).toExist();
-      assert.lengthOf(server.uploads, 2);
-      assert.lengthOf(server.messages(), 0);
+      assert.lengthOf(server.attachments.uploads, 2);
+      assert.lengthOf(server.commands.messages(), 0);
       assert.isTrue((yield* editorValue).startsWith("See notes"));
-    }).pipe(Effect.provide(playComposer({ upload: () => Effect.succeed(503) }))),
+    }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.succeed(503) } }))),
 );
 
 it.effect(
@@ -576,17 +584,19 @@ it.effect(
       assert.isTrue(play.root.emitted.some((event) => event._tag === "SentPrompt"));
       assert.strictEqual(yield* editorValue, "");
       yield* expectDraft(play, "");
-      assert.lengthOf(server.messages(), 0);
+      assert.lengthOf(server.commands.messages(), 0);
       yield* Deferred.succeed(uploaded, undefined);
       yield* play.expect(HtmlLocator.label("Message")).toExist();
-      const [sent] = server.messages();
+      const [sent] = server.commands.messages();
       assert.deepStrictEqual(
         sent?.attachments.map((attachment) => attachment.name),
         ["notes.txt"],
       );
       assert.match(sent?.text ?? "", /^Ship it \[notes\.txt\]/);
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );
@@ -611,7 +621,11 @@ it.effect(
         (yield* editorChips).map((chip) => chip.title),
         ["notes.txt"],
       );
-    }).pipe(Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(failed), 500) })));
+    }).pipe(
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(failed), 500) } }),
+      ),
+    );
   },
 );
 
@@ -630,8 +644,8 @@ it.effect("removing a file while it uploads lets a draft's held send go without 
       play.root.emitted.filter((event) => event._tag === "SubmittedPrompt"),
       [ComposerEvents.SubmittedPrompt({ text: "Ship it" })],
     );
-    assert.lengthOf(server.uploads, 1);
-  }).pipe(Effect.provide(playComposer({ upload: () => Effect.never }))),
+    assert.lengthOf(server.attachments.uploads, 1);
+  }).pipe(Effect.provide(playComposer({ attachments: { upload: () => Effect.never } }))),
 );
 
 it.effect(
@@ -650,7 +664,9 @@ it.effect(
       const gallery = Option.getOrThrow(yield* Stream.runHead(lightbox.galleries));
       assert.match(gallery.items[0]?.src ?? "", /^blob:/);
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );
@@ -673,7 +689,10 @@ it.effect(
     }).pipe(
       Effect.provide(
         Layer.merge(
-          composerApp({ url: "/local/thread-1", primary: { upload: () => Effect.never } }),
+          composerApp({
+            url: "/local/thread-1",
+            primary: { attachments: { upload: () => Effect.never } },
+          }),
           TestMediaQueries.layer,
         ),
       ),
@@ -744,14 +763,14 @@ it.effect(
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       // The held file's bytes are unknown, so nothing can show the picks repeat it.
       assert.deepStrictEqual(
-        servers.primary.uploads.map((upload) => upload.size).toSorted(),
+        servers.primary.attachments.uploads.map((upload) => upload.size).toSorted(),
         [10, 5, 5],
       );
       yield* Deferred.succeed(imported, undefined);
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       // The pasted chip's notes.txt, read from the laptop, uploads as its own copy.
       assert.deepStrictEqual(
-        servers.primary.uploads.map((upload) => upload.size).toSorted(),
+        servers.primary.attachments.uploads.map((upload) => upload.size).toSorted(),
         [10, 5, 5, 5],
       );
     }).pipe(
@@ -779,7 +798,7 @@ it.effect(
       yield* TestFiles.choose([notes("hello"), notes("world")]);
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = servers.primary.messages();
+      const [sent] = servers.primary.commands.messages();
       // The copy with the held bytes goes once; the edit with new bytes goes too.
       assert.lengthOf(sent?.attachments ?? [], 2);
     }).pipe(Effect.provide(Layer.merge(playComposer(), TestFiles.layer))),
@@ -801,7 +820,7 @@ it.effect(
       );
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = servers.primary.messages();
+      const [sent] = servers.primary.commands.messages();
       const attachmentIds = (sent?.attachments ?? []).map((attachment) => attachment.id);
       // The same bytes point at the file already attached; the edit is its own attachment.
       assert.lengthOf(attachmentIds, 2);
@@ -826,7 +845,7 @@ it.effect(
       yield* TestClock.adjust("1 second");
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = servers.primary.messages();
+      const [sent] = servers.primary.commands.messages();
       assert.lengthOf(sent?.attachments ?? [], 1);
     }).pipe(Effect.provide(laptopHolding({ "att-1": ONE_PIXEL_PNG }))),
 );
@@ -868,7 +887,7 @@ it.effect("a side chat's generated title starts from its message, or names its p
     yield* play.mounted(MountPromptEditor, edited(`/side ${yield* editorValue}`));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
     assert.deepStrictEqual(
-      server.messages().map((message) => message.titleSeed),
+      server.commands.messages().map((message) => message.titleSeed),
       ["Why this way?", "Attached image"],
     );
   }).pipe(Effect.provide(playComposer())),
@@ -892,7 +911,7 @@ it.effect(
       // The folded paste's chip is deleted from the text; its file stays attached.
       yield* play.mounted(MountPromptEditor, edited(""));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = server.messages();
+      const [sent] = server.commands.messages();
       assert.strictEqual(sent?.text, ATTACHMENT_ONLY_BOOTSTRAP_PROMPT);
       const [image, pasted] = sent?.attachments ?? [];
       assert.isDefined(image);
@@ -934,12 +953,12 @@ it.effect("a reloaded draft still holds the terminal excerpt and thread its chip
       });
       yield* TestClock.adjust("300 millis");
       return yield* storedLocally;
-    }).pipe(Effect.scoped, Effect.provide(playComposer({ threads })));
+    }).pipe(Effect.scoped, Effect.provide(playComposer({ shell: { threads: threads } })));
     yield* Effect.gen(function* () {
       const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
       yield* play.mounted(MountPromptEditor, edited(`${yield* editorValue}see`));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = (yield* PlayServers).primary.messages();
+      const [sent] = (yield* PlayServers).primary.commands.messages();
       assert.sameMembers(sent?.context?.records.map((record) => record.kind) ?? [], [
         "terminal",
         "thread",
@@ -947,7 +966,11 @@ it.effect("a reloaded draft still holds the terminal excerpt and thread its chip
     }).pipe(
       Effect.scoped,
       Effect.provide(
-        composerApp({ url: "/threads/thread-1", storage: stored, primary: { threads } }),
+        composerApp({
+          url: "/threads/thread-1",
+          storage: stored,
+          primary: { shell: { threads: threads } },
+        }),
       ),
     );
   }),

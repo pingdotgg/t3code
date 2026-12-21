@@ -869,7 +869,7 @@ it.effect("a model that hears audio gets a recorded voice note attached, as apps
     yield* play.click(HtmlLocator.role("button", { name: "Stop voice input" }));
     yield* play.expect(startVoice).toBeAbsent();
     assert.match(yield* editorValue, /^\[Voice\]\(t3-context:/);
-    assert.lengthOf(server.uploads, 1);
+    assert.lengthOf(server.attachments.uploads, 1);
     assert.lengthOf(server.voice.transcriptions, 0);
   }).pipe(Effect.provide(playComposerHearingAudio)),
 );

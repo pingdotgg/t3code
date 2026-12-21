@@ -406,11 +406,13 @@ it.effect(
     }).pipe(
       Effect.provide(
         playComposer({
-          threads: [
-            thread({ id: "thread-1", projectId: "proj-1" }),
-            thread({ id: "thread-notes", projectId: "proj-1", title: "Release notes" }),
-            thread({ id: "thread-relay", projectId: "proj-1", title: "Relay fix" }),
-          ],
+          shell: {
+            threads: [
+              thread({ id: "thread-1", projectId: "proj-1" }),
+              thread({ id: "thread-notes", projectId: "proj-1", title: "Release notes" }),
+              thread({ id: "thread-relay", projectId: "proj-1", title: "Relay fix" }),
+            ],
+          },
         }),
       ),
     ),
@@ -443,12 +445,14 @@ it.effect(
       });
       assert.deepStrictEqual(
         answered?.attachments["db"]?.map(({ id }) => id),
-        [server.uploads[0]?.attachmentId],
+        [server.attachments.uploads[0]?.attachmentId],
       );
       yield* TestClock.adjust("300 millis");
       assert.strictEqual(yield* threadDraftText, "");
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );
@@ -467,7 +471,7 @@ it.effect("a question refuses files while it cannot take them, as apps/web", () 
     });
     yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
     yield* play.expect(Locator.text("This question cannot accept attachments.")).toExist();
-    assert.strictEqual((yield* PlayServers).primary.uploads.length, 0);
+    assert.strictEqual((yield* PlayServers).primary.attachments.uploads.length, 0);
   }).pipe(Effect.provide(playComposer())),
 );
 
@@ -476,10 +480,10 @@ it.effect("a question refuses files until the server's config says whether answe
     const play = yield* HtmlPlay.make(HostedComposer, askedProps);
     yield* play.drop(surface, { files: [new File(["hi"], "notes.txt")] });
     yield* play.expect(Locator.text("This question cannot accept attachments.")).toExist();
-    assert.strictEqual((yield* PlayServers).primary.uploads.length, 0);
+    assert.strictEqual((yield* PlayServers).primary.attachments.uploads.length, 0);
   }).pipe(
     Effect.provide(
-      playComposer({ setup: (server) => server.host.setDeferInitialConfig(Deferred.makeUnsafe()) }),
+      playComposer({ transport: (host) => host.setDeferInitialConfig(Deferred.makeUnsafe()) }),
     ),
   ),
 );
@@ -543,7 +547,9 @@ it.effect(
       assert.isTrue(Option.isNone(yield* api.loadDraft(key)));
       yield* play.expect(Locator.text("shade.sql")).toExist();
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );
@@ -711,7 +717,7 @@ it.effect(
       const [answered] = answeredQuestions(play);
       assert.deepStrictEqual(answered?.answers, { db: "Postgres", tests: ["unit"] });
       assert.deepStrictEqual(answerFiles(play), []);
-      assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+      assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 0);
     }).pipe(
       Effect.provide(laptopHolding({ one: Effect.as(Deferred.await(downloaded), ONE_PIXEL_PNG) })),
     );
@@ -775,7 +781,9 @@ it.effect(
       yield* play.expect(Locator.text("Which suites?")).toExist();
       assert.isFalse(play.root.emitted.some((event) => event._tag === "SubmittedPrompt"));
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );
@@ -807,7 +815,9 @@ it.effect(
       yield* play.click(HtmlLocator.role("button", { name: "Submit" }));
       assert.deepStrictEqual(answerFiles(play), ["shot.png"]);
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );

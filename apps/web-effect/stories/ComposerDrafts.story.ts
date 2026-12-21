@@ -35,7 +35,6 @@ import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerI
 import { terminalContextRecord } from "../src/components/terminal/terminalContext.ts";
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { answer } from "../testkit/FakeWire.ts";
 import { thread, refusal } from "../testkit/FakeServer.ts";
 
 import {
@@ -118,7 +117,7 @@ it.effect("a send the server refuses puts its text back into the empty draft", (
   }).pipe(
     Effect.provide(
       playComposer({
-        dispatch: (command) => Effect.fail(refusal(command, "offline")),
+        commands: { decide: (command) => Effect.fail(refusal(command, "offline")) },
       }),
     ),
   ),
@@ -491,14 +490,20 @@ it.effect("/feedback on Codex uploads the session and shows the feedback thread 
   }).pipe(
     Effect.provide(
       playComposer({
-        threads: [
-          thread({ id: "thread-1", projectId: "proj-1", activeProviderThreadId: "codex-thread-1" }),
-        ],
-        setup: (server) => {
-          answer(server.host, WS_METHODS.providerUploadFeedback, (request) => {
+        shell: {
+          threads: [
+            thread({
+              id: "thread-1",
+              projectId: "proj-1",
+              activeProviderThreadId: "codex-thread-1",
+            }),
+          ],
+        },
+        answers: {
+          [WS_METHODS.providerUploadFeedback]: (request) => {
             uploads.push(request);
             return { feedbackId: "feedback-1" };
-          });
+          },
         },
       }),
     ),
@@ -555,7 +560,7 @@ it.effect(
         play,
         `Use OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it) `,
       );
-      assert.deepStrictEqual(server.storedSecrets, [
+      assert.deepStrictEqual(server.secrets.stored, [
         { threadId: ThreadId.make("thread-1"), value: key },
       ]);
     }).pipe(Effect.provide(playComposer()));
@@ -604,7 +609,7 @@ it.effect(
         )
         .toExist();
       yield* play.expect(Locator.text(key)).toBeAbsent();
-      assert.deepStrictEqual(server.storedSecrets, [
+      assert.deepStrictEqual(server.secrets.stored, [
         { threadId: ThreadId.make("thread-1"), value: key },
       ]);
       // The saved key's file is on this machine, so its stash entry restores only here.
@@ -825,7 +830,7 @@ it.effect("a standalone command that fails says so and leaves the draft", () =>
   }).pipe(
     Effect.provide(
       playComposer({
-        dispatch: (command) => Effect.fail(refusal(command, "offline")),
+        commands: { decide: (command) => Effect.fail(refusal(command, "offline")) },
       }),
     ),
   ),
@@ -934,8 +939,12 @@ it.effect(
     }).pipe(
       Effect.provide(
         playComposer({
-          dispatch: (command) =>
-            Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
+          commands: {
+            decide: (command) =>
+              Deferred.await(refused).pipe(
+                Effect.andThen(Effect.fail(refusal(command, "offline"))),
+              ),
+          },
         }),
       ),
     );
@@ -956,7 +965,7 @@ it.effect("a stashed prompt keeps the context its chips cite, and brings it back
       HtmlLocator.role("button", { name: /^Restore stashed prompt: Look at this/ }),
     );
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    const [sent] = (yield* PlayServers).primary.messages();
+    const [sent] = (yield* PlayServers).primary.commands.messages();
     assert.deepStrictEqual(sent?.context?.records, [BUILD_FAILURE]);
   }).pipe(Effect.provide(playComposer())),
 );
@@ -1131,10 +1140,12 @@ it.effect(
       // A page kept for back navigation drops the copy once the send is over.
       yield* Deferred.succeed(uploaded, undefined);
       yield* play.expect(HtmlLocator.label("Message")).toExist();
-      assert.lengthOf((yield* PlayServers).primary.messages(), 1);
+      assert.lengthOf((yield* PlayServers).primary.commands.messages(), 1);
       assert.strictEqual(yield* savedDraft, null);
     }).pipe(
-      Effect.provide(playComposer({ upload: () => Effect.as(Deferred.await(uploaded), 200) })),
+      Effect.provide(
+        playComposer({ attachments: { upload: () => Effect.as(Deferred.await(uploaded), 200) } }),
+      ),
     );
   },
 );

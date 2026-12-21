@@ -41,17 +41,13 @@ import { I18n } from "../src/i18n/I18n.ts";
 import {
   makePlayApp,
   type PlayAppOptions,
+  type PlayHost,
   PlayServers,
   PRIMARY_ENVIRONMENT_ID,
 } from "./PlayApp.ts";
 import * as FakeMicrophone from "./FakeMicrophone.ts";
-import {
-  CODEX_ENCODED,
-  type FakeServer,
-  type FakeServerOptions,
-  provider,
-  replay,
-} from "./FakeServer.ts";
+import { CODEX_ENCODED, provider, replay } from "./FakeServer.ts";
+import type { AttachmentsOptions } from "./server/Attachments.ts";
 
 const HostMessage = UiSchema.TaggedEnum({ Forwarded: { event: ComposerEvents } });
 
@@ -171,12 +167,13 @@ export const editorValue = Effect.map(TestHost.TestHost, (test) => {
 export const LAPTOP = EnvironmentId.make("laptop");
 
 /** The real composer services over a fake server that serves `proj-1` with `thread-1`. */
-export const playComposer = (
-  server: FakeServerOptions & { readonly setup?: (server: FakeServer) => void } = {},
-) => composerApp({ url: "/threads/thread-1", primary: server });
+export const playComposer = (server: Omit<PlayHost, "environmentId"> = {}) =>
+  composerApp({ url: "/threads/thread-1", primary: server });
 
 /** The messages the composer dispatched to its server, in order. */
-export const sentMessages = Effect.map(PlayServers, (servers) => servers.primary.messages());
+export const sentMessages = Effect.map(PlayServers, (servers) =>
+  servers.primary.commands.messages(),
+);
 
 export const threadComposerProps = {
   threadId: ThreadId.make("thread-1"),
@@ -292,7 +289,7 @@ export const scanLog = () => new File(["log"], "scan.log", { type: "text/plain" 
 export const withoutUploads = { capabilities: { repositoryIdentity: true } };
 /** The orchestration commands the composer dispatched, by type, in order. */
 export const commandTypes = Effect.map(PlayServers, (servers) =>
-  servers.primary.commands.map((command) => command.type),
+  servers.primary.commands.log.map((command) => command.type),
 );
 
 // Context copied from a message on the laptop: a picture and a terminal excerpt, with their chips.
@@ -316,10 +313,10 @@ export const pastedFrom = (
   context: { version: 1, source: { environmentId: source }, records },
   selection: { start: draft.length, end: draft.length },
 });
-export const laptopHolding = (attachments: NonNullable<FakeServerOptions["attachments"]>) =>
+export const laptopHolding = (held: NonNullable<AttachmentsOptions["held"]>) =>
   composerApp({
     url: "/threads/thread-1",
-    saved: [{ environmentId: LAPTOP, label: "Laptop", attachments }],
+    saved: [{ environmentId: LAPTOP, label: "Laptop", attachments: { held } }],
   });
 
 export const longPaste = (): PromptEditorEvent => ({

@@ -12,6 +12,7 @@ import {
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
 } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -285,6 +286,12 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   abortedHttpCount: 0,
 });
 
+/** A handler that died while answering `request`. */
+export interface FakeHostFault {
+  readonly request: string;
+  readonly defect: string;
+}
+
 export interface FakeHostOptions {
   readonly environmentId: EnvironmentId;
   readonly label?: string;
@@ -327,7 +334,17 @@ export interface FakeHost {
   /** Requests no handler answered, in arrival order; a test reads them to find a missing answer. */
   readonly unansweredRequests: Array<FakeRpcRequestFrame>;
   /** HTTP requests no route or handler served; they got a 404. */
-  readonly unhandledHttpRequests: Array<{ readonly method: string; readonly pathname: string }>;
+  readonly unhandledHttpRequests: Array<{
+    readonly method: string;
+    readonly pathname: string;
+    readonly search: string;
+    readonly body: string | null;
+  }>;
+  /**
+   * Handlers that died instead of answering, in arrival order. The request was answered as a
+   * crashed server answers it (a defect, or a 500) so the client does not wait forever.
+   */
+  readonly faults: Array<FakeHostFault>;
   descriptor: ExecutionEnvironmentDescriptor;
   serverConfig: ServerConfigType;
   readonly endpointBehavior: (origin?: string) => HostEndpointBehavior;
@@ -564,6 +581,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   const revokedPairingLinks: Array<string> = [];
   const unansweredRequests: Array<FakeRpcRequestFrame> = [];
   const unhandledHttpRequests: FakeHost["unhandledHttpRequests"] = [];
+  const faults: Array<FakeHostFault> = [];
   const customHttpHandlers = new Map<string, HostHttpHandler>();
   const customHttpPatternHandlers = new Map<
     string,
@@ -651,14 +669,22 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         return yield* new FakeHostNetworkError({ message: "Failed to fetch" });
       }
 
-      const custom = customHttpHandlers.get(url.pathname);
+      const custom =
+        customHttpHandlers.get(url.pathname) ??
+        [...customHttpPatternHandlers.values()].find((entry) => entry.match(url.pathname))?.handler;
       if (custom !== undefined) {
-        return yield* custom({ url, method, headers, body, bytes, signal: undefined });
-      }
-      for (const entry of customHttpPatternHandlers.values()) {
-        if (entry.match(url.pathname)) {
-          return yield* entry.handler({ url, method, headers, body, bytes, signal: undefined });
-        }
+        return yield* custom({ url, method, headers, body, bytes, signal: undefined }).pipe(
+          Effect.catchCause((cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+            faults.push({
+              request: `HTTP ${method} ${url.pathname}${url.search}`,
+              defect: Cause.pretty(cause),
+            });
+            return Effect.succeed(
+              new Response(`the fake handler for ${url.pathname} died`, { status: 500 }),
+            );
+          }),
+        );
       }
 
       if (url.pathname === "/.well-known/t3/environment") {
@@ -806,7 +832,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         return Response.json({ revoked: true });
       }
 
-      unhandledHttpRequests.push({ method, pathname: url.pathname });
+      unhandledHttpRequests.push({ method, pathname: url.pathname, search: url.search, body });
       return new Response(`Unhandled FakeHost path: ${url.pathname}`, { status: 404 });
     });
 
@@ -895,6 +921,16 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       socketMap.set(reqKey, entry);
       const outer = Effect.runForkWith(services)(
         custom({ socket, request: frame, interrupted }).pipe(
+          Effect.catchCause((cause) => {
+            if (Cause.hasInterruptsOnly(cause)) return Effect.failCause(cause);
+            faults.push({
+              request: `RPC ${frame.tag} ${JSON.stringify(frame.payload)}`,
+              defect: Cause.pretty(cause),
+            });
+            return Effect.sync(() =>
+              socket.sendExitDie(frame.id, `the fake handler for ${frame.tag} died`),
+            );
+          }),
           Effect.ensuring(
             Effect.sync(() => {
               if (activeRpcRequests.get(socket)?.get(reqKey) === entry) {
@@ -1047,6 +1083,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     revokedPairingLinks,
     unansweredRequests,
     unhandledHttpRequests,
+    faults,
     get descriptor() {
       return descriptor;
     },
@@ -1138,3 +1175,29 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
   return host;
 });
+
+const clip = (text: string) => (text.length > 400 ? `${text.slice(0, 400)}…` : text);
+
+/**
+ * What `host` was asked and never accounted for, one line each, naming the host and the request
+ * as it arrived: RPCs and HTTP requests nothing answered, and handlers that died.
+ */
+export const unaccounted = (host: FakeHost): ReadonlyArray<string> => {
+  const at = `${host.environmentId} (${host.httpBaseUrl})`;
+  return [
+    ...host.unansweredRequests.map(
+      (request) =>
+        `${at}: unanswered RPC ${request.tag} ${clip(JSON.stringify(request.payload) ?? "")}`,
+    ),
+    ...host.unhandledHttpRequests.map(
+      (request) =>
+        `${at}: unhandled HTTP ${request.method} ${request.pathname}${request.search}${
+          request.body === null ? "" : ` ${clip(request.body)}`
+        }`,
+    ),
+    ...host.faults.map(
+      (fault) =>
+        `${at}: ${clip(fault.request)} died:\n    ${fault.defect.split("\n").slice(0, 6).join("\n    ")}`,
+    ),
+  ];
+};

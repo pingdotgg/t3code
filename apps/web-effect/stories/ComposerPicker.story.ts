@@ -20,8 +20,7 @@ import { MountPromptEditor } from "../src/components/composer/promptEditor/Promp
 import { MeasurePermissionsFit } from "../src/components/composer/permissionsFit.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { answer } from "../testkit/FakeWire.ts";
-import { CODEX_ENCODED, codex, type FakeServer, provider, replay } from "../testkit/FakeServer.ts";
+import { CODEX_ENCODED, codex, type FakeAnswers, provider, replay } from "../testkit/FakeServer.ts";
 
 import {
   HostedComposer,
@@ -65,16 +64,12 @@ const codexWithLimits = (usageLimits: boolean, resetCredits = 0) =>
       : {}),
   });
 
-const usageLimitsComposer = (
-  usageLimits: boolean,
-  resetCredits = 0,
-  setup?: (server: FakeServer) => void,
-) =>
+const usageLimitsComposer = (usageLimits: boolean, resetCredits = 0, answers: FakeAnswers = {}) =>
   composerApp({
     url: "/threads/thread-1",
     primary: {
       serverConfig: { providers: [replay, codexWithLimits(usageLimits, resetCredits)] },
-      ...(setup === undefined ? {} : { setup }),
+      answers,
     },
   });
 
@@ -294,8 +289,8 @@ it.effect("a banked reset credit is spent from the usage limits after confirming
     yield* play.expect(Locator.text("Reset applied. Your windows have cleared.")).toExist();
   }).pipe(
     Effect.provide(
-      usageLimitsComposer(true, 1, (server) => {
-        answer(server.host, WS_METHODS.providerConsumeResetCredit, () => ({ outcome: "reset" }));
+      usageLimitsComposer(true, 1, {
+        [WS_METHODS.providerConsumeResetCredit]: () => ({ outcome: "reset" }),
       }),
     ),
   ),
@@ -422,11 +417,12 @@ it.effect(
     }).pipe(
       Effect.provide(
         playComposer({
-          setup: (server) =>
-            answer(server.host, WS_METHODS.serverGetProviderRuntimeModeLimits, (request) => {
+          answers: {
+            [WS_METHODS.serverGetProviderRuntimeModeLimits]: (request) => {
               asked.push(request);
               return { limits: [{ mode: "auto", reason: "user-settings" }] };
-            }),
+            },
+          },
         }),
       ),
     );
@@ -522,7 +518,7 @@ it.effect(
         "message.dispatch",
       ]);
       const server = (yield* PlayServers).primary;
-      const [sent] = server.messages();
+      const [sent] = server.commands.messages();
       assert.strictEqual(sent?.text, "/goal resume");
       assert.deepStrictEqual(sent?.modelSelection?.options, [
         { id: "reasoningEffort", value: "high" },

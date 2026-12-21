@@ -1,5 +1,5 @@
 import { WsRpcGroup } from "@t3tools/contracts";
-import type { FakeHost, FakeWebSocket } from "@t3tools/client-runtime/testkit/FakeHost";
+import type { FakeHost, FakeWebSocket } from "./FakeHost.ts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { Rpc, RpcGroup } from "effect/rpc";
@@ -68,14 +68,6 @@ export const answer = <T extends WsTag>(
     );
   });
   return received;
-};
-
-/** Fails a unary RPC on `host` with one of its declared errors. */
-export const reject = <T extends WsTag>(host: FakeHost, tag: T, error: unknown) => {
-  const { encodeError } = codecs(tag);
-  host.setRpcHandler(tag, ({ socket, request }) =>
-    Effect.sync(() => socket.sendExitFail(request.id, encodeError(error))),
-  );
 };
 
 export interface WsSubscription<T extends WsTag> {

@@ -5,7 +5,6 @@ import {
   type DesktopSnapShotEvent,
   OrchestrationV2ThreadShell,
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
-  WS_METHODS,
   ThreadId,
 } from "@t3tools/contracts";
 import { Router } from "effect/ui";
@@ -37,9 +36,8 @@ import { THREAD_DRAG_TYPE, THREADS_DRAG_TYPE } from "../src/components/sidebar/S
 import * as ComposerApi from "../src/services/ComposerApi.ts";
 import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
 import { PlayDevice, PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { answer } from "../testkit/FakeWire.ts";
 import { storedLocally } from "../testkit/FakeBrowser.ts";
-import { type FakeServer } from "../testkit/FakeServer.ts";
+import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
 
 import {
   COPIED_SHOT,
@@ -106,8 +104,8 @@ const linkedWork = linkedThreadShell("thread-9", "Linked work");
 const playComposerLinkedTo = (threads: ReadonlyArray<OrchestrationV2ThreadShell>) =>
   composerApp({
     url: "/threads/thread-1",
-    primary: { peerLinks: [{ environmentId: LAPTOP, label: "Laptop" }] },
-    saved: [{ environmentId: LAPTOP, label: "Laptop", threads }],
+    primary: { connections: { peerLinks: [{ environmentId: LAPTOP, label: "Laptop" }] } },
+    saved: [{ environmentId: LAPTOP, label: "Laptop", shell: { threads: threads } }],
   });
 
 const caretAt = (value: string, cursor: number, selectionEnd?: number): PromptEditorEvent => ({
@@ -117,10 +115,9 @@ const caretAt = (value: string, cursor: number, selectionEnd?: number): PromptEd
   textChanged: false,
   ...(selectionEnd === undefined ? {} : { selectionEnd }),
 });
-const limitedToSupervised = (server: FakeServer) =>
-  answer(server.host, WS_METHODS.serverGetProviderRuntimeModeLimits, () => ({
-    limits: [{ mode: "full-access", reason: "managed-settings" }],
-  }));
+const limitedToSupervised = {
+  runtimeModeLimits: [{ mode: "full-access", reason: "managed-settings" }],
+} as const;
 
 // A file the agent could not otherwise get: past the usual cap, which a server with room still takes.
 const dump = () => new File([new Uint8Array(PROVIDER_SEND_TURN_MAX_FILE_BYTES + 1)], "dump.bin");
@@ -311,7 +308,7 @@ it.effect("a reloaded draft's image goes up again on the new machine from its ke
     });
     yield* HtmlPlay.make(HostedComposer, draftComposerProps(LAPTOP));
     assert.deepStrictEqual(
-      laptop?.uploads.map((upload) => upload.contentType),
+      laptop?.attachments.uploads.map((upload) => upload.contentType),
       ["image/png"],
     );
   }).pipe(
@@ -353,12 +350,12 @@ it.effect(
           (attachment) => attachment.name === "local.txt",
         );
         assert.isDefined(local);
-        assert.strictEqual(servers.primary.uploads.length, 1);
+        assert.strictEqual(servers.primary.attachments.uploads.length, 1);
 
         play.root.setProps(draftComposerProps(LAPTOP));
         yield* play.expect(HtmlLocator.label("Message")).toExist();
         assert.deepStrictEqual(
-          laptop?.uploads.map((upload) => upload.size),
+          laptop?.attachments.uploads.map((upload) => upload.size),
           [new File(["data"], "local.txt").size],
         );
         assert.deepInclude(
@@ -372,7 +369,7 @@ it.effect(
         yield* TestClock.adjust("300 millis");
         const back = Option.getOrThrow(yield* api.loadDraft("draft:draft-1"));
         assert.deepInclude(back.attachments, local);
-        assert.strictEqual(servers.primary.uploads.length, 1);
+        assert.strictEqual(servers.primary.attachments.uploads.length, 1);
       }).pipe(
         Effect.scoped,
         Effect.provide(
@@ -399,7 +396,7 @@ it.effect(
       yield* play.drop(surface, { files: [scanLog()] });
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       assert.strictEqual(yield* editorValue, "See [scan.log](/Users/me/scan.log) and");
-      assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+      assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 0);
     }).pipe(
       Effect.provide(
         Layer.merge(
@@ -433,7 +430,7 @@ it.effect.each([
         Layer.merge(
           composerApp({
             url: "/threads/thread-1",
-            primary: { ...withoutUploads, ...(limited ? { setup: limitedToSupervised } : {}) },
+            primary: { ...withoutUploads, ...(limited ? { settings: limitedToSupervised } : {}) },
             ...onThisComputer(SCAN_LOG),
           }),
           TestFiles.layer,
@@ -478,7 +475,7 @@ it.effect(
       yield* play.drop(surface, { files: [dump()] });
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       assert.strictEqual(yield* editorValue, "[dump.bin](/Users/me/dump.bin) ");
-      assert.lengthOf((yield* PlayServers).primary.uploads, 0);
+      assert.lengthOf((yield* PlayServers).primary.attachments.uploads, 0);
     }).pipe(
       Effect.provide(
         composerApp({
@@ -507,7 +504,7 @@ it.effect(
         (yield* editorChips).map((chip) => chip.title),
         ["dump.bin"],
       );
-      assert.lengthOf((yield* PlayServers).byId.get(LAPTOP)?.uploads ?? [], 1);
+      assert.lengthOf((yield* PlayServers).byId.get(LAPTOP)?.attachments.uploads ?? [], 1);
     }).pipe(
       Effect.provide(
         composerApp({
@@ -547,7 +544,7 @@ it.effect(
       const [attachment] = saved.attachments;
       assert.match(saved.imageBytes?.[attachment!.id] ?? "", /^data:image\/png;base64,/);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = server.messages();
+      const [sent] = server.commands.messages();
       assert.deepStrictEqual(
         sent?.attachments.map((sentAttachment) => sentAttachment.id),
         [attachment!.id],
@@ -587,11 +584,11 @@ it.effect(
       yield* TestClock.adjust("1 second");
       yield* play.expect(HtmlLocator.label("Message")).toExist();
       assert.match(yield* editorValue, /^Hi !\[shot\.png\]\([^)]+\) and \[Terminal 1 line 3\]/);
-      assert.deepStrictEqual(servers.byId.get(LAPTOP)?.assetReads, ["att-1"]);
+      assert.deepStrictEqual(servers.byId.get(LAPTOP)?.attachments.assetReads, ["att-1"]);
       // Read from the laptop, the picture is attached again on this thread's machine.
-      assert.lengthOf(servers.primary.uploads, 1);
+      assert.lengthOf(servers.primary.attachments.uploads, 1);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = servers.primary.messages();
+      const [sent] = servers.primary.commands.messages();
       assert.deepStrictEqual(
         sent?.context?.records.map((record) => record.kind),
         ["image", "terminal"],
@@ -609,7 +606,7 @@ it.effect(
       const record = environmentContextRecord(LAPTOP, "Laptop");
       assert.strictEqual(yield* editorValue, `work on ${formatComposerContextReference(record)} `);
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      const [sent] = (yield* PlayServers).primary.messages();
+      const [sent] = (yield* PlayServers).primary.commands.messages();
       assert.deepInclude(sent?.context?.records[0], { kind: "environment", environmentId: LAPTOP });
     }).pipe(Effect.provide(playComposerLinkedTo([]))),
 );
@@ -627,7 +624,7 @@ it.effect("`@` offers no machines where the composer's environment offers no lin
         url: "/threads/thread-1",
         primary: {
           capabilities: { repositoryIdentity: true },
-          peerLinks: [{ environmentId: LAPTOP, label: "Laptop" }],
+          connections: { peerLinks: [{ environmentId: LAPTOP, label: "Laptop" }] },
         },
       }),
     ),
@@ -661,8 +658,7 @@ it.effect("disconnecting a machine that stayed unreachable hides its threads and
 );
 
 // A session the page's server wants paired; the desktop app authorizes its shell with a bearer.
-const needsPairing = (server: FakeServer) =>
-  server.host.setSessionOverride({ authenticated: false });
+const needsPairing = (host: FakeHost) => host.setSessionOverride({ authenticated: false });
 const sessionChecks = Effect.map(
   PlayServers,
   (servers) =>
@@ -690,7 +686,7 @@ it.effect.each([
       Effect.provide(
         Layer.merge(
           composerApp({
-            primary: { setup: needsPairing },
+            primary: { transport: needsPairing },
             ...(desktop
               ? {
                   desktop: {

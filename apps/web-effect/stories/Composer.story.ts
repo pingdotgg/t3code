@@ -44,7 +44,6 @@ import { Confirmations } from "../src/ui/Confirmations.ts";
 import { TrackCitationSource } from "../src/components/composer/ComposerCitations.ts";
 import { I18n } from "../src/i18n/I18n.ts";
 import { PlayServers, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
-import { answer, reject } from "../testkit/FakeWire.ts";
 import {
   CLEAN_MAIN_CHECKOUT,
   CODEX_ENCODED,
@@ -205,7 +204,10 @@ it.effect("a phone's resting composer shows an offered prompt suggestion [#49796
       .toHaveText("Run the tests");
   }).pipe(
     Effect.provide(
-      Layer.merge(playComposer({ suggestion: "Run the tests" }), TestMediaQueries.layer),
+      Layer.merge(
+        playComposer({ threads: { suggestion: "Run the tests" } }),
+        TestMediaQueries.layer,
+      ),
     ),
   ),
 );
@@ -317,17 +319,24 @@ it.effect("new thread starts one worktree thread per chosen model and opens the 
     yield* play.mounted(MountPromptEditor, submitRequested(1, "Ship the composer"));
 
     assert.deepStrictEqual(
-      server.launches.map((input) => [input.modelSelection.model, input.workspaceStrategy?.type]),
+      server.commands.launches.map((input) => [
+        input.modelSelection.model,
+        input.workspaceStrategy?.type,
+      ]),
       [
         ["gpt-5", "worktree"],
         ["showcase", "worktree"],
       ],
     );
-    assert.strictEqual(server.launches[0]?.runtimeMode, "approval-required");
-    assert.strictEqual(server.launches[0]?.initialMessage?.text, "Ship the composer");
+    assert.strictEqual(server.commands.launches[0]?.runtimeMode, "approval-required");
+    assert.strictEqual(server.commands.launches[0]?.initialMessage?.text, "Ship the composer");
     const router = yield* Router.Router;
-    assert.strictEqual(router.location().url, `/local/${server.launches[0]?.threadId}`);
-  }).pipe(Effect.provide(composerApp({ url: "/new", primary: { vcs: CLEAN_MAIN_CHECKOUT } }))),
+    assert.strictEqual(router.location().url, `/local/${server.commands.launches[0]?.threadId}`);
+  }).pipe(
+    Effect.provide(
+      composerApp({ url: "/new", primary: { sourceControl: { vcs: CLEAN_MAIN_CHECKOUT } } }),
+    ),
+  ),
 );
 
 it.effect(
@@ -539,7 +548,7 @@ it.effect("an offered prompt suggestion shows a Tab key that a tap puts in the p
     yield* play.fire(use, "click", { pointerType: "touch" });
     yield* play.expect(use).toBeAbsent();
     yield* play.expect(Locator.text("Run the tests")).toExist();
-  }).pipe(Effect.provide(playComposer({ suggestion: "Run the tests" }))),
+  }).pipe(Effect.provide(playComposer({ threads: { suggestion: "Run the tests" } }))),
 );
 
 it.effect(
@@ -561,7 +570,10 @@ it.effect(
         .toHaveAttribute("dir", "auto");
     }).pipe(
       Effect.provide(
-        Layer.merge(playComposer({ suggestion: "הרץ את הבדיקות" }), TestMediaQueries.layer),
+        Layer.merge(
+          playComposer({ threads: { suggestion: "הרץ את הבדיקות" } }),
+          TestMediaQueries.layer,
+        ),
       ),
     ),
 );
@@ -580,7 +592,7 @@ it.effect("Right Arrow puts an offered suggestion in the prompt, unless modified
     yield* play.keydown(prompt, "ArrowRight");
     yield* play.expect(use).toBeAbsent();
     yield* play.expect(Locator.text("Run the tests")).toExist();
-  }).pipe(Effect.provide(playComposer({ suggestion: "Run the tests" }))),
+  }).pipe(Effect.provide(playComposer({ threads: { suggestion: "Run the tests" } }))),
 );
 
 it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
@@ -589,7 +601,7 @@ it.effect("Escape in an empty prompt sets the offered suggestion aside", () =>
     yield* play.expect(Locator.text("Run the tests")).toExist();
     yield* play.keydown(HtmlLocator.label("Message"), "Escape");
     yield* play.expect(Locator.text("Run the tests")).toBeAbsent();
-  }).pipe(Effect.provide(playComposer({ suggestion: "Run the tests" }))),
+  }).pipe(Effect.provide(playComposer({ threads: { suggestion: "Run the tests" } }))),
 );
 
 it.effect(
@@ -733,13 +745,18 @@ it.effect("/feedback holds every send while its upload is on its way", () => {
   }).pipe(
     Effect.provide(
       playComposer({
-        threads: [
-          thread({ id: "thread-1", projectId: "proj-1", activeProviderThreadId: "codex-thread-1" }),
-        ],
-        setup: (server) => {
-          answer(server.host, WS_METHODS.providerUploadFeedback, () =>
+        shell: {
+          threads: [
+            thread({
+              id: "thread-1",
+              projectId: "proj-1",
+              activeProviderThreadId: "codex-thread-1",
+            }),
+          ],
+        },
+        answers: {
+          [WS_METHODS.providerUploadFeedback]: () =>
             Effect.as(Deferred.await(uploaded), { feedbackId: "feedback-1" }),
-          );
         },
       }),
     ),
@@ -850,7 +867,7 @@ it.effect("`/side` opens the side chat it started in the thread's right panel, a
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/side what is this"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    const fork = server.commands.find((command) => command.type === "thread.fork");
+    const fork = server.commands.log.find((command) => command.type === "thread.fork");
     assert.isDefined(fork);
     const sideChat = fork?.type === "thread.fork" ? fork.targetThreadId : null;
     assert.deepStrictEqual(
@@ -1008,7 +1025,7 @@ it.effect("a model picked in a thread's composer is the one a new draft starts o
     yield* fresh.keydown(HtmlLocator.label("Message"), "Enter", { code: "Enter" });
     yield* fresh.mounted(MountPromptEditor, submitRequested(1, "Ship it"));
     assert.deepStrictEqual(
-      (yield* PlayServers).primary.launches.map((input) => input.modelSelection),
+      (yield* PlayServers).primary.commands.launches.map((input) => input.modelSelection),
       [{ instanceId: ProviderInstanceId.make("codex"), model: "gpt-5-mini" }],
     );
   }).pipe(
@@ -1016,7 +1033,7 @@ it.effect("a model picked in a thread's composer is the one a new draft starts o
       composerApp({
         url: "/new",
         primary: {
-          vcs: CLEAN_MAIN_CHECKOUT,
+          sourceControl: { vcs: CLEAN_MAIN_CHECKOUT },
           serverConfig: {
             providers: [
               replay,
@@ -1056,7 +1073,7 @@ it.effect("an empty draft on a stopped thread resumes it instead of sending", ()
       play.root.emitted.filter((event) => event._tag === "RequestedResume"),
       [ComposerEvents.RequestedResume()],
     );
-    assert.lengthOf((yield* PlayServers).primary.messages(), 0);
+    assert.lengthOf((yield* PlayServers).primary.commands.messages(), 0);
   }).pipe(Effect.provide(playComposer())),
 );
 
@@ -1066,7 +1083,8 @@ it.effect(
     Effect.gen(function* () {
       const server = (yield* PlayServers).primary;
       const modeSets = () =>
-        server.commands.filter((command) => command.type === "thread.interaction-mode.set").length;
+        server.commands.log.filter((command) => command.type === "thread.interaction-mode.set")
+          .length;
       const plan = { ...threadComposerProps, interactionMode: "plan" as const };
       const play = yield* HtmlPlay.make(HostedComposer, plan);
       // apps/web's persistThreadSettingsForNextTurn sends the default mode, then the thread keeps it.
@@ -1082,7 +1100,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("and again"));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       assert.strictEqual(modeSets(), 2);
-      assert.lengthOf(server.messages(), 3);
+      assert.lengthOf(server.commands.messages(), 3);
     }).pipe(Effect.provide(playComposer())),
 );
 
@@ -1105,7 +1123,7 @@ it.effect(
         .toExist();
       yield* play.mounted(MountPromptEditor, edited(`${yield* editorValue} please`));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-      assert.lengthOf((yield* PlayServers).primary.messages(), 1);
+      assert.lengthOf((yield* PlayServers).primary.commands.messages(), 1);
     }).pipe(Effect.provide(playComposer())),
 );
 
@@ -1136,7 +1154,7 @@ it.effect(
         }),
         ComposerEvents.HandledRequest({ seq: 2 }),
       ]);
-      assert.lengthOf((yield* PlayServers).primary.messages(), 0);
+      assert.lengthOf((yield* PlayServers).primary.commands.messages(), 0);
     }).pipe(Effect.provide(playComposer())),
 );
 
@@ -1148,7 +1166,7 @@ it.effect(
       yield* play.mounted(MountPromptEditor, edited("/fork"));
       yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
       assert.strictEqual(yield* editorValue, "/fork");
-      assert.lengthOf((yield* PlayServers).primary.messages(), 0);
+      assert.lengthOf((yield* PlayServers).primary.commands.messages(), 0);
     }).pipe(Effect.provide(playComposer())),
 );
 
@@ -1158,8 +1176,8 @@ it.effect("a side chat its message never reached is dropped, as apps/web", () =>
     const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
     yield* play.mounted(MountPromptEditor, edited("/side Why this way?"));
     yield* play.click(HtmlLocator.role("button", { name: "Submit message" }));
-    const fork = server.commands.find((command) => command.type === "thread.fork");
-    const dropped = server.commands.find((command) => command.type === "thread.delete");
+    const fork = server.commands.log.find((command) => command.type === "thread.fork");
+    const dropped = server.commands.log.find((command) => command.type === "thread.delete");
     assert.isDefined(fork);
     assert.isDefined(dropped);
     assert.deepStrictEqual(
@@ -1172,10 +1190,12 @@ it.effect("a side chat its message never reached is dropped, as apps/web", () =>
   }).pipe(
     Effect.provide(
       playComposer({
-        dispatch: (command) =>
-          command.type === "message.dispatch"
-            ? Effect.fail(refusal(command, "offline"))
-            : Effect.void,
+        commands: {
+          decide: (command) =>
+            command.type === "message.dispatch"
+              ? Effect.fail(refusal(command, "offline"))
+              : Effect.void,
+        },
       }),
     ),
   ),
@@ -1193,15 +1213,19 @@ it.effect("a /feedback upload that fails keeps its reason for the banner", () =>
   }).pipe(
     Effect.provide(
       playComposer({
-        threads: [
-          thread({ id: "thread-1", projectId: "proj-1", activeProviderThreadId: "codex-thread-1" }),
-        ],
-        setup: (server) =>
-          reject(
-            server.host,
-            WS_METHODS.providerUploadFeedback,
-            new ProviderUploadFeedbackError({ threadId: ThreadId.make("thread-1") }),
-          ),
+        shell: {
+          threads: [
+            thread({
+              id: "thread-1",
+              projectId: "proj-1",
+              activeProviderThreadId: "codex-thread-1",
+            }),
+          ],
+        },
+        answers: {
+          [WS_METHODS.providerUploadFeedback]: () =>
+            Effect.fail(new ProviderUploadFeedbackError({ threadId: ThreadId.make("thread-1") })),
+        },
       }),
     ),
   ),
@@ -1229,8 +1253,12 @@ it.effect(
     }).pipe(
       Effect.provide(
         playComposer({
-          dispatch: (command) =>
-            Deferred.await(refused).pipe(Effect.andThen(Effect.fail(refusal(command, "offline")))),
+          commands: {
+            decide: (command) =>
+              Deferred.await(refused).pipe(
+                Effect.andThen(Effect.fail(refusal(command, "offline"))),
+              ),
+          },
         }),
       ),
     );
@@ -1238,9 +1266,11 @@ it.effect(
 );
 
 const forksOf = Effect.map(PlayServers, (servers) =>
-  servers.primary.commands.flatMap((command) => (command.type === "thread.fork" ? [command] : [])),
+  servers.primary.commands.log.flatMap((command) =>
+    command.type === "thread.fork" ? [command] : [],
+  ),
 );
-const sendsOf = Effect.map(PlayServers, (servers) => servers.primary.messages());
+const sendsOf = Effect.map(PlayServers, (servers) => servers.primary.commands.messages());
 const reconnect = TestClock.adjust("10 seconds");
 
 it.effect("a side chat fork whose reply a reconnect lost is resent once with the same ids", () =>
@@ -1260,8 +1290,10 @@ it.effect("a side chat fork whose reply a reconnect lost is resent once with the
   }).pipe(
     Effect.provide(
       playComposer({
-        drops: (command, attempt) =>
-          command.type === "thread.fork" && attempt === 1 ? "reply" : undefined,
+        commands: {
+          drops: (command, attempt) =>
+            command.type === "thread.fork" && attempt === 1 ? "reply" : undefined,
+        },
       }),
     ),
   ),
@@ -1269,7 +1301,7 @@ it.effect("a side chat fork whose reply a reconnect lost is resent once with the
 
 const sideQuestion = "/side Why did the build fail?";
 const sideChatSends = Effect.map(PlayServers, (servers) =>
-  servers.primary
+  servers.primary.commands
     .messages()
     .filter((message) => message.text === "Why did the build fail?")
     .map((message) => message.threadId),
@@ -1298,8 +1330,10 @@ it.effect(
     }).pipe(
       Effect.provide(
         playComposer({
-          drops: (command, attempt) =>
-            command.type === "message.dispatch" && attempt === 1 ? "reply" : undefined,
+          commands: {
+            drops: (command, attempt) =>
+              command.type === "message.dispatch" && attempt === 1 ? "reply" : undefined,
+          },
         }),
       ),
     ),
@@ -1349,10 +1383,12 @@ it.effect(
     }).pipe(
       Effect.provide(
         playComposer({
-          drops: (command) => {
-            if (command.type !== "message.dispatch" || sentOnce) return undefined;
-            sentOnce = true;
-            return "request";
+          commands: {
+            drops: (command) => {
+              if (command.type !== "message.dispatch" || sentOnce) return undefined;
+              sentOnce = true;
+              return "request";
+            },
           },
         }),
       ),
@@ -1385,8 +1421,10 @@ it.effect.each([
     }).pipe(
       Effect.provide(
         playComposer({
-          drops: (command, attempt) =>
-            command.type === "message.dispatch" && attempt <= lost ? "reply" : undefined,
+          commands: {
+            drops: (command, attempt) =>
+              command.type === "message.dispatch" && attempt <= lost ? "reply" : undefined,
+          },
         }),
       ),
     ),
@@ -1413,7 +1451,9 @@ it.effect("starting a side chat again after its fork was lost reuses that fork's
   }).pipe(
     Effect.provide(
       playComposer({
-        drops: (command) => (losing && command.type === "thread.fork" ? "reply" : undefined),
+        commands: {
+          drops: (command) => (losing && command.type === "thread.fork" ? "reply" : undefined),
+        },
       }),
     ),
   );
@@ -1432,7 +1472,7 @@ it.effect("a side chat started again after a reload reuses the fork it lost [#47
       Effect.scoped,
       Effect.provide(
         playComposer({
-          drops: (command) => (command.type === "thread.fork" ? "reply" : undefined),
+          commands: { drops: (command) => (command.type === "thread.fork" ? "reply" : undefined) },
         }),
       ),
     );
