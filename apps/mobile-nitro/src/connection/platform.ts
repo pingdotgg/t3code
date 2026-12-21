@@ -68,11 +68,9 @@ const networkPathChanges = Stream.callback<"network-changed">((queue) =>
     Effect.sync(() => {
       let previous = currentNetworkPath();
       return onNetworkPathChange((path) => {
-        if (
-          path.status === "online" &&
-          previous.status === "online" &&
-          path.kind !== previous.kind
-        ) {
+        // Android can report a brief offline gap between Wi-Fi and cellular.
+        if (path.status !== "online") return;
+        if (previous.status === "online" && path.kind !== previous.kind) {
           Queue.offerUnsafe(queue, "network-changed");
         }
         previous = path;
