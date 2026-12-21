@@ -128,7 +128,7 @@ function hasLineMarker(prefix: string, name: string, after: string) {
   return true;
 }
 
-function diagnosticPath(line: string, continues: boolean): LinkCandidate | undefined {
+function diagnosticPath(line: string, continues: boolean) {
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   if (line.length > 4096) return;
   // A horizontal rule delimits a header with a category and optional status after the file.
@@ -137,14 +137,14 @@ function diagnosticPath(line: string, continues: boolean): LinkCandidate | undef
     if (header) {
       const text = line.slice(0, header.index);
       const name = text.replace(/(?::\d+){1,2}$/u, "");
-      if (FILE_NAME.test(name) && validDiagnosticPath(name)) return { 0: text, index: 0 };
+      if (FILE_NAME.test(name) && validDiagnosticPath(name)) return { 0: text, index: 0, name };
     }
   }
   const leading = !continues && LINE_BEFORE_FILE_PATTERN.exec(line);
   if (leading) {
     const index = leading.index + leading[0].length;
     const name = line.slice(index).trimEnd();
-    if (validDiagnosticPath(name)) return { 0: name, index };
+    if (validDiagnosticPath(name)) return { 0: name, index, name };
   }
 
   const word = WORD_LOCATION.exec(line);
@@ -155,7 +155,7 @@ function diagnosticPath(line: string, continues: boolean): LinkCandidate | undef
     const start = diagnosticStart(before, after);
     const name = before.slice(start);
     if (validDiagnosticPath(name) && hasLineMarker(before.slice(0, start), name, after)) {
-      return { 0: name, index: start };
+      return { 0: name, index: start, name };
     }
   }
   if (!location?.[1]) return;
@@ -197,7 +197,7 @@ function diagnosticPath(line: string, continues: boolean): LinkCandidate | undef
       return;
     if (ROOT.test(name) && / (?:[A-Za-z]:)?[\\/]/u.test(name)) return;
   }
-  return { 0: line.slice(start, end), index: start };
+  return { 0: line.slice(start, end), index: start, name };
 }
 
 function validDiagnosticPath(name: string) {
@@ -777,7 +777,7 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
 // In "build my dir/a.ts:3", the first word might be a build label. Try the
 // spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
 // lookups even if a process prints a whole sentence before the path.
-function addSpacedAlternatives(match: TerminalLinkMatch) {
+function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
   if ((match.inner?.length ?? 1) !== 1 || ROOT.test(match.text)) return;
   const from = (offset: number, inner?: TerminalLinkMatch): TerminalLinkMatch => ({
     kind: match.kind,
@@ -790,9 +790,8 @@ function addSpacedAlternatives(match: TerminalLinkMatch) {
     ...(inner ? { inner: [inner] } : {}),
   });
   // A name no ordinary matcher links, as `file.lua:3`, still stands in for `my file.lua:3`.
-  const last = match.text.lastIndexOf(" ") + 1;
-  let tail = match.inner?.[0] ?? (last ? from(last) : undefined);
-  if (!tail || tail.end !== match.end || ROOT.test(tail.text)) return;
+  let tail = match.inner?.[0] ?? from(name.lastIndexOf(" ") + 1);
+  if (tail.end !== match.end || ROOT.test(tail.text)) return;
   for (let count = 0; count < 2; count++) {
     const end = tail.start - match.start - 1;
     if (match.text.charAt(end) !== " ") break;
@@ -910,7 +909,7 @@ function extractUnframedLinks(
       : [];
   const diagnostic = diagnosticPath(line, continues);
   const spaced =
-    diagnostic?.[0].includes(" ") &&
+    diagnostic?.name.includes(" ") &&
     !folderPaths.some(
       (path) =>
         path.index <= diagnostic.index &&
@@ -958,7 +957,7 @@ function extractUnframedLinks(
   }
   if (spaced) {
     const match = delimitedMatches.find((candidate) => candidate.start === spaced.index);
-    if (match) addSpacedAlternatives(match);
+    if (match) addSpacedAlternatives(match, spaced.name);
   }
   return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(
