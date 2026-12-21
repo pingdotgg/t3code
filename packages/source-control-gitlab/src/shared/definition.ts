@@ -20,6 +20,7 @@ import {
 } from "@t3tools/source-control-core/shared/definition";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import { gitLabMediaUrl, isGitLabProjectRelativePath } from "./gitLabMedia.ts";
 import { icon } from "./icon.ts";
 import { gitLabReferenceAutolinks } from "./referenceAutolinks.ts";
 
@@ -216,4 +217,6 @@ export const definition = defineSourceControl({
     return isChangeRequestOnProjectHost(projectChangeRequestHost(identity, KIND), identity, link);
   },
   settings,
+  isRepositoryRelativePath: isGitLabProjectRelativePath,
+  mediaUrl: gitLabMediaUrl,
 });

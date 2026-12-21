@@ -200,8 +200,8 @@ selfhosted
   ✓ Logged in to selfhosted as single-label-user
 `),
     [
-      { host: "localhost:8080", account: "local-user" },
-      { host: "selfhosted", account: "single-label-user" },
+      { host: "localhost:8080", account: "local-user", apiHost: null },
+      { host: "selfhosted", account: "single-label-user", apiHost: null },
     ],
   );
 });
