@@ -717,7 +717,14 @@ const UserMessage = memo(function UserMessage(props: {
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
   const presentation = resolveUserMessagePresentation(message);
-  const promptText = useSkillCommandAsMention(threadRef, presentation.text);
+  const body = splitUserMessageFileQuotes(
+    withSecretNames(
+      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    ),
+    message.context?.records,
+  );
+  // Only the rendered markdown reads a leading command as its chip; copying keeps the `/name`.
+  const markdownSource = useSkillCommandAsMention(threadRef, body.text);
   const modelSwitch =
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
@@ -740,10 +747,6 @@ const UserMessage = memo(function UserMessage(props: {
       </View>
     );
   }
-  const body = splitUserMessageFileQuotes(
-    withSecretNames(withoutVoiceReferences(promptText, message.context, message.attachments ?? [])),
-    message.context?.records,
-  );
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
   const withoutRefs = replaceComposerContextReferences(
@@ -753,7 +756,10 @@ const UserMessage = memo(function UserMessage(props: {
   const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
-  const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
+  const markdown =
+    text.length > 0
+      ? userMessageMarkdown(markdownSource, markdownSource === body.text ? shown : markdownSource)
+      : null;
   const attachments = message.attachments ?? [];
   // apps/mobile: media stands above the bubble, and a message of only files is file cards.
   const standaloneMedia =

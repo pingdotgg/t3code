@@ -115,6 +115,7 @@ import {
   serializeEditorDoc,
   serializedMarkdownOffset,
   serializeSelection,
+  hasMisplacedSkillCommandChip,
   skillChipReplacements,
   splitOrLiftListItem,
   surroundSelectionWithMark,
@@ -2135,13 +2136,20 @@ function ComposerPromptEditorTiptapInner(
         },
       },
       onUpdate: ({ editor: updated, transaction }) => {
-        // Undo can restore a chip for a skill or model the environment no longer offers.
-        if (!literalText && isHistoryTransaction(transaction)) {
+        // Undo can restore a chip for a skill or model the environment no longer offers, and any
+        // edit can move a command chip off the prompt's start, where its provider would not run it.
+        const { skillCommandAtStart } = readCallbacks();
+        if (
+          !literalText &&
+          (isHistoryTransaction(transaction) ||
+            (transaction.docChanged &&
+              hasMisplacedSkillCommandChip(updated.state.doc, skillCommandAtStart)))
+        ) {
           const stale = skillChipReplacements(
             updated.state.doc,
             skillLabelFor,
             isKnownModel,
-            readCallbacks().skillCommandAtStart,
+            skillCommandAtStart,
           ).filter(({ node }) => node.isText);
           if (stale.length > 0) {
             replaceSkillChips(updated, stale);

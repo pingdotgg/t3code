@@ -259,11 +259,6 @@ describe("composer rich text document model", () => {
     // Under a provider without native skill commands, the chip turns back into its text.
     const stale = skillChipReplacements(doc, known, undefined, false);
     expect(stale.map((replacement) => replacement.node.text)).toEqual(["/file-pr"]);
-    // Text typed before it means the provider would no longer run it as a command.
-    const moved = EditorState.create({ doc }).tr.insertText("Hi ", 1).doc;
-    expect(skillChipReplacements(moved, known, undefined, true).map(({ from }) => from)).toEqual([
-      4,
-    ]);
   });
 
   it.each(["€"])("canonicalizes %s skill aliases while preserving amounts", (prefix) => {

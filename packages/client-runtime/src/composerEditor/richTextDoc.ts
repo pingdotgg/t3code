@@ -1988,13 +1988,38 @@ export interface SkillChipReplacement {
   node: ProseMirrorNode;
 }
 
+// A command chip only stands as the first thing in the first paragraph.
+function isMisplacedCommandChip(
+  node: ProseMirrorNode,
+  pos: number,
+  skillCommandAtStart: boolean | undefined,
+): boolean {
+  const { source } = node.attrs as Record<string, unknown>;
+  return (
+    node.type.name === "composer-skill" &&
+    typeof source === "string" &&
+    source !== "" &&
+    (!skillCommandAtStart || pos !== 1)
+  );
+}
+
+/** Whether an edit moved a leading skill command chip to where its provider would not run it. */
+export function hasMisplacedSkillCommandChip(
+  doc: ProseMirrorNode,
+  skillCommandAtStart: boolean | undefined,
+): boolean {
+  let found = false;
+  doc.descendants((node, pos) => {
+    if (found) return false;
+    if (isMisplacedCommandChip(node, pos, skillCommandAtStart)) found = true;
+  });
+  return found;
+}
+
 function isStaleChip(node: ProseMirrorNode, pos: number, chips: ChipResolver): boolean {
-  const { skillName, instanceId, model, source } = node.attrs as Record<string, unknown>;
+  const { skillName, instanceId, model } = node.attrs as Record<string, unknown>;
   if (node.type.name === "composer-skill") {
-    // A command chip only stands as the first thing in the first paragraph.
-    if (typeof source === "string" && source && (!chips.skillCommandAtStart || pos !== 1)) {
-      return true;
-    }
+    if (isMisplacedCommandChip(node, pos, chips.skillCommandAtStart)) return true;
     return typeof skillName === "string" && skillName !== "" && !chips.skill(skillName);
   }
   if (node.type.name === "composer-model") return !chips.model(String(instanceId), String(model));
