@@ -16,16 +16,17 @@ interface RoutingBenchmarkMetric {
 }
 
 const ROUTING_CEILINGS = {
-  // A dead route gets one head start while the other checks run in parallel.
-  "failover-lan-to-tailnet-ms": 1_200,
-  "failover-tailnet-to-relay-ms": 1_200,
+  // If the old route also blackholes HTTP, the probe must time out. The
+  // replacement dials in parallel and should be ready by that deadline.
+  "failover-lan-to-tailnet-ms": 3_200,
+  "failover-tailnet-to-relay-ms": 15_200,
   "failover-open-sockets": 1,
   "flapping-lan-drops-in-10m": 2,
   "refused-lan-http-requests-in-30m": 15,
   "silent-lan-tailnet-http-probes-in-30m": 10,
   "relay-refused-dead-direct-attempt-ms": 6_000,
   "relay-refused-dead-direct-http-probes": 4,
-  "mobile-long-resume-dead-socket-ms": 400,
+  "mobile-long-resume-dead-socket-ms": 650,
   "mobile-long-resume-open-sockets": 1,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,

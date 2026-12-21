@@ -13,15 +13,15 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). A socket that died during suspension or a
-  network change can give no close event. Race the probe against a replacement immediately on
-  network changes and long resumes. On a network change, a fast replacement waits out the
-  initial silence window before taking over. The old path can still work even if the new one
-  answers first. A brief app switch gives the probe a head start. Try the
-  last live route first without changing saved priorities, so the LAN can still take over.
-  If the replacement needs HTTP first, overlap public host checks so a dead pooled connection
-  cannot stall the only request. A successful probe keeps the subscriptions. Frames queued
-  during suspension can arrive after the wake, so only count unsolicited traffic on the old
-  socket as evidence of life after the replacement socket opens.
+  network change can give no close event. On network changes and long resumes, dial a replacement while
+  probing the old session. A brief app switch gives the probe a head start. A faster dial
+  cannot establish that the old path failed. Keep the original session until its probe or
+  silence check fails so a slow link does not refetch mounted queries or spend GitHub quota.
+  Drop a candidate that closes while it waits. Frames queued during suspension can outlast
+  the silence check, so keep the long-resume dial available until the probe settles.
+  Try the last live route first without changing saved priorities, so the LAN can still take
+  over. Overlap public host checks when a replacement needs HTTP, including route selection,
+  so a dead pooled connection cannot stall the only request.
   A failed setup requires a host check on retry, even if a wake reset the backoff. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.

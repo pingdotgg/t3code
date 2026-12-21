@@ -70,29 +70,45 @@ const connectRoutingPair = (
 ];
 
 describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence, and Scoped Refreshes", () => {
-  it.effect("keeps mounted PR queries on a slow live socket across a network change", () =>
+  it.effect("keeps PR reads on the live session until the remote socket is silent", () =>
     Story.make({ name: "pr-network-change", hosts: [ORIGIN_HOST] })(
       ...connectOrigin({ refreshStream: "silent" }),
       PullRequests.openClient(),
-      PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "detail", input: ACTION_REFERENCE }]),
-      PullRequests.expectHostStats(ORIGIN_HOST, { detail: 1 }),
+      PullRequests.mount(ORIGIN_HOST, [
+        { kind: "detail", as: "detail", input: ACTION_REFERENCE },
+        { kind: "checks", as: "checks", input: ACTION_REFERENCE },
+      ]),
       Story.Connection.setEndpoint(ORIGIN_HOST, { socketOpenDelay: "100 millis" }),
-      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "250 millis" }),
+      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "800 millis" }),
       Story.Network.wakeup("network-changed"),
       Story.settle(),
-      Story.advance("150 millis"),
-      Story.settle(),
+      Story.advance("200 millis"),
       Story.Connection.expectTransport(ORIGIN_HOST, { socketCount: 2 }),
-      Story.advance("400 millis"),
+      Story.advance("700 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
-      PullRequests.expectHostStats(ORIGIN_HOST, { detail: 1 }),
+
+      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "130 millis" }),
+      Story.Network.wakeup("application-active-long"),
+      Story.settle(),
+      Story.advance("110 millis"),
+      Story.settle(),
+      Story.advance("100 millis"),
+      Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
+      Story.Host.configure(ORIGIN_HOST, "live probes keep the mounted queries", ({ sockets }) => {
+        expect(
+          sockets.flatMap((socket) => socket.sentRequests(WS_METHODS.pullRequestsDetail)),
+        ).toHaveLength(1);
+        expect(
+          sockets.flatMap((socket) => socket.sentRequests(WS_METHODS.pullRequestsChecks)),
+        ).toHaveLength(1);
+      }),
 
       Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "silent" }),
       Story.Network.wakeup("network-changed"),
       Story.settle(),
-      Story.advance("490 millis"),
+      Story.advance("2400 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
-      Story.advance("20 millis"),
+      Story.advance("200 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 2 }),
       PullRequests.expectHostStats(ORIGIN_HOST, { detail: 2 }),
     ),
@@ -1894,6 +1910,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           // Replacing a silent socket without leaving "connected" must refresh each query once.
           Story.Host.setProbeBehavior(origin, { mode: "silent" }),
           Story.Network.wakeup("application-active-long"),
+          Story.advance("600 millis"),
           Story.Client.awaitConnected(origin, { minGeneration: 2 }),
           PullRequests.awaitStreamSubscription(origin, "linkedThread", 2),
           PullRequests.takeLinkedThreadReads(origin, "both"),

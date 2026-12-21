@@ -1,5 +1,5 @@
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
-import { describe, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 
 import * as Story from "../testkit/story/Story.ts";
 
@@ -192,8 +192,69 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Host.setProbeBehavior(box, { mode: "ok", delay: "5 seconds" }),
         Story.Network.wakeup("application-active-probe"),
         Story.advance("200 millis"),
+        Story.settle(),
+        Story.advance("400 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+      );
+    },
+  );
+
+  it.effect("discards a replacement that closes while the original socket is still probing", () => {
+    const box = Story.Host.define("lost-replacement", {
+      label: "Laptop",
+      httpBaseUrl: "https://laptop.example.test",
+    });
+    return Story.make({ name: "replacement-closes", hosts: [box] })(
+      Story.Client.registerBearer(box),
+      Story.Client.awaitConnected(box),
+      Connection.setEndpoint(box, { socketOpenDelay: "100 millis" }),
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "800 millis" }),
+      Story.Network.wakeup("network-changed"),
+      Story.settle(),
+      Story.advance("200 millis"),
+      Story.Host.configure(box, "drop the replacement", (host) => host.sockets[1]!.serverClose()),
+      Story.advance("1 second"),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.Host.configure(box, "only the original is open", (host) => {
+        expect(host.sockets.map((s) => s.readyState)).toEqual([1, 3]);
+      }),
+    );
+  });
+
+  it.effect(
+    "races a stalled route check even when the saved direct socket supports headers",
+    () => {
+      const box = Story.Host.define("stalled-route", {
+        label: "Laptop",
+        httpBaseUrl: "https://laptop.lan",
+        dpopEnabled: true,
+        aliasOrigins: ["https://laptop-tunnel.example.test"],
+      });
+      return Story.make({
+        name: "stalled-route",
+        hosts: [box],
+        initialCloudAccount: { accountId: "account-1" },
+        connection: { dpopWebSocketHeaders: true },
+      })(
+        Story.Client.pair(box),
+        Story.Relay.linkHost(box, { httpBaseUrl: "https://laptop-tunnel.example.test" }),
+        Story.Client.registerRelay(box),
+        Story.Client.awaitConnected(box),
+        Connection.expectState(box, { prepared: { targetTag: "BearerConnectionTarget" } }),
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        Connection.setEndpoint(box, { httpSilent: true }),
+        Story.Network.wakeup("application-active-long"),
+        Story.settle(),
+        Story.advance("100 millis"),
+        Connection.setEndpoint(box, { httpSilent: false }),
+        Story.advance("350 millis"),
+        Connection.expectTransport(box, { socketCount: 2 }),
+        Story.advance("500 millis"),
+        Connection.expectState(box, {
+          generation: 2,
+          prepared: { targetTag: "BearerConnectionTarget" },
+        }),
       );
     },
   );
@@ -218,7 +279,10 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.advance("620 millis"),
       Connection.pushDiscovery(box, { availableEditors: ["zed"] }),
       Story.advance("500 millis"),
+      Story.Client.expectConnected(box, { generation: 1 }),
+      Story.advance("2 seconds"),
       Story.Client.expectConnected(box, { generation: 2 }),
+      Connection.expectTransport(box, { socketCount: 2 }),
     );
   });
 
@@ -422,6 +486,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Network.wakeup("application-active-long"),
         Story.advance("100 millis"),
         Connection.expectTransport(box, { socketCount: 4 }),
+        Story.advance("500 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectState(box, {
           phase: "connected",
@@ -934,7 +999,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Story.Host.setProbeBehavior(live, { mode: "silent" }),
         Story.Network.wakeup("network-changed"),
-        Story.advance("1 second"),
+        Story.advance("3 seconds"),
         Story.Client.expectConnected(live, { generation: 2 }),
         Story.Network.wakeup("application-active-long"),
         Story.advance("13 seconds"),

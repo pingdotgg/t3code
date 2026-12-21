@@ -83,7 +83,6 @@ const ROUTE_CHECK_HEAD_START_MS = 500;
 export interface ConnectionConnectOptions {
   readonly retry?: boolean;
   readonly replacing?: PreparedConnection;
-  readonly onSocketOpen?: Effect.Effect<void>;
   /** Cooled-down routes attempted only after every non-cooled route fails. */
   readonly cooledDownRouteIds?: ReadonlySet<string>;
   /** Zero-based retry offset rotating silent fallback attempts so no silent route starves. */
@@ -457,12 +456,14 @@ export const make = Effect.gen(function* () {
     });
     yield* reportProgress({ stage: "preparing" });
     const previous = options?.replacing;
-    const check =
-      previous && !(yield* remote.canResumeWithUpgrade(previous))
-        ? yield* Effect.cached(checkResumeHost(previous))
-        : undefined;
+    // The route race needs HTTP even when the upgrade itself needs no ticket.
+    // Keep this lazy so a single header-capable route still opens directly.
+    const socketFirst = previous && (yield* remote.canResumeWithUpgrade(previous));
+    const check = previous ? yield* Effect.cached(checkResumeHost(previous)) : undefined;
     const resumeCheck = (route: ConnectionRoute) =>
-      previous && connectionRouteId(route.target) === connectionRouteId(previous.target)
+      previous &&
+      connectionRouteId(route.target) === connectionRouteId(previous.target) &&
+      (!socketFirst || routeHttpBaseUrl(route) !== null)
         ? check
         : undefined;
     return yield* connectOverRoutes(
@@ -472,11 +473,11 @@ export const make = Effect.gen(function* () {
         yield* reportProgress({ stage: "preparing" });
         // A single route skips the route race above.
         const warm = resumeCheck(route);
-        if (warm) yield* warm;
+        if (warm && !socketFirst) yield* warm;
         const routeCatalog = routeEntry(entry, route);
         const open = Effect.fnUntraced(function* (
           prepared: PreparedConnection,
-          onOpen = options?.onSocketOpen,
+          onOpen?: Effect.Effect<void>,
         ) {
           const directBearerToken =
             prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
@@ -508,9 +509,7 @@ export const make = Effect.gen(function* () {
           // Native sockets hide upgrade status codes. A fresh descriptor and
           // ticket recover both the route and the host's actual diagnosis.
           const scope = yield* Scope.fork(yield* Scope.Scope);
-          const onOpen = remote
-            .recordUpgrade(candidate.httpBaseUrl, true)
-            .pipe(Effect.andThen(options?.onSocketOpen ?? Effect.void));
+          const onOpen = remote.recordUpgrade(candidate.httpBaseUrl, true);
           const result = yield* open(candidate, onOpen).pipe(
             Scope.provide(scope),
             Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
