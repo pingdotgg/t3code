@@ -49,11 +49,12 @@ export function nativePullRequestMarkdown(
   if (!mayLink && !maySize && !(githubEmoji && /:[^:\s]+:/u.test(source))) return unchanged;
   const edits: { start: number; end: number; value: string }[] = [];
   let imageEnd: number | undefined;
-  const visit = (node: MarkdownNode, inLink: boolean) => {
+  // In a reference label only attribute lists go: the label is also the definition's lookup key.
+  const visit = (node: MarkdownNode, inLink: boolean, inReference = false) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
     if ((node.type === "link" || node.type === "linkReference") && labelled && !inLink) {
-      node.children?.forEach((child) => visit(child, true));
+      node.children?.forEach((child) => visit(child, true, node.type === "linkReference"));
       return;
     }
     if (node.type === "image" || node.type === "imageReference") {
@@ -75,7 +76,7 @@ export function nativePullRequestMarkdown(
           value: `[${link.label}](${link.url})`,
         });
       }
-      for (const alias of githubEmoji ? githubEmojiAliases(text) : []) {
+      for (const alias of githubEmoji && !inReference ? githubEmojiAliases(text) : []) {
         // Keycap emoji start with `*`, which the native parser would read as emphasis.
         const value = alias.emoji.replaceAll("*", "\\*");
         found.push({
@@ -99,7 +100,7 @@ export function nativePullRequestMarkdown(
           if (match) {
             protectedHtmlDepth = Math.max(0, protectedHtmlDepth + (match[1] ? -1 : 1));
           }
-        } else if (protectedHtmlDepth === 0) visit(child, inLink);
+        } else if (protectedHtmlDepth === 0) visit(child, inLink, inReference);
       }
     }
   };

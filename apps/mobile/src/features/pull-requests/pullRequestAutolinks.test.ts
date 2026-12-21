@@ -38,6 +38,8 @@ describe("nativePullRequestMarkdown", () => {
     );
     const marker = native.markdown.lastIndexOf("[ ]");
     expect(native.sourceOffset(marker)).toBe(text.lastIndexOf("[ ]"));
+    const reference = "[Release :tada:]\n\n[Release :tada:]: https://x.dev/release";
+    expect(nativePullRequestMarkdown(reference, null, true).markdown).toBe(reference);
   });
 
   it("drops GitLab's attribute list after an image, mapping offsets back", () => {
