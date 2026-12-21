@@ -208,11 +208,16 @@ const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
-// Raku ends each frame with its script as run, e.g. `in block <unit> at t.raku line 2`; its path may
-// hold spaces.
+// Raku ends each frame with its script as run, e.g. `in block <unit> at t.raku line 2`.
 const RAKU_FRAME_FILE_PATTERN = new RegExp(
-  String.raw`(?<=\bat )(?!\s)(?:${BARE_CHAR}|[ /])+\.raku(?= line \d+$)`,
+  String.raw`(?<=\bat )${BARE_CHAR}+\.raku(?= line \d+$)`,
   "u",
+);
+// A script path with spaces runs from the frame's ` at `, after the kind and name, e.g.
+// `in sub f at my dir/t.raku line 1`. Anchored so a sub named `at` is not read as part of the path.
+const RAKU_SPACED_FRAME_PATTERN = new RegExp(
+  String.raw`^\s*in \S+ \S* at (?!\s)((?:${BARE_CHAR}|[ /])+\.raku) line \d+$`,
+  "du",
 );
 // `php -l` names the file as given, e.g. `Parse error: syntax error, ... in bad.php on line 3`.
 // Anchored with the name in a group: a lookbehind over `.* in ` would rescan the row at every ` in `.
@@ -900,10 +905,13 @@ function extractUnframedLinks(
     : null;
   const swigFile = SWIG_LOCATION_PATTERN.exec(separatedLine);
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
-  const rakuFile =
+  const rakuFrame =
     continues || !separatedLine.includes(".raku line ")
       ? null
-      : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
+      : RAKU_SPACED_FRAME_PATTERN.exec(separatedLine);
+  const rakuSpacedFile = rakuFrame?.indices?.[1]
+    ? { 0: rakuFrame[1] ?? "", index: rakuFrame.indices[1][0] }
+    : null;
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -922,12 +930,12 @@ function extractUnframedLinks(
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
-    (rakuFile?.[0].includes(" ") ? rakuFile : null) ??
+    (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, SWIG, hadolint or checkbashisms path or a Go frame may instead separate a build prefix or
-  // other paths, so its bare paths stay fallbacks.
+  // roff, SWIG, hadolint, checkbashisms or Raku path or a Go frame may instead separate a build prefix
+  // or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -941,6 +949,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes(", line ")
       ? null
       : SWIFT_ERROR_FILE_PATTERN.exec(separatedLine);
+  const rakuFile =
+    continues || !separatedLine.includes(".raku line ")
+      ? null
+      : RAKU_FRAME_FILE_PATTERN.exec(separatedLine);
   const phpError = continues ? null : PHP_ERROR_PATTERN.exec(separatedLine);
   const phpFile = phpError?.indices?.[1]
     ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
@@ -1002,7 +1014,7 @@ function extractUnframedLinks(
       ...(goConfigFile ? [goConfigFile] : []),
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
-      ...(rakuFile && rakuFile !== spaced ? [rakuFile] : []),
+      ...(rakuFile ? [rakuFile] : []),
       ...(phpFile ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
