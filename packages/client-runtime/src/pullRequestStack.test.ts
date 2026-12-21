@@ -167,12 +167,23 @@ describe("saved stack navigation", () => {
       stack: null,
       snapshot: { ...link.snapshot!, syncedAt: "2026-10-08T11:00:00Z" },
     };
-    const newerSibling = {
+    expect(savedPullRequestStack([link, removed], reference)).toBeNull();
+  });
+  it("follows a newer sibling's stack when the exact link was saved before a layer was added", () => {
+    const olderTwoLayers: ThreadPullRequestLink = {
+      ...link,
+      stack: { ...link.stack!, layers: link.stack!.layers.slice(0, 2) },
+    };
+    const newerSibling: ThreadPullRequestLink = {
       ...link,
       number: 1,
       snapshot: { ...link.snapshot!, syncedAt: "2026-10-08T12:00:00Z" },
     };
-    expect(savedPullRequestStack([link, removed, newerSibling], reference)).toBeNull();
+    expect(
+      savedPullRequestStack([olderTwoLayers, newerSibling], reference)?.layers.map(
+        (layer) => layer.number,
+      ),
+    ).toEqual([1, 2, 3]);
   });
   it("ignores dismissed tombstones so they neither revive a stack nor shadow a live link", () => {
     const dismissedWithStack: ThreadPullRequestLink = {

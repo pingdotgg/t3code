@@ -42,13 +42,11 @@ export function savedPullRequestStack(
       link.host.toLowerCase() === reference.host?.toLowerCase() &&
       link.repository.toLowerCase() === reference.repository.toLowerCase(),
   );
-  const exact = matches.filter((link) => link.number === reference.number);
-  const candidates =
-    exact.length > 0
-      ? exact
-      : matches.filter((link) =>
-          link.stack?.layers.some((layer) => layer.number === reference.number),
-        );
+  const candidates = matches.filter(
+    (link) =>
+      link.number === reference.number ||
+      link.stack?.layers.some((layer) => layer.number === reference.number),
+  );
   const newest = [...candidates].sort(
     (a, b) =>
       Date.parse(b.snapshot?.syncedAt ?? b.linkedAt) -
