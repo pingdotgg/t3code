@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { useState, type ReactNode } from "react";
+import type { LegendListRef } from "@legendapp/list/react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import type { MessageResolver } from "~/i18n/messages";
 
@@ -13,8 +14,15 @@ import { primaryServerKeybindingsAtom } from "~/state/server";
 import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { Spinner } from "../ui/spinner";
 import { CommandPaletteContent } from "../CommandPaletteContent";
-import { type CommandPaletteActionItem } from "../CommandPalette.logic";
-import { CommandPaletteResults } from "../CommandPaletteResults";
+import {
+  buildCommandPaletteRows,
+  type CommandPaletteActionItem,
+  type CommandPaletteSubmenuItem,
+} from "../CommandPalette.logic";
+import {
+  CommandPaletteVirtualizedResults,
+  scrollCommandPaletteRowIntoView,
+} from "../CommandPaletteResults";
 import {
   getProjectFilePickerMatches,
   groupMatchRanges,
@@ -87,12 +95,7 @@ function EmptyProjectFilePicker() {
   );
 }
 
-function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveProjectTarget }) {
-  const { target } = props;
-  const gt = useGT();
-  const messages = useMessages();
-  const [query, setQuery] = useState("");
-  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+function useFileItems(target: ActiveProjectTarget, query: string, messages: MessageResolver) {
   const result = useProjectFilePickerQuery(
     target.environmentId,
     target.cwd,
@@ -102,7 +105,6 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
     messages,
   );
   const { resolvedTheme } = useTheme();
-  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const matches = getProjectFilePickerMatches(result.entries, result.matchedQuery);
   const hasMatchedQuery = /\S/.test(result.matchedQuery);
   const items: CommandPaletteActionItem[] = matches.map((match) => ({
@@ -128,6 +130,22 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
       useRightPanelStore.getState().openFile(target.threadRef, match.path);
     },
   }));
+  return { result, items };
+}
+
+function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveProjectTarget }) {
+  const { target } = props;
+  const gt = useGT();
+  const messages = useMessages();
+  const [query, setQuery] = useState("");
+  const [highlightedItemValue, setHighlightedItemValue] = useState<string | null>(null);
+  const listRef = useRef<LegendListRef | null>(null);
+  // Kept in its own hook so the compiler reuses the rows while only the highlight or status changes.
+  const { result, items } = useFileItems(target, query, messages);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const resultRows = buildCommandPaletteRows(
+    items.length > 0 ? [{ value: "project-files", label: target.projectName, items }] : [],
+  );
 
   const hasPendingKeptRows = result.isPending && items.length > 0;
   const shownPendingKeptRows = useDelayedStatus(
@@ -145,6 +163,27 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
 
   const emptyStateMessage = getEmptyStateMessage(query, result.error, result.isPending, messages);
 
+  // Kept rows answer the earlier query, so nothing opens until the new results arrive.
+  function executeItem(item: CommandPaletteActionItem | CommandPaletteSubmenuItem | null) {
+    if (item?.kind !== "action" || result.isPending) return;
+    props.setOpen(false);
+    void item.run();
+  }
+
+  // Virtualization may unmount the highlighted row; handle Enter here instead of Base UI's click.
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    // Base UI ignores modified Enter too.
+    if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) {
+      return;
+    }
+    (event as typeof event & { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.();
+    // Confirming an IME candidate must not open a file.
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    event.stopPropagation();
+    executeItem(items.find((item) => item.value === activeItemValue) ?? null);
+  }
+
   return (
     <CommandPaletteContent
       aria-label={gt`File picker`}
@@ -159,32 +198,33 @@ function OpenProjectFilePicker(props: ProjectFilePickerProps & { target: ActiveP
           </span>
         ) : null
       }
-      inputProps={{ placeholder: gt`Search files…` }}
+      inputProps={{ placeholder: gt`Search files…`, onKeyDown: handleKeyDown }}
       mode="none"
-      items={items.map((item) => item.value)}
-      onItemHighlighted={(value) => {
+      items={resultRows.itemValues}
+      virtualized
+      onItemHighlighted={(value, eventDetails) => {
         setHighlightedItemValue(typeof value === "string" ? value : null);
+        const rowIndex = resultRows.rowIndexByItemIndex[eventDetails.index];
+        if (eventDetails.reason !== "pointer" && rowIndex !== undefined) {
+          scrollCommandPaletteRowIntoView(listRef.current, rowIndex, eventDetails.index === 0);
+        }
       }}
       onValueChange={(value) => {
         setHighlightedItemValue(null);
         setQuery(value);
+        scrollCommandPaletteRowIntoView(listRef.current, 0, true);
       }}
       panelSize="tall-list"
       testId="project-file-picker"
       value={query}
     >
-      <CommandPaletteResults
-        groups={
-          items.length > 0 ? [{ value: "project-files", label: target.projectName, items }] : []
-        }
+      <CommandPaletteVirtualizedResults
+        rows={resultRows.rows}
+        listRef={listRef}
         highlightedItemValue={activeItemValue}
         isActionsOnly={false}
         keybindings={keybindings}
-        onExecuteItem={(item) => {
-          if (item.kind !== "action" || result.isPending) return;
-          props.setOpen(false);
-          void item.run();
-        }}
+        onExecuteItem={executeItem}
         emptyStateMessage={emptyStateMessage}
       />
     </CommandPaletteContent>
