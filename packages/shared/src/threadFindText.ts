@@ -120,7 +120,7 @@ interface TextTree {
 // or line-whitespace trimming. Braces alone are plain text, including JSON logs. Inline links need
 // `](` and references (including footnotes) need a `]:` definition in the same message.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=:]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 // `_` between ASCII letters or digits cannot open or close emphasis, but GFM still autolinks
 // `www.` after it. Tested before code spans are unwrapped: "`a`_b" can open emphasis.
