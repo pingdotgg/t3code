@@ -4,11 +4,12 @@ import { makePullRequestMediaKindAtom } from "@t3tools/client-runtime/pull-reque
 import { assetImageCacheKey } from "@t3tools/client-runtime/state/asset-image-cache-key";
 import { fetch } from "expo/fetch";
 import { useGT } from "gt-react-native";
-import { createContext, useContext, useState } from "react";
+import { createContext, useCallback, useContext, useState } from "react";
 import {
   pullRequestMediaSource,
   pullRequestImageSource,
   pullRequestMediaUri,
+  resolvePullRequestImageUri,
   type PullRequestMediaLocation,
 } from "./pullRequestMediaSource";
 import { useFilePreviewGallery } from "../../components/ui/FilePreviewGallery";
@@ -16,7 +17,9 @@ import { videoMimeType } from "@t3tools/shared/video";
 import { Pressable, View } from "react-native";
 import { Image } from "expo-image";
 import { AppText } from "../../components/ui/AppText";
-import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
+import * as Option from "effect/Option";
+import { useEnvironmentConnection } from "../../state/presentation";
+import { usePreparedConnection } from "../../state/session";
 import { refreshAssetUrl, useAssetUrlState, useRefreshAssetUrl } from "../../state/assets";
 import type { MarkdownImageSourceResolver } from "../../native/SelectableMarkdownText.types";
 import { tryOpenWebLink } from "../../lib/openExternalUrl";
@@ -56,19 +59,31 @@ export function usePullRequestMediaUrl(url: string) {
   };
 }
 
-/** For images the native renderer draws itself, such as one wrapped in a link. */
+/**
+ * For images the native renderer draws itself, such as one wrapped in a link. The resolver changes
+ * with the connection, which is what makes `useRetryingImageSource` retry failed images.
+ */
 export function usePullRequestImageSource(
   resolveUrl: (href: string) => string,
 ): MarkdownImageSourceResolver {
   const context = useContext(PullRequestMediaContext);
-  return async (image) => {
-    const url = resolveUrl(image.href);
-    const resource = context && pullRequestMediaResource(url, context.cwd, context.repository);
-    if (!resource) return { uri: url };
-    const uri = await refreshAssetUrl(context.environmentId, resource);
-    if (uri === null) throw new Error("Pull request image is unavailable");
-    return { uri };
-  };
+  const environmentId = context?.environmentId ?? null;
+  const connection = usePreparedConnection(environmentId);
+  const phase = useEnvironmentConnection(environmentId).connection?.phase;
+  const httpBaseUrl = Option.isSome(connection) ? connection.value.httpBaseUrl : null;
+  return useCallback(
+    async (image) => {
+      const connected =
+        httpBaseUrl !== null &&
+        phase !== "offline" &&
+        phase !== "error" &&
+        phase !== "unsupported" &&
+        phase !== "reconnecting";
+      const url = resolveUrl(image.href);
+      return { uri: await resolvePullRequestImageUri(url, context, connected, refreshAssetUrl) };
+    },
+    [context, httpBaseUrl, phase, resolveUrl],
+  );
 }
 
 export function PullRequestMedia(props: {

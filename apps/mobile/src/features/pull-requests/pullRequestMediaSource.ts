@@ -1,4 +1,6 @@
+import { AssetSourceControlMediaUrlValidationError, type AssetResource } from "@t3tools/contracts/assets";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import * as Schema from "effect/Schema";
 import { pullRequestMediaResource } from "@t3tools/client-runtime/pull-request-markdown";
 import {
   resolveChangeRequestMediaUrl,
@@ -53,6 +55,26 @@ export function pullRequestMediaUri(
     proxied: true,
     unavailable: asset._tag === "Failure",
   };
+}
+
+const isUnproxiedMediaError = Schema.is(AssetSourceControlMediaUrlValidationError);
+
+/** `pullRequestMediaUri` for an image resolved once; rejects while the image should be retried. */
+export async function resolvePullRequestImageUri(
+  url: string,
+  location: PullRequestMediaLocation | null,
+  connected: boolean,
+  refresh: (environmentId: EnvironmentId, resource: AssetResource) => Promise<string | null>,
+): Promise<string> {
+  const source = pullRequestMediaSource(url, location);
+  if (!("resource" in source) || !source.resource) return url;
+  if (!connected) throw new Error("Pull request image is unavailable");
+  const uri = await refresh(source.environmentId, source.resource).catch((error: unknown) => {
+    if (isUnproxiedMediaError(error)) return url;
+    throw error;
+  });
+  if (uri === null) throw new Error("Pull request image is unavailable");
+  return uri;
 }
 
 export function resolvePullRequestMediaUrl(

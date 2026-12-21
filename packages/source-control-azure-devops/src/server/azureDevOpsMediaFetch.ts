@@ -35,42 +35,44 @@ export const make = Effect.gen(function* () {
   const azure = yield* AzureDevOpsCli.AzureDevOpsCli;
   const fileSystem = yield* FileSystem.FileSystem;
 
+  const download = Effect.fn("AzureDevOpsMediaFetch.download")(function* (fetchUrl: string) {
+    const attachment = azureDevOpsAttachment(new URL(fetchUrl))!;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-azure-media-" });
+    const file = `${directory}/attachment`;
+    yield* azure.execute({
+      cwd: directory,
+      args: [
+        "devops",
+        "invoke",
+        "--organization",
+        attachment.organizationUrl,
+        "--area",
+        "git",
+        "--resource",
+        "pullRequestAttachments",
+        "--api-version",
+        "7.1",
+        "--route-parameters",
+        `project=${attachment.project}`,
+        `repositoryId=${attachment.repositoryId}`,
+        `pullRequestId=${attachment.pullRequestId}`,
+        `fileName=${attachment.fileName}`,
+        "--accept-media-type",
+        "application/octet-stream",
+        "--out-file",
+        file,
+        "--only-show-errors",
+        "--output",
+        "none",
+      ],
+      timeoutMs: 120_000,
+    });
+    return file;
+  });
   const downloads = yield* RcMap.make({
+    capacity: 32,
     idleTimeToLive: "1 minute",
-    lookup: Effect.fn("AzureDevOpsMediaFetch.download")(function* (fetchUrl: string) {
-      const attachment = azureDevOpsAttachment(new URL(fetchUrl))!;
-      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-azure-media-" });
-      const file = `${directory}/attachment`;
-      yield* azure.execute({
-        cwd: directory,
-        args: [
-          "devops",
-          "invoke",
-          "--organization",
-          attachment.organizationUrl,
-          "--area",
-          "git",
-          "--resource",
-          "pullRequestAttachments",
-          "--api-version",
-          "7.1",
-          "--route-parameters",
-          `project=${attachment.project}`,
-          `repositoryId=${attachment.repositoryId}`,
-          `pullRequestId=${attachment.pullRequestId}`,
-          `fileName=${attachment.fileName}`,
-          "--accept-media-type",
-          "application/octet-stream",
-          "--out-file",
-          file,
-          "--only-show-errors",
-          "--output",
-          "none",
-        ],
-        timeoutMs: 120_000,
-      });
-      return file;
-    }),
+    lookup: download,
   });
 
   return Effect.fn("AzureDevOpsMediaFetch.fetchMedia")(
@@ -83,6 +85,17 @@ export const make = Effect.gen(function* () {
         return null;
       }
       const file = yield* RcMap.get(downloads, attachment.fetchUrl).pipe(
+        Effect.catchTags({
+          ExceededCapacityError: Effect.fn("AzureDevOpsMediaFetch.reclaim")(function* () {
+            const idle =
+              downloads.state._tag === "Open"
+                ? Array.from(downloads.state.map).find(([, entry]) => entry.refCount === 0)
+                : undefined;
+            if (!idle) return yield* download(attachment.fetchUrl);
+            yield* RcMap.invalidate(downloads, idle[0]);
+            return yield* RcMap.get(downloads, attachment.fetchUrl);
+          }),
+        }),
         Effect.tapError(() => RcMap.invalidate(downloads, attachment.fetchUrl)),
       );
       const size = Number((yield* fileSystem.stat(file)).size);
@@ -106,6 +119,11 @@ export const make = Effect.gen(function* () {
       if (range !== null) headers["content-range"] = `bytes ${range.start}-${range.end}/${size}`;
       const body = Stream.toReadableStream(
         fileSystem.stream(file, { offset: start, bytesToRead: length }),
+      );
+      yield* Effect.addFinalizer(() =>
+        Effect.promise(async () => {
+          if (!body.locked) await body.cancel();
+        }),
       );
       return HttpClientResponse.fromWeb(
         source,

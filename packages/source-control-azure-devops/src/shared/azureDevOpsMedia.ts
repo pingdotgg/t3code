@@ -27,7 +27,11 @@ export function azureDevOpsAttachment(url: URL): AzureDevOpsAttachment | null {
   } catch {
     return null;
   }
-  if (parts.some((part) => /[\p{Cc}\\/]/u.test(part) || part === "." || part === "..")) {
+  if (
+    parts.some(
+      (part) => /[\p{Cc}\\/]/u.test(part) || part.startsWith("@") || part === "." || part === "..",
+    )
+  ) {
     return null;
   }
   const [organization, project, repositoryId, pullRequestId, fileName] = modern
