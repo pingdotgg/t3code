@@ -14,6 +14,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { fileIconName, Icon } from "../../ui/Icon.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useListBottomPadding } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 
@@ -100,7 +101,8 @@ export function ChangedFilesInspectorPane(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  const insets = useSafeArea("left", "right", "bottom");
+  const insets = useSafeArea("left", "right");
+  const listBottomPadding = useListBottomPadding(16);
   const [rows] = useState(() => new ListDataSource<Rows>());
 
   useEffect(() => {
@@ -138,7 +140,7 @@ export function ChangedFilesInspectorPane(props: {
             left: insets.left,
             right: insets.right,
             top: 6,
-            bottom: insets.bottom + 16,
+            bottom: listBottomPadding,
           }}
           layout={{ flex: 1 }}
         />
