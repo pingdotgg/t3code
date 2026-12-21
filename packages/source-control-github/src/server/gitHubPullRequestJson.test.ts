@@ -37,6 +37,7 @@ import {
   ConversationThreadComments,
   PullRequestConversation,
   ReviewThreadComments,
+  ReviewThreadPages,
   ReviewThreads,
 } from "./pullRequestReviews.graphql.ts";
 
@@ -105,11 +106,8 @@ const reactionGroups = (groups: ReadonlyArray<Json> | undefined) =>
   (groups ?? []).map(({ reactors, ...group }) => ({
     viewerHasReacted: false,
     ...group,
-    reactors: {
-      totalCount: 0,
-      ...reactors,
-      nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })),
-    },
+    reactors: { totalCount: 0, ...reactors },
+    named: { nodes: nodesIn(reactors).map((node) => ({ __typename: "User", ...node })) },
   }));
 const remark = ({ author, reactionGroups: groups, ...raw }: Json) => ({
   body: "",
@@ -133,21 +131,6 @@ const requestedReviewer = (raw: Json | null) =>
     : "login" in raw
       ? { name: null, ...actor(raw) }
       : { __typename: "Team", ...raw };
-const reviewCommit = ({ commit: { authors, ...commit } }: Json) => ({
-  commit: {
-    messageHeadline: "",
-    committedDate: "",
-    ...commit,
-    authors: {
-      nodes: nodesIn(authors).map((author) => ({
-        name: null,
-        avatarUrl: "",
-        user: null,
-        ...author,
-      })),
-    },
-  },
-});
 const withReviewDefaults = (raw: string): string => {
   const { data } = JSON.parse(raw) as { data: Json };
   const pr = data["repository"]?.["pullRequest"];
@@ -160,7 +143,6 @@ const withReviewDefaults = (raw: string): string => {
       reviews,
       reviewRequests,
       latestReviews,
-      commits,
       ...rest
     } = pr;
     data["repository"]["pullRequest"] = {
@@ -185,7 +167,6 @@ const withReviewDefaults = (raw: string): string => {
           author: actor(node["author"]),
         })),
       },
-      commits: { nodes: nodesIn(commits).map(reviewCommit) },
       reviewThreads: {
         totalCount: nodesIn(reviewThreads).length,
         pageInfo: LAST_PAGE,
@@ -488,10 +469,7 @@ describe("pull request detail decoding", () => {
         oid: "abc1234",
         messageHeadline: "Ship the timeline",
         committedDate: "2026-07-05T00:00:00Z",
-        authors: [
-          { login: "octocat", name: "Octo Cat", email: "octo@example.com" },
-          { name: "Pair Author", email: "pair@example.com" },
-        ],
+        authors: [{ login: "octocat", name: "Octo Cat" }, { name: "Pair Author" }],
       },
     ],
   });
@@ -538,7 +516,7 @@ describe("pull request detail decoding", () => {
                       nodes: ((authors ?? []) as ReadonlyArray<Record<string, unknown>>).map(
                         ({ login, ...author }) => ({
                           name: null,
-                          email: null,
+                          avatarUrl: "https://avatars/a",
                           ...author,
                           user: login === undefined ? null : { login },
                         }),
@@ -928,58 +906,6 @@ describe("review thread decoding", () => {
     );
     expect(result.nonMergeCommitIds).toEqual(["commit-1"]);
     expect(result.commits?.map((commit) => commit.oid)).toEqual(["sha-1", "sha-2"]);
-  });
-
-  it("decodes the newest commits off the same connection, oldest to newest", () => {
-    const result = expectSuccess(
-      decodeReviewThreadsJson(
-        JSON.stringify({
-          data: {
-            repository: {
-              pullRequest: {
-                reviewThreads: { totalCount: 0, nodes: [] },
-                commits: {
-                  nodes: [
-                    {
-                      commit: {
-                        oid: "abc123",
-                        messageHeadline: "Ship the timeline",
-                        committedDate: "2026-07-05T00:00:00Z",
-                        additions: 18,
-                        deletions: 7,
-                        authors: { nodes: [{ name: "Julius", user: { login: "julius" } }] },
-                      },
-                    },
-                    {
-                      commit: {
-                        oid: "def456",
-                        messageHeadline: "Fix the flaky test",
-                        committedDate: "2026-07-06T00:00:00Z",
-                      },
-                    },
-                  ],
-                },
-              },
-            },
-          },
-        }),
-      ),
-    );
-
-    expect(result.commits).toEqual([
-      {
-        oid: "abc123",
-        messageHeadline: "Ship the timeline",
-        committedDate: "2026-07-05T00:00:00Z",
-        authors: [{ login: "julius", name: "Julius", avatarUrl: null }],
-      },
-      {
-        oid: "def456",
-        messageHeadline: "Fix the flaky test",
-        committedDate: "2026-07-06T00:00:00Z",
-        authors: [],
-      },
-    ]);
   });
 
   it("lists someone who was asked and then answered only once", () => {
@@ -1551,6 +1477,9 @@ describe("ReviewThreads", () => {
     expect(comments).not.toBeNull();
     if (match === null || comments === null) throw new Error("expected review-thread connections");
     expect(Number(match[1]) * Number(comments[1])).toBeLessThanOrEqual(1_000);
+    // A page of names for each remark made this query 14 points. Only the description has one.
+    expect(ReviewThreads.document.match(/\.\.\.Reactors/gu)).toHaveLength(1);
+    expect(ReviewThreadPages.document).not.toContain("...Reactors");
   });
 });
 

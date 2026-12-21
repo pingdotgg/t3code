@@ -1,13 +1,23 @@
 # The review conversation: threads, their comments, and what the people on the review said.
 
-# A reaction group as every reactable node reports it. `reactors` is bounded rather than paged: a
-# hover says who reacted, and a hundred and forty names is a count, not a sentence.
+# How often each emoji was used. GitHub charges a page of names for every remark that a read may
+# hold, whether or not anybody reacted, and nothing for the totals. So the names are read by id
+# (`ReactorNames`), or ride along where they do not change the price.
 fragment Reactions on Reactable {
   reactionGroups {
     content
     viewerHasReacted
-    reactors(first: 10) {
+    reactors {
       totalCount
+    }
+  }
+}
+
+# Bounded rather than paged: a hover says who reacted, and a hundred and forty names is a count,
+# not a sentence.
+fragment Reactors on Reactable {
+  reactionGroups {
+    named: reactors(first: 10) {
       nodes {
         ... on User {
           login
@@ -22,6 +32,30 @@ fragment Reactions on Reactable {
           login
         }
       }
+    }
+  }
+}
+
+# Who reacted to up to a hundred remarks, for one point.
+query ReactorNames($ids: [ID!]!) {
+  viewer {
+    login
+  }
+  nodes(ids: $ids) {
+    ... on IssueComment {
+      id
+      ...Reactions
+      ...Reactors
+    }
+    ... on PullRequestReview {
+      id
+      ...Reactions
+      ...Reactors
+    }
+    ... on PullRequestReviewComment {
+      id
+      ...Reactions
+      ...Reactors
     }
   }
 }
@@ -99,6 +133,7 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
       }
       viewerCanUpdate
       viewerDidAuthor
+      ...Reactors
       author {
         __typename
         login
@@ -178,26 +213,6 @@ query ReviewThreads($owner: String!, $name: String!, $number: Int!, $requestedRe
           }
         }
       }
-      # `last` rather than `first`: a pull request with more than a hundred commits keeps the
-      # newest ones, which is what a reader scoping a diff wants.
-      commits(last: 100) {
-        nodes {
-          commit {
-            oid
-            messageHeadline
-            committedDate
-            authors(first: 3) {
-              nodes {
-                name
-                avatarUrl
-                user {
-                  login
-                }
-              }
-            }
-          }
-        }
-      }
     }
   }
 }
@@ -247,6 +262,7 @@ query ReviewThreadComments(
         }
         nodes {
           ...ThreadComment
+          ...Reactors
         }
       }
     }
