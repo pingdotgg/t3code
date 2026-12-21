@@ -10,6 +10,7 @@ import {
 import type * as Effect from "effect/Effect";
 
 import * as Access from "./server/Access.ts";
+import * as AcpRegistry from "./server/AcpRegistry.ts";
 import * as Attachments from "./server/Attachments.ts";
 import * as Commands from "./server/Commands.ts";
 import * as Connections from "./server/Connections.ts";
@@ -77,6 +78,7 @@ export interface FakeServerOptions {
   readonly access?: Access.AccessOptions;
   readonly tools?: Tools.ToolsOptions;
   readonly devices?: Devices.DevicesOptions;
+  readonly acpRegistry?: AcpRegistry.AcpRegistryOptions;
   readonly providerAuth?: ProviderAuth.ProviderAuthOptions;
   readonly diagnostics?: Diagnostics.DiagnosticsOptions;
   readonly connections?: Connections.ConnectionsOptions;
@@ -214,6 +216,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     access: Access.install(ctx, options.access),
     tools: Tools.install(ctx, options.tools),
     devices: Devices.install(ctx, options.devices),
+    acpRegistry: AcpRegistry.install(ctx, options.acpRegistry),
     providerAuth: ProviderAuth.install(ctx, options.providerAuth),
     connections: Connections.install(ctx, options.connections),
     previews: Previews.install(ctx, options.previews),
