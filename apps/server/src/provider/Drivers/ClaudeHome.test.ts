@@ -99,4 +99,20 @@ it.layer(NodeServices.layer)("ClaudeHome", (it) => {
         ).toBe("instance");
       }),
   );
+
+  // Claude Code 2.1.334+ applies its `auto` compact window (400k on 1M models) only to entrypoints
+  // it knows; under `t3-code` it falls back to the full 1M window.
+  it.effect("leaves Claude processes on an SDK entrypoint Claude Code recognizes by default", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-claude-home-" });
+      const entrypoint = (yield* mergeClaudeProcessEnvironment(
+        { homePath, enabled: true },
+        undefined,
+        { CLAUDE_CODE_ENTRYPOINT: "claude-desktop" },
+      )).CLAUDE_CODE_ENTRYPOINT;
+
+      expect([undefined, "sdk-ts"]).toContain(entrypoint);
+    }),
+  );
 });
