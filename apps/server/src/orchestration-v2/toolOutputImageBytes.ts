@@ -12,6 +12,7 @@ const IMAGE_BODY_KEYS = new Set(["data", "blob", "base64"]);
 const MAX_DEPTH = 32;
 const MIN_BODY_LENGTH = 64;
 const BASE64_BODY = /^[A-Za-z0-9+/_-]+={0,2}$/;
+const IMAGE_DATA_URL_PREFIX = /^data:image\/[\w.+-]{1,64};base64,/i;
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -34,6 +35,15 @@ function isImageBody(record: UnknownRecord, key: string | undefined): boolean {
 
 function isBase64Body(value: unknown): value is string {
   return typeof value === "string" && value.length >= MIN_BODY_LENGTH && BASE64_BODY.test(value);
+}
+
+// A data:image URL declares its own type, so it is an image body under any key.
+function imageDataUrlBody(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const prefix = IMAGE_DATA_URL_PREFIX.exec(value);
+  if (prefix === null) return undefined;
+  const body = value.slice(prefix[0].length);
+  return isBase64Body(body) ? body : undefined;
 }
 
 function base64DecodedLength(encoded: string): number {
@@ -98,6 +108,13 @@ function strip(
       next ??= { ...record };
       delete next[entryKey];
       removedBody = entry;
+      continue;
+    }
+    const dataUrlBody = imageDataUrlBody(entry);
+    if (dataUrlBody !== undefined) {
+      next ??= { ...record };
+      delete next[entryKey];
+      removedBody = dataUrlBody;
       continue;
     }
     const stripped = strip(entry, entryKey, context, depth + 1);

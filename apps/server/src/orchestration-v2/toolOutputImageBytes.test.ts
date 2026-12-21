@@ -184,7 +184,6 @@ describe("stripUnservedToolOutputImageBytes", () => {
           mimeType: "image/svg+xml",
           data: `<svg xmlns='http://www.w3.org/2000/svg'>${"<circle r='4'/>".repeat(8)}</svg>`,
         },
-        dataUrl: { type: "image", data: `data:image/png;base64,${PNG_BASE64}` },
         remote: { type: "image", source: { type: "url", url: "https://example.test/shot.png" } },
         tiny: { type: "image", data: "AA==", mimeType: "image/png" },
         notImage: { mimeType: "application/pdf", data: PNG_BASE64 },
