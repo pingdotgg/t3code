@@ -125,6 +125,7 @@ const runKiroCli = Effect.fn("KiroProvider.runKiroCli")(function* (
 
 const KiroWhoami = Schema.fromJsonString(
   Schema.Struct({
+    account: Schema.optional(Schema.Null),
     accountType: Schema.optional(Schema.NullOr(Schema.String)),
     email: Schema.optional(Schema.NullOr(Schema.String)),
   }),
@@ -141,13 +142,13 @@ export function kiroAuthFromWhoami(
   environment: NodeJS.ProcessEnv,
 ): ServerProviderAuth {
   if (output === undefined) return { status: "unknown" };
+  const firstLine = output.stdout.trimStart().split("\n", 1)[0] ?? "";
+  const account = Option.getOrUndefined(decodeKiroWhoami(firstLine.trim()));
   if (output.code !== 0) {
-    return output.stdout.includes('"account":null')
+    return account !== undefined && "account" in account && account.account === null
       ? { status: "unauthenticated" }
       : { status: "unknown" };
   }
-  const firstLine = output.stdout.trimStart().split("\n", 1)[0] ?? "";
-  const account = Option.getOrUndefined(decodeKiroWhoami(firstLine.trim()));
   if (account?.accountType === "ApiKey" || environment[KIRO_API_KEY_ENV]?.trim()) {
     return { status: "authenticated", type: "api_key", label: "Kiro API key" };
   }
