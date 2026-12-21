@@ -27,7 +27,7 @@ import { Button } from "../ui/button";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { ScrollArea } from "../ui/scroll-area";
 import { isConfiguredAcpRegistryAgent } from "./AddProviderInstanceDialog.logic";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, resolveOfficialAcpRegistryIconUrl } from "@t3tools/contracts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { providerClients } from "./providerDriverMeta";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -306,7 +306,7 @@ function AcpRegistryAgentRow({
             driverKind={ProviderDriverKind.make("acpRegistry")}
             displayName={agent.name}
             acpRegistryAgentId={agent.id}
-            acpRegistryIconUrl={agent.icon ?? undefined}
+            iconUrl={resolveOfficialAcpRegistryIconUrl(agent.icon) ?? undefined}
             iconClassName="size-6 rounded-md text-muted-foreground"
           />
           <h4 className="min-w-0 truncate text-sm font-medium text-foreground">{agent.name}</h4>

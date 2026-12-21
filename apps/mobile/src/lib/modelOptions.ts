@@ -555,6 +555,9 @@ function computeModelOptions(
         providerLabel,
         providerDriver,
         providerBadge,
+        ...((provider?.iconUrl ?? instanceConfig?.iconUrl)
+          ? { providerIconUrl: provider?.iconUrl ?? instanceConfig?.iconUrl }
+          : {}),
         isDefault: false,
         isLegacy: model?.isLegacy === true,
         isRetired: !model && provider?.installed === true && provider.models.length > 0,

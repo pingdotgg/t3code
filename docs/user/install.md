@@ -100,6 +100,7 @@ Open **Settings → Providers** (web or desktop), select the environment, and en
 - **Binary path**: If a CLI isn't on the server's `PATH` (common with version managers), set **Binary path** in the provider's settings.
 - **Updates**: Click **Update now** on outdated provider cards (supports Homebrew, mise `latest`, npm/pnpm/Yarn/Bun/Volta/Vite+, or the CLI's own updater; update Nix, Chocolatey, or pinned mise installs manually).
 - **Multiple instances**: Add extra provider instances for separate accounts, API keys, or custom endpoints (mark secret env vars as sensitive).
+- **Instance icons**: To tell instances apart, set an instance's **Icon** to an HTTPS image URL. Every client connected to that environment shows it, including mobile. **Reset** restores the provider's icon, which also appears whenever the image cannot load.
 
 ### Provider check timeouts
 

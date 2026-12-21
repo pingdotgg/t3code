@@ -146,6 +146,37 @@ describe("applyProviderInstanceSettings", () => {
 
     expect(entry?.enabled).toBe(false);
   });
+
+  it.each(["claudeAgent", "opencode", "acpRegistry"])(
+    "uses independent instance icons for %s",
+    (kind) => {
+      const driver = ProviderDriverKind.make(kind);
+      const instances = ["first", "second"].map((name) => ({
+        ...provider({ provider: driver, instanceId: name }),
+        iconUrl: `https://example.com/${name}.png`,
+      }));
+      const entries = applyProviderInstanceSettings(
+        deriveProviderInstanceEntries(instances),
+        {
+          providerInstances: Object.fromEntries(
+            instances.map((instance) => [
+              instance.instanceId,
+              {
+                driver,
+                iconUrl: instance.iconUrl,
+                config: { source: "local", commandPath: "omp" },
+              },
+            ]),
+          ),
+          projectSettingsOverrides: {},
+        },
+        null,
+      );
+      expect(entries.map((entry) => entry.iconUrl)).toEqual(
+        instances.map((instance) => instance.iconUrl),
+      );
+    },
+  );
 });
 
 describe("resolveSelectableProviderInstance", () => {
