@@ -43,7 +43,7 @@ import {
   currentFixedTimeSlot,
   isMissedFixedTimeRun,
   nextScheduledRunAt,
-} from "../scheduledTasks/Schedule.ts";
+} from "@t3tools/shared/scheduledTaskSchedule";
 import { currentScheduleId } from "./triggers.ts";
 import { constantTimeEquals } from "../scheduledTasks/webhookVerification.ts";
 import {

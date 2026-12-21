@@ -3,7 +3,7 @@
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 
-import { parseTimeOfDay } from "../scheduledTasks/Schedule.ts";
+import { parseTimeOfDay } from "@t3tools/shared/scheduledTaskSchedule";
 import { checkOptions, durationOf } from "./options.ts";
 import type { Issue, PullRequest } from "./WorkflowForge.ts";
 

@@ -266,6 +266,10 @@
       "types": "./src/Struct.ts",
       "import": "./src/Struct.ts"
     },
+    "./scheduledTaskSchedule": {
+      "types": "./src/scheduledTaskSchedule.ts",
+      "import": "./src/scheduledTaskSchedule.ts"
+    },
     "./serverSettings": {
       "types": "./src/serverSettings.ts",
       "import": "./src/serverSettings.ts"
