@@ -83,6 +83,8 @@ const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
 
 // A label can touch the path ("tool:C:/a.c:1"). Don't consume the drive or a URL scheme.
 const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
+// Multiplexed logs prefix each row with `<stream> | `; exclude bare numeric line gutters.
+const PIPE_PREFIX = /^(?:\d+:\d+:\d+ )?(?!\d+ )[\w.-]+ +\| /u;
 const ROW_PREFIX =
   /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
 const LOCATION_PREFIX =
@@ -354,11 +356,12 @@ function adjacentPosition(before: string, after: string, continues: boolean) {
     if (leading && leading.index + leading[0].length === before.length)
       return leading[1] ?? leading[2];
   }
+  const prefix = before.includes("| ") ? before.replace(PIPE_PREFIX, "") : before;
   return (
-    (isBabelPrefix(before) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (before === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (before === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
-    (/^(?:ERROR|WARNING) in $/u.test(before)
+    (isBabelPrefix(prefix) ? BABEL_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (prefix === "[error] " ? PRETTIER_POSITION_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (prefix === "Error: " ? GRAPHVIZ_LINE_AFTER_PATH_PATTERN.exec(after) : null) ??
+    (/^(?:ERROR|WARNING) in $/u.test(prefix)
       ? WEBPACK_POSITION_AFTER_PATH_PATTERN.exec(after)
       : null) ??
     DASH_LINE_AFTER_PATH_PATTERN.exec(after) ??
@@ -937,8 +940,17 @@ function extractUnframedLinks(
       : [];
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   const scanDiagnostics = line.length <= 4096;
-  const firstLocation = scanDiagnostics ? LOCATION.exec(line) : null;
-  const first = scanDiagnostics ? diagnosticPath(line, continues, firstLocation) : undefined;
+  const diagnosticOffset =
+    scanDiagnostics && line.includes("| ") ? (PIPE_PREFIX.exec(line)?.[0].length ?? 0) : 0;
+  const diagnosticRow = diagnosticOffset > 0 ? line.slice(diagnosticOffset) : line;
+  const firstLocation = scanDiagnostics ? LOCATION.exec(diagnosticRow) : null;
+  const firstLocationIndex = firstLocation ? diagnosticOffset + firstLocation.index : -1;
+  const firstMatch = scanDiagnostics
+    ? diagnosticPath(diagnosticRow, continues, firstLocation)
+    : undefined;
+  const first = firstMatch
+    ? { ...firstMatch, index: firstMatch.index + diagnosticOffset }
+    : undefined;
   const diagnostics = first ? [first] : [];
   if (scanDiagnostics && !continues && line.includes(" line ")) {
     for (const later of laterLineDiagnostics(line)) {
@@ -968,7 +980,8 @@ function extractUnframedLinks(
   candidates.push(...diagnostics.filter((diagnostic) => !spaced.includes(diagnostic)));
   for (const match of separatedLine.matchAll(FILE_PATH_PATTERN)) {
     // The first location needs diagnostic context. Later references can be just `name.ext:line: `.
-    if (match.groups?.reference && (!firstLocation || match.index <= firstLocation.index)) continue;
+    if (match.groups?.reference && (firstLocationIndex < 0 || match.index <= firstLocationIndex))
+      continue;
     candidates.push(match);
   }
   const bareMatches = collectMatches(
