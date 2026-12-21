@@ -160,7 +160,7 @@ it.effect("stops polling on terminal refusals and keeps polling on transient ref
     assert.isNull(yield* HostEnrollment.stepHostEnrollment(never));
     const expired = yield* HostEnrollment.readLocalHostRequest;
     assert.strictEqual(expired?.status, "expired");
-    assert.include(expired?.lastError ?? "", "t3 connect --for");
+    assert.include(expired?.lastError ?? "", "mn connect --for");
 
     relay.state.pollError = null;
     yield* create;
