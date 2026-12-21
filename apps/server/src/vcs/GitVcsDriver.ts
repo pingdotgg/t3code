@@ -1472,17 +1472,15 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }
     const configFiles = [path.join(gitCommonDir, "config"), ...sources];
     const readConfigKey = Effect.fnUntraced(function* () {
-      return (
-        yield* Effect.forEach(
-          configFiles,
-          (file) =>
-            fileSystem.readFile(file).pipe(
-              Effect.map((bytes) => `${file}:${NodeBuffer.Buffer.from(bytes).toString("base64")}`),
-              Effect.orElseSucceed(() => `${file}:missing`),
-            ),
-          { concurrency: "unbounded" },
-        )
-      ).join("|");
+      return (yield* Effect.forEach(
+        configFiles,
+        (file) =>
+          fileSystem.readFile(file).pipe(
+            Effect.map((bytes) => `${file}:${NodeBuffer.Buffer.from(bytes).toString("base64")}`),
+            Effect.orElseSucceed(() => `${file}:missing`),
+          ),
+        { concurrency: "unbounded" },
+      )).join("|");
     });
     const configKey = yield* readConfigKey();
     const cacheKey = `${cwd}\0${configKey}`;
