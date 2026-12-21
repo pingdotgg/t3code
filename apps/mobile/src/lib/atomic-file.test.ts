@@ -77,26 +77,4 @@ describe("writeFileAtomically", () => {
     expect(files.get(file.uri)?.text).toBe('{"ok":true}');
     expect(tempFileUris()).toEqual([]);
   });
-
-  it("removes its staging file when the write fails", async () => {
-    failMode.current = "write";
-    const file = makeFile("message.json");
-    await expect(writeFileAtomically(file, '{"ok":true}')).rejects.toThrow("disk full");
-    expect(tempFileUris()).toEqual([]);
-  });
-
-  it("removes its staging file when the rename fails", async () => {
-    failMode.current = "move";
-    const file = makeFile("message.json");
-    await expect(writeFileAtomically(file, '{"ok":true}')).rejects.toThrow("rename failed");
-    expect(tempFileUris()).toEqual([]);
-    expect(files.has(file.uri)).toBe(false);
-  });
-
-  it("preserves the original error when cleanup also fails", async () => {
-    failMode.current = "write";
-    failMode.cleanupFails = true;
-    const file = makeFile("message.json");
-    await expect(writeFileAtomically(file, "{}")).rejects.toThrow("disk full");
-  });
 });

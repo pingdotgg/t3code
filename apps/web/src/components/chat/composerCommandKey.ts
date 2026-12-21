@@ -25,12 +25,15 @@ import {
   listContinuationForEnter,
   listIndentForTab,
   listOutdentForTab,
-} from "../../composer-list-continuation";
+} from "@t3tools/client-runtime/composer-editor/list-continuation";
 import type { Dispatch, RefObject, SetStateAction } from "react";
+
+const continueListForEnter = (value: string, start: number, end: number) =>
+  start === end ? listContinuationForEnter(value, start) : null;
 
 /**
  * The composer's key handling inside the editor: send shortcuts, the slash/mention menu,
- * prompt history on ArrowUp/ArrowDown, plan-mode toggle, prompt suggestions on Tab, and list continuation.
+ * prompt history on ArrowUp/ArrowDown, plan-mode toggle, accepting prompt suggestions, and list continuation.
  * Returns the editor's key handler; it reads the inputs captured by the render that built it.
  */
 export function composerCommandKeyHandler(input: {
@@ -43,6 +46,7 @@ export function composerCommandKeyHandler(input: {
   readonly canSteer: boolean;
   readonly followUpBehavior: ChatComposerProps["settings"]["followUpBehavior"];
   readonly isSoftwareKeyboardOpen: boolean;
+  readonly hasSoftwareKeyboard: boolean;
   readonly isLiteralPendingAnswer: boolean;
   readonly readPromptHistory: ChatComposerProps["readPromptHistory"];
   readonly canRecallPromptHistory: (targetKey: string, edge: "start" | "end") => boolean;
@@ -87,7 +91,7 @@ export function composerCommandKeyHandler(input: {
     dispatchMode: ComposerDispatchMode,
     submissionIntent: ComposerSubmissionIntent,
   ) => void;
-  /** Predicted next prompt that Tab fills into an empty composer; Escape dismisses it. */
+  /** Predicted next prompt that Tab or ArrowRight fills into an empty composer; Escape dismisses it. */
   readonly promptSuggestion: string | null;
   readonly dismissPromptSuggestion: () => void;
 }) {
@@ -101,6 +105,7 @@ export function composerCommandKeyHandler(input: {
     canSteer,
     followUpBehavior,
     isSoftwareKeyboardOpen,
+    hasSoftwareKeyboard,
     isLiteralPendingAnswer,
     readPromptHistory,
     canRecallPromptHistory,
@@ -190,22 +195,19 @@ export function composerCommandKeyHandler(input: {
     const target = event.target;
     const request = { targetKey: promptHistoryTargetKey };
     pendingPromptHistoryRef.current = request;
+    const earlier = history.earlier;
     void (async () => {
-      let earlier = history.earlier;
-      while (earlier !== null) {
-        await earlier.load();
-        if (
-          pendingPromptHistoryRef.current !== request ||
-          promptHistoryPositionRef.current !== recalled ||
-          promptRef.current !== currentPrompt ||
-          !(target instanceof HTMLElement) ||
-          target.ownerDocument.activeElement !== target ||
-          !canRecallPromptHistory(promptHistoryTargetKey, edge)
-        )
-          break;
-        const next = readPromptHistory();
-        if (recallStep(next) || next.earlier?.cursor === earlier.cursor) break;
-        earlier = next.earlier;
+      // One page per press: a page with no typed prompt leaves the next press to load the one before it.
+      await earlier.load();
+      if (
+        pendingPromptHistoryRef.current === request &&
+        promptHistoryPositionRef.current === recalled &&
+        promptRef.current === currentPrompt &&
+        target instanceof HTMLElement &&
+        target.ownerDocument.activeElement === target &&
+        canRecallPromptHistory(promptHistoryTargetKey, edge)
+      ) {
+        recallStep(readPromptHistory());
       }
       if (pendingPromptHistoryRef.current === request) pendingPromptHistoryRef.current = null;
     })();
@@ -219,7 +221,7 @@ export function composerCommandKeyHandler(input: {
     if (!composerRichTextEnabled || isLiteralPendingAnswer || event.isComposing) return false;
     const selection = composerEditorRef.current?.readSelectionRange();
     const snapshot = readComposerSnapshot();
-    if (!selection || selection.start !== selection.end || snapshot.value !== promptRef.current) {
+    if (!selection || snapshot.value !== promptRef.current) {
       return false;
     }
     const edit = listEdit(snapshot.value, selection.start, selection.end);
@@ -235,18 +237,36 @@ export function composerCommandKeyHandler(input: {
     const submissionIntent = composerSubmissionIntentForKey({
       event,
       keybindings,
-      context: getShortcutContext(event.target),
+      context: () => getShortcutContext(event.target),
       isSoftwareKeyboardOpen,
+      hasSoftwareKeyboard,
       isDraftThread: routeKind === "draft",
       isRunning: phase === "running" || phase === "connecting",
       sendShortcut,
       prompt: promptRef.current,
     });
+    if (
+      key === "Tab" &&
+      submissionIntent === null &&
+      (event.ctrlKey || event.metaKey || event.altKey)
+    ) {
+      return false;
+    }
     if (key === "Tab" && event.shiftKey && submissionIntent === null) {
       return applyListEdit(event, listOutdentForTab);
     }
-    const { trigger } = resolveActiveComposerTrigger();
-    const menuIsActive = !isLiteralPendingAnswer && trigger !== null;
+    // Only menu-navigation keys need the pre-edit trigger; ordinary typing updates suggestions post-edit.
+    const trigger =
+      !isLiteralPendingAnswer &&
+      (key === "Escape" ||
+        key === "ArrowDown" ||
+        key === "ArrowUp" ||
+        key === "Enter" ||
+        key === "Tab" ||
+        key === "ArrowRight")
+        ? resolveActiveComposerTrigger().trigger
+        : null;
+    const menuIsActive = trigger !== null;
     if (key === "Escape") {
       if (event.isComposing || event.keyCode === 229) return false;
       if (!menuIsActive && promptSuggestion !== null && promptRef.current.length === 0) {
@@ -260,16 +280,19 @@ export function composerCommandKeyHandler(input: {
     if (
       menuIsActive &&
       !event.shiftKey &&
-      (submissionIntent === null || submissionIntent === "foreground")
+      (submissionIntent === null ||
+        (submissionIntent === "foreground" && !event.metaKey && !event.ctrlKey))
     ) {
       const currentItems = composerMenuItemsRef.current;
       const selectedItem = activeComposerMenuItemRef.current ?? currentItems[0];
-      if (key === "ArrowDown" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowDown");
-        return true;
-      }
-      if (key === "ArrowUp" && currentItems.length > 0) {
-        nudgeComposerMenuHighlight("ArrowUp");
+      if (
+        (key === "ArrowDown" || key === "ArrowUp") &&
+        currentItems.length > 0 &&
+        !event.altKey &&
+        !event.metaKey &&
+        !event.ctrlKey
+      ) {
+        nudgeComposerMenuHighlight(key);
         return true;
       }
       if ((key === "Enter" || key === "Tab") && selectedItem) {
@@ -279,7 +302,7 @@ export function composerCommandKeyHandler(input: {
     }
     const acceptedSuggestion = promptSuggestionToAccept(promptSuggestion, promptRef.current);
     if (
-      key === "Tab" &&
+      (key === "Tab" || key === "ArrowRight") &&
       acceptedSuggestion !== null &&
       !menuIsActive &&
       !event.shiftKey &&
@@ -310,7 +333,7 @@ export function composerCommandKeyHandler(input: {
     }
     if (key === "Enter" && isTaskItem) return false;
     if (key === "Enter" || (key === "Tab" && !event.shiftKey)) {
-      return applyListEdit(event, key === "Enter" ? listContinuationForEnter : listIndentForTab);
+      return applyListEdit(event, key === "Enter" ? continueListForEnter : listIndentForTab);
     }
     return false;
   };

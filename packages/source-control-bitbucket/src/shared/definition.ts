@@ -24,8 +24,8 @@ const safeShellArgument = /^[A-Za-z0-9._/@+=,-]+$/;
 const repositoryName = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 
 const CHANGE_REQUEST_PATH = /^\/([^/]+\/[^/]+)\/pull-requests\/(\d+)(?:\/|$)/u;
-const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/commits\/([0-9a-f]+)\/?$/iu;
-const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/src\/[^/]/u;
+const COMMIT_PATH = /^\/([^/]+\/[^/]+)\/(?:commits|pull-requests\/\d+\/commits)\/([0-9a-f]+)\/?$/iu;
+const REPOSITORY_PAGE_PATH = /^\/([^/]+\/[^/]+)\/(?:src|pull-requests|commits)\/[^/]/u;
 
 const KIND = SourceControlProviderKind.make("bitbucket");
 
@@ -58,6 +58,27 @@ function isBitbucketHost(hostname: string): boolean {
   );
 }
 
+const apiTokenScopes = [
+  "read:user:bitbucket",
+  "read:workspace:bitbucket",
+  "read:repository:bitbucket",
+  "write:repository:bitbucket",
+  "admin:repository:bitbucket",
+  "read:pullrequest:bitbucket",
+  "write:pullrequest:bitbucket",
+  "read:pipeline:bitbucket",
+  "write:pipeline:bitbucket",
+];
+
+const apiTokenCreationUrl = `https://id.atlassian.com/manage-profile/security/api-tokens?${new URLSearchParams(
+  {
+    autofillToken: "",
+    appId: "bitbucket",
+    selectedScopes: JSON.stringify(apiTokenScopes),
+    expiryDays: "30",
+  },
+)}`;
+
 const text = (annotations: Schema.Annotations.Key<string>) =>
   TrimmedString.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
@@ -67,7 +88,10 @@ const text = (annotations: Schema.Annotations.Key<string>) =>
 const secret = (annotations: Schema.Annotations.Key<SettingsSecretValue>) =>
   SettingsSecretValue.pipe(
     Schema.withDecodingDefault(Effect.succeed("")),
-    Schema.annotateKey({ ...annotations, providerSettingsForm: { control: "password" } }),
+    Schema.annotateKey({
+      ...annotations,
+      providerSettingsForm: { ...annotations.providerSettingsForm, control: "password" },
+    }),
   );
 
 export const settings = makeProviderSettingsSchema(
@@ -84,8 +108,10 @@ export const settings = makeProviderSettingsSchema(
     }),
     apiToken: secret({
       title: "API token",
-      description:
-        "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
+      description: "Reaches every repository your Atlassian account can.",
+      providerSettingsForm: {
+        descriptionLink: { label: "Create an API token", href: apiTokenCreationUrl },
+      },
     }),
   },
   { order: ["accessToken", "email", "apiToken"] },
