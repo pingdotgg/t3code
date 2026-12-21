@@ -34,6 +34,8 @@ import { fileHeaderMimeType } from "./fileHeaderMimeType.ts";
 import { toHostDrivePath } from "./hostDrivePath.ts";
 
 const PROJECT_READ_FILE_MAX_BYTES = 1024 * 1024;
+// A file that was opened below the read limit can grow past it while somebody types.
+const SAVE_COMPARE_MAX_BYTES = 8 * PROJECT_READ_FILE_MAX_BYTES;
 // Reading a file whose bytes never arrive (macOS evicted it to iCloud and the sync is stalled) holds a
 // libuv pool thread until the OS answers; no timeout or interruption frees it. Two lanes leave half of
 // the default four-thread pool to the rest of the server.
@@ -437,11 +439,11 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const readFileUpTo = Effect.fn("WorkspaceFileSystem.readFile")(function* (
-    maxBytes: number,
+  const readTarget = Effect.fn("WorkspaceFileSystem.readTarget")(function* (
     input: ProjectReadFileInput,
+    target: Effect.Success<ReturnType<typeof resolveReadTarget>>,
+    maxBytes: number,
   ) {
-    const target = yield* resolveReadTarget(input);
     const absentResult = {
       relativePath: target.relativePath,
       contents: "",
@@ -581,8 +583,12 @@ export const make = Effect.gen(function* () {
     );
   });
 
-  const readFile: WorkspaceFileSystem["Service"]["readFile"] = (input) =>
-    readFileUpTo(PROJECT_READ_FILE_MAX_BYTES, input);
+  const readFile: WorkspaceFileSystem["Service"]["readFile"] = Effect.fn(
+    "WorkspaceFileSystem.readFile",
+  )(function* (input) {
+    const target = yield* resolveReadTarget(input);
+    return yield* readTarget(input, target, PROJECT_READ_FILE_MAX_BYTES);
+  });
 
   // Resolve existing ancestors and reject dangling links so creation cannot follow symlinks outside root.
   const resolveWriteTarget = Effect.fn("WorkspaceFileSystem.resolveWriteTarget")(function* (
@@ -684,15 +690,11 @@ export const make = Effect.gen(function* () {
     if (input.ifRevisions !== undefined) {
       // The text to write is fine too: another client, or a save whose answer got lost, wrote it.
       const accepted = [...input.ifRevisions, fileContentRevision(input.contents)];
-      // A revision starts with the size, so a file larger than all of them needs no complete read.
-      const maxBytes =
-        Math.max(...accepted.map((revision) => Number.parseInt(revision, 10) || 0)) +
-        Buffer.byteLength(UTF8_BOM);
-      const expected = yield* readFileUpTo(maxBytes, {
-        cwd: input.cwd,
-        relativePath: input.relativePath,
-        allowMissing: true,
-      }).pipe(
+      const expected = yield* readTarget(
+        { ...input, allowMissing: true },
+        { ...target, outsideRoot: false },
+        SAVE_COMPARE_MAX_BYTES,
+      ).pipe(
         Effect.map(
           (disk: ProjectReadFileResult) =>
             disk.exists !== false &&
