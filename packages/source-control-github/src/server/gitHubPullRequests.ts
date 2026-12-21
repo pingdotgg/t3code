@@ -1,12 +1,6 @@
 import { trimOptionalString } from "@t3tools/source-control-core/server/pullRequestUtils";
-import * as Cause from "effect/Cause";
-import * as DateTime from "effect/DateTime";
-import * as Exit from "effect/Exit";
+import type * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts";
-import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 
 export interface NormalizedGitHubPullRequestRecord {
   readonly number: number;
@@ -25,36 +19,34 @@ export interface NormalizedGitHubPullRequestRecord {
   readonly headRepositoryOwnerLogin?: string | null;
 }
 
-const GitHubPullRequestSchema = Schema.Struct({
-  number: PositiveInt,
-  title: TrimmedNonEmptyString,
-  url: TrimmedNonEmptyString,
-  baseRefName: TrimmedNonEmptyString,
-  headRefName: TrimmedNonEmptyString,
-  headRefOid: Schema.optional(Schema.NullOr(Schema.String)),
-  state: Schema.optional(Schema.NullOr(Schema.String)),
-  isDraft: Schema.optional(Schema.Boolean),
-  closedAt: Schema.optional(Schema.NullOr(Schema.String)),
-  mergedAt: Schema.optional(Schema.NullOr(Schema.String)),
-  updatedAt: Schema.optional(Schema.OptionFromNullOr(Schema.DateTimeUtcFromString)),
-  isCrossRepository: Schema.optional(Schema.Boolean),
+interface GitHubPullRequestInput {
+  readonly number: number;
+  readonly title: string;
+  readonly url: string;
+  readonly baseRefName: string;
+  readonly headRefName: string;
+  readonly headRefOid?: string | null | undefined;
+  readonly state?: string | null | undefined;
+  readonly isDraft?: boolean | undefined;
+  readonly closedAt?: string | null | undefined;
+  readonly mergedAt?: string | null | undefined;
+  readonly updatedAt?: Option.Option<DateTime.Utc> | undefined;
+  readonly isCrossRepository?: boolean | undefined;
   // gh < 2.47 omits headRepository.nameWithOwner.
-  headRepository: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        nameWithOwner: Schema.optional(Schema.NullOr(Schema.String)),
-        name: Schema.optional(Schema.NullOr(Schema.String)),
-      }),
-    ),
-  ),
-  headRepositoryOwner: Schema.optional(
-    Schema.NullOr(
-      Schema.Struct({
-        login: Schema.optional(Schema.NullOr(Schema.String)),
-      }),
-    ),
-  ),
-});
+  readonly headRepository?:
+    | {
+        readonly nameWithOwner?: string | null | undefined;
+        readonly name?: string | null | undefined;
+      }
+    | null
+    | undefined;
+  readonly headRepositoryOwner?:
+    | {
+        readonly login?: string | null | undefined;
+      }
+    | null
+    | undefined;
+}
 
 function normalizeGitHubPullRequestState(input: {
   state?: string | null | undefined;
@@ -74,7 +66,7 @@ function normalizeGitHubPullRequestState(input: {
 }
 
 export function normalizeGitHubPullRequestRecord(
-  raw: Schema.Schema.Type<typeof GitHubPullRequestSchema>,
+  raw: GitHubPullRequestInput,
 ): NormalizedGitHubPullRequestRecord {
   const explicitNameWithOwner = trimOptionalString(raw.headRepository?.nameWithOwner);
   const headRepositoryName = trimOptionalString(raw.headRepository?.name);
@@ -106,29 +98,4 @@ export function normalizeGitHubPullRequestRecord(
     ...(headRepositoryNameWithOwner ? { headRepositoryNameWithOwner } : {}),
     ...(headRepositoryOwnerLogin ? { headRepositoryOwnerLogin } : {}),
   };
-}
-
-const decodeGitHubPullRequestList = decodeJsonResult(Schema.Array(Schema.Unknown));
-const decodeGitHubPullRequestEntry = Schema.decodeUnknownExit(GitHubPullRequestSchema);
-
-function decodeGitHubPullRequestEntries(
-  entries: ReadonlyArray<unknown>,
-): ReadonlyArray<NormalizedGitHubPullRequestRecord> {
-  const pullRequests: NormalizedGitHubPullRequestRecord[] = [];
-  for (const entry of entries) {
-    const decodedEntry = decodeGitHubPullRequestEntry(entry);
-    if (Exit.isSuccess(decodedEntry)) {
-      pullRequests.push(normalizeGitHubPullRequestRecord(decodedEntry.value));
-    }
-  }
-  return pullRequests;
-}
-
-export function decodeGitHubPullRequestListJson(
-  raw: string,
-): Result.Result<
-  ReadonlyArray<NormalizedGitHubPullRequestRecord>,
-  Cause.Cause<Schema.SchemaError>
-> {
-  return Result.map(decodeGitHubPullRequestList(raw), decodeGitHubPullRequestEntries);
 }

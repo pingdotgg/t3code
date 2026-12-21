@@ -4,22 +4,22 @@ import {
   type RelayEnvironmentStatusResponse,
   type RelayProtectedError,
 } from "@t3tools/contracts/relay";
-import { mFallback, msg } from "gt-i18n";
+import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 
-export const DPOP_CLOCK_HINT = msg(
+const DPOP_CLOCK_HINT = msg(
   "Hint: Check that automatic date and time is enabled on both devices, then try again.",
 );
 
 /** Older servers omit the DPoP category, but newer servers can also omit it for
  * a credential failure that happens after proof verification. */
-export const DPOP_UNKNOWN_HINT = msg(
+const DPOP_UNKNOWN_HINT = msg(
   "Hint: Try again. If it still fails, clock skew may be the cause; check that automatic date and time is enabled on both devices.",
 );
 
-export const DPOP_RETRY_HINT = msg("Hint: Try again. If the problem continues, copy the trace ID.");
+const DPOP_RETRY_HINT = msg("Hint: Try again. If the problem continues, copy the trace ID.");
 
 function dpopFailureHint(reason: DpopFailureReason | undefined): string {
   if (reason === "time_window") return DPOP_CLOCK_HINT;
@@ -98,21 +98,26 @@ export function relayProtectedErrorText(error: RelayProtectedError): MarkedText 
       return [msg("Relay rejected an expired agent activity publish proof.")];
     case "RelayAgentActivityPublishProofInvalidError":
       return [msg`Relay rejected the agent activity publish proof (${{ reason: error.reason }}).`];
+    case "RelayAgentActivityPublishRateLimitedError":
+      return [msg("Relay is limiting agent activity updates from this environment.")];
+    case "RelayHostRequestInvalidError":
+      return error.reason === "key_mismatch"
+        ? [msg("This machine's key changed. Refresh and compare the code again.")]
+        : [msg`Relay rejected the machine request (${{ reason: error.reason }}).`];
+    case "RelayHostRequestNotFoundError":
+      return [msg("This machine request no longer exists.")];
+    case "RelayHostRequestConflictError":
+      return [msg("This machine request was already handled.")];
+    case "RelayHostRequestRateLimitedError":
+      return [msg("Too many machines are waiting for this address.")];
     case "RelayInternalError":
       return [msg`Relay encountered an internal error (${{ reason: error.reason }}).`];
   }
 }
 
-export function relayProtectedErrorMessage(
-  error: RelayProtectedError,
-  resolve: M = mFallback,
-): string {
-  return resolveMarkedText(relayProtectedErrorText(error), resolve);
-}
-
 // The relay cuts off a request it cannot finish in time with a 504 that no
 // endpoint declares, so the client sees only the status.
-export const RELAY_GATEWAY_TIMEOUT_MESSAGE = msg(
+const RELAY_GATEWAY_TIMEOUT_MESSAGE = msg(
   "Relay timed out before it finished the request (HTTP 504). Try again in a few minutes. If it keeps failing, copy the trace ID when you report it.",
 );
 
@@ -132,7 +137,7 @@ export function relayRequestFailureDetail(
     readonly relayError?: RelayProtectedError | undefined;
     readonly status?: number | undefined;
   },
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   const text = relayRequestFailureText(error);
   return text === null ? null : resolveMarkedText(text, resolve);
@@ -140,7 +145,7 @@ export function relayRequestFailureDetail(
 
 export function relayOfflineReasonMessage(
   status: Pick<RelayEnvironmentStatusResponse, "offlineReason">,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | null {
   switch (status.offlineReason) {
     case "tunnel_released":

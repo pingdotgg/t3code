@@ -1,16 +1,7 @@
-import {
-  PreviewReportStatusInput,
-  ThreadId,
-  type DesktopPreviewTabState,
-} from "@t3tools/contracts";
-import { Schema } from "effect";
+import { ThreadId, type DesktopPreviewTabState } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { useBrowserSurfaceStore } from "~/browser/browserSurfaceStore";
-
-import { buildReportInput, createCaptureActivity, projectDesktopState } from "./usePreviewBridge";
-
-const isPreviewReportStatusInput = Schema.is(PreviewReportStatusInput);
+import { buildReportInput } from "./usePreviewBridge";
 
 const favicon = {
   dataUrl: "data:image/png;base64,AAAA",
@@ -70,82 +61,5 @@ describe("buildReportInput", () => {
         updatedAt: "2026-08-09T00:00:01.000Z",
       }),
     ).toBeNull();
-  });
-
-  it("reports a long emoji title as a valid status cut before a whole emoji", () => {
-    const longTitle = `a${"😀".repeat(300)}`;
-    const result = buildReportInput({
-      threadId: ThreadId.make("thread-1"),
-      tabId: "tab-1",
-      state: state({ kind: "Success", url: "http://localhost:3000/app", title: longTitle }),
-      lastReportedUrl: null,
-      lastReportedKind: null,
-      lastReportedTitle: null,
-    });
-
-    expect(isPreviewReportStatusInput(result!.input)).toBe(true);
-    expect(result!.input.navStatus).toMatchObject({ title: `a${"😀".repeat(255)}` });
-  });
-});
-
-describe("projectDesktopState", () => {
-  it("keeps the native load failure details for the panel", () => {
-    expect(
-      projectDesktopState(
-        state({
-          kind: "LoadFailed",
-          url: "https://example.com/",
-          title: "",
-          code: -105,
-          description: "failed",
-        }),
-      ).navStatus,
-    ).toEqual({
-      _tag: "LoadFailed",
-      url: "https://example.com/",
-      title: "",
-      code: -105,
-      description: "failed",
-    });
-  });
-
-  it("shows a retained icon only while the current document has the captured origin", () => {
-    expect(
-      projectDesktopState(
-        state({ kind: "Loading", url: "http://localhost:3000/reload", title: "" }),
-      ).favicon,
-    ).toEqual(favicon);
-    expect(
-      projectDesktopState(
-        state({
-          kind: "LoadFailed",
-          url: "https://example.com/",
-          title: "",
-          code: -105,
-          description: "failed",
-        }),
-      ).favicon,
-    ).toBeNull();
-    expect(projectDesktopState(state({ kind: "Idle" })).favicon).toBeNull();
-  });
-});
-
-describe("createCaptureActivity", () => {
-  it("keeps the guest painting while the host captures it, alongside other activity", () => {
-    const activity = () => useBrowserSurfaceStore.getState().activityByTabId["tab-1"];
-    const recording = useBrowserSurfaceStore.getState().acquireActivity("tab-1");
-    const capture = createCaptureActivity("tab-1");
-
-    capture.update(true);
-    capture.update(true);
-    expect(activity()).toBe(2);
-    capture.update(false);
-    expect(activity()).toBe(1);
-    capture.update(true);
-    capture.release();
-    capture.release();
-    expect(activity()).toBe(1);
-    recording();
-    expect(activity()).toBeUndefined();
   });
 });

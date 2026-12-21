@@ -1,9 +1,8 @@
-// @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - fixtures need real paths, the process resource list and the live environment.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/process-env-in-effect -- fixtures need real temp paths and the live environment.
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -16,12 +15,6 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as SpawnWorker from "./SpawnWorker.ts";
 
-const envChdir = vi.hoisted(() => ({ supported: true }));
-vi.mock("@t3tools/shared/envTrampoline", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@t3tools/shared/envTrampoline")>()),
-  supportsEnvChdir: () => Promise.resolve(envChdir.supported),
-}));
-
 const layer = SpawnWorker.layer.pipe(Layer.provide(NodeServices.layer));
 const text = <E>(stream: Stream.Stream<Uint8Array, E>) =>
   stream.pipe(Stream.decodeText(), Stream.mkString);
@@ -29,33 +22,6 @@ const node = (script: string, args: ReadonlyArray<string> = [], options = {}) =>
   ChildProcess.make(process.execPath, ["-e", script, ...args], options);
 
 describe("SpawnWorker", () => {
-  it.live("runs children on a launcher thread where the server thread would wait on them", () =>
-    Effect.gen(function* () {
-      for (const [platform, hasEnvChdir, onServerThread] of [
-        ["win32", true, false],
-        ["linux", true, true],
-        ["linux", false, false],
-      ] as const) {
-        envChdir.supported = hasEnvChdir;
-        const launched = Effect.gen(function* () {
-          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const child = yield* spawner.spawn(
-            node("process.stdout.write('ready');process.stdin.resume()"),
-          );
-          expect(yield* child.stdout.pipe(Stream.take(1), text)).toBe("ready");
-          // The thread that called spawn owns the native process handle.
-          expect(process.getActiveResourcesInfo().includes("ProcessWrap")).toBe(onServerThread);
-          expect(yield* child.isRunning).toBe(true);
-        });
-        yield* launched.pipe(
-          Effect.scoped,
-          Effect.provide(SpawnWorker.layerServer.pipe(Layer.provide(NodeServices.layer))),
-          Effect.provideService(HostProcess.Platform, platform),
-        );
-      }
-    }),
-  );
-
   it.live("preserves stdin, large output, env, cwd, literal args and additional descriptors", () =>
     Effect.gen(function* () {
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -91,11 +57,18 @@ describe("SpawnWorker", () => {
       }
       // The launcher threads already exist, so this needs the server's environment at launch time.
       process.env.SPAWN_WORKER_LATE = "set after start";
-      const late = yield* spawner.spawn(
-        node("process.stdout.write(process.env.SPAWN_WORKER_LATE)"),
+      yield* Effect.gen(function* () {
+        const late = yield* spawner.spawn(
+          node("process.stdout.write(process.env.SPAWN_WORKER_LATE)"),
+        );
+        expect(yield* text(late.stdout)).toBe("set after start");
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            delete process.env.SPAWN_WORKER_LATE;
+          }),
+        ),
       );
-      expect(yield* text(late.stdout)).toBe("set after start");
-      delete process.env.SPAWN_WORKER_LATE;
       const extra = yield* spawner.spawn(
         node("require('node:fs').writeSync(3, 'fd3 value')", [], {
           additionalFds: { fd3: { type: "output" } },

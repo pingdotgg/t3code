@@ -1,8 +1,14 @@
 import { sha256 } from "@noble/hashes/sha2";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { getMessages, setLocale } from "gt-react";
 import JSZip from "jszip";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { importOpenVsxThemeExtension, type OpenVsxThemeExtension } from "./openVsxThemes";
+import {
+  importOpenVsxThemeExtension,
+  searchOpenVsxThemes,
+  type OpenVsxThemeExtension,
+} from "@t3tools/shared/openVsxThemes";
 
 const ASSET_ROOT = "https://open-vsx.org/api/demo/theme/1.0.0/file";
 const EXTENSION: OpenVsxThemeExtension = {
@@ -83,77 +89,19 @@ describe("Open VSX themes", () => {
       string: { color: "#22ccff" },
     });
   });
+});
 
-  it("reads a packaged TextMate theme whose file name ends in .json", async () => {
-    using _openVsx = await serveExtension({
-      "themes/demo.json": JSON.stringify({
-        colors: { "editor.background": "#151521" },
-        tokenColors: "./tokens.json",
-      }),
-      "themes/tokens.json": tmTheme(rule("keyword", "#ff22cc")),
-    });
-
-    const [theme] = await importOpenVsxThemeExtension(EXTENSION);
-
-    expect(theme?.syntax?.dark).toMatchObject({ keyword: { color: "#ff22cc" } });
+it("shows a failed search in the language on screen when it fails", async () => {
+  await setLocale("en");
+  await using _english = { [Symbol.asyncDispose]: () => setLocale("en") };
+  using _fetch = vi.spyOn(window, "fetch").mockImplementation(async () => {
+    await setLocale("de");
+    return new Response(null, { status: 503 });
   });
 
-  it("lets an including theme's editor foreground override its base's token file default", async () => {
-    using _openVsx = await serveExtension({
-      "themes/base.json": JSON.stringify({ tokenColors: "./base.tmTheme" }),
-      "themes/base.tmTheme": tmTheme(defaults("#ddeeff") + rule("keyword", "#ff22cc")),
-      "themes/demo.json": JSON.stringify({
-        include: "./base.json",
-        colors: { "editor.background": "#151521", "editor.foreground": "#aabbcc" },
-      }),
-    });
+  const failure = await searchOpenVsxThemes("dark").catch((cause: unknown) => cause);
 
-    const [theme] = await importOpenVsxThemeExtension(EXTENSION);
-
-    expect(theme?.syntax?.dark).toMatchObject({
-      foreground: { color: "#aabbcc" },
-      keyword: { color: "#ff22cc" },
-    });
-  });
-
-  it("counts a TextMate theme shared by many variants once", async () => {
-    const files: Record<string, string> = {
-      "themes/shared.tmTheme": tmTheme(rule("keyword", "#ff22cc")),
-    };
-    const themes = Array.from({ length: 36 }, (_, variant) => {
-      for (let depth = 0; depth < 8; depth += 1) {
-        files[`themes/v${variant}-${depth}.json`] = JSON.stringify(
-          depth < 7
-            ? { include: `./v${variant}-${depth + 1}.json` }
-            : { colors: { "editor.background": "#151521" }, tokenColors: "./shared.tmTheme" },
-        );
-      }
-      return { label: `Demo ${variant}`, uiTheme: "vs-dark", path: `./themes/v${variant}-0.json` };
-    });
-    using _openVsx = await serveExtension(files, themes);
-
-    const imported = await importOpenVsxThemeExtension(EXTENSION);
-
-    expect(imported).toHaveLength(36);
-    expect(imported[35]?.syntax?.dark).toMatchObject({ keyword: { color: "#ff22cc" } });
-  });
-
-  it("keeps an included theme's packaged token colors beneath its own", async () => {
-    using _openVsx = await serveExtension({
-      "themes/base.json": JSON.stringify({ tokenColors: "./base.tmTheme" }),
-      "themes/base.tmTheme": tmTheme(rule("keyword", "#ff22cc") + rule("string", "#22ccff")),
-      "themes/demo.json": JSON.stringify({
-        include: "./base.json",
-        colors: { "editor.background": "#151521" },
-        tokenColors: [{ scope: "string", settings: { foreground: "#ccff22" } }],
-      }),
-    });
-
-    const [theme] = await importOpenVsxThemeExtension(EXTENSION);
-
-    expect(theme?.syntax?.dark).toMatchObject({
-      keyword: { color: "#ff22cc" },
-      string: { color: "#ccff22" },
-    });
-  });
+  expect(thrownErrorMessage(failure, await getMessages())).toBe(
+    "Die Open-VSX-Suche ist gerade nicht verfügbar.",
+  );
 });

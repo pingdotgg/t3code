@@ -47,7 +47,7 @@ function referenceGlyph(reference: Shown) {
   return { Icon: LinkIcon, toneClassName: "text-muted-foreground" };
 }
 
-export function WorkflowReferenceMark({ reference }: { readonly reference: Shown }) {
+function WorkflowReferenceMark({ reference }: { readonly reference: Shown }) {
   const glyph = referenceGlyph(reference);
   return <glyph.Icon aria-hidden className={cn("size-3 shrink-0", glyph.toneClassName)} />;
 }
@@ -160,7 +160,13 @@ export function WorkflowReferencePanel({
 }) {
   const issue = workflowReferenceIssue(reference);
   if (issue !== null) {
-    return <IssueDetailPanel environmentId={environmentId} reference={issue} />;
+    return (
+      <IssueDetailPanel
+        environmentId={environmentId}
+        reference={issue}
+        url={reference.url ?? undefined}
+      />
+    );
   }
   const pullRequest = workflowReferencePullRequest(reference);
   if (pullRequest !== null) {
