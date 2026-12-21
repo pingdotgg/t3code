@@ -477,7 +477,12 @@ function markdownAnchor(label: string, href: string, inTableCell: boolean): stri
   return `[${text}](${destination})`;
 }
 
-function serializeAnchor(anchor: Element, inTableCell: boolean, following: string): string {
+function serializeAnchor(
+  anchor: Element,
+  inTableCell: boolean,
+  following: string,
+  preceding: string,
+): string {
   if (anchor.hasAttribute("data-footnote-backref")) return "";
   const markdownCopy = anchor.getAttribute("data-markdown-copy");
   if (markdownCopy !== null) return escapeTablePipes(markdownCopy, inTableCell);
@@ -494,19 +499,15 @@ function serializeAnchor(anchor: Element, inTableCell: boolean, following: strin
   if (fragment || label !== content) return markdownAnchor(content, href, inTableCell);
   // The label arrives escaped; a bare address goes out as shown, since GFM links it again.
   const shown = label.replace(ESCAPED_PUNCTUATION, "$1");
-  const bare = !/&#?[A-Za-z0-9]+;/.test(href) && autolinksBare(shown, href, () => following);
+  const bare =
+    !/&#?[A-Za-z0-9]+;/.test(href) &&
+    !/[A-Za-z]$/.test(preceding) &&
+    autolinksBare(shown, href, () => following);
   if (bare) return escapeTablePipes(shown, inTableCell);
   // GFM autolinks a bare address only when it fits this shape.
   if (href === `mailto:${shown}` && /^[\w.+-]+@[\w-]+(?:\.[\w-]+)+(?<=[a-zA-Z])$/.test(shown)) {
-    if (!inTableCell) return shown;
-    // Copy as Markdown has no HTML fallback. A neighboring "+" can become part of
-    // the local name, and a trailing word can extend the domain.
-    let start = anchor;
-    while (!start.previousSibling && start.parentElement?.tagName === "SPAN") {
-      start = start.parentElement;
-    }
-    const before = start.previousSibling?.textContent ?? "";
-    if (!/[\w.+-]$/.test(before) && !/^(?:[\w-]|\.[\w-])/.test(following)) return shown;
+    // A neighboring "+" or word char can become part of the local name, and a trailing word can extend the domain.
+    if (!/[\w.+-]$/.test(preceding) && !/^(?:[\w-]|\.[\w-])/.test(following)) return shown;
   }
   return markdownAnchor(label, href, inTableCell);
 }
@@ -601,11 +602,77 @@ function inlineRunMarker(node: Node): string | null {
   return INLINE_RUN_MARKERS.get(element.tagName) ?? null;
 }
 
-function serializeChildren(node: Node, inTableCell = false, following = ""): string {
-  return serializeNodes(node.childNodes, inTableCell, following);
+function trailingTextOf(nodes: Iterable<Node>, inTableCell: boolean): string {
+  const list = [...nodes];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const trailing = trailingText(list[i]!, inTableCell);
+    if (trailing) return trailing;
+  }
+  return "";
 }
 
-function serializeNodes(nodes: Iterable<Node>, inTableCell = false, following = ""): string {
+function trailingText(node: Node, inTableCell: boolean): string {
+  if (isIgnorableChild(node, inTableCell)) return "";
+  if (node.nodeType === Node.TEXT_NODE) {
+    const text = node.textContent ?? "";
+    return node.previousSibling?.nodeName === "BR" ? text.replace(/^\n/, "") : text;
+  }
+  const element = node as Element;
+  if (element.hasAttribute("data-markdown-details")) return "\n";
+  const markdownCopy = element.getAttribute("data-markdown-copy");
+  if (markdownCopy !== null) {
+    return element.hasAttribute("data-markdown-mermaid") ? "\n" : markdownCopy;
+  }
+  const tag = element.tagName;
+  if (
+    tag === "BR" ||
+    tag === "HR" ||
+    tag === "P" ||
+    tag === "PRE" ||
+    element.hasAttribute(ALERT_ATTRIBUTE) ||
+    /^H[1-6]$/.test(tag)
+  ) {
+    return "\n";
+  }
+  if (tag === "INPUT") {
+    return element.closest("li")?.querySelector(LIST_ITEM_CHECKBOX) === element ? "" : "]";
+  }
+  if (tag === "IMG") return element.getAttribute("alt") && element.getAttribute("src") ? ")" : "";
+  if (tag === "A") {
+    if (element.hasAttribute("data-footnote-backref")) return "";
+    if (element.hasAttribute("data-footnote-ref")) return "]";
+  }
+  if (tag === "UL" || tag === "OL") return numberedListItems(element).length > 0 ? "\n" : "";
+  const marker = inlineRunMarker(element);
+  if (marker === "`") return "`";
+  const inner = trailingTextOf(element.childNodes, inTableCell);
+  if (!inner) return "";
+  if (marker) return marker;
+  if (LINE_START_TAGS.has(tag) && tag !== "DL" && tag !== "DT" && tag !== "DD") return "\n";
+  if (
+    (tag === "SUP" || tag === "SUB") &&
+    elementScriptNumber(element, element.textContent ?? "") !== null
+  ) {
+    return "²";
+  }
+  return inner;
+}
+
+function serializeChildren(
+  node: Node,
+  inTableCell = false,
+  following = "",
+  preceding = "",
+): string {
+  return serializeNodes(node.childNodes, inTableCell, following, preceding);
+}
+
+function serializeNodes(
+  nodes: Iterable<Node>,
+  inTableCell = false,
+  following = "",
+  preceding = "",
+): string {
   const groups: Array<
     { kind: "node"; node: Node } | { kind: "run"; marker: string; nodes: Element[] }
   > = [];
@@ -622,6 +689,17 @@ function serializeNodes(nodes: Iterable<Node>, inTableCell = false, following = 
     }
   }
 
+  const precedings: string[] = [];
+  let before = preceding;
+  for (const group of groups) {
+    precedings.push(before);
+    const trailing =
+      group.kind === "node"
+        ? trailingText(group.node, inTableCell)
+        : trailingTextOf(group.nodes, inTableCell);
+    if (trailing) before = trailing;
+  }
+
   // A bare URL can absorb the next link or emphasis marker. Serialize right to left
   // so Words sees the actual Markdown that follows, without reserializing siblings.
   const parts: string[] = [];
@@ -629,7 +707,12 @@ function serializeNodes(nodes: Iterable<Node>, inTableCell = false, following = 
     const group = groups[i]!;
     const next =
       group.kind === "node"
-        ? serializeNode(group.node, inTableCell, following)
+        ? serializeNode(
+            group.node,
+            inTableCell,
+            following,
+            startsLine(group.node) ? "" : precedings[i]!,
+          )
         : group.marker === "`"
           ? serializeInlineCode(
               group.nodes.map((element) => element.textContent ?? "").join(""),
@@ -665,7 +748,12 @@ function serializeNodes(nodes: Iterable<Node>, inTableCell = false, following = 
   return out;
 }
 
-function serializeNode(node: Node, inTableCell: boolean, following: string): string {
+function serializeNode(
+  node: Node,
+  inTableCell: boolean,
+  following: string,
+  preceding: string,
+): string {
   if (node.nodeType === Node.TEXT_NODE) {
     let text = node.textContent ?? "";
     // A <br> already wrote the line ending that follows it.
@@ -733,7 +821,7 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     }
     case "SUP":
     case "SUB": {
-      const content = serializeChildren(element, inTableCell, following);
+      const content = serializeChildren(element, inTableCell, following, preceding);
       return elementScriptNumber(element, content) ?? content;
     }
     case "STRONG":
@@ -746,10 +834,10 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     case "S":
       return wrapInlineMarker(serializeChildren(element, inTableCell), "~~");
     case "A":
-      return serializeAnchor(element, inTableCell, following);
+      return serializeAnchor(element, inTableCell, following, preceding);
     case "SPAN":
       // Chat can wrap a link and its punctuation in a span, with the rest of "?q" outside.
-      return serializeChildren(element, inTableCell, following);
+      return serializeChildren(element, inTableCell, following, preceding);
     case "IMG": {
       const alt = escapeTablePipes(element.getAttribute("alt") ?? "", inTableCell);
       const src = escapeTablePipes(element.getAttribute("src") ?? "", inTableCell);
@@ -779,7 +867,7 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
       return content && !content.endsWith("\n") ? `${content}\n` : content;
     }
     default:
-      return serializeChildren(element, inTableCell);
+      return serializeChildren(element, inTableCell, "", preceding);
   }
 }
 
