@@ -6,6 +6,7 @@ import {
 } from "@t3tools/shared/htmlRender";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { StrictMode } from "react";
 import { createPortal } from "react-dom";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -14,7 +15,7 @@ import "~/index.css";
 import { OwnerWindowContext } from "~/lib/ownerWindow";
 import { render } from "../../../test/render";
 
-import { HtmlRenderDialog } from "../chat/HtmlRenderDialog";
+import { HtmlRenderFrame } from "../chat/HtmlRenderFrame";
 import { BrowserDocumentFrame, HtmlRenderDocument } from "./BrowserDocumentFrame";
 import { PreviewPositionKey } from "./previewPosition";
 
@@ -40,6 +41,15 @@ vi.mock(import("~/state/server"), async (original) => {
   return { ...actual, primaryServerKeybindingsAtom: Atom.make(keybindings) };
 });
 
+const asset = vi.hoisted(() => ({ html: "" }));
+vi.mock(import("~/assets/longLivedAssetUrls"), () => ({
+  useLongLivedAssetUrl: () => ({
+    _tag: "Success",
+    url: `data:text/html,${encodeURIComponent(asset.html)}`,
+    expiresAt: Date.now() + 60 * 60_000,
+  }),
+}));
+
 const sizeChanged = (height: number) => ({
   jsonrpc: "2.0",
   method: "ui/notifications/size-changed",
@@ -47,43 +57,75 @@ const sizeChanged = (height: number) => ({
 });
 
 describe("HtmlRenderDocument", () => {
-  it("focuses the fullscreen document and closes on an unhandled Escape", async () => {
+  it("keeps the page through full screen, focusing it and leaving it on an unhandled Escape", async () => {
     const reported = vi.fn();
     const listener = new AbortController();
     using _listener = { [Symbol.dispose]: () => listener.abort() };
     window.addEventListener("message", (event) => reported(event.data), {
       signal: listener.signal,
     });
-    const html =
-      injectHtmlRenderBootstrap(`<!doctype html><html><body><script>
-      parent.postMessage("Preview loaded", "*");
-      document.addEventListener("keydown", (event) => {
-        if (event.key !== "Escape" || document.body.dataset.escaped) return;
-        event.preventDefault();
-        document.body.dataset.escaped = "true";
-        parent.postMessage("Preview handled Escape", "*");
-      });
-    </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
-    const src = URL.createObjectURL(new Blob([html], { type: "text/html" }));
-    using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
-    const onClose = vi.fn();
-    await using _screen = await render(
-      <HtmlRenderDialog
-        src={src}
-        htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
-        onClose={onClose}
-      />,
+    const swatch = `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40"><rect width="40" height="40" fill="#1b7a8c"/></svg>`)}`;
+    asset.html =
+      injectHtmlRenderBootstrap(`<!doctype html><html><body>
+      <label><input type="checkbox"> Done</label>
+      <input aria-label="Note">
+      <img alt="Chart" src="${swatch}">
+      <script>
+        parent.postMessage("Preview loaded", "*");
+        const report = () => parent.postMessage({
+          checked: document.querySelector("[type=checkbox]").checked,
+          note: document.querySelector("[aria-label=Note]").value,
+        }, "*");
+        addEventListener("input", report);
+        addEventListener("change", report);
+        document.addEventListener("keydown", (event) => {
+          if (event.key !== "Escape" || document.body.dataset.escaped) return;
+          event.preventDefault();
+          document.body.dataset.escaped = "true";
+          parent.postMessage("Preview handled Escape", "*");
+        });
+      </script></body></html>`) + HTML_RENDER_ESCAPE_SCRIPT;
+    await using screen = await render(
+      // The web root renders in StrictMode, which re-runs ref callbacks on every mount.
+      <StrictMode>
+        <HtmlRenderFrame
+          environmentId={EnvironmentId.make("local")}
+          htmlRender={{ attachmentId: "report", title: "Report", height: 300 }}
+          threadRef={undefined}
+        />
+      </StrictMode>,
     );
-
-    const frame = page.getByRole("dialog").getByTitle("Report");
+    const frame = page.frameLocator(screen.getByTitle("Report"));
+    const fullScreen = page.getByRole("dialog", { name: "Expanded Report preview" });
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview loaded"));
-    await expect.element(frame).toHaveFocus();
+    await frame.getByRole("checkbox").click();
+
+    await screen.getByRole("button", { name: "Open full screen" }).click();
+    await expect.element(fullScreen).toBeVisible();
+    await expect.element(screen.getByTitle("Report")).toHaveFocus();
+    await frame.getByAltText("Chart").click();
+    const closeImage = page.getByRole("button", { name: "Close image preview" });
+    await expect.element(closeImage).toHaveFocus();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(closeImage).not.toBeInTheDocument();
+    await expect.element(fullScreen).toBeVisible();
+    await page.getByRole("button", { name: "Zoom in" }).click();
+    await frame.getByRole("textbox", { name: "Note" }).fill("Full screen note");
+    await vi.waitFor(() =>
+      expect(reported).toHaveBeenLastCalledWith({ checked: true, note: "Full screen note" }),
+    );
+    await expect.element(fullScreen).toBeVisible();
+
     await userEvent.keyboard("{Escape}");
     await vi.waitFor(() => expect(reported).toHaveBeenCalledWith("Preview handled Escape"));
-    expect(onClose).not.toHaveBeenCalled();
-
+    await expect.element(fullScreen).toBeVisible();
     await userEvent.keyboard("{Escape}");
-    await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    await expect.element(fullScreen).not.toBeInTheDocument();
+    await frame.getByRole("checkbox").click();
+    await vi.waitFor(() =>
+      expect(reported).toHaveBeenLastCalledWith({ checked: false, note: "Full screen note" }),
+    );
+    expect(reported.mock.calls.filter(([data]) => data === "Preview loaded")).toHaveLength(1);
   });
 
   it("reports the page's first height and ignores messages from other windows", async () => {
@@ -352,8 +394,8 @@ const scrollIntoViewPage = injectHtmlRenderBootstrap(`<!doctype html><html><head
   });
 </script></body></html>`);
 
-// Inline chat frames are fitted and contained; the expanded view keeps native scrolling, since
-// its dialog scroller is how the page's own navigation reaches a section.
+// Inline chat frames are fitted and contained; full screen gives the same frame the viewport, so
+// the page's own navigation scrolls the page.
 it.each([{ name: "a fitted inline frame", containScroll: true, fitted: true }])(
   "scrolls only what it should when a page script scrolls into view in $name",
   async (frameCase) => {
