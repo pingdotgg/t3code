@@ -739,6 +739,169 @@ describe("AntigravityAdapter compaction", () => {
         );
       }).pipe(Effect.provide(layerSession)),
   );
+
+  it.effect(
+    "emits native CHECKPOINT compactions on usage_update and finalizeTurn, deduplicates /compact, and clears stale usage on interrupt",
+    () =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-ag-native-cp-");
+        let steps: Array<Record<string, unknown>> = [
+          tStep(0, "CHECKPOINT", undefined, {
+            created_at: "2026-12-19T00:00:00Z",
+            input_tokens: 99_999,
+          }),
+        ];
+        // Pre-existing checkpoint before session attach must not be emitted.
+        yield* profile.writeTranscript(SESSION_ID, steps);
+
+        let promptIndex = 0;
+        let capturedController: FakeAcpRuntimeController | undefined;
+        const interruptGate = yield* Deferred.make<void>();
+        const interruptStarted = yield* Deferred.make<void>();
+
+        const adapter = yield* makeAntigravityAdapter({
+          instanceId: ProviderInstanceId.make("antigravity-native-cp-test"),
+          selfInvocation: yield* resolveSelfInvocation(),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          profileDirectory: profile.dir,
+          makeRuntime: (input) =>
+            Effect.gen(function* () {
+              const fake = yield* makeFakeAcpRuntime({
+                sessionId: SESSION_ID,
+                initializeResult: agyInit(),
+                configOptions: agyConfigOptions(),
+                modes: agyModes(),
+                models: agyModels(),
+                onStart: Effect.fn("nativeCp.onStart")(function* (ctrl) {
+                  yield* ctrl.emitAvailableCommands([{ name: "compact", description: "Compact" }]);
+                  return agyStartResult();
+                }),
+                onPrompt: Effect.fn("nativeCp.onPrompt")(function* (_req, _opts, ctrl) {
+                  promptIndex += 1;
+                  if (promptIndex === 1) {
+                    yield* ctrl.emitSessionUpdate(
+                      u.tc("call_1", "Read a.ts", "read", "completed", { rawOutput: "a" }),
+                    );
+                    steps = [
+                      ...steps,
+                      tStep(1, "CHECKPOINT", undefined, {
+                        created_at: "2026-12-19T01:14:49Z",
+                        input_tokens: 15_380,
+                        cache_read_tokens: 515_323,
+                      }),
+                      tStep(2, "PLANNER_RESPONSE", "done", {
+                        input_tokens: 40_554,
+                        cache_read_tokens: 0,
+                      }),
+                    ];
+                    yield* profile.writeTranscript(SESSION_ID, steps);
+                    yield* ctrl.emitSessionUpdate(u.msg("After compaction."));
+                    yield* ctrl.emitSessionUpdate({
+                      sessionUpdate: "usage_update",
+                      used: 40_554,
+                      size: 1_048_576,
+                    });
+                    return END_TURN;
+                  }
+                  if (promptIndex === 2) {
+                    // Normal follow-up after auto-compaction (no new checkpoint).
+                    yield* ctrl.emitSessionUpdate(u.msg("Continued."));
+                    yield* ctrl.emitSessionUpdate({
+                      sessionUpdate: "usage_update",
+                      used: 45_000,
+                      size: 1_048_576,
+                    });
+                    return END_TURN;
+                  }
+                  if (promptIndex === 3) {
+                    // Explicit /compact that also writes a native CHECKPOINT must emit only once.
+                    steps = [
+                      ...steps,
+                      tStep(3, "CHECKPOINT", undefined, {
+                        created_at: "2026-12-19T01:20:00Z",
+                        input_tokens: 200_000,
+                        cache_read_tokens: 0,
+                      }),
+                    ];
+                    yield* profile.writeTranscript(SESSION_ID, steps);
+                    return END_TURN;
+                  }
+                  // Turn 4: usage_update before compaction, then CHECKPOINT right before interrupt.
+                  yield* ctrl.emitSessionUpdate({
+                    sessionUpdate: "usage_update",
+                    used: 500_000,
+                    size: 1_048_576,
+                  });
+                  steps = [
+                    ...steps,
+                    tStep(4, "CHECKPOINT", undefined, {
+                      created_at: "2026-12-19T01:30:00Z",
+                      input_tokens: 500_000,
+                      cache_read_tokens: 0,
+                    }),
+                  ];
+                  yield* profile.writeTranscript(SESSION_ID, steps);
+                  yield* Deferred.succeed(interruptStarted, undefined);
+                  yield* Deferred.await(interruptGate);
+                  return { stopReason: "cancelled" as const };
+                }),
+                onCancel: () => Deferred.succeed(interruptGate, undefined).pipe(Effect.asVoid),
+              });
+              capturedController = fake.controller;
+              return fake.attach(input);
+            }),
+        });
+
+        const harness = yield* AdapterHarness.open(adapter, {
+          model: "gemini-test-low",
+          runtimeMode: "full-access",
+        });
+        const thread = yield* harness.ensureThread();
+
+        // Turn 1: mid-turn CHECKPOINT emitted on usage_update, preserving post-compaction usage.
+        const turn1 = yield* thread.startTurn("Work with runtime instructions");
+        assert.equal((yield* turn1.awaitTerminal()).status, "completed");
+        const turn1Compactions = harness.turnItems(turn1).filter((i) => i.type === "compaction");
+        assert.lengthOf(turn1Compactions, 1);
+        assert.equal(turn1Compactions[0]?.beforeTokenCount, 530_703);
+        assert.equal(turn1Compactions[0]?.afterTokenCount, 40_554);
+        assert.equal(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.contextUsage
+            ?.usedTokens,
+          40_554,
+        );
+
+        // Turn 2: native CHECKPOINT marked the session compacted, so instructions are re-injected.
+        const turn2 = yield* thread.startTurn("Continue after auto-compaction");
+        assert.equal((yield* turn2.awaitTerminal()).status, "completed");
+        const turn2PromptText = capturedController!
+          .prompts()
+          .at(-1)!
+          .prompt.map((b) => (b.type === "text" ? b.text : ""))
+          .join("\n");
+        assert.include(turn2PromptText, "<t3_code_instructions>");
+
+        // Turn 3: explicit /compact must emit one compaction item (not synthetic + native).
+        const turn3 = yield* thread.compact("Compact now");
+        assert.equal((yield* turn3.awaitTerminal()).status, "completed");
+        const turn3Compactions = harness.turnItems(turn3).filter((i) => i.type === "compaction");
+        assert.lengthOf(turn3Compactions, 1);
+        assert.equal(turn3Compactions[0]?.beforeTokenCount, 200_000);
+
+        // Turn 4: interrupt catches late CHECKPOINT in finalizeTurn and clears stale usage.
+        const turn4 = yield* thread.startTurn("Work before stop");
+        yield* Deferred.await(interruptStarted);
+        yield* turn4.interrupt();
+        assert.equal((yield* turn4.awaitTerminal()).status, "interrupted");
+        const turn4Compactions = harness.turnItems(turn4).filter((i) => i.type === "compaction");
+        assert.lengthOf(turn4Compactions, 1);
+        assert.equal(turn4Compactions[0]?.beforeTokenCount, 500_000);
+        assert.isNull(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.contextUsage,
+        );
+      }).pipe(Effect.provide(layerSession)),
+  );
 });
 
 describe("AntigravityAdapter profile MCP wait", () => {
@@ -2711,7 +2874,20 @@ describe("AntigravityAdapter work after the prompt ends", () => {
         yield* profile.writeTranscript("child-1", [
           ...baseSteps,
           tStep(4, "GENERIC", "All tests passed."),
-          tStep(5, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass."),
+          tStep(5, "CHECKPOINT", undefined, {
+            created_at: "2026-11-26T02:01:00Z",
+            input_tokens: 12_000,
+            cache_read_tokens: 500_000,
+          }),
+          tStep(6, "PLANNER_RESPONSE", "Updated README.md and verified all tests pass.", {
+            input_tokens: 35_000,
+            cache_read_tokens: 0,
+          }),
+          tStep(7, "CHECKPOINT", undefined, {
+            created_at: "2026-11-26T02:02:00Z",
+            input_tokens: 40_000,
+            cache_read_tokens: 0,
+          }),
         ]);
         yield* profile.writeJson(SESSION_ID, "messages", "report.json", { sender: "child-1" });
         yield* agy.send(u.msg("The researcher finished."));
@@ -2731,7 +2907,9 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             "dynamic_tool",
             "file_change",
             "command_execution",
+            "compaction",
             "assistant_message",
+            "compaction",
           ],
         );
         assert.equal(
@@ -2762,9 +2940,19 @@ describe("AntigravityAdapter work after the prompt ends", () => {
             : null,
           ["pnpm test", "All tests passed.", "completed"],
         );
+        assert.deepEqual(
+          childItems[5]?.type === "compaction"
+            ? [childItems[5].status, childItems[5].beforeTokenCount, childItems[5].afterTokenCount]
+            : null,
+          ["completed", 512_000, 35_000],
+        );
         assert.equal(
-          childItems[5]?.type === "assistant_message" ? childItems[5].text : null,
+          childItems[6]?.type === "assistant_message" ? childItems[6].text : null,
           "Updated README.md and verified all tests pass.",
+        );
+        assert.equal(
+          childItems[7]?.type === "compaction" ? childItems[7].beforeTokenCount : null,
+          40_000,
         );
 
         const lastSub = agy.harness.subagents().at(-1);

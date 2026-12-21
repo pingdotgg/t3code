@@ -8,6 +8,7 @@ import * as Path from "effect/Path";
 
 import {
   antigravitySubagentLaunches,
+  createAntigravityNativeCompactionReader,
   describeAntigravitySubagentLaunches,
   readAntigravityChildrenAtWork,
   readAntigravityChildWork,
@@ -1018,13 +1019,24 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         content:
           "The following is a <SYSTEM_MESSAGE>...\n\n<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-26T01:33:52Z sender=root priority=MESSAGE_PRIORITY_HIGH content=Also check CHANGELOG.md\n</SYSTEM_MESSAGE>",
       },
-      { step_index: 10, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" },
+      {
+        step_index: 10,
+        source: "SYSTEM",
+        type: "CHECKPOINT",
+        status: "DONE",
+        created_at: "2026-11-26T01:33:53Z",
+        input_tokens: 15_380,
+        cache_read_tokens: 515_323,
+        output_tokens: 6_380,
+      },
       {
         step_index: 11,
         source: "MODEL",
         type: "PLANNER_RESPONSE",
         status: "DONE",
         created_at: "2026-11-26T01:33:55Z",
+        input_tokens: 40_554,
+        cache_read_tokens: 0,
         content: "Fixed the typo in README.md and checked CHANGELOG.md.",
       },
       {
@@ -1051,6 +1063,7 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
       "tool",
       "tool",
       "user_message",
+      "compaction",
       "assistant_message",
       "error",
     ]);
@@ -1108,7 +1121,15 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     expect(followUpUser?.kind === "user_message" && followUpUser.text).toBe(
       "Also check CHANGELOG.md",
     );
-    const assistant = live[8];
+    const compaction = live[8];
+    expect(compaction).toMatchObject({
+      kind: "compaction",
+      itemId: "step:10:compaction",
+      status: "completed",
+      beforeTokenCount: 530_703,
+      afterTokenCount: 40_554,
+    });
+    const assistant = live[9];
     expect(assistant?.kind === "assistant_message" && assistant.text).toBe(
       "Fixed the typo in README.md and checked CHANGELOG.md.",
     );
@@ -1130,7 +1151,14 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
         status: "DONE",
         tool_calls: [{ name: "read_file", args: { Path: JSON.stringify("/project/a.ts") } }],
       },
-      { step_index: 2, source: "SYSTEM", type: "CHECKPOINT", status: "DONE" },
+      {
+        step_index: 2,
+        source: "SYSTEM",
+        type: "CHECKPOINT",
+        status: "DONE",
+        input_tokens: 100_000,
+        cache_read_tokens: 400_000,
+      },
       {
         step_index: 3,
         source: "MODEL",
@@ -1144,12 +1172,32 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
     const checkpointEntries = transcriptToSubagentEntries(checkpointMidToolTranscript, {
       prompt: "Read a.ts",
     });
-    expect(checkpointEntries).toHaveLength(1);
+    expect(checkpointEntries.map((entry) => entry.kind)).toEqual(["tool", "compaction"]);
     expect(checkpointEntries[0]?.kind === "tool" && checkpointEntries[0].toolCall).toMatchObject({
       kind: "read",
       status: "completed",
       data: { rawOutput: "export const a = 1;" },
     });
+    expect(checkpointEntries[1]).toMatchObject({
+      kind: "compaction",
+      itemId: "step:2:compaction",
+      status: "completed",
+      beforeTokenCount: 500_000,
+    });
+
+    // A truncated tail starting at a mid-tool CHECKPOINT keeps ignoring orphaned failed tool results.
+    const truncatedCheckpointTail = [
+      { step_index: 50, source: "SYSTEM", type: "CHECKPOINT", status: "DONE", input_tokens: 1000 },
+      { step_index: 51, source: "MODEL", type: "GENERIC", status: "ERROR", error: "cut-off fail" },
+      { step_index: 52, source: "MODEL", type: "PLANNER_RESPONSE", status: "DONE", content: "Ok." },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n");
+    expect(
+      transcriptToSubagentEntries(truncatedCheckpointTail, { prompt: "Work", truncated: true }).map(
+        (entry) => entry.kind,
+      ),
+    ).toEqual(["compaction", "assistant_message"]);
   });
 
   it("does not project a swarm worker's opening board wake and assignment as follow-up user messages", () => {
@@ -1989,6 +2037,125 @@ it.layer(NodeServices.layer)("readAntigravityChildWork", (it) => {
           { step_index: 9, type: "RUN_COMMAND", status: "RUNNING", content: "rendering..." },
         ]);
         expect((yield* activity())?.holdsDeadline).toBe(false);
+      }),
+  );
+
+  it.effect(
+    "reads newly appended root CHECKPOINT steps incrementally without replaying prior history or leaking across turns",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const profile = yield* fs.makeTempDirectoryScoped({ prefix: "t3-agy-cp-reader-" });
+        const transcriptPath = path.join(
+          profile,
+          "antigravity-acp",
+          "brain",
+          ROOT,
+          ".system_generated",
+          "logs",
+          "transcript.jsonl",
+        );
+        yield* fs.makeDirectory(path.dirname(transcriptPath), { recursive: true });
+
+        // Pre-existing historical checkpoint before session attach must not be replayed.
+        let content =
+          JSON.stringify({
+            step_index: 10,
+            type: "CHECKPOINT",
+            status: "DONE",
+            created_at: "2026-12-19T01:00:00Z",
+            input_tokens: 10_000,
+            cache_read_tokens: 500_000,
+          }) + "\n";
+        yield* fs.writeFileString(transcriptPath, content);
+
+        const reader = yield* createAntigravityNativeCompactionReader({
+          profileDirectory: profile,
+          sessionId: ROOT,
+        });
+        expect(yield* reader()).toEqual([]);
+
+        // Append a partial trailing line (no newline yet): must wait until complete.
+        const cpLine = JSON.stringify({
+          step_index: 20,
+          type: "CHECKPOINT",
+          status: "DONE",
+          created_at: "2026-12-19T01:14:49Z",
+          input_tokens: 15_380,
+          cache_read_tokens: 515_323,
+        });
+        yield* fs.writeFileString(transcriptPath, content + cpLine.slice(0, 40));
+        expect(yield* reader()).toEqual([]);
+
+        // Complete the checkpoint line without the following planner step yet.
+        content += cpLine + "\n";
+        yield* fs.writeFileString(transcriptPath, content);
+        const first = yield* reader();
+        expect(first).toHaveLength(1);
+        expect(first[0]).toMatchObject({
+          compactionId: `${ROOT}:checkpoint:20`,
+          status: "completed",
+          beforeTokenCount: 530_703,
+        });
+        expect(first[0]?.afterTokenCount).toBeUndefined();
+
+        // Next planner response in the same turn attaches afterTokenCount idempotently.
+        content +=
+          JSON.stringify({
+            step_index: 21,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            input_tokens: 40_554,
+            cache_read_tokens: 0,
+          }) + "\n";
+        yield* fs.writeFileString(transcriptPath, content);
+        expect(yield* reader()).toMatchObject([
+          {
+            compactionId: `${ROOT}:checkpoint:20`,
+            status: "completed",
+            beforeTokenCount: 530_703,
+            afterTokenCount: 40_554,
+          },
+        ]);
+
+        // Settle clears pending after-token tracking so a turn-end checkpoint does not bleed into the next turn.
+        content +=
+          JSON.stringify({
+            step_index: 30,
+            type: "CHECKPOINT",
+            status: "DONE",
+            created_at: "2026-12-19T01:20:00Z",
+            input_tokens: 5_000,
+            cache_read_tokens: 510_000,
+          }) + "\n";
+        yield* fs.writeFileString(transcriptPath, content);
+        expect(yield* reader({ settle: true })).toMatchObject([
+          { compactionId: `${ROOT}:checkpoint:30`, status: "completed", beforeTokenCount: 515_000 },
+        ]);
+
+        content +=
+          JSON.stringify({
+            step_index: 31,
+            type: "PLANNER_RESPONSE",
+            status: "DONE",
+            input_tokens: 30_000,
+            cache_read_tokens: 0,
+          }) + "\n";
+        yield* fs.writeFileString(transcriptPath, content);
+        expect(yield* reader()).toEqual([]);
+
+        // Unexpected truncation fails closed without replaying old steps.
+        yield* fs.writeFileString(
+          transcriptPath,
+          JSON.stringify({
+            step_index: 1,
+            type: "CHECKPOINT",
+            status: "DONE",
+            input_tokens: 1_000,
+          }) + "\n",
+        );
+        expect(yield* reader()).toEqual([]);
       }),
   );
 });
