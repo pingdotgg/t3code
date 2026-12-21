@@ -19,7 +19,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import { Tooltip } from "../../ui/index.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import * as ServerConfigFixtures from "../../services/ServerConfig.test-fixtures.ts";
-import * as SourceControlFixtures from "../../services/SourceControlApi.test-fixtures.ts";
+import * as SourceControlFixtures from "../../../testkit/fixtures/SourceControl.ts";
 import { FitDetailsDensity } from "./details/detailsDensity.ts";
 import { resolveThreadDetailsVisibility, setThreadDetailsItem } from "./details/items.ts";
 import { deriveThreadRelations } from "../../domain/thread/detailsData.ts";
