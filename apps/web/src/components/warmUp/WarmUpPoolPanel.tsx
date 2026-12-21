@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { resolveDefaultWarmUpModel } from "@t3tools/client-runtime/state/warm-up";
 import {
   AuthOrchestrationReadScope,
@@ -54,7 +55,6 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { warmUpEnvironment } from "../../state/warmUp";
 import {
   formatDateTimeTimestamp,
-  formatRelativeTimeLabel,
   formatShortTimestamp,
   formatUpcomingTimestamp,
 } from "../../timestampFormat";
@@ -650,7 +650,7 @@ function WarmUpPoolBody({
   };
 
   const formatRunTimestamp = (iso: string) =>
-    formatRelativeTimeLabel(iso, nowMs, messages) ||
+    formatRelativeTimeLabel(iso, messages, nowMs) ||
     formatShortTimestamp(iso, timestampFormat, locale);
 
   const formatNextTimestamp = (iso: string) => {
