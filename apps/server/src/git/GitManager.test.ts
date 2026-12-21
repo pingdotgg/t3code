@@ -2321,6 +2321,10 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           ...foregroundBranches,
         ]);
 
+        // Expire the 5s localStatusGitReads handoff while keeping the 5m prLookupGitStateByKey
+        // entries warm, so bgLookup actually blocks on branchPrLookups for remoteUrl\0origin.
+        yield* TestClock.adjust("6 seconds");
+
         // bgLookup blocks on branchPrLookups as the background flight leader for remoteUrl\0origin
         // while fgFibers hold all four permits.
         const bgBlockedOnRemoteUrl = yield* Deferred.make<void>();
