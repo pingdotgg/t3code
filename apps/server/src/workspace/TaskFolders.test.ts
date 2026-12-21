@@ -947,7 +947,11 @@ it.live("starts each repository from the base branch where it has one", () =>
 
       // Only the remote has published. A local branch named origin/published tracks main.
       yield* run(web, "push", "origin", "HEAD:refs/heads/published");
+      const folders = yield* TaskFolders.TaskFolders;
+      const plan = yield* folders.plan({ projectId, repositories: [{ path: web }] });
+      assert.isFalse(yield* folders.hasBaseBranch(plan, "refs/heads/origin/published", true));
       yield* run(web, "branch", "--track", "origin/published", "refs/remotes/origin/main");
+      assert.isTrue(yield* folders.hasBaseBranch(plan, "refs/heads/origin/published", true));
       for (const fresh of [false, true]) {
         const result = yield* create(
           fresh ? "fresh" : "cached",

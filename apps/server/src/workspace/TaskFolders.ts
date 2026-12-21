@@ -864,10 +864,11 @@ const make = Effect.gen(function* () {
     "TaskFolders.hasBaseBranch",
   )(function* (plan, baseRef, startFromOrigin) {
     const name = trackedRepositoryBranch(baseRef);
+    const localRef = `refs/heads/${name}`;
     for (const { path: cwd } of plan?.repositories ?? []) {
-      if (yield* git.hasCommit({ cwd, refName: `refs/heads/${name}` })) return true;
+      if (yield* git.hasCommit({ cwd, refName: localRef })) return true;
       if (startFromOrigin) {
-        if (yield* git.fetchWorktreeBaseCommit({ cwd, refName: name })) return true;
+        if (yield* git.fetchWorktreeBaseCommit({ cwd, refName: localRef })) return true;
       } else if (yield* git.remoteBranchExists({ cwd, remoteName: "origin", refName: name })) {
         return true;
       }
