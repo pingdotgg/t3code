@@ -210,12 +210,14 @@ const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
   "u",
 );
-// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// CMake names a listfile as given, e.g. `CMake Error at my dir/CMakeLists.txt:3 (project):`.
 // The path runs to the line, spaces included.
 const CMAKE_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^CMake (?:Error|Warning)(?: \([^)]+\))? at )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+(?:CMakeLists\.txt|\.cmake):\d+(?= \()`,
   "u",
 );
+// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
