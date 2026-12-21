@@ -1882,6 +1882,68 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("leaves one transport when a T3 MCP server shares a name with a Codex config server", () =>
+    Effect.gen(function* () {
+      const scenario = "mcp-transport-conflict";
+      yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        environmentId: EnvironmentId.make("environment-codex-mcp"),
+        threadId: ThreadId.make(`thread-${scenario}`),
+        providerSessionId: `provider-session-${scenario}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+        endpoint: "http://127.0.0.1:43123/mcp",
+        authorizationHeader: "Bearer secret-codex-token",
+        browserToolsAvailable: true,
+        tools: {
+          servers: [
+            {
+              name: "paper",
+              transport: { type: "stdio", command: "/path/to/paper", args: ["mcp"], env: [] },
+            },
+            {
+              name: "docs",
+              transport: { type: "http", url: "https://example.com/mcp", headers: [] },
+            },
+          ],
+          disabledSkills: [],
+          fingerprint: "a",
+        },
+      });
+      const codexServers: Record<string, Record<string, unknown>> = {
+        paper: { url: "http://127.0.0.1:29979/mcp" },
+        docs: { command: "docs-mcp", args: [] },
+      };
+      const { controller } = yield* openCodexHarness({
+        scenario,
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) =>
+            method === "config/read"
+              ? Effect.succeed({ config: { mcp_servers: codexServers }, origins: {} })
+              : fallback(),
+        },
+      });
+      const config =
+        (
+          controller.requests().find((request) => request.method === "thread/start")?.params as {
+            readonly config?: Record<string, unknown>;
+          }
+        )?.config ?? {};
+      // Codex deep-merges a `mcp_servers.<name>` override into its config.toml table, and
+      // refuses an entry with both `command` and `url` ("url is not supported for stdio").
+      for (const [name, base] of Object.entries(codexServers)) {
+        const override = config[`mcp_servers.${name}`];
+        const merged = Object.fromEntries(
+          Object.entries({ ...base, ...(override as Record<string, unknown> | undefined) }).filter(
+            ([, value]) => value !== null,
+          ),
+        );
+        assert.isFalse(
+          "command" in merged && "url" in merged,
+          `mcp_servers.${name} would have both transports: ${JSON.stringify(merged)}`,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("waits for native start before interrupting an acknowledged queued turn", () =>
     Effect.gen(function* () {
       let interruptSent = false;
