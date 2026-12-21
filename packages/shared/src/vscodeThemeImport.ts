@@ -1,4 +1,4 @@
-import { graphemePrefix, graphemeSegmenter } from "./graphemes.ts";
+import { graphemeSegmenter } from "./graphemes.ts";
 import { parse, type ParseError } from "jsonc-parser";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
@@ -257,7 +257,11 @@ export function humanizeThemeName(raw: string): string {
     .join(" ");
 }
 
-export const truncateThemeName = (value: string) => graphemePrefix(value, 48);
+// Empty when the first cluster alone is too long, so callers fall back to another name.
+export function truncateThemeName(value: string): string {
+  if (value.length <= 48) return value;
+  return value.slice(0, graphemeSegmenter().segment(value).containing(48)!.index);
+}
 
 function resolveName(value: Record<string, unknown>, resolve: M): string {
   for (const candidate of [value.displayName, value.name]) {
