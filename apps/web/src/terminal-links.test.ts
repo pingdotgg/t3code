@@ -709,6 +709,21 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "Warning 26 in my dir/doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "my dir/doc.tex",
+    ],
+    ["Warning 1 in /w/my dir/doc.tex line 4: Command terminated with space.", "/w/my dir/doc.tex"],
+  ])("opens the spaced LaTeX file of the ChkTeX message %j at its line", (line, path) => {
+    const row = /line (\d+)/u.exec(line)?.[1];
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([
+      { text: `${path}:${row}`, start: line.indexOf(path), end: line.indexOf(path) + path.length },
+    ]);
+  });
+
+  it.each([
     ["bad.cc:1:  Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
     ["bad.cc:1: warning: Missing space after ,  [whitespace/comma] [3]", "bad.cc:1"],
   ])("opens the file of the cpplint error %j at its line", (line, text) => {
