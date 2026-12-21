@@ -55,8 +55,19 @@ export function notebookStreamText(
   // A payload that spans lines joins its first row, where replay hides it like any other.
   text = replaceEscStrings(
     stripSavedOsc(text),
-    (before, controlString) => before + controlString.replace(/\r?\n/gu, ""),
-  ).replace(NEXT_LINE, (_match, payload?: string) => payload ?? "\n");
+    (before, controlString) =>
+      beforeCanceledEscapes(before, true) + controlString.replace(/\r?\n/gu, ""),
+  );
+  let nextText = "";
+  let cursor = 0;
+  for (const match of text.matchAll(NEXT_LINE)) {
+    if (match[1] !== undefined) continue;
+    const before = text.slice(cursor, match.index);
+    // Turning ESC E into "\n" would hide the ESC that canceled an unfinished sequence before it.
+    nextText += (match[0].startsWith("\u001b") ? beforeCanceledEscapes(before) : before) + "\n";
+    cursor = match.index + match[0].length;
+  }
+  text = nextText + text.slice(cursor);
   if (!LINE_EDIT.test(text) && !CONTROL_STRING.test(text))
     return terminalOutputCollapseRedraws(stripControls(text));
 
