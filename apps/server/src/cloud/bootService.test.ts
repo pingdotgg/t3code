@@ -99,6 +99,7 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
   const timeouts = new Map<string, unknown>();
   const control: {
     failCommand: string | undefined;
+    timeoutCommand?: string;
     interruptCommand?: string;
     stateAfterStop?: string;
     /** `undefined` makes `loginctl show-user` fail, as when logind does not know the user. */
@@ -121,126 +122,127 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
     enabled: true,
     active: true,
   };
-  const runner = ProcessRunner.ProcessRunner.of({
-    run: Effect.fn("test.run_boot_service_command")(function* (
-      input: ProcessRunner.ProcessRunInput,
+  const runCommand = Effect.fn("test.run_boot_service_command")(function* (
+    input: ProcessRunner.ProcessRunInput,
+  ) {
+    const command = `${input.command} ${input.args.join(" ")}`;
+    commands.push(command);
+    const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
+    if (
+      command === "systemctl --user stop t3code.service" ||
+      command === "systemctl --user disable --now t3code.service" ||
+      command === "systemctl --user restart --no-block t3code.service" ||
+      command.startsWith("launchctl bootout --wait ") ||
+      command.startsWith("launchctl kickstart -k ") ||
+      (input.command === SCHTASKS && input.args[0] === "/End")
     ) {
-      const command = `${input.command} ${input.args.join(" ")}`;
-      commands.push(command);
-      const marker = path.join(baseDir, "runtime", DESKTOP_UPDATE_RESTART_MARKER_FILE);
-      if (
-        command === "systemctl --user stop t3code.service" ||
-        command === "systemctl --user disable --now t3code.service" ||
-        command === "systemctl --user restart --no-block t3code.service" ||
-        command.startsWith("launchctl bootout --wait ") ||
-        command.startsWith("launchctl kickstart -k ") ||
-        (input.command === SCHTASKS && input.args[0] === "/End")
-      ) {
-        markersAtStop.push(yield* fs.exists(marker));
+      markersAtStop.push(yield* fs.exists(marker));
+    }
+    if (
+      command === "systemctl --user daemon-reload" ||
+      command.startsWith("launchctl enable ") ||
+      (input.command === SCHTASKS && input.args[0] === "/Create")
+    ) {
+      markersAtPreparation.push(yield* fs.exists(marker));
+    }
+    if (command === control.interruptCommand) return yield* Effect.interrupt;
+    invocations.push(input);
+    timeouts.set(command, input.timeout);
+    const failed = command === control.failCommand;
+    if (!failed && command.startsWith("loginctl enable-linger --no-ask-password ")) {
+      control.linger = "yes";
+      control.managerReachable ||= control.lingerStartsManager;
+    }
+    if (
+      !failed &&
+      (command === "systemctl --user enable t3code.service" ||
+        command.startsWith("launchctl enable "))
+    ) {
+      control.enabled = true;
+    }
+    const taskMissing =
+      input.command === SCHTASKS && input.args[0] !== "/Create" && control.task === undefined;
+    if (input.command === SCHTASKS && !failed) {
+      if (input.args[0] === "/Create") {
+        const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
+        control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
       }
-      if (
-        command === "systemctl --user daemon-reload" ||
-        command.startsWith("launchctl enable ") ||
-        (input.command === SCHTASKS && input.args[0] === "/Create")
-      ) {
-        markersAtPreparation.push(yield* fs.exists(marker));
+      if (control.task !== undefined && input.args[0] === "/Change") {
+        control.task.enabled = input.args.includes("/ENABLE");
       }
-      if (command === control.interruptCommand) return yield* Effect.interrupt;
-      invocations.push(input);
-      timeouts.set(command, input.timeout);
-      const failed = command === control.failCommand;
-      if (!failed && command.startsWith("loginctl enable-linger --no-ask-password ")) {
-        control.linger = "yes";
-        control.managerReachable ||= control.lingerStartsManager;
-      }
-      if (
-        !failed &&
-        (command === "systemctl --user enable t3code.service" ||
-          command.startsWith("launchctl enable "))
-      ) {
-        control.enabled = true;
-      }
-      const taskMissing =
-        input.command === SCHTASKS && input.args[0] !== "/Create" && control.task === undefined;
-      if (input.command === SCHTASKS && !failed) {
-        if (input.args[0] === "/Create") {
-          const xml = decodeServiceUnit(yield* fs.readFile(input.args[2] ?? ""));
-          control.task = { xml, enabled: !serviceTaskIsDisabled(xml) };
-        }
-        if (control.task !== undefined && input.args[0] === "/Change") {
-          control.task.enabled = input.args.includes("/ENABLE");
-        }
-        if (input.args[0] === "/Delete") delete control.task;
-        // Ending a task that is not registered does not reach a launcher it started.
-        if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
-      }
-      if (command === `${TASKKILL} /PID 4242 /F`) control.launcher?.close();
-      if (
-        !failed &&
-        (command.startsWith("systemctl --user restart ") ||
-          command.startsWith("launchctl bootstrap ") ||
-          command.startsWith("launchctl kickstart -k "))
-      ) {
-        control.active = true;
-      }
-      // The manager loads units only from its own unit directory.
-      const unitOutsideManager =
-        command === "systemctl --user enable t3code.service" &&
-        !(yield* fs.exists(path.join(managerUnitDir, "t3code.service")));
-      // A timed-out stop may still stop the service.
-      if (
-        command === "systemctl --user stop t3code.service" ||
-        command.startsWith("launchctl bootout --wait ")
-      ) {
-        control.active = false;
-      }
-      if (
-        control.stateAfterStop !== undefined &&
-        (command === "systemctl --user stop t3code.service" ||
-          command.startsWith("launchctl bootout --wait "))
-      ) {
-        yield* fs.writeFileString(statePath, control.stateAfterStop);
-      }
-      return {
-        stdout:
-          input.command === POWERSHELL
-            ? JSON.stringify(control.processes ?? [])
-            : input.command === "busctl"
-              ? JSON.stringify({
-                  type: "as",
-                  data: [
-                    "/usr/lib/systemd/user",
-                    `${managerUnitDir}.control`,
-                    "/run/user/501/systemd/transient",
-                    managerUnitDir,
-                    "/etc/systemd/user",
-                  ],
-                })
-              : input.args[0] === "__service-preflight"
-                ? JSON.stringify(
-                    runServicePreflight({
-                      version: /versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3",
-                      databasePath: input.args[2]!,
-                      launcherProtocol: Number(input.args[4]),
-                    }),
-                  )
-                : input.command === SCHTASKS && input.args.includes("/XML")
-                  ? control.task?.enabled === false
-                    ? disabledServiceTask(control.task.xml)
-                    : (control.task?.xml ?? "")
-                  : input.command === "loginctl" && input.args[0] === "show-user"
-                    ? `${control.linger ?? ""}\n`
-                    : input.command === "launchctl" && input.args[0] === "print-disabled"
-                      ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
-                      : input.args[1] === "is-enabled"
-                        ? control.enabled
-                          ? "enabled\n"
-                          : "disabled\n"
-                        : "",
-        stderr: "",
-        code: ChildProcessSpawner.ExitCode(
-          taskMissing && input.args.includes("/HRESULT")
-            ? 0x80070002
+      if (input.args[0] === "/Delete") delete control.task;
+      // Ending a task that is not registered does not reach a launcher it started.
+      if (input.args[0] === "/End" && !taskMissing) control.launcher?.close();
+    }
+    if (command === `${TASKKILL} /PID 4242 /F`) control.launcher?.close();
+    if (
+      !failed &&
+      (command.startsWith("systemctl --user restart ") ||
+        command.startsWith("launchctl bootstrap ") ||
+        command.startsWith("launchctl kickstart -k "))
+    ) {
+      control.active = true;
+    }
+    // The manager loads units only from its own unit directory.
+    const unitOutsideManager =
+      command === "systemctl --user enable t3code.service" &&
+      !(yield* fs.exists(path.join(managerUnitDir, "t3code.service")));
+    // A timed-out stop may still stop the service.
+    if (
+      command === "systemctl --user stop t3code.service" ||
+      command.startsWith("launchctl bootout --wait ")
+    ) {
+      control.active = false;
+    }
+    if (
+      control.stateAfterStop !== undefined &&
+      (command === "systemctl --user stop t3code.service" ||
+        command.startsWith("launchctl bootout --wait "))
+    ) {
+      yield* fs.writeFileString(statePath, control.stateAfterStop);
+    }
+    return {
+      stdout:
+        input.command === POWERSHELL
+          ? JSON.stringify(control.processes ?? [])
+          : input.command === "busctl"
+            ? JSON.stringify({
+                type: "as",
+                data: [
+                  "/usr/lib/systemd/user",
+                  `${managerUnitDir}.control`,
+                  "/run/user/501/systemd/transient",
+                  managerUnitDir,
+                  "/etc/systemd/user",
+                ],
+              })
+            : input.args[0] === "__service-preflight"
+              ? JSON.stringify(
+                  runServicePreflight({
+                    version: /versions[\\/]([^\\/]+)[\\/]/.exec(input.command)?.[1] ?? "1.2.3",
+                    databasePath: input.args[2]!,
+                    launcherProtocol: Number(input.args[4]),
+                  }),
+                )
+              : input.command === SCHTASKS && input.args.includes("/XML")
+                ? control.task?.enabled === false
+                  ? disabledServiceTask(control.task.xml)
+                  : (control.task?.xml ?? "")
+                : input.command === "loginctl" && input.args[0] === "show-user"
+                  ? `${control.linger ?? ""}\n`
+                  : input.command === "launchctl" && input.args[0] === "print-disabled"
+                    ? `disabled services = {\n\t"${BootService.BOOT_SERVICE_LAUNCHD_LABEL}" => ${control.enabled ? "enabled" : "disabled"}\n}\n`
+                    : input.args[1] === "is-enabled"
+                      ? control.enabled
+                        ? "enabled\n"
+                        : "disabled\n"
+                      : "",
+      stderr: "",
+      code: ChildProcessSpawner.ExitCode(
+        taskMissing && input.args.includes("/HRESULT")
+          ? 0x80070002
+          : input.command === "launchctl" && input.args[0] === "print" && !control.active && !failed
+            ? 113
             : failed ||
                 taskMissing ||
                 unitOutsideManager ||
@@ -250,18 +252,32 @@ const makeHarness = Effect.fn("test.make_boot_service_harness")(function* (
                   input.args[0] === "show-user" &&
                   control.linger === undefined) ||
                 (input.args[1] === "is-active" && !control.active) ||
-                (input.command === "launchctl" && input.args[0] === "print" && !control.active) ||
                 (input.args[1] === "is-enabled" && !control.enabled)
               ? 1
               : 0,
-        ),
-        timedOut: false,
-        stdoutTruncated: false,
-        stderrTruncated: false,
-        stdoutInvalidUtf8: false,
-        stderrInvalidUtf8: false,
-      };
-    }, Effect.orDie),
+      ),
+      timedOut: false,
+      stdoutTruncated: false,
+      stderrTruncated: false,
+      stdoutInvalidUtf8: false,
+      stderrInvalidUtf8: false,
+    };
+  }, Effect.orDie);
+  const runner = ProcessRunner.ProcessRunner.of({
+    run: (input) => {
+      const command = `${input.command} ${input.args.join(" ")}`;
+      if (command === control.timeoutCommand) {
+        commands.push(command);
+        return Effect.fail(
+          new ProcessRunner.ProcessTimeoutError({
+            command: input.command,
+            argumentCount: input.args.length,
+            timeoutMs: 5_000,
+          }),
+        );
+      }
+      return runCommand(input);
+    },
   });
   const makeService = (
     environmentPath: string | undefined = installerPath,
@@ -1380,7 +1396,27 @@ it.layer(NodeServices.layer)("boot service install", (it) => {
       expect(yield* fs.exists(relayMarker)).toBe(false);
       control.failCommand = undefined;
 
-      // Fall back to bootstrap if the agent was already unloaded despite the inherited env var.
+      // A timed-out or generic non-zero probe is "unknown", so both paths still take the handoff.
+      control.timeoutCommand = `launchctl print ${target}`;
+      commands.length = 0;
+      invocations.length = 0;
+      expect(yield* inside.install()).toMatchObject({ handedOff: true, logPath: plan.logPath });
+      expect(commands).not.toContain(`launchctl bootout --wait ${target}`);
+      const timedOutHandoff = invocations.find(
+        ({ command, args }) => command === "launchctl" && args[0] === "bootstrap",
+      );
+      expect(timedOutHandoff).toBeDefined();
+      yield* fs.remove(timedOutHandoff!.args[2]!);
+      delete control.timeoutCommand;
+
+      control.failCommand = `launchctl print ${target}`;
+      commands.length = 0;
+      expect(yield* inside.restart).toBe("queued");
+      expect(commands).toEqual(restartHandoff);
+      yield* fs.remove(relayMarker);
+      control.failCommand = undefined;
+
+      // Fall back to bootstrap only when the probe confirms the agent is unloaded (exit 113).
       control.active = false;
       commands.length = 0;
       expect(yield* inside.restart).toBe("restarted");

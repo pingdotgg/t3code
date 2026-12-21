@@ -1354,10 +1354,19 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     runner.run({ command, args, timeout: Duration.seconds(5) }).pipe(Effect.option);
   const succeeded = (result: Option.Option<ProcessRunner.ProcessRunOutput>) =>
     Option.isSome(result) && result.value.code === 0;
-  const launchdJobLoaded = probe("launchctl", [
+  const launchdJobState = probe("launchctl", [
     "print",
     `gui/${uid}/${BOOT_SERVICE_LAUNCHD_LABEL}`,
-  ]).pipe(Effect.map(succeeded));
+  ]).pipe(
+    Effect.map((result): "loaded" | "unloaded" | "unknown" => {
+      if (Option.isNone(result)) return "unknown";
+      if (result.value.code === 0) return "loaded";
+      // launchctl exits 113 (ENOTFOUND) when the service is absent from the gui domain.
+      if (result.value.code === 113) return "unloaded";
+      return "unknown";
+    }),
+  );
+  const launchdJobLoaded = Effect.map(launchdJobState, (state) => state === "loaded");
   const readLaunchdProblems = Effect.fn("cloud.boot_service.read_launchd_problems")(function* () {
     const [loaded, disabled] = yield* Effect.all(
       [launchdJobLoaded, probe("launchctl", ["print-disabled", `gui/${uid}`])],
@@ -1615,7 +1624,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
       runningInsideService &&
       manager.kind === "launchd" &&
       uid !== undefined &&
-      (yield* launchdJobLoaded)
+      (yield* launchdJobState) !== "unloaded"
     ) {
       // Stopping the agent from inside it kills this process before bootstrap runs.
       // A one-shot launch agent runs the full install outside the service so a rewritten plist is loaded.
@@ -1810,7 +1819,7 @@ export const make = Effect.fn("cloud.boot_service.make")(function* (input: {
     if (
       runningInsideService &&
       manager.handoff !== undefined &&
-      (manager.kind !== "launchd" || (yield* launchdJobLoaded))
+      (manager.kind !== "launchd" || (yield* launchdJobState) !== "unloaded")
     ) {
       yield* handOffRestart(manager.handoff);
       return "queued" as const;
