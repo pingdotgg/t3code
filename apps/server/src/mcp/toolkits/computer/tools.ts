@@ -158,7 +158,7 @@ export const ComputerSnapshotTool = Tool.make("computer_snapshot", {
 
 export const ComputerActTool = Tool.make("computer_act", {
   description:
-    "Run 1-12 native actions until first error. Prefer computer_snapshot refs. Use batchId for idempotent retries. Set snapshot:true to see the window after the actions. Runs in the background without taking the user's focus; hover menus do not open there. dispatch:\"foreground\" takes the user's focus; it is a last resort.",
+    "Run 1-12 native actions until first error. Prefer computer_snapshot refs. Use batchId for idempotent retries. Set snapshot:true to see the window after the actions. type with clear:true replaces a field's text; set gives a slider, stepper or pop-up its value by ref. Runs in the background without taking the user's focus; hover menus do not open there. dispatch:\"foreground\" takes the user's focus; it is a last resort.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     actions: Schema.Array(ComputerActionItem),

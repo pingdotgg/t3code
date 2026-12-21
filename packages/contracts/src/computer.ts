@@ -34,6 +34,8 @@ export const ComputerElement = Schema.Struct({
   role: Schema.String,
   label: Schema.optionalKey(Schema.String),
   value: Schema.optionalKey(Schema.String),
+  min: Schema.optionalKey(Schema.Finite),
+  max: Schema.optionalKey(Schema.Finite),
   bounds: Schema.optionalKey(ComputerBounds),
   enabled: Schema.optionalKey(Schema.Boolean),
   focused: Schema.optionalKey(Schema.Boolean),
@@ -85,6 +87,12 @@ export const ComputerActionItem = Schema.Union([
     /** Replace the field's text instead of inserting at the caret. */
     clear: Schema.optionalKey(Schema.Boolean),
     submit: Schema.optionalKey(Schema.Boolean),
+  }),
+  /** Sets a slider, stepper, date picker or pop-up menu by ref, in the background. */
+  Schema.Struct({
+    kind: Schema.Literal("set"),
+    ref: TrimmedNonEmptyString,
+    value: Schema.String,
   }),
   Schema.Struct({
     kind: Schema.Literal("key"),

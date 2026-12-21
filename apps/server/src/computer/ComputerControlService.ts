@@ -2814,6 +2814,8 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           role: el.role,
           ...(el.label ? { label: el.label } : {}),
           ...(el.value && !el.isPassword ? { value: el.value } : {}),
+          ...(el.min !== undefined ? { min: el.min } : {}),
+          ...(el.max !== undefined ? { max: el.max } : {}),
           ...(bounds !== undefined ? { bounds } : {}),
           ...(el.enabled !== undefined ? { enabled: el.enabled } : {}),
         });
@@ -3109,6 +3111,10 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           }
           if (entry.elementToken !== undefined) {
             resolvedRefPayload = { element_token: entry.elementToken };
+          } else if (action.kind === "set") {
+            failedIndex = i;
+            errorDetail = `Element ref ${actionRef} is not in the accessibility tree, so its value cannot be set. Click or drag it instead.`;
+            break;
           } else if (entry.centerX !== undefined && entry.centerY !== undefined) {
             resolvedRefPayload = { x: entry.centerX, y: entry.centerY };
           } else {
@@ -3277,6 +3283,12 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                 }
                 return typed;
               }
+              case "set":
+                return client.callTool("set_value", {
+                  ...settle,
+                  ...resolvedRefPayload,
+                  value: action.value,
+                });
               case "key":
                 if (action.modifiers && action.modifiers.length > 0) {
                   return client.callTool("hotkey", {
