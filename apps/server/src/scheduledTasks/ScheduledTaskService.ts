@@ -1138,9 +1138,18 @@ export const layer = Layer.effect(
             ${fromContinuation ? sql`` : sql`AND last_run_error = ${HELD_OCCURRENCE_ERROR}`}
           RETURNING task_id
         `.pipe(Effect.map((rows) => rows.length > 0));
-      const readRecentRuns = threadManagement
-        .getProjectThreadRecords(thread, ["runs"], { latestRunLimit: 25 })
-        .pipe(Effect.map(({ runs }) => runs));
+      const readRunsFrom = (startRunId: RunId) =>
+        threadManagement
+          .getProjectThreadRecords(thread, ["runs"], { latestRunLimit: 25 })
+          .pipe(
+            Effect.flatMap(({ runs: recent }) =>
+              recent.some((candidate) => candidate.id === startRunId)
+                ? Effect.succeed(recent)
+                : threadManagement
+                    .getProjectThreadRecords(thread, ["runs"])
+                    .pipe(Effect.map(({ runs }) => runs)),
+            ),
+          );
       const followContinuation = (
         start: OrchestrationV2Run,
         runs: ReadonlyArray<OrchestrationV2Run>,
@@ -1184,14 +1193,10 @@ export const layer = Layer.effect(
           if (yield* markQueued(false)) yield* notifyChanged;
           return yield* finished;
         }
-        const recentRuns = yield* readRecentRuns;
-        const baseRun =
-          recentRuns.find((candidate) => candidate.id === messageRunId) ??
-          (yield* threadManagement.getProjectThreadRecords(thread, ["runs"], {
-            runIds: [messageRunId],
-          })).runs[0];
+        const runs = yield* readRunsFrom(messageRunId);
+        const baseRun = runs.find((candidate) => candidate.id === messageRunId);
         if (baseRun === undefined) return yield* finished;
-        const current = followContinuation(baseRun, recentRuns);
+        const current = followContinuation(baseRun, runs);
         const runId = current.id;
         const isContinuation = runId !== messageRunId;
         // A declined steer, or one the turn ended without reading, requeues the message as its
@@ -1243,15 +1248,18 @@ export const layer = Layer.effect(
         // A message steered into another run's turn is settled only once its delivery is. A
         // late fallback moves it to its own run, which this watch then follows.
         let undelivered = false;
-        if (!isContinuation && current.userMessageId !== messageId) {
-          yield* threadManagement.awaitActiveSteerDelivery(threadId, { messageId, runId });
+        if (baseRun.userMessageId !== messageId) {
+          yield* threadManagement.awaitActiveSteerDelivery(threadId, {
+            messageId,
+            runId: messageRunId,
+          });
           const beforeRead = yield* threadManagement.getThreadEventSequence(threadId);
-          // The steer's item stays on the run it was sent to, even after a restart continues it.
+          // The steer's item stays on the run it was sent to, even after a continuation runs.
           const { turnItems: unread } = yield* threadManagement.getProjectThreadRecords(
             thread,
             ["turnItems"],
             {
-              turnItemRunIds: [...new Set([runId, run.id])],
+              turnItemRunIds: [...new Set([messageRunId, runId, run.id])],
               turnItemTypes: ["user_message"],
               turnItemStatuses: ["pending"],
             },
@@ -1331,7 +1339,7 @@ export const layer = Layer.effect(
           const waitFromSequence = yield* threadManagement.getThreadEventSequence(threadId);
           const latestShell = yield* threadManagement.getThreadShell(threadId);
           if (latestShell === null || latestShell.deletedAt !== null) return yield* finished;
-          const afterRuns = yield* readRecentRuns;
+          const afterRuns = yield* readRunsFrom(messageRunId);
           const mergedRuns = afterRuns.some((c) => c.id === run.id)
             ? afterRuns
             : [...afterRuns, run];
