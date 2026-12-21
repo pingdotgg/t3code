@@ -226,3 +226,71 @@ it.effect("lowers no score before the manager default is in place, and undoes in
     Effect.provide(NodeServices.layer),
   );
 });
+
+it.effect("ignores another user's shared drop-ins when checking installed protection", () => {
+  const root = temporaryDirectory();
+  const write = (filePath: string, contents = "[Slice]\nMemoryLow=2G\n") => {
+    NodeFS.mkdirSync(NodePath.dirname(filePath), { recursive: true });
+    NodeFS.writeFileSync(filePath, contents);
+  };
+  return Effect.gen(function* () {
+    const systemUnitDir = NodePath.join(root, "system");
+    const planFor = (uid: number, user: string) =>
+      ServiceProtection.protectionPlan({
+        uid,
+        userUnitDir: NodePath.join(root, user, ".config", "systemd", "user"),
+        remoteAccessUnits: ServiceProtection.REMOTE_ACCESS_UNITS,
+        systemUnitDir,
+      });
+    const first = planFor(1000, "alice");
+    const second = planFor(1001, "bob");
+
+    for (const dropIn of [...first.system, ...first.user, first.managerDefaults]) {
+      if (dropIn.unit === "sshd.service") continue;
+      write(dropIn.path, dropIn.contents);
+    }
+
+    // Unprotected second user sees no installed protection while the first user is protected.
+    expect(yield* ServiceProtection.installedProtection(second)).toBeUndefined();
+
+    // Calling user with only managerDefaults left still gets a plan while another user is protected.
+    write(second.managerDefaults.path, second.managerDefaults.contents);
+    const defaultsOnly = yield* ServiceProtection.installedProtection(second);
+    expect(defaultsOnly).toBeDefined();
+    expect(defaultsOnly?.user).toEqual([]);
+    expect(defaultsOnly?.system.every((dropIn) => dropIn.shared === true)).toBe(true);
+    const undoScript = ServiceProtection.renderPrivilegedScript(defaultsOnly!, "undo");
+    expect(undoScript).toContain('if [ ! -e "$1" ]; then');
+    NodeFS.rmSync(second.managerDefaults.path);
+
+    // Repeating undo for the first user while the second user stays protected returns undefined.
+    for (const dropIn of [...first.user, first.managerDefaults]) {
+      NodeFS.rmSync(dropIn.path, { force: true });
+    }
+    for (const dropIn of first.system) {
+      if (dropIn.shared !== true) NodeFS.rmSync(dropIn.path, { force: true });
+    }
+    const secondManager = second.system.find((dropIn) => dropIn.unit === "user@1001.service")!;
+    write(secondManager.path, secondManager.contents);
+    expect(yield* ServiceProtection.installedProtection(first)).toBeUndefined();
+
+    // Broken symlinks and unrelated drop-ins do not count as another protected user.
+    NodeFS.rmSync(secondManager.path);
+    NodeFS.symlinkSync(NodePath.join(root, "missing"), secondManager.path);
+    write(NodePath.join(systemUnitDir, "user@1002.service.d", "50-admin.conf"), "[Service]\n");
+    const orphaned = yield* ServiceProtection.installedProtection(first);
+    expect(orphaned).toBeDefined();
+    expect(orphaned?.system.every((dropIn) => dropIn.shared === true)).toBe(true);
+    expect(orphaned?.system.length).toBeGreaterThan(0);
+
+    // Orphaned shared drop-ins with no user@*.service.d drop-in at all stay removable.
+    NodeFS.rmSync(secondManager.path);
+    const orphanedNoLink = yield* ServiceProtection.installedProtection(first);
+    expect(orphanedNoLink?.system.map((dropIn) => dropIn.unit)).toEqual(
+      orphaned?.system.map((dropIn) => dropIn.unit),
+    );
+  }).pipe(
+    Effect.ensuring(Effect.sync(() => NodeFS.rmSync(root, { recursive: true, force: true }))),
+    Effect.provide(NodeServices.layer),
+  );
+});
