@@ -10,6 +10,10 @@ import { createModelSelection } from "@t3tools/shared/model";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { draftFanoutSelectionsAtom } from "../components/chat/chatViewSend";
+import {
+  addPreparingComposerImages,
+  cancelPreparingComposerImages,
+} from "../components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
@@ -83,6 +87,20 @@ describe("moveDraftToProject", () => {
 
     expect(moveDraftToProject(draftId, added)).toBe(true);
     expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
+  });
+
+  it("moves a draft holding only an image that is still preparing", () => {
+    const store = useComposerDraftStore.getState();
+    const targetKey = composerTargetKey(draftId);
+    const file = new File(["image"], "screenshot.png", { type: "image/png" });
+    addPreparingComposerImages(targetKey, [{ id: "prep-1", name: file.name, file, hidden: false }]);
+    try {
+      expect(moveDraftToProject(draftId, added)).toBe(true);
+      expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
+      expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
+    } finally {
+      cancelPreparingComposerImages(targetKey);
+    }
   });
 
   it("keeps a saved key on its machine while allowing another local project", () => {
