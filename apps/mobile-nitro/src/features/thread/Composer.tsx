@@ -116,6 +116,7 @@ import { discardAttachmentFiles } from "../../state/attachmentCache.ts";
 import {
   clearComposerDraft,
   composerDraftContext,
+  flushComposerDrafts,
   freshSessionAtom,
   keepUnsentMessage,
   queuedEditDraftKey,
@@ -1390,6 +1391,7 @@ export const Composer = memo(function Composer(props: {
     // The comments just left their own file, so the saved message carries them from here.
     messageSent();
     messageSent = keepUnsentMessage(draftKey, reviewComments.text, mergedRecords);
+    if (reviewComments.context !== undefined) void flushComposerDrafts();
     if (reviewComments.text.length === 0 && references.length === 0) {
       settle(null);
       return;
