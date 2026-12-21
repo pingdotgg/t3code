@@ -5220,9 +5220,10 @@ const make = Effect.gen(function* () {
     checks: credentialCached((input) =>
       Effect.gen(function* () {
         const key = refCacheKey(input);
-        if (!(yield* Cache.has(checksCache, key))) {
-          // GitHub and Azure detail include the same checks, so checks asked for while it loads wait
-          // for it. A refresh changes the key, so they never wait for a read from before it.
+        // GitHub and Azure detail include the same checks, so checks asked for while it loads wait for
+        // it. A refresh changes the key, so they never wait for a read from before it. A routed read
+        // first asks for free whether they changed; skipped, that would only be paid in a later read.
+        if ((yield* routingCredential) === null && !(yield* Cache.has(checksCache, key))) {
           const { api } = yield* requireProject(input);
           if (api.kind === "github" || api.kind === "azure-devops")
             yield* Effect.exit(Cache.getOption(detailCache, key));
