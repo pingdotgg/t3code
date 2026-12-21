@@ -748,6 +748,9 @@ export function readAloudPosition(
     for (let index = block.spokenStart; index < block.spokenEnd; index++) {
       before.push(blockShown.length);
       if (shownAt(index)) blockShown += shownText(index);
+      // Renderers break their text between cells and lines, said as an added comma or newline.
+      else if (speech.sources[index] === ADDED && /[,\n]/.test(speech.text.charAt(index)))
+        blockShown += "\n";
     }
     shownBefore = before;
   }
