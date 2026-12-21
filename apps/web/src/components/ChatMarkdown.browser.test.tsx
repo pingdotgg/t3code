@@ -3,6 +3,7 @@ import { splitMarkdown } from "@t3tools/shared/markdownChunks";
 import { readAloudText } from "@t3tools/shared/read-aloud";
 import { AsyncResult } from "effect/reactivity";
 import { type ReactElement } from "react";
+import { createPortal } from "react-dom";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
@@ -10,7 +11,7 @@ import { act, render } from "../../test/render";
 import "../index.css";
 
 import { filesystemEnvironment } from "../state/filesystem";
-import { useRightPanelStore } from "../rightPanelStore";
+import { hostRightPanel, useRightPanelStore } from "../rightPanelStore";
 import { setMarkdownTaskChecked } from "@t3tools/shared/markdownTaskEdits";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
 import { markdownTree } from "../markdown/wordsHast";
@@ -20,7 +21,21 @@ const { workspaceSearch, filesystemMetadata } = vi.hoisted(() => ({
   filesystemMetadata: vi.fn(),
 }));
 const parsedSources = vi.hoisted(() => [] as string[]);
+const resolvedFaviconUrls = vi.hoisted(() => new Set<string>());
 const nativeFileDrag = vi.hoisted(() => ({ enabled: false }));
+vi.mock(import("@t3tools/shared/favicon"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    faviconUrlForOrigin: (...args: Parameters<typeof actual.faviconUrlForOrigin>) => {
+      const resolved = actual.faviconUrlForOrigin(...args);
+      if (resolved === null) return null;
+      resolvedFaviconUrls.add(resolved);
+      // Avoid live favicon fetches (and empty-404 onError races) in browser tests.
+      return "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+    },
+  };
+});
 vi.mock(import("../useNativeFileDrag"), async (original) => {
   const actual = await original();
   return {
@@ -37,6 +52,18 @@ vi.mock(import("../markdown/wordsHast"), async (original) => {
     wordsHast: (source, options) => {
       parsedSources.push(source);
       return actual.wordsHast(source, options);
+    },
+  };
+});
+
+const modelMentionScans = vi.hoisted(() => ({ count: 0 }));
+vi.mock(import("@t3tools/client-runtime/composer-model-mentions"), async (original) => {
+  const actual = await original();
+  return {
+    ...actual,
+    collectComposerModelMentions: (text) => {
+      modelMentionScans.count += 1;
+      return actual.collectComposerModelMentions(text);
     },
   };
 });
@@ -218,7 +245,7 @@ import { ChunkedMarkdown } from "./files/ChunkedMarkdown";
 import {
   chatMarkdownClipboardPayload,
   serializeRenderedMarkdownFragment,
-} from "../markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import { readAloudController } from "../speech/readAloud";
 import {
   jumpReadAloudOnClick,
@@ -231,7 +258,13 @@ it("paints the block and the repeated word being read aloud, and clears them on 
     "Status amber complete.\n\nStatus cedar complete.\n\n- The cat saw the **cat** nap.\n  - nested cat\n\nThen:\n\n1. The server starts.\n\n   The server stops.\n\n- Check the logs.\n  > Check the docs.\n\nSources:\n\n- See https://github.com/pingdotgg/t3code\n  - Nested child one\n  - More on GitHub\n- > Quoted alpha words.";
   const reply = (isStreaming: boolean) => (
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} streamingId="reply" isStreaming={isStreaming} />
+      <ChatMarkdown
+        cwd={undefined}
+        text={markdown}
+        streamingId="reply"
+        isStreaming={isStreaming}
+        speechOffsets
+      />
     </div>
   );
   await using screen = await render(reply(true));
@@ -306,7 +339,7 @@ it("reads from a clicked block or a selected point only while that reply is read
       ref={readAloudHighlightRoot("reply")}
       onClick={(event) => void jumpReadAloudOnClick("reply", markdown, event.nativeEvent)}
     >
-      <ChatMarkdown cwd={undefined} text={markdown} />
+      <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
     </div>,
   );
   const settings = { ...DEFAULT_READ_ALOUD_SETTINGS, provider: "system" as const };
@@ -347,7 +380,7 @@ it("highlights the words of a block whose last word renders as a chip or with a 
     "Run the tests and open `apps/server/src/speech/SpeechAligner.ts:120`\n\nThis is cited[^1]\n\nSeen[^1] in 1 place, per the docs[^2] and guide[^2].\n\n[^1]: Spec.\n\n[^2]: https://Example.COM/docs explains details.";
   await using screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd="/tmp/project" text={markdown} />
+      <ChatMarkdown cwd="/tmp/project" text={markdown} speechOffsets />
     </div>,
   );
   const reading = readAloudController.start("reply", markdown, {
@@ -374,6 +407,33 @@ it("highlights the words of a block whose last word renders as a chip or with a 
   await reading;
 });
 
+it("highlights and seeks words on either side of raw <br> tags", async () => {
+  const markdown = "| Step | Result |\n| --- | --- |\n| Run tests<br>Fix lint | Done |";
+  await using screen = await render(
+    <div
+      ref={readAloudHighlightRoot("reply")}
+      onClick={(event) => void jumpReadAloudOnClick("reply", markdown, event.nativeEvent)}
+    >
+      <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
+    </div>,
+  );
+  const reading = readAloudController.start("reply", markdown, {
+    ...DEFAULT_READ_ALOUD_SETTINGS,
+    provider: "system",
+  });
+  await vi.waitFor(() => expect(readAloudController.getSnapshot().status).toBe("playing"));
+  const spoken = readAloudText(markdown, true);
+  const fixAt = spoken.indexOf("Fix");
+  expect(fixAt).toBeGreaterThan(-1);
+  await act(() => readAloudWords.emit({ start: fixAt, end: fixAt + 3 }));
+  expect([...(CSS.highlights.get("t3-read-aloud-word") ?? [])].map(String)).toEqual(["Fix"]);
+  const cell = screen.getByText("Fix lint", { exact: false }).element();
+  const fixNode = [...cell.childNodes].find((node) => node.textContent?.includes("Fix"));
+  expect(fixNode && readAloudSourceAt("reply", markdown, fixNode, 0)).toBe(markdown.indexOf("Fix"));
+  readAloudController.stop();
+  await reading;
+});
+
 it.each([
   ["a file chip", "/tmp/project"],
   ["inline code", undefined],
@@ -381,7 +441,7 @@ it.each([
   const markdown = "Open `src/app.ts:12` then L, the next line of app.ts in src";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={cwd} text={markdown} />
+      <ChatMarkdown cwd={cwd} text={markdown} speechOffsets />
     </div>,
   );
   const reading = readAloudController.start("reply", markdown, {
@@ -425,7 +485,7 @@ it("finds a paragraph whose last word is a rendered formula, not an earlier head
     "## The math behind the alignment\n\nThe aligner minimizes the squared error $L = \\sum_{i=1}^{n} (y_i - \\hat{y}_i)^2$ over $n$ samples, where $\\hat{y}_i$ is the predicted start of word $i$.";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
+      <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
     </div>,
   );
   const reading = readAloudController.start("reply", markdown, {
@@ -466,7 +526,7 @@ it("tints a block formula while its words are spoken", async () => {
   const markdown = "Euler wrote:\n\n$$\ne^{i\\pi} + 1 = 0\n$$\n\nAnd that was that.";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
+      <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
     </div>,
   );
   const reading = readAloudController.start("reply", markdown, {
@@ -492,6 +552,7 @@ it("tints a block formula while its words are spoken", async () => {
 function setup() {
   appearance.value = "light";
   parsedSources.length = 0;
+  resolvedFaviconUrls.clear();
   settingsOverrides.mathRenderingEnabled = false;
   nativeFileDrag.enabled = false;
   renderDiagram.mockReset();
@@ -655,19 +716,39 @@ describe("ChatMarkdown code block language", () => {
   });
 });
 
+describe("ChatMarkdown raw HTML code block", () => {
+  it("keeps the lines of a raw HTML code block split by <br>", async () => {
+    setup();
+    await using screen = await render(
+      <ChatMarkdown cwd="/tmp/project" text={"<pre><code>npm install<br>npm test</code></pre>"} />,
+    );
+
+    await vi.waitFor(() =>
+      expect(screen.container.querySelector(".chat-markdown-shiki")?.textContent).toBe(
+        "npm install\nnpm test",
+      ),
+    );
+    using write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    await screen.getByRole("button", { name: "Copy code" }).click();
+    expect(write).toHaveBeenCalledWith("npm install\nnpm test");
+  });
+});
+
 describe("ChatMarkdown favicon privacy", () => {
   it("suppresses private link images while preserving public links across updates", async () => {
     setup();
     const markdown = (url: string) => <ChatMarkdown cwd="/tmp/project" text={`[Link](${url})`} />;
     await using screen = await render(markdown("https://example.com"));
     const { container, rerender } = screen;
-    expect([...container.querySelectorAll("img")].map((image) => image.src)).toEqual([
-      "https://www.google.com/s2/favicons?domain=example.com&sz=32",
-    ]);
+    const expectedExampleFaviconUrl =
+      "https://t2.gstatic.com/faviconV2?client=SOCIAL&type=FAVICON&fallback_opts=TYPE,SIZE,URL&nfrp=2&url=http%3A%2F%2Fexample.com&size=32";
+    expect([...resolvedFaviconUrls]).toEqual([expectedExampleFaviconUrl]);
+    expect(container.querySelectorAll("img")).toHaveLength(1);
     for (const url of ["http://192.168.1.10:8080", "http://localhost:3000", "http://home.arpa"]) {
       await rerender(markdown(url));
       expect(container.querySelectorAll("img")).toHaveLength(0);
     }
+    expect([...resolvedFaviconUrls]).toEqual([expectedExampleFaviconUrl]);
     await rerender(markdown("https://example.com"));
     expect(container.querySelectorAll("img")).toHaveLength(1);
     await rerender(markdown("https://github.com/pingdotgg/t3code/pull/1"));
@@ -808,6 +889,68 @@ describe("ChatMarkdown workspace file opens", () => {
       ),
     );
   });
+
+  // regression: #59716, a side chat's panel is its parent's, which reads relative paths elsewhere
+  it("opens a side chat's own file under the side chat's folder in the parent's panel", async () => {
+    setup();
+    const parentThread = { ...threadRef, threadId: ThreadId.make("parent-thread") };
+    const sideThread = { ...threadRef, threadId: ThreadId.make("side-thread") };
+    threadWorktrees.set(parentThread.threadId, "/scratch/side");
+    threadWorktrees.set(sideThread.threadId, "/scratch/side");
+    using _hosted = { [Symbol.dispose]: hostRightPanel(sideThread, parentThread) };
+    await using screen = await renderText(
+      "[example](/scratch/side/example.txt:10)\n\n![shot](shot.png)",
+      {
+        cwd: "/scratch/side",
+        threadRef: sideThread,
+      },
+    );
+    // Move the parent after mounting so memoized media rows must resolve the host root on click.
+    threadWorktrees.set(parentThread.threadId, "/repo-parent");
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledOnce());
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/example.txt", 10]);
+
+    contextMenuChoice.value = "open-file";
+    await act(async () =>
+      screen.container
+        .querySelector('[data-markdown-copy="![shot](shot.png)"]')!
+        .dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })),
+    );
+
+    await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(2));
+    expect(openFile.mock.lastCall?.slice(1)).toEqual(["/scratch/side/shot.png"]);
+  });
+
+  // regression: a reply cites a file its delegate wrote with a leading `./`
+  it("opens a ./ path from the agent's folders without searching for it", async () => {
+    setup();
+    filesystemMetadata.mockImplementation(async ({ input }: { input: { paths: string[] } }) =>
+      AsyncResult.success({
+        entries: input.paths.map((path) => (path.startsWith("/child/") ? { kind: "file" } : null)),
+      }),
+    );
+    using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile");
+    await using screen = await renderText("`./src/newFile.ts:12` and `././src/newFile.ts`", {
+      cwd: "/repo",
+      threadRef,
+      agentDirectories: () => [() => ["/child"]],
+    });
+    const opened = [];
+    for (const link of screen.container.querySelectorAll("a")) {
+      await act(async () => link.click());
+      await vi.waitFor(() => expect(openFile).toHaveBeenCalledTimes(opened.length + 1));
+      opened.push(openFile.mock.lastCall?.slice(1));
+    }
+
+    expect(opened).toEqual([
+      ["/child/src/newFile.ts", 12],
+      ["/child/src/newFile.ts", undefined],
+    ]);
+    expect(workspaceSearch).not.toHaveBeenCalled();
+  });
 });
 
 describe("ChatMarkdown media previews", () => {
@@ -822,7 +965,7 @@ describe("ChatMarkdown media previews", () => {
     await using screen = await renderText("[Shot](shot.png)", {
       cwd: "/repo",
       threadRef,
-      agentDirectories: () => ["/agent"],
+      agentDirectories: () => [() => ["/agent"]],
     });
     contextMenuChoice.value = "preview-media";
     await act(async () =>
@@ -837,6 +980,26 @@ describe("ChatMarkdown media previews", () => {
         input: { resource: expect.objectContaining({ path: "/agent/shot.png" }) },
       }),
     );
+  });
+
+  it("names a linked audio file by its decoded filename and plays the escaped URL", async () => {
+    setup();
+    // These URLs don't serve audio; a load error would swap each player for its failed chip.
+    const stopLoadError = (event: Event) => event.stopPropagation();
+    document.addEventListener("error", stopLoadError, true);
+    onTestFinished(() => document.removeEventListener("error", stopLoadError, true));
+    await using screen = await renderText(
+      "![](https://example.com/My%20Song.mp3?v=1)\n\n![](https://example.com/bad%E0%A4%A.mp3)",
+    );
+
+    await vi.waitFor(() => {
+      const audio = [...screen.container.querySelectorAll("audio")];
+      expect(audio.map((element) => element.getAttribute("aria-label"))).toEqual([
+        "My Song.mp3",
+        "bad%E0%A4%A.mp3",
+      ]);
+      expect(audio[0]!.getAttribute("src")).toBe("https://example.com/My%20Song.mp3?v=1");
+    });
   });
 });
 
@@ -853,6 +1016,29 @@ describe("ChatMarkdown model mentions", () => {
     expect(buttonsLabelled(paragraph, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(buttonsLabelled(cell, "Model GPT-6.1. Show details")).toHaveLength(1);
     expect(cell.textContent).not.toContain("model:codex/gpt-6.1");
+  });
+
+  it("reclassifies chips only when the skills change, not on every renderer update", async () => {
+    setup();
+    const text = "Plain words.\n\n- Use $design here.\n  - Nested item.";
+    const noSkills: ReadonlyArray<{ name: string; displayName: string }> = [];
+    const message = (skills = noSkills) => (
+      <ChatMarkdown cwd="/tmp/project" text={text} skills={skills} onRunShellCommand={() => {}} />
+    );
+    await using screen = await render(message());
+    const item = () => screen.container.querySelector("li")!;
+    expect(item().textContent).toContain("$design");
+
+    modelMentionScans.count = 0;
+    await screen.rerender(message());
+    expect(modelMentionScans.count).toBe(0);
+
+    const skills = [{ name: "design", displayName: "Design" }];
+    await screen.rerender(message(skills));
+    expect(item().textContent).not.toContain("$design");
+    expect(item().textContent).toContain("Design");
+    await screen.rerender(message());
+    expect(item().textContent).toContain("$design");
   });
 });
 
@@ -1115,10 +1301,35 @@ describe("ChatMarkdown copy", () => {
     ],
     ["> - outer\n>   - child a\n>   - child b", "child a", "child b", "> - child a\n> - child b"],
     [
+      "> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> [!NOTE]\n> | k | v |\n> | - | - |\n> | r1a | r1b |\n> | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> [!NOTE]\n> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    [
+      "> - item\n>\n>   | k | v |\n>   | - | - |\n>   | r1a | r1b |\n>   | r2a | r2b |",
+      "r1a",
+      "r2b",
+      "> | r1a | r1b |\n> | --- | --- |\n> | r2a | r2b |",
+    ],
+    ["> | k | v |\n> | - | - |\n> | **bold** tail | x |", "bold", "tail", "**bold** tail"],
+    [
       "> 1. outer\n>    1. child a\n>    2. child b\n>    3. child c",
       "child b",
       "child c",
       "> 2. child b\n> 3. child c",
+    ],
+    [
+      "> - outer\n>   - child a\n>   - child b",
+      "outer",
+      "child b",
+      "> outer\n> - child a\n> - child b",
     ],
   ])("keeps the quote when copying %j from %j to %j", async (source, from, to, copy) => {
     setup();
@@ -1134,7 +1345,10 @@ describe("ChatMarkdown copy", () => {
     const selection = window.getSelection()!;
     selection.removeAllRanges();
     selection.addRange(range);
-    expect(chatMarkdownClipboardPayload(selection)?.text).toBe(copy);
+    const payload = chatMarkdownClipboardPayload(selection);
+    expect(payload?.text).toBe(copy);
+    const html = new DOMParser().parseFromString(payload?.html ?? "", "text/html");
+    expect(html.querySelectorAll("li:not(ul > li, ol > li)")).toHaveLength(0);
   });
 
   it("copies matching footnote labels from separate rendered file chunks", async () => {
@@ -1497,6 +1711,24 @@ describe("ChatMarkdown copy", () => {
       "| Task | Done |\n| --- | --- |\n| Alpha | [ ] |",
     );
   });
+
+  it("copies a checkbox cell selected by itself as its marker", async () => {
+    setup();
+    await using screen = await renderText(
+      '| Task | Done |\n| --- | --- |\n| Alpha | <input type="checkbox"> |\n| Beta | <input type="checkbox" checked> |',
+    );
+    const cells = screen.container.querySelectorAll("td");
+    const copied = (cell: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(cell);
+      const selection = window.getSelection()!;
+      selection.removeAllRanges();
+      selection.addRange(range);
+      return chatMarkdownClipboardPayload(selection)?.text;
+    };
+
+    expect([copied(cells[1]!), copied(cells[3]!)]).toEqual(["[ ]", "[x]"]);
+  });
 });
 
 describe("ChatMarkdown editor deep links", () => {
@@ -1709,7 +1941,7 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   const markdown = "- alpha $x$ x";
   await using _screen = await render(
     <div ref={readAloudHighlightRoot("reply")}>
-      <ChatMarkdown cwd={undefined} text={markdown} />
+      <ChatMarkdown cwd={undefined} text={markdown} speechOffsets />
     </div>,
   );
   const item = document.querySelector("li")!;
@@ -1719,4 +1951,78 @@ it("reads a list item's word from its text, not from a formula's TeX beside it",
   expect(last && readAloudSourceAt("reply", markdown, last, (last as Text).data.indexOf("x"))).toBe(
     markdown.lastIndexOf("x"),
   );
+});
+
+describe("ChatMarkdown copy of a triple-clicked paragraph", () => {
+  it.each([
+    "## Next steps",
+    "> [!NOTE]\n> Check the logs.",
+    "<details><summary>More</summary>\n\nHidden body\n\n</details>",
+  ])("leaves out the block after it: %s", async (block) => {
+    setup();
+    await using screen = await renderText(`Intro words here\n\n${block}`);
+    const paragraph = screen.container.querySelector("p")!;
+    window.getSelection()?.removeAllRanges();
+    await userEvent.tripleClick(paragraph, { position: { x: 5, y: 5 } });
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toBe("Intro words here");
+  });
+});
+
+describe("ChatMarkdown copy of a details block", () => {
+  it("keeps raised and lowered numbers in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Rate 10<sup>6</sup> of H<sub>2</sub>O</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Rate 10⁶ of H₂O</summary>",
+    );
+  });
+
+  it("keeps the line break in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Build logs<br>12 files changed</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Build logs<br>12 files changed</summary>",
+    );
+  });
+});
+
+it("follows a link to a heading in a separate reply in the same pop-out", async () => {
+  setup();
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  onTestFinished(() => frame.remove());
+  const doc = frame.contentDocument!;
+  const mainScroll = vi.fn();
+  const popoutScroll = vi.fn();
+  await using _screen = await render(
+    <>
+      <ChatMarkdown cwd={undefined} text="## Details" />
+      {createPortal(
+        <>
+          <ChatMarkdown cwd={undefined} text="[Go to details](#details)" />
+          <ChatMarkdown cwd={undefined} text="## Details" />
+        </>,
+        doc.body,
+      )}
+    </>,
+  );
+  document.querySelector("h2")!.scrollIntoView = mainScroll;
+  doc.querySelector("h2")!.scrollIntoView = popoutScroll;
+  doc.querySelector("a")!.click();
+  expect(popoutScroll).toHaveBeenCalledOnce();
+  expect(mainScroll).not.toHaveBeenCalled();
 });
