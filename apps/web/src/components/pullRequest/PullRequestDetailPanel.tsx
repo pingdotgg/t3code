@@ -2505,7 +2505,9 @@ export function PullRequestDetailPanel({
               <div className={cn("absolute inset-0", tab !== "code" && "invisible")}>
                 <PullRequestCodeTab.Ready
                   // Until activity lists the commits, a linked commit would open the whole PR diff.
-                  pending={selectedCodeCommitOid !== null && activityPending}
+                  pending={
+                    selectedCodeCommitOid !== null && activityPending && activityError === null
+                  }
                   fallback={
                     // Loading placeholders hold panel focus until the tab's scroller replaces them.
                     <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">

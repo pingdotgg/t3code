@@ -1167,6 +1167,8 @@ function PullRequestCodeTab({
       if (explainInvalidSelection) explainUnanchoredReviewSelection(messages);
       return;
     }
+    // An activity retry can restore a missing commit. Keep a new draft on the diff it targets.
+    if (commit === null && selectedCommitOid !== null) onSelectedCommitChange(null);
     setDraft({
       identityKey: buildFileDiffIdentityKey(file),
       fileVersion: buildFileDiffContentVersion(file),
