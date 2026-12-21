@@ -100,6 +100,13 @@ describe("liveThoughtLine", () => {
     expect(liveThoughtLine(thought)).toBe(expected);
   });
 
+  it.each([
+    ["Check the icon `\ue000` in the font. Next", "Check the icon \ue000 in the font."],
+    ["Map `\ue000\ue002` to `هل؟ نعم` here. Next", "Map \ue000\ue002 to هل؟ نعم here."],
+  ])("keeps private-use characters as written in %j", (thought, expected) => {
+    expect(liveThoughtLine(thought)).toBe(expected);
+  });
+
   it("strips bold still open around a code span when the next sentence starts", () => {
     expect(liveThoughtLine("**`parser.ts` needs a fix. Next")).toBe("parser.ts needs a fix.");
   });

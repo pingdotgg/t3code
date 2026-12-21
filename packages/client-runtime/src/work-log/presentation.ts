@@ -1153,20 +1153,26 @@ const plainText = (unlinked: string) =>
 const maxThoughtPrefix = 1024;
 
 // Arabic, Urdu and Hindi sentence marks inside a code span are swapped one for one for private-use
-// characters while the sentence end is found, so a mark in code never ends it. The backticks stay
-// in place, so bold is read exactly as it is without the swap.
+// characters the text does not use while the sentence end is found, so a mark in code never ends
+// it. The backticks stay in place, so bold is read exactly as it is without the swap. Returns the
+// text and the function that puts the marks back.
 const spacedMarks = "؟۔।॥";
-const hideCodeMarks = (unlinked: string) =>
-  /[؟۔।॥]/.test(unlinked)
-    ? unlinked.replace(codeSpanPattern, (span) =>
-        span.replace(/[؟۔।॥]/g, (mark) => String.fromCharCode(0xe000 + spacedMarks.indexOf(mark))),
-      )
-    : unlinked;
-const showCodeMarks = (text: string) =>
-  text.replace(
-    /[\ue000-\ue003]/g,
-    (hidden) => spacedMarks[hidden.charCodeAt(0) - 0xe000] ?? hidden,
-  );
+function hideCodeMarks(unlinked: string): readonly [string, (text: string) => string] {
+  const unchanged = [unlinked, (text: string) => text] as const;
+  if (!/[؟۔।॥]/.test(unlinked)) return unchanged;
+  const used = (base: number) =>
+    [0, 1, 2, 3].some((offset) => unlinked.includes(String.fromCharCode(base + offset)));
+  let base = 0xe000;
+  while (base < 0xf8fc && used(base)) base += 4;
+  if (used(base)) return unchanged;
+  return [
+    unlinked.replace(codeSpanPattern, (span) =>
+      span.replace(/[؟۔।॥]/g, (mark) => String.fromCharCode(base + spacedMarks.indexOf(mark))),
+    ),
+    (text) =>
+      text.replace(/[\ue000-\uf8ff]/g, (char) => spacedMarks[char.charCodeAt(0) - base] ?? char),
+  ];
+}
 
 function firstSentence(text: string): string | undefined {
   // CJK sentences end in full-width marks with no space after them. Arabic, Urdu and Hindi marks
@@ -1198,9 +1204,11 @@ export function liveThoughtLine(markdown: string): string {
     // sentence, so they matter only when the prefix has some.
     if (/\*\*|[؟۔।॥]/.test(unlinked) && unlinked.replace(codeSpanPattern, "").includes("`"))
       continue;
-    const sentence = firstSentence(plainText(hideCodeMarks(unlinked)).trimStart());
+    const [hidden, showCodeMarks] = hideCodeMarks(unlinked);
+    const sentence = firstSentence(plainText(hidden).trimStart());
     if (sentence !== undefined) return showCodeMarks(sentence);
   }
-  const text = plainText(hideCodeMarks(unlinkedText(markdown))).trim();
+  const [hidden, showCodeMarks] = hideCodeMarks(unlinkedText(markdown));
+  const text = plainText(hidden).trim();
   return showCodeMarks(firstSentence(text) ?? text);
 }
