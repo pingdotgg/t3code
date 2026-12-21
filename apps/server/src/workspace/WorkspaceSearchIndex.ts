@@ -324,9 +324,9 @@ function isGrepFilterWord(word: string): boolean {
 
 function buildCaseInsensitiveRegexQuery(query: string): string {
   const words = [...query.matchAll(/\S+/g)];
-  // fff greps a lone `src/` or `/src` folder word as text.
-  const lonePath = words.length === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(words[0]![0]);
-  const searchWord = lonePath ? words[0] : words.find(([word]) => !isGrepFilterWord(word));
+  const searchWord = words.find(
+    ([word]) => isLonePathSearchWord(word, words.length) || !isGrepFilterWord(word),
+  );
   if (!searchWord) return query;
   const flag = isGrepFilterWord(`(?i)${searchWord[0]}`) ? String.raw`\x00{0}(?i)` : "(?i)";
   return `${query.slice(0, searchWord.index)}${flag}${query.slice(searchWord.index)}`;
@@ -391,6 +391,7 @@ function preserveRegexWhitespace(query: string): string {
   return result;
 }
 
+// fff greps a lone `src/` or `/src` folder word as text.
 function isLonePathSearchWord(word: string, wordCount: number): boolean {
   return wordCount === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(word);
 }
