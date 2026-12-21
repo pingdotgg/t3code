@@ -27,6 +27,7 @@ import {
   closeGuestShare,
   resolveGuestMessage,
   cancelQueuedRun,
+  confirmSideChatTurn,
   createThread,
   deleteThread,
   editQueuedRun,
@@ -289,6 +290,7 @@ export function createThreadEnvironmentAtoms<R, E>(
     setRuntimeMode: threadCommand("set-runtime-mode", setThreadRuntimeMode),
     setInteractionMode: threadCommand("set-interaction-mode", setThreadInteractionMode),
     setToolOverrides: threadCommand("set-tool-overrides", setThreadToolOverrides),
+    confirmSideChatTurn: threadCommand("confirm-side-chat-turn", confirmSideChatTurn),
     startTurn: threadCommand("start-turn", startThreadTurn),
     interruptTurn: threadCommand("interrupt-turn", interruptTurn),
     respondToApproval: threadCommand("respond-to-approval", respondToThreadApproval),
@@ -388,6 +390,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       return connection !== null && connectionProjectionPhase(connection[0]) === "disconnected";
     }),
   );
+  const renameMetadata = optimistic.wrap(commands.updateMetadata, ThreadShellUpdates.rename);
   const regenerateTitle = {
     label: commands.armTitleRegeneration.label,
     run: (
@@ -449,6 +452,21 @@ export function createThreadEnvironmentAtoms<R, E>(
     unpin: optimistic.wrap(commands.unpin, () => ThreadShellUpdates.unpin),
     reorderPin: optimistic.wrap(commands.reorderPin, ThreadShellUpdates.reorderPin),
     reorderActive: optimistic.wrap(commands.reorderActive, ThreadShellUpdates.reorderActive),
+    // A new title shows until the server publishes it; other metadata is sent as before.
+    updateMetadata: {
+      label: commands.updateMetadata.label,
+      run: (
+        registry: AtomRegistry.AtomRegistry,
+        target: {
+          readonly environmentId: EnvironmentId;
+          readonly input: UpdateThreadMetadataInput;
+        },
+      ) =>
+        (target.input.title === undefined ? commands.updateMetadata : renameMetadata).run(
+          registry,
+          target,
+        ),
+    },
     setModelSelection: optimistic.wrap(
       commands.setModelSelection,
       ThreadShellUpdates.setModelSelection,

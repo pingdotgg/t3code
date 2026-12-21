@@ -50,6 +50,7 @@ import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
 import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
 import { openThreadLink } from "./MessageMarkdown.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
+import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
@@ -159,7 +160,7 @@ export function McpAppFrame(props: {
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openInspectorPreview = useThreadInspectorPreviewOpener();
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
   const [closed, setClosed] = useState(false);
   const [presentedFullscreen, setPresentedFullscreen] = useState(false);
   const htmlTheme = useHtmlRenderTheme();
@@ -763,7 +764,8 @@ export function McpAppScreen() {
   const m = useMessages();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const params = useRoute().params as DetailRoutes["McpApp"];
-  const insets = useSafeArea("bottom", "left", "right", "top");
+  const insets = useSafeArea("left", "right", "top");
+  const bottomInset = useBottomInset();
   const screen = useScreenSize();
   const focused = useIsFocused();
   const conversationThreadId =
@@ -814,10 +816,10 @@ export function McpAppScreen() {
   }, [awaitingUser, focused, navigation]);
 
   const width = Math.max(0, screen.width);
-  const height = Math.max(0, screen.height - insets.top - insets.bottom);
+  const height = Math.max(0, screen.height - insets.top - bottomInset);
   return (
     <View
-      layout={{ flex: 1, paddingTop: insets.top, paddingBottom: insets.bottom }}
+      layout={{ flex: 1, paddingTop: insets.top, paddingBottom: bottomInset }}
       style={{ background: theme.screen }}
     >
       {app === undefined ? (

@@ -93,3 +93,19 @@ export function collectComposerModelMentions(
   }
   return occurrences;
 }
+
+/** Writes each model mention as its label, for one-line plain text; an unknown model stays raw. */
+export function composerModelMentionsToPlainText(
+  text: string,
+  labelFor: (source: string) => string | undefined,
+): string {
+  let result = "";
+  let cursor = 0;
+  for (const mention of collectComposerModelMentions(text)) {
+    const label = labelFor(mention.source);
+    if (label === undefined) continue;
+    result += text.slice(cursor, mention.start) + label;
+    cursor = mention.end;
+  }
+  return result + text.slice(cursor);
+}
