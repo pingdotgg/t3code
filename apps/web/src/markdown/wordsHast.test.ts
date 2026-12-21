@@ -131,6 +131,13 @@ describe("wordsHast", () => {
     expect(wordsHtml("> [!WARNING]\n> Body text.")).toBe(
       '<blockquote data-alert="warning" dir="ltr">\n<p>Body text.</p>\n</blockquote>',
     );
+    // An escaped example in a list's code, or a quote earlier in the list, shifts no other quote.
+    expect(wordsHtml("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(wordsHtml("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
   });
 
   it.each([

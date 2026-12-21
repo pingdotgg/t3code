@@ -56,5 +56,11 @@ describe("remarkGithubAlerts", () => {
       expect(html).toContain("[!WARNING]");
     }
     expect(renderMarkdown("> [!CAUTION]\n> Body text.")).toContain('data-alert="caution"');
+    expect(renderMarkdown("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(renderMarkdown("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
   });
 });

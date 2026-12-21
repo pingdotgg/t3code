@@ -3,7 +3,7 @@ import {
   collectAssistantCitations,
   splitsSurrogatePair,
 } from "@t3tools/shared/assistantCitations";
-import { GITHUB_ALERT_MARKER, githubAlertMarkerReader } from "@t3tools/shared/markdownGithubAlerts";
+import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { parseThreadLinkHref } from "@t3tools/shared/threadLinks";
 import {
@@ -13,7 +13,7 @@ import {
 import type { Nodes } from "hast";
 
 import { renderCodexDirectivesForCopy } from "~/markdown/markdownText";
-import { isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
+import { isEscapedAlertQuote, isMarkdownHardBreak, markdownTree } from "~/markdown/wordsHast";
 
 import type { MessagesTimelineRow } from "./MessagesTimeline.logic";
 
@@ -143,14 +143,11 @@ function isInlineImage(node: Nodes | undefined): boolean {
 }
 
 // Labels of neighbouring badge images get a space; an empty image neither adds nor breaks one.
-function inlineChildrenText(
-  children: ReadonlyArray<Nodes>,
-  alertMarkerWritten: (text: string) => boolean,
-): string {
+function inlineChildrenText(children: ReadonlyArray<Nodes>): string {
   let text = "";
   let afterLabeledImage = false;
   for (const child of children) {
-    const value = markdownNodeText(child, alertMarkerWritten);
+    const value = markdownNodeText(child);
     if (child.type === "element" && BLOCK_CHILDREN.has(child.tagName)) {
       text += ` ${value} `;
       afterLabeledImage = false;
@@ -164,7 +161,7 @@ function inlineChildrenText(
   return text;
 }
 
-function markdownNodeText(node: Nodes, alertMarkerWritten: (text: string) => boolean): string {
+function markdownNodeText(node: Nodes): string {
   if (node.type === "text") return node.value;
   if (node.type === "element" && node.tagName === "br") return " ";
   if (node.type === "element" && node.tagName === "img") return String(node.properties.alt ?? "");
@@ -183,12 +180,11 @@ function markdownNodeText(node: Nodes, alertMarkerWritten: (text: string) => boo
     const paragraph = node.children.find((child) => child.type === "element");
     const first = paragraph?.type === "element" && paragraph.tagName === "p" ? paragraph : null;
     const opening = first?.children[0];
-    const written = alertMarkerWritten(opening?.type === "text" ? opening.value : "");
     const alert = opening?.type === "text" ? GITHUB_ALERT_MARKER.exec(opening.value) : null;
     if (
       opening?.type === "text" &&
       alert &&
-      written &&
+      !isEscapedAlertQuote(node) &&
       (alert[0].endsWith("\n") ||
         first?.children.length === 1 ||
         isMarkdownHardBreak(first?.children[1]))
@@ -198,8 +194,8 @@ function markdownNodeText(node: Nodes, alertMarkerWritten: (text: string) => boo
   }
   const text =
     node.type === "element" && INLINE_PARENTS.has(node.tagName)
-      ? inlineChildrenText(node.children, alertMarkerWritten)
-      : node.children.map((child) => markdownNodeText(child, alertMarkerWritten)).join(" ");
+      ? inlineChildrenText(node.children)
+      : node.children.map(markdownNodeText).join(" ");
   // Like copied text: 10<sup>6</sup> is not 106.
   if (node.type === "element" && node.children.every((child) => child.type === "text")) {
     const scripted = scriptNumber(node.tagName, text);
@@ -216,8 +212,7 @@ export function markdownPlainText(
   markdown: string,
   options?: { escapeHtml?: boolean; singleTilde?: boolean },
 ): string {
-  const source = renderCodexDirectivesForCopy(markdown);
-  return markdownNodeText(markdownTree(source, options), githubAlertMarkerReader(source))
+  return markdownNodeText(markdownTree(renderCodexDirectivesForCopy(markdown), options))
     .replace(/\s+/g, " ")
     .trim();
 }

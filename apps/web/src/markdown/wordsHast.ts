@@ -14,7 +14,10 @@ import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@t3tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@t3tools/shared/markdownListIndentation";
 import { taskListMarkerOffset } from "@t3tools/shared/markdownTaskEdits";
-import { GITHUB_ALERT_MARKER, githubAlertMarkerReader } from "@t3tools/shared/markdownGithubAlerts";
+import {
+  GITHUB_ALERT_MARKER,
+  GITHUB_ALERT_MARKER_PREFIX,
+} from "@t3tools/shared/markdownGithubAlerts";
 import { isWindowsDrivePath } from "@t3tools/shared/path";
 import { absoluteFilePathMatches, literalFileLinkLabel } from "@t3tools/shared/markdownLinks";
 import {
@@ -190,6 +193,35 @@ const markdownHardBreaks = new WeakSet<Element>();
 /** Whether `node` is a Markdown hard line break from Words, not a raw HTML `<br>`. */
 export function isMarkdownHardBreak(node: ElementContent | undefined): boolean {
   return node?.type === "element" && markdownHardBreaks.has(node);
+}
+
+const escapedAlertQuotes = new WeakSet<Element>();
+
+/** Whether `quote` opens with an alert marker its source escaped or entity-encoded. */
+export function isEscapedAlertQuote(quote: Element): boolean {
+  return escapedAlertQuotes.has(quote);
+}
+
+const WRITTEN_ALERT_MARKER = /(?<!\\)\[!(?=(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION)\])/gi;
+
+// A loop, not recursion: raw HTML can nest deeper than the call stack.
+function blockquotes(root: Root): Element[] {
+  const found: Element[] = [];
+  const pending: Array<Root | Element> = [root];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.type === "element" && node.tagName === "blockquote") found.push(node);
+    for (let index = node.children.length - 1; index >= 0; index--) {
+      const child = node.children[index]!;
+      if (child.type === "element") pending.push(child);
+    }
+  }
+  return found;
+}
+
+function opensWithAlertMarker(quote: Element): boolean {
+  const paragraph = quote.children.find((child) => child.type === "element");
+  const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
+  return first?.type === "text" && GITHUB_ALERT_MARKER_PREFIX.test(first.value);
 }
 
 /**
@@ -488,6 +520,27 @@ function parse(markdown: string, options: RenderOptions): Root {
       }
     }
   }
+  const quotes = markdown.includes(">") ? blockquotes(root) : [];
+  if (quotes.some(opensWithAlertMarker)) {
+    // Escaped and entity-written markers render as the same text. Respelling each marker written
+    // as is leaves the block structure alone, so a quote still showing one got it from an escape.
+    const probed = blockquotes(
+      tokenize(
+        decoder.decode(
+          renderToHtml(markdown.replace(WRITTEN_ALERT_MARKER, "[\uE000"), {
+            ...options,
+            sourcePositions: true,
+          }),
+        ),
+        offsetOf,
+      ).root,
+    );
+    quotes.forEach((quote, index) => {
+      const twin = probed[index];
+      if (twin && opensWithAlertMarker(twin) && opensWithAlertMarker(quote))
+        escapedAlertQuotes.add(quote);
+    });
+  }
   if (!options.escapeHtml && !options.skipHtml && /data-sourcepos/i.test(markdown)) {
     verifyPositions(positioned, render(true).positioned);
   }
@@ -668,15 +721,6 @@ interface Walk {
   readonly insightMarker: RegExp | null;
   /** Soft breaks apply to headings: breaks are on and every heading is Markdown, not raw HTML. */
   readonly breakHeadings: boolean;
-}
-
-// Keyed by walk: re-rendered Markdown walks its own source.
-const alertMarkerReaders = new WeakMap<Walk, (text: string) => boolean>();
-
-function alertMarkerWritten(walk: Walk, text: string): boolean {
-  let read = alertMarkerReaders.get(walk);
-  if (!read) alertMarkerReaders.set(walk, (read = githubAlertMarkerReader(walk.source)));
-  return read(text);
 }
 
 /** UTF-16 offsets for the UTF-8 byte offsets in Words' `data-sourcepos`. */
@@ -1074,7 +1118,6 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
             : 0;
         const first = paragraph.children[leadingSpace];
         const text = first?.type === "text" ? first.value : "";
-        const written = alertMarkerWritten(walk, text);
         const insight = leadingSpace === 0 ? walk.insightMarker?.exec(text) : null;
         const alert = insight ? null : GITHUB_ALERT_MARKER.exec(text);
         const hardBreak =
@@ -1085,7 +1128,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
         const match = insight
           ? ([insight[0], "insight"] as const)
           : alert &&
-              written &&
+              !escapedAlertQuotes.has(child) &&
               (hardBreak ||
                 (leadingSpace === 0 &&
                   (alert[0].endsWith("\n") || paragraph.children.length === 1)))

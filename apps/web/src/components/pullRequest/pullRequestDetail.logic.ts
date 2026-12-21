@@ -7,7 +7,7 @@ import {
 import { stripInlineContextReferences } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import type { PullRequestDetailTab } from "~/rightPanelStore";
 import type { Nodes } from "hast";
-import { GITHUB_ALERT_MARKER, githubAlertMarkerReader } from "@t3tools/shared/markdownGithubAlerts";
+import { GITHUB_ALERT_MARKER } from "@t3tools/shared/markdownGithubAlerts";
 import { scriptNumber } from "@t3tools/shared/markdownClipboard";
 import { graphemeCutIndex, trimCutPrefix } from "@t3tools/shared/String";
 import { expandGithubEmojiAliases } from "@t3tools/client-runtime/pull-request-markdown";
@@ -18,7 +18,12 @@ import {
   type PullRequestActionSubject,
 } from "@t3tools/client-runtime/pull-request-actions";
 
-import { isMarkdownHardBreak, markdownHtmlComments, markdownTree } from "~/markdown/wordsHast";
+import {
+  isEscapedAlertQuote,
+  isMarkdownHardBreak,
+  markdownHtmlComments,
+  markdownTree,
+} from "~/markdown/wordsHast";
 import { PREVIEW_BLOCK_TAGS } from "./pullRequestMarkdown.logic";
 import { markdownProseDirection, type TextDirection } from "~/textDirection";
 import {
@@ -742,7 +747,6 @@ function markdownExcerpt(
   const prose: string[] = [];
   // Raw HTML stays in the tree, so a `<br>`, `<img>` or block tag between words still parts them.
   // A loop, not recursion: raw HTML can nest deeper than the call stack. A string is a separator.
-  const alertMarkerWritten = githubAlertMarkerReader(body);
   const pending: Array<{ node: Nodes; inCode: boolean } | string> = [
     { node: markdownTree(body), inCode: false },
   ];
@@ -805,11 +809,10 @@ function markdownExcerpt(
       const paragraph = node.children.find((child) => child.type === "element");
       const first = paragraph?.tagName === "p" ? paragraph.children[0] : undefined;
       if (first?.type === "text") {
-        const written = alertMarkerWritten(first.value);
         const marker = GITHUB_ALERT_MARKER.exec(first.value);
         if (
           marker &&
-          written &&
+          !isEscapedAlertQuote(node) &&
           (/[\r\n]$/.test(marker[0]) ||
             paragraph?.children.length === 1 ||
             isMarkdownHardBreak(paragraph?.children[1]))
