@@ -27,6 +27,9 @@ import { useThreadListNow } from "./use-thread-list-now";
 import { useAtomCommand } from "../../state/use-atom-command";
 
 import { AppBar } from "../../components/ui/AppBar";
+import { appBarMoreMenu } from "../../components/ui/appBarMoreMenu";
+import { isDuoDevice } from "../../lib/device-type";
+import { useDeviceType } from "../../native/native-layout-metrics";
 import type { AppBarAction, AppBarMenu, AppBarMenuItem } from "../../components/ui/AppBar.types";
 import {
   useAdaptiveWorkspaceLayout,
@@ -57,7 +60,8 @@ export function ThreadHeader(props: {
   const gt = useGT();
   const m = useMessages();
   const goBack = useWorkspaceBackNavigation();
-  const { toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const { layout, toggleAuxiliaryPane } = useAdaptiveWorkspaceLayout();
+  const deviceType = useDeviceType();
   const { panes } = useWorkspacePaneState();
   const gitMenu = useThreadGitMenuDefinition(props.gitControls);
   const terminalMenu = threadTerminalMenu(props.gitControls, m);
@@ -130,6 +134,7 @@ export function ThreadHeader(props: {
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,
+      menuTitle: gt({ context: "menu row that opens the thread's files" })`Files`,
       icon: "folder",
       selected: filesVisible,
       disabled: !props.gitControls.canOpenFiles,
@@ -162,11 +167,22 @@ export function ThreadHeader(props: {
       ? { ...gitMenu, items: [...props.activityMenu.items, ...gitMenu.items] }
       : (gitMenu ?? props.activityMenu);
   const menus = [threadMenu, terminalMenu].filter((menu): menu is AppBarMenu => menu != null);
+  // A phone's top bar is too narrow for the title beside every tool, and the Duo's bar groups
+  // them anyway; one menu then holds the thread's own actions too.
+  const groupTrailing =
+    (!layout.usesSplitView || isDuoDevice(deviceType)) && actions.length + menus.length > 1;
 
+  const tools = appBarMoreMenu(gt`More actions`, actions, menus);
+  const moreMenu: AppBarMenu = titleMenu.length
+    ? {
+        ...tools,
+        items: [...tools.items, { id: "thread-title-actions", inline: true, items: titleMenu }],
+      }
+    : tools;
   const bar = (
     <AppBar
       title={props.title}
-      titleMenu={{ items: titleMenu, paneWidth: panes.contentPaneWidth }}
+      titleMenu={{ items: groupTrailing ? [] : titleMenu, paneWidth: panes.contentPaneWidth }}
       subtitle={props.subtitle}
       subtitleAccent={props.subtitleAccent}
       onBackToList={goBack}
@@ -179,8 +195,8 @@ export function ThreadHeader(props: {
             }
           : undefined
       }
-      actions={actions}
-      menus={menus}
+      actions={groupTrailing ? [] : actions}
+      menus={groupTrailing ? [moreMenu] : menus}
       hideBottomBorder
     />
   );

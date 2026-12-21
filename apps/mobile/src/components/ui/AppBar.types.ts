@@ -4,6 +4,8 @@ import type { AppSymbolName } from "./AppSymbol";
 
 export interface AppBarAction {
   readonly accessibilityLabel: string;
+  /** Its row title when the bar groups its tools under More. Defaults to the label. */
+  readonly menuTitle?: string;
   readonly icon: AppSymbolName;
   readonly onPress: () => void;
   readonly disabled?: boolean;
@@ -44,6 +46,10 @@ export type AppBarMenuItem =
 
 export interface AppBarMenu {
   readonly title: string;
+  /** Its row title when the bar groups its tools under More. Defaults to the title. */
+  readonly menuTitle?: string;
+  /** The open menu has no heading; the title only labels the button. */
+  readonly untitled?: boolean;
   readonly icon: AppSymbolName;
   readonly status?: string;
   readonly separateBackground?: boolean;

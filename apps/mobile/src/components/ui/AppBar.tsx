@@ -27,6 +27,8 @@ import {
 import { useAppearancePreferences } from "../../features/settings/appearance/AppearancePreferencesProvider";
 import type { AppBarMenu, AppBarMenuItem, AppBarProps } from "./AppBar.types";
 import type { AppSymbolName } from "./AppSymbol";
+import { appBarMoreMenu } from "./appBarMoreMenu";
+import { THREAD_TITLE_STYLE } from "../../native/glass-header-options";
 import { useNativeMailSearchToolbar } from "../../native/use-native-mail-search-toolbar";
 import { useControlTheme } from "./useControlTheme";
 
@@ -140,30 +142,7 @@ export function AppBar(props: AppBarProps) {
     (props.actions?.length ?? 0) + trailingMenus.length > 1;
   const actions = groupTrailing ? [] : (props.actions ?? []);
   const visibleMenus: ReadonlyArray<AppBarMenu> = groupTrailing
-    ? [
-        {
-          title: gt`More actions`,
-          icon: "ellipsis",
-          items: [
-            ...(props.actions ?? []).map((action) => ({
-              id: action.accessibilityLabel,
-              title: action.accessibilityLabel,
-              icon: iosIcon(action.icon),
-              subtitle: action.subtitle,
-              disabled: action.disabled || action.loading,
-              selected: action.selected,
-              destructive: action.destructive,
-              onPress: action.onPress,
-            })),
-            ...trailingMenus.map((menu) => ({
-              id: menu.title,
-              title: menu.title,
-              icon: iosIcon(menu.icon),
-              items: menu.items,
-            })),
-          ],
-        },
-      ]
+    ? [appBarMoreMenu(gt`More actions`, props.actions ?? [], trailingMenus)]
     : trailingMenus;
   // Where the mail toolbar isn't used, the Duo keeps search at the bottom of the pane like its
   // workspace lists; elsewhere inline search is a button in the bar.
@@ -180,6 +159,7 @@ export function AppBar(props: AppBarProps) {
           props.subtitle ?? "",
           props.titleMenu.paneWidth,
           actions.length + visibleMenus.length,
+          THREAD_TITLE_STYLE.fontSize,
         )
       : props;
   return (
@@ -197,6 +177,7 @@ export function AppBar(props: AppBarProps) {
           // Header options merge, so a guard that ends must turn swipe-back on again.
           ...(props.guardBack !== undefined ? { gestureEnabled: !props.guardBack } : undefined),
           title,
+          ...(props.titleMenu ? { headerTitleStyle: THREAD_TITLE_STYLE } : undefined),
           headerTitleMenu: props.titleMenu?.items.length
             ? titleMenu(props.titleMenu.items, headerId)
             : undefined,

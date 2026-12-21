@@ -353,6 +353,7 @@ export function useThreadGitMenuDefinition(props: ThreadGitMenuProps): AppBarMen
   ];
   return {
     title: gt`Git controls`,
+    menuTitle: gt({ context: "menu row that opens git controls" })`Git`,
     icon: "point.topleft.down.curvedto.point.bottomright.up",
     separateBackground: false,
     items: [
