@@ -9,7 +9,7 @@ vi.mock("app-t3uikit", () => ({
     }
   },
 }));
-vi.mock("../../platform/native.ts", () => ({ copyText: () => {} }));
+vi.mock("../../platform/native.ts", () => ({ copyText: async () => {} }));
 vi.mock("nitro-ui-core", () => ({ Platform: { OS: "ios" } }));
 
 import { showToast } from "../../ui/uikit.ts";

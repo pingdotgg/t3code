@@ -55,7 +55,7 @@ function showTriageFailure(message: string): void {
       { title: mNow(msg("OK")), style: "cancel" },
     ],
   ).then((index) => {
-    if (index === 0) copyText(CLI_COMMAND);
+    if (index === 0) void copyText(CLI_COMMAND).catch(() => undefined);
   });
 }
 

@@ -310,11 +310,19 @@ class HybridT3Platform : HybridT3PlatformSpec() {
     }
   }
 
-  override fun copyText(text: String) {
+  override fun copyText(text: String): Promise<Unit> {
+    val promise = Promise<Unit>()
     mainHandler.post {
-      val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-      manager?.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+      try {
+        val manager = AndroidHost.context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+          ?: throw IllegalStateException("Clipboard service is unavailable")
+        manager.setPrimaryClip(ClipData.newPlainText("T3 Code", text))
+        promise.resolve(Unit)
+      } catch (error: Throwable) {
+        promise.reject(error)
+      }
     }
+    return promise
   }
 
   override fun pastedText(): Promise<String?> =

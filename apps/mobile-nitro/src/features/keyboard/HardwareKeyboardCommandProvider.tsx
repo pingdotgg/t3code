@@ -112,7 +112,7 @@ export function HardwareKeyboardCommandProvider() {
 
       if (command === "copyThreadReference") {
         if (copyTarget === null) return;
-        copyText(copyTarget.value);
+        void copyText(copyTarget.value).catch(() => undefined);
         showToast({
           message: copyTarget.successTitle,
           actionTitle: "",

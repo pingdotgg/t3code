@@ -246,11 +246,19 @@ final class HybridT3Platform: HybridT3PlatformSpec {
     return .async { @MainActor in UIPasteboard.general.string }
   }
 
-  func copyText(text: String) throws {
+  func copyText(text: String) throws -> any Promise<Void> {
+    let promise: any Promise<Void> = .pending()
     DispatchQueue.main.async {
-      UIPasteboard.general.string = text
+      let pasteboard = UIPasteboard.general
+      pasteboard.string = text
+      guard pasteboard.string == text else {
+        promise.reject(error: RuntimeError("Could not copy the text"))
+        return
+      }
       UINotificationFeedbackGenerator().notificationOccurred(.success)
+      promise.resolve()
     }
+    return promise
   }
 
   func getAppBuild() throws -> AppBuild {

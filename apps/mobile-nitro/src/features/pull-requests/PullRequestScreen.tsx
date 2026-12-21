@@ -1278,7 +1278,7 @@ export function PullRequestScreen() {
             id: "copy-link",
             title: m(msg("Copy link")),
             icon: "link",
-            onPress: () => copyText(link.url),
+            onPress: () => void copyText(link.url).catch(() => undefined),
           },
           {
             id: "share",

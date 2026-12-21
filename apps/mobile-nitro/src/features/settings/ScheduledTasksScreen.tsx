@@ -1462,7 +1462,7 @@ function WebhookScheduleDetails(props: {
         <>
           <Pressable
             onPress={() => {
-              if (resolved.copyable) copyText(resolved.address);
+              if (resolved.copyable) void copyText(resolved.address).catch(() => undefined);
             }}
             layout={{ gap: 4 }}
           >
