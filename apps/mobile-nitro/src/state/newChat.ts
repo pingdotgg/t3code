@@ -86,6 +86,13 @@ export function selectNewChatProject(environmentId: EnvironmentId, projectId: Pr
   updateNewChat({ environmentId, projectId, baseBranch: null, repositories: null });
 }
 
+/** Clears a removed project from the draft, unless the draft has since moved to another one. */
+export function leaveNewChatProject(environmentId: EnvironmentId, projectId: ProjectId): void {
+  const draft = appAtomRegistry.get(newChatDraftAtom);
+  if (draft?.environmentId !== environmentId || draft.projectId !== projectId) return;
+  updateNewChat({ projectId: null, baseBranch: null, repositories: null });
+}
+
 export const newChatDraftAtom = Atom.make<NewChatDraft | null>(null).pipe(
   Atom.keepAlive,
   Atom.withLabel("nitro:new-chat-draft"),
