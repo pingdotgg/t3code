@@ -96,6 +96,12 @@ describe("resolveAddressBarInput", () => {
     );
     expect(resolveAddressBarInput("alice@localhost")).toBe("http://alice@localhost/");
     expect(resolveAddressBarInput("alice@app.localhost")).toBe("http://alice@app.localhost/");
+    expect(resolveAddressBarInput("alice@dev_box.localhost")).toBe(
+      "http://alice@dev_box.localhost/",
+    );
+    expect(resolveAddressBarInput("alice@café.localhost")).toBe(
+      "http://alice@xn--caf-dma.localhost/",
+    );
     expect(resolveAddressBarInput("alice@127.1")).toBe("http://alice@127.0.0.1/");
     expect(resolveAddressBarInput("alice@192.168.1.5")).toBe("https://alice@192.168.1.5/");
   });
