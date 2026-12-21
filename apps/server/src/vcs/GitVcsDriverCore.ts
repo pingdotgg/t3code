@@ -11151,6 +11151,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const finds = (args: readonly string[]) =>
         executeGit("GitVcsDriver.fetchRemoteOrLastFetched.find", input.cwd, args, {
           allowNonZeroExit: true,
+          env: { GIT_CONFIG: undefined },
         }).pipe(Effect.map(({ exitCode }) => exitCode !== 1));
       if (
         (yield* finds([
