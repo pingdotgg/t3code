@@ -309,15 +309,13 @@ function ModelRowView(props: MainRowMap["model"]) {
           onPress={() => actions?.current.selectModel(props.option.key)}
           layout={{
             flex: 1,
-            minWidth: 0,
+            ...(isAndroid ? { minWidth: 0, paddingTop: 4, paddingBottom: 4 } : {}),
             flexDirection: "row",
             alignItems: "center",
             gap: 8,
             paddingLeft: 12,
             paddingRight: 8,
-            paddingTop: isAndroid ? 6 : 0,
-            paddingBottom: isAndroid ? 6 : 0,
-            minHeight: isAndroid ? 56 : 48,
+            minHeight: 48,
           }}
         >
           {props.showProvider ? <ProviderIcon driver={props.option.driver} size={20} /> : null}
@@ -328,14 +326,14 @@ function ModelRowView(props: MainRowMap["model"]) {
             numberOfLines={isAndroid ? 2 : 1}
             iosRenderer="label"
             ellipsizeMode="tail"
-            layout={{ flexShrink: 1, minWidth: 0 }}
+            layout={isAndroid ? { flexShrink: 1, minWidth: 0 } : { flexShrink: 1 }}
           >
             {props.option.label}
           </Text>
           {props.option.isDefault ? (
             <View
               layout={{
-                flexShrink: 0,
+                ...(isAndroid ? { flexShrink: 0 } : {}),
                 paddingLeft: 6,
                 paddingRight: 6,
                 paddingTop: 2,
@@ -357,7 +355,7 @@ function ModelRowView(props: MainRowMap["model"]) {
           {props.option.isLegacy ? (
             <View
               layout={{
-                flexShrink: 0,
+                ...(isAndroid ? { flexShrink: 0 } : {}),
                 paddingLeft: 6,
                 paddingRight: 6,
                 paddingTop: 2,
