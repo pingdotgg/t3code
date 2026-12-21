@@ -737,6 +737,18 @@ const SETTINGS_SEARCH_ITEMS = [
     ],
   },
   {
+    id: "desktop-control-careful-voice",
+    title: msg("Wait for finished sentences"),
+    to: "/settings/labs",
+    scope: "environment",
+    desktopControlOnly: true,
+    searchTerms: [
+      msg(
+        "tandem pill voice speech dictation fragments pause silence partial sentence endpointing",
+      ),
+    ],
+  },
+  {
     id: "tandem-memory",
     title: msg("Tandem memory"),
     to: "/settings/labs",

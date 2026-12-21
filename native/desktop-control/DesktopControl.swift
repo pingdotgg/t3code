@@ -511,6 +511,10 @@ func handle(_ line: String) async {
     let text = request["text"] as? String ?? ""
     onMain { launcher.agentAnswered(text) }
     answer([:])
+  case "voice":
+    let careful = request["careful"] as? Bool ?? false
+    onMain { launcher.carefulVoice = careful }
+    answer([:])
   default:
     reply(["id": id, "ok": false, "error": "unknown-op"])
   }
