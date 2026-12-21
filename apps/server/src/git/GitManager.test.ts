@@ -15,6 +15,7 @@ import { describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -715,7 +716,7 @@ function makeManager(input?: {
   seed?: Effect.Effect<
     void,
     ProjectionStore.ProjectionStoreV2Error | ProjectStore.ProjectStoreV2Error,
-    ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2
+    ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2 | SqlClient.SqlClient
   >;
 }) {
   const { service: fakeProvider, calls: providerCalls } = createFakeSourceControlProvider(
@@ -1045,12 +1046,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
 
       const inFlight = yield* Effect.forkChild(lookup);
       yield* Deferred.await(gate.reached);
+      // A differently named upstream is the branch's base, so with no own-name ref it has no PR.
       yield* runGit(repoDir, ["branch", "--set-upstream-to=origin/feature/raced-head"]);
+      yield* runGit(repoDir, ["update-ref", "-d", "refs/remotes/origin/feature/racing-upstream"]);
       yield* manager.invalidateStatus(repoDir);
       yield* Deferred.succeed(gate.release, undefined);
       yield* Fiber.join(inFlight);
 
-      expect((yield* lookup)?.number).toBe(238);
+      expect((yield* lookup)?.number).toBeUndefined();
     }),
   );
 
@@ -2227,7 +2230,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
   );
 
   it.effect(
-    "status does not inherit a release PR from a worktree's non-default base upstream",
+    "status does not inherit a release PR from a plain git branch's non-default base upstream",
     () =>
       Effect.gen(function* () {
         const repoDir = yield* makeTempDir("t3code-git-manager-");
@@ -2239,7 +2242,6 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         yield* runGit(repoDir, ["fetch", "origin"]);
         yield* runGit(repoDir, ["remote", "set-head", "origin", "main"]);
         yield* runGit(repoDir, ["checkout", "-b", "feature/from-dev", "origin/dev"]);
-        yield* runGit(repoDir, ["config", "branch.feature/from-dev.t3-merge-base", "dev"]);
 
         const { manager, providerCalls } = yield* makeManager({
           providerScenario: {
@@ -2799,6 +2801,7 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         const cwd = yield* fs.realPath(yield* makeTempDir("t3code-git-manager-"));
         yield* initRepo(cwd);
         yield* runGit(cwd, ["remote", "add", "origin", yield* createBareRemote()]);
+        yield* runGit(cwd, ["branch", "feature/implement-stacked-git-actions"]);
         yield* fs.writeFileString(NodePath.join(cwd, "feature.txt"), "feature\n");
         const gate = {
           matches: (args: ReadonlyArray<string>) => args.includes("push"),
@@ -2812,11 +2815,17 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
 
         const events: string[] = [];
-        const record = (name: string) => Effect.sync(() => events.push(name));
+        const record = (name: string) => Effect.sync(() => void events.push(name));
         const action = yield* workflow
           .runStackedAction(
             { cwd, actionId: "publish", action: "commit_push", featureBranch: true },
             {
+              progressReporter: {
+                publish: (event) =>
+                  event.kind === "phase_started" && event.createdBranch
+                    ? record(`${event.phase} ${event.createdBranch}`)
+                    : Effect.void,
+              },
               beforeCheckout: Effect.gen(function* () {
                 yield* withTurnStartLease(cwd, record("start")).pipe(
                   Effect.forkChild({ startImmediately: true }),
@@ -2838,11 +2847,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         );
         const duringPush = [...events];
         yield* Deferred.succeed(gate.release, undefined);
-        expect((yield* Fiber.join(action)).push.status).toBe("pushed");
+        const result = yield* Fiber.join(action);
+        expect(result.push.status).toBe("pushed");
         yield* Fiber.join(checkout);
         yield* Fiber.join(later);
         yield* Fiber.join(cleanup);
-        expect(duringPush).toEqual(["checkout", "start"]);
+        expect(duringPush).toEqual(["checkout", `commit ${result.branch.name}`, "start"]);
         expect(events.indexOf("switch")).toBeLessThan(events.indexOf("later"));
       }),
   );
@@ -3369,6 +3379,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               output: "abandoned output",
               exitCode: 0,
             },
+            {
+              ...itemBase(8, completedRun.id),
+              type: "reasoning" as const,
+              text: "Unreadable reasoning",
+              streaming: false,
+            },
           ];
           for (const payload of items) {
             yield* store.apply({
@@ -3380,6 +3396,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               payload,
             });
           }
+          // The digest decodes only history rows, so a bad tool or reasoning body cannot drop it.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+            WHERE turn_item_id = ${itemBase(8, completedRun.id).id}
+          `.pipe(Effect.orDie);
         }),
       });
 

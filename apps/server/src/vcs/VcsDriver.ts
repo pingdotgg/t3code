@@ -18,6 +18,8 @@ export interface VcsCaptureCheckpointInput {
   readonly checkpointRef: CheckpointRef;
   /** The checkpoint this one follows, so a turn that switched branches starts where it landed. */
   readonly previousCheckpointRef?: CheckpointRef;
+  /** Prefer this snapshot when present. Older turns and timed-out baselines have none. */
+  readonly turnStartRef?: CheckpointRef;
   /** Folders below `cwd` (relative, `/`-separated) that other checkpoints own, such as nested clones. */
   readonly excludePaths?: ReadonlyArray<string>;
   /** A slow first add can prepare blobs for a future snapshot without publishing a checkpoint. */
@@ -95,6 +97,7 @@ export interface VcsDeleteCheckpointRefsInput {
 }
 
 export interface VcsCheckpointOps {
+  readonly prepareCheckpoint?: (cwd: string) => Effect.Effect<void>;
   /** The range from `previousCheckpointRef`, or null when there is none to compare with. */
   readonly captureCheckpoint: (
     input: VcsCaptureCheckpointInput,

@@ -309,6 +309,7 @@ export const PullRequestCapabilities = Schema.Struct({
   review: PullRequestReviewCapabilities,
   reviewers: PullRequestReviewerCapabilities,
   edit: Schema.optional(PullRequestEditCapabilities),
+  artifacts: Schema.optional(Schema.Boolean),
   stacks: Schema.optional(Schema.Boolean),
   stackActions: Schema.optional(Schema.Boolean),
   /** Stack actions also arm and cancel auto-merge for a layer and the open layers below it. */
@@ -368,13 +369,15 @@ export type PullRequestVisibility = typeof PullRequestVisibility.Type;
 
 export const PullRequestListEntry = Schema.Struct({
   stack: Schema.optional(PullRequestStackMembership),
-  provider: SourceControlProviderKind,
-  host: TrimmedNonEmptyString,
   /**
-   * The account the row was read as, when accounts on its host differ per organization.
-   * Absent means the host's entry in `viewers`, unless the provider could not name the account.
+   * The login this row was read as, which is what "authored" compares its author with. Absent
+   * from a server that predates it, where `viewers` names the host's one account. Two rows on one
+   * host can differ: GitHub reads each repository owner as the account Settings choose for it.
    */
   viewer: Schema.optional(TrimmedNonEmptyString),
+  provider: SourceControlProviderKind,
+  host: TrimmedNonEmptyString,
+  /** The provider could authenticate but could not name this row's viewer. */
   viewerUnavailable: Schema.optional(Schema.Literal(true)),
   projectId: ProjectId,
   projectTitle: TrimmedNonEmptyString,
@@ -449,7 +452,11 @@ export const PullRequestListProjectError = Schema.Struct({
 export type PullRequestListProjectError = typeof PullRequestListProjectError.Type;
 
 export const PullRequestListResult = Schema.Struct({
-  /** Unreadable hosts are absent; JSON codecs reject optional record values. */
+  /**
+   * The signed-in account per host, for rows without a `viewer` of their own; a host read as
+   * several accounts names the first. Unreadable hosts are absent; JSON codecs reject optional
+   * record values.
+   */
   viewers: Schema.Record(TrimmedNonEmptyString, TrimmedNonEmptyString),
   /** Account for each answered canonical repository on hosts with scoped credentials. */
   repositoryViewers: Schema.optional(
@@ -474,6 +481,30 @@ export const PullRequestRef = Schema.Struct({
 });
 export type PullRequestRef = typeof PullRequestRef.Type;
 
+export const PullRequestArtifactsInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  page: PositiveInt,
+  headSha: Schema.optional(TrimmedNonEmptyString),
+  html: Schema.optional(Schema.Struct({ number: PositiveInt, updatedAt: Schema.String })),
+});
+export type PullRequestArtifactsInput = typeof PullRequestArtifactsInput.Type;
+
+export const PullRequestArtifacts = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      number: PositiveInt,
+      name: Schema.String,
+      author: Schema.NullOr(Schema.String),
+      commitSha: Schema.NullOr(Schema.String),
+      markdown: Schema.NullOr(Schema.String),
+      htmlUpdatedAt: Schema.optional(Schema.String),
+    }),
+  ),
+  hasNextPage: Schema.Boolean,
+  html: Schema.optional(Schema.String),
+});
+export type PullRequestArtifacts = typeof PullRequestArtifacts.Type;
+
 /** `query` asks the host for matches past the first page of candidates. */
 export const PullRequestReviewerCandidatesInput = Schema.Struct({
   ...PullRequestRef.fields,
@@ -483,6 +514,12 @@ export type PullRequestReviewerCandidatesInput = typeof PullRequestReviewerCandi
 
 export const PullRequestRoutingIdentityInput = Schema.Struct({
   host: TrimmedNonEmptyString,
+  /**
+   * The `owner/name` the routed request is about, for a host that signs in per repository owner.
+   * Absent asks for the host's own account; a server that predates it ignores it, answers for
+   * that account, and so is only chosen when the two accounts match.
+   */
+  repository: Schema.optional(TrimmedNonEmptyString),
 });
 export type PullRequestRoutingIdentityInput = typeof PullRequestRoutingIdentityInput.Type;
 

@@ -39,13 +39,23 @@ const feedbackOff = ({ tool }: { readonly tool: string }) =>
   Effect.fail(new ThreadToolFailedError({ tool, detail: FEEDBACK_OFF_MESSAGE }));
 
 class FeedbackListError extends Schema.TaggedError<FeedbackListError>()("FeedbackListError", {
-  detail: Schema.String,
+  cause: Schema.Defect(),
 }) {
   override readonly [Runtime.errorReported] = false;
   override get message(): string {
-    return this.detail;
+    return "Could not list this machine's feedback reports.";
   }
 }
+
+const causeText = (value: unknown, depth = 0): string | undefined => {
+  if (typeof value === "string") return value.trim() || undefined;
+  if (typeof value !== "object" || value === null || depth >= 8) return undefined;
+  const inner = "cause" in value ? causeText(value.cause, depth + 1) : undefined;
+  if (inner) return inner;
+  return "message" in value && typeof value.message === "string"
+    ? value.message.trim() || undefined
+    : undefined;
+};
 
 const firstLine = (error: { readonly _tag: string; readonly message?: unknown }) =>
   (typeof error.message === "string" && error.message.trim() !== ""
@@ -108,12 +118,16 @@ const feedbackListCommand = Command.make("list", { ...authLocationFlags, json: j
       },
       // Every failure is one line on stderr; the runtime does not log it again.
       Effect.catch((error) => {
+        const failure =
+          error._tag === "FeedbackStorageError"
+            ? { _tag: error._tag, message: causeText(error.cause) }
+            : error;
         const detail =
           error._tag === "FeedbackOffError"
             ? error.message
-            : `Could not read this machine's feedback reports: ${firstLine(error)}`;
+            : `Could not read this machine's feedback reports: ${firstLine(failure)}`;
         return Console.error(detail).pipe(
-          Effect.andThen(Effect.fail(new FeedbackListError({ detail }))),
+          Effect.andThen(Effect.fail(new FeedbackListError({ cause: error }))),
         );
       }),
     ),
@@ -136,7 +150,7 @@ export const feedbackCommand = Command.make("feedback", {
   ),
 }).pipe(
   Command.withDescription(
-    "Send feedback about T3 Code to the T3 team. Needs Agent feedback set to Automatic in Settings > Labs; to approve a report first, ask your agent in a thread.",
+    "Send feedback about T3 Code to the T3 team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
   ),
   Command.withHandler(({ baseDir, kind, subject, expected, actual, workaround }) =>
     withThreadTools(

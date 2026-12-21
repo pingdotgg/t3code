@@ -273,12 +273,27 @@ it.each([
   ]);
 });
 
+it("joins soft line breaks when an insight appears only inside a code block", () => {
+  const text = "```text\n`★ Insight ─────`\n```\n\nWrapped\nprose.";
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual([
+    "`★ Insight ─────`\n",
+    "Wrapped prose.",
+  ]);
+});
+
 it("matches plain-text paragraph and line-break splitting across user and assistant messages", () => {
   expect(searchableMessageSegments({ role: "user", text: "", streaming: false })).toEqual([]);
   expect(
     searchableMessageSegments({
       role: "user",
       text: "\nFirst line\nSecond line\n\n\nNext paragraph: 10:30\n",
+      streaming: false,
+    }),
+  ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
+  expect(
+    searchableMessageSegments({
+      role: "user",
+      text: "\r\nFirst line\r\nSecond line\r\n\r\n\r\nNext paragraph: 10:30\r\n",
       streaming: false,
     }),
   ).toEqual(["First line", " Second line", "Next paragraph: 10:30"]);
@@ -307,6 +322,32 @@ it("matches plain-text paragraph and line-break splitting across user and assist
       streaming: false,
     }),
   ).toEqual(["First", "Second", "Item"]);
+});
+
+it.each([
+  ["Read `x` then\n`y_z` too", ["Read x then", " y_z too"], ["Read x then y_z too"]],
+  ["Use `a``b` here", ["Use a``b here"], ["Use a``b here"]],
+  ["`a`_b_`c`", ["abc"], ["abc"]],
+])("renders identifiers and code spans in %j as chat shows them", (text, user, assistant) => {
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+    assistant,
+  );
+});
+
+it.each([
+  [
+    "[info] build [ok]\n[warn] slow",
+    ["[info] build [ok]", " [warn] slow"],
+    ["[info] build [ok] [warn] slow"],
+  ],
+  ["See [docs](x) now", ["See docs now"], ["See docs now"]],
+  ["See [docs] now\n\n[docs]: x", ["See docs now"], ["See docs now"]],
+])("keeps literal brackets in %j and still parses links", (text, user, assistant) => {
+  expect(searchableMessageSegments({ role: "user", text, streaming: false })).toEqual(user);
+  expect(searchableMessageSegments({ role: "assistant", text, streaming: false })).toEqual(
+    assistant,
+  );
 });
 
 it("skips the hidden delimiter row of a one-column table without pipes", () => {
