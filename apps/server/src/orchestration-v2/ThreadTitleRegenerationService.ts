@@ -25,6 +25,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import type { OrchestratorV2Error } from "./Orchestrator.ts";
 import * as ProjectStore from "./ProjectStore.ts";
+import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import { forkInheritedRunOrdinals, ProjectionStoreThreadNotFoundError } from "./ProjectionStore.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 
@@ -111,18 +112,36 @@ const make = Effect.gen(function* () {
 
   const messagesThroughRun = Effect.fn("ThreadTitleRegenerationService.messagesThroughRun")(
     function* (threadId: ThreadId, runId: RunId, forkCreatedAt: DateTime.Utc) {
-      const source = yield* threads.getThreadRecords(threadId, ["messages", "runs"], {
+      const source = yield* threads.getThreadRecords(threadId, ["messages", "runs", "turnItems"], {
         messageRoles: ["user", "assistant"],
+        turnItemTypes: ["user_message"],
       });
       const ordinals = forkInheritedRunOrdinals(source.runs, forkCreatedAt);
       const forkOrdinal = ordinals.get(runId);
       if (forkOrdinal === undefined) return undefined;
+      const inheritedRuns = source.runs
+        .filter((run) => (ordinals.get(run.id) ?? Infinity) <= forkOrdinal)
+        .map((run) =>
+          run.status === "rolled_back"
+            ? {
+                ...run,
+                status: run.startedAt === null ? ("cancelled" as const) : ("completed" as const),
+              }
+            : run,
+        );
+      const boundary = contextBoundaryOrdinal({
+        runs: inheritedRuns,
+        turnItems: source.turnItems,
+      });
       const messages = source.messages.filter((message) => {
         if (message.streaming) return false;
-        if (message.runId === null) return source.thread.historyOrigin === "v1_import";
-        return (ordinals.get(message.runId) ?? Infinity) <= forkOrdinal;
+        if (message.runId === null) {
+          return boundary === 0 && source.thread.historyOrigin === "v1_import";
+        }
+        const ordinal = ordinals.get(message.runId);
+        return ordinal !== undefined && ordinal >= boundary && ordinal <= forkOrdinal;
       });
-      return { thread: source.thread, messages };
+      return { thread: source.thread, messages, cleared: boundary > 0 };
     },
   );
 
@@ -145,6 +164,7 @@ const make = Effect.gen(function* () {
       if (source === undefined) break;
       history.push(source.messages);
       title ??= source.thread.title;
+      if (source.cleared) break;
       current = source.thread;
     }
     const context = formatThreadTitleContext(history.reverse().flat());

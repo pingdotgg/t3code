@@ -10,8 +10,10 @@ import {
   ProviderInstanceId,
   ProviderThreadId,
   RunId,
+  ScheduledTaskId,
   TextGenerationError,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -159,6 +161,8 @@ function recordRun(input: {
   readonly user: string;
   readonly assistant: string;
   readonly status?: "completed" | "rolled_back";
+  readonly freshContext?: boolean;
+  readonly scheduledTaskId?: ScheduledTaskId;
 }) {
   return Effect.gen(function* () {
     const eventSink = yield* EventSink.EventSinkV2;
@@ -204,6 +208,7 @@ function recordRun(input: {
             rootNodeId: null,
             activeAttemptId: null,
             status: input.status ?? "completed",
+            ...(input.freshContext === undefined ? {} : { freshContext: input.freshContext }),
             requestedAt: now,
             startedAt: now,
             completedAt: now,
@@ -236,6 +241,41 @@ function recordRun(input: {
         },
         message("user", input.user),
         message("assistant", input.assistant),
+        ...(input.scheduledTaskId === undefined
+          ? []
+          : [
+              {
+                id: EventId.make(`${input.runId}:prompt`),
+                type: "turn-item.updated" as const,
+                threadId: input.threadId,
+                runId: input.runId,
+                occurredAt: now,
+                payload: {
+                  createdBy: "user" as const,
+                  creationSource: "web" as const,
+                  id: TurnItemId.make(`${input.runId}:prompt`),
+                  threadId: input.threadId,
+                  runId: input.runId,
+                  nodeId: null,
+                  providerThreadId,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  ordinal: input.ordinal,
+                  status: "completed" as const,
+                  title: null,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                  type: "user_message" as const,
+                  messageId: MessageId.make(`${input.runId}:user`),
+                  scheduledTaskId: input.scheduledTaskId,
+                  inputIntent: "turn_start" as const,
+                  text: input.user,
+                  attachments: [],
+                },
+              },
+            ]),
       ],
     });
   });
@@ -520,6 +560,115 @@ describe("ThreadTitleRegenerationService", () => {
           assert.notInclude(call?.forkSource?.history, "Rolled back attempt");
           const fork = yield* threads.getThreadRecords(forkThreadId, []);
           assert.equal(fork.thread.title, "Generated title");
+        }).pipe(Effect.provide(harness.layer));
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: "drops pre-clear messages and older ancestors after /clear",
+      clearSecondRun: true,
+      scheduledTaskId: undefined,
+      expectsPreClear: false,
+    },
+    {
+      name: "keeps full ancestor and parent history without /clear",
+      clearSecondRun: false,
+      scheduledTaskId: undefined,
+      expectsPreClear: true,
+    },
+    {
+      name: "ignores scheduled fresh runs when slicing fork history",
+      clearSecondRun: true,
+      scheduledTaskId: ScheduledTaskId.make("schedule:nightly"),
+      expectsPreClear: true,
+    },
+  ] as const)(
+    "respects /clear boundaries for forked thread titles: $name",
+    ({ clearSecondRun, scheduledTaskId, expectsPreClear }) =>
+      Effect.gen(function* () {
+        const harness = makeHarness();
+        yield* Effect.gen(function* () {
+          const threads = yield* ThreadManagement.ThreadManagementService;
+          const titleRegeneration = yield* ThreadTitleRegeneration.ThreadTitleRegenerationService;
+          const prefix = `thread:title:clear:${clearSecondRun}:${scheduledTaskId ?? "none"}`;
+          const grandparentId = yield* createThread({
+            command: `${prefix}:grandparent:create`,
+            thread: `${prefix}:grandparent`,
+          });
+          const grandparentRunId = RunId.make(`${prefix}:grandparent:run:1`);
+          yield* recordRun({
+            threadId: grandparentId,
+            runId: grandparentRunId,
+            ordinal: 1,
+            user: "Grandparent Kafka topic",
+            assistant: "Discussed Kafka.",
+          });
+          const parentId = ThreadId.make(`${prefix}:parent`);
+          yield* threads.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`${prefix}:parent:fork`),
+            sourceThreadId: grandparentId,
+            targetThreadId: parentId,
+            sourcePoint: { type: "run", runId: grandparentRunId },
+            sideChat: false,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          yield* recordRun({
+            threadId: parentId,
+            runId: RunId.make(`${prefix}:parent:run:1`),
+            ordinal: 1,
+            user: "Parent pre-clear Redis topic",
+            assistant: "Discussed Redis.",
+          });
+          const forkRunId = RunId.make(`${prefix}:parent:run:2`);
+          yield* recordRun({
+            threadId: parentId,
+            runId: forkRunId,
+            ordinal: 2,
+            user: "Parent post-clear SQLite topic",
+            assistant: "Implemented SQLite.",
+            ...(clearSecondRun ? { freshContext: true } : {}),
+            ...(scheduledTaskId === undefined ? {} : { scheduledTaskId }),
+          });
+          const childId = ThreadId.make(`${prefix}:child`);
+          yield* threads.dispatch({
+            type: "thread.fork",
+            commandId: CommandId.make(`${prefix}:child:fork`),
+            sourceThreadId: parentId,
+            targetThreadId: childId,
+            sourcePoint: { type: "run", runId: forkRunId },
+            sideChat: false,
+            createdBy: "user",
+            creationSource: "web",
+          });
+          const requestId = yield* armRegeneration({
+            command: `${prefix}:child:regenerate`,
+            threadId: childId,
+          });
+
+          yield* titleRegeneration.execute({
+            threadId: childId,
+            requestId,
+            kind: { type: "regenerate" },
+          });
+
+          const call = harness.generateThreadTitle.mock.calls[0]?.[0];
+          const history = call?.forkSource?.history ?? "";
+          assert.include(history, "Parent post-clear SQLite topic");
+          assert.include(history, "Implemented SQLite.");
+          if (expectsPreClear) {
+            assert.include(history, "Parent pre-clear Redis topic");
+            assert.include(history, "Discussed Redis.");
+            assert.include(history, "Grandparent Kafka topic");
+            assert.include(history, "Discussed Kafka.");
+          } else {
+            assert.notInclude(history, "Parent pre-clear Redis topic");
+            assert.notInclude(history, "Discussed Redis.");
+            assert.notInclude(history, "Grandparent Kafka topic");
+            assert.notInclude(history, "Discussed Kafka.");
+          }
         }).pipe(Effect.provide(harness.layer));
       }),
   );
