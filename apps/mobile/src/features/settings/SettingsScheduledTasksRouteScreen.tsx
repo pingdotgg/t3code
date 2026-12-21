@@ -22,7 +22,6 @@ import {
   MAX_WEBHOOK_FILTERS,
   resolveEnvironmentMachineKind,
   scheduledTaskThreadMode,
-  trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import { useSelectWorkspaceDetail } from "../layout/workspace/useSelectWorkspaceDetail";
 import type { MenuAction } from "@react-native-menu/menu";
@@ -49,7 +48,10 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   nextLocalHour,
   scheduleTimeZoneLabel,
@@ -777,7 +779,9 @@ function TaskForm({
           project.id === draft.task?.projectId),
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
-  const automaticBaseRef = draft.workspace === "worktree" && !trimAsciiWhitespace(draft.baseRef);
+  const config = useEnvironmentServerConfig(environmentId);
+  const worktree = scheduledTaskWorktreeDefaults(draft, config?.settings, draft.projectId);
+  const automaticBaseRef = draft.workspace === "worktree" && !worktree.baseRef;
   const automaticBaseRefCwd = automaticBaseRef
     ? (projects.find((project) => project.id === draft.projectId)?.workspaceRoot ?? null)
     : null;
@@ -786,13 +790,12 @@ function TaskForm({
     cwd: automaticBaseRefCwd,
     query: "",
   });
-  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.refs);
+  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(worktree.baseRef, automaticBaseRefs.refs);
   // Until the project's refs load, the automatic base would save as `main`. A failed lookup falls back to it.
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null &&
     automaticBaseRefs.data === null &&
     automaticBaseRefs.error === null;
-  const config = useEnvironmentServerConfig(environmentId);
   const destinationLabel = useScheduledTaskDestinationLabel(environmentId, draft.threadId);
   const boundThread = useScheduledTaskThread(environmentId, draft.threadId);
   // Bound runs use the thread's current model, so the locked row shows that one.
@@ -932,7 +935,7 @@ function TaskForm({
             : {
                 type: "worktree",
                 baseRef: worktreeBaseRef,
-                startFromOrigin: draft.startFromOrigin,
+                startFromOrigin: worktree.startFromOrigin,
               },
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
@@ -1194,7 +1197,7 @@ function TaskForm({
               value={resolveNewTaskBranchLabel(
                 {
                   branchName: automaticBaseRefLoading ? null : worktreeBaseRef,
-                  startFromOrigin: draft.startFromOrigin,
+                  startFromOrigin: worktree.startFromOrigin,
                   workspaceMode: "worktree",
                 },
                 m,

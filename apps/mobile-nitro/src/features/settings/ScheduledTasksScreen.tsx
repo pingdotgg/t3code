@@ -18,7 +18,10 @@ import {
   SCHEDULED_TASK_TEMPLATES,
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
-import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
+import {
+  scheduledTaskWorktreeBaseRef,
+  scheduledTaskWorktreeDefaults,
+} from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
   SCHEDULED_TASK_SEND_MODE_COPY,
   SCHEDULED_TASK_SEND_MODES,
@@ -41,7 +44,6 @@ import {
   ProjectId,
   resolveProjectProviderInstanceEnabled,
   resolveReportedProviderEnabled,
-  trimAsciiWhitespace,
   type EnvironmentId,
   type ScheduledTask,
   type ScheduledTaskThreadMode,
@@ -595,10 +597,14 @@ function ScheduledTaskEditor(props: {
 
   const selectedProject = projects.find((project) => project.id === draft.projectId) ?? null;
 
-  const automaticBaseRef = draft.workspace === "worktree" && !trimAsciiWhitespace(draft.baseRef);
+  const worktree = scheduledTaskWorktreeDefaults(draft, config?.settings, draft.projectId);
+  const automaticBaseRef = draft.workspace === "worktree" && !worktree.baseRef;
   const automaticBaseRefCwd = automaticBaseRef ? (selectedProject?.workspaceRoot ?? null) : null;
   const automaticBaseRefs = useScheduledTaskBranches(environmentId, automaticBaseRefCwd, "");
-  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(draft.baseRef, automaticBaseRefs.branches);
+  const worktreeBaseRef = scheduledTaskWorktreeBaseRef(
+    worktree.baseRef,
+    automaticBaseRefs.branches,
+  );
   const automaticBaseRefLoading =
     automaticBaseRefCwd !== null && !automaticBaseRefs.loaded && automaticBaseRefs.error === null;
 
@@ -787,7 +793,7 @@ function ScheduledTaskEditor(props: {
             : {
                 type: "worktree",
                 baseRef: worktreeBaseRef,
-                startFromOrigin: currentDraft.startFromOrigin,
+                startFromOrigin: worktree.startFromOrigin,
               },
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
@@ -1127,7 +1133,7 @@ function ScheduledTaskEditor(props: {
             value={resolveWorktreeBranchLabel(
               {
                 branchName: automaticBaseRefLoading ? null : worktreeBaseRef,
-                startFromOrigin: draft.startFromOrigin,
+                startFromOrigin: worktree.startFromOrigin,
               },
               m,
             )}

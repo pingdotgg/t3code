@@ -3921,8 +3921,26 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
   describe("the base branch of an unbound scheduled task", () => {
     const projectId = ProjectId.make("project:scheduled-base");
     const workspaceRoot = "/repo/scheduled-base";
+    const client: McpInvocationScope = {
+      environmentId: EnvironmentId.make("environment:scheduled-base"),
+      requestNamespace: "client:scheduled-base",
+      thread: undefined,
+      client: {
+        sessionId: "scheduled-base",
+        label: "Claude Code",
+        access: "approval-required",
+      },
+      capabilities: new Set(["orchestration"]),
+      issuedAt: 1,
+    };
     const existing: ScheduledTask = {
-      id: ScheduledTaskId.make("scheduled-task:base"),
+      id: ScheduledTaskService.scheduledTaskIdForCommand(
+        OrchestratorMcpService.stableCommandId({
+          scope: client,
+          requestKey: "nightly",
+          operation: "schedule-task",
+        }),
+      ),
       title: "Nightly",
       prompt: "Check the build",
       enabled: true,
@@ -3930,7 +3948,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       projectId,
       threadId: null,
       sendMode: "queue",
-      workspaceStrategy: { type: "root" },
+      workspaceStrategy: { type: "worktree", baseRef: "release", startFromOrigin: true },
       modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" },
       runtimeMode: "approval-required",
       interactionMode: "default",
@@ -3944,18 +3962,6 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       lastRunError: null,
       runCount: 0,
     };
-    const client: McpInvocationScope = {
-      environmentId: EnvironmentId.make("environment:scheduled-base"),
-      requestNamespace: "client:scheduled-base",
-      thread: undefined,
-      client: {
-        sessionId: "scheduled-base",
-        label: "Claude Code",
-        access: "approval-required",
-      },
-      capabilities: new Set(["orchestration"]),
-      issuedAt: 1,
-    };
     const service = (
       git: Partial<GitVcsDriver.GitVcsDriver["Service"]>,
       saved: Ref.Ref<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>,
@@ -3963,11 +3969,25 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       defaults: {
         readonly project: ScheduledTask["modelSelection"] | null;
         readonly environment?: ScheduledTask["modelSelection"];
+        readonly base?: string;
       } = { project: existing.modelSelection },
     ) =>
       layerOrchestratorMcp({
-        settings:
-          defaults.environment === undefined ? {} : { defaultModelSelection: defaults.environment },
+        settings: {
+          ...(defaults.environment === undefined
+            ? {}
+            : { defaultModelSelection: defaults.environment }),
+          ...(defaults.base === undefined
+            ? {}
+            : {
+                projectSettingsOverrides: {
+                  [projectId]: {
+                    defaultWorktreeBaseBranch: defaults.base,
+                    newWorktreesStartFromOrigin: false,
+                  },
+                },
+              }),
+        },
         wrapGit: (real) => GitVcsDriver.GitVcsDriver.of({ ...real, ...git }),
         wrapThreads: (real) =>
           ThreadManagementService.ThreadManagementService.of({
@@ -4044,7 +4064,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
       }),
     );
 
-    it.effect("uses the environment's default model when the project inherits it", () =>
+    it.effect("uses the project's local base and inherited model for new scheduled threads", () =>
       Effect.gen(function* () {
         const environmentDefault = {
           instanceId: ProviderInstanceId.make("claudeAgent"),
@@ -4057,15 +4077,31 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               masterRepository,
               yield* Ref.make<ReadonlyArray<ScheduledTask["workspaceStrategy"]>>([]),
               inputs,
-              { project: null, environment: environmentDefault },
+              { project: null, environment: environmentDefault, base: "develop" },
             ),
           ),
         );
         yield* mcp.scheduleTask(client, { projectId, prompt: "Check the build", schedule });
+        assert.deepEqual((yield* Ref.get(inputs))[0]?.workspaceStrategy, {
+          type: "worktree",
+          baseRef: "develop",
+          startFromOrigin: false,
+        });
         assert.deepEqual(
           (yield* Ref.get(inputs)).map((input) => input.modelSelection),
           [environmentDefault],
         );
+        yield* mcp.scheduleTask(client, {
+          projectId,
+          prompt: "Check the build",
+          schedule,
+          clientRequestId: "nightly",
+        });
+        assert.deepEqual((yield* Ref.get(inputs))[1]?.workspaceStrategy, {
+          type: "worktree",
+          baseRef: "release",
+          startFromOrigin: true,
+        });
       }),
     );
 
