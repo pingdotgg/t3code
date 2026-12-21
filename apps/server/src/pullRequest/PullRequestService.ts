@@ -3942,6 +3942,30 @@ const make = Effect.gen(function* () {
     );
   };
 
+  type ChecksRead = Effect.Effect<
+    Effect.Success<ReturnType<NonNullable<SupportedProject["api"]["getChangeRequestChecks"]>>>,
+    PullRequestError
+  >;
+  // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
+  // and takes those. A refresh changes the key, so they never come from before it. A routed read
+  // first asks for free whether they changed; skipped, that would only be paid in a later read.
+  const orChecksOfRunningDetail: (kind: string, key: string, read: ChecksRead) => ChecksRead =
+    Effect.fn("PullRequestService.orChecksOfRunningDetail")(function* (kind, key, read) {
+      if (
+        kind !== "github" ||
+        (yield* routingCredential) !== null ||
+        Option.isSome(yield* Cache.getSuccess(detailCache, key))
+      )
+        return yield* read;
+      const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
+      if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
+      const { state, checks, workflowApprovalsRequired } = detail.value.value;
+      return {
+        state,
+        checks,
+        ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+      };
+    });
   const checksCache = yield* Cache.makeWith(
     (key: string) => {
       const input = refOfCacheKey(key);
@@ -3958,6 +3982,7 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(
                   Effect.mapError(toPullRequestError("checks")),
+                  (read) => orChecksOfRunningDetail(project.api.kind, key, read),
                   observeRead,
                   Effect.map(
                     ({
@@ -5217,20 +5242,7 @@ const make = Effect.gen(function* () {
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
     detail: credentialCached(detail),
-    checks: credentialCached((input) =>
-      Effect.gen(function* () {
-        const key = refCacheKey(input);
-        // GitHub and Azure detail include the same checks, so checks asked for while it loads wait for
-        // it. A refresh changes the key, so they never wait for a read from before it. A routed read
-        // first asks for free whether they changed; skipped, that would only be paid in a later read.
-        if ((yield* routingCredential) === null && !(yield* Cache.has(checksCache, key))) {
-          const { api } = yield* requireProject(input);
-          if (api.kind === "github" || api.kind === "azure-devops")
-            yield* Effect.exit(Cache.getOption(detailCache, key));
-        }
-        return yield* Cache.get(checksCache, key);
-      }),
-    ),
+    checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
       registry
         .loaded()

@@ -2358,6 +2358,9 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
     });
 
     expect(yield* checksMeanwhile).toEqual([check]);
+    // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
+    yield* TestClock.adjust("14400 millis");
+    yield* service.checks(reference);
     expect(checksReads).toBe(0);
 
     yield* service.invalidate({ reference });
