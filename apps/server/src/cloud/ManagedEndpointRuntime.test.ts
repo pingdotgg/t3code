@@ -1320,4 +1320,114 @@ describe("CloudManagedEndpointRuntime", () => {
       expect(yield* runtime.applyConfig(config)).toMatchObject({ status: "running", pid: 6 });
     }),
   );
+
+  it.effect(
+    "falls back off post-quantum TLS after repeated TLS timeouts, rolls back on failure, and respects overrides",
+    () =>
+      Effect.gen(function* () {
+        const tlsTimeoutLine =
+          '2026-12-20T10:00:00Z ERR Unable to establish connection with Cloudflare edge error="dial tcp 198.41.200.233:7844: i/o timeout" connIndex=0\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        expect(fixture.spawned[0]!.options.env?.TUNNEL_POST_QUANTUM).toBe("true");
+
+        yield* fixture.emit(0, tlsTimeoutLine.repeat(4));
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        expect(fixture.spawned[1]!.options.env?.TUNNEL_POST_QUANTUM).toBeUndefined();
+
+        // Exiting unregistered rolls back to the default post-quantum setting.
+        yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
+        yield* TestClock.adjust(Duration.seconds(2));
+        expect(yield* Queue.take(fixture.started)).toBe(2);
+        expect(fixture.spawned[2]!.options.env?.TUNNEL_POST_QUANTUM).toBe("true");
+
+        // An explicit user override disables automatic fallback.
+        const overridden = yield* makeTransportSpawner();
+        const overriddenRuntime = yield* buildCloudManagedEndpointRuntime(
+          overridden.spawner,
+          layerRelayClientAvailable,
+          unusedHttpClient,
+          emptySecretStoreLayer,
+          { TUNNEL_POST_QUANTUM: "true" },
+        );
+        yield* overriddenRuntime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(overridden.started)).toBe(0);
+        yield* overridden.observe(overriddenRuntime, 0, tlsTimeoutLine.repeat(4));
+        expect(overridden.spawned).toHaveLength(1);
+      }),
+  );
+
+  it.effect(
+    "falls back to IPv4 after repeated IPv6 dial errors, rolls back on failure, and respects overrides",
+    () =>
+      Effect.gen(function* () {
+        const ipv6DialError =
+          '2026-12-20T10:00:00Z ERR Failed to dial a quic connection error="dial tcp [2606:4700:a0::5]:7844: i/o timeout" connIndex=0\n';
+        const fixture = yield* makeTransportSpawner();
+        const runtime = yield* buildCloudManagedEndpointRuntime(fixture.spawner);
+        yield* runtime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(fixture.started)).toBe(0);
+        expect(fixture.spawned[0]!.args).not.toContain("--edge-ip-version");
+
+        yield* fixture.emit(0, ipv6DialError.repeat(4));
+        expect(yield* Queue.take(fixture.started)).toBe(1);
+        expect(fixture.spawned[1]!.args).toContain("--edge-ip-version");
+        expect(fixture.spawned[1]!.args).toContain("4");
+
+        // Exiting unregistered rolls back to auto IP selection.
+        yield* Deferred.succeed(fixture.exits[1]!, ChildProcessSpawner.ExitCode(1));
+        yield* TestClock.adjust(Duration.seconds(2));
+        expect(yield* Queue.take(fixture.started)).toBe(2);
+        expect(fixture.spawned[2]!.args).not.toContain("--edge-ip-version");
+
+        // An explicit user override disables automatic fallback.
+        const overridden = yield* makeTransportSpawner();
+        const overriddenRuntime = yield* buildCloudManagedEndpointRuntime(
+          overridden.spawner,
+          layerRelayClientAvailable,
+          unusedHttpClient,
+          emptySecretStoreLayer,
+          { TUNNEL_EDGE_IP_VERSION: "auto" },
+        );
+        yield* overriddenRuntime.applyConfig(tunnelConfig);
+        expect(yield* Queue.take(overridden.started)).toBe(0);
+        yield* overridden.observe(overriddenRuntime, 0, ipv6DialError.repeat(4));
+        expect(overridden.spawned).toHaveLength(1);
+      }),
+  );
+
+  it.effect("restarts an unready tunnel after 45 seconds of consecutive 503 readiness checks", () =>
+    Effect.gen(function* () {
+      const httpClient = HttpClient.make((request) =>
+        Effect.succeed(
+          HttpClientResponse.fromWeb(
+            request,
+            Response.json({ readyConnections: 0 }, { status: 503 }),
+          ),
+        ),
+      );
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        fixture.spawner,
+        layerRelayClientAvailable,
+        httpClient,
+      );
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      yield* fixture.observe(
+        runtime,
+        0,
+        "2026-12-20T10:00:00Z INF Starting metrics server on 127.0.0.1:20241/metrics\n",
+      );
+
+      yield* TestClock.adjust(Duration.seconds(30));
+      expect(fixture.spawned).toHaveLength(1);
+
+      yield* TestClock.adjust(Duration.seconds(15));
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+      expect(fixture.killed).toContain(800);
+    }),
+  );
 });

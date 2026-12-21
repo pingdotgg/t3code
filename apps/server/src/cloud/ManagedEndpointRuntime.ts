@@ -102,6 +102,8 @@ interface ActiveConnector {
   readonly protocol: Ref.Ref<string | null>;
   /** `--protocol http2` came from the automatic fallback, so it rolls back if it never registers. */
   readonly automaticHttp2: boolean;
+  readonly automaticClassicalTls: boolean;
+  readonly automaticIpv4: boolean;
   readonly superseded: Ref.Ref<ActiveConnector | null>;
 }
 
@@ -116,10 +118,10 @@ const TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY = 4;
 // Unknown rejection wording can leave a dead tunnel unconnected; periodically request recovery.
 const CONNECTOR_REGISTRATION_TIMEOUT = Duration.minutes(3);
 // cloudflared resolves edges only at startup and can keep dialing stale addresses after a network change.
-const CONNECTOR_READINESS_INTERVAL = Duration.seconds(30);
+const CONNECTOR_READINESS_INTERVAL = Duration.seconds(15);
 const CONNECTOR_READINESS_REQUEST_TIMEOUT = Duration.seconds(5);
-const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
-const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
+const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 3;
+const CONNECTOR_NOT_READY_CHECKS_MAX = 120;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
 const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d+)\/metrics\b/u;
@@ -153,6 +155,9 @@ const QUIC_STALL_WINDOW_MS = 5 * 60_000;
 const QUIC_STARTUP_FAILURES_BEFORE_HTTP2 = 3;
 // Retry QUIC on a later startup after transient failures or network changes; reuse never renews this hint.
 const HTTP2_FALLBACK_TTL_MS = 24 * 60 * 60_000;
+const TLS_TIMEOUTS_BEFORE_CLASSICAL_TLS = 4;
+const IPV6_FAILURES_BEFORE_IPV4 = 4;
+const EDGE_FALLBACK_WINDOW_MS = 5 * 60_000;
 const HTTP2_FALLBACK_STATE = "cloud-endpoint-http2-fallback";
 const Http2Fallback = Schema.fromJsonString(Schema.Struct({ fellBackAt: Schema.Number }));
 const decodeHttp2Fallback = Schema.decodeUnknownOption(Http2Fallback);
@@ -215,6 +220,25 @@ function isQuicRegistrationTimeoutOutput(line: string): boolean {
   return (
     line.includes("initial tunnel connection failed") &&
     /context deadline exceeded|rpc: connection closed/u.test(line)
+  );
+}
+
+function isIpv6DialErrorOutput(line: string): boolean {
+  return (
+    /\b(?:dial (?:tcp|udp)|Failed to dial|Unable to establish connection)\b/iu.test(line) &&
+    /(?:\[[0-9a-fA-F:]*:[0-9a-fA-F:]+\]:7844\b|\bip=[0-9a-fA-F]*:[0-9a-fA-F:]+(?:\s|$))/iu.test(
+      line,
+    ) &&
+    /\b(?:i\/o timeout|timeout|context deadline exceeded|network is unreachable|no route to host|connection refused)\b/iu.test(
+      line,
+    )
+  );
+}
+
+function isTlsHandshakeTimeoutOutput(line: string): boolean {
+  return (
+    /\bTLS handshake timeout\b/iu.test(line) ||
+    (/\bdial tcp\b/iu.test(line) && /:7844\b/u.test(line) && /\bi\/o timeout\b/iu.test(line))
   );
 }
 
@@ -298,6 +322,10 @@ export const make = Effect.gen(function* () {
   const transportChosenByUser = Option.isSome(
     yield* Config.String("TUNNEL_TRANSPORT_PROTOCOL").pipe(Config.option),
   );
+  const postQuantumChosenByUser = Boolean(env.TUNNEL_POST_QUANTUM?.trim());
+  const edgeIpVersionChosenByUser = Option.isSome(
+    yield* Config.String("TUNNEL_EDGE_IP_VERSION").pipe(Config.option),
+  );
   const previousFallback = transportChosenByUser
     ? Option.none()
     : yield* secrets.get(HTTP2_FALLBACK_STATE).pipe(
@@ -310,6 +338,8 @@ export const make = Effect.gen(function* () {
     now >= previousFallback.value.fellBackAt &&
     now - previousFallback.value.fellBackAt < HTTP2_FALLBACK_TTL_MS;
   const http2Ref = yield* Ref.make(hasLiveFallback);
+  const classicalTlsRef = yield* Ref.make(false);
+  const ipv4OnlyRef = yield* Ref.make(false);
   // The hint is written at most once per process, so reuse never renews its lifetime.
   // "suspect": its HTTP/2 connector did not register, and a QUIC registration next proves it stale.
   const savedHintRef = yield* Ref.make<"none" | "saved" | "suspect">(
@@ -317,6 +347,8 @@ export const make = Effect.gen(function* () {
   );
   const quicStallsRef = yield* Ref.make<ReadonlyArray<number>>([]);
   const quicStartupFailuresRef = yield* Ref.make(0);
+  const tlsTimeoutsRef = yield* Ref.make<ReadonlyArray<number>>([]);
+  const ipv6FailuresRef = yield* Ref.make<ReadonlyArray<number>>([]);
   let reconcileConfig: (
     config: RelayManagedEndpointRuntimeConfig | null,
     superseded?: ActiveConnector | null,
@@ -518,6 +550,12 @@ export const make = Effect.gen(function* () {
       } else if (!registered) {
         yield* keepSuspectHint;
       }
+      if (connector.automaticClassicalTls && !registered) {
+        yield* rollBackClassicalTls("exited before registering");
+      }
+      if (connector.automaticIpv4 && !registered) {
+        yield* rollBackIpv4("exited before registering");
+      }
       const uptimeMillis = (yield* Clock.currentTimeMillis) - connector.startedAtMillis;
       // Uptime alone is not stability: on a dead resolver cloudflared retries edge discovery past the threshold.
       const stable = uptimeMillis >= RELAY_RESTART_STABLE_UPTIME_MS && registered;
@@ -683,13 +721,16 @@ export const make = Effect.gen(function* () {
     function* (connector: ActiveConnector) {
       yield* Effect.sleep(CONNECTOR_REGISTRATION_TIMEOUT);
       if (yield* Deferred.isDone(connector.registered)) return true;
-      if (connector.automaticHttp2) {
-        yield* Effect.logWarning("Relay client has not registered over HTTP/2; restarting it", {
-          pid: Number(connector.child.pid),
-          tunnelId: connector.config.tunnelId,
-          tunnelName: connector.config.tunnelName,
-        });
-        // The supervisor rolls back to automatic transport and restarts it.
+      if (connector.automaticHttp2 || connector.automaticClassicalTls || connector.automaticIpv4) {
+        yield* Effect.logWarning(
+          "Relay client has not registered with automatic fallback; restarting it",
+          {
+            pid: Number(connector.child.pid),
+            tunnelId: connector.config.tunnelId,
+            tunnelName: connector.config.tunnelName,
+          },
+        );
+        // The supervisor rolls back automatic fallbacks and restarts it.
         yield* connector.child
           .kill({ forceKillAfter: RELAY_CLIENT_FORCE_KILL_AFTER })
           .pipe(Effect.ignore);
@@ -779,6 +820,23 @@ export const make = Effect.gen(function* () {
     });
   });
 
+  const rollBackClassicalTls = Effect.fnUntraced(function* (reason: string) {
+    yield* Ref.set(classicalTlsRef, false);
+    yield* Ref.set(tlsTimeoutsRef, []);
+    yield* Effect.logWarning(
+      "Relay client did not connect without post-quantum TLS; returning to default",
+      { reason },
+    );
+  });
+
+  const rollBackIpv4 = Effect.fnUntraced(function* (reason: string) {
+    yield* Ref.set(ipv4OnlyRef, false);
+    yield* Ref.set(ipv6FailuresRef, []);
+    yield* Effect.logWarning("Relay client did not connect over IPv4; returning to auto", {
+      reason,
+    });
+  });
+
   const rememberHttp2Fallback = Effect.fnUntraced(function* () {
     yield* Ref.set(http2Ref, true);
     if ((yield* Ref.getAndSet(savedHintRef, "saved")) !== "none") return;
@@ -816,6 +874,41 @@ export const make = Effect.gen(function* () {
     );
   }, reconcileSemaphore.withPermits(1));
 
+  const switchToClassicalTls = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    const active = yield* Ref.get(activeRef);
+    const desiredConfig = yield* Ref.get(desiredConfigRef);
+    if ((yield* Ref.get(classicalTlsRef)) || active !== connector || !desiredConfig) return;
+    yield* Ref.set(classicalTlsRef, true);
+    yield* Effect.logWarning(
+      "Relay client TLS handshakes keep timing out; retrying without post-quantum TLS",
+      {
+        pid: Number(connector.child.pid),
+        tunnelId: connector.config.tunnelId,
+        tunnelName: connector.config.tunnelName,
+      },
+    );
+    yield* handoffConnector(
+      desiredConfig,
+      Ref.getAndSet(connector.superseded, null).pipe(Effect.tap(() => stopActive)),
+    );
+  }, reconcileSemaphore.withPermits(1));
+
+  const switchToIpv4 = Effect.fnUntraced(function* (connector: ActiveConnector) {
+    const active = yield* Ref.get(activeRef);
+    const desiredConfig = yield* Ref.get(desiredConfigRef);
+    if ((yield* Ref.get(ipv4OnlyRef)) || active !== connector || !desiredConfig) return;
+    yield* Ref.set(ipv4OnlyRef, true);
+    yield* Effect.logWarning("Relay client IPv6 dials keep failing; switching to IPv4", {
+      pid: Number(connector.child.pid),
+      tunnelId: connector.config.tunnelId,
+      tunnelName: connector.config.tunnelName,
+    });
+    yield* handoffConnector(
+      desiredConfig,
+      Ref.getAndSet(connector.superseded, null).pipe(Effect.tap(() => stopActive)),
+    );
+  }, reconcileSemaphore.withPermits(1));
+
   const noteQuicStartupFailure = Effect.fnUntraced(function* (connector: ActiveConnector) {
     if (transportChosenByUser || (yield* Ref.get(http2Ref))) return;
     if ((yield* Ref.get(activeRef)) !== connector) return;
@@ -832,7 +925,7 @@ export const make = Effect.gen(function* () {
     });
   });
 
-  const observeConnectorOutput = (connector: ActiveConnector) => {
+  const observeConnectorOutput = Effect.fnUntraced(function* (connector: ActiveConnector) {
     let rejectedRegistrations = 0;
     let quicOutages: ReadonlyArray<{
       readonly start: number;
@@ -880,7 +973,33 @@ export const make = Effect.gen(function* () {
       yield* Effect.forkIn(switchToHttp2(connector, !registered), runtimeScope);
     });
 
-    return connector.child.all.pipe(
+    const noteIpv6Failure = Effect.fnUntraced(function* () {
+      if (edgeIpVersionChosenByUser || (yield* Ref.get(ipv4OnlyRef))) return;
+      if ((yield* Ref.get(activeRef)) !== connector) return;
+      const now = yield* Clock.currentTimeMillis;
+      const failures = yield* Ref.updateAndGet(ipv6FailuresRef, (previous) => [
+        ...previous.filter((at) => now - at < EDGE_FALLBACK_WINDOW_MS),
+        now,
+      ]);
+      if (failures.length < IPV6_FAILURES_BEFORE_IPV4) return;
+      yield* Ref.set(ipv6FailuresRef, []);
+      yield* Effect.forkIn(switchToIpv4(connector), runtimeScope);
+    });
+
+    const noteTlsTimeout = Effect.fnUntraced(function* () {
+      if (postQuantumChosenByUser || (yield* Ref.get(classicalTlsRef))) return;
+      if ((yield* Ref.get(activeRef)) !== connector) return;
+      const now = yield* Clock.currentTimeMillis;
+      const timeouts = yield* Ref.updateAndGet(tlsTimeoutsRef, (previous) => [
+        ...previous.filter((at) => now - at < EDGE_FALLBACK_WINDOW_MS),
+        now,
+      ]);
+      if (timeouts.length < TLS_TIMEOUTS_BEFORE_CLASSICAL_TLS) return;
+      yield* Ref.set(tlsTimeoutsRef, []);
+      yield* Effect.forkIn(switchToClassicalTls(connector), runtimeScope);
+    });
+
+    return yield* connector.child.all.pipe(
       Stream.decodeText(),
       Stream.splitLines,
       Stream.map((line) => line.trim()),
@@ -954,6 +1073,20 @@ export const make = Effect.gen(function* () {
                 ),
               );
             }
+            if (isIpv6DialErrorOutput(line)) {
+              return noteIpv6Failure().pipe(
+                Effect.andThen(
+                  Effect.logWarning("Relay client reported a transport warning", attributes),
+                ),
+              );
+            }
+            if (isTlsHandshakeTimeoutOutput(line)) {
+              return noteTlsTimeout().pipe(
+                Effect.andThen(
+                  Effect.logWarning("Relay client reported a transport warning", attributes),
+                ),
+              );
+            }
             if (isRejectedRelayClientTunnelOutput(line)) {
               rejectedRegistrations += 1;
               if (rejectedRegistrations >= TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY) {
@@ -987,7 +1120,7 @@ export const make = Effect.gen(function* () {
         }),
       ),
     );
-  };
+  });
 
   reconcileConfig = Effect.fn("CloudManagedEndpointRuntime.reconcileConfig")(function* (
     config,
@@ -1038,6 +1171,8 @@ export const make = Effect.gen(function* () {
     }
 
     const http2 = yield* Ref.get(http2Ref);
+    const classicalTls = yield* Ref.get(classicalTlsRef);
+    const ipv4Only = yield* Ref.get(ipv4OnlyRef);
     const connectorScope = yield* Scope.make("sequential");
     // Added before the spawn so it runs after the spawner's finalizer has stopped the client.
     let forgetRelayClient: Effect.Effect<void> = Effect.void;
@@ -1060,6 +1195,7 @@ export const make = Effect.gen(function* () {
                 "default",
                 "--metrics",
                 "127.0.0.1:0",
+                ...(ipv4Only ? ["--edge-ip-version", "4"] : []),
                 ...(http2 ? ["--protocol", "http2"] : []),
                 "run",
               ],
@@ -1071,7 +1207,9 @@ export const make = Effect.gen(function* () {
                   // cloudflared otherwise still offers the edge classical P-256 key agreement. The
                   // user's own value wins; reading it finds any spelling on Windows, where a second
                   // spelling of the name would lose to this one.
-                  ...(env.TUNNEL_POST_QUANTUM?.trim() ? {} : { TUNNEL_POST_QUANTUM: "true" }),
+                  ...(postQuantumChosenByUser || classicalTls
+                    ? {}
+                    : { TUNNEL_POST_QUANTUM: "true" }),
                   TUNNEL_TOKEN: config.connectorToken,
                 },
                 shell: false,
@@ -1088,6 +1226,8 @@ export const make = Effect.gen(function* () {
                 source: executable.source,
                 version: executable.version,
                 protocol: http2 ? "http2" : "auto",
+                postQuantum: postQuantumChosenByUser ? env.TUNNEL_POST_QUANTUM : !classicalTls,
+                edgeIpVersion: ipv4Only ? "4" : "auto",
                 tunnelId: config.tunnelId,
                 tunnelName: config.tunnelName,
               }),
@@ -1100,6 +1240,10 @@ export const make = Effect.gen(function* () {
               }).pipe(
                 Effect.andThen(Scope.close(connectorScope, Exit.void).pipe(Effect.ignore)),
                 Effect.andThen(http2 ? rollBackHttp2("failed to start") : Effect.void),
+                Effect.andThen(
+                  classicalTls ? rollBackClassicalTls("failed to start") : Effect.void,
+                ),
+                Effect.andThen(ipv4Only ? rollBackIpv4("failed to start") : Effect.void),
                 Effect.as({
                   status: "failed",
                   providerKind: "cloudflare_tunnel",
@@ -1131,6 +1275,8 @@ export const make = Effect.gen(function* () {
                   metricsAddress: yield* Deferred.make<string>(),
                   protocol: yield* Ref.make<string | null>(null),
                   automaticHttp2: http2,
+                  automaticClassicalTls: classicalTls,
+                  automaticIpv4: ipv4Only,
                   superseded: yield* Ref.make<ActiveConnector | null>(superseded),
                 } satisfies ActiveConnector;
                 yield* Ref.set(activeRef, connector);

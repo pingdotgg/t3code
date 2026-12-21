@@ -33,7 +33,8 @@ Deployment and Clerk configuration live in the [Connect setup runbook](../operat
   turning the setting off.
 - **Key agreement is delegated; signatures are classical.** Connect has no key exchange of its
   own. Confidentiality is the TLS of each network hop: by default the connector starts cloudflared
-  in its post-quantum mode, which refuses a classical handshake with the edge
+  in its post-quantum mode, falling back to classical TLS for the session only after repeated
+  `:7844` TLS handshake timeouts unless `TUNNEL_POST_QUANTUM` is explicitly set in the environment
   ([`ManagedEndpointRuntime.ts`](../../apps/server/src/cloud/ManagedEndpointRuntime.ts)), and
   clients and the server's outbound requests use their platform's TLS. Signatures are classical.
   Clients sign DPoP proofs with ES256, so replacing it needs every client and server version to
