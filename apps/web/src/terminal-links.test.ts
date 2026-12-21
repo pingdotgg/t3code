@@ -710,6 +710,28 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     [
+      "my dir/t.rb:1:1: C: [Correctable] Style/FrozenStringLiteralComment: Missing frozen string literal comment.",
+      "my dir/t.rb:1:1",
+    ],
+    [
+      "my dir/t.rb:2:3: W: Lint/UselessAssignment: Useless assignment to variable - x.",
+      "my dir/t.rb:2:3",
+    ],
+    [
+      "/tmp/my dir/t.rb:3:8: C: [Correctable] Style/StringLiterals: Prefer single-quoted strings when you don't need string interpolation or special symbols.",
+      "/tmp/my dir/t.rb:3:8",
+    ],
+  ])("opens the spaced file of the RuboCop offense %j at its position", (line, text) => {
+    const [link] = extractTerminalLinks(line);
+    expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
+    [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
       ["dir/Dockerfile:1"],
@@ -879,6 +901,21 @@ describe("extractTerminalLinks", () => {
       extractTerminalLinks(line)
         .filter((match) => match.start === 0)
         .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    [
+      "/tmp/my dir/t.swift:1:5: error: Identifier Name Violation: Variable name 'x' should be between 3 and 40 characters long (identifier_name)",
+      "/tmp/my dir/t.swift:1:5",
+    ],
+    [
+      "/tmp/my dir/t.swift:1:11: warning: Trailing Semicolon Violation: Lines should not have trailing semicolons (trailing_semicolon)",
+      "/tmp/my dir/t.swift:1:11",
+    ],
+  ])("opens the spaced file of the SwiftLint violation %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
     ).toEqual([{ text, start: 0, end: text.length }]);
   });
 
@@ -2328,6 +2365,19 @@ describe("extractTerminalLinks", () => {
     [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
+  });
+  it("links spaced ShellCheck finding file paths under a folder at their line", () => {
+    const line = "In my dir/build.sh line 3:";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/build.sh:3",
+      start: 3,
+      end: 18,
+      inner: [{ kind: "path", text: "dir/build.sh:3", start: 6, end: 18 }],
+    });
+    expect(extractTerminalLinks("In file src/a.sh line 3:")[0]?.inner).toEqual([
+      { kind: "path", text: "src/a.sh:3", start: 8, end: 16 },
+    ]);
   });
   it("links spaced CMake error file paths at their line", () => {
     const line = "CMake Error at my dir/CMakeLists.txt:3 (project):";

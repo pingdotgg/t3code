@@ -203,6 +203,12 @@ const C_SOURCE_LOCATION_PATTERN = new RegExp(
   String.raw`^${BARE_CHAR}+\.(?:c(?:c|pp|xx|\+\+)?|h(?:h|pp|xx)?):\d+(?=:? ?$|: )`,
   "u",
 );
+// SwiftLint names a Swift file by its absolute path, spaces included, and ends a rule's title in
+// ` Violation: `, e.g. `/w/my dir/t.swift:1:11: warning: Trailing Semicolon Violation: Lines ...`.
+const SWIFTLINT_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.swift:\d+:\d+(?=: (?:error|warning): [^:]* Violation: )`,
+  "u",
+);
 // Google Test, doctest and Catch2 do not quote a path with a space in a folder, e.g.
 // `my dir/a_test.cc:3: Failure` and Catch2's `my dir/t.cpp:4: FAILED:` (compact: `: failed: `).
 const C_TEST_SPACED_LOCATION_PATTERN = new RegExp(
@@ -221,6 +227,12 @@ const PYDOCSTYLE_LOCATION_PATTERN = new RegExp(
 // e.g. `README.rst:4: D001 Line too long`. The path runs to the line, spaces included.
 const DOCUTILS_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: (?:\((?:DEBUG|INFO|WARNING|ERROR|SEVERE)\/[0-4]\)|D00[0-5]) )`,
+  "u",
+);
+// ShellCheck heads each finding with the script as given, e.g. `In my dir/build.sh line 3:`. A spaced
+// path needs a folder and an extension; the unspaced tail stays as the inner fallback.
+const SHELLCHECK_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^In )(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:$)`,
   "u",
 );
 // Terraform names a file under a folder as given, e.g. `on my dir/main.tf line 3, in resource ...:`.
@@ -343,6 +355,12 @@ const IVERILOG_SPACED_LOCATION_PATTERN = new RegExp(
 // codespell does not quote paths with spaces either, e.g. `my dir/notes.txt:1: teh ==> the`.
 const CODESPELL_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: [^\s:]+ ==> )`,
+  "u",
+);
+// RuboCop does not quote paths with spaces either, with the severity and cop after the position, e.g.
+// `my dir/t.rb:2:3: W: [Correctable] Lint/UselessAssignment: Useless assignment to variable - x.`.
+const RUBOCOP_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+:\d+:\d+(?=: [CRIWEF]: (?:\[\w+\] )?[A-Z]\w*(?:\/\w+)+: )`,
   "u",
 );
 // tsc (pretty and plain) and pyright print unquoted paths with spaces in `path:line:col - error` rows, and
@@ -1065,6 +1083,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const shellcheckFile =
+    continues || !separatedLine.startsWith("In ") || !separatedLine.includes(" line ")
+      ? null
+      : SHELLCHECK_FILE_PATTERN.exec(separatedLine);
   const bibtexFile =
     continues || !separatedLine.includes("--line ")
       ? null
@@ -1113,8 +1135,10 @@ function extractUnframedLinks(
     (rustPanic ? { 0: line.slice(...rustPanic), index: rustPanic[0] } : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
+    RUBOCOP_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
+    (line.includes(" Violation: ") ? SWIFTLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
     (docutilsFile?.[0].includes(" ") ? docutilsFile : null) ??
     (pydocstyleFile?.[0].includes(" ") ? pydocstyleFile : null) ??
     (roffFile?.[0].includes(" ") ? roffFile : null) ??
@@ -1126,6 +1150,7 @@ function extractUnframedLinks(
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (shellcheckFile?.[0].includes(" ") ? shellcheckFile : null) ??
     (bibtexFile?.[0].includes(" ") ? bibtexFile : null) ??
     (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
       ? kshSpacedFile
@@ -1138,7 +1163,7 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
+  // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, flawfinder, cpplint, Docutils, pydocstyle,
   // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
   // pdb or webpack path or a Go frame may instead separate a build prefix or other paths, so its bare
   // paths stay fallbacks.
