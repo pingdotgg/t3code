@@ -612,6 +612,11 @@ export const ThreadViewModel = Schema.Struct({
   /** A followed commit link waiting on its workspace lookup. */
   pendingCommitLink: Schema.optional(Schema.NullOr(PendingCommitLink)),
   editingQueuedRunId: Schema.NullOr(RunId),
+  /**
+   * The user messages an idle thread showed when the composer sent a message directly; the
+   * starting row ends the timeline until the sent message's own row lands.
+   */
+  dispatchFrom: Schema.NullOr(Schema.Number),
   /** A rewind waiting on the composer's room for its message's attachments. */
   pendingRewind: Schema.NullOr(
     Schema.Struct({
@@ -2366,6 +2371,7 @@ const ThreadViewBase = Html.component({
         reentries: 0,
         pendingRewind: null,
         editingQueuedRunId: null,
+        dispatchFrom: null,
         showAllQueued: false,
         fileDragActive: false,
         atBottom: true,
@@ -3056,8 +3062,13 @@ const ThreadViewBase = Html.component({
       // apps/web's anchorNewTurn: whatever the reader was doing, the message they just sent is
       // held in view once it lands.
       SentComposerPrompt: ($) => {
-        const step =
+        const sentFrom = snapshotOf($.queries.thread);
+        const following =
           $.model.followRelease === "following" ? $ : $.evolve({ followRelease: "following" });
+        const step =
+          sentFrom === null || isThreadActiveStatus(sentFrom.detail.status)
+            ? following
+            : following.evolve({ dispatchFrom: userMessageRows(sentFrom) });
         // apps/web: a notice the draft revealed stays once the draft is sent.
         const mismatch = branchMismatchOf(
           $.props,
@@ -3885,7 +3896,7 @@ const ThreadViewBase = Html.component({
         askPanel($, PanelAsk.ToggleDiff({ show: !$.props.diffPanelOpen }), $.props.diffPanelOpen),
       PressedToggleTerminal: ($) =>
         $.evolve({ revealTerminalId: null }).emit(ThreadViewEvents.RequestedToggleTerminal()),
-      FailedAction: ($, { message }) => $.evolve({ actionError: message }),
+      FailedAction: ($, { message }) => $.evolve({ actionError: message, dispatchFrom: null }),
     },
     subscriptions: ({ props, model, queries }) => {
       const snapshot = snapshotOf(queries.thread);
@@ -4850,7 +4861,10 @@ const ThreadViewBase = Html.component({
                                                   h.reads.feedbackSubmissions,
                                                   m,
                                                 ),
-                                                h.isRunning(SendMessage)
+                                                h.isRunning(SendMessage) ||
+                                                  (model.dispatchFrom !== null &&
+                                                    userMessageRows(snapshot) ===
+                                                      model.dispatchFrom)
                                                   ? dispatchStarting(
                                                       snapshot,
                                                       heldOrThreadModel(
@@ -7065,6 +7079,10 @@ export const dispatchStarting = (
   }).providerStartingLabelMsg;
   return label === undefined ? null : { label: asText(label), driver: entry.driver };
 };
+
+/** The user messages a snapshot shows, which a sent message's landing adds to. */
+const userMessageRows = (snapshot: ThreadSnapshot) =>
+  snapshot.rows.reduce((count, row) => (row._tag === "UserMessage" ? count + 1 : count), 0);
 
 /** The dispatch's starting row ends the timeline until the thread's run takes over. */
 export const withDispatchStartingRow = (
