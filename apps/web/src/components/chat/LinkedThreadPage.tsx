@@ -7,7 +7,7 @@ import { isElectron } from "~/env";
 import { textDirection } from "~/textDirection";
 import { linkedThreadSurface } from "../../linkedThreadSurface";
 import { useEnvironmentConnected, useEnvironmentLabel } from "../../state/environments";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useLinkedEnvironmentLabel } from "../../state/peerLinks";
 import { buildThreadRouteParams } from "../../threadRoutes";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspaceBreadcrumb, WorkspaceBreadcrumbItem } from "../WorkspaceBreadcrumb";
@@ -29,9 +29,7 @@ export function LinkedThreadPage(props: {
   const gt = useGT();
   const ownLabel = useEnvironmentLabel(environmentId);
   const connected = useEnvironmentConnected(environmentId);
-  const linkedLabel = useLinkedEnvironments(connected ? null : viaEnvironmentId, environmentId).get(
-    environmentId,
-  );
+  const linkedLabel = useLinkedEnvironmentLabel(connected ? null : viaEnvironmentId, environmentId);
   if (connected) {
     return (
       <Navigate

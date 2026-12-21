@@ -18,8 +18,8 @@ import { useContext, useEffect, useEffectEvent } from "react";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { environmentAtomList, environmentIdsKey } from "./environmentAtomList";
-import { useEnvironmentIdentities, useEnvironmentLabel, useEnvironments } from "./environments";
-import { environmentPresentations } from "./presentation";
+import { useEnvironmentLabel, useEnvironments } from "./environments";
+import { environmentPresentations, environmentSummaries } from "./presentation";
 import { relayEnvironmentDiscovery } from "./relay";
 import { useEnvironmentQuery } from "./query";
 import { useEnvironmentsWithScope } from "./session";
@@ -41,6 +41,16 @@ export const offersLinkedEnvironmentsAtom = Atom.family((environmentId: Environm
 
 const offersNoLinksAtom = Atom.make(false).pipe(Atom.withLabel("peer-links:offered:none"));
 
+type EnvironmentIdentities = ReadonlyArray<{
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+}>;
+
+const EMPTY_IDENTITIES_ATOM = Atom.make<EnvironmentIdentities>([]).pipe(
+  Atom.withLabel("peer-links:identities:none"),
+);
+const EMPTY_LINKED_ENVIRONMENTS: ReadonlyMap<EnvironmentId, string> = new Map();
+
 /**
  * The machines `environmentId` links to, by name, while it offers links, and none otherwise.
  * Its agents can read threads there, and so can a client allowed to read threads on it.
@@ -53,7 +63,6 @@ export function useLinkedEnvironments(
   const offered = useAtomValue(
     environmentId === null ? offersNoLinksAtom : offersLinkedEnvironmentsAtom(environmentId),
   );
-  const identities = useEnvironmentIdentities();
   const links = useEnvironmentQuery(
     offered && environmentId !== null
       ? peerLinkEnvironment.names({ environmentId, input: {} })
@@ -66,10 +75,25 @@ export function useLinkedEnvironments(
     if (queried === null || wanted === undefined) return;
     peerLinkEnvironment.refreshNamesLacking(registry, queried, [wanted]);
   }, [registry, queried, wanted]);
-  return linkedEnvironmentNames({
-    links: offered ? (links.data?.links ?? []) : [],
-    environments: identities,
-  });
+  const linkRows = offered ? links.data?.links : undefined;
+  // Select only the linked machines' local names as a primitive so unrelated catalog changes do not re-render callers.
+  const localNames = useAtomValue(
+    linkRows && linkRows.length > 0 ? environmentSummaries.identitiesAtom : EMPTY_IDENTITIES_ATOM,
+    (identities) =>
+      linkRows && linkRows.length > 0
+        ? JSON.stringify(
+            identities.filter((identity) =>
+              linkRows.some((link) => link.environmentId === identity.environmentId),
+            ),
+          )
+        : "[]",
+  );
+  return linkRows && linkRows.length > 0
+    ? linkedEnvironmentNames({
+        links: linkRows,
+        environments: JSON.parse(localNames) as EnvironmentIdentities,
+      })
+    : EMPTY_LINKED_ENVIRONMENTS;
 }
 
 /**

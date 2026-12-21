@@ -61,7 +61,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { environmentPresentations } from "../../state/presentation";
 import { orchestrationEnvironment } from "../../state/orchestration";
-import { useLinkedEnvironments } from "../../state/peerLinks";
+import { useLinkedEnvironmentLabel } from "../../state/peerLinks";
 import { useEnvironmentQuerySelector } from "../../state/query";
 import { useTurnItemDetail } from "../../state/queries";
 import { workEntryDisplayLabel, workEntryReadOutput } from "./MessagesTimeline.logic";
@@ -202,9 +202,9 @@ export function ThreadReadLabel({
   label: NonNullable<ReturnType<typeof threadReadLabel>>;
   linked: boolean;
 }) {
-  const links = useLinkedEnvironments(
+  const linkedLabel = useLinkedEnvironmentLabel(
     linked && label.checkLinkedRoute ? label.sourceEnvironmentId : null,
-    linked && label.checkLinkedRoute ? label.environmentId : undefined,
+    label.environmentId,
   );
   const dir = textDirection(label.title);
   const linkProps = {
@@ -221,7 +221,7 @@ export function ThreadReadLabel({
     <span className="min-w-0 overflow-clip text-ellipsis whitespace-nowrap" dir={dir}>
       {label.title}
     </span>
-  ) : label.useLinkedRoute || links.has(label.environmentId) ? (
+  ) : label.useLinkedRoute || linkedLabel !== undefined ? (
     <Link
       {...linkProps}
       to="/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId"
