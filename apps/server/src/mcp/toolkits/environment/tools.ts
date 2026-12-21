@@ -125,7 +125,7 @@ const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update"
 const EnvironmentItemSyncTool = Tool.make("t3_environment_item_sync", {
   ...shared,
   description:
-    "Full access. list shows IDs and sharing status. Changes require one itemId. Before share, check commands, arguments and URL paths for secrets. Credentials and activation stay local.",
+    "Full access. list shows IDs and sharing status (omit itemId). Changes require one itemId. Call stop once on the source to end sharing for all synced peers and keep every copy. No calls to other hosts needed. Before share, check commands, arguments and URL paths for secrets. Credentials and activation stay local.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     collection: Schema.Literals(SYNCED_ITEM_COLLECTIONS),
