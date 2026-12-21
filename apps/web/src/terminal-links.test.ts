@@ -359,6 +359,14 @@ describe("extractTerminalLinks", () => {
     );
   });
 
+  it("keeps the terminal's spaced folder in a PHP error path that contains ` in /`", () => {
+    const line = "PHP Warning:  Undefined variable $x in /srv/log in /app/index.php on line 3";
+    const start = line.indexOf("/srv/");
+    expect(extractTerminalLinks(line, "/srv/log in /app")).toEqual([
+      { kind: "path", text: "/srv/log in /app/index.php:3", start, end: line.indexOf(" on line") },
+    ]);
+  });
+
   it("leaves a php -l error cut off by the viewport unlinked", () => {
     expect(
       extractTerminalLinks(
