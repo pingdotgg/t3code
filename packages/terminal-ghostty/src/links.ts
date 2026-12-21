@@ -959,6 +959,17 @@ function extractUnframedLinks(
   const phpFile = phpError?.indices?.[1]
     ? { 0: phpError[1] ?? "", index: phpError.indices[1][0] }
     : null;
+  const folderPaths =
+    folder !== undefined && /\s/u.test(folder)
+      ? [...spacedFolderCandidates(line, separatedLine, folder)]
+      : [];
+  // A folder named like `Work in ` ends a PHP path early, so a folder path covering it wins.
+  const phpInFolder = folderPaths.some(
+    (path) =>
+      phpFile !== null &&
+      path.index <= phpFile.index &&
+      path.index + path[0].length >= phpFile.index + phpFile[0].length,
+  );
   const includeFile =
     continues ||
     !(
@@ -1017,7 +1028,7 @@ function extractUnframedLinks(
       ...(dashScript ? [dashScript] : []),
       ...(swiftFile ? [swiftFile] : []),
       ...(rakuFile ? [rakuFile] : []),
-      ...(phpFile ? [phpFile] : []),
+      ...(phpFile && !phpInFolder ? [phpFile] : []),
       ...(includeFile ? [includeFile] : []),
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
@@ -1040,9 +1051,7 @@ function extractUnframedLinks(
       ...(bibtexFile ? [bibtexFile] : []),
       ...(groovyFile ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
-      ...(folder !== undefined && /\s/u.test(folder)
-        ? spacedFolderCandidates(line, separatedLine, folder)
-        : []),
+      ...folderPaths,
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
     ],
     [...promptMatches, ...urlMatches],
