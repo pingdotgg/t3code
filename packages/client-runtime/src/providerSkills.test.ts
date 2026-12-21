@@ -9,6 +9,7 @@ import { Atom, AtomRegistry } from "effect/reactivity";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  composerSkillTriggerOpens,
   createProviderWorkspaceSnapshotRefreshAtomFamily,
   dedupeSlashMenuItems,
   getProviderSkillsForSlashMenu,
@@ -333,5 +334,19 @@ describe("provider workspace snapshot refresh atom", () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(isProviderWorkspaceSnapshotScanning(registry.get(atom))).toBe(false);
     unmount();
+  });
+});
+
+describe("composerSkillTriggerOpens", () => {
+  it("keeps an emoticon as text unless a skill with a file has exactly that name", () => {
+    const skills = [
+      { name: "x", path: "/skills/x/SKILL.md", enabled: true },
+      { name: "D", path: "skill://D", enabled: true },
+    ];
+    const emoticon = (query: string) => ({ query, exactSkillName: true as const });
+    expect(composerSkillTriggerOpens(emoticon("x"), skills)).toBe(true);
+    expect(composerSkillTriggerOpens(emoticon("D"), skills)).toBe(false);
+    expect(composerSkillTriggerOpens(emoticon(""), skills)).toBe(false);
+    expect(composerSkillTriggerOpens({ query: "re" }, [])).toBe(true);
   });
 });

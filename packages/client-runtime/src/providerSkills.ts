@@ -12,6 +12,7 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
+import type { ComposerTrigger } from "@t3tools/shared/composerTrigger";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
@@ -66,6 +67,25 @@ export function isProviderSkillUserInvocable(
   skill: Pick<ServerProviderSkill, "enabled" | "userInvocable">,
 ): boolean {
   return skill.enabled && skill.userInvocable !== false;
+}
+
+/**
+ * Whether a trigger opens its menu. A colon query that reads as an emoticon (`:D`, `:-)`) or a lone
+ * `:` stays text unless a skill with a file has exactly that name, so `:x` still expands skill `x`.
+ */
+export function composerSkillTriggerOpens(
+  trigger: Pick<ComposerTrigger, "query" | "exactSkillName">,
+  skills: ReadonlyArray<ServerProviderSkill>,
+): boolean {
+  return (
+    !trigger.exactSkillName ||
+    skills.some(
+      (skill) =>
+        skill.name === trigger.query &&
+        isProviderSkillUserInvocable(skill) &&
+        providerSkillHasFile(skill),
+    )
+  );
 }
 
 export function getProviderSkillsForSlashMenu(

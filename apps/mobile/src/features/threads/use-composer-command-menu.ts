@@ -55,6 +55,7 @@ import {
   scoreQueryMatch,
 } from "@t3tools/shared/searchRanking";
 import {
+  composerSkillTriggerOpens,
   providerSkillHasFile,
   providerSkillInstructions,
   dedupeProviderSkillsByName,
@@ -409,7 +410,8 @@ export function useComposerCommandMenu({
     if (!enabled || selection.start !== selection.end) {
       return null;
     }
-    return detectComposerMenuTrigger(draftMessage, selection.end);
+    const detected = detectComposerMenuTrigger(draftMessage, selection.end);
+    return detected && composerSkillTriggerOpens(detected, skills) ? detected : null;
   })();
   const pathSearch = useComposerPathSearch({
     environmentId,

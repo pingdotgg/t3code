@@ -339,6 +339,7 @@ import {
 } from "@t3tools/client-runtime/state/composer-dispatch";
 import { parseCodexFeedbackCommand } from "@t3tools/client-runtime/state/threads";
 import {
+  composerSkillTriggerOpens,
   providerSkillHasFile,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
@@ -1421,8 +1422,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     resolveTrigger: resolveComposerTrigger,
     dismissTrigger: dismissComposerTrigger,
     resetTrigger: resetComposerTrigger,
-  } = useComposerTriggerState(() =>
-    isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length),
+  } = useComposerTriggerState(
+    () => (isLiteralPendingAnswer ? null : detectComposerTrigger(prompt, prompt.length)),
+    (trigger) => composerSkillTriggerOpens(trigger, selectedProviderSkills),
   );
   const [composerHighlightedItemId, setComposerHighlightedItemId] = useState<string | null>(null);
   const composerSuggestionId = useId();

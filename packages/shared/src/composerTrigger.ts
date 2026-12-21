@@ -9,6 +9,8 @@ export interface ComposerTrigger {
   query: string;
   rangeStart: number;
   rangeEnd: number;
+  /** A colon query that reads as text (`:D`, `:-)`, a lone `:`): only a skill named exactly `query` opens the menu. */
+  exactSkillName?: true;
 }
 
 function composerFileLinkBasename(path: string): string {
@@ -137,6 +139,9 @@ const COLON_SKILL_TRIGGER_PATTERN = new RegExp(
   "u",
 );
 
+// Two letters, digits or `_` anywhere in the query make it a search, so `:a.b` counts and `:D!` does not.
+const COLON_SKILL_SEARCH_QUERY = /[\p{L}\p{N}_].*?[\p{L}\p{N}_]/u;
+
 /** The skill trigger in a word, `null` for a money amount, or `undefined` when the word has none. */
 function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: number) {
   const colonMatch = COLON_SKILL_TRIGGER_PATTERN.exec(token);
@@ -149,6 +154,7 @@ function detectComposerSkillTrigger(token: string, tokenStart: number, cursor: n
     query,
     rangeStart: tokenStart + match.index,
     rangeEnd: cursor,
+    ...(colonMatch && !COLON_SKILL_SEARCH_QUERY.test(query) && { exactSkillName: true as const }),
   };
 }
 

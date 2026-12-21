@@ -199,12 +199,23 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$", ":", ":2fa", ":123"])("still detects the skill prefix %j", (text) => {
-    expect(detectComposerTrigger(text, text.length)).toMatchObject({
-      kind: "skill",
-      query: text.slice(1),
-    });
-  });
+  it.each(["$", ":2fa", ":123", ":-review", ":p:new-name", ":a.b"])(
+    "still detects the skill prefix %j",
+    (text) => {
+      const trigger = detectComposerTrigger(text, text.length);
+      expect(trigger).toMatchObject({ kind: "skill", query: text.slice(1) });
+      expect(trigger?.exactSkillName).toBeUndefined();
+    },
+  );
+
+  it.each([":", "thanks :D", "ok :-D", ":x"])(
+    "opens the colon query in %j only for a skill of that exact name",
+    (text) =>
+      expect(detectComposerTrigger(text, text.length)).toMatchObject({
+        kind: "skill",
+        exactSkillName: true,
+      }),
+  );
 });
 
 describe("serializeComposerFileLink", () => {
