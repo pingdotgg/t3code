@@ -4,6 +4,7 @@ import * as NodeCrypto from "node:crypto";
 import type { OrchestrationV2HistoricalMessage } from "@t3tools/contracts";
 import {
   type AgentFeedbackMode,
+  type ThreadMcpCatalogEntry,
   ChatAttachment,
   CheckpointId,
   MessageId,
@@ -1061,6 +1062,9 @@ export interface ProviderAdapterSessionRuntime {
   }) => Effect.Effect<{ readonly feedbackId: string }, ProviderAdapterError>;
   /** Absent means non-interactive apps with plain tool rows. */
   readonly mcpApps?: ProviderAdapterMcpApps;
+  readonly mcpCatalog?: (
+    providerThread: OrchestrationV2ProviderThread,
+  ) => Effect.Effect<ReadonlyArray<ThreadMcpCatalogEntry>, ProviderAdapterError>;
   /** Absent when the agent has no way to sign an MCP server in. */
   readonly mcpSignIn?: ProviderAdapterMcpSignIn;
   readonly rollbackThread: (

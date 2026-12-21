@@ -11,6 +11,7 @@ import {
   AgentToolsList,
   AgentToolsListError,
   AgentToolsListInput,
+  ThreadMcpInsights,
 } from "./agentTools.ts";
 import {
   McpAppCallToolInput,
@@ -648,6 +649,7 @@ export const WS_METHODS = {
   serverGetNpmRelease: "server.getNpmRelease",
   serverRefreshProviders: "server.refreshProviders",
   toolsList: "tools.list",
+  toolsThreadMcp: "tools.threadMcp",
   toolsAgentMcpServers: "tools.agentMcpServers",
   serverGetProviderRuntimeModeLimits: "server.getProviderRuntimeModeLimits",
   serverUpdateProvider: "server.updateProvider",
@@ -1021,6 +1023,12 @@ const WsServerCommitDesktopUpdateRpc = Rpc.make(WS_METHODS.serverCommitDesktopUp
   payload: DesktopUpdateCommitInput,
   success: ServerSelfUpdateResult,
   error: Schema.Union([ServerSelfUpdateError, EnvironmentAuthorizationError]),
+});
+
+const WsToolsThreadMcpRpc = Rpc.make(WS_METHODS.toolsThreadMcp, {
+  payload: Schema.Struct({ threadId: ThreadId }),
+  success: ThreadMcpInsights,
+  error: Schema.Union([AgentToolsListError, EnvironmentAuthorizationError]),
 });
 
 const WsToolsListRpc = Rpc.make(WS_METHODS.toolsList, {
@@ -2797,6 +2805,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsServerGetConfigRpc,
   WsServerRefreshProvidersRpc,
   WsToolsListRpc,
+  WsToolsThreadMcpRpc,
   WsToolsAgentMcpServersRpc,
   WsServerUpdateProviderRpc,
   WsProviderConsumeResetCreditRpc,

@@ -194,6 +194,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { catalogEntry, mcpCall, parseMcpName } from "../../mcp/McpFootprint.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   claudeProgramReader,
@@ -6881,6 +6882,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         const interruptedTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const steeredTurns = yield* Ref.make(new Set<OrchestrationV2ProviderTurn["id"]>());
         const queryContext = yield* Ref.make<ClaudeLiveQueryContext | null>(null);
+        let mcpServerNames: string[] = [];
         // Wake buffers replay result frames, so ledger growth is measured once on arrival.
         const resultLedgerUsage = new WeakMap<SDKMessage, ClaudeLedgerUsage>();
         const resultsReportingNewContextWindow = new WeakSet<SDKMessage>();
@@ -8548,6 +8550,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         });
 
         const buildToolCallArtifacts = (input: {
+          readonly rawOutput?: ClaudeNativeToolOutput;
           readonly context: ActiveClaudeTurnContext | null;
           readonly nativeItemId: string;
           readonly toolName: string;
@@ -8665,6 +8668,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const webSearchResults = webSearchResultsFromClaudeOutput(input.output);
           const webFetchUrl = firstStringInputField(input.toolInput, ["url"])?.trim();
           const outputValue = claudeNativeToolOutputValue(input.output);
+          const mcp = input.toolName.startsWith("mcp__")
+            ? parseMcpName(input.toolName, mcpServerNames)
+            : undefined;
           const outputText =
             itemType === "command_execution"
               ? claudeCommandOutputText(input.output)
@@ -8720,6 +8726,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   : {
                       ...itemBase,
                       type: "dynamic_tool",
+                      mcp: mcp
+                        ? mcpCall(
+                            mcp.server,
+                            mcp.tool,
+                            claudeNativeToolInputValue(input.toolInput),
+                            claudeNativeToolOutputValue(input.rawOutput ?? input.output),
+                            input.status === "failed",
+                          )
+                        : null,
                       ...(input.presentation?.toolIcon === undefined
                         ? {}
                         : { toolIcon: input.presentation.toolIcon }),
@@ -10353,10 +10368,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ) {
               return undefined;
             }
-            const match = findClaudeMcpTool(
-              yield* liveQuery.query.mcpServerStatus,
-              toolCall.toolName,
-            );
+            const statuses = yield* liveQuery.query.mcpServerStatus;
+            mcpServerNames = statuses.map((server) => server.name);
+            const match = findClaudeMcpTool(statuses, toolCall.toolName);
             const resourceUri = mcpAppToolResourceUri(match?.tool._meta);
             if (match === undefined || resourceUri === undefined) return undefined;
             const { contents } = yield* liveQuery.query.readMcpResource({
@@ -10392,6 +10406,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         );
 
         const settleToolCall = Effect.fnUntraced(function* (input: {
+          readonly rawOutput?: ClaudeNativeToolOutput;
           readonly context: ActiveClaudeTurnContext | null;
           readonly toolCall: ActiveClaudeToolCall;
           readonly registry: Map<string, ActiveClaudeToolCall>;
@@ -10427,6 +10442,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               parentNodeId: toolCall.parentNodeId,
               ordinal: toolCall.ordinal,
               output: input.output,
+              rawOutput: input.rawOutput ?? input.output,
               status:
                 toolNonExecutionKind === "cancelled" || toolNonExecutionKind === "interrupted"
                   ? toolNonExecutionKind
@@ -13966,6 +13982,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               registry: toolCallsFor(context, toolCall),
               message,
               toolResult,
+              rawOutput: output,
               output:
                 appOutput ??
                 (toolCall.toolName.startsWith("mcp__") ? withoutForgedMcpApp(output) : output),
@@ -15882,6 +15899,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                       }
                     }
                     // Recorded frames from older CLIs can omit the list.
+                    mcpServerNames = (message.mcp_servers ?? []).map((server) => server.name);
                     context.checkMcpStartup = (message.mcp_servers ?? []).some(
                       (server) =>
                         (server.status === "pending" ||
@@ -17610,6 +17628,30 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ),
           reportsSteerAcceptance: true,
           steerTurn,
+          mcpCatalog: Effect.fn("ClaudeAdapter.mcpCatalog")(function* (providerThread) {
+            const live = yield* liveQueryForThread(providerThread);
+            const statuses = yield* live.query.mcpServerStatus.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterProtocolError({
+                    driver: CLAUDE_PROVIDER,
+                    detail: "Failed to read the Claude MCP catalog.",
+                    cause,
+                  }),
+              ),
+            );
+            return statuses.map(({ name, status, tools }) =>
+              catalogEntry(
+                name,
+                status === "needs-auth"
+                  ? "authenticationRequired"
+                  : status === "pending"
+                    ? "starting"
+                    : status,
+                tools?.length,
+              ),
+            );
+          }),
           mcpApps: {
             listTools: Effect.fn("ClaudeAdapter.listMcpTools")(function* ({
               providerThread,

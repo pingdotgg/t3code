@@ -506,7 +506,7 @@ function projectTurnItemForWireBase(item: OrchestrationV2TurnItem): Orchestratio
         result: item.result === null ? null : (truncateDetail(item.result) ?? null),
       };
     case "dynamic_tool": {
-      const { output: rawOutput, ...projected } = item;
+      const { output: rawOutput, mcp: _mcp, ...projected } = item;
       const output = compactDynamicToolOutput(rawOutput, item.toolName);
       return {
         ...projected,

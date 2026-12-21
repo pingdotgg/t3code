@@ -4762,6 +4762,21 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const { h, item, mcpRequests } = yield* runMcpAppTurn();
+      assert.deepInclude(item.mcp, {
+        server: "probe.server",
+        tool: "show_weather",
+        inputBytes: 15,
+        isError: false,
+      });
+      assert.isAbove(item.mcp!.outputBytes, 0);
+      const [catalog] = yield* h.runtime.mcpCatalog!(h.providerThread);
+      assert.deepInclude(catalog, {
+        name: "probe.server",
+        status: "connected",
+        toolCount: 2,
+        definitionBytes: null,
+        estimatedDefinitionTokens: null,
+      });
       const app = mcpAppFromToolItem(item);
       assert.deepInclude(app, {
         server: "probe.server",

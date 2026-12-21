@@ -1523,6 +1523,10 @@ export function createServerEnvironmentAtoms<R, E>(
     threadGroupsEnabledAtom,
     usageModelFilterAtom,
     providersValueAtom,
+    threadMcp: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:server:thread-mcp",
+      tag: WS_METHODS.toolsThreadMcp,
+    }),
     /** A thread's MCP servers and skills; `enabled` reads its overrides as of the last fetch. */
     toolsList: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:tools-list",

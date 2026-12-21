@@ -144,7 +144,12 @@ describe("orchestration V2 wire projection", () => {
   });
 
   it("omits even small dynamic tool results while retaining input", () => {
-    const item = { ...base, output: { ok: true } } satisfies OrchestrationV2TurnItem;
+    const item = {
+      ...base,
+      mcp: { server: "github", tool: "fetch_pr", isError: false, inputBytes: 9, outputBytes: 11 },
+      output: { ok: true },
+    } satisfies OrchestrationV2TurnItem;
+    expect(decodeTurnItemJson(encodeTurnItemJson(item))).toMatchObject({ mcp: item.mcp });
     expect(projectTurnItemForWire(item)).toEqual({ ...base, outputOmitted: true });
     expect(item.output).toEqual({ ok: true });
   });

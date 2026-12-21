@@ -24,6 +24,7 @@ import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
+import { ThreadDetailsMcp } from "./ThreadDetailsMcp";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
   ThreadDetailsContext,
@@ -343,6 +344,16 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           threadUsage:
             visible.threadUsage && !props.draftId && props.threadUsage ? (
               <ThreadDetailsThreadUsage key={props.threadId} {...props.threadUsage} />
+            ) : null,
+          mcp:
+            density === "full" && props.isServerThread && !props.draftId && visible.mcp ? (
+              <ThreadDetailsMcp
+                key={JSON.stringify([props.environmentId, props.threadId])}
+                queryAtom={serverEnvironment.threadMcp({
+                  environmentId: props.environmentId,
+                  input: { threadId: props.threadId },
+                })}
+              />
             ) : null,
           tasks:
             visible.tasks && props.taskList ? (

@@ -22,15 +22,24 @@ concurrency:
 
 jobs:
   check-and-test:
-    name: Typecheck and thread usage tests
+    name: Typecheck, thread usage and MCP insights tests
     if: github.repository != 'pingdotgg/t3code'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
       CHECK_FILES: >-
+        apps/server/src/auth/RpcAuthorization.ts
+        apps/server/src/mcp/McpFootprint.ts
         apps/server/src/mcp/OrchestratorMcpService.activity.test.ts
         apps/server/src/mcp/OrchestratorMcpService.test.ts
         apps/server/src/mcp/OrchestratorMcpService.ts
+        apps/server/src/mcp/ThreadMcpInsights.test.ts
+        apps/server/src/mcp/ThreadMcpInsights.ts
+        apps/server/src/observability/RpcInstrumentation.ts
+        apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
+        apps/server/src/orchestration-v2/Adapters/ClaudeAdapter.ts
+        apps/server/src/orchestration-v2/Adapters/CodexAdapter.test.ts
+        apps/server/src/orchestration-v2/Adapters/CodexAdapter.ts
         apps/server/src/orchestration-v2/DelegatedTaskUsage.test.ts
         apps/server/src/orchestration-v2/DelegatedTaskUsage.ts
         apps/server/src/orchestration-v2/Orchestrator.ts
@@ -38,15 +47,20 @@ jobs:
         apps/server/src/orchestration-v2/ProjectionStore.ts
         apps/server/src/orchestration-v2/ProviderTurnStartService.ts
         apps/server/src/orchestration-v2/ThreadManagementService.ts
+        apps/server/src/orchestration-v2/WireProjection.test.ts
+        apps/server/src/orchestration-v2/WireProjection.ts
         apps/server/src/peer/RemoteDelegation.test.ts
         apps/server/src/peer/RemoteDelegation.ts
         apps/server/src/persistence/Migrations.ts
         apps/server/src/persistence/Migrations/173_RunUsageIndexes.ts
         apps/server/src/relay/AgentAwarenessRelay.ts
+        apps/server/src/ws.ts
         apps/server/stories/DelegatedTasks.story.ts
         apps/server/testkit/story/ProviderEvents.ts
         apps/web/src/components/ChatView.tsx
         apps/web/src/components/chat/ThreadDetailsCard.tsx
+        apps/web/src/components/chat/ThreadDetailsMcp.browser.test.tsx
+        apps/web/src/components/chat/ThreadDetailsMcp.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.browser.test.tsx
         apps/web/src/components/chat/ThreadDetailsPanel.tsx
         apps/web/src/components/chat/ThreadDetailsThreadUsage.tsx
@@ -54,8 +68,12 @@ jobs:
         apps/web/src/components/chat/threadDetailsItems.ts
         packages/client-runtime/src/state/orchestrationV2Projection.test.ts
         packages/client-runtime/src/state/orchestrationV2Projection.ts
+        packages/client-runtime/src/state/server.ts
+        packages/contracts/src/agentTools.ts
         packages/contracts/src/orchestrationV2.ts
         packages/contracts/src/orchestratorMcp.ts
+        packages/contracts/src/rpc.ts
+        packages/provider-core/src/server/ProviderAdapter.ts
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -72,7 +90,11 @@ jobs:
           install-args: --filter=. --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/contracts... --filter=@t3tools/web... --filter=@t3tools/client-runtime...
 
       - name: Format check
-        run: vp fmt --check .github/workflows/fork-ci.yml $CHECK_FILES
+        run: vp fmt --check .github/workflows/fork-ci.yml $CHECK_FILES apps/web/src/i18n/translations/*.json
+
+      - name: Check web message catalogs
+        working-directory: apps/web
+        run: node node_modules/gt/bin/main.js generate --check
 
       - name: Run delegate usage and MCP server tests
         working-directory: apps/server
@@ -97,6 +119,27 @@ jobs:
           name: thread-usage
           path: apps/web/src/components/chat/__screenshots__/usage-*.png
           if-no-files-found: error
+
+      - name: Run MCP activity and adapter tests
+        working-directory: apps/server
+        run: >-
+          vp test run src/mcp/ThreadMcpInsights.test.ts src/mcp/resolveAgentTools.test.ts
+          src/orchestration-v2/WireProjection.test.ts
+          src/orchestration-v2/Adapters/CodexAdapter.test.ts
+          src/orchestration-v2/Adapters/ClaudeAdapter.test.ts
+
+      - name: Run thread details MCP tests
+        working-directory: apps/web
+        env:
+          VITE_MCP_SCREENSHOT: "1"
+        run: vp test run src/components/chat/ThreadDetailsMcp.browser.test.tsx
+
+      - name: Upload MCP panel screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-panel
+          path: apps/web/src/components/chat/__screenshots__/ThreadDetailsMcp.browser.test.tsx/*.png
 
       - name: Run contracts tests
         working-directory: packages/contracts

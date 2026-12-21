@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import {
   ForwardCompatibleArray,
+  NonNegativeInt,
   ProjectId,
   ThreadId,
   TrimmedNonEmptyString,
@@ -218,6 +219,47 @@ export const AgentToolsList = Schema.Struct({
   skills: Schema.Array(AgentToolsSkill),
 });
 export type AgentToolsList = typeof AgentToolsList.Type;
+
+const McpActivity = {
+  calls: NonNegativeInt,
+  errors: NonNegativeInt,
+  inputBytes: NonNegativeInt,
+  outputBytes: NonNegativeInt,
+  estimatedTokens: NonNegativeInt,
+};
+
+export const ThreadMcpCatalogEntry = Schema.Struct({
+  name: Schema.String,
+  status: Schema.Literals([
+    "notStarted",
+    "starting",
+    "connected",
+    "authenticationRequired",
+    "failed",
+    "cancelled",
+    "disabled",
+    "unknown",
+  ]),
+  toolCount: Schema.NullOr(NonNegativeInt),
+  definitionBytes: Schema.NullOr(NonNegativeInt),
+  estimatedDefinitionTokens: Schema.NullOr(NonNegativeInt),
+  discoveryError: Schema.NullOr(Schema.Literals(["startup", "tools"])),
+});
+export type ThreadMcpCatalogEntry = typeof ThreadMcpCatalogEntry.Type;
+
+export const ThreadMcpInsights = Schema.Struct({
+  checkedAt: NonNegativeInt,
+  discovery: Schema.Literals(["live", "offline", "unsupported", "failed", "timeout"]),
+  servers: Schema.Array(
+    Schema.Struct({
+      ...ThreadMcpCatalogEntry.fields,
+      enabled: Schema.NullOr(Schema.Boolean),
+      ...McpActivity,
+      tools: Schema.Array(Schema.Struct({ name: Schema.String, ...McpActivity })),
+    }),
+  ),
+});
+export type ThreadMcpInsights = typeof ThreadMcpInsights.Type;
 
 export class AgentToolsListError extends Schema.TaggedError<AgentToolsListError>()(
   "AgentToolsListError",

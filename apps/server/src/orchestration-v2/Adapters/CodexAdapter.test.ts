@@ -2294,6 +2294,64 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect(
+    "reads every page of the active thread's MCP catalog without exposing definitions or errors",
+    () =>
+      Effect.gen(function* () {
+        const requests: unknown[] = [];
+        const tool = {
+          name: "lookup",
+          description: "private description",
+          inputSchema: { type: "object" },
+        };
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "codex-mcp-catalog",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method !== "mcpServerStatus/list") return fallback();
+              requests.push(params);
+              const first = requests.length === 1;
+              return Effect.succeed({
+                data: [
+                  {
+                    name: first ? "docs" : "weather",
+                    runtimeStatus: "connected",
+                    authStatus: "unsupported",
+                    tools: first ? { lookup: tool } : {},
+                    resources: [],
+                    resourceTemplates: [],
+                    toolsError: first ? null : "private endpoint",
+                  },
+                ],
+                nextCursor: first ? "second" : null,
+              });
+            },
+          },
+        });
+        const providerThread = thread.currentProviderThread();
+        const catalog = yield* harness.session.mcpCatalog!(providerThread);
+        assert.deepEqual(
+          requests,
+          [null, "second"].map((cursor) => ({
+            threadId: providerThread.nativeThreadRef!.nativeId,
+            cursor,
+            detail: "toolsAndAuthOnly",
+          })),
+        );
+        assert.deepInclude(catalog[0], {
+          name: "docs",
+          toolCount: 1,
+          definitionBytes: Buffer.byteLength(JSON.stringify(tool)),
+        });
+        assert.deepInclude(catalog[1], {
+          name: "weather",
+          toolCount: null,
+          discoveryError: "tools",
+        });
+        assert.notInclude(JSON.stringify(catalog), "private");
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["before", "during"] as const)(
     "keeps MCP startup failures %s the turn out of chat and routes sign-in to the session",
     (timing) =>
@@ -5818,6 +5876,18 @@ describe("CodexAdapter background commands, Stop containment & MCP apps", () => 
         completedEvent.turnItem.type === "dynamic_tool"
           ? (completedEvent.turnItem.output as Record<string, unknown>)
           : {};
+      assert.deepEqual(completed[0]?.mcp, {
+        server: "weather",
+        tool: "get_weather",
+        isError: false,
+        inputBytes: 15,
+        outputBytes: Buffer.byteLength(
+          JSON.stringify({
+            content: [{ type: "text", text: "Sunny" }],
+            structuredContent: { temp: 21 },
+          }),
+        ),
+      });
       const reference = readMcpAppReference(output[MCP_APP_OUTPUT_KEY]);
       assert.deepEqual(
         { ...reference, attachmentId: undefined },

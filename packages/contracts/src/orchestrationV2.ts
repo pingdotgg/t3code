@@ -2507,6 +2507,18 @@ function turnItemSchema<T extends Schema.DateTimeUtc | Schema.DateTimeUtcFromStr
     Schema.Struct({
       ...base,
       type: Schema.Literal("dynamic_tool"),
+      // Omitted on older items. A null value rules out an MCP call even for a namespaced tool.
+      mcp: Schema.optionalKey(
+        Schema.NullOr(
+          Schema.Struct({
+            server: Schema.String,
+            tool: Schema.String,
+            isError: Schema.Boolean,
+            inputBytes: NonNegativeInt,
+            outputBytes: NonNegativeInt,
+          }),
+        ),
+      ),
       toolName: Schema.NullOr(TrimmedNonEmptyString),
       viewedImagePath: Schema.optional(TrimmedNonEmptyString),
       input: Schema.Unknown,

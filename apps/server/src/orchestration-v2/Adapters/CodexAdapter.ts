@@ -184,6 +184,7 @@ import {
   MCP_APP_OUTPUT_KEY,
   MCP_APP_RESOURCE_SCHEME,
 } from "@t3tools/shared/mcpApp";
+import { catalogEntry, mcpCall } from "../../mcp/McpFootprint.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   ProviderAdapterDriverCreateError,
@@ -5347,6 +5348,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               updatedAt,
               type: "dynamic_tool",
               ...projection,
+              mcp:
+                item.type === "mcpToolCall"
+                  ? mcpCall(
+                      item.server,
+                      item.tool,
+                      item.arguments,
+                      item.error && item.result
+                        ? { error: item.error, result: item.result }
+                        : (item.error ?? item.result),
+                      item.error != null || item.status === "failed",
+                    )
+                  : null,
             };
             return { node, turnItem };
           },
@@ -10906,6 +10919,49 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
           ),
           mcpApps,
+          mcpCatalog: Effect.fn("CodexAdapter.mcpCatalog")(
+            function* (providerThread) {
+              const threadId = yield* getNativeThreadId(providerThread);
+              yield* ensureInitialized;
+              const entries = [];
+              let cursor: string | null = null;
+              const seen = new Set<string>();
+              do {
+                const page: CodexSchema.V2ListMcpServerStatusResponse = yield* client.request(
+                  "mcpServerStatus/list",
+                  {
+                    threadId,
+                    cursor,
+                    detail: "toolsAndAuthOnly",
+                  },
+                );
+                for (const server of page.data) {
+                  const tools = Object.values(server.tools);
+                  const status =
+                    server.runtimeStatus ??
+                    (server.authStatus === "notLoggedIn"
+                      ? "authenticationRequired"
+                      : tools.length
+                        ? "connected"
+                        : "unknown");
+                  entries.push(
+                    catalogEntry(
+                      server.name,
+                      status,
+                      status === "connected" || tools.length ? tools : undefined,
+                      !!server.toolsError,
+                    ),
+                  );
+                }
+                cursor = page.nextCursor ?? null;
+                if (cursor && seen.has(cursor))
+                  return yield* mcpAppsError("Codex repeated a catalog page.")(undefined);
+                if (cursor) seen.add(cursor);
+              } while (cursor);
+              return entries;
+            },
+            Effect.mapError(mcpAppsError("Failed to read the Codex MCP catalog.")),
+          ),
           mcpSignIn: {
             // Codex reconnects every loaded thread's servers from their config, the thread-level
             // gateway entries included.
