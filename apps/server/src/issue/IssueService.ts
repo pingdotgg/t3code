@@ -893,7 +893,7 @@ const make = Effect.gen(function* () {
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
           (prefixed
-            ? supported.find((candidate) => isStandaloneIssueTracker(candidate.api))
+            ? supported.find((candidate) => registry.standaloneKinds.includes(candidate.tracker))
             : supported[0]))
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined && named === undefined) {
