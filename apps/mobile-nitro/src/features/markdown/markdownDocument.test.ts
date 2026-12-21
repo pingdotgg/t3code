@@ -357,6 +357,23 @@ describe("markdownLinksJson", () => {
   });
 });
 
+it.each([true, false])(
+  "renders inline HTML tags instead of showing them as text (autolinks %s)",
+  (nativeAutolinks) => {
+    const prepared = preparedMarkdown(
+      [
+        "お<ruby>茶<rt>ちゃ</rt></ruby>を飲む",
+        "one<br>two",
+        "<kbd>Ctrl</kbd>+<kbd>C</kbd> but `<kbd>` in code",
+      ].join("\n\n"),
+      nativeAutolinks,
+    );
+    expect(prepared.replace("`<kbd>`", "")).not.toMatch(/<\/?(?:ruby|rt|br|kbd)\b/);
+    expect(prepared).toMatch(/茶.*ちゃ.*を飲む/);
+    expect(prepared).toContain("`<kbd>` in code");
+  },
+);
+
 describe("a streaming reply", () => {
   const replies = {
     "file links, a fence and a path split across lines": [
