@@ -4450,13 +4450,7 @@ const ThreadViewBase = Html.component({
           .children(
             !hidden &&
               renderHeader(h, m, model, {
-                // apps/web ChatHeader: a scratch project reads as "No project".
-                projectTitle: isScratchProject(
-                  { workspaceRoot: h.props.cwd },
-                  model.workspaceAccess?.scratchRoot,
-                )
-                  ? m(msg("No project"))
-                  : h.props.projectTitle,
+                projectTitle: h.props.projectTitle,
                 projectIcon: h.props.projectIcon ?? null,
                 projectFaviconUrl: model.faviconUrl,
                 cwd: h.props.cwd,

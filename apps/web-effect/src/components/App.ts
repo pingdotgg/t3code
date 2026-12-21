@@ -16,7 +16,7 @@ import type { EnvironmentId, ResolvedKeybindingsConfig, ScopedThreadRef } from "
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { THREAD_STATUS_TEXT } from "@t3tools/client-runtime/state/thread-activity-announcement";
-import { findProjectByPath, isScratchProject } from "@t3tools/client-runtime/state/projects";
+import { findProjectByPath } from "@t3tools/client-runtime/state/projects";
 import { promptLinkAppPath } from "@t3tools/shared/promptLinks";
 import { readPairingAppLink } from "@t3tools/shared/remote";
 import { parseThreadLinkPrompt } from "@t3tools/shared/promptLinksCopy";
@@ -39,7 +39,7 @@ import {
   resolveUiLocale,
 } from "../i18n/messages.ts";
 import { applyT3ThemeColors } from "../lib/theme.ts";
-import { projectGroupMembers } from "../lib/projectGroups.ts";
+import { projectGroupMembers, scratchProjectLabel } from "../lib/projectGroups.ts";
 import {
   DEV_REPLAY_PROVIDER,
   LINK_HERE,
@@ -243,13 +243,15 @@ const documentTitle = (model: AppState) => {
   const project = context?.project ?? null;
   return windowTitle({
     appName: APP_NAME,
-    // apps/web: a scratch project reads as "No project".
+    // apps/web: a scratch project the user has not renamed reads as "No project".
     projectTitle:
       project === null
         ? null
-        : isScratchProject(project, model.scratchRoots.get(project.environmentId))
-          ? messagesFor(model.locale)(msg("No project"))
-          : project.title,
+        : (scratchProjectLabel(
+            project,
+            model.scratchRoots.get(project.environmentId),
+            messagesFor(model.locale),
+          ) ?? project.title),
     threadTitle: context?.title ?? null,
     ...(model.screenReaderWindowTitle && {
       screenReader: {
