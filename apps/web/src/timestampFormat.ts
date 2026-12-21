@@ -231,9 +231,7 @@ const timeOfDayFormatInfoCache = new Map<
 >();
 
 function asTimeHourCycle(value: string | undefined): TimeHourCycle | undefined {
-  return value === "h11" || value === "h12" || value === "h23" || value === "h24"
-    ? value
-    : undefined;
+  return value === "h11" || value === "h12" || value === "h23" ? value : undefined;
 }
 
 /** Hour cycle and localized AM/PM labels from the active wall-clock time formatter. */

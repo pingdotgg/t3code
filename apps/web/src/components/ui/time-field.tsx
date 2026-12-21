@@ -64,17 +64,13 @@ export function TimeField({
   const [draftQuery, setDraftQuery] = useState<string | null>(null);
   const [committedInvalid, setCommittedInvalid] = useState(false);
   const [prevNormalizedValue, setPrevNormalizedValue] = useState(normalizedValue);
-  const [valueRevision, setValueRevision] = useState(0);
-  // Mirror draftQuery synchronously with its revision so focus-out + blur never commit twice or overwrite external updates.
-  const draftQueryRef = useRef<{ readonly text: string; readonly revision: number } | null>(null);
+  // Close and blur fire in the same tick; the ref lets only the first one commit.
+  const draftQueryRef = useRef<string | null>(null);
   const selectOnMouseUpRef = useRef(false);
   const hasScrolledOnOpenRef = useRef(false);
 
-  let currentRevision = valueRevision;
   if (prevNormalizedValue !== normalizedValue) {
-    currentRevision = valueRevision + 1;
     setPrevNormalizedValue(normalizedValue);
-    setValueRevision(currentRevision);
     if (!(normalizedValue === "" && committedInvalid)) {
       if (draftQuery !== null) setDraftQuery(null);
       if (committedInvalid) setCommittedInvalid(false);
@@ -82,7 +78,7 @@ export function TimeField({
   }
 
   const setDraft = (next: string | null) => {
-    draftQueryRef.current = next === null ? null : { text: next, revision: currentRevision };
+    draftQueryRef.current = next;
     setDraftQuery(next);
     setCommittedInvalid(false);
   };
@@ -108,13 +104,9 @@ export function TimeField({
 
   const commitDraft = () => {
     const pending = draftQueryRef.current;
-    if (pending === null) return;
     draftQueryRef.current = null;
-    if (pending.revision !== currentRevision) {
-      setDraftQuery(null);
-      return;
-    }
-    const parsed = parseTimeInput(pending.text, parseOptions);
+    if (pending === null || draftQuery === null) return;
+    const parsed = parseTimeInput(pending, parseOptions);
     if (parsed !== null) {
       setDraftQuery(null);
       setCommittedInvalid(false);
@@ -125,8 +117,8 @@ export function TimeField({
     }
     if (allowInvalid) {
       // Keep the unparsed text visible and clear the committed value so form submission validates it.
-      setDraftQuery(pending.text);
-      setCommittedInvalid(pending.text.trim() !== "");
+      setDraftQuery(pending);
+      setCommittedInvalid(pending.trim() !== "");
       if (normalizedValue !== "") {
         onValueChange("");
       }

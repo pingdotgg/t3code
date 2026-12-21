@@ -1,4 +1,4 @@
-export type TimeHourCycle = "h11" | "h12" | "h23" | "h24";
+export type TimeHourCycle = "h11" | "h12" | "h23";
 
 export interface TimeParseOptions {
   readonly hour12: boolean;
@@ -10,8 +10,6 @@ export interface TimeParseOptions {
 
 const DEFAULT_AM_TOKENS = ["am", "a"] as const;
 const DEFAULT_PM_TOKENS = ["pm", "p"] as const;
-
-const BIDI_MARKS_RE = /[\u200e\u200f\u061c\u202a-\u202e\u2066-\u2069]/g;
 
 function formatHHMM(hours: number, minutes: number): string {
   return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}`;
@@ -57,20 +55,16 @@ function insertSortedTimeSlot(slots: ReadonlyArray<string>, value: string): Read
   return next;
 }
 
-function normalizeDigitsAndMarks(text: string): string {
+// Japanese and Chinese IMEs type full-width digits and separators.
+function normalizeFullWidth(text: string): string {
   return text
-    .replace(BIDI_MARKS_RE, "")
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
-    .replace(/[٠-٩]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x0630))
-    .replace(/[۰-۹]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x06c0))
-    .replace(/[०-९]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x0936))
-    .replace(/[০-৯]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0x09b6))
     .replaceAll("：", ":")
     .replaceAll("．", ".");
 }
 
 function normalizeToken(text: string): string {
-  return normalizeDigitsAndMarks(text)
+  return normalizeFullWidth(text)
     .toLowerCase()
     .replace(/[\s.\u00a0\u202f]/g, "");
 }
@@ -92,7 +86,7 @@ function stripMeridiem(
   amTokens: ReadonlyArray<string>,
   pmTokens: ReadonlyArray<string>,
 ): { readonly core: string; readonly meridiem: "am" | "pm" | null } {
-  const trimmed = normalizeDigitsAndMarks(raw).trim();
+  const trimmed = normalizeFullWidth(raw).trim();
   const entries: ReadonlyArray<readonly [string, "am" | "pm"]> = [
     ...amTokens.map((token) => [token, "am"] as const),
     ...pmTokens.map((token) => [token, "pm"] as const),
@@ -133,11 +127,11 @@ function stripMeridiem(
 }
 
 /**
- * Parses typed time text (e.g. "9", "930", "9:37pm", "21:30", "午前0:30", "٩:٣٠ م")
+ * Parses typed time text (e.g. "9", "930", "9:37pm", "21:30", "午前0:30")
  * into candidate `"HH:MM"` values ordered by likelihood.
  */
 export function parseTimeCandidates(raw: string, options: TimeParseOptions): ReadonlyArray<string> {
-  const trimmed = normalizeDigitsAndMarks(raw).trim();
+  const trimmed = normalizeFullWidth(raw).trim();
   if (!trimmed) return [];
 
   const amTokens = collectPeriodTokens(options.amTokens, DEFAULT_AM_TOKENS);
@@ -174,10 +168,6 @@ export function parseTimeCandidates(raw: string, options: TimeParseOptions): Rea
     return [formatHHMM(resolvedHour, minutes)];
   }
 
-  if (options.hourCycle === "h24" && hours === 24) {
-    return [formatHHMM(0, minutes)];
-  }
-
   if (hours < 0 || hours > 23) return [];
 
   if (!options.hour12 || hours === 0 || hours >= 13) {
@@ -199,7 +189,7 @@ export function parseTimeInput(raw: string, options: TimeParseOptions): string |
 }
 
 function squashForMatch(text: string, keepColon: boolean): string {
-  const normalized = normalizeDigitsAndMarks(text).toLowerCase();
+  const normalized = normalizeFullWidth(text).toLowerCase();
   if (keepColon) {
     return normalized.replaceAll(".", ":").replace(/[\s\u00a0\u202f]/g, "");
   }
