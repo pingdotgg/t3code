@@ -1112,6 +1112,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["lua: my dir/t.lua:2: boom", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["luac: my dir/s.lua:1: unexpected symbol near '='", "my dir/s.lua:1", ["dir/s.lua:1"]],
+    ["lua: /tmp/my dir/t.lua:2: boom", "/tmp/my dir/t.lua:2", ["/tmp/my", "dir/t.lua:2"]],
+    ["\tmy dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
+    ["        my dir/t.lua:2: in main chunk", "my dir/t.lua:2", ["dir/t.lua:2"]],
+  ])("opens the spaced Lua script in %j, with its bare paths as fallbacks", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
+
+  it.each([
     ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
     ["Main.hx:5: hello", "Main.hx:5"],
   ])("opens the Haxe file in %j at its line", (line, text) => {
@@ -1566,6 +1582,21 @@ describe("extractTerminalLinks", () => {
       "web typecheck src/a.ts:3:7",
       ["src/a.ts:3:7"],
     ],
+    [
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      String.raw`    C:\Users\Jo Ann\Program.cs(3,5): error CS1002: ; expected`,
+      String.raw`C:\Users\Jo Ann\Program.cs(3,5)`,
+      [String.raw`C:\Users\Jo`, String.raw`Ann\Program.cs(3,5)`],
+    ],
+    [
+      "src/my dir/foo.cpp(10): error C2065: 'x': undeclared identifier",
+      "src/my dir/foo.cpp(10)",
+      ["src/my", "dir/foo.cpp(10)"],
+    ],
     ["Found 1 error in src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
     [
       "Found 2 errors in the same file, starting at: src/my file.ts:3",
@@ -1574,7 +1605,7 @@ describe("extractTerminalLinks", () => {
     ],
     ["     2  src/my file.ts:3", "src/my file.ts:3", ["src/my"]],
   ])(
-    "links the spaced tsc path in %j whole and keeps the paths inside it as fallbacks",
+    "links the spaced compiler path in %j whole and keeps the paths inside it as fallbacks",
     (line, text, inner) => {
       expect(
         extractTerminalLinks(line).map((link) => [

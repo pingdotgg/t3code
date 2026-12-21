@@ -247,6 +247,12 @@ const GO_CONFIG_LOCATION_PATTERN = /^go\.(?:mod|work):\d+(?=: )/u;
 // Bash names the failing script before `: line N:` and does not quote paths with spaces.
 const BASH_SPACED_SCRIPT_PATTERN =
   /^(?:(?:~[\\/]|\.{1,2}[\\/]|\/|[A-Za-z]:[\\/]|\\\\)(?=[^:"`<>\r\n]* )[^:"`<>\r\n]*[^\s:\\/"'`<>\r\n]|(?=[^:|[\]"`<>\r\n]*[\\/])(?=[^:|[\]"`<>\r\n]* )[\p{L}\p{M}\p{N}._$@](?:[^\s:|[\]"`<>]| (?! ))*[^\s:\\/"'`<>|[\]]|(?=[^:\r\n]* )[^:\s][^:\r\n]*\.(?:sh|bash))(?=: line \d+: )/u;
+// Lua does not quote a script path with spaces in an error, after the program, or in a traceback,
+// e.g. `lua: my dir/t.lua:2: boom` and `\tmy dir/t.lua:2: in main chunk`.
+const LUA_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?:luac?(?:5\.\d)?: |\s+(?=\S)(?=[^:]*\.lua:\d+: in ))((?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.lua:\d+)(?=: )`,
+  "du",
+);
 // Icarus Verilog does not quote paths with spaces either, e.g. `my dir/bad.v:3: syntax error`.
 const IVERILOG_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+\.s?vh?:\d+(?=: )`,
@@ -257,9 +263,10 @@ const CODESPELL_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?=: [^\s:]+ ==> )`,
   "u",
 );
-// tsc prints unquoted paths with spaces in both pretty and plain diagnostics.
+// tsc prints unquoted paths with spaces in both pretty and plain diagnostics, and so do the C#, F#,
+// VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal logger indents.
 const TSC_SPACED_LOCATION_PATTERN =
-  /^(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+,\d+\)(?=: (?:error|warning) TS\d+:))/u;
+  /^\s*((?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+(?::\d+:\d+(?= - (?:error|warning) TS\d+:)|\(\d+(?:,\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) (?:TS|CS|FS|BC|CA|IDE|SA|C)\d+:)))/du;
 // Its error summary names the file as `Found 1 error in a b.ts:3`, or `  2  a b.ts:3` in a table.
 const TSC_SUMMARY_LOCATION_PATTERN =
   /(?<=^Found 1 error in |^Found \d+ errors in the same file, starting at: |^ *\d+  )(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+:\d+$/u;
@@ -942,12 +949,19 @@ function extractUnframedLinks(
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
+  const compilerLocation = TSC_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1];
+  const luaLocation = line.includes(".lua:")
+    ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
+    : undefined;
   const spaced =
-    TSC_SPACED_LOCATION_PATTERN.exec(line) ??
+    (compilerLocation
+      ? { 0: line.slice(...compilerLocation), index: compilerLocation[0] }
+      : null) ??
     (line.startsWith("Found ") || /^ *\d/u.test(line)
       ? TSC_SUMMARY_LOCATION_PATTERN.exec(line)
       : null) ??
     (line.includes(": line ") ? BASH_SPACED_SCRIPT_PATTERN.exec(line) : null) ??
+    (luaLocation ? { 0: line.slice(...luaLocation), index: luaLocation[0] } : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
