@@ -13,7 +13,11 @@ import { and, eq, isNull, lt, ne, notExists, or, sql } from "drizzle-orm";
 import { QueryBuilder } from "drizzle-orm/pg-core";
 
 import * as RelayDb from "../db.ts";
-import { relayEnvironmentLinks, relayManagedEndpointAllocations } from "../persistence/schema.ts";
+import {
+  relayAgentActivityRows,
+  relayEnvironmentLinks,
+  relayManagedEndpointAllocations,
+} from "../persistence/schema.ts";
 
 export interface RelayLinkedEnvironmentRecord extends RelayClientEnvironmentRecord {
   readonly environmentPublicKey: string;
@@ -523,31 +527,54 @@ const make = Effect.gen(function* () {
         "relay.environment_id": input.environmentId,
       });
       const revokedAt = DateTime.formatIso(yield* DateTime.now);
-      const rows = yield* db
-        .update(relayEnvironmentLinks)
-        .set({
-          revokedAt,
-          updatedAt: revokedAt,
-        })
-        .where(
-          and(
-            eq(relayEnvironmentLinks.userId, input.userId),
-            eq(relayEnvironmentLinks.environmentId, input.environmentId),
-            isNull(relayEnvironmentLinks.revokedAt),
-          ),
-        )
-        .returning({ environmentId: relayEnvironmentLinks.environmentId })
-        .pipe(
-          Effect.mapError(
-            (cause) =>
-              new EnvironmentLinkRevokePersistenceError({
-                userId: input.userId,
-                environmentId: input.environmentId,
-                cause,
-              }),
-          ),
-        );
-      return rows.length > 0;
+      return yield* Effect.gen(function* () {
+        const rows = yield* db
+          .update(relayEnvironmentLinks)
+          .set({
+            revokedAt,
+            updatedAt: revokedAt,
+          })
+          .where(
+            and(
+              eq(relayEnvironmentLinks.userId, input.userId),
+              eq(relayEnvironmentLinks.environmentId, input.environmentId),
+              isNull(relayEnvironmentLinks.revokedAt),
+            ),
+          )
+          .returning({ environmentPublicKey: relayEnvironmentLinks.environmentPublicKey });
+        // The host forgets what it owed a link when it unlinks, so a relink would show these rows
+        // again as work that never ends. Rows another active link still shows stay.
+        for (const { environmentPublicKey } of rows) {
+          yield* db.delete(relayAgentActivityRows).where(
+            and(
+              eq(relayAgentActivityRows.environmentId, input.environmentId),
+              eq(relayAgentActivityRows.environmentPublicKey, environmentPublicKey),
+              notExists(
+                new QueryBuilder()
+                  .select({ userId: relayEnvironmentLinks.userId })
+                  .from(relayEnvironmentLinks)
+                  .where(
+                    and(
+                      eq(relayEnvironmentLinks.environmentId, input.environmentId),
+                      eq(relayEnvironmentLinks.environmentPublicKey, environmentPublicKey),
+                      isNull(relayEnvironmentLinks.revokedAt),
+                    ),
+                  ),
+              ),
+            ),
+          );
+        }
+        return rows.length > 0;
+      }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new EnvironmentLinkRevokePersistenceError({
+              userId: input.userId,
+              environmentId: input.environmentId,
+              cause,
+            }),
+        ),
+      );
     }),
 
     pruneRevoked: Effect.gen(function* () {

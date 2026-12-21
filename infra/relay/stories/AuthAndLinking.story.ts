@@ -129,14 +129,23 @@ describe("Spec: Auth, Linking, DPoP, and Headless Host Enrollment", () => {
         Story.User.completeLink(owner, impostor),
         Story.status(400, { reason: "environment_key_mismatch" }),
 
-        // Unlink revokes DB link + credential and clears held hook inbox even if Cloudflare delete fails,
-        // without touching coworker's link.
+        // Unlink revokes DB link + credential, deletes the host's activity rows (a relink would show
+        // them again) and clears held hook inbox even if Cloudflare delete fails, without touching
+        // coworker's link.
+        Story.Host.publishActivity(box, "thread-owner"),
+        Story.ok(),
+        Story.Host.publishActivity(coworkerBox, "thread-coworker"),
+        Story.ok(),
         Story.Cloudflare.failTunnelOp("tunnel.delete"),
         Story.User.unlink(owner, box),
         Story.status(500),
-        Story.expect("owner revoked, hook inbox cleared, coworker intact", (state) =>
+        Story.expect("owner revoked, activity and hook inbox cleared, coworker intact", (state) =>
           Effect.gen(function* () {
             expect(state.ctx.hookInbox.clearedEndpoints).toHaveLength(1);
+            const activity = yield* Effect.promise(() =>
+              state.ctx.db.select().from(RelaySchema.relayAgentActivityRows),
+            );
+            expect(activity.map((row) => row.threadId)).toEqual(["thread-coworker"]);
             const ownerRows = yield* Effect.promise(() =>
               state.ctx.db
                 .select()
