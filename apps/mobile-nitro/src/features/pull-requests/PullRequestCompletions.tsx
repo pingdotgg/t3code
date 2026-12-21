@@ -13,10 +13,15 @@ import { AsyncResult, Atom } from "effect/reactivity";
 import { useEffect, useRef, useState } from "react";
 import { Text, type TextInputRef, View } from "nitro-ui-renderer";
 
+import { useMessages } from "../../i18n/messages.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { setFocusedTextSelection } from "../../ui/uikit.ts";
+import {
+  PULL_REQUEST_COMPLETION_COPY,
+  PULL_REQUEST_COMPLETION_STATE,
+} from "./pullRequestCompletionCopy.ts";
 import { PullRequestAvatar } from "./PullRequestListRow.tsx";
 
 const LIMIT = 6;
@@ -121,29 +126,15 @@ export function usePullRequestCompletions(input: {
   };
 }
 
-const COPY = {
-  mention: {
-    pending: "Searching users…",
-    failed: "Couldn't search users on the host",
-    none: "No matching users",
-  },
-  reference: {
-    pending: "Searching…",
-    failed: "Couldn't search the host",
-    none: "No matching issues or change requests",
-  },
-} as const;
-
-const STATE_LABEL = { open: "Open", closed: "Closed", merged: "Merged" } as const;
-
 /** The `@`, `#` and `!` suggestions for a pull request text input, shown just above it. */
 export function PullRequestCompletionSuggestions(props: {
   readonly completions: ReturnType<typeof usePullRequestCompletions>;
 }) {
+  const m = useMessages();
   const theme = useTheme();
   const { completions } = props;
   if (completions.kind === null) return null;
-  const copy = COPY[completions.kind];
+  const copy = PULL_REQUEST_COMPLETION_COPY[completions.kind];
   return (
     <View
       layout={{ overflow: "hidden" }}
@@ -155,7 +146,7 @@ export function PullRequestCompletionSuggestions(props: {
           color={theme.tertiary}
           layout={{ paddingLeft: 14, paddingRight: 14, paddingTop: 10, paddingBottom: 10 }}
         >
-          {copy[completions.isLoading ? "pending" : completions.failed ? "failed" : "none"]}
+          {m(copy[completions.isLoading ? "pending" : completions.failed ? "failed" : "none"])}
         </Text>
       ) : (
         completions.candidates.map((completion, index) => (
@@ -187,6 +178,7 @@ export function PullRequestCompletionSuggestions(props: {
 }
 
 function CompletionRow(props: { readonly completion: PullRequestCompletion }) {
+  const m = useMessages();
   const theme = useTheme();
   const { completion } = props;
   if (completion.kind === "mention") {
@@ -239,7 +231,7 @@ function CompletionRow(props: { readonly completion: PullRequestCompletion }) {
         {candidate.title}
       </Text>
       <Text fontSize={12} color={theme.tertiary}>
-        {STATE_LABEL[candidate.state]}
+        {m(PULL_REQUEST_COMPLETION_STATE[candidate.state])}
       </Text>
     </>
   );
