@@ -385,6 +385,17 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it("links a spaced Perl script after an unspaced relative one in the same message", () => {
+    const line = "failure at lib/a.pl line 3. at /My Scripts/b.pl line 4.";
+    const start = line.indexOf("/My Scripts/b.pl");
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([
+      { text: "lib/a.pl:3", start: 11, end: 19 },
+      { text: "/My Scripts/b.pl:4", start, end: start + 16 },
+    ]);
+  });
+
   it("prefers a Perl script under a spaced working folder to the folder's own path", () => {
     const line = "boom at /work/My Project/My Scripts/t.pl line 3.";
     expect(extractTerminalLinks(line, "/work/My Project")[0]).toMatchObject({

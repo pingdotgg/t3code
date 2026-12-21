@@ -74,12 +74,11 @@ const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: (?:\*{3} |warning: (?:over
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`, and a
 // Carp frame ends at the line, e.g. `main::f() called at app.pl line 3`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`;
-// A script run by its absolute path, or by a relative one under a folder (`perl "my dir/a.pl"`,
-// `prove` naming `t/my dir/a.t`), is named as such, spaces included, up to its first line. It
-// stops before another ` at `, which may instead start the script after a path in the message.
-// A relative script starts only after a whole word `at `, so path segments cannot restart the scan.
+// A script run by its absolute path, or by a spaced relative one under a folder (`t/my dir/a.t`),
+// runs to its first line. It stops before another ` at `, which may start the script after a path
+// in the message. A relative script starts only after a whole word `at ` to keep the scan linear.
 const PERL_SPACED_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=\bat )(?:\/|[A-Za-z]:[\\/]|(?<=(?:^|\s)at )(?! )(?=(?:${BARE_CHAR}| (?!at ))*[\\/]))(?:${BARE_CHAR}|[\\/]| (?!at ))+?\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`,
+  String.raw`(?<=\bat )(?:\/|[A-Za-z]:[\\/]|(?<=(?:^|\s)at )(?! )(?=(?:${BARE_CHAR}| (?!at ))*[\\/])(?=(?:${BARE_CHAR}|[\\/])*(?<!\.(?:p[lm]|t)) (?!at )))(?:${BARE_CHAR}|[\\/]| (?!at ))+?\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`,
   "u",
 );
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
