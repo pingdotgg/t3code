@@ -5,12 +5,12 @@ import * as NodePath from "node:path";
 const TEXT_VERSIONS = new Map([
   [".docx", 34],
   [".epub", 27],
-  [".ipynb", 11],
+  [".ipynb", 12],
   [".odp", 12],
   [".ods", 7],
   [".odt", 23],
   [".pptx", 27],
-  [".rtf", 17],
+  [".rtf", 18],
   [".xlsx", 8],
 ]);
 

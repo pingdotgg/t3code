@@ -705,7 +705,7 @@ describe("DocumentText", () => {
         ],
         [
           "nested-table",
-          String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell B\nestcell{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
+          String.raw`{\rtf1\ansi\trowd\cellx4000\cellx8000\pard\intbl\itap2 A\nestcell{\nonesttables A\par}B\nestcell{\nonesttables B\par}{\*\nesttableprops\trowd\cellx2000\cellx4000\nestrow}\cell Outer\cell\row\pard Done\par}`,
           "A B\tOuter\t\nDone",
         ],
         [
@@ -778,6 +778,11 @@ describe("DocumentText", () => {
         }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
+        if (name === "nested-table") {
+          const stale = path + "-v17.txt";
+          NodeFS.writeFileSync(stale, "A A B B \tOuter\t\nDone");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "encoded-cell-breaks") {
           const stale = path + "-v16.txt";
           NodeFS.writeFileSync(stale, "A\nB\tC\rD\t\nE\nF");
@@ -947,7 +952,7 @@ describe("DocumentText", () => {
           ],
         }),
       );
-      const previous = path + "-v10.txt";
+      const previous = path + "-v11.txt";
       const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =
