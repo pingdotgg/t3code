@@ -15,6 +15,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.doOnNextLayout
 import androidx.fragment.app.DialogFragment
+import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentContainerView
 import com.google.android.material.bottomsheet.BottomSheetBehavior
 import com.google.android.material.bottomsheet.BottomSheetDialog
@@ -23,6 +24,7 @@ import com.google.android.material.bottomsheet.BottomSheetDragHandleView
 import com.margelo.nitro.core.Callback
 import com.margelo.nitro.core.callAndForget
 import com.margelo.nitro.navigation.AndroidNavigationChrome
+import com.margelo.nitro.renderer.ActivityAttachment
 import com.margelo.nitro.renderer.AndroidHost
 import com.margelo.nitro.renderer.Frame
 import com.margelo.nitro.renderer.HybridViewController
@@ -38,7 +40,7 @@ import com.margelo.nitro.renderer.ViewState
 class HybridModalScreen
 private constructor(
   override val nativeState: ViewState,
-) : HybridModalScreenSpec(), NativeView, ViewOperations by nativeState {
+) : HybridModalScreenSpec(), NativeView, ViewOperations by nativeState, ActivityAttachment {
   internal val contentController = HybridViewController()
   override val viewController: HybridViewControllerSpec = contentController
   override var presentation: String = "formSheet"
@@ -95,12 +97,22 @@ private constructor(
   internal fun handleUserDismissed(closed: DialogFragment) {
     if (dialogFragment !== closed) return
     dialogFragment = null
+    // A theme switch, rotation or fold recreates the Activity and tears the dialog down with it.
+    // The route is still open, so the placeholder presents it again in the new Activity.
+    if (closed.activity?.isChangingConfigurations == true) return
     wantsPresented = false
     onDismiss?.callAndForget()
   }
 
+  override fun onActivityAttached(activity: FragmentActivity) {
+    mainHandler.post { presentIfNeeded() }
+  }
+
+  override fun onActivityDetached() {}
+
   init {
     nativeState.bind(this)
+    AndroidHost.register(this)
     nativeState.view.visibility = View.GONE
     nativeState.view.addOnAttachStateChangeListener(
       object : View.OnAttachStateChangeListener {
