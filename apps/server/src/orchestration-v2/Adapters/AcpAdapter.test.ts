@@ -335,6 +335,7 @@ interface OpenAcpOptions {
   readonly interactionMode?: "default" | "plan";
   readonly modelSelection?: ModelSelection;
   readonly initialNativeThreadId?: string;
+  readonly sideChatParentThreadId?: ThreadId;
   readonly clientTerminals?: AcpAdapterOptions["clientTerminals"];
   readonly flavor?: Partial<AcpAdapterFlavor>;
   readonly testHooks?: AcpAdapterOptions["testHooks"];
@@ -399,6 +400,9 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: options.runtimeMode ?? "full-access",
     interactionMode: options.interactionMode ?? "default",
     cwd: options.cwd ?? process.cwd(),
+    ...(options.sideChatParentThreadId === undefined
+      ? {}
+      : { sideChatParentThreadId: options.sideChatParentThreadId }),
   });
   const modelSelection: ModelSelection = options.modelSelection ?? { instanceId, model: "default" };
   const harness = yield* AdapterHarness.open(adapter, {
@@ -408,6 +412,9 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    ...(options.sideChatParentThreadId === undefined
+      ? {}
+      : { runtimePolicy: { sideChatParentThreadId: options.sideChatParentThreadId } }),
     initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
@@ -1074,6 +1081,18 @@ describe("AcpAdapter", () => {
     assert.include(text, `<user_request>\n${request}\n</user_request>`);
     assert.include(blocks[1]?.text ?? "", "<runtime_info>");
   };
+  const SIDE_CHAT_PARENT = ThreadId.make("thread-acp-side-chat-parent");
+  // A compaction summary can drop the side chat note, so it rides with the reinjected instructions.
+  const assertReinjectedSideChat = (
+    blocks: ReadonlyArray<{ type: "text"; text: string }>,
+    request: string,
+  ) => {
+    assertReinjectedInstructions(blocks, request);
+    assert.match(
+      blocks[1]?.text ?? "",
+      new RegExp(`<side_chat>[\\s\\S]*main thread ${SIDE_CHAT_PARENT}[\\s\\S]*</side_chat>`),
+    );
+  };
 
   it.effect.each(["cancelled", "error"] as const)(
     "reinjects ACP instructions after protocol compaction, during reinjection, prompt preparation, or while idle (%s)",
@@ -1099,6 +1118,7 @@ describe("AcpAdapter", () => {
         const acp = yield* openAcpHarness({
           instanceId,
           threadId,
+          sideChatParentThreadId: SIDE_CHAT_PARENT,
           flavor: {
             supportsCompaction: true,
             rewriteUserText: (text) =>
@@ -1139,8 +1159,8 @@ describe("AcpAdapter", () => {
         const expectedStatus = stopReason === "cancelled" ? "cancelled" : "failed";
 
         nextStop = stopReason;
-        assertReinjectedInstructions(yield* runTurn("Start work.", expectedStatus), "Start work.");
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(yield* runTurn("Start work.", expectedStatus), "Start work.");
+        assertReinjectedSideChat(
           yield* runTurn("Continue until context compacts."),
           "Continue until context compacts.",
         );
@@ -1148,18 +1168,18 @@ describe("AcpAdapter", () => {
           yield* runTurn("  /repro-skill"),
           stopReason === "error" ? "/repro-skill" : "  /repro-skill",
         );
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after compaction."),
           "Continue after compaction.",
         );
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after the second compaction."),
           "Continue after the second compaction.",
         );
         assertPlain(yield* runTurn("Finish work."), "Finish work.");
 
         yield* acp.controller().emitSessionUpdate(u.compact("compact-idle", "completed"));
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after idle compaction."),
           "Continue after idle compaction.",
         );
@@ -1185,7 +1205,7 @@ describe("AcpAdapter", () => {
           type: "session.compaction_complete",
           data: copilotCompaction,
         });
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after Copilot compaction."),
           "Continue after Copilot compaction.",
         );
@@ -1194,7 +1214,7 @@ describe("AcpAdapter", () => {
           type: "session.compaction_complete",
           data: { success: true, trigger: "threshold" },
         });
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after legacy Copilot compaction."),
           "Continue after legacy Copilot compaction.",
         );
@@ -1209,19 +1229,19 @@ describe("AcpAdapter", () => {
           "Continue after child compaction.",
         );
         yield* runTurn("End this turn while compaction is still running.");
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after the turn ended mid-compaction."),
           "Continue after the turn ended mid-compaction.",
         );
         yield* acp.controller().emitSessionUpdate(u.compact("compact-13", "completed"));
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after the compaction really finished."),
           "Continue after the compaction really finished.",
         );
         duringNextPrep = acp
           .controller()
           .emitSessionUpdate(u.compact("compact-while-preparing", "completed"));
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after a compaction during prompt preparation."),
           "Continue after a compaction during prompt preparation.",
         );
@@ -1233,11 +1253,11 @@ describe("AcpAdapter", () => {
           .controller()
           .emitSessionUpdate(u.compact("compact-before-undelivered-prompt", "completed"));
         nextStop = stopReason;
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Do not retain this prompt.", expectedStatus),
           "Do not retain this prompt.",
         );
-        assertReinjectedInstructions(
+        assertReinjectedSideChat(
           yield* runTurn("Continue after the undelivered prompt."),
           "Continue after the undelivered prompt.",
         );

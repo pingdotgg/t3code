@@ -211,7 +211,10 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
-import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildSideChatInstructions,
+  buildWorkspaceInstructions,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   CODEX_DRIVER_KIND,
@@ -1035,12 +1038,30 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
             },
           )
         : undefined;
-    // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
+    // Their own entries, so the folder list and side chat note reach the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
+    const sideChatInstructions = buildSideChatInstructions(input.runtimePolicy);
     const workspaceContext =
-      workspaceInstructions === ""
+      workspaceInstructions === "" && sideChatInstructions === ""
         ? undefined
-        : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
+        : {
+            ...(workspaceInstructions === ""
+              ? {}
+              : {
+                  t3_code_workspace: {
+                    kind: "application" as const,
+                    value: workspaceInstructions,
+                  },
+                }),
+            ...(sideChatInstructions === ""
+              ? {}
+              : {
+                  t3_code_side_chat: {
+                    kind: "application" as const,
+                    value: sideChatInstructions,
+                  },
+                }),
+          };
     const additionalContext =
       t3Context === undefined &&
       workspaceContext === undefined &&

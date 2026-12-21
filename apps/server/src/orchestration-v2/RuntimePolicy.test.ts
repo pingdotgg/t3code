@@ -223,6 +223,26 @@ it.effect("resolves the checkpoint root without walking the workspace until turn
   }).pipe(Effect.provide(layerWithPolicy(undefined, { workspaceFolders })));
 });
 
+it.effect("names a side chat's main thread so adapters can keep it past a compaction", () =>
+  Effect.gen(function* () {
+    const policy = yield* RuntimePolicy.RuntimePolicyV2;
+    const thread = makeThread({ now: yield* DateTime.now, worktreePath: null });
+    const parentThreadId = ThreadId.make("thread:runtime-policy-parent");
+    const sideChat = {
+      ...thread,
+      lineage: { ...thread.lineage, parentThreadId, sideChat: true },
+    };
+    const fork = { ...thread, lineage: { ...thread.lineage, parentThreadId } };
+    assert.equal(
+      (yield* policy.resolve({ thread: sideChat, modelSelection })).sideChatParentThreadId,
+      parentThreadId,
+    );
+    assert.isUndefined(
+      (yield* policy.resolve({ thread: fork, modelSelection })).sideChatParentThreadId,
+    );
+  }).pipe(Effect.provide(layerWithPolicy(undefined))),
+);
+
 it.effect(
   "hands a turn its checkout's forge variables, kept secret until an adapter reads them",
   () => {

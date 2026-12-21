@@ -616,6 +616,7 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
         folders: [{ name: "api", path: "/repos/api", isGitRepository: true }],
         extraRoots: ["/repos/api"],
       },
+      sideChatParentThreadId: ThreadId.make("thread-main"),
       attachmentsDir: "/attachments",
       settings: {
         ...AUTO_COMPACT_CLAUDE_SETTINGS,
@@ -635,6 +636,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.include(
       (options.systemPrompt as { readonly append?: string }).append,
       "- api (Git repository): /repos/api\n</workspace_folders>",
+    );
+    // The system prompt survives a compaction, so a side chat keeps its main thread.
+    assert.include(
+      (options.systemPrompt as { readonly append?: string }).append,
+      "side chat beside the main thread thread-main",
     );
     assert.deepEqual(options.plugins, [
       { type: "local", path: "./a" },

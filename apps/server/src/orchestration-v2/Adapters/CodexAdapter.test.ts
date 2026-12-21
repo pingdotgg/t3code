@@ -294,6 +294,24 @@ describe("CodexAdapter runtime policy", () => {
         autoAcceptEdits.additionalContext?.["t3_code_workspace"]?.value,
         "- api (Git repository): /work/api",
       );
+      // A side chat's main thread reaches the model on every turn, so compaction cannot drop it.
+      const sideChat = yield* CodexAdapter.buildCodexTurnStartParams({
+        nativeThreadId: "native-side-chat",
+        codexInput: [{ type: "text", text: "test" }],
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/work/app",
+          sideChatParentThreadId: ThreadId.make("thread-main"),
+        },
+        modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+        hasT3Mcp: false,
+      });
+      assert.deepEqual(Object.keys(sideChat.additionalContext ?? {}), ["t3_code_side_chat"]);
+      assert.include(
+        sideChat.additionalContext?.["t3_code_side_chat"]?.value,
+        "side chat beside the main thread thread-main",
+      );
     }),
   );
 

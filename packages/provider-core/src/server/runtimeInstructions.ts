@@ -24,8 +24,10 @@ export function buildRuntimeInstructions(runtime: {
   readonly reasoningEffort?: string | undefined;
   /** False when the session's system prompt already carries the linking instructions. */
   readonly pullRequestLinking?: boolean;
-  /** Adds the folder list of a multi-folder thread. */
-  readonly runtimePolicy?: Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace"> | undefined;
+  /** Adds the folder list of a multi-folder thread and a side chat's main thread. */
+  readonly runtimePolicy?:
+    | Pick<ProviderAdapterRuntimePolicy, "cwd" | "workspace" | "sideChatParentThreadId">
+    | undefined;
 }): string {
   const harness = toSingleLine(runtime.harness);
   const model = toSingleLine(runtime.model ?? "");
@@ -40,11 +42,28 @@ export function buildRuntimeInstructions(runtime: {
   const feedback = feedbackLine ? `\n${feedbackLine}` : "";
   const workspace =
     runtime.runtimePolicy === undefined ? "" : buildWorkspaceInstructions(runtime.runtimePolicy);
+  const sideChat =
+    runtime.runtimePolicy === undefined ? "" : buildSideChatInstructions(runtime.runtimePolicy);
   const linked =
     runtime.pullRequestLinking === false
       ? runtimeInfo
       : `${runtimeInfo}\n\n${PULL_REQUEST_LINKING_INSTRUCTIONS}`;
-  return [linked + feedback, ...(workspace === "" ? [] : [workspace])].join("\n\n");
+  return [linked + feedback, workspace, sideChat].filter((part) => part !== "").join("\n\n");
+}
+
+/**
+ * Names a side chat's main thread. It rides with the runtime instructions, which adapters keep in
+ * the system prompt or send again after a compaction, so a compaction summary cannot erase it.
+ */
+export function buildSideChatInstructions(
+  runtimePolicy: Pick<ProviderAdapterRuntimePolicy, "sideChatParentThreadId">,
+): string {
+  const parent = runtimePolicy.sideChatParentThreadId;
+  if (parent === undefined) return "";
+  const id = toSingleLine(parent).replaceAll(/[<>`]/g, "");
+  return `<side_chat>
+You are in a side chat beside the main thread ${id}, not the main thread itself. Answer the user's questions here; do not continue or redo the main thread's task. To see or reach the main thread, use t3_thread_read or t3_thread_send on thread ${id}.
+</side_chat>`;
 }
 
 const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);

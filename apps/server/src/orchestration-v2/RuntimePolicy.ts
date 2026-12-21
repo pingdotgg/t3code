@@ -187,6 +187,9 @@ export const layerFromProjectStore: Layer.Layer<
           interactionMode: input.thread.interactionMode,
           cwd,
           ...(maxRuntimeMode === undefined ? {} : { maxRuntimeMode }),
+          ...(input.thread.lineage.sideChat === true && input.thread.lineage.parentThreadId !== null
+            ? { sideChatParentThreadId: input.thread.lineage.parentThreadId }
+            : {}),
         };
         if (input.includeWorkspace === false)
           return ProviderAdapter.ProviderAdapterRuntimePolicy.make(policy);

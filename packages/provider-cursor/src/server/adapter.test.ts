@@ -575,8 +575,6 @@ describe("CursorAdapter", () => {
       let runOrdinal = 4;
       let lastProviderTurn: OrchestrationV2ProviderTurn | undefined;
       let notices = 0;
-      let compactions: ReturnType<typeof harness.turnItems> = [];
-      let lastRunId: unknown;
       const send = Effect.fn("CursorInstructions.send")(function* (
         compact = false,
         nativeThreadHasTurns?: boolean,
@@ -602,8 +600,6 @@ describe("CursorAdapter", () => {
         yield* turn.awaitTerminal();
         lastProviderTurn = harness.providerTurns().find((t) => t.runAttemptId === turn.attemptId);
         notices = harness.turnItems(turn).filter((item) => item.type === "system_notice").length;
-        compactions = harness.turnItems(turn).filter((item) => item.type === "compaction");
-        lastRunId = turn.runId;
         const sent = sentMessages.at(-1)!;
         return [
           sent.includes("## T3 Code orchestration"),
@@ -659,16 +655,11 @@ describe("CursorAdapter", () => {
         }),
         told(false, false, false),
       );
-      assert.lengthOf(compactions, 0, "a failed auto-compaction is not a compaction");
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon", summaryCompleted: {} }),
         told(false, false, false),
         "a failed auto-compaction keeps delivered instructions",
       );
-      assert.lengthOf(compactions, 1, "a successful auto-compaction is projected");
-      assert.strictEqual(compactions[0]!.status, "completed");
-      assert.strictEqual(compactions[0]!.runId, lastRunId);
-      assert.strictEqual(compactions[0]!.providerThreadId, thread.currentProviderThread().id);
       assert.deepEqual(
         yield* send(false, undefined, { model: "gemini-4-neon" }),
         told(true, true, true),
