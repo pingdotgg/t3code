@@ -581,10 +581,18 @@ export const make = Effect.gen(function* () {
           Effect.catchCauseIf(
             (cause) => !Cause.hasInterruptsOnly(cause),
             (cause) =>
-              Effect.logWarning("thread branch pull request lookup failed", {
-                threadIds: group.map((thread) => thread.id),
-                cause: Cause.pretty(cause),
-              }).pipe(Effect.tap(() => Effect.sync(() => failBackfill(group)))),
+              Effect.gen(function* () {
+                yield* Effect.logWarning("thread branch pull request lookup failed", {
+                  threadIds: group.map((thread) => thread.id),
+                  cause: Cause.pretty(cause),
+                });
+                const host = hosts.get(group[0]!.projectId);
+                if (host !== undefined && (yield* host.isPaused)) {
+                  if (scheduledLookups.has(key)) noPullRequestRechecks.skip(key);
+                  return;
+                }
+                failBackfill(group);
+              }),
           ),
         ),
       // Batch concurrent branch lookups into one GitHub GraphQL document.
