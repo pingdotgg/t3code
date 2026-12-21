@@ -1,116 +1,122 @@
+import { EnvironmentId, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
 import { Router } from "effect/ui";
-import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
-import { EnvironmentId, ServerProvider } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
+import * as Layer from "effect/Layer";
 
-import { AppNoDeps } from "./components/App.ts";
-import { AppRoute } from "./routes.ts";
-import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.ts";
-import * as LayersFixtures from "./services/layers.test-fixtures.ts";
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { openedTabs } from "../testkit/FakeBrowser.ts";
+import { provider } from "../testkit/FakeServer.ts";
+import {
+  makePlayApp,
+  PlayServers,
+  type PlayAppOptions,
+  type PlayHost,
+} from "../testkit/PlayApp.ts";
 
-const makeTestLayer = (url: string) => LayersFixtures.makeTest({ url });
+const readyClaude = provider({ instanceId: "claudeAgent", displayName: "Claude" });
 
-const readyClaude = Schema.decodeSync(ServerProvider)({
+const missingClaude = provider({
   instanceId: "claudeAgent",
-  driver: "claudeAgent",
-  enabled: true,
-  installed: true,
-  version: "2.0.0",
-  status: "ready",
-  auth: { status: "authenticated" },
-  checkedAt: "2026-11-26T12:00:00.000Z",
-  models: [],
+  displayName: "Claude",
+  installed: false,
+  version: null,
+  status: "error",
+  auth: { status: "unknown" },
+  setup: { canInstall: true, canAuthenticate: true },
 });
+
+const welcomeApp = (
+  url: string,
+  providers: ReadonlyArray<ServerProvider>,
+  primary: Omit<PlayHost, "environmentId"> = {},
+  options: PlayAppOptions = {},
+) =>
+  Layer.mergeAll(
+    makePlayApp({
+      url,
+      ...options,
+      primary: {
+        serverConfig: { providers },
+        projects: {
+          agentSessions: [
+            {
+              path: "/Users/memory/code/t3code",
+              title: "t3code",
+              sources: ["claudeAgent"],
+              threadCount: 12,
+              lastActiveAt: "2026-11-25T10:00:00.000Z",
+            },
+          ],
+        },
+        ...primary,
+      },
+    }),
+    TestGlobalEvents.layer,
+  );
 
 it.effect("welcome reads no agent history until asked, then lists the projects it found", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const server = (yield* PlayServers).primary;
 
     yield* play.expect(Locator.text("Bring in your projects")).toExist();
     yield* play.expect(HtmlLocator.role("button", { name: /Review all/ })).toBeAbsent();
+    assert.strictEqual(server.projects.agentSessionScans.length, 0);
     yield* play.click(HtmlLocator.role("button", { name: "Find my projects" }));
     yield* play.click(HtmlLocator.role("button", { name: /Review all/ }));
     yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
-  }).pipe(
-    Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/welcome" },
-        OnboardingApiFixtures.makeMemory({
-          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
-          welcome: {
-            ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
-            providers: [readyClaude],
-          },
-        }),
-      ),
-    ),
-  ),
+    assert.strictEqual(
+      server.host.serverConfig.settings.providerInstances[ProviderInstanceId.make("claudeAgent")]
+        ?.usageAccess,
+      "allowed",
+    );
+  }).pipe(Effect.provide(welcomeApp("/welcome", [readyClaude]))),
 );
-
-const welcomeWithClaude = (url: string) =>
-  LayersFixtures.makeTestWith(
-    { url },
-    OnboardingApiFixtures.makeMemory({
-      ...OnboardingApiFixtures.defaultOnboardingMemoryState,
-      welcome: {
-        ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
-        providers: [readyClaude],
-      },
-    }),
-  );
 
 it.effect("Settings' import link opens welcome reviewing this computer's projects", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
-  }).pipe(Effect.provide(welcomeWithClaude("/welcome#projects:local"))),
+  }).pipe(Effect.provide(welcomeApp("/welcome#projects:local", [readyClaude]))),
 );
 
 it.effect("an import link for another computer leaves welcome instead of using this one", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
+    yield* play.expect(HtmlLocator.role("complementary", { name: "Sidebar" })).toExist();
     yield* play.expect(Locator.text("Set up your agents")).toBeAbsent();
     assert.notMatch(router.location().url, /^\/welcome/);
-  }).pipe(Effect.provide(welcomeWithClaude("/welcome#projects:elsewhere"))),
+  }).pipe(Effect.provide(welcomeApp("/welcome#projects:elsewhere", [readyClaude]))),
 );
 
 it.effect("a resume link for another known computer sets that computer up, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
-    yield* play.expect(Locator.text("Set up your agents")).toExist();
-    assert.match(router.location().url, /^\/welcome/);
-    // It asks the build box, which this test can't reach, not this computer's ready agent.
-    yield* play.expect(HtmlLocator.role("alert")).toExist();
+    // The build box still needs Claude Code, though this computer's is ready.
+    yield* play.expect(HtmlLocator.role("button", { name: "Set up Claude" })).toExist();
     yield* play.expect(Locator.text("Bring in your projects")).toBeAbsent();
+    assert.match(router.location().url, /^\/welcome/);
   }).pipe(
     Effect.provide(
-      LayersFixtures.makeTestWith(
+      welcomeApp(
+        "/welcome#agents:remote-env",
+        [readyClaude],
+        {},
         {
-          url: "/welcome#agents:remote-env",
-          environments: [
-            LayersFixtures.PRIMARY_MEMORY_ENVIRONMENT,
+          saved: [
             {
               environmentId: EnvironmentId.make("remote-env"),
               label: "Build box",
-              primary: false,
-              phase: "connected",
-              error: null,
-              address: "https://build-box.example",
+              serverConfig: { providers: [missingClaude] },
             },
           ],
         },
-        OnboardingApiFixtures.makeMemory({
-          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
-          welcome: {
-            ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
-            providers: [readyClaude],
-          },
-        }),
       ),
     ),
   ),
@@ -120,26 +126,15 @@ it.effect("welcome without an agent scans nothing and starts", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
     const router = yield* Router.Router;
+    const server = (yield* PlayServers).primary;
 
     yield* play.expect(Locator.text("Set up your agents")).toExist();
     yield* play.expect(Locator.text("Find my projects")).toBeAbsent();
     yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
-    assert.notStrictEqual(router.location().url, "/welcome");
-  }).pipe(Effect.provide(makeTestLayer("/welcome"))),
+    assert.notMatch(router.location().url, /^\/welcome/);
+    assert.strictEqual(server.projects.agentSessionScans.length, 0);
+  }).pipe(Effect.provide(welcomeApp("/welcome", []))),
 );
-
-const missingClaude = Schema.decodeSync(ServerProvider)({
-  instanceId: "claudeAgent",
-  driver: "claudeAgent",
-  enabled: true,
-  installed: false,
-  version: null,
-  status: "error",
-  auth: { status: "unknown" },
-  checkedAt: "2026-11-26T12:00:00.000Z",
-  models: [],
-  setup: { canInstall: true, canAuthenticate: true },
-});
 
 it.effect("welcome installs Claude Code, then signs in with a pasted code (#49783)", () =>
   Effect.gen(function* () {
@@ -149,6 +144,7 @@ it.effect("welcome installs Claude Code, then signs in with a pasted code (#4978
     yield* play.click(HtmlLocator.role("button", { name: "Set up Claude" }));
     yield* play.expect(Locator.text("Installed · 1.0.0")).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Open claude.ai" }));
+    assert.deepStrictEqual(yield* openedTabs, ["https://claude.ai/oauth/authorize?memory=1"]);
     yield* play
       .expect(Locator.text("claude.ai shows a code when you finish. Paste it here."))
       .toExist();
@@ -158,31 +154,29 @@ it.effect("welcome installs Claude Code, then signs in with a pasted code (#4978
     yield* play.expect(Locator.text("Bring in your projects")).toExist();
   }).pipe(
     Effect.provide(
-      LayersFixtures.makeTestWith(
-        { url: "/welcome" },
-        OnboardingApiFixtures.makeMemory({
-          ...OnboardingApiFixtures.defaultOnboardingMemoryState,
-          welcome: {
-            ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
-            providers: [missingClaude],
+      welcomeApp("/welcome", [missingClaude], {
+        providerAuth: {
+          interactions: {
+            claudeAgent: {
+              type: "browser",
+              id: "interaction-1",
+              url: "https://claude.ai/oauth/authorize?memory=1",
+              requiresConsent: false,
+              acceptsCallback: true,
+            },
           },
-        }),
-      ),
+        },
+      }),
     ),
   ),
 );
 
-const failingCodex = Schema.decodeSync(ServerProvider)({
+const failingCodex = provider({
   instanceId: "codex",
-  driver: "codex",
-  enabled: true,
-  installed: true,
+  displayName: "Codex",
   version: "0.51.0",
   status: "error",
   message: "Codex could not start.",
-  auth: { status: "authenticated" },
-  checkedAt: "2026-11-26T12:00:00.000Z",
-  models: [],
 });
 
 it.effect(
@@ -195,18 +189,5 @@ it.effect(
       const url = new URL(router.location().url, "http://localhost");
       assert.strictEqual(url.pathname, "/settings/providers");
       assert.strictEqual(url.searchParams.get("instanceId"), "codex");
-    }).pipe(
-      Effect.provide(
-        LayersFixtures.makeTestWith(
-          { url: "/welcome" },
-          OnboardingApiFixtures.makeMemory({
-            ...OnboardingApiFixtures.defaultOnboardingMemoryState,
-            welcome: {
-              ...OnboardingApiFixtures.defaultOnboardingMemoryState.welcome,
-              providers: [failingCodex],
-            },
-          }),
-        ),
-      ),
-    ),
+    }).pipe(Effect.provide(welcomeApp("/welcome", [failingCodex]))),
 );

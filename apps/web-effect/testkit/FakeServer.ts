@@ -21,6 +21,7 @@ import * as Devices from "./server/Devices.ts";
 import * as Diagnostics from "./server/Diagnostics.ts";
 import * as Issues from "./server/Issues.ts";
 import * as ProviderAuth from "./server/ProviderAuth.ts";
+import * as ProviderInstall from "./server/ProviderInstall.ts";
 import * as Projects from "./server/Projects.ts";
 import * as Workflows from "./server/Workflows.ts";
 import * as Previews from "./server/Previews.ts";
@@ -81,6 +82,7 @@ export interface FakeServerOptions {
   readonly devices?: Devices.DevicesOptions;
   readonly acpRegistry?: AcpRegistry.AcpRegistryOptions;
   readonly providerAuth?: ProviderAuth.ProviderAuthOptions;
+  readonly providerInstall?: ProviderInstall.ProviderInstallOptions;
   readonly diagnostics?: Diagnostics.DiagnosticsOptions;
   readonly connections?: Connections.ConnectionsOptions;
   readonly previews?: Previews.PreviewsOptions;
@@ -220,6 +222,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     devices: Devices.install(ctx, options.devices),
     acpRegistry: AcpRegistry.install(ctx, options.acpRegistry),
     providerAuth: ProviderAuth.install(ctx, options.providerAuth),
+    providerInstall: ProviderInstall.install(ctx, options.providerInstall),
     connections: Connections.install(ctx, options.connections),
     previews: Previews.install(ctx, options.previews),
     usage: Usage.install(ctx, options.usage),

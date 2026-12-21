@@ -56,6 +56,17 @@ class FakeWindow extends EventTarget {
   cancelAnimationFrame(id: number) {
     this.cancelled.add(id);
   }
+  /** Where the tabs the page opened went, in order. */
+  readonly opened: Array<string> = [];
+  // A new tab follows the one link the page clicks in it, as `openInNewTab` navigates one.
+  open() {
+    const opened = this.opened;
+    const link = { href: "", rel: "", click: () => void opened.push(link.href) };
+    return {
+      opener: this as unknown,
+      document: { createElement: () => link, body: { append: () => undefined } },
+    };
+  }
   constructor(
     readonly location: URL,
     readonly localStorage: MemoryStorage,
@@ -112,6 +123,9 @@ export const storedInTab = Effect.sync((): PageStorage => ({
   local: page().localStorage.entries(),
   session: page().sessionStorage.entries(),
 }));
+
+/** Where the tabs the page opened went, in order. */
+export const openedTabs = Effect.sync((): ReadonlyArray<string> => [...page().opened]);
 
 /** Fires `type` on the page, as the browser does (`pagehide` when the tab closes). */
 export const firePageEvent = (type: string) =>

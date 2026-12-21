@@ -56,7 +56,25 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
   answer(ctx.host, WS_METHODS.providerAuthCancel, ({ instanceId }) =>
     set({ ...idle(instanceId), phase: "cancelled" }),
   );
-  return { starts, current: stateOf };
+  // A pasted code or a callback finishes the flow: the provider is signed in and ready.
+  const signedIn = (instanceId: string) => {
+    const { host } = ctx;
+    const providers = host.serverConfig.providers.map((provider) =>
+      provider.instanceId === instanceId
+        ? { ...provider, status: "ready" as const, auth: { status: "authenticated" as const } }
+        : provider,
+    );
+    host.serverConfig = { ...host.serverConfig, providers };
+    host.pushServerConfig({ version: 1, type: "providerStatuses", payload: { providers } });
+    return set({ ...stateOf(instanceId), phase: "succeeded", interaction: null });
+  };
+  const responses = answer(ctx.host, WS_METHODS.providerAuthRespond, ({ instanceId }) =>
+    signedIn(instanceId),
+  );
+  const completions = answer(ctx.host, WS_METHODS.providerAuthComplete, ({ instanceId }) =>
+    signedIn(instanceId),
+  );
+  return { starts, responses, completions, current: stateOf };
 };
 
 export type FakeProviderAuth = ReturnType<typeof install>;

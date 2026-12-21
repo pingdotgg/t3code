@@ -1,4 +1,5 @@
 import {
+  type AgentSessionProjectCandidate,
   type Project,
   ProjectMutationError,
   type OrchestrationProjectShell,
@@ -34,6 +35,8 @@ const projectOf = (row: OrchestrationProjectShell): Project => ({
 export interface ProjectsOptions {
   /** The worktree layout commands a project's t3.json declares, unapproved; none unless set. */
   readonly layoutCommands?: ReadonlyArray<Omit<WorktreeLayoutCommand, "approved">>;
+  /** Folders the agents' session history names; none unless set. */
+  readonly agentSessions?: ReadonlyArray<Omit<AgentSessionProjectCandidate, "alreadyImported">>;
 }
 
 export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsOptions = {}) => {
@@ -96,7 +99,17 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
     }
     return { commands: layoutCommands() };
   });
-  return { mutations, approvals };
+  // A folder is already imported once a project opens it.
+  const agentSessionScans = answer(ctx.host, WS_METHODS.agentSessionsScan, () => ({
+    candidates: (options.agentSessions ?? []).map((candidate) => ({
+      ...candidate,
+      alreadyImported: shell
+        .current()
+        .projects.some((project) => project.workspaceRoot === candidate.path),
+    })),
+    scannedAt: NOW,
+  }));
+  return { mutations, approvals, agentSessionScans };
 };
 
 export type FakeProjects = ReturnType<typeof install>;
