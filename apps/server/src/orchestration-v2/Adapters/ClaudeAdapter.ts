@@ -19,6 +19,7 @@ import {
 } from "@t3tools/shared/toolActivity";
 import { field, text } from "../unknownField.ts";
 import { shouldPrepareBackgroundCompaction } from "../BackgroundCompaction.ts";
+import { makeSideChatContext } from "../ContextHandoffService.ts";
 import { mergeWorkflowAgentMetadata, type WorkflowAgentMetadata } from "../workflowAgentAnswers.ts";
 import {
   initialWorkflowAgentTranscriptCursor,
@@ -2716,6 +2717,7 @@ export function makeClaudeQueryOptions(input: {
   readonly onUserDialog?: ClaudeQueryOptions["onUserDialog"];
   readonly onElicitation?: ClaudeQueryOptions["onElicitation"];
   readonly onStop?: HookCallback;
+  readonly sideChatParentThreadId?: ThreadId;
   readonly supportedDialogKinds?: ClaudeQueryOptions["supportedDialogKinds"];
   readonly allowDangerouslySkipPermissions?: boolean;
   readonly appendSystemPromptFileText?: string;
@@ -2895,9 +2897,33 @@ export function makeClaudeQueryOptions(input: {
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
-    ...(deviceInstructions || browserInstructions || input.onStop !== undefined
+    ...(deviceInstructions ||
+    browserInstructions ||
+    input.sideChatParentThreadId !== undefined ||
+    input.onStop !== undefined
       ? {
           hooks: {
+            ...(input.sideChatParentThreadId === undefined
+              ? {}
+              : {
+                  SessionStart: [
+                    {
+                      matcher: "compact",
+                      hooks: [
+                        () =>
+                          Promise.resolve({
+                            hookSpecificOutput: {
+                              hookEventName: "SessionStart",
+                              additionalContext: makeSideChatContext({
+                                parentThreadId: input.sideChatParentThreadId!,
+                                digest: [],
+                              }),
+                            },
+                          }),
+                      ],
+                    },
+                  ],
+                }),
             ...(deviceInstructions || browserInstructions
               ? {
                   SubagentStart: [
@@ -15764,6 +15790,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             onUserDialog,
             onElicitation,
             onStop,
+            ...(turnInput.appThread.lineage.sideChat === true &&
+            turnInput.appThread.lineage.parentThreadId !== null
+              ? { sideChatParentThreadId: turnInput.appThread.lineage.parentThreadId }
+              : {}),
             supportedDialogKinds: ["resume_return"],
             ...(appendSystemPromptFileText === undefined ? {} : { appendSystemPromptFileText }),
             ...(toolSearchOverride === undefined ? {} : { toolSearchOverride }),

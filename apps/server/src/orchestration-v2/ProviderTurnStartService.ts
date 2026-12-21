@@ -3013,6 +3013,54 @@ export const layer: Layer.Layer<
           (attachment, index, all) =>
             all.findIndex((other) => other.id === attachment.id) === index,
         );
+      const sideChatCompactions =
+        activeSideChatHandoffs.length > 0 &&
+        sideChatHandoff === undefined &&
+        run.freshContext !== true &&
+        contextBoundary === 0
+          ? (yield* projectionStore.getThreadRecords(threadId, ["turnItems"], {
+              turnItemTypes: ["compaction"],
+              turnItemStatuses: ["completed"],
+            })).turnItems
+          : [];
+      const compactionRunOrdinals =
+        sideChatCompactions.length === 0
+          ? undefined
+          : new Map(
+              (yield* fullTurnRecords).runs.flatMap((source) =>
+                source.status === "rolled_back" ||
+                source.freshContext === true ||
+                source.ordinal > run.ordinal
+                  ? []
+                  : [[source.id, source.ordinal] as const],
+              ),
+            );
+      // Native IDs are only unique within one provider thread.
+      const sideChatDeliveredToTarget = (
+        handoff: OrchestrationV2ContextHandoff,
+        targetThread: OrchestrationV2ProviderThread,
+      ) =>
+        handoff.toProviderThreadId === targetThread.id &&
+        handoff.delivery !== undefined &&
+        handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
+      const sideChatCompactedSinceDelivery = (
+        handoff: OrchestrationV2ContextHandoff,
+        targetThread: OrchestrationV2ProviderThread,
+      ) => {
+        if (compactionRunOrdinals === undefined || handoff.delivery === undefined) return false;
+        const delivered =
+          handoff.delivery.runId === undefined
+            ? undefined
+            : compactionRunOrdinals.get(handoff.delivery.runId);
+        return sideChatCompactions.some((item) => {
+          if (item.providerThreadId !== targetThread.id || item.runId === null) return false;
+          const compacted = compactionRunOrdinals.get(item.runId);
+          if (compacted === undefined) return false;
+          if (delivered === undefined) return true;
+          // Background compaction runs before the prompt (providerTurnId === null), in-turn after.
+          return item.providerTurnId === null ? compacted > delivered : compacted >= delivered;
+        });
+      };
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
@@ -3020,15 +3068,12 @@ export const layer: Layer.Layer<
         const hasFullSummary = effectiveHandoffs.some(
           (handoff) => handoff.strategy === "full_thread_summary",
         );
-        // Native IDs are only unique within one provider thread.
-        const deliveredToTarget = (handoff: OrchestrationV2ContextHandoff) =>
-          handoff.toProviderThreadId === targetThread.id &&
-          handoff.delivery !== undefined &&
-          handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
-        return activeSideChatHandoffs.find(
-          (handoff) =>
-            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
-        );
+        return activeSideChatHandoffs.find((handoff) => {
+          const delivered = sideChatDeliveredToTarget(handoff, targetThread);
+          return delivered
+            ? sideChatCompactedSinceDelivery(handoff, targetThread)
+            : hasFullSummary || isForkHistoryOfRewoundRun(handoff);
+        });
       };
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
@@ -3306,24 +3351,36 @@ export const layer: Layer.Layer<
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
           const start = compact ? session.compactThread! : session.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
+          const framingOnlySideChat =
+            activeSideChatHandoff !== undefined &&
+            sideChatDeliveredToTarget(activeSideChatHandoff, targetThread);
           const pendingSideChatHandoff =
             activeSideChatHandoff === undefined
               ? undefined
-              : {
-                  ...Struct.omit(activeSideChatHandoff, ["delivery"]),
-                  targetRunId: run.id,
-                  toProviderThreadId: targetThread.id,
-                };
+              : framingOnlySideChat
+                ? activeSideChatHandoff
+                : {
+                    ...Struct.omit(activeSideChatHandoff, ["delivery"]),
+                    targetRunId: run.id,
+                    toProviderThreadId: targetThread.id,
+                  };
           // A handoff an earlier session took goes back to pending until this session takes it.
           const redeliveredSideChatHandoff =
-            activeSideChatHandoff?.delivery === undefined ? undefined : pendingSideChatHandoff;
+            framingOnlySideChat || activeSideChatHandoff?.delivery === undefined
+              ? undefined
+              : pendingSideChatHandoff;
           const deferSideChatContext =
             activeSideChatHandoff !== undefined && (compact || slashCommand);
           // Like history, the side chat context waits for a turn that sends a prompt.
           const sideChatContext =
             activeSideChatHandoff === undefined || deferSideChatContext
               ? ""
-              : activeSideChatHandoff.summaryText;
+              : framingOnlySideChat && projection.thread.lineage.parentThreadId !== null
+                ? ContextHandoffService.makeSideChatContext({
+                    parentThreadId: projection.thread.lineage.parentThreadId,
+                    digest: [],
+                  })
+                : activeSideChatHandoff.summaryText;
           // Record inline handoffs before startTurn so an immediate dropped terminal can restore them.
           inlineDeliveredHandoffs = [
             ...delivery.inlineHandoffs.map((handoff) =>
