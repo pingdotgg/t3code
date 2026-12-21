@@ -624,6 +624,15 @@ it("reads a path that is a link's label as written, since the label shows as the
   expect(readAloudText('<a href="https://example.com">/tmp/a.ts</a> and /tmp/b.ts', false)).toBe(
     "/tmp/a.ts and b.ts.",
   );
+  expect(readAloudText('<!--><a href="x">/tmp/a.ts\n\n/tmp/b.ts', false)).toBe("/tmp/b.ts.");
+  expect(readAloudText('<!---><a href="x">/tmp/a.ts\n\n/tmp/b.ts', false)).toBe("/tmp/b.ts.");
+  expect(readAloudText('<a href="x"><a><a></a> /tmp/a.ts', false)).toBe("a.ts.");
+  expect(readAloudText("<a>one [two](https://example.com) /tmp/a.ts</a> /tmp/b.ts", false)).toBe(
+    "one two a.ts b.ts.",
+  );
+  expect(readAloudText('<a><a href="x">/tmp/a.ts</a> /tmp/b.ts</a> /tmp/c.ts', false)).toBe(
+    "/tmp/a.ts b.ts c.ts.",
+  );
 });
 
 it("reads a drive path in prose as a file only where the host shows it as one", () => {

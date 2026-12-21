@@ -6,7 +6,8 @@ interface RawHtmlAnchorNode {
 }
 
 // Whole tags, attributes, and comments, so closing-anchor text inside them never counts as a tag.
-const RAW_HTML_TAG_PATTERN = /<!--[\s\S]*?(?:-->|$)|<\/?[A-Za-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
+const RAW_HTML_TAG_PATTERN =
+  /<!--(?:>|->|[\s\S]*?(?:-->|$))|<\/?[A-Za-z](?:[^"'<>]|"[^"]*"|'[^']*')*>/g;
 
 /**
  * Follows raw anchors the way the browser will: a bare `<a>` that never closes stays text, and
@@ -16,14 +17,10 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
   return (tree: RawHtmlAnchorNode) => {
     const anchors: Array<RawHtmlAnchorNode | null> = [];
     const anchorAt = new Map<RawHtmlAnchorNode, RawHtmlAnchorNode | null>();
-    // A bare `<a>` opened in an attributed anchor closes it only if the bare one closes too.
-    const nested = new Set<RawHtmlAnchorNode>();
     const bare = new Set<RawHtmlAnchorNode>();
-    // An attributed anchor closes the open attributed one; bare anchors inside it stay text.
-    const closeAttributed = () => {
-      const outer = anchors.lastIndexOf(null);
-      if (outer < 0) return;
-      for (const anchor of anchors.splice(outer)) if (anchor) bare.add(anchor);
+    // A replacement anchor or link closes open anchors; unclosed bare ones stay text.
+    const closeAnchors = () => {
+      for (const anchor of anchors.splice(0)) if (anchor) bare.add(anchor);
     };
     let rawTextTag: string | undefined;
     const visit = (node: RawHtmlAnchorNode) => {
@@ -52,16 +49,14 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
             rawTextTag = opening;
           } else if (opening === "a") {
             const isBare = node.value === tag && /^<a\s*\/?>$/i.test(tag);
-            if (!isBare) closeAttributed();
-            else if (anchors.at(-1) === null) nested.add(node);
+            if (!isBare || anchors[0] !== null) closeAnchors();
             anchors.push(isBare ? node : null);
           } else if (closing === "a") {
-            const anchor = anchors.pop();
-            if (anchor && nested.has(anchor)) anchors.pop();
+            if (anchors.pop()) closeAnchors();
           }
         }
       } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
-        anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
+        anchorAt.set(node, rawTextTag || anchors[0] === null ? null : anchors.at(-1)!);
       }
       // Markdown links render as anchors: they close raw ones, including any opened in their label.
       // The linker skips their labels.
@@ -70,14 +65,14 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
         node.type === "linkReference" ||
         node.type === "footnoteReference" ||
         node.tagName === "a";
-      if (link && !rawTextTag) closeAttributed();
+      if (link && !rawTextTag) closeAnchors();
       if (link && rawType === "html") return;
       node.children?.forEach(visit);
-      if (link && !rawTextTag) closeAttributed();
+      if (link && !rawTextTag) closeAnchors();
     };
 
     visit(tree);
-    for (const anchor of anchors) if (anchor) bare.add(anchor);
+    closeAnchors();
     return {
       bare,
       insideAnchor: (node: RawHtmlAnchorNode) =>

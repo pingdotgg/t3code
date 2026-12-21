@@ -710,6 +710,26 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "https://example.com",
       "/Users/me/app.ts:42",
     ]);
+    expect(links('<!--><a href="x">/tmp/a.ts\n\n/tmp/b.ts')).toEqual([]);
+    expect(links('<!---><a href="x">/tmp/a.ts\n\n/tmp/b.ts')).toEqual([]);
+    expect(links('<!--><a href="x">one</a> -->\n\n/tmp/a.ts')).toEqual(["/tmp/a.ts"]);
+    expect(links('<!---><a href="x">one</a> -->\n\n/tmp/a.ts')).toEqual(["/tmp/a.ts"]);
+    expect(links('<!-- <a href="x"> -->\n\n/tmp/a.ts')).toEqual(["/tmp/a.ts"]);
+    expect(links('<a href="x"><a><a></a> /tmp/a.ts')).toEqual(["/tmp/a.ts"]);
+    expect(links('<a href="x"><a><a><a></a> /tmp/a.ts')).toEqual(["/tmp/a.ts"]);
+    expect(links("<a><a> /tmp/a.ts </a> /tmp/b.ts </a> /tmp/c.ts")).toEqual([
+      "/tmp/b.ts",
+      "/tmp/c.ts",
+    ]);
+    expect(links("<a>one [two](https://example.com) /tmp/a.ts</a> /tmp/b.ts")).toEqual([
+      "https://example.com",
+      "/tmp/a.ts",
+      "/tmp/b.ts",
+    ]);
+    expect(links('<a><a href="x">/tmp/a.ts</a> /tmp/b.ts</a> /tmp/c.ts')).toEqual([
+      "/tmp/b.ts",
+      "/tmp/c.ts",
+    ]);
     expect(
       links("Config lives in /Users/me/Library/Application Support/T3 Code/settings.json now."),
     ).toEqual([]);
