@@ -8,6 +8,7 @@ import {
   parseVsCodeThemeFile,
   resolveThemeLabelCollisions,
 } from "./vscodeThemeImport.ts";
+import { isThemeId, themeIdFromName } from "./themeFile.ts";
 
 function asHex(value: string): string {
   const hex = themeColorToHex(value);
@@ -228,6 +229,46 @@ describe("VS Code theme import", () => {
     ]);
     expect(pairLabels("(Light)", "(Dark)")).toEqual(["(Light)", "(Dark)"]);
     expect(pairLabels("- Custom", "- Custom")).toEqual(["- Custom", "- Custom"]);
+  });
+
+  it("pairs non-Latin names case-insensitively and leaves non-alphanumeric bases unpaired", () => {
+    const make = (name: string, type: "light" | "dark") =>
+      parseVsCodeThemeFile({
+        name,
+        type,
+        colors: {
+          "editor.background": type === "dark" ? "#101014" : "#fdfdfd",
+          "editor.foreground": type === "dark" ? "#e6e6e6" : "#1f1f1f",
+        },
+      });
+    const paired = pairVsCodeThemes([
+      make("桜-light", "light"),
+      make("桜-dark", "dark"),
+      make("海 Light", "light"),
+      make("海 Dark", "dark"),
+      make("Москва Light", "light"),
+      make("москва Dark", "dark"),
+    ]);
+
+    expect(paired.map((theme) => theme.label)).toEqual(["桜", "海", "Москва"]);
+    for (const theme of paired) {
+      expect(theme.id).toBe(themeIdFromName(theme.label));
+      expect(isThemeId(theme.id)).toBe(true);
+      expect(getThemeColorsForMode(theme, "light")).not.toBeNull();
+      expect(getThemeColorsForMode(theme, "dark")).not.toBeNull();
+    }
+    expect(new Set(paired.map((theme) => theme.id)).size).toBe(paired.length);
+
+    expect(
+      pairVsCodeThemes([
+        make("*** Light", "light"),
+        make("*** Dark", "dark"),
+        make("Light", "light"),
+        make("Dark", "dark"),
+        make("\u0301 Light", "light"),
+        make("\u0301 Dark", "dark"),
+      ]).map((theme) => theme.label),
+    ).toEqual(["*** Light", "*** Dark", "Light", "Dark", "\u0301 Light", "\u0301 Dark"]);
   });
 
   it("tells same-named variants apart by their file names", () => {

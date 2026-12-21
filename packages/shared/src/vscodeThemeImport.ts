@@ -524,22 +524,23 @@ export function pairVsCodeThemes(
       .replace(/^[\s\-–—:/|·•]+|[\s\-–—:/|·•]+$/g, "");
   };
 
-  type Group = { light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
+  type Group = { label: string; light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
   const groups = new Map<string, Group>();
   const passthrough: Array<{ theme: ThemeDefinition; order: number }> = [];
   themes.forEach((theme, order) => {
     const key = stripAppearance(theme.label);
-    if (getThemeModes(theme).length !== 1 || key === theme.label || !/[a-z0-9]/i.test(key)) {
+    if (getThemeModes(theme).length !== 1 || key === theme.label || !/[\p{L}\p{N}]/u.test(key)) {
       passthrough.push({ theme, order });
       return;
     }
-    const group = groups.get(key) ?? { light: [], dark: [], order };
+    const groupKey = key.toLowerCase();
+    const group = groups.get(groupKey) ?? { label: key, light: [], dark: [], order };
     group[theme.appearance].push(theme);
-    groups.set(key, group);
+    groups.set(groupKey, group);
   });
 
   const paired: Array<{ theme: ThemeDefinition; order: number }> = [];
-  for (const [key, group] of groups) {
+  for (const group of groups.values()) {
     const [light] = group.light;
     const [dark] = group.dark;
     // A theme carries one stylesheet for both modes, so conflicting CSS stays as two themes.
@@ -551,7 +552,7 @@ export function pairVsCodeThemes(
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
-        const generatedId = themeIdFromName(key);
+        const generatedId = themeIdFromName(group.label);
         paired.push({
           order: group.order,
           theme: parseThemeFile({
@@ -561,7 +562,7 @@ export function pairVsCodeThemes(
               : isReservedThemeId(generatedId)
                 ? { id: `${generatedId}-vscode` }
                 : {}),
-            name: key,
+            name: group.label,
             appearance: "light",
             colors: light.colors,
             variants: { dark: dark.colors },
