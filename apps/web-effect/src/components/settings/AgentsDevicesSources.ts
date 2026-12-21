@@ -2122,6 +2122,13 @@ const targetsOf = (queries: {
   readonly targets: AsyncResult.AsyncResult<ReadonlyArray<DeviceCheckTarget>, never>;
 }) => (AsyncResult.isSuccess(queries.targets) ? queries.targets.value : []);
 
+// Sorted, so a reconnect in another order keys the same query.
+const connectedTargetIds = (queries: Parameters<typeof targetsOf>[0]) =>
+  targetsOf(queries)
+    .filter((target) => target.connected)
+    .map((target) => target.environmentId)
+    .toSorted();
+
 const SIMLOCK_CHECKING: Check = {
   ok: false,
   pending: true,
@@ -2334,18 +2341,14 @@ export const AgentsDeviceSources = Html.component({
       query: GetDeviceHostsAcrossEnvironments,
       args: ({ props, queries }) => ({
         environmentId: props.environmentId,
-        connected: targetsOf(queries)
-          .filter((target) => target.connected)
-          .map((target) => target.environmentId),
+        connected: connectedTargetIds(queries),
       }),
     },
     states: {
       query: LiveDeviceStatesAcrossEnvironments,
       args: ({ props, queries }) => ({
         environmentId: props.environmentId,
-        connected: targetsOf(queries)
-          .filter((target) => target.connected)
-          .map((target) => target.environmentId),
+        connected: connectedTargetIds(queries),
       }),
     },
   },
