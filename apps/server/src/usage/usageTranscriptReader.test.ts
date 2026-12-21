@@ -352,6 +352,42 @@ describe("readTranscriptRecords resume", () => {
       [42, 7],
     );
   });
+
+  it("reads concatenated zstd frames and fails closed on truncated frames", async () => {
+    const firstFrame = NodeZlib.zstdCompressSync(claudeLine(1, 5));
+    const secondFrame = NodeZlib.zstdCompressSync(claudeLine(2, 7));
+    const valid = Buffer.concat([firstFrame, secondFrame]);
+    const validPath = NodePath.join(dir, "concatenated.jsonl.zst");
+    await NodeFSP.writeFile(validPath, valid);
+
+    const parsed = await readTranscriptRecords(validPath, TEST_FORMATS.claude);
+    assert.isNotNull(parsed);
+    assert.deepStrictEqual(
+      parsed.records.map((record) => record.totals.outputTokens),
+      [5, 7],
+    );
+
+    const truncatedSingle = NodePath.join(dir, "truncated-single.jsonl.zst");
+    await NodeFSP.writeFile(truncatedSingle, firstFrame.subarray(0, firstFrame.length - 1));
+    assert.isNull(await readTranscriptRecords(truncatedSingle, TEST_FORMATS.claude));
+
+    for (const trim of [1, 5, Math.min(12, secondFrame.length - 2)]) {
+      const truncated = NodePath.join(dir, `truncated-multi-${trim}.jsonl.zst`);
+      await NodeFSP.writeFile(truncated, valid.subarray(0, valid.length - trim));
+      assert.isNull(await readTranscriptRecords(truncated, TEST_FORMATS.claude));
+    }
+
+    for (const trailing of [
+      ["1byte", secondFrame.subarray(0, 1)],
+      ["3bytes", secondFrame.subarray(0, 3)],
+      ["bad-magic", Buffer.from([0xde, 0xad, 0xbe, 0xef])],
+    ] as const) {
+      const [label, suffix] = trailing;
+      const corrupt = NodePath.join(dir, `trailing-${label}.jsonl.zst`);
+      await NodeFSP.writeFile(corrupt, Buffer.concat([firstFrame, suffix]));
+      assert.isNull(await readTranscriptRecords(corrupt, TEST_FORMATS.claude));
+    }
+  });
 });
 
 describe("readPhysicalSourceId", () => {
