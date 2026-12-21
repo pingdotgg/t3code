@@ -805,6 +805,15 @@ describe("findSearchTokenRanges", () => {
     ]);
   });
 
+  it("highlights touching hits as one run, and keeps them apart only when asked", () => {
+    const text = "שלוםעולם";
+    expect(findSearchTokenRanges(text, "שלום עולם")).toEqual([{ start: 0, end: 8 }]);
+    expect(findSearchTokenRanges(text, "שלום עולם", true)).toEqual([
+      { start: 0, end: 4 },
+      { start: 4, end: 8 },
+    ]);
+  });
+
   it("keeps a word's trailing decomposed accent inside its highlight", () => {
     expect(findSearchTokenRanges("Le Cafe\u0301 ouvert", "cafe")).toEqual([{ start: 3, end: 8 }]);
   });

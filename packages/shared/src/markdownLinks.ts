@@ -1,3 +1,9 @@
+// STOP USING SLOPPY WORKAROUNDS AND REGEX BULLSHIT TO FIX PROBLEMS HERE.
+// Use the parser properly, otherwise we'll end up writing a sloppy regex Markdown
+// parser inside our own Markdown plugins.
+
+import type { ElementContent } from "hast";
+import type { PhrasingContent } from "mdast";
 import { decodeString } from "micromark-util-decode-string";
 import type { mediaKindFromPath } from "./mediaPreview.ts";
 import {
@@ -42,7 +48,7 @@ const RELATIVE_FILE_PATH_PATTERN = new RegExp(
 );
 
 // A bare dotfile (`.gitignore`, `.npmrc`) has no name before its only dot.
-const DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{N}_-]*`;
+const DOTFILE_NAME = String.raw`\.[\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*`;
 const DOTFILE_NAME_PATTERN = new RegExp(`^${DOTFILE_NAME}$`, "u");
 
 // No `@` here: `me@example.com` is an address, not a file.
@@ -85,7 +91,7 @@ function isSpacedAbsoluteFilePath(text: string): boolean {
   if (!spaceInFolder && root === "/" && !/^(?:Users|home)[\\/]/.test(body)) return false;
   if (PATH_SEPARATOR_PATTERN.test(body.at(-1) ?? "")) return true;
   const basename = body.split(PATH_SEPARATOR_PATTERN).at(-1) ?? "";
-  return FILE_EXTENSION_PATTERN.test(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
+  return hasExtensionOrIsDotfile(basename) || EXTENSIONLESS_FILE_NAMES.has(basename);
 }
 
 const PATH_SEPARATOR_PATTERN = /[\\/]/;
@@ -93,6 +99,9 @@ const PATH_SEPARATOR_PATTERN = /[\\/]/;
 const ELIDED_PATH_SEGMENT_PATTERN = /(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)/;
 
 const FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
+function hasExtensionOrIsDotfile(basename: string): boolean {
+  return FILE_EXTENSION_PATTERN.test(basename) || DOTFILE_NAME_PATTERN.test(basename);
+}
 const ANY_FILE_EXTENSION_PATTERN = /\.[^./\\]+$/;
 const VERSION_SUFFIX_PATTERN = /\d\.\d[^.]*$/;
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
@@ -177,33 +186,6 @@ const INLINE_FILE_POSITION_PATTERN = String.raw`(?::\d+(?::\d+|-\d+)?|#[Ll]\d+(?
  */
 const INLINE_CODE_SEGMENT_ATOM = String.raw`(?:[\p{L}\p{M}\p{N}._$+@()\[\]-]|${PARAM_MATCHER_ATOM})`;
 
-const inlineCodeFileLinkRegex = (drives: string) =>
-  new RegExp(
-    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
-    "u",
-  );
-
-export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
-const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
-
-/** The inline code file pattern for a host. Only a host that says it cannot open drive paths
- * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
-export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
-  return windowsDrivePaths === false
-    ? INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
-    : INLINE_CODE_FILE_LINK_REGEX;
-}
-
-/** Whether inline code renders as a file link under `fileLink`. That pattern stops at whitespace,
- * so the shared classifier decides paths with spaces. */
-export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
-  if (fileLink.test(code)) return true;
-  if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
-  return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
-}
-
-const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
-
 const GENERIC_HOSTNAME_TLDS = new Set([
   "com",
   "net",
@@ -230,6 +212,41 @@ const GENERIC_HOSTNAME_TLDS = new Set([
   "store",
   "link",
 ]);
+
+// `127.0.0.1:4176` and `example.com:8080` are a host and port, as `looksLikeHostname` decides for
+// web. Spelled out per letter because the source also compiles as ICU, without inline flags.
+const INLINE_CODE_HOST_WITH_POSITION = String.raw`(?!\d+(?:\.\d+)+[:#]|[^.\s:#][^\s:#]*\.(?:${[
+  ...GENERIC_HOSTNAME_TLDS,
+]
+  .map((tld) => [...tld].map((char) => `[${char}${char.toUpperCase()}]`).join(""))
+  .join("|")})[:#])`;
+
+const inlineCodeFileLinkRegex = (drives: string) =>
+  new RegExp(
+    String.raw`^(?!\S*:\/\/|\$[A-Z_][A-Z0-9_]*[\\/])(?:(?:\.{1,2}[\\/]|~(?:\/|\\(?!\$\d))|\/(?:Users|home|tmp|var|etc|opt|mnt|Volumes|private|root|usr|bin|sbin|lib|lib64|srv|dev|proc|sys|run|boot|media|workspace|workspaces)\/${drives})[^\s\x60#?]+(?:#[Ll]\d+(?:[Cc]\d+)?(?:-[Ll]?\d+(?:[Cc]\d+)?)?)?|(?:${INLINE_CODE_SEGMENT_ATOM}+[\\/])+(?:${INLINE_CODE_SEGMENT_ATOM}+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN}?|${INLINE_CODE_HOST_WITH_POSITION}(?:(?:[\p{L}\p{M}\p{N}._$+()\[\]-]|${PARAM_MATCHER_ATOM})+\.[A-Za-z0-9_-]+|${DOTFILE_NAME}|${EXTENSIONLESS_FILE_NAME_PATTERN})${INLINE_FILE_POSITION_PATTERN})$`,
+    "u",
+  );
+
+export const INLINE_CODE_FILE_LINK_REGEX = inlineCodeFileLinkRegex(String.raw`|[A-Za-z]:[\\/]`);
+const INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX = inlineCodeFileLinkRegex("");
+
+/** The inline code file pattern for a host. Only a host that says it cannot open drive paths
+ * (`windowsDrivePaths: false`) drops `C:\x`, which there names a file on another machine. */
+export function inlineCodeFileLinkRegexFor(windowsDrivePaths: boolean | undefined): RegExp {
+  return windowsDrivePaths === false
+    ? INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX
+    : INLINE_CODE_FILE_LINK_REGEX;
+}
+
+/** Whether inline code renders as a file link under `fileLink`. That pattern stops at whitespace,
+ * so the shared classifier decides paths with spaces. */
+export function isInlineCodeFileLink(code: string, fileLink: RegExp): boolean {
+  if (fileLink.test(code)) return true;
+  if (!/\s/.test(code) || inlineCodeFilePathCandidate(code) === null) return false;
+  return fileLink !== INLINE_CODE_FILE_LINK_WITHOUT_DRIVES_REGEX || !isWindowsDrivePath(code);
+}
+
+const SINGLE_LABEL_HOSTNAMES = new Set(["localhost"]);
 
 const COUNTRY_HOSTNAME_TLDS = new Set([
   "uk",
@@ -318,7 +335,7 @@ export function inlineCodeFilePathCandidate(codeText: string): string | null {
     const path = withoutPosition.replace(/[/\\]+$/, "");
     const basename = path.slice(nameStart(path, true));
     if (VERSION_SUFFIX_PATTERN.test(basename)) return null;
-    if (!FILE_EXTENSION_PATTERN.test(basename)) {
+    if (!hasExtensionOrIsDotfile(basename)) {
       if (!hasPosition) return EXTENSIONLESS_FILE_NAMES.has(basename) ? candidate : null;
       // A `:line` suffix alone does not make `I/W217:220` a file reference.
       if (
@@ -512,6 +529,32 @@ export function isMarkdownFileLinkLabel(label: string, href: string): boolean {
   );
 }
 
+/** Only a label that names its file takes precedence over math inside it, as in `$org-$repo.ts`. */
+export function literalFileLinkLabel(
+  source: string,
+  href: string,
+  children: ReadonlyArray<PhrasingContent | ElementContent>,
+): string | null {
+  if (!href.includes("$") && !href.includes("%24")) return null;
+  let label = "";
+  let hasMath = false;
+  for (const child of children) {
+    if (child.type === "text") {
+      label += child.value;
+      continue;
+    }
+    if (child.type !== "inlineMath" && !(child.type === "element" && child.tagName === "svg")) {
+      return null;
+    }
+    const start = child.position?.start.offset;
+    const end = child.position?.end.offset;
+    if (start === undefined || end === undefined || source[start] !== "$") return null;
+    label += decodeString(source.slice(start, end));
+    hasMath = true;
+  }
+  return hasMath && isMarkdownFileLinkLabel(label, href) ? label : null;
+}
+
 export function isRelativeFilePath(path: string): boolean {
   return (
     RELATIVE_PATH_PREFIX_PATTERN.test(path) ||
@@ -519,17 +562,18 @@ export function isRelativeFilePath(path: string): boolean {
   );
 }
 
-function looksLikePosixFilesystemPath(path: string): boolean {
+function looksLikePosixFilesystemPath(path: string, hasLinePosition = false): boolean {
   if (!path.startsWith("/")) return false;
   if (POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix))) return true;
   if (POSITION_SUFFIX_PATTERN.test(path)) return true;
   const basename = path.slice(path.lastIndexOf("/") + 1);
-  return EXTENSIONLESS_FILE_NAMES.has(basename) || FILE_EXTENSION_PATTERN.test(basename.trimEnd());
+  if (hasLinePosition && basename.length > 0) return true;
+  return EXTENSIONLESS_FILE_NAMES.has(basename) || hasExtensionOrIsDotfile(basename.trimEnd());
 }
 
-function looksLikeFilePath(path: string, authoredPath: string): boolean {
+function looksLikeFilePath(path: string, authoredPath: string, hasLinePosition = false): boolean {
   if (isWindowsAbsolutePath(path) || RELATIVE_PATH_PREFIX_PATTERN.test(path)) return true;
-  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath);
+  if (path.startsWith("/")) return looksLikePosixFilesystemPath(authoredPath, hasLinePosition);
   if (EXTENSIONLESS_FILE_NAMES.has(path) || DOTFILE_NAME_PATTERN.test(path)) return true;
   return RELATIVE_FILE_PATH_PATTERN.test(authoredPath) || RELATIVE_FILE_NAME_PATTERN.test(path);
 }
@@ -604,7 +648,7 @@ export function parseMarkdownFileLink(href: string): FilePathPosition | null {
 function parseFilePathLink(path: string, hash: string, isFileUrl = false): FilePathPosition | null {
   const position = splitFilePathPosition(path, hash);
   return !ELIDED_PATH_SEGMENT_PATTERN.test(position.path) &&
-    (isFileUrl || looksLikeFilePath(position.path, path))
+    (isFileUrl || looksLikeFilePath(position.path, path, position.line !== undefined))
     ? position
     : null;
 }
@@ -671,9 +715,11 @@ function tableColumnCount(row: string): number {
 }
 
 function isTableDelimiter(header: string, line: string): boolean {
+  const first = line[0];
+  if (first !== "|" && first !== ":" && first !== "-" && first !== " ") return false;
   return (
     header.trimEnd() !== "|" &&
-    /[|:]/.test(line) &&
+    (line.includes("|") || line.includes(":")) &&
     TABLE_DELIMITER_PATTERN.test(line) &&
     tableColumnCount(line) === tableColumnCount(header)
   );
@@ -752,7 +798,7 @@ function recoveredListStartsWithParagraph(
 
 // Normalize lone CR without changing offsets or splitting CRLF into two line endings.
 function normalizeLoneCarriageReturns(text: string): string {
-  return text.replace(/\r(?!\n)/g, "\n");
+  return text.includes("\r") ? text.replace(/\r(?!\n)/g, "\n") : text;
 }
 
 export function extractInlineCodeSpans(text: string): string[] {
@@ -836,14 +882,12 @@ export function visitMarkdownLines(
         // A fence written inside indented code ends with that code.
         if (!fence.indented || indent >= 4) {
           visit(line, start, true);
-          const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
-          if (
-            closer?.startsWith(fence.marker[0]!) &&
-            closer.length >= fence.marker.length &&
-            (fence.indented || indent <= 3)
-          ) {
-            fence = null;
-            paragraph = false;
+          if ((fence.indented || indent <= 3) && content[0] === fence.marker[0]) {
+            const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
+            if (closer && closer.length >= fence.marker.length) {
+              fence = null;
+              paragraph = false;
+            }
           }
           continue;
         }
@@ -877,7 +921,9 @@ export function visitMarkdownLines(
         paragraph = false;
         break;
       }
-      const opener = FENCE_OPENER_PATTERN.exec(content)?.[1];
+      const first = content[0];
+      const opener =
+        first === "`" || first === "~" ? FENCE_OPENER_PATTERN.exec(content)?.[1] : undefined;
       if (indent >= 4) {
         if (!paragraph && !closedContainer) indentedCode = true;
         // Inside a paragraph, indented backticks are inline delimiters, not a fence.
@@ -902,13 +948,16 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      if (THEMATIC_BREAK_PATTERN.test(content)) {
+      if (
+        (first === "-" || first === "*" || first === "_") &&
+        THEMATIC_BREAK_PATTERN.test(content)
+      ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
         visit(line, start, true);
         paragraph = false;
         break;
       }
-      const footnote = FOOTNOTE_DEFINITION_PATTERN.exec(content);
+      const footnote = content.startsWith("[^") ? FOOTNOTE_DEFINITION_PATTERN.exec(content) : null;
       if (footnote) {
         containers.push(4);
         position += indent + footnote[0].length;
@@ -916,7 +965,13 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      const item = LIST_MARKER_PATTERN.exec(content);
+      const item =
+        first === "-" ||
+        first === "+" ||
+        first === "*" ||
+        (first !== undefined && first >= "0" && first <= "9")
+          ? LIST_MARKER_PATTERN.exec(content)
+          : null;
       const emptyItem = item?.[0].length === content.length;
       // Only a non-empty item, numbered 1 if ordered, starts a list in the middle of a block.
       if (
@@ -944,7 +999,8 @@ export function visitMarkdownLines(
         continue;
       }
       const heading =
-        ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
+        (first === "#" && ATX_HEADING_PATTERN.test(content)) ||
+        (paragraph && (first === "=" || first === "-") && SETEXT_UNDERLINE_PATTERN.test(content));
       visit(
         line,
         start,
@@ -1149,67 +1205,6 @@ export function maskMultilineCodeSpans(text: string): string {
   return cursor === 0 ? text : masked + text.slice(cursor);
 }
 
-// Words and remark can pair a dollar in a filename with one in the destination or later text.
-// If a file link holds a math delimiter, escape it and the plain dollars of other intact links too.
-export function escapeFileLinkDollars(
-  text: string,
-  mathRanges: (linkStarts: Set<number>) => ReadonlyArray<{ start: number; end: number }>,
-) {
-  if (!text.includes("$") || !text.includes("](")) return null;
-  let source = "";
-  let cursor = 0;
-  // Backslash escapes in Windows destinations become path separators in Words.
-  const dollar = "&#36;";
-  const linkStarts = new Set<number>();
-  let needsEscape = false;
-  let ranges: ReadonlyArray<{ start: number; end: number }> | undefined;
-  let delimiters: Set<number> | undefined;
-  const offsets: number[] = [];
-  visitLinkTails(text, (href, from, to, start, image) => {
-    if (image) return;
-    const link = text.slice(start + 1, to);
-    const label = text.slice(start + 1, from - 1);
-    if (!link.includes("$") || label.includes("`")) return;
-    // Composer labels escape `_`, `*`, `&` and brackets in file names.
-    const shown = decodeString(label);
-    const matches = (path: string) =>
-      isMarkdownFileLinkLabel(label, path) || isMarkdownFileLinkLabel(shown, path);
-    const fileLink = matches(href) || matches(decodeString(href));
-    // A literal link inside math or raw HTML has no math delimiter of its own.
-    const formulas = (ranges ??= mathRanges(linkStarts));
-    const markers = (delimiters ??= new Set(
-      formulas.flatMap(({ start, end }) => [start, end - 1]),
-    ));
-    // Other links keep their formulas whole and give up only plain dollars.
-    const dollars = Array.from(
-      link.matchAll(/(?<!\\)(?:\\\\)*\$/g),
-      (match) => start + match.index + match[0].length,
-    ).filter(
-      (index) => fileLink || !formulas.some((range) => range.start <= index && index < range.end),
-    );
-    // Reparse can move an earlier closing dollar into a previously intact link.
-    if (dollars.some((index) => markers.has(index))) needsEscape = true;
-    else if (!linkStarts.has(start)) return;
-    for (const index of dollars) {
-      source += text.slice(cursor, index) + dollar;
-      offsets.push(source.length);
-      cursor = index + 1;
-    }
-  });
-  if (!needsEscape) return null;
-  const toOriginal = (offset: number) => {
-    let lo = 0;
-    let hi = offsets.length;
-    while (lo < hi) {
-      const mid = (lo + hi) >>> 1;
-      if (offsets[mid]! <= offset) lo = mid + 1;
-      else hi = mid;
-    }
-    return offset - lo * (dollar.length - 1);
-  };
-  return { source: source + text.slice(cursor), toOriginal };
-}
-
 export function extractMarkdownLinkHrefs(text: string): string[] {
   if (!text.includes("](")) return [];
   const hrefs: Array<{ href: string; offset: number }> = [];
@@ -1326,20 +1321,16 @@ function bareFilePath(source: string): string | null {
   // Trimming `/tmp/a/....` to `/tmp/a/` would hide its elided segment.
   if (path.endsWith("/") && source.startsWith("...", end)) return null;
   const drive = isWindowsDrivePath(path);
-  if (
-    !drive &&
-    !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)) &&
-    !POSITION_SUFFIX_PATTERN.test(path)
-  )
+  const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
+  const position = hashPosition ?? POSITION_SUFFIX_PATTERN.exec(path)?.[0];
+  if (!drive && !position && !POSIX_FILE_ROOT_PREFIXES.some((prefix) => path.startsWith(prefix)))
     return null;
   // Prose ends a path at whitespace, so `/Users/me/Library/Application Support/...` must not link.
-  const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
-  const filePath = hashPosition ? path.slice(0, -hashPosition.length) : path;
+  const filePath = position ? path.slice(0, -position.length) : path;
   const basename = filePath.slice(nameStart(filePath, drive));
   if (
-    !POSITION_SUFFIX_PATTERN.test(path) &&
-    !FILE_EXTENSION_PATTERN.test(basename) &&
-    !EXTENSIONLESS_FILE_NAMES.has(basename)
+    basename.length === 0 ||
+    (!position && !hasExtensionOrIsDotfile(basename) && !EXTENSIONLESS_FILE_NAMES.has(basename))
   )
     return null;
   if (/[?#]/.test(filePath)) return null;
@@ -1351,6 +1342,43 @@ function bareFilePath(source: string): string | null {
 // A drive path separates with `\` as well as `/`.
 const nameStart = (path: string, drive: boolean) =>
   Math.max(path.lastIndexOf("/"), drive ? path.lastIndexOf("\\") : -1) + 1;
+
+// Full-width punctuation ends a path, except a balanced `（…）` group followed by an extension,
+// which is part of the name (`plan（中文）.md`). A group after the last extension is prose.
+function throughFullWidthGroups(candidate: string, cut: number): string {
+  let end = cut;
+  while (candidate[end] === "（") {
+    let depth = 0;
+    let close = -1;
+    for (let i = end; close === -1 && i < candidate.length; i += 1) {
+      const character = candidate[i];
+      if (character === "/" || character === "\\") break;
+      if (character === "（") depth += 1;
+      if (character === "）" && --depth === 0) close = i;
+    }
+    if (close === -1 || !/^\.[a-z0-9_-]/i.test(candidate.slice(close + 1))) break;
+    const next = candidate.slice(close + 1).search(SCRIPT_PUNCTUATION);
+    end = next === -1 ? candidate.length : close + 1 + next;
+  }
+  return candidate.slice(0, end);
+}
+
+// A file name may hold a dash (`a.md—b.md`), so only a candidate that is not a file
+// ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
+// last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
+// dashes and the first one are tried so a long run of dashes stays linear.
+function bareFilePathBeforeDash(source: string): string | null {
+  const start = nameStart(source, isWindowsDrivePath(source));
+  let path = bareFilePath(source);
+  if (path === null) {
+    const dashes = [...source.slice(start).matchAll(/[\u2013\u2014]/gu)];
+    const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
+    for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
+      path = bareFilePath(source.slice(0, start + tries[i]!.index));
+    }
+  }
+  return path;
+}
 
 /** Bare absolute file paths in prose. Drive paths (`C:\x`) count unless the host cannot open
  * them (`windowsDrivePaths: false`). Callers pass Markdown source text, where `\.` is still a
@@ -1365,21 +1393,12 @@ export function absoluteFilePathMatches(
   const paths: Array<{ index: number; path: string }> = [];
   const pattern = windowsDrivePaths === false ? BARE_ABSOLUTE_PATH : BARE_ABSOLUTE_OR_DRIVE_PATH;
   for (const match of text.matchAll(pattern)) {
-    const cut = scriptPunctuationAfterAscii(match[2]!);
-    const source = cut > 0 ? match[2]!.slice(0, cut) : match[2]!;
-    // A file name may hold a dash (`a.md—b.md`), so only a candidate that is not a file
-    // ends where prose runs a dash into the next word (`/src/a.ts—the handler`), at the
-    // last dash that leaves a file (`/tmp/draft—final.md—the latest`). Only the last few
-    // dashes and the first one are tried so a long run of dashes stays linear.
-    const start = nameStart(source, isWindowsDrivePath(source));
-    let path = bareFilePath(source);
-    if (path === null) {
-      const dashes = [...source.slice(start).matchAll(/[\u2013\u2014]/gu)];
-      const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
-      for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
-        path = bareFilePath(source.slice(0, start + tries[i]!.index));
-      }
-    }
+    const candidate = match[2]!;
+    const cut = scriptPunctuationAfterAscii(candidate);
+    const source = cut > 0 ? throughFullWidthGroups(candidate, cut) : candidate;
+    const path =
+      bareFilePathBeforeDash(source) ??
+      (cut > 0 && source.length > cut ? bareFilePathBeforeDash(candidate.slice(0, cut)) : null);
     if (path) paths.push({ index: match.index + match[1]!.length, path });
   }
   return paths;

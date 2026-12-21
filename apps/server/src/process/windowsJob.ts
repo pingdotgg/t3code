@@ -102,13 +102,31 @@ const imagePath = (pid: number) => {
   }
 };
 
-const terminate = (pid: number) => {
+const isProcessInJob = (process: bigint, job: bigint) => {
+  const { DataType, load } = loadFfi();
+  const member = Buffer.alloc(4);
+  const ok = load({
+    library: KERNEL32,
+    funcName: "IsProcessInJob",
+    retType: DataType.I32,
+    paramsType: [DataType.BigInt, DataType.BigInt, DataType.U8Array],
+    paramsValue: [process, job, member],
+  });
+  return ok !== 0 && member.readUInt32LE(0) !== 0;
+};
+
+const terminate = (job: bigint, pid: number) => {
   const process = openProcess(pid);
   if (process === 0n) return;
-  call("TerminateProcess", [process, 1], false);
-  // A terminated process stays listed in its job until it has exited.
-  call("WaitForSingleObject", [process, TERMINATE_WAIT_MS], false);
-  call("CloseHandle", [process], false);
+  try {
+    // The pid may have exited and been reused since the job snapshot.
+    if (!isProcessInJob(process, job)) return;
+    call("TerminateProcess", [process, 1], false);
+    // A terminated process stays listed in its job until it has exited.
+    call("WaitForSingleObject", [process, TERMINATE_WAIT_MS], false);
+  } finally {
+    call("CloseHandle", [process], false);
+  }
 };
 
 const parentByPid = () => {
@@ -191,6 +209,7 @@ const assignDescendants = (job: bigint, rootPid: number, rootCreated: bigint) =>
  * ends background work no tree kill reaches. Undefined when the process could not be put in a job.
  */
 export interface WindowsKillJob {
+  readonly add: (pid: number) => boolean;
   /** Ends every process in the job, except those whose executable path `spare` accepts. */
   readonly stop: (spare?: (executable: string) => boolean) => void;
   /** Processes in the job now, or none once it has been stopped. */
@@ -201,32 +220,43 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
   try {
     const job = call("CreateJobObjectW", [0n, 0n], true) as bigint;
     if (job === 0n) return undefined;
-    const target = openProcess(pid);
-    const assigned = target !== 0n && assign(job, target);
-    const created = assigned ? creationTime(target) : undefined;
-    if (target !== 0n) call("CloseHandle", [target], false);
-    if (!assigned) {
+    let ended = false;
+    const add = (root: number) => {
+      if (ended) return false;
+      const target = openProcess(root);
+      if (target === 0n) return false;
+      try {
+        if (!assign(job, target)) return false;
+        const created = creationTime(target);
+        if (created !== undefined) {
+          try {
+            assignDescendants(job, root, created);
+          } catch {}
+        }
+        return true;
+      } finally {
+        call("CloseHandle", [target], false);
+      }
+    };
+    if (!add(pid)) {
       call("CloseHandle", [job], false);
       return undefined;
     }
-    if (created !== undefined) {
-      try {
-        assignDescendants(job, pid, created);
-      } catch {}
-    }
-    let ended = false;
     // A process cannot leave its job, so the others are ended one by one and the job is closed
     // around the spared ones. Work that keeps starting processes still gets the whole job ended.
     const endSparing = (spare: (executable: string) => boolean) => {
-      for (let pass = 0; pass < SPARING_PASSES; pass++) {
-        const others = jobPids(job).filter((member) => {
+      const nonSparedPids = () =>
+        jobPids(job).filter((member) => {
           const executable = imagePath(member);
           return executable === undefined || !spare(executable);
         });
+      for (let pass = 0; pass < SPARING_PASSES; pass++) {
+        const others = nonSparedPids();
         if (others.length === 0) return;
-        for (const member of others) terminate(member);
+        for (const member of others) terminate(job, member);
       }
-      call("TerminateJobObject", [job, 1], false);
+      // The last pass may have ended the final non-spared process while waiting on it.
+      if (nonSparedPids().length > 0) call("TerminateJobObject", [job, 1], false);
     };
     const stop = (spare?: (executable: string) => boolean) => {
       if (ended) return;
@@ -239,7 +269,7 @@ export function windowsKillJob(pid: number): WindowsKillJob | undefined {
         call("CloseHandle", [job], false);
       } catch {}
     };
-    return { stop, pids: () => (ended ? [] : jobPids(job)) };
+    return { add, stop, pids: () => (ended ? [] : jobPids(job)) };
   } catch {
     return undefined;
   }
