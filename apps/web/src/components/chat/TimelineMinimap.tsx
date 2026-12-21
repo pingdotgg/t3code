@@ -90,7 +90,7 @@ export function TimelineMinimap({
     const updateFocus = (event: SyntheticEvent<HTMLElement>) =>
       setFocus({
         control,
-        visible: event.target instanceof Element && event.target.matches(":focus-visible"),
+        visible: event.currentTarget.matches(":focus-visible, :has(:focus-visible)"),
       });
     return {
       onMouseEnter: () => setHoveredControl(control),
