@@ -198,7 +198,11 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import {
+  isThreadAttachmentPath,
+  linkThreadAttachmentView,
+  resolveAttachmentPath,
+} from "../../attachmentStore.ts";
 import { snapshotMcpApp } from "../../mcpApps/McpAppSnapshot.ts";
 import {
   claudeProgramReader,
@@ -2696,6 +2700,7 @@ export function makeClaudeQueryOptions(input: {
   readonly cwd: string | null;
   /** The thread's other folders: listed in the system prompt and granted as directories. */
   readonly workspace?: ProviderAdapter.ProviderAdapterRuntimePolicy["workspace"];
+  /** Never granted: it holds every thread's attachments. canUseTool allows the thread's own. */
   readonly attachmentsDir?: string;
   readonly settings?: ClaudeSettings;
   readonly promptSuggestions?: boolean;
@@ -2928,7 +2933,6 @@ export function makeClaudeQueryOptions(input: {
   const additionalDirectories = [
     ...(input.cwd === null ? [] : [input.cwd]),
     ...(input.workspace?.extraRoots ?? []),
-    ...(input.attachmentsDir === undefined ? [] : [input.attachmentsDir]),
     ...claudeLaunchArgDirectories(input.settings?.launchArgs),
   ];
   const withDirectories =
@@ -3782,6 +3786,20 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
     return message;
   }
 
+  // Claude is handed paths in its thread's own folder, never the folder every thread shares.
+  const viewPaths = new Map<string, string | null>();
+  for (const attachment of input.attachments) {
+    const storedPath = resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment });
+    const viewPath =
+      storedPath === null
+        ? null
+        : yield* linkThreadAttachmentView(input.fileSystem, storedPath).pipe(
+            Effect.catch((cause) =>
+              Effect.logWarning("Could not link a Claude attachment", cause).pipe(Effect.as(null)),
+            ),
+          );
+    viewPaths.set(attachment.id, viewPath);
+  }
   const textWithAttachmentPaths = yield* providerMessageTextWithAttachmentPaths({
     text: input.text,
     attachments: input.attachments,
@@ -3789,8 +3807,7 @@ const makeClaudeUserMessageWithAttachments = Effect.fnUntraced(function* (input:
       DocumentText.resolveExtractedTextPath(path).pipe(
         Effect.provideService(FileSystem.FileSystem, input.fileSystem),
       ),
-    resolveAttachmentPath: (attachment) =>
-      resolveAttachmentPath({ attachmentsDir: input.attachmentsDir, attachment }),
+    resolveAttachmentPath: (attachment) => viewPaths.get(attachment.id) ?? null,
   });
 
   const dispatch =
@@ -14811,6 +14828,25 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               behavior: "deny",
               message:
                 "The client captured your proposed plan. Stop here and wait for the user's feedback or implementation request in a later turn.",
+              toolUseID: callbackOptions.toolUseID,
+            } satisfies PermissionResult;
+          }
+
+          const readPath =
+            toolName === "Read" && callbackOptions.matchedAskRule === undefined
+              ? inputRecordValue(nativeToolInput, "file_path")
+              : undefined;
+          if (
+            typeof readPath === "string" &&
+            isThreadAttachmentPath({
+              attachmentsDir,
+              threadId: context.input.appThread.id,
+              path: readPath,
+            })
+          ) {
+            return {
+              behavior: "allow",
+              updatedInput: toolInput,
               toolUseID: callbackOptions.toolUseID,
             } satisfies PermissionResult;
           }

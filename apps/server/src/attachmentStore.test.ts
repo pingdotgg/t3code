@@ -3,6 +3,10 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as EffectVitest from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { describe, expect, it } from "vite-plus/test";
 
 import { extractedTextPath } from "./attachmentPaths.ts";
@@ -10,6 +14,8 @@ import {
   chatAttachmentStableKey,
   createAttachmentId,
   createDeterministicAttachmentId,
+  linkThreadAttachmentView,
+  removeAttachmentFiles,
   planAttachmentClaim,
   parseThreadSegmentFromAttachmentId,
   sweepStalePendingAttachments,
@@ -101,6 +107,40 @@ describe("attachmentStore", () => {
       NodeFS.rmSync(attachmentsDir, { recursive: true, force: true });
     }
   });
+});
+
+describe("linkThreadAttachmentView", () => {
+  EffectVitest.it.effect(
+    "gives a thread a folder holding only its own attachments, removed with them",
+    () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const attachmentsDir = yield* fileSystem.makeTempDirectoryScoped({
+          prefix: "t3-attachment-view-",
+        });
+        const store = (threadId: string, extension: string) => {
+          const path = NodePath.join(attachmentsDir, `${createAttachmentId(threadId)}${extension}`);
+          NodeFS.writeFileSync(path, threadId);
+          return path;
+        };
+        const imageA = store("thread-a", ".png");
+        const documentA = store("thread-a", ".docx");
+        NodeFS.writeFileSync(extractedTextPath(documentA), "text");
+        const imageB = store("thread-b", ".png");
+
+        const [viewA, viewDocumentA, viewB] = yield* Effect.forEach(
+          [imageA, documentA, imageB],
+          (path) => linkThreadAttachmentView(fileSystem, path),
+        );
+        yield* removeAttachmentFiles(fileSystem, documentA);
+
+        const folderA = NodePath.dirname(viewA!);
+        expect(NodePath.dirname(viewDocumentA!)).toBe(folderA);
+        expect(NodePath.dirname(viewB!)).not.toBe(folderA);
+        expect(NodeFS.readdirSync(folderA)).toEqual([NodePath.basename(imageA)]);
+        expect(NodeFS.readFileSync(viewA!, "utf8")).toBe("thread-a");
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("threadHtmlRenderAttachmentIds", () => {
