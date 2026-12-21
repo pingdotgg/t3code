@@ -394,6 +394,21 @@ describe("VoiceBridge", () => {
           assert.equal(statusPayload.runningCount, 1);
           assert.equal(statusPayload.pendingApprovalCount, 1);
 
+          const wrongProject = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "status-other-project",
+            name: "voice_status",
+            argumentsJson: JSON.stringify({ project: PROJECT_WEB, thread: THREAD_AUTH }),
+          });
+          assert.isFalse((JSON.parse(wrongProject.outputJson) as { ok: boolean }).ok);
+
+          const inProject = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
+            callId: "status-in-project",
+            name: "voice_status",
+            argumentsJson: JSON.stringify({ project: PROJECT_WEB, thread: "billing" }),
+          });
+          const billing = JSON.parse(inProject.outputJson) as { thread: { threadId: ThreadId } };
+          assert.equal(billing.thread.threadId, THREAD_BILLING);
+
           const sendRes = yield* bridge.executeTool(SESSION_ID, OWNER_A, {
             callId: "c2",
             name: "voice_send_to_thread",

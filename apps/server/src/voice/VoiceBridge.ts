@@ -664,12 +664,38 @@ const make = Effect.gen(function* () {
         case "voice_status": {
           const threadQuery = optionalString(args, "thread");
           const projectQuery = optionalString(args, "project");
-          if (threadQuery !== null) {
-            const match = resolveThreadTarget(
-              snapshot.threads,
-              threadQuery,
+          let scopedThreads = snapshot.threads;
+          let scopeLabel = "your workspace";
+          if (projectQuery !== null) {
+            const projectMatch = resolveProjectTarget(
+              snapshot.projects,
+              projectQuery,
               snapshot.activeProjectId,
             );
+            if (projectMatch.status === "not_found") {
+              return yield* finishReadOnly({
+                ok: false,
+                spoken: `I couldn't find a project matching ${projectQuery}.`,
+              });
+            }
+            if (projectMatch.status === "ambiguous") {
+              return yield* finishReadOnly({
+                ok: false,
+                ambiguous: true,
+                candidates: projectMatch.candidates,
+                spoken: `Multiple projects match ${projectQuery}: ${projectMatch.candidates
+                  .map((candidate) => candidate.title)
+                  .join(", ")}.`,
+              });
+            }
+            scopedThreads = snapshot.threads.filter(
+              (thread) => thread.projectId === projectMatch.item.projectId,
+            );
+            scopeLabel = projectMatch.item.title;
+          }
+
+          if (threadQuery !== null) {
+            const match = resolveThreadTarget(scopedThreads, threadQuery, snapshot.activeProjectId);
             if (match.status === "not_found") {
               return yield* finishReadOnly({
                 ok: false,
@@ -702,36 +728,6 @@ const make = Effect.gen(function* () {
               thread,
               spoken: formatSpokenSummary(`${thread.title} is ${state}.${approval}${err}`),
             });
-          }
-
-          let scopedThreads = snapshot.threads;
-          let scopeLabel = "your workspace";
-          if (projectQuery !== null) {
-            const projectMatch = resolveProjectTarget(
-              snapshot.projects,
-              projectQuery,
-              snapshot.activeProjectId,
-            );
-            if (projectMatch.status === "not_found") {
-              return yield* finishReadOnly({
-                ok: false,
-                spoken: `I couldn't find a project matching ${projectQuery}.`,
-              });
-            }
-            if (projectMatch.status === "ambiguous") {
-              return yield* finishReadOnly({
-                ok: false,
-                ambiguous: true,
-                candidates: projectMatch.candidates,
-                spoken: `Multiple projects match ${projectQuery}: ${projectMatch.candidates
-                  .map((candidate) => candidate.title)
-                  .join(", ")}.`,
-              });
-            }
-            scopedThreads = snapshot.threads.filter(
-              (thread) => thread.projectId === projectMatch.item.projectId,
-            );
-            scopeLabel = projectMatch.item.title;
           }
 
           const running = scopedThreads.filter((thread) => thread.activeRunStatus !== null);
