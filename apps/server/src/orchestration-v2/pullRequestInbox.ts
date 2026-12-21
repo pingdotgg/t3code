@@ -77,19 +77,20 @@ export function evaluatePullRequestInbox(input: {
     : (inbox.followUpAt ??
       DateTime.formatIso(DateTime.makeUnsafe(now + settings.followUpDays * 86_400_000)));
   const due = followUpAt && !inbox.notifiedAt && now >= Date.parse(followUpAt);
-  const digests: Record<string, string> = { ...inbox.digests };
+  // Keep every comment in the last complete scan. A checks-only read must preserve it.
+  const digests: Record<string, string> = remarks === null ? { ...inbox.digests } : {};
   const own = (detail.viewer ?? detail.author?.login)?.toLowerCase();
   const feedback: PullRequestComment[] = [];
   for (const remark of remarks ?? []) {
     const key = remarkKey(remark);
-    const previous = digests[key];
+    const previous = digests[key] ?? inbox.digests?.[key];
     const body = meaningfulBody(remark);
     if (
       !body &&
       (remark.reviewState === null || remark.reviewState === "COMMENTED" || remark.body.trim())
     ) {
       // A subsequent finding may share this progress edit's host timestamp.
-      digests[key] ??= "";
+      digests[key] = previous ?? "";
       continue;
     }
     const current = remarkDigest(remark, body);
@@ -129,7 +130,7 @@ export function evaluatePullRequestInbox(input: {
     ...(report.next.rebaseRequired === true ? ["rebase"] : []),
     ...(detail.reviewDecision === "changes-requested" ? ["changes-requested"] : []),
   ];
-  const oldBlockers = new Set(digests["$blockers"]?.split(",").filter(Boolean));
+  const oldBlockers = new Set(inbox.digests?.["$blockers"]?.split(",").filter(Boolean));
   if (detail.mergeability === "mergeable") oldBlockers.delete(digest("conflict"));
   const known = blockers.map((blocker) =>
     digest(blocker.includes(":") ? `${report.next.headSha}:${blocker}` : blocker),
@@ -190,15 +191,7 @@ export function evaluatePullRequestInbox(input: {
     ...(followUpAt ? { followUpAt } : { reviewDecision: detail.reviewDecision ?? null }),
     ...(due ? { notifiedAt: at } : {}),
     labels,
-    digests: {
-      ...Object.fromEntries(
-        Object.entries(digests)
-          .filter(([key]) => key !== "$blockers")
-          // Keep a full page of GitHub comments independently of the blocker digest.
-          .slice(-100),
-      ),
-      ...(digests["$blockers"] === undefined ? {} : { $blockers: digests["$blockers"] }),
-    },
+    digests,
     ...(status ? { status } : {}),
   };
   return {

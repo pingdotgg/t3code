@@ -177,7 +177,8 @@ const make = Effect.gen(function* () {
     let headSha: string | undefined;
     let checksPendingAtStart: boolean | undefined;
     let checksStateAtStart: PullRequestChecksState | undefined;
-    if (watching && !wasWatching) {
+    const startingSnooze = input.delivery === "snooze" && !before?.watch?.inbox?.once;
+    if (watching && (!wasWatching || startingSnooze)) {
       const read = yield* pullRequests
         .summary(
           {
@@ -197,8 +198,9 @@ const make = Effect.gen(function* () {
           }),
         );
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
-      if (input.delivery === "snooze") headSha = read?.headSha;
-      checksPendingAtStart = read === undefined ? undefined : read.checksState === "pending";
+      if (startingSnooze) headSha = read?.headSha ?? before?.watch?.headSha ?? undefined;
+      checksPendingAtStart =
+        read === undefined ? before?.watch?.checksPending : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;
     }
     const uuid = yield* random.uuidV4().pipe(Effect.orDie);

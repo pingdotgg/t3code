@@ -931,11 +931,12 @@ export const makeWithSource = Effect.fn("PullRequestWatchReactor.makeWithSource"
       if (next && pending?.seen.has(cursor)) {
         pending = undefined;
       } else if (pending) {
-        const since = Math.min(
-          ...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)),
-        );
+        // Inbox watches compare content even when an edit leaves the host timestamp unchanged.
+        const since = group.targets.some(({ watch }) => watch.inbox)
+          ? null
+          : Math.min(...group.targets.map(({ watch }) => Date.parse(watch.remarksThrough)));
         for (const comment of page.comments) {
-          if (Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
+          if (since === null || Date.parse(comment.editedAt ?? comment.createdAt) >= since) {
             pending.comments.set(comment.id, comment);
           }
         }

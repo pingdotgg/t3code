@@ -1014,7 +1014,13 @@ describe("closed inbox evidence", () => {
       kind: "issue-comment" as const,
     };
     const incorrect = remark("another", reason.createdAt, "Closing because it conflicts.");
-    const verified = closedPullRequestNotice(link, [incorrect, reason, explanation], now, "alex");
+    const older = { ...remark("alex", STARTED, "Closing in favor of #21."), url: link.url };
+    const verified = closedPullRequestNotice(
+      link,
+      [incorrect, reason, older, explanation],
+      now,
+      "alex",
+    );
     assert.include(verified.summary, "#42");
     assert.equal(verified.url, reason.url);
     assert.include(
@@ -1038,7 +1044,7 @@ describe("closed inbox evidence", () => {
 });
 
 describe("inbox feedback", () => {
-  const read = (state: ThreadPullRequestWatch, remarks: readonly PullRequestComment[]) =>
+  const read = (state: ThreadPullRequestWatch, remarks: readonly PullRequestComment[] | null) =>
     evaluatePullRequestInbox({
       watch: state,
       detail: inboxDetail,
@@ -1084,13 +1090,14 @@ describe("inbox feedback", () => {
     );
   });
 
-  it("alerts once for a meaningful edit at the same host timestamp", () => {
+  it("alerts once for a same-timestamp edit in a discussion with over 100 comments", () => {
     const old = remark("reviewer", "2026-10-01T12:00:00.000Z", "Please fix this.");
-    const rest = Array.from({ length: 99 }, (_, i) => ({ ...old, id: String(i) }));
+    const rest = Array.from({ length: 100 }, (_, i) => ({ ...old, id: String(i) }));
     const baseline = read(watch({ inbox: {} }), [old, ...rest]);
     assert.isUndefined(baseline.notice);
     const edited = { ...old, body: "Please fix this race." };
-    const changed = read(baseline.next, [edited, ...rest]);
+    const checksOnly = read(baseline.next, null);
+    const changed = read(checksOnly.next, [edited, ...rest]);
     assert.equal(changed.notice?.kind, "feedback");
     assert.isUndefined(read(changed.next, [edited, ...rest]).notice);
   });

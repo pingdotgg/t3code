@@ -9,6 +9,7 @@ import {
   type OrchestrationV2AppThread,
   type OrchestrationV2ServerCommand as OrchestrationCommand,
   type PullRequestSummary,
+  type PullRequestWatchDelivery,
   type ThreadPullRequestLink,
 } from "@t3tools/contracts";
 import { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
@@ -187,6 +188,7 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
                 state: options.readState ?? "open",
                 isDraft: false,
                 headBranch: "feature",
+                headSha: "current-head",
                 baseBranch: "main",
                 author: { login: "julius", name: null, avatarUrl: null },
                 createdAt: "2026-08-19T00:00:00.000Z",
@@ -211,8 +213,11 @@ const makeHarness = Effect.fn("makePullRequestWatchHarness")(function* (
   return {
     commands,
     getThread: () => engine.getThreadShell(THREAD_ID),
-    setWatching: (watching: boolean, target: PullRequestTarget) =>
-      service.setWatching({ threadId: THREAD_ID, target, watching }),
+    setWatching: (
+      watching: boolean,
+      target: PullRequestTarget,
+      delivery?: PullRequestWatchDelivery,
+    ) => service.setWatching({ threadId: THREAD_ID, target, watching, delivery }),
   };
 });
 
@@ -264,14 +269,28 @@ describe("PullRequestWatchService", () => {
     ),
   );
 
-  it.effect("tells the caller when the checks already passed, since no wake will report it", () =>
+  it.effect("seeds current checks and head when switching a watch to one-time snooze", () =>
     Effect.scoped(
       Effect.gen(function* () {
-        const harness = yield* makeHarness({ readChecksState: "passing" });
-        const result = yield* harness.setWatching(true, {
-          url: "https://github.com/t3tools/t3code/pull/9",
+        const link = makeLink(9, { headBranch: "feature" });
+        const harness = yield* makeHarness({
+          readChecksState: "passing",
+          thread: makeThread([
+            {
+              ...link,
+              snapshot: { ...link.snapshot!, headSha: "old-head", checksState: "pending" },
+            },
+          ]),
         });
+        const target = { url: link.url };
+        const result = yield* harness.setWatching(true, target);
         expect(result).toMatchObject({ wasWatching: false, checksState: "passing" });
+        yield* harness.setWatching(true, target, "snooze");
+        expect((yield* harness.getThread())?.pullRequests?.[0]?.watch).toMatchObject({
+          headSha: "current-head",
+          checksPending: false,
+          inbox: { once: true },
+        });
       }),
     ),
   );
