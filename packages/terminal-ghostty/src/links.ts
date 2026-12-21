@@ -275,6 +275,12 @@ const UBSAN_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+:\d+(?=: runtime error: )`,
   "u",
 );
+// A sanitizer's summary names the source as compiled after the bug type and before the function,
+// e.g. `SUMMARY: AddressSanitizer: heap-use-after-free my dir/a.c:5 in main`.
+const SANITIZER_SUMMARY_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: [\w-]+ )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?(?= in(?: |$))`,
+  "u",
+);
 // RSpec lists each failed example to rerun with its spec as given, e.g. `rspec ./spec/my dir/a_spec.rb:2 # A eq`.
 // The path runs to the line, spaces included.
 const RSPEC_RERUN_LOCATION_PATTERN = new RegExp(
@@ -1082,6 +1088,9 @@ function extractUnframedLinks(
   const ubsanFile = separatedLine.includes(": runtime error: ")
     ? UBSAN_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const sanitizerFile = separatedLine.startsWith("SUMMARY: ")
+    ? SANITIZER_SUMMARY_LOCATION_PATTERN.exec(separatedLine)
+    : null;
   const rspecFile = separatedLine.startsWith("rspec ")
     ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
     : null;
@@ -1172,6 +1181,7 @@ function extractUnframedLinks(
     (m4File?.[0].includes(" ") ? m4File : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
+    (sanitizerFile?.[0].includes(" ") ? sanitizerFile : null) ??
     (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
