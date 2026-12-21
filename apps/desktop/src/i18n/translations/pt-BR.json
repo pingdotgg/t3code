@@ -192,5 +192,6 @@
   "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
   "9836bb67559ddebc": "Abrir página de downloads",
   "5a1ec70ef4454dc8": ["Abrir este link ", ["protocol"], " em ", ["appName"], "?"],
-  "9897c1637494d509": ["Sua regra de link ", ["rule"], " permite este link:\n\n", ["url"]]
+  "9897c1637494d509": ["Sua regra de link ", ["rule"], " permite este link:\n\n", ["url"]],
+  "2a583c98c21ca477": "Não perguntar novamente para esta regra"
 }

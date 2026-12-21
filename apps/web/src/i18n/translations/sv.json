@@ -12674,7 +12674,7 @@
   "7392c0b1eae05da5": "Det här schemat kan aldrig tillåtas.",
   "ac472532e1b7f572": "Det här schemat kräver en exakt regel: värd och sökväg utan jokertecken.",
   "5457983ab571fb07": "Använd formen myapp://värd/sökväg/*",
-  "c8dd354ae9c03363": "Chattlänkar som börjar med en annan apps schema, som myapp://open/thing, gör ingenting om inte en regel tillåter dem. * matchar vilken text som helst. Lägg till ?* eller #* för att även tillåta fråga eller fragment. T3 Code frågar innan den första länken för en regel öppnas varje gång appen startar.",
+  "2589bc340e815f12": "Chattlänkar som börjar med en annan apps schema, som myapp://open/thing, gör ingenting om inte en regel tillåter dem. * matchar vilken text som helst. Lägg till ?* eller #* för att även tillåta fråga eller fragment. Ta bort en regel för att återkalla godkännandet.",
   "15b7be5f90da121a": "Ta bort alla anpassade länkregler",
   "aff55f5e374a783b": ["Ta bort regeln ", ["_gt_1"]],
   "97769cd6b3bd421f": "Ny anpassad länkregel",

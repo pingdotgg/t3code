@@ -22,6 +22,7 @@ vi.mock("electron", () => ({
   BrowserWindow: { getFocusedWindow: () => null },
 }));
 
+import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as ElectronShell from "./ElectronShell.ts";
 
 describe("ElectronShell", () => {
@@ -151,6 +152,46 @@ describe("ElectronShell", () => {
       assert.equal(yield* electronShell.openExternal("portfolio://ws/other", rules), true);
       assert.equal(showMessageBoxMock.mock.calls.length, 1);
     }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it.effect("remembers only checked approvals and forgets them when the rule is removed", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+      const store = yield* DesktopAppSettings.DesktopAppSettings;
+      const rule = "notes://open/*";
+      const open = ElectronShell.make.openExternal("notes://open/one", [rule], store);
+      showMessageBoxMock
+        .mockResolvedValueOnce({ response: 1, checkboxChecked: true })
+        .mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+        .mockResolvedValueOnce({ response: 0, checkboxChecked: false });
+      assert.isFalse(yield* open);
+      assert.deepEqual((yield* store.get).approvedLinkRules, []);
+      assert.isTrue(yield* open);
+      assert.deepEqual((yield* store.get).approvedLinkRules, [rule]);
+      yield* ElectronShell.retainLinkApprovals(store, []);
+      assert.deepEqual((yield* store.get).approvedLinkRules, []);
+      assert.isTrue(yield* open);
+      assert.equal(showMessageBoxMock.mock.calls.length, 3);
+      assert.deepEqual((yield* store.get).approvedLinkRules, []);
+    }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
+  );
+
+  it.effect("skips the dialog only for a saved rule that is still allowed", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+      const store = yield* DesktopAppSettings.DesktopAppSettings;
+      const url = "reader://book/one";
+      assert.isFalse(yield* ElectronShell.make.openExternal(url, [], store));
+      assert.isTrue(yield* ElectronShell.make.openExternal(url, ["reader://book/*"], store));
+      assert.equal(showMessageBoxMock.mock.calls.length, 0);
+    }).pipe(
+      Effect.provide(
+        DesktopAppSettings.layerTest({
+          ...DesktopAppSettings.DEFAULT_DESKTOP_SETTINGS,
+          approvedLinkRules: ["reader://book/*"],
+        }),
+      ),
+    ),
   );
 
   it.effect("does not open a custom scheme link the user declines", () =>

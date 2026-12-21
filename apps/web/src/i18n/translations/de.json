@@ -13188,7 +13188,7 @@
   "7392c0b1eae05da5": "Dieses Schema kann nie erlaubt werden.",
   "ac472532e1b7f572": "Dieses Schema braucht eine exakte Regel: Host und Pfad ohne Platzhalter.",
   "5457983ab571fb07": "Verwende die Form myapp://host/pfad/*",
-  "c8dd354ae9c03363": "Links im Chat, die mit dem Schema einer anderen App beginnen, etwa myapp://open/thing, bewirken nichts, solange keine Regel sie erlaubt. * steht für beliebigen Text. Mit ?* oder #* erlaubst du auch Query oder Fragment. T3 Code fragt nach, bevor der erste Link einer Regel nach jedem Start geöffnet wird.",
+  "2589bc340e815f12": "Links im Chat, die mit dem Schema einer anderen App beginnen, etwa myapp://open/thing, bewirken nichts, solange keine Regel sie erlaubt. * steht für beliebigen Text. Mit ?* oder #* erlaubst du auch Query oder Fragment. Lösche eine Regel, um ihre Genehmigung zu widerrufen.",
   "15b7be5f90da121a": "Alle benutzerdefinierten Link-Regeln entfernen",
   "aff55f5e374a783b": ["Regel ", ["_gt_1"], " entfernen"],
   "97769cd6b3bd421f": "Neue benutzerdefinierte Link-Regel",

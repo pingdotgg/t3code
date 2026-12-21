@@ -192,5 +192,6 @@
   "50423d47fe8e463f": "Den här kopian kan inte installera uppdateringar. Kör AppImage-filen direkt eller installera .deb-paketet på Ubuntu eller Debian.",
   "9836bb67559ddebc": "Öppna nedladdningssidan",
   "5a1ec70ef4454dc8": ["Öppna den här ", ["protocol"], "-länken i ", ["appName"], "?"],
-  "9897c1637494d509": ["Din länkregel ", ["rule"], " tillåter den här länken:\n\n", ["url"]]
+  "9897c1637494d509": ["Din länkregel ", ["rule"], " tillåter den här länken:\n\n", ["url"]],
+  "2a583c98c21ca477": "Fråga inte igen för den här regeln"
 }

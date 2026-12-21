@@ -12934,7 +12934,7 @@
   "7392c0b1eae05da5": "Este esquema nunca se puede permitir.",
   "ac472532e1b7f572": "Este esquema necesita una regla exacta: host y ruta sin comodines.",
   "5457983ab571fb07": "Usa el formato myapp://host/ruta/*",
-  "c8dd354ae9c03363": "Los enlaces del chat que empiezan con el esquema de otra app, como myapp://open/thing, no hacen nada a menos que una regla los permita. * coincide con cualquier texto. Añade ?* o #* para permitir también consulta o fragmento. T3 Code pregunta antes de abrir el primer enlace de una regla cada vez que se inicia.",
+  "2589bc340e815f12": "Los enlaces del chat que empiezan con el esquema de otra app, como myapp://open/thing, no hacen nada a menos que una regla los permita. * coincide con cualquier texto. Añade ?* o #* para permitir también consulta o fragmento. Elimina una regla para revocar su autorización.",
   "15b7be5f90da121a": "Quitar todas las reglas de enlaces personalizados",
   "aff55f5e374a783b": ["Quitar la regla ", ["_gt_1"]],
   "97769cd6b3bd421f": "Nueva regla de enlace personalizado",

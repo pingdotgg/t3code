@@ -14,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
 
+import type { DesktopAppSettings } from "../settings/DesktopAppSettings.ts";
 import { m } from "../i18n/messages.ts";
 
 // Remote editor deep links and local editor file links must reach the OS handler.
@@ -81,15 +82,27 @@ export function parseSafeExternalUrl(
   }
 }
 
-// Rules already confirmed since launch. Settings stay the only persisted consent.
+type ApprovalStore = Pick<DesktopAppSettings["Service"], "get" | "updateApprovedLinkRules">;
 const confirmedRules = new Set<string>();
+const pendingRules = new Set<string>();
 
-const confirmCustomUrlOpen = async (url: URL, rule: string): Promise<boolean> => {
-  if (confirmedRules.has(rule)) return true;
+export const retainLinkApprovals = (store: ApprovalStore, rules: readonly string[]) => {
+  for (const rule of confirmedRules) if (!rules.includes(rule)) confirmedRules.delete(rule);
+  for (const rule of pendingRules) if (!rules.includes(rule)) pendingRules.delete(rule);
+  return store.updateApprovedLinkRules((approved) =>
+    approved.every((rule) => rules.includes(rule))
+      ? approved
+      : approved.filter((rule) => rules.includes(rule)),
+  );
+};
+
+const confirmCustomUrlOpen = async (url: URL, rule: string) => {
   const appName = await Electron.app.getApplicationNameForProtocol(`${url.protocol}//`);
   const options: Electron.MessageBoxOptions = {
     type: "question",
     buttons: [m(msg({ context: "button, opens a link in another app" })`Open`), m(msg("Cancel"))],
+    checkboxLabel: m(msg("Don’t ask again for this rule")),
+    checkboxChecked: false,
     defaultId: 1,
     cancelId: 1,
     message: appName
@@ -102,12 +115,9 @@ ${{ url: url.href.slice(0, 500) }}`,
     ),
   };
   const parent = Electron.BrowserWindow.getFocusedWindow();
-  const { response } = await (parent
+  return parent
     ? Electron.dialog.showMessageBox(parent, options)
-    : Electron.dialog.showMessageBox(options));
-  if (response !== 0) return false;
-  confirmedRules.add(rule);
-  return true;
+    : Electron.dialog.showMessageBox(options);
 };
 
 /** Links that open in the browser, for callers such as popups that carry no identity. */
@@ -122,6 +132,7 @@ export class ElectronShell extends Context.Service<
     readonly openExternal: (
       rawUrl: unknown,
       customUrlSchemeRules?: ReadonlyArray<string>,
+      store?: ApprovalStore,
     ) => Effect.Effect<boolean>;
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
     readonly copyText: (text: string) => Effect.Effect<void>;
@@ -131,24 +142,41 @@ export class ElectronShell extends Context.Service<
 
 /** @public */
 export const make = ElectronShell.of({
-  openExternal: Effect.fn("ElectronShell.openExternal")(function (rawUrl, customUrlSchemeRules) {
-    return Option.match(parseSafeExternalUrl(rawUrl, customUrlSchemeRules), {
-      onNone: () => Effect.succeed(false),
-      onSome: (externalUrl) =>
-        Effect.promise(async () => {
-          const url = new URL(externalUrl);
-          const rule = isBuiltInSafeUrl(url)
-            ? undefined
-            : findCustomUrlSchemeRule(url, customUrlSchemeRules ?? []);
-          try {
-            if (rule !== undefined && !(await confirmCustomUrlOpen(url, rule))) return false;
-            await Electron.shell.openExternal(externalUrl);
-            return true;
-          } catch {
-            return false;
-          }
-        }),
-    });
+  openExternal: Effect.fn("ElectronShell.openExternal")(function* (
+    rawUrl,
+    customUrlSchemeRules = [],
+    store,
+  ) {
+    const parsed = parseSafeExternalUrl(rawUrl, customUrlSchemeRules);
+    if (Option.isNone(parsed)) return false;
+    const url = new URL(parsed.value);
+    const rule = isBuiltInSafeUrl(url)
+      ? undefined
+      : findCustomUrlSchemeRule(url, customUrlSchemeRules);
+    if (
+      rule !== undefined &&
+      !confirmedRules.has(rule) &&
+      !(store && (yield* store.get).approvedLinkRules.includes(rule))
+    ) {
+      if (pendingRules.has(rule)) return false;
+      pendingRules.add(rule);
+      const decision = yield* Effect.promise(() =>
+        confirmCustomUrlOpen(url, rule).catch(() => null),
+      );
+      if (!pendingRules.delete(rule) || decision?.response !== 0) return false;
+      confirmedRules.add(rule);
+      if (store && decision.checkboxChecked) {
+        yield* store
+          .updateApprovedLinkRules((rules) => (rules.includes(rule) ? rules : [...rules, rule]))
+          .pipe(Effect.ignore);
+      }
+    }
+    return yield* Effect.promise(() =>
+      Electron.shell.openExternal(parsed.value).then(
+        () => true,
+        () => false,
+      ),
+    );
   }),
   openSystemSettings: Effect.fn("ElectronShell.openSystemSettings")(function (pane) {
     return Effect.promise(() =>

@@ -115,6 +115,20 @@ describe("DesktopSettings", () => {
       ),
   );
 
+  it.effect("persists link approvals across reloads and clears them on revocation", () =>
+    withSettings(
+      Effect.gen(function* () {
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        const rules = ["portfolio://ws/*"];
+        yield* settings.updateApprovedLinkRules(() => rules);
+        yield* settings.setLocalEnvironmentEnabled(false);
+        assert.deepEqual((yield* settings.load).approvedLinkRules, rules);
+        yield* settings.updateApprovedLinkRules(() => []);
+        assert.deepEqual((yield* settings.load).approvedLinkRules, []);
+      }),
+    ),
+  );
+
   it.effect("restores only the selected frontend and forgets its trust when reset", () =>
     withSettings(
       Effect.gen(function* () {
@@ -250,6 +264,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          approvedLinkRules: [],
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
@@ -280,6 +295,7 @@ describe("DesktopSettings", () => {
         });
 
         assert.deepEqual(yield* settings.load, {
+          approvedLinkRules: [],
           customFrontend: null,
           linuxPasswordStore: "auto",
           localEnvironmentEnabled: true,
