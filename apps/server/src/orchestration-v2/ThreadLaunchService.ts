@@ -154,7 +154,7 @@ type PreparationInput = Pick<
   | "initialMessage"
   | "linkOrigin"
   | "projectCheckStartedAt"
-  | "workflowRun"
+  | "createdBy"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
@@ -852,14 +852,15 @@ const make = Effect.gen(function* () {
               cwd: project.workspaceRoot,
               refName: input.workspaceStrategy.baseRef,
               remote,
-              // Not without a run, which has no timeline to say so in, and not with further
-              // repositories, whose fetches would follow. A launch that nobody watches needs the
-              // fresh commit: its agent would be done before anybody reads the notice.
+              // Only for a launch by a person, who reads the notice. An agent, a workflow or a
+              // scheduled task (which runs as its author) would not learn of the old commit. Not
+              // without a run, which has no timeline to say so in, and not with further
+              // repositories, whose fetches would follow.
               orLastFetched:
-                runId !== null &&
-                taskPlan === null &&
+                input.createdBy === "user" &&
                 input.initialMessage?.scheduledTaskId === undefined &&
-                input.workflowRun === undefined,
+                runId !== null &&
+                taskPlan === null,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
           if (remoteBase !== null) {
@@ -2034,7 +2035,7 @@ const make = Effect.gen(function* () {
         projectId: thread.projectId,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
-        ...(thread.workflowRun === undefined ? {} : { workflowRun: thread.workflowRun }),
+        createdBy: message?.createdBy ?? thread.createdBy,
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
         ...(message === undefined

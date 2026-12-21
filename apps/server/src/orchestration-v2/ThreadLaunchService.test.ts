@@ -2,7 +2,6 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
-  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -840,7 +839,7 @@ it.live("a launch without a network starts from the last fetched base and says s
         const notice = settled.turnItems.find((item) => item.type === "system_notice");
         assert.match(notice?.message ?? "", /the last fetched commit, .+ old\.$/);
 
-        // Nobody would read the notice before the agent has done its work.
+        // Only a person reads the notice. A scheduled task runs as the person who made it.
         const scheduledTask = {
           initialMessage: {
             messageId: MessageId.make("nightly"),
@@ -849,16 +848,12 @@ it.live("a launch without a network starts from the last fetched base and says s
             attachments: [],
           },
         };
-        const workflowStep = {
-          workflowRun: {
-            environmentId: EnvironmentId.make("here"),
-            runId: "run-1",
-            workflow: "review",
-            step: "read",
-          },
-        };
         assert.equal((yield* launch("scheduled", scheduledTask)).runs[0]?.status, "failed");
-        assert.equal((yield* launch("workflow", workflowStep)).runs[0]?.status, "failed");
+        assert.equal(
+          (yield* launch("workflow", { createdBy: "system" })).runs[0]?.status,
+          "failed",
+        );
+        assert.equal((yield* launch("agent", { createdBy: "agent" })).runs[0]?.status, "failed");
 
         // A second repository would have to be fetched next.
         yield* command(repo, ["clone", repo, "api"]);
