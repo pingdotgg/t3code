@@ -832,6 +832,26 @@ describe("PreviewManager", () => {
           (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
         ).toHaveBeenLastCalledWith(false);
 
+        // Dvorak types "," on KeyW: Settings reaches the menu and mod+w does not close the tab.
+        yield* manager.setForwardedShortcuts([
+          { command: "rightPanel.close", shortcut: parseKeybindingShortcut("mod+w")! },
+        ]);
+        beforeInput(
+          { preventDefault: vi.fn() } as never,
+          { ...key, key: "/", code: "BracketLeft", shift: false } as never,
+        );
+        const settingsPreventDefault = vi.fn();
+        beforeInput(
+          { preventDefault: settingsPreventDefault } as never,
+          { ...key, key: ",", code: "KeyW", shift: false } as never,
+        );
+        expect(
+          (older.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
+        ).toHaveBeenLastCalledWith(false);
+        expect(settingsPreventDefault).not.toHaveBeenCalled();
+        expect(send).not.toHaveBeenCalled();
+        yield* manager.setForwardedShortcuts([{ command: "view.reopenClosed", shortcut }]);
+
         const preventDefault = vi.fn();
         beforeInput({ preventDefault } as never, { ...key, key: "T", shift: true } as never);
         expect(preventDefault).toHaveBeenCalledOnce();

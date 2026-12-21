@@ -33,6 +33,19 @@ describe("resolveEventKeys", () => {
     expect(keys.has("w")).toBe(true);
   });
 
+  it("resolves the Settings accelerator typed on a letter key as the comma alone", () => {
+    const dvorak = event(",", { code: "KeyW", metaKey: true });
+    const azerty = event(",", { code: "KeyM", ctrlKey: true });
+    expect([...resolveEventKeys(dvorak)]).toEqual([","]);
+    expect([...resolveEventKeys(azerty)]).toEqual([","]);
+  });
+
+  it("keeps the physical letter for other symbols a layout without Latin letters types", () => {
+    // XKB's Russian (phonetic, Dvorak) types ";" on KeyZ and has no "z": Ctrl+Z is still Undo.
+    const keys = resolveEventKeys(event(";", { code: "KeyZ", ctrlKey: true }));
+    expect(keys.has("z")).toBe(true);
+  });
+
   it("does not add the physical letter for a named key from a layout's navigation layer", () => {
     const keys = resolveEventKeys(
       event("ArrowRight", { code: "KeyF", ctrlKey: true, shiftKey: true }),

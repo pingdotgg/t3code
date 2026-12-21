@@ -496,6 +496,15 @@ describe("resolveShortcutCommand", () => {
     assert.equal(resolve("KeyE", ">"), "composer.increaseEffort");
   });
 
+  it("leaves Dvorak's Settings chord on the physical W key to the menu", () => {
+    const resolve = (code: string, key: string) =>
+      resolveShortcutCommand(event({ code, key, metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
+        platform: "MacIntel",
+      });
+    assert.isNull(resolve("KeyW", ","));
+    assert.equal(resolve("Comma", "w"), "rightPanel.close");
+  });
+
   it("matches punctuation shortcuts by physical key across keyboard layouts", () => {
     const keybindings = compile([
       { shortcut: modShortcut("'", { shiftKey: true }), command: "diff.toggle" },

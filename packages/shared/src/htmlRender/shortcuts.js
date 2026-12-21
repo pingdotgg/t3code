@@ -1,4 +1,8 @@
-import { EVENT_CODE_SHORTCUT_KEYS, shiftedBracketKey } from "../keybindingMatching.ts";
+import {
+  EVENT_CODE_SHORTCUT_KEYS,
+  isSettingsAccelerator,
+  shiftedBracketKey,
+} from "../keybindingMatching.ts";
 import { KEY_DOWN_METHOD, SHORTCUTS_METHOD } from "./protocol.ts";
 
 function candidateKeys(event) {
@@ -8,7 +12,9 @@ function candidateKeys(event) {
   const keys = [key];
   const bracket = shiftedBracketKey(event);
   if (bracket) keys.push(bracket);
-  if ((event.key.length === 1 || event.key === "Dead") && /^Key[A-Z]$/.test(code)) {
+  const typesCharacter =
+    (event.key.length === 1 && !isSettingsAccelerator(event)) || event.key === "Dead";
+  if (typesCharacter && /^Key[A-Z]$/.test(code)) {
     keys.push(code.slice(3).toLowerCase());
   }
   const dedicatedPlus =

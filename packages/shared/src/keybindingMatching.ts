@@ -169,6 +169,15 @@ export function ctrlShiftPunctuationKey(event: ShortcutEventLike) {
   return event.key === "<" ? "," : event.key === ">" ? "." : undefined;
 }
 
+// "CmdOrCtrl+," is the desktop menu's Settings accelerator, matched by the typed character. Dvorak
+// types "," on KeyW and AZERTY on KeyM, so that chord must not also close a tab as mod+w. The event
+// alone cannot tell Dvorak from a layout without Latin letters, so no other symbol is singled out.
+export function isSettingsAccelerator(
+  event: Pick<ShortcutEventLike, "key" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">,
+): boolean {
+  return event.key === "," && event.metaKey !== event.ctrlKey && !event.shiftKey && !event.altKey;
+}
+
 export function resolveEventKeys(
   event: ShortcutEventLike,
   keyboardLayoutMap?: ShortcutKeyboardLayoutMap,
@@ -185,7 +194,8 @@ export function resolveEventKeys(
   const bracketKey = shiftedBracketKey(event);
   if (bracketKey) keys.add(bracketKey);
   // Named keys (a Neo/Bone navigation layer's arrows on letter keys) keep their own name.
-  const typesCharacter = event.key.length === 1 || event.key === "Dead";
+  const typesCharacter =
+    (event.key.length === 1 && !isSettingsAccelerator(event)) || event.key === "Dead";
   const letterCode = typesCharacter ? event.code?.match(/^Key([A-Z])$/)?.[1] : undefined;
   const shortcutKey = shortcutKeyFromEvent(event, keyboardLayoutMap);
   if (letterCode && !/^[a-z]$/.test(shortcutKey)) {
