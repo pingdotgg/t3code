@@ -1,6 +1,6 @@
 # Computer use bench
 
-Measures how well an agent gets real desktop work done on macOS and Linux through a product's computer use: whether the task ends in the right state, how long it takes, how many tool and model calls it spends, how many tokens, and how often it takes the user's focus. T3 Code runs fully automatically. Any other product (Claude's or Codex's desktop apps, other agent apps) runs through the same tasks by hand, so the numbers compare like for like.
+Measures how well an agent gets real desktop work done on macOS, Linux and Windows through a product's computer use: whether the task ends in the right state, how long it takes, how many tool and model calls it spends, how many tokens, and how often it takes the user's focus. T3 Code runs fully automatically. Any other product (Claude's or Codex's desktop apps, other agent apps) runs through the same tasks by hand, so the numbers compare like for like.
 
 ## What a task is
 
@@ -47,6 +47,18 @@ node computer-use/run.ts --vm bench@127.0.0.1 --ssh-port 2222 --provider codex -
 ```
 
 `--t3 <path>` runs a release build's `t3` (for example a preview's `t3-<version>-linux-x64/t3`) instead of this checkout's server, so a published build can be benched as shipped. Codex token counts come from its session files in `$CODEX_HOME` (default `~/.codex`).
+
+## Run on Windows
+
+Windows has no SSH route into the desktop: a process started over SSH lands in a session with no desktop, where computer use can't see or drive any window. So the whole runner runs on the Windows machine, in the logged-in user's session, and the server starts its own driver the way T3 Code does there. Its tasks are in `tasks-windows.ndjson`; `app` is the window's process name, and `|` separates the names Windows 11 and Windows Server use for the same app.
+
+On a Windows machine with a user logged in at the desktop (an admin, over SSH), with a T3 Code release's `t3-<version>-win32-x64.zip` copied over:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File computer-use\windows\provision.ps1 -T3Zip C:\bench\t3-<version>-win32-x64.zip
+```
+
+`provision.ps1` installs Node, Git for Windows and Claude Code, unpacks `t3`, and registers `cub-exec`, a scheduled task that runs `C:\bench\job.ps1` in the desktop session and writes `C:\bench\job.log`. Put the run in `job.ps1` (`node run.ts --t3 (Get-Content C:\bench\t3-path.txt) --out C:\bench\runs\opus`, with the provider's environment), then `Start-ScheduledTask cub-exec` and wait for the task to finish.
 
 ## Run another product
 

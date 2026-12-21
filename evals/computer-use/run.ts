@@ -68,13 +68,19 @@ const linux =
     ? NodeOS.platform() === "linux"
     : // The last line: ssh can print locale warnings first.
       /(^|\n)Linux$/.test((await ssh(["uname", "-s"])).output);
+// Windows runs the runner itself in the user's desktop session, so it is never a --vm target.
+const windows = vm === undefined && NodeOS.platform() === "win32";
 // The agent's project folder is always on this machine; the task's files live wherever the apps run.
 const agentCwd = NodePath.join(NodeOS.homedir(), ".t3/scratch/computer-use-bench");
 const benchDir =
   vm === undefined ? agentCwd : `${(await ssh(["echo $HOME"])).output}/computer-use-bench`;
 
 const tasksFile =
-  flags.tasks ?? NodePath.join(import.meta.dirname, linux ? "tasks-linux.ndjson" : "tasks.ndjson");
+  flags.tasks ??
+  NodePath.join(
+    import.meta.dirname,
+    linux ? "tasks-linux.ndjson" : windows ? "tasks-windows.ndjson" : "tasks.ndjson",
+  );
 const tasks = NodeFS.readFileSync(tasksFile, "utf8")
   .split("\n")
   .filter((line) => line.trim() !== "")
@@ -87,7 +93,7 @@ const PROMPT_PREFIX =
   "Do this through the app's own interface with the computer_* tools. Don't use the shell or scripts to do the task itself. Nobody is watching, so don't ask questions: if you can't finish, say why and stop.\n\n";
 
 const SHELL_DOES_WORK =
-  /\b(mv|cp|rm|touch|mkdir|osascript|tee|perl|python3?|node|ruby|sed -i|open|xdg-open|xdotool|xfconf-query|gsettings|unzip)\b|[^2&]>/;
+  /\b(mv|cp|rm|touch|mkdir|osascript|tee|perl|python3?|node|ruby|sed -i|open|xdg-open|xdotool|xfconf-query|gsettings|unzip|(Copy|Move|Remove|New|Rename|Set)-Item(Property)?|(Set|Add)-Content|Out-File|Start-Process|Expand-Archive|reg|ren|move|copy|del)\b|[^2&]>/;
 
 const sh = async (script: string) => {
   if (script.trim() === "") return { ok: true, output: "" };
@@ -97,8 +103,19 @@ const sh = async (script: string) => {
       // The Linux desktop's display and session bus, for checks that read app settings.
       `export BENCH_DIR=${JSON.stringify(benchDir)}\n[ -f ~/session.env ] && . ~/session.env\n${script}\n`,
     );
+  const [shell, ...shellArgs] = windows
+    ? [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-Command",
+        `$ErrorActionPreference = 'Stop'\n${script}`,
+      ]
+    : ["/bin/bash", "-c", script];
   try {
-    const { stdout, stderr } = await exec("/bin/bash", ["-c", script], {
+    const { stdout, stderr } = await exec(shell!, shellArgs, {
       env: { ...process.env, BENCH_DIR: benchDir },
     });
     return { ok: true, output: (stdout + stderr).trim() };
@@ -114,7 +131,18 @@ const sh = async (script: string) => {
 const watchFrontmost = () => {
   const timeline: Array<{ readonly atMs: number; readonly app: string }> = [];
   const started = Date.now();
-  const [command, ...args] = linux ? ["bash", "-s"] : ["osascript", "-l", "JavaScript", "-"];
+  const [command, ...args] = linux
+    ? ["bash", "-s"]
+    : windows
+      ? [
+          "powershell.exe",
+          "-NoProfile",
+          "-ExecutionPolicy",
+          "Bypass",
+          "-File",
+          NodePath.join(import.meta.dirname, "windows/frontmost.ps1"),
+        ]
+      : ["osascript", "-l", "JavaScript", "-"];
   const child =
     vm === undefined
       ? NodeChildProcess.spawn(command!, args, { stdio: ["pipe", "pipe", "ignore"] })
@@ -123,14 +151,16 @@ const watchFrontmost = () => {
           env: sshEnv,
         });
   child.stdin.end(
-    NodeFS.readFileSync(
-      NodePath.join(import.meta.dirname, linux ? "linux/frontmost.sh" : "frontmost.jxa"),
-    ),
+    windows
+      ? ""
+      : NodeFS.readFileSync(
+          NodePath.join(import.meta.dirname, linux ? "linux/frontmost.sh" : "frontmost.jxa"),
+        ),
   );
   let buffered = "";
   child.stdout.on("data", (chunk) => {
     buffered += chunk;
-    const lines = buffered.split("\n");
+    const lines = buffered.split(/\r?\n/);
     buffered = lines.pop() ?? "";
     for (const app of lines) if (app !== "") timeline.push({ atMs: Date.now() - started, app });
   });
@@ -191,7 +221,9 @@ const startServer = async (baseDir: string) => {
     NodePath.join(baseDir, "userdata/settings.json"),
     JSON.stringify({ enableCua: true, computerDefaultPreset: "full" }, null, 2),
   );
-  const socket = await findDriverSocket();
+  // On Windows the runner already runs in the user's session, so the server starts its own driver
+  // the way T3 Code does there.
+  const socket = windows && flags.socket === undefined ? undefined : await findDriverSocket();
   const serve = t3Command([
     "serve",
     "--base-dir",
@@ -203,7 +235,7 @@ const startServer = async (baseDir: string) => {
     "--no-browser",
   ]);
   const server: NodeChildProcess.ChildProcess = NodeChildProcess.spawn(serve.file, serve.args, {
-    env: { ...process.env, T3CODE_CUA_DRIVER_SOCKET: socket },
+    env: socket === undefined ? process.env : { ...process.env, T3CODE_CUA_DRIVER_SOCKET: socket },
     stdio: ["ignore", "ignore", "pipe"],
   });
   for (let i = 0; i < 120; i++) {
@@ -412,22 +444,35 @@ const server = flags.arm === "t3" ? await startServer(baseDir) : undefined;
 try {
   for (const task of tasks) {
     for (let sample = 0; sample < Number(flags.samples); sample++) {
-      NodeFS.rmSync(agentCwd, { recursive: true, force: true });
+      // Empty it rather than delete it: Windows refuses to delete the agent process's working folder.
       NodeFS.mkdirSync(agentCwd, { recursive: true });
+      for (const entry of NodeFS.readdirSync(agentCwd)) {
+        try {
+          NodeFS.rmSync(NodePath.join(agentCwd, entry), { recursive: true, force: true });
+        } catch (cause) {
+          // An app the last sample left open can hold a file; the next setup reports it.
+          console.warn(`Could not remove ${entry}: ${String(cause)}`);
+        }
+      }
+      const cd = windows ? "Set-Location $env:BENCH_DIR" : 'cd "$BENCH_DIR"';
       const setup = await sh(
-        `${
-          // The user's own window starts in front, as Finder does on macOS.
-          linux ? "xdotool search --class XTerm | head -1 | xargs -r xdotool windowactivate\n" : ""
-        }rm -rf "$BENCH_DIR" && mkdir -p "$BENCH_DIR" && cd "$BENCH_DIR"\n${task.setup}`,
+        windows
+          ? // The user's own window starts in front, as Finder does on macOS.
+            `$null = (New-Object -ComObject WScript.Shell).AppActivate("User's terminal")\n$null = New-Item -ItemType Directory -Force $env:BENCH_DIR\nGet-ChildItem -Force $env:BENCH_DIR | Remove-Item -Recurse -Force\n${cd}\n${task.setup}`
+          : `${
+              linux
+                ? "xdotool search --class XTerm | head -1 | xargs -r xdotool windowactivate\n"
+                : ""
+            }rm -rf "$BENCH_DIR" && mkdir -p "$BENCH_DIR" && ${cd}\n${task.setup}`,
       );
       const run = flags.arm === "t3" ? await runT3(task, baseDir) : await runManual(task);
-      const check = await sh(`cd "$BENCH_DIR"\n${task.check}`);
+      const check = await sh(`${cd}\n${task.check}`);
       const answered =
         task.answer === undefined ||
         String(run.finalText)
           .replace(/[^0-9]/g, "")
           .includes(task.answer);
-      await sh(`cd "$BENCH_DIR"\n${task.cleanup}`);
+      await sh(`${cd}\n${task.cleanup}`);
       // Reading a file back is fine; a command that could have done the task itself is not.
       const shellUsed =
         "shellCommands" in run
@@ -451,7 +496,9 @@ try {
         answered,
         setupError: setup.ok ? undefined : setup.output,
         shellUsed,
-        focusSteals: run.frontmost.filter((entry) => entry.app === task.app).length,
+        // `app` can list several names: Windows 11 and Windows Server name the same app differently.
+        focusSteals: run.frontmost.filter((entry) => task.app.split("|").includes(entry.app))
+          .length,
         ...run,
       };
       rows.push(row);
@@ -471,7 +518,7 @@ try {
 
 const fmt = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const lines = [
-  `# Computer use bench: ${flags.arm}${flags.arm === "t3" ? ` (${flags.model})` : ""}, ${linux ? "Linux" : "macOS"}${vm === undefined ? "" : ", in a VM"}`,
+  `# Computer use bench: ${flags.arm}${flags.arm === "t3" ? ` (${flags.model})` : ""}, ${linux ? "Linux" : windows ? "Windows" : "macOS"}${vm === undefined ? "" : ", in a VM"}`,
   "",
   "| Task | Pass | Time | computer_act | Other tools | Model calls | Tokens in (cache read / write) | Out | Focus steals |",
   "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
