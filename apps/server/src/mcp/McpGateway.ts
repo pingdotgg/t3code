@@ -189,13 +189,34 @@ const make = Effect.gen(function* () {
         previous.providerInstanceId === input.providerInstanceId &&
         sameUpstreams(previous, candidates, routed);
       if (same) return [undefined, map] as const;
+      // Other servers changing must not expire sessions an unchanged upstream issued to this credential.
+      const sessions = new Map<string, Set<string>>();
+      const signInRequired = new Set<string>();
+      if (
+        previous?.credentialId === input.credentialId &&
+        previous.providerInstanceId === input.providerInstanceId
+      ) {
+        for (const name of routed) {
+          const known = previous.candidates.get(name);
+          if (
+            !previous.routed.has(name) ||
+            known === undefined ||
+            JSON.stringify(known) !== JSON.stringify(candidates.get(name))
+          ) {
+            continue;
+          }
+          const ids = previous.sessions.get(name);
+          if (ids !== undefined) sessions.set(name, ids);
+          if (previous.signInRequired.has(name)) signInRequired.add(name);
+        }
+      }
       const binding: ThreadBinding = {
         credentialId: input.credentialId,
         providerInstanceId: input.providerInstanceId,
         candidates,
         routed,
-        sessions: new Map(),
-        signInRequired: new Set(),
+        sessions,
+        signInRequired,
         revoked: freshRevoked,
       };
       return [previous, new Map(map).set(input.threadId, binding)] as const;

@@ -586,6 +586,33 @@ it.live("relays a routed session to its upstream with T3's token added only ther
   }).pipe(Effect.scoped),
 );
 
+it.live("keeps an unchanged server's upstream session when another server is removed", () =>
+  Effect.gen(function* () {
+    const { route, services, gateway, servers } = yield* setup;
+    yield* route();
+    const { handler } = yield* handlerFor(services, { enabled: true, servers });
+    yield* call(handler, "/mcp/up/logs", { bearer: "session-a" });
+
+    const remaining = servers.filter((server) => server.name !== "docs");
+    yield* gateway.route({
+      enabled: true,
+      providerInstanceId: claude,
+      threadId: threadA,
+      credentialId: "credential-a",
+      endpoint: "http://127.0.0.1:3773/mcp",
+      authorizationHeader: "Bearer session-a",
+      tools: agentTools(remaining, []),
+    });
+    const { handler: after } = yield* handlerFor(services, { enabled: true, servers: remaining });
+    const called = yield* call(after, "/mcp/up/logs", {
+      bearer: "session-a",
+      body: rpc("tools/call", 2),
+      headers: { "mcp-session-id": "upstream-session" },
+    });
+    assert.strictEqual(called.status, 200);
+  }).pipe(Effect.scoped),
+);
+
 it.live("refuses every request it can't tie to the routed session and current settings", () =>
   Effect.gen(function* () {
     const { route, services, upstream, servers, logs } = yield* setup;
