@@ -3974,3 +3974,25 @@ it.each(["hideAll", "hideSuccessful"] as const)(
     expect(legacyCollapsed.some((row) => row.type === "run-fold")).toBe(false);
   },
 );
+
+it.each([
+  [`/bin/bash -lc 'rg -n "absent_pattern" src'`, 1, "success", "completed"],
+  [`/bin/bash -lc 'grep foo README.md > /dev/null/out'`, 1, "failure", "failed"],
+  [`rg -n "absent_pattern" src`, 2, "failure", "failed"],
+] as const)(
+  "reports %s exiting %i as a %s activity",
+  (input, exitCode, status, lifecycleStatus) => {
+    const item: OrchestrationV2TurnItem = {
+      ...base("search", "2026-06-20T00:00:02.000Z", 1),
+      type: "command_execution",
+      status: "failed",
+      input,
+      output: "",
+      exitCode,
+    };
+    const activities = buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]).flatMap(
+      (entry) => (entry.type === "activity-group" ? entry.activities : []),
+    );
+    expect(activities).toMatchObject([{ status, lifecycleStatus }]);
+  },
+);

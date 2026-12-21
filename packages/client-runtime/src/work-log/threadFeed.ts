@@ -589,7 +589,7 @@ function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"]
     return item.status === "completed" ? "success" : "neutral";
   }
   if (!itemIsToolLike(item)) return null;
-  if (item.status === "failed") return "failure";
+  if (item.status === "failed") return commandItemFoundNoMatches(item) ? "success" : "failure";
   return item.status === "completed" ? "success" : "neutral";
 }
 
