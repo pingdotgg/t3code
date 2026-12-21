@@ -7,8 +7,12 @@ import {
   ProviderSetupError,
   RuntimeMode,
   type ServerProvider,
+  type ServerProviderSkill,
   settingsSecretLiteral,
+  ThreadId,
 } from "@t3tools/contracts";
+import { AgentScopeThreadId } from "@t3tools/shared/AgentScope";
+import { isSkillDisabled } from "@t3tools/shared/agentTools";
 import {
   createProviderVersionAdvisory,
   homebrewOwnershipFromCommandPath,
@@ -74,6 +78,7 @@ import {
   isAntigravitySignInRequiredError,
   prepareAntigravityProfile,
   resolveAntigravityInstanceDirectories,
+  syncAntigravityUserSkillsConfig,
   type AntigravityAuthConfig,
 } from "../antigravityAuthSupport.ts";
 import type { AntigravityAcpRuntimeInput } from "../acp/AntigravityAcpSupport.ts";
@@ -415,6 +420,7 @@ export const AntigravityDriver: ProviderDriver<
     const installation = yield* AntigravityInstallation.AntigravityInstallation;
     const loggers = yield* ProviderEventLoggers.ProviderEventLoggers;
     const modelCatalog = yield* ModelCatalog.ModelCatalog;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const currentCatalog = modelCatalog.current(DRIVER);
     const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
     const settings = { ...config, enabled } satisfies AntigravitySettings;
@@ -622,10 +628,44 @@ export const AntigravityDriver: ProviderDriver<
         }),
     });
 
+    const discoverSkills = (cwd: string) =>
+      discoverAntigravitySkills({
+        cwd,
+        userHome,
+        profileDirectory,
+        // Only the version the last health check read from this executable counts: the
+        // cached status may describe a binary that has since been replaced.
+        expandsHome: antigravityExpandsSkillsConfigHome(activeObservation?.executable.version),
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+
+    /** agy's `exclude` matches skill folders, while T3 turns skills off by name. */
+    const excludedSkills = Effect.fn("AntigravityDriver.excludedSkills")(function* (
+      threadId: string | undefined,
+      cwd: string,
+    ) {
+      if (threadId === undefined) return undefined;
+      const session = yield* mcpSessions.read(ThreadId.make(threadId));
+      const disabled = session?.tools?.disabledSkills ?? [];
+      if (disabled.length === 0) return disabled;
+      const skills = yield* discoverSkills(cwd).pipe(
+        Effect.orElseSucceed((): ReadonlyArray<ServerProviderSkill> => []),
+      );
+      return [
+        ...disabled,
+        ...skills.flatMap((skill) =>
+          isSkillDisabled(disabled, skill.name) ? [path.basename(path.dirname(skill.path))] : [],
+        ),
+      ];
+    });
+
     const prepareSpawn = Effect.fn("AntigravityDriver.prepareSpawn")(function* (
       cwd: string,
       baseEnv: NodeJS.ProcessEnv,
       profileMcpLogFile?: string,
+      skillsExcluded?: ReadonlyArray<string>,
     ): Effect.fn.Return<
       {
         readonly executable: AntigravityInstallation.AntigravityExecutable;
@@ -659,6 +699,7 @@ export const AntigravityDriver: ProviderDriver<
         baseEnv: processEnvironment,
         auth,
         userHome,
+        ...(skillsExcluded === undefined ? {} : { excludedSkills: skillsExcluded }),
       }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
@@ -765,12 +806,14 @@ export const AntigravityDriver: ProviderDriver<
       // `buildAntigravityAcpSpawnInput` sets `extendEnv: false`, so thread variables only reach the
       // agent's shell through `baseEnv`.
       const { processEnvironment: threadEnvironment, profileMcpLogFile, ...runtimeInput } = input;
+      const threadId = yield* AgentScopeThreadId;
       const { executable, spawn, profileMcpNames } = yield* prepareSpawn(
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
           : { ...processEnvironment, ...threadEnvironment },
         profileMcpLogFile,
+        yield* excludedSkills(threadId, runtimeInput.cwd),
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;
       const runtime = yield* makeAntigravityAcpRuntime({
@@ -799,8 +842,24 @@ export const AntigravityDriver: ProviderDriver<
         }
         return yield* runtime.start();
       });
+      // Every thread on this instance shares the profile's skills.json, and agy rereads it per prompt.
+      const syncExcludedSkills = excludedSkills(threadId, runtimeInput.cwd).pipe(
+        Effect.flatMap((excluded) =>
+          excluded === undefined
+            ? Effect.void
+            : syncAntigravityUserSkillsConfig({
+                profileDirectory,
+                userHome,
+                excludedSkills: excluded,
+              }).pipe(
+                Effect.provideService(FileSystem.FileSystem, fileSystem),
+                Effect.provideService(Path.Path, path),
+              ),
+        ),
+      );
       return {
         ...runtime,
+        prompt: (...args) => syncExcludedSkills.pipe(Effect.andThen(runtime.prompt(...args))),
         setMode: (modeId: string) =>
           runtime.getModeState.pipe(
             Effect.flatMap((modeState) =>
@@ -1341,18 +1400,7 @@ export const AntigravityDriver: ProviderDriver<
       snapshotForCwd: (cwd) =>
         !enabled
           ? provider.snapshot.getSnapshot
-          : discoverAntigravitySkills({
-              cwd,
-              userHome,
-              profileDirectory,
-              // Only the version the last health check read from this executable counts: the
-              // cached status may describe a binary that has since been replaced.
-              expandsHome: antigravityExpandsSkillsConfigHome(
-                activeObservation?.executable.version,
-              ),
-            }).pipe(
-              Effect.provideService(FileSystem.FileSystem, fileSystem),
-              Effect.provideService(Path.Path, path),
+          : discoverSkills(cwd).pipe(
               Effect.flatMap((skills) => provider.snapshotForCwd(cwd, skills)),
               Effect.mapError(
                 (cause) =>

@@ -24,6 +24,7 @@ import {
   antigravityLoginResponse,
   parseAntigravityAuthorizationUrl,
   prepareAntigravityProfile,
+  syncAntigravityUserSkillsConfig,
 } from "./antigravityAuthSupport.ts";
 
 const authorizationUrl =
@@ -467,6 +468,49 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
         yield* prepareAntigravityProfile({ profileDirectory, userHome });
         expect(yield* fs.readFileString(profileSkillsJson)).toBe(customConfig);
       }
+    }),
+  );
+
+  it.effect("tells agy which skills are turned off through the generated skills.json", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temporaryDirectory = yield* fs.makeTempDirectoryScoped();
+      const userHome = path.join(temporaryDirectory, "home");
+      const profileDirectory = path.join(temporaryDirectory, "profile");
+      const configSkills = path.join(userHome, ".gemini", "config", "skills");
+      const profileSkillsJson = path.join(profileDirectory, "config", "skills.json");
+
+      yield* prepareAntigravityProfile({
+        profileDirectory,
+        userHome,
+        excludedSkills: ["zebra", "alpha", "zebra"],
+      });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        exclude: ["alpha", "zebra"],
+      });
+
+      // Preparing without a thread, such as for sign-in, keeps the last thread's exclusions.
+      yield* fs.makeDirectory(configSkills, { recursive: true });
+      yield* prepareAntigravityProfile({ profileDirectory, userHome });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        entries: [{ path: configSkills }],
+        exclude: ["alpha", "zebra"],
+      });
+
+      yield* syncAntigravityUserSkillsConfig({ profileDirectory, userHome, excludedSkills: [] });
+      expect(decodeJson(yield* fs.readFileString(profileSkillsJson))).toEqual({
+        entries: [{ path: configSkills }],
+      });
+
+      const ownConfig = '{"exclude":["mine"],"entries":[{"path":"/elsewhere"}]}\n';
+      yield* fs.writeFileString(profileSkillsJson, ownConfig);
+      yield* syncAntigravityUserSkillsConfig({
+        profileDirectory,
+        userHome,
+        excludedSkills: ["zebra"],
+      });
+      expect(yield* fs.readFileString(profileSkillsJson)).toBe(ownConfig);
     }),
   );
 
