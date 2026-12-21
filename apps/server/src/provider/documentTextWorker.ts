@@ -24,6 +24,7 @@ import {
   type RtfDecoder,
 } from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
@@ -1705,11 +1706,7 @@ function xml(
       node.name === "t" &&
       WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
     ) {
-      const value = node.children.join("");
-      const number = value.trim();
-      // A sign can follow the digits, as in Ca²⁺.
-      if (/^[\d+−\s-]+$/u.test(number))
-        node.children = [value.replace(number, scriptNumber(number, parent.wordScript))];
+      scriptRun(node, parent.wordScript);
     }
     if (extension === ".pptx" && parent.name === "r") {
       // Symbol-font runs store their glyphs as F000-offset private-use characters.
@@ -1746,12 +1743,8 @@ function xml(
         node.name === "t" &&
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       ) {
-        const value = node.children.join("");
-        const number = value.trim();
         // Preserve the printed digits without guessing whether this is a power or a note.
-        // A formatting change can split a shifted sign into its own run, as in Fe³⁺.
-        if (/^[\d+−\s-]+$/u.test(number))
-          node.children = [value.replace(number, scriptNumber(number, parent.pptxScript))];
+        scriptRun(node, parent.pptxScript);
       }
     }
     if (extension === ".pptx" && node.name === "cNvPr") {
@@ -2260,11 +2253,8 @@ function xml(
     if (node.odfSpanHidden) return;
     // Keep raised and lowered numbers distinct from adjacent digits without interpreting them as powers.
     // A sign can arrive in its own callback (separate span or CDATA), so it converts alone too.
-    if (node.odfScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value.trim()))
-      value = scriptNumber(value, node.odfScript);
-    // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
-    if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
-      value = scriptNumber(value, node.epubScript);
+    const script = node.odfScript || node.epubScript;
+    if (script) value = scriptText(value, script);
     if (node.odfSymbol) value = symbolText(value);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
@@ -2334,14 +2324,14 @@ function slideRelationshipId(slide: XmlNode, inheritedAttributes: XmlNode["attrs
   return slide.attrs["r:id"] ?? slide.attrs.id;
 }
 
-function scriptNumber(value: string, script: "superscript" | "subscript" = "superscript") {
-  const sub = script === "subscript";
-  const digits = sub ? "₀₁₂₃₄₅₆₇₈₉" : "⁰¹²³⁴⁵⁶⁷⁸⁹";
-  return value
-    .slice(0, MAX_OUTPUT)
-    .replaceAll(/\d/g, (digit) => digits[Number(digit)]!)
-    .replaceAll(/[−-]/g, sub ? "₋" : "⁻")
-    .replaceAll("+", sub ? "₊" : "⁺");
+function scriptText(value: string, script: "superscript" | "subscript") {
+  return scriptNumber(script === "subscript" ? "sub" : "sup", value) ?? value;
+}
+
+function scriptRun(run: XmlNode, script: "superscript" | "subscript") {
+  const value = run.children.join("");
+  const scripted = scriptText(value, script);
+  if (scripted !== value) run.children = [scripted];
 }
 
 function pptxFirstSlideNumber(value: string | undefined) {
@@ -2521,10 +2511,7 @@ function* xstringText(node: XmlNode): Generator<string, void> {
     let value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
     if (symbol) value = symbolText(value);
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
-    const number = value.trim();
-    yield shifted && /^[\d+−\s-]+$/u.test(number)
-      ? value.replace(number, scriptNumber(number, script))
-      : value;
+    yield shifted ? scriptText(value, script) : value;
     return;
   }
   if (node.name !== "t" && node.name !== "v") {
@@ -2686,10 +2673,7 @@ function applyWordRunStyleScripts(
   const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
   for (const child of children(node)) {
     if (script && child.name === "t") {
-      const value = child.children.join("");
-      const number = value.trim();
-      if (/^[\d+−\s-]+$/u.test(number))
-        child.children = [value.replace(number, scriptNumber(number, script))];
+      scriptRun(child, script);
     } else {
       // Text boxes sit inside a drawing run, so keep descending past runs.
       applyWordRunStyleScripts(child, scripts);
@@ -3350,7 +3334,6 @@ const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
 const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
-const RTF_SCRIPT_TEXT = /^[\d+\u2212\s-]+$/u;
 
 function isRtfScriptNumber(run: string, uc: number) {
   let text = "";
@@ -3370,13 +3353,13 @@ function isRtfScriptNumber(run: string, uc: number) {
       fallback = uc;
     } else if (control === "uc") uc = Number(value);
     else if (control && RTF_SCRIPT_END.test(control + (value ?? "")))
-      return RTF_SCRIPT_TEXT.test(text.trim());
+      return scriptNumber("sup", text) !== null;
     else if (control) {
       // Font and formatting controls print nothing, so only text-producing ones split the number.
       if (text && (RTF_TEXT_CONTROL.test(control) || RTF_CHARACTERS.has(control))) return false;
     } else text += hex ? String.fromCharCode(Number.parseInt(hex, 16)) : raw;
   }
-  return run[i] === "}" && RTF_SCRIPT_TEXT.test(text.trim());
+  return run[i] === "}" && scriptNumber("sup", text) !== null;
 }
 
 function* rtf(source: string): Generator<TextPart, void> {
@@ -3462,7 +3445,7 @@ function* rtfParts(
   const textCharacter = (code: number) => {
     const char =
       state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
-    return state.script ? scriptNumber(char, state.script) : char;
+    return state.script ? scriptText(char, state.script) : char;
   };
   function* emitByte(byte: number): Generator<string, void> {
     const bullet =
@@ -3560,6 +3543,7 @@ function* rtfParts(
             // Shape properties, and the drawing that repeats a shape for older readers.
             "sp",
             "shprslt",
+            "nonesttables",
             "header",
             "headerf",
             "headerl",
