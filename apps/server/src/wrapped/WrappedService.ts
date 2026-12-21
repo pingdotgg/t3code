@@ -2,6 +2,7 @@ import {
   WRAPPED_CONTRACT_VERSION,
   UsageDay,
   WrappedReadError,
+  WrappedSummary,
   compareWrappedModelUsage,
   type UsageProviderKind,
   type UsageSummary,
@@ -13,7 +14,6 @@ import {
   type WrappedProjectStat,
   type WrappedProviderRelay,
   type WrappedProviderUsage,
-  type WrappedSummary,
   type WrappedSummaryInput,
   type WrappedUsageStats,
   type WrappedUsageStatus,
@@ -23,10 +23,32 @@ import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerConfig from "../config.ts";
 import * as UsageService from "../usage/UsageService.ts";
+
+const WRAPPED_DISK_CACHE_FILE_NAME = "wrapped-summary-cache-v1.json";
+const MAX_PERSISTED_WRAPPED_SUMMARIES = 4;
+
+const PersistedWrappedCacheEntry = Schema.Struct({
+  key: Schema.String,
+  cachedAtMs: Schema.Number,
+  summary: WrappedSummary,
+});
+const PersistedWrappedCache = Schema.Struct({
+  contractVersion: Schema.Number,
+  entries: Schema.Array(PersistedWrappedCacheEntry),
+});
+const PersistedWrappedCacheJson = Schema.fromJsonString(PersistedWrappedCache);
+const decodePersistedWrappedCache = Schema.decodeUnknownEffect(PersistedWrappedCacheJson);
+const encodePersistedWrappedCache = Schema.encodeEffect(PersistedWrappedCacheJson);
 
 const MAX_ACTIVE_TURN_SECONDS = 12 * 60 * 60;
 const MAX_TOP_PROJECTS = 8;
@@ -1364,6 +1386,67 @@ const make = Effect.gen(function* () {
     string,
     { readonly cachedAtMs: number; readonly summary: WrappedSummary }
   >();
+  const inFlightSummary = new Map<string, Effect.Effect<WrappedSummary, WrappedReadError>>();
+  const scope = yield* Scope.Scope;
+  const serverConfigOpt = yield* Effect.serviceOption(ServerConfig.ServerConfig);
+  const fileSystemOpt = yield* Effect.serviceOption(FileSystem.FileSystem);
+  const pathOpt = yield* Effect.serviceOption(Path.Path);
+  const diskCachePath =
+    Option.isSome(serverConfigOpt) && Option.isSome(fileSystemOpt) && Option.isSome(pathOpt)
+      ? pathOpt.value.join(serverConfigOpt.value.stateDir, WRAPPED_DISK_CACHE_FILE_NAME)
+      : null;
+
+  // Hydrate disk-backed summary cache on startup so even the first request after restart is <1ms.
+  if (diskCachePath && Option.isSome(fileSystemOpt)) {
+    const fs = fileSystemOpt.value;
+    yield* fs.readFileString(diskCachePath).pipe(
+      Effect.flatMap(decodePersistedWrappedCache),
+      Effect.tap((persisted) =>
+        Effect.sync(() => {
+          if (persisted.contractVersion !== WRAPPED_CONTRACT_VERSION) return;
+          for (const entry of persisted.entries) {
+            summaryCache.set(entry.key, {
+              cachedAtMs: entry.cachedAtMs,
+              summary: { ...entry.summary, timingsMs: { sqliteMs: 0, usageMs: 0, totalMs: 0 } },
+            });
+          }
+        }),
+      ),
+      Effect.ignore,
+    );
+  }
+
+  let persistScheduled = false;
+  const scheduleDiskPersist = Effect.fn("WrappedService.scheduleDiskPersist")(function* () {
+    if (!diskCachePath || !Option.isSome(fileSystemOpt) || persistScheduled) return;
+    persistScheduled = true;
+    const fs = fileSystemOpt.value;
+    yield* Effect.sleep("1 second").pipe(
+      Effect.andThen(
+        Effect.suspend(() => {
+          persistScheduled = false;
+          const entries = Array.from(summaryCache.entries())
+            .sort((a, b) => b[1].cachedAtMs - a[1].cachedAtMs)
+            .slice(0, MAX_PERSISTED_WRAPPED_SUMMARIES)
+            .map(([key, value]) => ({
+              key,
+              cachedAtMs: value.cachedAtMs,
+              summary: value.summary,
+            }));
+          const tmpPath = `${diskCachePath}.tmp`;
+          return encodePersistedWrappedCache({
+            contractVersion: WRAPPED_CONTRACT_VERSION,
+            entries,
+          }).pipe(
+            Effect.flatMap((payload) => fs.writeFileString(tmpPath, payload)),
+            Effect.andThen(fs.rename(tmpPath, diskCachePath)),
+          );
+        }),
+      ),
+      Effect.ignore,
+      Effect.forkIn(scope),
+    );
+  });
 
   const getOrComputeSqliteStats = Effect.fn("WrappedService.getOrComputeSqliteStats")(function* (
     cacheKey: string,
@@ -1406,21 +1489,12 @@ const make = Effect.gen(function* () {
     };
   });
 
-  const readSummary = Effect.fn("WrappedService.readSummary")(function* (
+  const computeSummary = Effect.fn("WrappedService.computeSummary")(function* (
     input: WrappedSummaryInput,
+    cacheKey: string,
+    summaryKey: string,
   ) {
     const totalStartMs = yield* Clock.currentTimeMillis;
-    const cacheKey = `${input.year}:${input.timeZone}`;
-    const summaryKey = `${cacheKey}:${input.includeUsage === false ? "no-usage" : "usage"}`;
-    const maxAgeMs =
-      input.maxStaleMs !== undefined
-        ? Math.min(input.maxStaleMs, SQLITE_CACHE_TTL_MS)
-        : SQLITE_CACHE_TTL_MS;
-    const cachedSummary = summaryCache.get(summaryKey);
-    if (cachedSummary && maxAgeMs > 0 && totalStartMs - cachedSummary.cachedAtMs <= maxAgeMs) {
-      return cachedSummary.summary;
-    }
-
     const calendar = yield* Effect.try({
       try: () => getFastYearCalendar(input.year, input.timeZone),
       catch: (cause) => new WrappedReadError({ stage: "validation", cause }),
@@ -1459,9 +1533,58 @@ const make = Effect.gen(function* () {
           timingsMs: { sqliteMs: 0, usageMs: 0, totalMs: 0 },
         },
       });
+      yield* scheduleDiskPersist();
     }
 
     return summary;
+  });
+
+  const getOrComputeSummary = Effect.fn("WrappedService.getOrComputeSummary")(function* (
+    input: WrappedSummaryInput,
+    cacheKey: string,
+    summaryKey: string,
+  ) {
+    const flightKey = `${summaryKey}:${input.maxStaleMs === 0 ? "fresh" : "std"}`;
+    let pending = inFlightSummary.get(flightKey);
+    if (!pending) {
+      const compute = computeSummary(input, cacheKey, summaryKey).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            inFlightSummary.delete(flightKey);
+          }),
+        ),
+      );
+      pending = yield* Effect.cached(compute);
+      inFlightSummary.set(flightKey, pending);
+    }
+    return yield* pending;
+  });
+
+  const readSummary = Effect.fn("WrappedService.readSummary")(function* (
+    input: WrappedSummaryInput,
+  ) {
+    const totalStartMs = yield* Clock.currentTimeMillis;
+    const cacheKey = `${input.year}:${input.timeZone}`;
+    const summaryKey = `${cacheKey}:${input.includeUsage === false ? "no-usage" : "usage"}`;
+    const maxAgeMs =
+      input.maxStaleMs !== undefined
+        ? Math.min(input.maxStaleMs, SQLITE_CACHE_TTL_MS)
+        : SQLITE_CACHE_TTL_MS;
+    const cachedSummary = summaryCache.get(summaryKey);
+    if (cachedSummary && maxAgeMs > 0) {
+      if (totalStartMs - cachedSummary.cachedAtMs <= maxAgeMs) {
+        return cachedSummary.summary;
+      }
+      // Stale-while-revalidate: serve cached summary in <1ms and refresh in the background.
+      yield* getOrComputeSummary(
+        { ...input, maxStaleMs: 0, awaitRefresh: false },
+        cacheKey,
+        summaryKey,
+      ).pipe(Effect.ignore, Effect.forkIn(scope));
+      return cachedSummary.summary;
+    }
+
+    return yield* getOrComputeSummary(input, cacheKey, summaryKey);
   });
 
   // Pre-warm the current year's summary in the background so opening Wrapped hits cache immediately.

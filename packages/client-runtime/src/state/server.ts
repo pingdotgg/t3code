@@ -29,7 +29,7 @@ import {
   type WrappedDailyUsage,
   type WrappedModelUsage,
   type WrappedProviderUsage,
-  type WrappedSummary,
+  WrappedSummary,
   type WrappedSummaryInput,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
@@ -2021,16 +2021,17 @@ export function createServerEnvironmentAtoms<R, E>(
       label: "environment-data:server:wrapped-summary",
       tag: WS_METHODS.serverGetWrappedSummary,
       staleTimeMs: 5 * 60_000,
-      idleTtlMs: 10 * 60_000,
+      idleTtlMs: 30 * 60_000,
+      persistence: persistQuery(WrappedSummary),
       refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
         usageScanSettingsAtom(environmentId),
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
-        _emit: (value: WrappedSummary) => Effect.Effect<void>,
-        previous: Option.Option<WrappedSummary>,
+        emit: (value: WrappedSummary) => Effect.Effect<void>,
+        _previous: Option.Option<WrappedSummary>,
       ) {
         const startedAtMs = yield* Clock.currentTimeMillis;
-        const forced = Option.isSome(previous) || input.maxStaleMs === 0;
+        const forced = input.maxStaleMs === 0;
         const maxStaleMs = forced ? 0 : (input.maxStaleMs ?? 10 * 60_000);
         const readOpts = forced
           ? { provisional: false, awaitRefresh: true, maxStaleMs: 0 }
@@ -2046,6 +2047,7 @@ export function createServerEnvironmentAtoms<R, E>(
         if (Exit.isSuccess(result)) {
           summary = result.value;
           if (!forced && !isSettled(summary)) {
+            yield* emit(summary);
             summary = yield* request(WS_METHODS.serverGetWrappedSummary, {
               ...input,
               provisional: false,
@@ -2066,6 +2068,7 @@ export function createServerEnvironmentAtoms<R, E>(
             ...readOpts,
           }).pipe(Effect.catchTags({ UsageReadError: () => Effect.failCause(result.cause) }));
           if (!forced && usage.sources.some((source) => source.refreshing === true)) {
+            yield* emit(wrappedSummaryFromUsageFallback(usage, input));
             usage = yield* request(WS_METHODS.serverGetUsageSummary, {
               sinceDay: UsageDay.make(`${input.year}-01-01`),
               untilDay: UsageDay.make(`${input.year}-12-31`),
