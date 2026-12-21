@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m } from "~/i18n/messages";
+
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import type {
   EnvironmentId,
+  ProviderAuthInteraction,
   ProviderAuthRespondInput,
   ProviderAuthResponse,
   ProviderInstanceId,
@@ -28,6 +29,7 @@ import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../
 import { SettingsRow } from "./settingsLayout";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { readProviderAuthCallbackMode } from "./providerSignInRouting";
 
 const ProviderAuthTerminal = lazy(() => import("./ProviderAuthTerminal"));
 
@@ -44,6 +46,7 @@ export function ProviderAuthenticationSection({
   readonly provider: ServerProvider;
   readonly readOnly: boolean;
 }) {
+  const m = useMessages();
   const gt = useGT();
   const target = { environmentId, input: { instanceId } };
   const query = useEnvironmentQuery(serverEnvironment.providerAuthState(target), useMessages());
@@ -84,15 +87,16 @@ export function ProviderAuthenticationSection({
   const accountDescription = active
     ? auth?.phase === "starting"
       ? (auth.message ?? (usesCredentials ? gt`Connecting…` : gt`Starting sign-in…`))
-      : auth?.phase === "verifying"
-        ? usesCredentials
-          ? gt`Checking credentials and loading models…`
-          : gt`Checking your account…`
-        : interaction?.type === "terminal"
-          ? gt`Complete sign-in in the terminal below.`
-          : interaction?.type === "credentials"
-            ? gt`Enter your credentials below.`
-            : gt`Finish signing in in your browser.`
+      : ((interaction ? null : auth?.message) ??
+        (auth?.phase === "verifying"
+          ? usesCredentials
+            ? gt`Checking credentials and loading models…`
+            : gt`Checking your account…`
+          : interaction?.type === "terminal"
+            ? gt`Complete sign-in in the terminal below.`
+            : interaction?.type === "credentials"
+              ? gt`Enter your credentials below.`
+              : gt`Finish signing in in your browser.`))
     : signedIn
       ? gt`Signed in.`
       : isDiscovering
@@ -211,7 +215,7 @@ export function ProviderAuthenticationSection({
               disabled={disabled}
               onValueChange={(value) => setMethodId(value ?? "")}
             >
-              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-44">
+              <SelectTrigger size="sm" aria-label={gt`Sign-in method`} className="w-auto min-w-44!">
                 <SelectValue>
                   {auth?.methods?.find((method) => method.id === methodId)?.name ??
                     gt`Provider default`}
@@ -312,6 +316,7 @@ export function ProviderAuthenticationSection({
                       environmentId,
                       input: {
                         instanceId,
+                        callbackMode: readProviderAuthCallbackMode(environmentId),
                         ...(methodId && auth?.methods?.some((method) => method.id === methodId)
                           ? { methodId }
                           : {}),
@@ -428,39 +433,12 @@ export function ProviderAuthenticationSection({
             </div>
           ) : null}
           {interaction?.type === "credentials" ? (
-            <form
-              className="grid gap-2 py-2 text-sm leading-normal"
-              onSubmit={(event) => {
-                event.preventDefault();
-                void send({ type: "credentials", values }).then((sent) => {
-                  if (sent) setDraft({ id: "", values: {} });
-                });
-              }}
-            >
-              {interaction.fields.map((field) => (
-                <label key={field.name} className="grid gap-1">
-                  {field.label}
-                  <Input
-                    size="sm"
-                    type={field.secret ? "password" : "text"}
-                    autoComplete="off"
-                    value={values[field.name] ?? ""}
-                    disabled={disabled}
-                    maxLength={16_384}
-                    onChange={(event) => updateDraft(field.name, event.target.value)}
-                  />
-                </label>
-              ))}
-              <Button
-                type="submit"
-                size="sm"
-                variant="outline"
-                className="w-fit"
-                disabled={disabled}
-              >
-                <T>Connect</T>
-              </Button>
-            </form>
+            <ProviderAuthCredentialsForm
+              key={draftId}
+              fields={interaction.fields}
+              disabled={disabled}
+              onSubmit={(credentials) => send({ type: "credentials", values: credentials })}
+            />
           ) : null}
           {url && (interaction?.type === "browser" ? interaction.acceptsCallback : !interaction) ? (
             <form
@@ -479,11 +457,16 @@ export function ProviderAuthenticationSection({
               }}
             >
               <label className="grid gap-1">
-                <T>If the final localhost page does not load, paste its full URL here.</T>
+                {/* Claude Code's remote sign-in ends on claude.ai's code page, not a localhost URL. */}
+                {provider.driver === "claudeAgent" ? (
+                  gt`Paste the code`
+                ) : (
+                  <T>If the final localhost page does not load, paste its full URL here.</T>
+                )}
                 <Input
                   size="sm"
                   id={`provider-callback-${instanceId}`}
-                  type="url"
+                  type={provider.driver === "claudeAgent" ? "password" : "url"}
                   autoComplete="off"
                   value={values.callback ?? ""}
                   disabled={disabled}
@@ -510,5 +493,56 @@ export function ProviderAuthenticationSection({
         </>
       ) : null}
     </SettingsRow>
+  );
+}
+
+type CredentialsInteraction = Extract<ProviderAuthInteraction, { type: "credentials" }>;
+
+/**
+ * The fields a provider asks for to sign in, such as an API key. Mount it with a key per
+ * interaction so a new request starts empty. `onSubmit` resolves true once the provider took
+ * the values, which clears the form.
+ */
+export function ProviderAuthCredentialsForm({
+  fields,
+  disabled,
+  submitLabel,
+  onSubmit,
+}: {
+  readonly fields: CredentialsInteraction["fields"];
+  readonly disabled: boolean;
+  // Defaults to Connect.
+  readonly submitLabel?: string;
+  readonly onSubmit: (values: Record<string, string>) => Promise<boolean>;
+}) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  return (
+    <form
+      className="grid gap-2 py-2 text-sm leading-normal"
+      onSubmit={(event) => {
+        event.preventDefault();
+        void onSubmit(values).then((sent) => {
+          if (sent) setValues({});
+        });
+      }}
+    >
+      {fields.map((field) => (
+        <label key={field.name} className="grid gap-1">
+          {field.label}
+          <Input
+            size="sm"
+            type={field.secret ? "password" : "text"}
+            autoComplete="off"
+            value={values[field.name] ?? ""}
+            disabled={disabled}
+            maxLength={16_384}
+            onChange={(event) => setValues({ ...values, [field.name]: event.target.value })}
+          />
+        </label>
+      ))}
+      <Button type="submit" size="sm" variant="outline" className="w-fit" disabled={disabled}>
+        {submitLabel ?? <T>Connect</T>}
+      </Button>
+    </form>
   );
 }

@@ -48,10 +48,16 @@ export const FeedbackReport = Schema.Struct({
   trace: Schema.NullOr(FeedbackTrace),
 });
 
-/** What `t3_feedback` answers: the report, with only the size of what its trace attached. */
+export const automaticFeedbackNote = (sent: boolean) =>
+  sent
+    ? "Queued metadata for delivery, including kind and subject. The report text (expected, actual, workaround), threadId, id and createdAt stayed local. No conversation was sent."
+    : "Saved locally. Nothing was sent.";
+
+/** The local report and delivery status for automatic feedback. */
 export const FeedbackSubmitResult = Schema.Struct({
   ...reportFields,
   ...storedFields,
+  note: Schema.optionalKey(Schema.String),
   trace: Schema.NullOr(FeedbackTrace.mapFields(Struct.omit(["entries"]))),
 });
 
@@ -66,7 +72,7 @@ export const FeedbackAwaitingApproval = Schema.Struct({
 export type FeedbackAwaitingApproval = typeof FeedbackAwaitingApproval.Type;
 
 export const FEEDBACK_OFF_MESSAGE =
-  "Agent feedback is off. Turn it on in T3 Code under Settings > Labs, then try again.";
+  "Agent feedback is off. Turn it on in T3 Code under Settings > Maintenance, then try again.";
 
 export class FeedbackOffError extends Schema.TaggedError<FeedbackOffError>()(
   "FeedbackOffError",
@@ -148,10 +154,14 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 auth session list",
   "t3 auth session revoke",
   "t3 environment",
+  "t3 environment name",
   "t3 environment link",
   "t3 environment list",
   "t3 environment unlink",
+  "t3 mcp",
+  "t3 mcp url",
   "t3 browser",
+  "t3 browser open",
   "t3 browser setup",
   "t3 project",
   "t3 project add",
@@ -162,6 +172,11 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 thread start",
   "t3 thread send",
   "t3 thread show",
+  "t3 thread configure",
+  "t3 usage",
+  "t3 usage limits",
+  "t3 usage tokens",
+  "t3 usage cost",
   "t3 feedback",
   "t3 feedback list",
   "t3 workflow",
@@ -207,6 +222,9 @@ const T3_CLI_COMMANDS: ReadonlyArray<string> = [
   "t3 connect login",
   "t3 connect logout",
   "t3 connect publish",
+  "t3 connect request",
+  "t3 connect request status",
+  "t3 connect request cancel",
   "t3 connect status",
   "t3 connect unlink",
 ];
@@ -216,7 +234,7 @@ export type FeedbackReport = typeof FeedbackReport.Type;
 
 // The shared resolver knows the presented tools; the prefix covers the rest, such as these.
 // Codex also registers `t3-code-direct` for T3 tools it keeps out of Code Mode.
-const T3_PREFIX = /^(?:mcp__t3[-_]?code(?:[-_]direct)?__|t3[-_]?code(?:[-_]direct)?[.:/])/iu;
+const T3_PREFIX = /^(?:mcp[-_]{1,2})?t3[-_]?code(?:[-_]direct)?(?:_{1,2}|[.:/])/iu;
 
 /** The bare name of a registered T3 tool however a provider prefixed it, else undefined. */
 export const resolveT3ToolName = (name: string, toolNames: ReadonlyArray<string>) => {

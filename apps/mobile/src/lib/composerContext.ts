@@ -3,10 +3,10 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
-import { msg } from "gt-react-native";
-import { m } from "../i18n/messages";
+import { type M, mSource, msg } from "gt-react-native";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
@@ -50,6 +50,7 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
 
 export function composerContextSendBlockReason(
   context?: OrchestrationMessageContext,
+  m: M = mSource,
 ): string | null {
   if (!context) return null;
   if (context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
@@ -171,17 +172,20 @@ export function composerContextEditorTokens(
 ) {
   const references = collectComposerContextReferences(text);
   const citations = collectAssistantCitations(text);
+  const secrets = pastedSecretReferenceFiles(text);
   const inlineTokens = tokens.filter(
     (token) =>
       // `$HOME` and other `$name` text that is not one of the provider's skills stays prose.
       (token.type !== "skill" || knownSkills.has(token.value)) &&
       !references.some((ref) => token.start < ref.end && token.end > ref.start) &&
-      !citations.some((ref) => token.start < ref.end && token.end > ref.start),
+      !citations.some((ref) => token.start < ref.end && token.end > ref.start) &&
+      !secrets.some((ref) => token.start < ref.end && token.end > ref.start),
   );
   const taken = [
     ...inlineTokens,
     ...references,
     ...citations,
+    ...secrets,
     ...composerMathRanges(text, markdownMathRanges),
   ];
   const models = modelTokens.filter(
@@ -203,6 +207,13 @@ export function composerContextEditorTokens(
       type: "citation" as const,
       value: assistantCitationLabel(ref.citation),
       ...ref,
+    })),
+    ...secrets.map((ref) => ({
+      type: "secret" as const,
+      value: ref.name,
+      source: text.slice(ref.start, ref.end),
+      start: ref.start,
+      end: ref.end,
     })),
   ].sort((a, b) => a.start - b.start);
 }

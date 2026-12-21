@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Isolated config fixtures, never the user's desktop.
+// oxlint-disable effecttsgo/node-builtin-import -- Isolated config fixtures, never the user's desktop.
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
@@ -64,6 +64,15 @@ it("preserves symlink-managed dotfiles and identifies their actual target", asyn
   await setup.apply(preview.id, "niri");
   expect((await NodeFSP.lstat(link)).isSymbolicLink()).toBe(true);
   expect(await NodeFSP.readFile(link, "utf8")).toBe(preview.after);
+});
+it("applies a config selected through a symlink to its directory", async () => {
+  const alias = NodePath.join(directory, "config-directory");
+  await NodeFSP.symlink(directory, alias);
+  const selected = { ...target(), path: NodePath.join(alias, "config.kdl") };
+  const preview = await setup.preview(selected, install);
+  await setup.apply(preview.id, "niri");
+  expect(await NodeFSP.readFile(path, "utf8")).toBe(preview.after);
+  expect(tools.validateNiri).toHaveBeenCalledOnce();
 });
 it("does not apply invalid Niri configs", async () => {
   const preview = await setup.preview(target(), install);
