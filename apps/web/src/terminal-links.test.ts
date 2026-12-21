@@ -1656,12 +1656,11 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
-  it("opens the Java file in a javac diagnostic at its line", () => {
-    expect(
-      extractTerminalLinks(
-        "Main.java:3: error: incompatible types: String cannot be converted to int",
-      ),
-    ).toEqual([{ kind: "path", text: "Main.java:3", start: 0, end: 11 }]);
+  it.each(["", "web-1  | "])("opens the javac diagnostic with prefix %j", (prefix) => {
+    const line = `${prefix}Main.java:3: error: incompatible types: String cannot be converted to int`;
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "Main.java:3", start: prefix.length, end: prefix.length + 11 },
+    ]);
   });
 
   it("opens the Scala file in a scalac error at its line", () => {
