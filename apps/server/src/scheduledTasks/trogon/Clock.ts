@@ -23,19 +23,38 @@ import { makeWire } from "./Wire.ts";
 
 type TrogonStatus = Extract<ScheduledTaskClockStatus, { readonly kind: "trogon" }>;
 
+const RETRY_MS = 5_000;
+// Re-reading credentials can prompt a secret provider unlock, so repeated failures back off.
+const MAX_CREDENTIAL_RETRY_MS = 5 * 60_000;
+
 const retry =
   (onFailure: (error: ScheduledTaskError) => Effect.Effect<void>) =>
   <A, R>(effect: Effect.Effect<A, ScheduledTaskError, R>) =>
-    effect.pipe(
-      Effect.tapError((error) =>
-        Effect.logWarning("Retrying scheduler operation", {
-          message: error.message,
-          taskId: error.taskId,
-        }).pipe(Effect.andThen(onFailure(error))),
-      ),
-      // oxlint-disable-next-line t3code/no-unbounded-retry -- the scoped consumer and pending SQLite commands must recover after a broker outage
-      Effect.retry(Schedule.spaced("5 seconds")),
-    );
+    Effect.suspend(() => {
+      let credentialFailures = 0;
+      return effect.pipe(
+        Effect.tapError((error) => {
+          credentialFailures =
+            error.message === Transport.UNREADABLE_CREDENTIALS ? credentialFailures + 1 : 0;
+          return Effect.logWarning("Retrying scheduler operation", {
+            message: error.message,
+            taskId: error.taskId,
+          }).pipe(Effect.andThen(onFailure(error)));
+        }),
+        // oxlint-disable-next-line t3code/no-unbounded-retry -- the scoped consumer and pending SQLite commands must recover after a broker outage
+        Effect.retry(
+          Schedule.spaced(RETRY_MS).pipe(
+            Schedule.modifyDelay(() =>
+              Effect.succeed(
+                credentialFailures === 0
+                  ? RETRY_MS
+                  : Math.min(RETRY_MS * 2 ** (credentialFailures - 1), MAX_CREDENTIAL_RETRY_MS),
+              ),
+            ),
+          ),
+        ),
+      );
+    });
 
 const sameStatus = (a: TrogonStatus, b: TrogonStatus) =>
   a.connection === b.connection &&
