@@ -1,3 +1,4 @@
+import { toggleEnvironment, availableEnvironmentFilter } from "./threadListEnvironments.ts";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -19,6 +20,27 @@ function shell(id: string, snoozedUntil: string | null): EnvironmentThreadShell 
 }
 
 describe("partitionThreadList", () => {
+  it("shows selected machines together and resets when the last one is deselected", () => {
+    const a = EnvironmentId.make("a");
+    const b = EnvironmentId.make("b");
+    const c = EnvironmentId.make("c");
+    const filter = toggleEnvironment(a, b);
+    const threads = [a, b, c].map((environmentId) => ({
+      ...shell(environmentId, null),
+      environmentId,
+    }));
+    const result = partitionThreadList({
+      threads,
+      environmentId: filter,
+      now: "2026-04-10T12:00:00.000Z",
+    });
+    expect(result.visibleThreads).toEqual(threads.slice(0, 2));
+    expect(availableEnvironmentFilter(filter, new Set([b, c]))).toBe(b);
+    expect(toggleEnvironment(filter, null)).toBeNull();
+    expect(toggleEnvironment(filter, a)).toBe(b);
+    expect(toggleEnvironment(b, b)).toBeNull();
+  });
+
   it("orders snoozed threads by wake time, missing or invalid wakes first, ties in input order", () => {
     const partition = partitionThreadList({
       threads: [

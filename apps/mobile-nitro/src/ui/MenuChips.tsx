@@ -105,12 +105,12 @@ export function FilterMenuChip(props: {
 /** A filter chip, like apps/mobile's list chips: its selection and a chevron, opening a native menu. */
 function MenuChip(props: { readonly group: FilterGroup }) {
   const { group } = props;
-  const selected = group.items.find((item) => item.on);
-  const label = selected?.title ?? group.items[0]?.title ?? "";
+  const selected = group.items.filter((item) => item.on);
+  const label = selected.map((item) => item.title).join(", ") || group.items[0]?.title || "";
   return (
     <FilterMenuChip
       label={label}
-      selectionIcon={selected?.systemImage}
+      selectionIcon={selected[0]?.systemImage}
       accessibilityTitle={`${group.items[0]?.group ?? ""}: ${label}`}
       items={group.items}
       onSelect={(id) => {

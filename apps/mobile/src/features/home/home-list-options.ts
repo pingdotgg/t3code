@@ -1,3 +1,8 @@
+import {
+  availableEnvironmentFilter,
+  toggleEnvironment,
+  type EnvironmentFilter,
+} from "@t3tools/client-runtime/state/thread-list-environments";
 import type { EnvironmentId, SidebarProjectGroupingMode } from "@t3tools/contracts";
 import { DEFAULT_SIDEBAR_PROJECT_SORT_ORDER } from "@t3tools/contracts";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
@@ -10,7 +15,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import type { HomeProjectSortOrder } from "./homeThreadList";
 
 export interface HomeListOptions {
-  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly selectedEnvironmentId: EnvironmentFilter;
   readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
 }
@@ -79,11 +84,10 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   const updateOptions =
     shared?.updateOptions ??
     ((patch: Partial<HomeListOptions>) => setLocalOptions((current) => ({ ...current, ...patch })));
-  const selectedEnvironmentId =
-    options.selectedEnvironmentId !== null &&
-    availableEnvironmentIds.has(options.selectedEnvironmentId)
-      ? options.selectedEnvironmentId
-      : null;
+  const selectedEnvironmentId = availableEnvironmentFilter(
+    options.selectedEnvironmentId,
+    availableEnvironmentIds,
+  );
   const availableOptions =
     selectedEnvironmentId === options.selectedEnvironmentId
       ? options
@@ -94,7 +98,7 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   };
 
   const setSelectedEnvironmentId = (value: EnvironmentId | null) => {
-    updateOptions({ selectedEnvironmentId: value });
+    updateOptions({ selectedEnvironmentId: toggleEnvironment(selectedEnvironmentId, value) });
   };
   const setSelectedProjectKey = (value: string | null) => {
     updateOptions({ selectedProjectKey: value });

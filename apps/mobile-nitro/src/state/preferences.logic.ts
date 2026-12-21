@@ -226,7 +226,7 @@ export type IssueSavedView = typeof IssueSavedView.Type;
 
 /** The Chats list's environment and project filters, as apps/mobile saves them. */
 const ThreadListFilters = Schema.Struct({
-  environmentId: Schema.NullOr(EnvironmentId),
+  environmentId: Schema.NullOr(Schema.Union([EnvironmentId, Schema.Array(EnvironmentId)])),
   projectKey: Schema.NullOr(Schema.String),
 });
 

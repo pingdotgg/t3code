@@ -1,3 +1,7 @@
+import {
+  matchesEnvironment,
+  type EnvironmentFilter,
+} from "@t3tools/client-runtime/state/thread-list-environments";
 import { useGT } from "gt-react-native";
 import { Pressable, ScrollView } from "react-native";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -13,7 +17,7 @@ import type {
 export function ThreadListFilters(props: {
   readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
   readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
-  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly selectedEnvironmentId: EnvironmentFilter;
   readonly selectedProjectKey: string | null;
   readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
   readonly onProjectChange: (projectKey: string | null) => void;
@@ -24,8 +28,10 @@ export function ThreadListFilters(props: {
 }) {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
-  const selectedEnvironment = props.environments.find(
-    (environment) => environment.environmentId === props.selectedEnvironmentId,
+  const selectedEnvironments = props.environments.filter(
+    (environment) =>
+      props.selectedEnvironmentId !== null &&
+      matchesEnvironment(props.selectedEnvironmentId, environment.environmentId),
   );
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
@@ -38,10 +44,10 @@ export function ThreadListFilters(props: {
       contentContainerStyle={{ paddingHorizontal: 20, paddingTop: 2, paddingBottom: 10, gap: 8 }}
     >
       <ListFilterMenu
-        label={selectedEnvironment?.label ?? gt`All environments`}
-        selectionIcon={selectedEnvironment?.icon}
+        label={selectedEnvironments.map((item) => item.label).join(", ") || gt`All environments`}
+        selectionIcon={selectedEnvironments[0]?.icon}
         accessibilityLabel={gt`Filter threads by environment`}
-        active={selectedEnvironment !== undefined}
+        active={selectedEnvironments.length > 0}
         actions={[
           {
             id: "all",
@@ -52,10 +58,7 @@ export function ThreadListFilters(props: {
             id: JSON.stringify(environment.environmentId),
             title: environment.label,
             image: environment.icon,
-            state:
-              environment.environmentId === props.selectedEnvironmentId
-                ? ("on" as const)
-                : ("off" as const),
+            state: selectedEnvironments.includes(environment) ? ("on" as const) : ("off" as const),
           })),
         ]}
         onSelect={(id) => {

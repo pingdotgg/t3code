@@ -7,6 +7,40 @@ import {
 } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
 
+/** Keep existing single-machine preferences valid. Null means all machines. */
+export type EnvironmentFilter = EnvironmentId | readonly EnvironmentId[] | null;
+
+export function matchesEnvironment(filter: EnvironmentFilter, id: EnvironmentId) {
+  return filter === null || (typeof filter === "string" ? filter === id : filter.includes(id));
+}
+
+export function selectedIds(filter: EnvironmentFilter) {
+  return typeof filter === "string" ? [filter] : filter;
+}
+
+function selection(ids: readonly EnvironmentId[]): EnvironmentFilter {
+  return ids.length > 1 ? ids : (ids[0] ?? null);
+}
+
+export function availableEnvironmentFilter(
+  filter: EnvironmentFilter,
+  available: ReadonlySet<EnvironmentId>,
+) {
+  const ids = selectedIds(filter);
+  return ids === null || ids.every((id) => available.has(id))
+    ? filter
+    : selection(ids.filter((id) => available.has(id)));
+}
+
+export function toggleEnvironment(
+  filter: EnvironmentFilter,
+  id: EnvironmentId | null,
+): EnvironmentFilter {
+  if (id === null) return null;
+  const ids = selectedIds(filter) ?? [];
+  return selection(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
+}
+
 export type ThreadListProvider = Pick<
   ServerProvider,
   "instanceId" | "driver" | "enabled" | "displayName" | "accentColor" | "iconUrl"

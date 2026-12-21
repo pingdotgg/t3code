@@ -642,7 +642,10 @@ function AdaptiveWorkspaceLayoutContent(
     const saved = AsyncResult.isSuccess(preferences) ? preferences.value : undefined;
     const listFilters = saved?.threadListFilters;
     const environments = appAtomRegistry.get(workspaceConnections.environmentsAtom);
-    const listEnvironmentId = newTaskListEnvironmentId(listFilters?.environmentId, environments);
+    const listEnvironmentId = newTaskListEnvironmentId(
+      typeof listFilters?.environmentId === "string" ? listFilters.environmentId : null,
+      environments,
+    );
     const filteredScope = resolveHomeProjectFilterScope(
       buildHomeProjectScopes({ projects, environmentId: listEnvironmentId, projectGroupingMode }),
       projects,

@@ -1,3 +1,7 @@
+import {
+  matchesEnvironment,
+  type EnvironmentFilter,
+} from "@t3tools/client-runtime/state/thread-list-environments";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
 import * as Arr from "effect/Array";
@@ -48,7 +52,7 @@ export function buildHomeListFilterMenuItems(
   props: {
     readonly environments: ReadonlyArray<HomeListFilterMenuEnvironment>;
     readonly projects: ReadonlyArray<HomeListFilterMenuProject>;
-    readonly selectedEnvironmentId: EnvironmentId | null;
+    readonly selectedEnvironmentId: EnvironmentFilter;
     readonly selectedProjectKey: string | null;
     readonly onEnvironmentChange: (environmentId: EnvironmentId | null) => void;
     readonly onProjectChange: (projectKey: string | null) => void;
@@ -81,7 +85,9 @@ export function buildHomeListFilterMenuItems(
           id: `environment:${environment.environmentId}`,
           title: environment.label,
           icon: environment.icon,
-          selected: props.selectedEnvironmentId === environment.environmentId,
+          selected:
+            props.selectedEnvironmentId !== null &&
+            matchesEnvironment(props.selectedEnvironmentId, environment.environmentId),
           onPress: () => props.onEnvironmentChange(environment.environmentId),
         })),
       ],

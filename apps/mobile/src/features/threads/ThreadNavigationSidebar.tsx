@@ -1,3 +1,4 @@
+import { matchesEnvironment } from "@t3tools/client-runtime/state/thread-list-environments";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { threadGroupHeadingPermissions } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
@@ -225,18 +226,13 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
   );
   const { options, setSelectedEnvironmentId, setSelectedProjectKey } =
     useHomeListOptions(availableEnvironmentIds);
-  const searchEnvironmentIds =
-    options.selectedEnvironmentId === null
-      ? workspaceEnvironments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => environment.environmentId)
-      : workspaceEnvironments.some(
-            (environment) =>
-              environment.environmentId === options.selectedEnvironmentId &&
-              environment.connectionState === "connected",
-          )
-        ? [options.selectedEnvironmentId]
-        : [];
+  const searchEnvironmentIds = workspaceEnvironments
+    .filter(
+      (environment) =>
+        environment.connectionState === "connected" &&
+        matchesEnvironment(options.selectedEnvironmentId, environment.environmentId),
+    )
+    .map((environment) => environment.environmentId);
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -463,7 +459,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
       pendingOrder === null &&
       activeNewTask === null &&
       shelfPreferencesLoaded,
-    options.selectedEnvironmentId,
+    JSON.stringify(options.selectedEnvironmentId),
     selectedProjectKey,
     () => listRef.current?.getState(),
   );

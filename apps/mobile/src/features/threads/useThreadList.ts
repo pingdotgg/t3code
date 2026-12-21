@@ -1,4 +1,9 @@
 import {
+  matchesEnvironment,
+  selectedIds,
+  type EnvironmentFilter,
+} from "@t3tools/client-runtime/state/thread-list-environments";
+import {
   buildBoringProjectFolderScopes,
   resolveProjectFolderNewThreadProject,
   toProjectFolderGroups,
@@ -167,7 +172,7 @@ function observeInbox(
 export function useThreadList(input: {
   readonly threads: LayoutInput["threads"];
   readonly pendingTasks: ReadonlyArray<PendingNewTask>;
-  readonly environmentId: EnvironmentId | null;
+  readonly environmentId: EnvironmentFilter;
   readonly projectRefs: LayoutInput["projectRefs"];
   readonly searchQuery: string;
   /** Threads that match the search by content, keyed like `threadSearchMatchKey`. */
@@ -273,10 +278,7 @@ export function useThreadList(input: {
   const scopes = useMemo(
     () =>
       resolveOlderSettledScopes({
-        environmentIds:
-          input.environmentId === null
-            ? [...input.settlementEnvironmentIds]
-            : [input.environmentId],
+        environmentIds: selectedIds(input.environmentId) ?? [...input.settlementEnvironmentIds],
         projectRefs: input.projectRefs,
       }),
     [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
@@ -369,7 +371,7 @@ export function useThreadList(input: {
     const searchQuery = input.searchQuery.trim().toLocaleLowerCase();
     return input.pendingTasks.filter(
       (pendingTask) =>
-        (input.environmentId === null || pendingTask.environmentId === input.environmentId) &&
+        matchesEnvironment(input.environmentId, pendingTask.environmentId) &&
         (scopedProjectKeys === null ||
           scopedProjectKeys.has(
             scopedProjectKey(pendingTask.environmentId, pendingTask.projectId),

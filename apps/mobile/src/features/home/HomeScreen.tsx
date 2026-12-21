@@ -1,3 +1,8 @@
+import {
+  matchesEnvironment,
+  selectedIds,
+  type EnvironmentFilter,
+} from "@t3tools/client-runtime/state/thread-list-environments";
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
 import { threadGroupHeadingPermissions } from "@t3tools/client-runtime/state/thread-list";
 import { useGT, useMessages } from "gt-react-native";
@@ -158,7 +163,7 @@ interface HomeScreenProps {
   >;
   readonly searchActive?: boolean;
   readonly searchQuery: string;
-  readonly selectedEnvironmentId: EnvironmentId | null;
+  readonly selectedEnvironmentId: EnvironmentFilter;
   readonly selectedProjectKey: string | null;
   readonly projectSortOrder: HomeProjectSortOrder;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
@@ -307,18 +312,13 @@ export function HomeScreen(props: HomeScreenProps) {
     24,
     workspace?.bottomClearance ?? 0,
   );
-  const searchEnvironmentIds =
-    props.selectedEnvironmentId === null
-      ? props.environments
-          .filter((environment) => environment.connectionState === "connected")
-          .map((environment) => environment.environmentId)
-      : props.environments.some(
-            (environment) =>
-              environment.environmentId === props.selectedEnvironmentId &&
-              environment.connectionState === "connected",
-          )
-        ? [props.selectedEnvironmentId]
-        : [];
+  const searchEnvironmentIds = props.environments
+    .filter(
+      (environment) =>
+        environment.connectionState === "connected" &&
+        matchesEnvironment(props.selectedEnvironmentId, environment.environmentId),
+    )
+    .map((environment) => environment.environmentId);
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
@@ -650,7 +650,7 @@ export function HomeScreen(props: HomeScreenProps) {
       pendingOrder === null &&
       activeNewTask === null &&
       shelfPreferencesLoaded,
-    props.selectedEnvironmentId,
+    JSON.stringify(props.selectedEnvironmentId),
     scopedProjectGroup?.key ?? null,
     () => listRef.current?.getState(),
   );
@@ -920,7 +920,9 @@ export function HomeScreen(props: HomeScreenProps) {
   const selectedEnvironmentLabel =
     props.selectedEnvironmentId === null
       ? null
-      : (environmentLabelsById.get(props.selectedEnvironmentId) ?? "this environment");
+      : selectedIds(props.selectedEnvironmentId)
+          ?.map((id) => environmentLabelsById.get(id) ?? "this environment")
+          .join(", ");
   const discovering = useAtomValue(
     relayEnvironmentDiscovery.stateValueAtom,
     (state) => !props.catalogState.hasConnections && state.refreshing,

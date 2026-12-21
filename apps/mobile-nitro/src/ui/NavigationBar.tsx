@@ -465,7 +465,7 @@ export function filterGroup<Value extends string>(
     readonly label: string;
     readonly systemImage?: string;
   }>,
-  selected: Value,
+  selected: Value | readonly Value[],
   onSelect: (value: Value) => void,
 ): FilterGroup {
   const id = (value: string) => `${title}:${value}`;
@@ -475,7 +475,8 @@ export function filterGroup<Value extends string>(
       title: option.label,
       systemImage: option.systemImage,
       group: title,
-      on: option.value === selected,
+      on:
+        typeof selected === "string" ? option.value === selected : selected.includes(option.value),
     })),
     select: (chosen) => {
       const option = options.find((candidate) => id(candidate.value) === chosen);

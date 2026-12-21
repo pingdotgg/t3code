@@ -1,3 +1,4 @@
+import { matchesEnvironment, type EnvironmentFilter } from "./threadListEnvironments.ts";
 import type {
   EnvironmentId,
   ProjectId,
@@ -48,13 +49,13 @@ function getProjectSortTimestamp(
 export function buildHomeProjectScopes(
   input: {
     readonly projects: ReadonlyArray<EnvironmentProject>;
-    readonly environmentId: EnvironmentId | null;
+    readonly environmentId: EnvironmentFilter;
     readonly projectGroupingMode: SidebarProjectGroupingMode;
   },
   resolve: M = mSource,
 ): ReadonlyArray<HomeProjectScope> {
-  const projects = input.projects.filter(
-    (project) => input.environmentId === null || project.environmentId === input.environmentId,
+  const projects = input.projects.filter((project) =>
+    matchesEnvironment(input.environmentId, project.environmentId),
   );
   return buildProjectGroups(
     {
