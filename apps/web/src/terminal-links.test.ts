@@ -540,6 +540,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
+    [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
+  ])("opens the spaced file of the Ruff location %j at its position", (line, text, start) => {
+    expect(extractTerminalLinks(line, "/w")).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
     expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
   });
@@ -732,6 +741,22 @@ describe("extractTerminalLinks", () => {
       "/tmp/my dir/t.rb:3:8",
     ],
   ])("opens the spaced file of the RuboCop offense %j at its position", (line, text) => {
+    const [link] = extractTerminalLinks(line);
+    expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
+    [
+      "my dir/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)",
+      "my dir/a.py:1:0",
+    ],
+    ["/tmp/my dir/a.py:1:0: W0611: Unused import os (unused-import)", "/tmp/my dir/a.py:1:0"],
+    ["C:\\my dir\\a.py:1:0: C0114: Missing module docstring", "C:\\my dir\\a.py:1:0"],
+  ])("opens the spaced file of the pylint message %j at its position", (line, text) => {
     const [link] = extractTerminalLinks(line);
     expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
       text,
@@ -2248,6 +2273,11 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["Breakpoint 1 at 0x112d: file my app/main.c, line 2.", "my app/main.c"],
     ["Temporary breakpoint 2 at 0x112d: file /work/my app/main.c, line 2.", "/work/my app/main.c"],
+    ["Breakpoint 1 at 0x401530: file C:/work/my app/main.c, line 2.", "C:/work/my app/main.c"],
+    [
+      "Breakpoint 1 at 0x401530: file C:\\work\\my app\\main.c, line 2.",
+      "C:\\work\\my app\\main.c",
+    ],
   ])("opens the spaced source path of the gdb breakpoint %j at its line", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line, "/work")).toEqual([
