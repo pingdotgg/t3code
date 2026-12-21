@@ -742,6 +742,22 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     [
+      "my dir/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)",
+      "my dir/a.py:1:0",
+    ],
+    ["/tmp/my dir/a.py:1:0: W0611: Unused import os (unused-import)", "/tmp/my dir/a.py:1:0"],
+    ["C:\\my dir\\a.py:1:0: C0114: Missing module docstring", "C:\\my dir\\a.py:1:0"],
+  ])("opens the spaced file of the pylint message %j at its position", (line, text) => {
+    const [link] = extractTerminalLinks(line);
+    expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
+    [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
       ["dir/Dockerfile:1"],
