@@ -1,0 +1,138 @@
+import { EnvironmentId } from "@t3tools/contracts";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { DEFAULT_CAPABILITIES, makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+
+const STUDIO = EnvironmentId.make("studio");
+const LAPTOP = EnvironmentId.make("laptop");
+const popup = Locator.attr("data-slot", "select-popup");
+const destination = HtmlLocator.label("Transcribe with");
+
+/** This browser's server transcribes locally and in the cloud; Studio only in the cloud, Laptop only locally. */
+const voiceApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/settings/voice",
+    saved: [
+      {
+        environmentId: STUDIO,
+        label: "Studio",
+        capabilities: { ...DEFAULT_CAPABILITIES, voiceTranscription: false },
+      },
+      {
+        environmentId: LAPTOP,
+        label: "Laptop",
+        capabilities: { ...DEFAULT_CAPABILITIES, cloudVoiceTranscription: false },
+        voice: { moreModels: [{ id: "laptop-turbo", name: "Laptop Turbo" }] },
+      },
+    ],
+  }),
+  TestGlobalEvents.layer,
+);
+
+it.effect(
+  "voice tells Not set from Off, offers each machine's cloud providers through its own key, and says which can't transcribe",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(destination).toHaveText(/Not set/);
+      yield* play.click(destination);
+      yield* play.click(Locator.inside(popup, Locator.text("Off", { exact: true })));
+      yield* play.expect(destination).toHaveText(/Off/);
+
+      yield* play.click(destination);
+      yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Local"))).toExist();
+      yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Studio"))).toExist();
+      yield* play.expect(Locator.inside(popup, Locator.text("Laptop", { exact: true }))).toExist();
+      yield* play.expect(Locator.inside(popup, Locator.text("Cloud via Laptop"))).toBeAbsent();
+
+      // Studio has no OpenAI key yet: saving one there enables it for this device.
+      yield* play.click(HtmlLocator.label("OpenAI via Studio"));
+      yield* play.expect(Locator.text("Use OpenAI for dictation?")).toExist();
+      yield* play.type(HtmlLocator.label("OpenAI API key"), "sk-studio-test-key");
+      yield* play.click(Locator.text("Save and enable", { exact: true }));
+      yield* play.expect(destination).toHaveText(/OpenAI via Studio/);
+      yield* play.expect(HtmlLocator.label("Manage key")).toExist();
+      const servers = yield* PlayServers;
+      assert.lengthOf(servers.get(STUDIO).voice.cloudKeyWrites, 1);
+      assert.lengthOf(servers.primary.voice.cloudKeyWrites, 0);
+
+      yield* play.click(destination);
+      yield* play.click(Locator.inside(popup, Locator.text("Studio", { exact: true })));
+      yield* play
+        .expect(Locator.text("Studio can’t transcribe audio locally. Choose another destination."))
+        .toExist();
+    }).pipe(Effect.provide(voiceApp)),
+);
+
+it.effect(
+  "voice's models follow the machine audio goes to: downloaded and put to use there, unloaded from memory",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const servers = yield* PlayServers;
+      const models = HtmlLocator.role("group", { name: "Models" });
+
+      // The page is scoped to this browser's server; Laptop's own catalog shows.
+      yield* play.click(destination);
+      yield* play.click(Locator.inside(popup, Locator.text("Laptop", { exact: true })));
+      yield* play.click(HtmlLocator.role("button", { name: "Advanced" }));
+      yield* play
+        .expect(Locator.inside(models, Locator.text("Laptop Turbo", { exact: true })))
+        .toExist();
+      yield* play.click(Locator.inside(models, Locator.text("Download", { exact: true })));
+      yield* play.click(Locator.inside(models, Locator.text("Use model", { exact: true })));
+      yield* play
+        .expect(Locator.inside(models, Locator.text("Download", { exact: true })))
+        .toBeAbsent();
+      assert.deepStrictEqual(
+        servers.get(LAPTOP).voice.selections.map(({ body }) => body),
+        [`{"modelId":"laptop-turbo"}`],
+      );
+      assert.lengthOf(servers.primary.voice.downloads, 0);
+
+      yield* play.expect(Locator.text("Model memory")).toExist();
+      yield* play.click(Locator.text("Unload now", { exact: true }));
+      yield* play.expect(Locator.text("No speech model is loaded.")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Unload now" })).toBeDisabled();
+
+      // A machine that can't transcribe offers no model rows.
+      yield* play.click(destination);
+      yield* play.click(Locator.inside(popup, Locator.text("Studio", { exact: true })));
+      yield* play.expect(Locator.text("Laptop Turbo", { exact: true })).toBeAbsent();
+      yield* play.expect(HtmlLocator.label("Transcription language")).toBeAbsent();
+    }).pipe(Effect.provide(voiceApp)),
+);
+
+it.effect(
+  "voice keeps this device's preferences read-only while a project is picked (#59872)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const locked = (locator: Locator.Locator) =>
+        Locator.inside(Locator.attr("inert", ""), locator);
+      yield* play.expect(locked(Locator.attr("aria-label", "Clean up transcripts"))).toExist();
+      yield* play.expect(locked(Locator.attr("aria-label", "Read-aloud provider"))).toExist();
+      yield* play
+        .expect(
+          Locator.attr(
+            "aria-description",
+            "Saved on this device. Select All projects to change it.",
+          ),
+        )
+        .toExist();
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({ url: "/settings/voice?project=github.com%2Facme%2Fapp" }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
+);

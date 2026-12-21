@@ -1,5 +1,16 @@
-import { type ProviderRuntimeModeLimitsResult, WS_METHODS } from "@t3tools/contracts";
+import {
+  type KeybindingRule,
+  KeybindingsConfigError,
+  type ProviderRuntimeModeLimitsResult,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
+import {
+  compileResolvedKeybindingsConfig,
+  mergeWithDefaultKeybindings,
+  upsertedKeybindingEntries,
+} from "@t3tools/shared/keybindings";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
 import type { ServerContext } from "./Context.ts";
@@ -31,7 +42,32 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   const runtimeModeLimitReads = answer(host, WS_METHODS.serverGetProviderRuntimeModeLimits, () => ({
     limits: options.runtimeModeLimits ?? [],
   }));
-  return { settingsWrites, providerRefreshes, runtimeModeLimitReads };
+  // The keybindings file, empty at the start: every shortcut is a default.
+  let savedKeybindings: ReadonlyArray<{
+    readonly value: KeybindingRule;
+    readonly rule: KeybindingRule;
+  }> = [];
+  const keybindingWrites = answer(host, WS_METHODS.serverUpsertKeybinding, (input) => {
+    const next = upsertedKeybindingEntries(savedKeybindings, input);
+    if (next === null) {
+      return Effect.fail(
+        new KeybindingsConfigError({
+          configPath: "keybindings.json",
+          detail: "Not enough room to save this shortcut and its inherited shortcuts.",
+        }),
+      );
+    }
+    savedKeybindings = next.values.map((rule) => ({ value: rule, rule }));
+    const keybindings = mergeWithDefaultKeybindings(compileResolvedKeybindingsConfig(next.values));
+    host.serverConfig = { ...host.serverConfig, keybindings };
+    host.pushServerConfig({
+      version: 1,
+      type: "keybindingsUpdated",
+      payload: { keybindings, issues: [] },
+    });
+    return Effect.succeed({ keybindings, issues: [] });
+  });
+  return { settingsWrites, providerRefreshes, runtimeModeLimitReads, keybindingWrites };
 };
 
 export type FakeSettings = ReturnType<typeof install>;

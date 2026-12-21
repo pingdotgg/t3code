@@ -1,0 +1,118 @@
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+
+const settingsApp = (url: string) => Layer.mergeAll(makePlayApp({ url }), TestGlobalEvents.layer);
+
+it.effect(
+  "settings search opens a setting on another page, keeps its query, and the setting saves and resets",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const field = HtmlLocator.role("combobox", { name: "Search settings" });
+      yield* play.type(field, "send shortcut");
+      yield* play.expect(Locator.text("Send shortcut")).toExist();
+      yield* play.keydown(field, "Enter");
+      assert.match(router.location().url, /^\/settings\/chat/);
+      yield* play.expect(field).toHaveValue("send shortcut");
+
+      yield* play.click(HtmlLocator.label("Send shortcut"));
+      yield* play.click(Locator.text("+ Enter always", { exact: false }));
+      const reset = HtmlLocator.label("Reset send shortcut to default");
+      yield* play.expect(reset).toExist();
+      yield* play.click(reset);
+      yield* play.expect(reset).toBeAbsent();
+
+      yield* play.keydown(HtmlLocator.role("button", { name: "Clear settings search" }), "Escape");
+      yield* play.expect(field).toHaveValue("");
+    }).pipe(Effect.provide(settingsApp("/settings/general"))),
+);
+
+it.effect(
+  "Labs asks first, then its switches save server settings and the rail and search follow them",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const settings = (yield* PlayServers).primary.settings;
+      const search = HtmlLocator.role("combobox", { name: "Search settings" });
+      const unstable = HtmlLocator.role("dialog", { name: "Labs features are not stable" });
+      yield* play.expect(unstable).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "I understand" }));
+      yield* play.expect(unstable).toBeAbsent();
+
+      // Workflows reveals its skipped-runs field, which saves once the edit is committed.
+      const skippedRuns = HtmlLocator.label("Skipped runs kept");
+      yield* play.expect(skippedRuns).toBeAbsent();
+      yield* play.click(HtmlLocator.label("Workflows"));
+      yield* play.expect(skippedRuns).toExist();
+      yield* play.type(skippedRuns, "7");
+      assert.isFalse(
+        settings.settingsWrites.some((write) => "workflowSkippedRunsKept" in write.patch),
+      );
+      yield* play.change(skippedRuns, "7");
+      assert.deepInclude(
+        settings.settingsWrites.map((write) => write.patch),
+        { workflowSkippedRunsKept: 7 },
+      );
+
+      // The MCP gateway brings Tools into the rail and search.
+      const tools = HtmlLocator.role("button", { name: "Tools" });
+      yield* play.expect(tools).toBeAbsent();
+      yield* play.click(HtmlLocator.label("MCP gateway"));
+      yield* play.expect(tools).toExist();
+      yield* play.click(HtmlLocator.label("Background compaction"));
+      assert.deepInclude(
+        settings.settingsWrites.map((write) => write.patch),
+        { mcpGatewayEnabled: true },
+      );
+      assert.deepInclude(
+        settings.settingsWrites.map((write) => write.patch),
+        { backgroundCompactionEnabled: true },
+      );
+      yield* play.type(search, "mcp servers");
+      yield* play.expect(Locator.text("MCP servers")).toExist();
+      // T3 Connect rows need a cloud sign-in the browser build doesn't have.
+      yield* play.type(search, "managed tunnel");
+      yield* play.expect(Locator.text("No settings found")).toExist();
+    }).pipe(Effect.provide(settingsApp("/settings/labs"))),
+);
+
+it.effect(
+  "keybindings record a shortcut with a when clause and save it, read-only while a project is picked (#59776)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.type(HtmlLocator.label("Search keybindings"), "Terminal: Toggle");
+      yield* play.click(HtmlLocator.label("Edit shortcut for Terminal: Toggle", { exact: false }));
+      yield* play.keydown(HtmlLocator.label("Keybinding for Terminal: Toggle"), "k", {
+        meta: true,
+      });
+      yield* play.expect(HtmlLocator.label("Conflicts with ", { exact: false })).toExist();
+      yield* play.click(HtmlLocator.label("Edit when clause for Terminal: Toggle"));
+      yield* play.type(HtmlLocator.label("When expression"), "terminalFocus");
+      yield* play.click(HtmlLocator.label("Negate terminalFocus"));
+      yield* play.expect(Locator.text("!terminalFocus")).toExist();
+      yield* play.click(Locator.text("Save"));
+      yield* play.expect(Locator.text("Custom")).toExist();
+
+      yield* router.push(
+        AppRoute.SettingsSection({
+          params: { section: "keybindings" },
+          search: { project: "github.com/acme/app" },
+        }),
+      );
+      yield* play
+        .expect(Locator.text("Environment-wide setting. Select All projects to change it."))
+        .toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Add keybinding" })).toBeDisabled();
+    }).pipe(Effect.provide(settingsApp("/settings/keybindings"))),
+);

@@ -31,10 +31,18 @@ export interface VoiceOptions {
   readonly cloudKeys?: CloudSpeechKeys;
   /** The environment's local model: downloaded and selected unless `missing`. */
   readonly model?: "ready" | "missing";
+  /** Models the catalog offers to download beside the base one; none unless set. */
+  readonly moreModels?: ReadonlyArray<{ readonly id: string; readonly name: string }>;
   /** Each model download, which installs the model once it succeeds; at once unless set. */
   readonly download?: () => Effect.Effect<void, FakeUnavailable>;
 }
 
+const decodeModelRequest = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ modelId: Schema.String })),
+);
+const decodeKeyWrite = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ key: Schema.NullOr(Schema.Unknown) })),
+);
 const encodeCloudKeys = Schema.encodeSync(Schema.toCodecJson(CloudSpeechKeys));
 const encodeCloudSpeechError = Schema.encodeSync(Schema.toCodecJson(CloudSpeechError));
 const encodeTranscript = Schema.encodeSync(
@@ -77,23 +85,32 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
       ? pcm
       : new Float32Array(pcm.buffer.slice(pcm.byteOffset, pcm.byteOffset + pcm.byteLength));
   };
-  let modelInstalled = options.model !== "missing";
+  const catalog = [
+    SPEECH_MODEL,
+    ...(options.moreModels ?? []).map((model) => ({ ...SPEECH_MODEL, ...model })),
+  ];
+  const installed = new Set(options.model === "missing" ? [] : [SPEECH_MODEL.id]);
+  let activeId: string | null = options.model === "missing" ? null : SPEECH_MODEL.id;
+  let loadState: "loaded" | "unloaded" = "loaded";
   const speechModels = () => ({
-    models: [
-      {
-        ...SPEECH_MODEL,
-        active: modelInstalled,
-        state: modelInstalled ? "installed" : "downloadable",
-      },
-    ],
+    models: catalog.map((model) => ({
+      ...model,
+      active: model.id === activeId,
+      state: installed.has(model.id) ? "installed" : "downloadable",
+    })),
   });
+  const modelIdOf = (body: string | null) => decodeModelRequest(body ?? "").modelId;
   const cleanups: Array<EnvironmentSpeechPostProcessingRequest> = [];
+  let cloudKeys: CloudSpeechKeys = options.cloudKeys ?? { openai: false, xai: false };
   const voice = {
     statusReads: ctx.route("/api/voice/status", () =>
       Effect.sync(() =>
         Response.json({
           ...READY_SPEECH_STATUS,
-          state: modelInstalled ? "ready" : "missing-model",
+          ...(activeId === null
+            ? { state: "missing-model" }
+            : { modelId: activeId, model: catalog.find((m) => m.id === activeId)?.name }),
+          modelLoadState: loadState,
         }),
       ),
     ),
@@ -103,19 +120,38 @@ export const install = (ctx: ServerContext, options: VoiceOptions = {}) => {
     modelReads: ctx.route("/api/voice/models", () =>
       Effect.sync(() => Response.json(speechModels())),
     ),
-    downloads: ctx.route("/api/voice/models/download", () =>
+    downloads: ctx.route("/api/voice/models/download", ({ body }) =>
       orFailure(options.download?.() ?? Effect.void, () => {
-        modelInstalled = true;
+        const modelId = modelIdOf(body);
+        installed.add(modelId);
+        // The first model installed is the one in use, as the server picks it.
+        activeId = activeId ?? modelId;
         return Response.json(speechModels());
+      }),
+    ),
+    selections: ctx.route("/api/voice/models/select", ({ body }) =>
+      Effect.sync(() => {
+        activeId = modelIdOf(body);
+        return new Response(null, { status: 204 });
+      }),
+    ),
+    unloads: ctx.route("/api/voice/models/unload", () =>
+      Effect.sync(() => {
+        loadState = "unloaded";
+        return new Response(null, { status: 204 });
       }),
     ),
     transcriptions,
     cleanups,
     cloudKeyReads: ctx.route("/api/voice/cloud/keys", () =>
-      Effect.succeed(
-        Response.json(encodeCloudKeys(options.cloudKeys ?? { openai: false, xai: false })),
-      ),
+      Effect.succeed(Response.json(encodeCloudKeys(cloudKeys))),
     ),
+    // A key saved or cleared for a provider, which the keys read then reports.
+    cloudKeyWrites: ctx.route("/api/voice/cloud/:provider/key", ({ body, params }) => {
+      const { key } = decodeKeyWrite(body ?? "");
+      cloudKeys = { ...cloudKeys, [params.provider ?? ""]: key !== null };
+      return Effect.succeed(new Response(null, { status: 204 }));
+    }),
   };
   ctx.route("/api/voice/transcribe", ({ bytes }) => {
     transcriptions.push({ cloudProvider: null, model: null, samples: heard(bytes) });

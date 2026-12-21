@@ -5,11 +5,14 @@ import {
   type KeybindingWhenNode,
   MAX_KEYBINDINGS_COUNT,
   MAX_WHEN_EXPRESSION_DEPTH,
+  ResolvedKeybindingRule,
+  type ServerRemoveKeybindingInput,
+  type ServerUpsertKeybindingInput,
   MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
-  type ResolvedKeybindingRule,
   type ResolvedKeybindingsConfig,
   THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
 
 export {
   createKeybindingShortcutMatcher,
@@ -644,4 +647,117 @@ export function extractKeybindingOverrides(
     return overrides;
   }
   return resolved;
+}
+
+// Settings sends replace/remove targets in its own normalized spelling, which can differ from a
+// hand-edited file ("cmd+k" vs "meta+k", "a&&b" vs "a && b"), so compare parsed forms.
+export function keybindingRuleIdentity(rule: KeybindingRule): string {
+  const shortcut = parseKeybindingShortcut(rule.key);
+  const key = (shortcut && encodeShortcut(shortcut)) ?? rule.key;
+  if (rule.when === undefined) return JSON.stringify([rule.command, key, null]);
+  const whenAst = parseKeybindingWhenExpression(rule.when);
+  return JSON.stringify([rule.command, key, whenAst ? encodeWhenAst(whenAst) : rule.when]);
+}
+
+export function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): boolean {
+  return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
+}
+
+export function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
+  return input.when === undefined
+    ? { key: input.key, command: input.command }
+    : { key: input.key, command: input.command, when: input.when };
+}
+
+export function replaceTargetFromUpsertInput(
+  input: ServerUpsertKeybindingInput,
+): KeybindingRule | null {
+  if (!input.replace) return null;
+  return input.replace.when === undefined
+    ? { key: input.replace.key, command: input.replace.command }
+    : { key: input.replace.key, command: input.replace.command, when: input.replace.when };
+}
+
+export function encodeShortcut(shortcut: KeybindingShortcut): string | null {
+  const modifiers: string[] = [];
+  if (shortcut.modKey) modifiers.push("mod");
+  if (shortcut.metaKey) modifiers.push("meta");
+  if (shortcut.ctrlKey) modifiers.push("ctrl");
+  if (shortcut.altKey) modifiers.push("alt");
+  if (shortcut.shiftKey) modifiers.push("shift");
+  if (!shortcut.key) return null;
+  if (shortcut.key !== "+" && shortcut.key.includes("+")) return null;
+  const key = shortcut.key === " " ? "space" : shortcut.key;
+  return [...modifiers, key].join("+");
+}
+
+export function encodeWhenAst(node: KeybindingWhenNode): string {
+  switch (node.type) {
+    case "identifier":
+      return node.name;
+    case "not":
+      return `!(${encodeWhenAst(node.node)})`;
+    case "and":
+      return `(${encodeWhenAst(node.left)} && ${encodeWhenAst(node.right)})`;
+    case "or":
+      return `(${encodeWhenAst(node.left)} || ${encodeWhenAst(node.right)})`;
+  }
+}
+
+const isSameResolvedKeybindingRule = Schema.toEquivalence(ResolvedKeybindingRule);
+
+/**
+ * The saved keybindings once `input` is saved over `saved` (each entry's rule, null when the file
+ * holds something unreadable there, and the value written back). A command's first saved rule
+ * carries the defaults it would otherwise hide. Null when those leave no room for it.
+ */
+export function upsertedKeybindingEntries<V>(
+  saved: ReadonlyArray<{ readonly value: V; readonly rule: KeybindingRule | null }>,
+  input: ServerUpsertKeybindingInput,
+): { readonly values: ReadonlyArray<V | KeybindingRule>; readonly truncated: boolean } | null {
+  const rule = keybindingRuleFromInput(input);
+  const replaceTarget = replaceTargetFromUpsertInput(input);
+  let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
+  if (
+    !saved.some(({ rule: entry }) => entry?.command === rule.command) &&
+    compileResolvedKeybindingRule(rule) !== null
+  ) {
+    const customRules = saved.flatMap(({ rule: entry }) => (entry ? [entry] : []));
+    const visibleBindings = mergeWithDefaultKeybindings(
+      compileResolvedKeybindingsConfig(customRules),
+    ).filter((entry) => entry.command === rule.command);
+    siblingDefaults = DEFAULT_KEYBINDINGS.filter((entry) => {
+      if (
+        entry.command !== rule.command ||
+        (replaceTarget && isSameKeybindingRule(entry, replaceTarget)) ||
+        isSameKeybindingRule(entry, rule)
+      ) {
+        return false;
+      }
+      const resolved = compileResolvedKeybindingRule(entry);
+      return (
+        resolved !== null &&
+        visibleBindings.some((binding) => isSameResolvedKeybindingRule(binding, resolved))
+      );
+    });
+  }
+  const retained = saved.filter(({ rule: entry }) => {
+    if (!entry) return true;
+    return (
+      (!replaceTarget || !isSameKeybindingRule(entry, replaceTarget)) &&
+      !isSameKeybindingRule(entry, rule)
+    );
+  });
+  const availableSlots = MAX_KEYBINDINGS_COUNT - 1;
+  if (siblingDefaults.length > 0 && retained.length + siblingDefaults.length > availableSlots) {
+    return null;
+  }
+  return {
+    values: [
+      ...siblingDefaults,
+      ...retained.slice(-availableSlots).map(({ value }) => value),
+      rule,
+    ],
+    truncated: retained.length > availableSlots,
+  };
 }

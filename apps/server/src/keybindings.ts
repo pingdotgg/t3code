@@ -1,8 +1,6 @@
 import {
   KeybindingRule,
   KeybindingsConfigError,
-  KeybindingShortcut,
-  KeybindingWhenNode,
   MAX_KEYBINDINGS_COUNT,
   ResolvedKeybindingRule,
   ResolvedKeybindingsConfig,
@@ -45,6 +43,11 @@ import {
   compileResolvedKeybindingsConfig,
   parseKeybindingShortcut,
   parseKeybindingWhenExpression,
+  encodeShortcut,
+  encodeWhenAst,
+  isSameKeybindingRule,
+  keybindingRuleFromInput,
+  upsertedKeybindingEntries,
 } from "@t3tools/shared/keybindings";
 
 export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
@@ -83,20 +86,6 @@ export const ResolvedKeybindingFromConfig = KeybindingRule.pipe(
     }),
   ),
 );
-
-// Settings sends replace/remove targets in its own normalized spelling, which can differ from a
-// hand-edited file ("cmd+k" vs "meta+k", "a&&b" vs "a && b"), so compare parsed forms.
-function keybindingRuleIdentity(rule: KeybindingRule): string {
-  const shortcut = parseKeybindingShortcut(rule.key);
-  const key = (shortcut && encodeShortcut(shortcut)) ?? rule.key;
-  if (rule.when === undefined) return JSON.stringify([rule.command, key, null]);
-  const whenAst = parseKeybindingWhenExpression(rule.when);
-  return JSON.stringify([rule.command, key, whenAst ? encodeWhenAst(whenAst) : rule.when]);
-}
-
-function isSameKeybindingRule(left: KeybindingRule, right: KeybindingRule): boolean {
-  return keybindingRuleIdentity(left) === keybindingRuleIdentity(right);
-}
 
 function defaultKeybinding(command: KeybindingRule["command"], key: string): KeybindingRule {
   const rule = DEFAULT_KEYBINDINGS.find((entry) => entry.command === command && entry.key === key);
@@ -163,52 +152,12 @@ function hasSameShortcutContext(left: KeybindingRule, right: KeybindingRule): bo
   return leftContext === rightContext;
 }
 
-function keybindingRuleFromInput(input: ServerRemoveKeybindingInput): KeybindingRule {
-  return input.when === undefined
-    ? { key: input.key, command: input.command }
-    : { key: input.key, command: input.command, when: input.when };
-}
-
-function replaceTargetFromUpsertInput(input: ServerUpsertKeybindingInput): KeybindingRule | null {
-  if (!input.replace) return null;
-  return input.replace.when === undefined
-    ? { key: input.replace.key, command: input.replace.command }
-    : { key: input.replace.key, command: input.replace.command, when: input.replace.when };
-}
-
-function encodeShortcut(shortcut: KeybindingShortcut): string | null {
-  const modifiers: string[] = [];
-  if (shortcut.modKey) modifiers.push("mod");
-  if (shortcut.metaKey) modifiers.push("meta");
-  if (shortcut.ctrlKey) modifiers.push("ctrl");
-  if (shortcut.altKey) modifiers.push("alt");
-  if (shortcut.shiftKey) modifiers.push("shift");
-  if (!shortcut.key) return null;
-  if (shortcut.key !== "+" && shortcut.key.includes("+")) return null;
-  const key = shortcut.key === " " ? "space" : shortcut.key;
-  return [...modifiers, key].join("+");
-}
-
-function encodeWhenAst(node: KeybindingWhenNode): string {
-  switch (node.type) {
-    case "identifier":
-      return node.name;
-    case "not":
-      return `!(${encodeWhenAst(node.node)})`;
-    case "and":
-      return `(${encodeWhenAst(node.left)} && ${encodeWhenAst(node.right)})`;
-    case "or":
-      return `(${encodeWhenAst(node.left)} || ${encodeWhenAst(node.right)})`;
-  }
-}
-
 const RawKeybindingsEntries = fromLenientJson(Schema.Array(Schema.Unknown));
 const RawKeybindingsEntriesPrettyJson = fromJsonStringPretty(Schema.Array(Schema.Unknown));
 const decodeKeybindingRuleExit = Schema.decodeUnknownExit(KeybindingRule);
 const decodeResolvedKeybindingFromConfigExit = Schema.decodeExit(ResolvedKeybindingFromConfig);
 const decodeRawKeybindingsEntriesExit = Schema.decodeUnknownExit(RawKeybindingsEntries);
 const encodeRawKeybindingsEntriesPrettyJson = Schema.encodeEffect(RawKeybindingsEntriesPrettyJson);
-const isSameResolvedKeybindingRule = Schema.toEquivalence(ResolvedKeybindingRule);
 
 export interface KeybindingsConfigState {
   readonly keybindings: ResolvedKeybindingsConfig;
@@ -793,56 +742,15 @@ const make = Effect.gen(function* () {
       upsertSemaphore.withPermits(1)(
         Effect.gen(function* () {
           const customConfig = yield* loadWritableCustomKeybindingsConfig();
-          const rule = keybindingRuleFromInput(input);
-          const replaceTarget = replaceTargetFromUpsertInput(input);
-          // A saved rule overrides every inherited default for its command.
-          let siblingDefaults: ReadonlyArray<KeybindingRule> = [];
-          if (
-            !customConfig.some(({ rule: entry }) => entry?.command === rule.command) &&
-            decodeResolvedKeybindingFromConfigExit(rule)._tag === "Success"
-          ) {
-            const customRules = customConfig.flatMap(({ rule: entry }) => (entry ? [entry] : []));
-            const visibleBindings = mergeWithDefaultKeybindings(
-              compileResolvedKeybindingsConfig(customRules),
-            ).filter((entry) => entry.command === rule.command);
-            siblingDefaults = DEFAULT_KEYBINDINGS.filter((entry) => {
-              if (
-                entry.command !== rule.command ||
-                (replaceTarget && isSameKeybindingRule(entry, replaceTarget)) ||
-                isSameKeybindingRule(entry, rule)
-              ) {
-                return false;
-              }
-              const resolved = compileResolvedKeybindingRule(entry);
-              return (
-                resolved &&
-                visibleBindings.some((binding) => isSameResolvedKeybindingRule(binding, resolved))
-              );
-            });
-          }
-          const retainedConfig = customConfig.filter(({ rule: entry }) => {
-            if (!entry) return true;
-            return (
-              (!replaceTarget || !isSameKeybindingRule(entry, replaceTarget)) &&
-              !isSameKeybindingRule(entry, rule)
-            );
-          });
-          const availableSlots = MAX_KEYBINDINGS_COUNT - 1;
-          if (
-            siblingDefaults.length > 0 &&
-            retainedConfig.length + siblingDefaults.length > availableSlots
-          ) {
+          const next = upsertedKeybindingEntries(customConfig, input);
+          if (next === null) {
             return yield* new KeybindingsConfigError({
               configPath: keybindingsConfigPath,
               detail: "Not enough room to save this shortcut and its inherited shortcuts.",
             });
           }
-          const nextConfig = [
-            ...siblingDefaults,
-            ...retainedConfig.slice(-availableSlots).map(({ value }) => value),
-            rule,
-          ];
-          if (retainedConfig.length > availableSlots) {
+          const nextConfig = next.values;
+          if (next.truncated) {
             yield* Effect.logWarning("truncating keybindings config to max entries", {
               path: keybindingsConfigPath,
               maxEntries: MAX_KEYBINDINGS_COUNT,

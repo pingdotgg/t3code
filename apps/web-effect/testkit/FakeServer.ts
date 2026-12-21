@@ -15,6 +15,7 @@ import * as Connections from "./server/Connections.ts";
 import * as Feedback from "./server/Feedback.ts";
 import * as Guests from "./server/Guests.ts";
 import type { RoutedRequest, RouteReply, ServerContext } from "./server/Context.ts";
+import * as Diagnostics from "./server/Diagnostics.ts";
 import * as Issues from "./server/Issues.ts";
 import * as Workflows from "./server/Workflows.ts";
 import * as Previews from "./server/Previews.ts";
@@ -197,6 +198,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     pullRequests: PullRequests.install(ctx, shell, options.pullRequests),
     issues: Issues.install(ctx, shell, options.issues),
     workflows: Workflows.install(ctx, options.workflows),
+    diagnostics: Diagnostics.install(ctx),
     connections: Connections.install(ctx, options.connections),
     previews: Previews.install(ctx, options.previews),
     guests: Guests.install(ctx, shell, threads),
