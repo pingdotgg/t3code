@@ -801,7 +801,7 @@ const make = Effect.gen(function* () {
   const tabs = new Map<string, ServerTab>();
   const pendingTabs = new Map<
     string,
-    { readonly agentId: string | null; promise?: Promise<ServerTab> }
+    { readonly threadId: ThreadId; readonly agentId: string | null; promise?: Promise<ServerTab> }
   >();
 
   const closedPendingTabs = new Set<string>();
@@ -889,7 +889,11 @@ const make = Effect.gen(function* () {
       closedPendingTabs.delete(key);
     });
     // Reserved before the dead page leaves, so a lookup in between waits for its replacement.
-    pendingTabs.set(key, { agentId: tab.control.agentId, promise: reopening });
+    pendingTabs.set(key, {
+      threadId: tab.threadId,
+      agentId: tab.control.agentId,
+      promise: reopening,
+    });
     await reopening.catch(constVoid);
   };
 
@@ -2132,7 +2136,11 @@ const make = Effect.gen(function* () {
         pendingTabs.delete(key);
         closedPendingTabs.delete(key);
       });
-    pendingTabs.set(key, { agentId: snapshot.automationOwner ?? null, promise: opening });
+    pendingTabs.set(key, {
+      threadId: ThreadId.make(snapshot.threadId),
+      agentId: snapshot.automationOwner ?? null,
+      promise: opening,
+    });
     return opening;
   };
 
@@ -2165,6 +2173,9 @@ const make = Effect.gen(function* () {
     const counts = new Map<ThreadId, number>();
     for (const tab of tabs.values()) {
       counts.set(tab.threadId, (counts.get(tab.threadId) ?? 0) + 1);
+    }
+    for (const pending of openingReservations()) {
+      counts.set(pending.threadId, (counts.get(pending.threadId) ?? 0) + 1);
     }
     const sorted = [...counts.entries()].toSorted(
       (left, right) => right[1] - left[1] || left[0].localeCompare(right[0]),
@@ -2232,7 +2243,7 @@ const make = Effect.gen(function* () {
     options: { readonly reclaimIdleSlot?: boolean } = {},
   ) {
     let key: string = NodeCrypto.randomUUID();
-    const reservation = { agentId: input.automationOwner ?? null };
+    const reservation = { threadId: input.threadId, agentId: input.automationOwner ?? null };
     return yield* Effect.acquireUseRelease(
       Effect.tryPromise({
         try: async () => {
