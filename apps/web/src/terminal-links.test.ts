@@ -280,7 +280,9 @@ describe("extractTerminalLinks", () => {
     ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
     ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
     ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
-  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    ["Makefile:5: warning: overriding recipe for target 'all'", "Makefile:5"],
+    ["rules.mk:2: warning: ignoring old recipe for target 'build'", "rules.mk:2"],
+  ])("opens the makefile of the GNU Make diagnostic %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
@@ -649,6 +651,23 @@ describe("extractTerminalLinks", () => {
     expect(
       extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
     ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    ["> /w/my dir/p.py(2)<module>()", "/w/my dir/p.py", 2],
+    ["> /w/my dir/q.py(2)C()->None", "/w/my dir/q.py", 2],
+    ["  /w/my script.py(4)<module>()", "/w/my script.py", 4],
+    ["> C:\\my dir\\w.pyw(3)main()", "C:\\my dir\\w.pyw", 3],
+  ])("opens the spaced script of the pdb frame %j at its line", (line, path, row) => {
+    const text = `${path}(${row})`;
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end, fallback }) => ({
+        text,
+        start,
+        end,
+        fallback: fallback?.text,
+      })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length, fallback: `${path}:${row}` }]);
   });
 
   it.each([
@@ -1399,6 +1418,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     "Makefile:2: warning: overriding recipe",
+    "Makefile:2: warning: overriding recipe for target 'all",
     "see Makefile:2: *** missing separator",
     "make[1]: *** [Makefile:2: all] Error 1",
   ])("leaves the makefile in %j unlinked", (line) => {
