@@ -18,6 +18,7 @@ import {
   DEFAULT_MOBILE_THEME_ID,
   flattenThemeColor,
   getMobileThemeVariables,
+  neutralProviderBadgeColors,
   resolveMobileThemeIds,
   themeColorWithAlpha,
   themeColorToNativeColor,
@@ -189,6 +190,24 @@ describe("mobile themes", () => {
         expect(
           contrastRatio(variables["--color-foreground-muted"], variables["--color-secondary"]),
           `${platform} ${appearance}: muted label on secondary surface`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+  });
+
+  it("derives unaccented provider badges from the selected theme", () => {
+    for (const appearance of ["light", "dark"] as const) {
+      const defaultColors =
+        appearance === "dark" ? T3_CODE_DARK_THEME_COLORS : T3_CODE_LIGHT_THEME_COLORS;
+      const badges = [defaultColors, getThemeColorsForAppearance(T3_CHAT_THEME, appearance)!].map(
+        (colors) =>
+          neutralProviderBadgeColors(createMobileThemeVariables(colors, appearance), appearance),
+      );
+      expect(badges[1]!.background, appearance).not.toBe(badges[0]!.background);
+      for (const badge of badges) {
+        expect(
+          contrastRatio(badge.foreground, badge.background),
+          appearance,
         ).toBeGreaterThanOrEqual(4.5);
       }
     }
