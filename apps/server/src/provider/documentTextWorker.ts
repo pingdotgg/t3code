@@ -4274,7 +4274,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
     } else if (extension === ".epub") {
       const rootfileAttrs = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs;
-      let rootfile = rootfileAttrs?.["full-path"];
+      const fullPath = rootfileAttrs?.["full-path"];
+      let rootfile = fullPath?.trim();
       if (!rootfile) {
         if (!notes.length) skip("EPUB package");
         yield* notes;
@@ -4291,6 +4292,14 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           if (files.has(normalized) || hasLazyPackage(normalized)) rootfile = normalized;
         }
       } catch {}
+      // Preserve literal spaces when they belong to the ZIP entry itself.
+      if (
+        fullPath &&
+        !has(rootfile) &&
+        !hasLazyPackage(rootfile) &&
+        (has(fullPath) || hasLazyPackage(fullPath))
+      )
+        rootfile = fullPath;
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const packageDir = NodePath.posix.dirname(rootfile);
