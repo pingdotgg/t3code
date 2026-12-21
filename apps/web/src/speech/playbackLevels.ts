@@ -20,67 +20,54 @@ export function playbackLevels(audio: HTMLAudioElement, listener: (level: number
   const capture = (audio as CapturableAudio).captureStream;
   if (!capture) return () => {};
   let stream: MediaStream | null = null;
-  let context: AudioContext | null = null;
+  let meter: { context: AudioContext; analyser: AnalyserNode } | null = null;
   let source: MediaStreamAudioSourceNode | null = null;
-  let analyser: AnalyserNode | null = null;
-  let boundTrack: MediaStreamTrack | null = null;
+  let bound: MediaStreamTrack | null = null;
   let level = 0;
   const samples = new Float32Array(SAMPLES);
   const stop = () => {
     clearInterval(timer);
     source?.disconnect();
-    source = null;
-    analyser = null;
-    boundTrack = null;
-    if (context) {
-      const current = context;
-      context = null;
-      void current.close();
+    void meter?.context.close();
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    stream = meter = source = bound = null;
+  };
+  const analyserFor = (track: MediaStreamTrack) => {
+    if (!meter) {
+      const context = new AudioContext();
+      meter = { context, analyser: context.createAnalyser() };
+      meter.analyser.fftSize = SAMPLES;
     }
-    if (stream) {
-      for (const track of stream.getTracks()) {
-        if (track.readyState !== "ended") track.stop();
-      }
-      stream = null;
+    if (track !== bound) {
+      source?.disconnect();
+      bound?.stop();
+      source = meter.context.createMediaStreamSource(new MediaStream([track]));
+      source.connect(meter.analyser);
+      bound = track;
     }
+    return meter.analyser;
   };
   const tick = () => {
     if (audio.paused) {
       if (level) listener((level = 0));
       return;
     }
-    let activeAnalyser: AnalyserNode | null = null;
+    let analyser: AnalyserNode | null = null;
     try {
-      // Capture once: repeated calls while loading allocate extra streams and tracks.
+      // Capturing again on every tick would leak a stream per call; replacing `audio.src` adds a
+      // new live track to this one and leaves the old track live but silent.
       stream ??= capture.call(audio);
-      // Replacing audio.src appends a new live track while leaving the old one in place.
       const track = stream.getAudioTracks().findLast((entry) => entry.readyState === "live");
-      if (track) {
-        if (track !== boundTrack) {
-          source?.disconnect();
-          source = null;
-          if (boundTrack && boundTrack.readyState !== "ended") boundTrack.stop();
-          boundTrack = null;
-          if (!context || !analyser) {
-            context = new AudioContext();
-            analyser = context.createAnalyser();
-            analyser.fftSize = SAMPLES;
-          }
-          source = context.createMediaStreamSource(new MediaStream([track]));
-          source.connect(analyser);
-          boundTrack = track;
-        }
-        activeAnalyser = analyser;
-      }
+      if (track) analyser = analyserFor(track);
     } catch (error) {
       stop();
       throw error;
     }
-    if (!activeAnalyser) {
+    if (!analyser) {
       if (level) listener((level = 0));
       return;
     }
-    activeAnalyser.getFloatTimeDomainData(samples);
+    analyser.getFloatTimeDomainData(samples);
     let energy = 0;
     for (const sample of samples) energy += sample * sample;
     level = smoothReadAloudLevel(level, readAloudLevel(energy / samples.length));
