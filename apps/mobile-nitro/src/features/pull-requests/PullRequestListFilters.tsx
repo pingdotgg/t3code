@@ -2,7 +2,9 @@ import {
   DEFAULT_PR_LIST_CONTROLS,
   distinctIgnoringCase,
   includesIgnoringCase,
+  pullRequestProjectPicker,
   toggledPullRequestLabels,
+  togglePullRequestProjectPicker,
   type PullRequestListControls,
 } from "@t3tools/client-runtime/pull-request-list";
 import { msg, part, plural, type Msg } from "gt-i18n";
@@ -82,6 +84,7 @@ export function usePullRequestListFilters(props: {
   readonly onSearch: (kind: "labels" | "authors") => void;
 }) {
   const { value, projects } = props;
+  const projectPicker = pullRequestProjectPicker(projects, value);
   const m = useMessages();
   const selectedLabels = distinctIgnoringCase(value.filters.labels?.flat() ?? []);
   const author = value.filters.author;
@@ -118,17 +121,9 @@ export function usePullRequestListFilters(props: {
       case "sort":
         props.onChange({ ...value, sort: next as PullRequestListControls["sort"] });
         break;
-      case "project": {
-        const project = projects.find(
-          (candidate) => JSON.stringify([candidate.environmentId, candidate.id]) === next,
-        );
-        props.onChange({
-          ...value,
-          projectId: project?.id,
-          projectEnvironmentId: project?.environmentId,
-        });
+      case "project":
+        props.onChange(togglePullRequestProjectPicker(value, projects, next));
         break;
-      }
       case "label": {
         const labels = toggledPullRequestLabels(selectedLabels, next);
         props.onChange({
@@ -189,7 +184,7 @@ export function usePullRequestListFilters(props: {
     Number(Boolean(value.filters.draft)) +
     Number(Boolean(value.filters.review)) +
     Number(Boolean(value.filters.checks)) +
-    Number(Boolean(value.projectId));
+    Number(projectPicker.count > 0);
   // UIKit menus here have no submenus, so each of apps/mobile's submenus is a titled section.
   const more: NavigationFilter[] = [
     ...choices(
@@ -210,18 +205,19 @@ export function usePullRequestListFilters(props: {
       resolveOptions(CHECKS, m),
       value.filters.checks ?? "all",
     ),
-    ...choices(
-      m(msg({ context: "filter menu" })`Project`),
-      "project",
-      Object.fromEntries([
-        ["", m(msg("All projects"))],
-        ...projects.map((project) => [
-          JSON.stringify([project.environmentId, project.id]),
-          project.title,
-        ]),
-      ]),
-      value.projectId ? JSON.stringify([value.projectEnvironmentId, value.projectId]) : "",
-    ),
+    // Projects check and uncheck like labels, so a view can follow several.
+    {
+      id: id("project", ""),
+      title: m(msg("All projects")),
+      group: m(msg({ context: "filter menu" })`Project`),
+      on: projectPicker.count === 0,
+    },
+    ...projectPicker.rows.map((row) => ({
+      id: id("project", row.key),
+      title: row.title,
+      group: m(msg({ context: "filter menu" })`Project`),
+      on: row.on,
+    })),
     ...choices(
       m(msg({ context: "noun, sort order menu" })`Sort`),
       "sort",

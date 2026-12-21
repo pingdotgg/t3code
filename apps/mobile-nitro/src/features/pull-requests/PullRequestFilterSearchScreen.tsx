@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import {
+  pullRequestControlsProjectInput,
   pullRequestFilterChoices,
   pullRequestLabelColors,
   toggledPullRequestLabels,
 } from "@t3tools/client-runtime/pull-request-list";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { PullRequestFilterOptionsInput } from "@t3tools/contracts/pullRequest";
 import * as Option from "effect/Option";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
@@ -104,7 +105,7 @@ export function PullRequestFilterSearchScreen() {
       environmentId: EnvironmentId.make(id),
       input: {
         kind,
-        ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+        ...pullRequestControlsProjectInput(controls, id),
         ...(sent ? { query: sent } : {}),
       },
     })),

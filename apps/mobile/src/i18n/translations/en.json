@@ -5740,6 +5740,7 @@
   "4c2d1fc98c26cca8": "This repository has more labels than are listed here. Apply the rest on the provider.",
   "966ec889649149e8": "Passing checks",
   "00fc5b2c45e1e66c": "Failing checks",
+  "60d2e299d8e1414b": ["Projects ", ["count"]],
   "02a2c1ebc7233b0e": "checks passing",
   "4456903b0fe7a3e5": "checks failing",
   "1ccdf4fc5e883bf8": "checks pending",

@@ -47,6 +47,7 @@ import {
   scopedPullRequestListKey as pullRequestKey,
   type EnvironmentPullRequestListEntry,
   withoutScratchProjectScope,
+  pullRequestControlsServeEnvironment,
   pullRequestProjectChoices,
 } from "./pullRequestList";
 import { useDebouncedValue } from "../../state/queries";
@@ -163,13 +164,12 @@ export function PullRequestsScreen(
           (environment) =>
             configs.get(environment.environmentId) !== undefined &&
             (environmentId === null || environment.environmentId === environmentId) &&
-            (!controls.projectEnvironmentId ||
-              environment.environmentId === controls.projectEnvironmentId),
+            pullRequestControlsServeEnvironment(controls, environment.environmentId),
         )
         .sort((left, right) => left.environmentId.localeCompare(right.environmentId))
         .map((environment) => ({
           environmentId: environment.environmentId,
-          input: pullRequestListInput(controls, query),
+          input: pullRequestListInput(controls, query, environment.environmentId),
         })),
     [environments, environmentId, configs, controls, query],
   );

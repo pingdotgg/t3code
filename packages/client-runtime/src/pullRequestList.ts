@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   PullRequestInvolvement,
   PullRequestListFilters,
@@ -11,6 +11,13 @@ import { foldPullRequestCompletionSearch } from "@t3tools/shared/pullRequestComp
 import * as Schema from "effect/Schema";
 
 import { pullRequestFilterProjects } from "./pullRequestProjectFilter.ts";
+import {
+  normalizePullRequestProjectScopes,
+  PullRequestProjectScopes,
+  pullRequestProjectScopeIncludes,
+  sortedPullRequestProjectScopes,
+  togglePullRequestProjectScope,
+} from "./pullRequestProjectScopes.ts";
 import { combinePullRequestFilters, parsePullRequestQuery } from "./pullRequestQuery.ts";
 import { SavedViewIdentity } from "./savedViews.ts";
 import { sourceControlClients } from "./sourceControlClients.ts";
@@ -32,9 +39,155 @@ export const PullRequestListControls = Schema.Struct({
   filters: PullRequestListFilters,
   projectId: Schema.optional(Schema.String),
   projectEnvironmentId: Schema.optional(Schema.String),
+  /** Several projects, each on its own server; replaces `projectId` when set. */
+  projectScopes: Schema.optional(PullRequestProjectScopes),
   sort: Schema.Literals(["updated", "created", "oldest"]),
 });
 export type PullRequestListControls = typeof PullRequestListControls.Type;
+
+type ProjectControls = Pick<
+  PullRequestListControls,
+  "projectId" | "projectEnvironmentId" | "projectScopes"
+>;
+
+/** The projects a picker shows as checked: the scopes, else the legacy single project. */
+function pullRequestControlsSelectedScopes(controls: ProjectControls): PullRequestProjectScopes {
+  if (controls.projectScopes?.length) return controls.projectScopes;
+  return controls.projectId && controls.projectEnvironmentId
+    ? [
+        {
+          environmentId: EnvironmentId.make(controls.projectEnvironmentId),
+          projectId: ProjectId.make(controls.projectId),
+        },
+      ]
+    : [];
+}
+
+/** Controls narrowed to these projects; none is All projects. */
+function withPullRequestProjectScopes<Controls extends ProjectControls>(
+  controls: Controls,
+  scopes: PullRequestProjectScopes | undefined,
+): Controls {
+  return {
+    ...controls,
+    projectId: undefined,
+    projectEnvironmentId: undefined,
+    projectScopes: normalizePullRequestProjectScopes(scopes),
+  };
+}
+
+interface PickerProject {
+  readonly id: string;
+  readonly title: string;
+  readonly environmentId: string;
+}
+
+/** The key a mobile project picker gives a project; `""` is All projects. */
+export const pullRequestProjectPickerKey = (environmentId: string, projectId: string) =>
+  JSON.stringify([environmentId, projectId]);
+
+/**
+ * A mobile project picker's checkboxes, after its All projects row: each project, then each
+ * selected project no longer listed (a removed project or an offline server), so it can still
+ * be unchecked. `title` is the one project's name when exactly one is selected.
+ */
+export function pullRequestProjectPicker(
+  projects: ReadonlyArray<PickerProject>,
+  controls: ProjectControls,
+): {
+  readonly rows: ReadonlyArray<{
+    readonly key: string;
+    readonly title: string;
+    readonly on: boolean;
+  }>;
+  readonly count: number;
+  readonly title: string | undefined;
+} {
+  const selected = pullRequestControlsSelectedScopes(controls);
+  const selectedKeys = new Set(
+    selected.map((scope) => pullRequestProjectPickerKey(scope.environmentId, scope.projectId)),
+  );
+  const listed = projects.map((project) => {
+    const key = pullRequestProjectPickerKey(project.environmentId, project.id);
+    return { key, title: project.title, on: selectedKeys.has(key) };
+  });
+  const listedKeys = new Set(listed.map((row) => row.key));
+  const rows = [
+    ...listed,
+    ...selected.flatMap((scope) => {
+      const key = pullRequestProjectPickerKey(scope.environmentId, scope.projectId);
+      return listedKeys.has(key) ? [] : [{ key, title: scope.projectId, on: true }];
+    }),
+  ];
+  return {
+    rows,
+    count: selected.length,
+    title: selected.length === 1 ? rows.find((row) => row.on)?.title : undefined,
+  };
+}
+
+/** Checks or unchecks the picked project; `""` clears to All projects. */
+export function togglePullRequestProjectPicker<Controls extends ProjectControls>(
+  controls: Controls,
+  projects: ReadonlyArray<PickerProject>,
+  key: string,
+): Controls {
+  if (key === "") return withPullRequestProjectScopes(controls, undefined);
+  const selected = pullRequestControlsSelectedScopes(controls);
+  const current = selected.find(
+    (scope) => pullRequestProjectPickerKey(scope.environmentId, scope.projectId) === key,
+  );
+  if (current) {
+    return withPullRequestProjectScopes(
+      controls,
+      togglePullRequestProjectScope(selected, current, false),
+    );
+  }
+  const project = projects.find(
+    (candidate) => pullRequestProjectPickerKey(candidate.environmentId, candidate.id) === key,
+  );
+  if (!project) return controls;
+  return withPullRequestProjectScopes(
+    controls,
+    togglePullRequestProjectScope(
+      selected,
+      {
+        environmentId: EnvironmentId.make(project.environmentId),
+        projectId: ProjectId.make(project.id),
+      },
+      true,
+    ),
+  );
+}
+
+/** Whether a server holds a project the controls are narrowed to, or any when they are not. */
+export function pullRequestControlsServeEnvironment(
+  controls: ProjectControls,
+  environmentId: string,
+): boolean {
+  if (controls.projectScopes?.length) {
+    return controls.projectScopes.some((scope) => scope.environmentId === environmentId);
+  }
+  return !controls.projectEnvironmentId || controls.projectEnvironmentId === environmentId;
+}
+
+/** The project part of one server's list request. */
+export function pullRequestControlsProjectInput(
+  controls: ProjectControls,
+  environmentId: string,
+): { readonly projectId?: ProjectId; readonly projectIds?: ReadonlyArray<ProjectId> } {
+  if (controls.projectScopes?.length) {
+    const projectIds = [
+      ...new Set(
+        controls.projectScopes
+          .filter((scope) => scope.environmentId === environmentId)
+          .map((scope) => scope.projectId),
+      ),
+    ];
+    return { projectIds };
+  }
+  return controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {};
+}
 
 export const PullRequestSavedView = Schema.Struct({
   ...SavedViewIdentity.fields,
@@ -57,6 +210,20 @@ export function withoutScratchProjectScope(
   controls: PullRequestListControls,
   projects: readonly { id: string; environmentId: string; isScratch?: true }[],
 ): PullRequestListControls {
+  if (controls.projectScopes?.length) {
+    const scopes = controls.projectScopes.filter(
+      (scope) =>
+        !projects.some(
+          (project) =>
+            project.isScratch &&
+            project.id === scope.projectId &&
+            project.environmentId === scope.environmentId,
+        ),
+    );
+    return scopes.length === controls.projectScopes.length
+      ? controls
+      : withPullRequestProjectScopes(controls, scopes);
+  }
   return projects.some(
     (project) =>
       project.isScratch &&
@@ -80,9 +247,12 @@ export function pullRequestProjectChoices<
     readonly servesPullRequests: (environmentId: EnvironmentId) => boolean;
   },
 ) {
+  const selected = pullRequestControlsSelectedScopes(input.controls);
   const isSelected = (project: Project) =>
-    project.id === input.controls.projectId &&
-    project.environmentId === input.controls.projectEnvironmentId;
+    pullRequestProjectScopeIncludes(selected, {
+      id: ProjectId.make(project.id),
+      environmentId: EnvironmentId.make(project.environmentId),
+    });
   return pullRequestFilterProjects(
     projects.filter(
       (project) =>
@@ -91,7 +261,8 @@ export function pullRequestProjectChoices<
         (input.servesPullRequests(project.environmentId) || isSelected(project)),
     ),
     input.environmentLabels,
-    projects.find(isSelected),
+    undefined,
+    projects.filter(isSelected),
   );
 }
 
@@ -299,6 +470,15 @@ export function filterPullRequestList<
   const excluded = filters.excludedLabels?.map(normalize);
   const filtered = entries.filter((entry) => {
     if (controls.state !== "all" && entry.state !== controls.state) return false;
+    if (
+      controls.projectScopes?.length &&
+      !controls.projectScopes.some(
+        (scope) =>
+          scope.projectId === entry.projectId &&
+          (entry.environmentId === undefined || scope.environmentId === entry.environmentId),
+      )
+    )
+      return false;
     if (controls.projectId && entry.projectId !== controls.projectId) return false;
     if (controls.projectEnvironmentId && entry.environmentId !== controls.projectEnvironmentId)
       return false;
@@ -385,6 +565,7 @@ export function pullRequestViewMatches(
       controls.sort,
       controls.projectId,
       controls.projectEnvironmentId,
+      sortedPullRequestProjectScopes(controls.projectScopes),
       controls.filters.draft,
       controls.filters.review,
       controls.filters.checks,

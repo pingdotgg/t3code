@@ -5992,6 +5992,7 @@
   "4c2d1fc98c26cca8": "Repot har fler etiketter än vad som listas här. Tillämpa resten hos leverantören.",
   "966ec889649149e8": "Godkända kontroller",
   "00fc5b2c45e1e66c": "Misslyckade kontroller",
+  "60d2e299d8e1414b": ["Projekt ", ["count"]],
   "02a2c1ebc7233b0e": "kontroller godkända",
   "4456903b0fe7a3e5": "kontroller misslyckas",
   "1ccdf4fc5e883bf8": "kontroller väntar",

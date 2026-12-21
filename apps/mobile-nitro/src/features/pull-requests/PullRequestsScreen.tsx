@@ -5,6 +5,7 @@ import {
   pullRequestListCoveredRepositories,
   pullRequestListFacets,
   pullRequestListRowsAreEqual,
+  pullRequestControlsServeEnvironment,
   pullRequestProjectChoices,
   pullRequestViewMatches,
   withoutScratchProjectScope,
@@ -212,20 +213,22 @@ export function PullRequestsScreen() {
         (environment) =>
           environment.pullRequests &&
           (environmentId === null || environment.environmentId === environmentId) &&
-          (!controls.projectEnvironmentId ||
-            environment.environmentId === controls.projectEnvironmentId),
+          pullRequestControlsServeEnvironment(controls, environment.environmentId),
       ),
-    [controls.projectEnvironmentId, environmentId, environments],
+    [controls, environmentId, environments],
   );
   const connectedIds = useMemo(
     () =>
       new Set(serving.filter((environment) => environment.connected).map((e) => e.environmentId)),
     [serving],
   );
-  const input = useMemo(() => pullRequestListInput(controls, query), [controls, query]);
   const targets = useMemo(
-    () => serving.map((environment) => ({ environmentId: environment.environmentId, input })),
-    [input, serving],
+    () =>
+      serving.map((environment) => ({
+        environmentId: environment.environmentId,
+        input: pullRequestListInput(controls, query, environment.environmentId),
+      })),
+    [controls, query, serving],
   );
   const list = usePullRequestList(targets, environments);
   const listing = list.listing;

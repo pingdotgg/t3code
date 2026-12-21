@@ -7,7 +7,7 @@ import {
   parsePullRequestQuery,
   pullRequestMenuFilters,
 } from "@t3tools/client-runtime/pull-request-query";
-import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
   PullRequestFilterOptionKind,
   PullRequestFilterOptionsInput,
@@ -26,6 +26,7 @@ import { composerPullRequests } from "../../state/pull-requests";
 import { useDebouncedValue } from "../../state/queries";
 import { useWorkspaceTabs } from "../layout/workspace/WorkspaceTabsContext";
 import {
+  pullRequestControlsProjectInput,
   pullRequestFilterChoices,
   pullRequestLabelColors,
   toggledPullRequestLabels,
@@ -84,7 +85,7 @@ export function PullRequestFilterSearchScreen({
       environmentId: EnvironmentId.make(id),
       input: {
         kind,
-        ...(controls.projectId ? { projectId: ProjectId.make(controls.projectId) } : {}),
+        ...pullRequestControlsProjectInput(controls, id),
         ...(sent ? { query: sent } : {}),
       },
     })),
