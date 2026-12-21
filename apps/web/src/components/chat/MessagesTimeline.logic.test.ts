@@ -2747,7 +2747,6 @@ describe("linked timeline resources", () => {
           child("d"),
         ],
         expandedRunIds: new Set([runId]),
-        expandedWorkGroupIds: new Set([`agents:${runId}`]),
       });
       if (status === "completed") {
         expect(rows.find((row) => row.id === "a")).toMatchObject({
@@ -2829,6 +2828,62 @@ describe("linked timeline resources", () => {
     expect(rows.find((row) => row.kind === "thinking")).toMatchObject({
       label: "Waiting on 2 subagents",
     });
+  });
+
+  it("counts and expands hidden agents within each launch group", () => {
+    const child = (id: string): TimelineEntry => ({
+      id,
+      kind: "event",
+      createdAt: "2026-09-08T10:00:02Z",
+      projectedItem: {
+        item: { id, type: "subagent", runId, status: "completed", subagentId: id, prompt: id },
+      } as OrchestrationV2ProjectedTurnItem,
+    });
+    const command: TimelineEntry = {
+      id: "command",
+      kind: "work",
+      createdAt: "2026-09-08T10:00:03Z",
+      entry: {
+        id: "command",
+        runId,
+        createdAt: "2026-09-08T10:00:03Z",
+        label: "Ran command",
+        tone: "tool",
+        itemType: "command_execution",
+        toolLifecycleStatus: "completed",
+      },
+    };
+    const agentsIn = (expandedWorkGroupIds: ReadonlySet<string>) =>
+      deriveMessagesTimelineRows({
+        ...common,
+        timelineEntries: [
+          child("a"),
+          child("b"),
+          child("c"),
+          command,
+          ...["d", "e", "f", "g"].map(child),
+        ],
+        expandedRunIds: new Set([runId]),
+        expandedWorkGroupIds,
+      }).flatMap((row) =>
+        row.kind === "event" && row.projectedItem.item.type === "subagent"
+          ? [
+              {
+                ids: (row.subagents ?? [row.projectedItem]).map(({ item }) => item.id),
+                disclosure: row.agentDisclosure,
+              },
+            ]
+          : [],
+      );
+
+    expect(agentsIn(new Set())).toEqual([
+      { ids: ["a", "b", "c"], disclosure: undefined },
+      { ids: ["d"], disclosure: { groupId: "agents:d", count: 3, expanded: false } },
+    ]);
+    expect(agentsIn(new Set(["agents:d"]))).toEqual([
+      { ids: ["a", "b", "c"], disclosure: undefined },
+      { ids: ["d", "e", "f", "g"], disclosure: { groupId: "agents:d", count: 3, expanded: true } },
+    ]);
   });
 
   it("counts follow-ups queued to one linked-environment thread as one subagent", () => {
