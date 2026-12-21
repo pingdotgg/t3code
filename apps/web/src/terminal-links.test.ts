@@ -1471,6 +1471,16 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    "file:///tmp/report.html#chapter:2",
+    "file:///tmp/asset.png?size=large:2",
+    "file:///tmp/asset.png?size=large",
+  ])("keeps an ordinary file URL's query and fragment in %s", (url) => {
+    const links = extractTerminalLinks(`open ${url}`);
+    expect(links).toEqual([{ kind: "path", text: url, start: 5, end: 5 + url.length }]);
+    expect(resolveTerminalLinkTarget(url, "/repo")).toBe(url);
+  });
+
+  it.each([
     [
       "    at load (/tmp/queue:old/source dir/index.js:14:6)",
       [
