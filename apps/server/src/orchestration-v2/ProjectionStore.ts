@@ -1,5 +1,6 @@
 import type { ProjectThreadAwarenessV2Input } from "@t3tools/shared/agentAwareness";
 import {
+  isDelegatedAppThread,
   isIntermediateCheckpointBaseline,
   isOrchestrationV2WorkActive,
   findProviderHandoffAtRewindBoundary,
@@ -138,6 +139,7 @@ import {
 } from "./deferredCommandMessage.ts";
 import { cjkSearchPairs, readableSearchText } from "./messageSearchIndex.ts";
 import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
+import { userChoseLimitRecovery } from "./usageLimitRecovery.ts";
 import {
   OPEN_REMOTE_DELEGATED_TASK,
   REMOTE_DELEGATED_TASK_CONDITION,
@@ -264,6 +266,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
+  /** Set for subagents and delegated tasks, where `limitRecovery.explicit` is always resolved. */
+  readonly delegated?: true;
 };
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -6994,6 +6998,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
+    const delegatedThread = sql`(
+      json_extract(t.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
+      OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
+    )`;
+
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
         const rows = yield* sql<{
@@ -7003,6 +7012,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           readonly requested_at: string;
           readonly failure_payload_json: string;
           readonly continuation_of_run_id: string | null;
+          readonly user_message_id: string;
+          readonly c1_source: string | null;
+          readonly c1_message: string | null;
+          readonly c2_run_id: string | null;
+          readonly c2_source: string | null;
+          readonly c2_message: string | null;
           readonly refusals: number;
           readonly run_model: string;
           readonly last_error: string | null;
@@ -7011,6 +7026,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             json_extract(r.payload_json, '$.modelSelection.model') AS run_model,
             item.payload_json AS failure_payload_json,
             json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') AS continuation_of_run_id,
+            json_extract(r.payload_json, '$.userMessageId') AS user_message_id,
+            json_extract(c1.payload_json, '$.usageLimitContinuationOfRunId') AS c1_source,
+            json_extract(c1.payload_json, '$.userMessageId') AS c1_message,
+            c2.run_id AS c2_run_id,
+            json_extract(c2.payload_json, '$.usageLimitContinuationOfRunId') AS c2_source,
+            json_extract(c2.payload_json, '$.userMessageId') AS c2_message,
             CASE WHEN ${refusedContinuation}
               THEN 1 + (c1.run_id IS NOT NULL) + (c2.run_id IS NOT NULL)
               ELSE 0
@@ -7086,6 +7107,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
+                  -- A resume armed from settings on a delegated thread is withdrawn before its reset.
+                  OR (
+                    ${delegatedThread}
+                    AND json_extract(t.payload_json, '$.limitRecovery.explicit') IS NOT 1
+                  )
                   OR (
                     julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})
                     AND (
@@ -7104,8 +7130,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
                 AND (
-                  ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  -- Settings arm main threads only.
+                  (
+                    NOT ${delegatedThread}
+                    AND (
+                      ${booleanInt(options.autoResume)}
+                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                    )
+                  )
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
                     ${refusedContinuation}
@@ -7144,6 +7176,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           if (summary.lastErrorClass !== "usage_limit") continue;
           const refusedSource =
             !options.activeLimitsOnly && row.refusals > 0 ? row.continuation_of_run_id : null;
+          const delegated = isDelegatedAppThread(thread);
+          const recovery = thread.limitRecovery ?? null;
+          const chainRun = (runId: string | null, source: string | null, message: string | null) =>
+            runId === null || message === null
+              ? []
+              : [
+                  {
+                    runId: RunId.make(runId),
+                    ...(source === null ? {} : { refusedContinuationOfRunId: RunId.make(source) }),
+                    userMessageId: message,
+                  },
+                ];
           candidates.push({
             id: thread.id,
             providerInstanceId: thread.providerInstanceId,
@@ -7170,8 +7214,23 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             archivedAt: thread.archivedAt,
             settledOverride: thread.settledOverride,
             pendingRuntimeRequest: null,
-            limitRecovery: thread.limitRecovery ?? null,
+            limitRecovery:
+              delegated && recovery !== null
+                ? {
+                    ...recovery,
+                    explicit: userChoseLimitRecovery(thread.id, recovery, [
+                      ...chainRun(
+                        row.run_id,
+                        row.refusals > 0 ? row.continuation_of_run_id : null,
+                        row.user_message_id,
+                      ),
+                      ...chainRun(row.continuation_of_run_id, row.c1_source, row.c1_message),
+                      ...chainRun(row.c2_run_id, row.c2_source, row.c2_message),
+                    ]),
+                  }
+                : recovery,
             snoozedUntil: thread.snoozedUntil ?? null,
+            ...(delegated ? { delegated: true as const } : {}),
           });
         }
         return candidates;

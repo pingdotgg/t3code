@@ -516,6 +516,11 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  /**
+   * Whether a user chose this thread's resume, as opposed to the server arming it from settings.
+   * `requestId` cannot tell: it names the last writer. Absent on rows from before this field.
+   */
+  explicit: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -524,6 +529,8 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
+  /** Sent by the server's own arms. A client leaves it out: choosing `autoResume` claims it. */
+  explicit: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (update) =>

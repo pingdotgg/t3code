@@ -47,6 +47,7 @@ import { withTurnStartLease } from "./workspace/workspaceLease.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  EnvironmentId,
   EventId,
   ProjectId,
   ProviderDriverKind,
@@ -218,6 +219,21 @@ describe("V2 storage cleanup eligibility", () => {
       resetIn: DAY_MS,
       idle: true,
     },
+    {
+      name: "delegated, which the settings never arm",
+      armed: false,
+      autoResumeSetting: true,
+      delegated: true,
+      resetIn: DAY_MS,
+      idle: true,
+    },
+    {
+      name: "delegated and set to auto-resume",
+      autoResume: true,
+      delegated: true,
+      resetIn: DAY_MS,
+      idle: false,
+    },
     ...(["missing", "expired"] as const).flatMap((providerReset) => [
       {
         name: `with the provider reset ${providerReset} and an armed retry`,
@@ -240,6 +256,7 @@ describe("V2 storage cleanup eligibility", () => {
       snooze = false,
       armed = true,
       autoResumeSetting = false,
+      delegated,
       settled,
       settingsOff,
       providerReset,
@@ -250,6 +267,7 @@ describe("V2 storage cleanup eligibility", () => {
       snooze?: boolean;
       armed?: boolean;
       autoResumeSetting?: boolean;
+      delegated?: boolean;
       settled?: boolean;
       settingsOff?: boolean;
       providerReset?: "missing" | "expired";
@@ -272,6 +290,15 @@ describe("V2 storage cleanup eligibility", () => {
                   : resetAt,
             settledOverride: settled ? "settled" : null,
             limitRecovery: armed ? { runId, resetAt, autoResume, snooze } : null,
+            ...(delegated
+              ? {
+                  delegatedFrom: {
+                    environmentId: EnvironmentId.make("remote"),
+                    threadId: ThreadId.make("remote-parent"),
+                    title: "Remote parent",
+                  },
+                }
+              : {}),
           },
           NOW_MS,
           { autoResumeLimitedThreads: autoResumeSetting, snoozeLimitedThreads: !settingsOff },

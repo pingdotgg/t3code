@@ -6238,10 +6238,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
                     requestId: command.commandId,
                   };
+          // A snooze toggle leaves the resume's origin as it was; choosing the resume claims it.
+          const explicit =
+            command.limitRecovery?.explicit ??
+            (command.limitRecovery?.autoResume === undefined ? previousRecovery?.explicit : true);
           return {
             ...thread,
             ...(command.title === undefined ? {} : { title: command.title, titleRenamed: true }),
-            ...(command.limitRecovery === undefined ? {} : { limitRecovery }),
+            ...(command.limitRecovery === undefined
+              ? {}
+              : {
+                  limitRecovery:
+                    limitRecovery == null || explicit === undefined
+                      ? limitRecovery
+                      : { ...limitRecovery, explicit },
+                }),
             ...(command.limitRecovery !== undefined &&
             limitRecovery?.snooze === true &&
             Date.parse(limitRecovery.resetAt) > DateTime.toEpochMillis(now)
@@ -18759,6 +18770,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
             const armed =
               recovery?.limitRecovery?.autoResume &&
+              recovery.limitRecovery.explicit === true &&
               recovery.limitRecovery.runId === recovery.latestRunId &&
               recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
             if (
@@ -19392,6 +19404,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             resetAt: recovery.resetAt,
             autoResume: true,
             snooze: false,
+            ...(recovery.explicit === undefined ? {} : { explicit: recovery.explicit }),
           },
         }).pipe(Effect.ignore);
       }
@@ -20657,9 +20670,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               ),
             );
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
+          // Only withdrawing a resume no user chose replaces a recovery already stored.
           if (
             thread.limitRecovery?.runId === input.limitRecovery.runId &&
-            thread.limitRecovery.resetAt === input.limitRecovery.resetAt
+            thread.limitRecovery.resetAt === input.limitRecovery.resetAt &&
+            !(
+              input.limitRecovery.autoResume === false &&
+              thread.limitRecovery.autoResume &&
+              thread.limitRecovery.explicit !== true
+            )
           )
             return;
           // An automatic arm never shortens a snooze the user chose.

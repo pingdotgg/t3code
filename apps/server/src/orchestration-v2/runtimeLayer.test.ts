@@ -5703,7 +5703,7 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
     "stop",
     "manual-snooze",
     "auto-settle",
-    "auto-settle-disabled",
+    "auto-settle-unchosen",
   ] as const)("guards a scheduled usage-limit continuation against %s", (scenario) =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -5788,10 +5788,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           },
         ],
       });
-      const delegated = scenario === "auto-settle" || scenario === "auto-settle-disabled";
+      const delegated = scenario === "auto-settle" || scenario === "auto-settle-unchosen";
       if (delegated) {
+        // The setting arms main threads only, so by itself it holds no delegated thread.
         const settings = yield* ServerSettings.ServerSettingsService;
-        yield* settings.updateSettings({ autoResumeLimitedThreads: scenario === "auto-settle" });
+        yield* settings.updateSettings({ autoResumeLimitedThreads: true });
         yield* Effect.addFinalizer(() =>
           settings.updateSettings({ autoResumeLimitedThreads: false }).pipe(Effect.ignore),
         );
@@ -5828,18 +5829,17 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             },
           ],
         });
-        const result = yield* orchestrator
-          .dispatch({
+        if (scenario === "auto-settle-unchosen") {
+          yield* orchestrator.dispatch({
             type: "thread.auto-settle",
-            commandId: CommandId.make(`recovery:settle-before-arm:${scenario}`),
+            commandId: CommandId.make(`recovery:settle-unchosen:${scenario}`),
             threadId,
             snapshotAt: now,
-          })
-          .pipe(Effect.exit);
-        assert.equal(result._tag, scenario === "auto-settle" ? "Failure" : "Success");
-        const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
-        assert.equal(current.settledOverride, scenario === "auto-settle" ? null : "settled");
-        if (scenario === "auto-settle-disabled") return;
+          });
+          const current = (yield* orchestrator.getThreadProjection(threadId)).thread;
+          assert.equal(current.settledOverride, "settled");
+          return;
+        }
       }
       const shell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
@@ -5851,7 +5851,16 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         threadId,
         limitRecovery: arm.limitRecovery,
       };
-      yield* orchestrator.autoArmLimitRecovery(automaticArm);
+      if (delegated) {
+        yield* orchestrator.dispatch({
+          type: "thread.metadata.update",
+          commandId: CommandId.make(`recovery:resume-at-reset:${scenario}`),
+          threadId,
+          limitRecovery: { runId: run.id, resetAt, autoResume: true },
+        });
+      } else {
+        yield* orchestrator.autoArmLimitRecovery(automaticArm);
+      }
       let armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
         (thread) => thread.id === threadId,
       )!;
@@ -5870,6 +5879,8 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         assert.isTrue(
           (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.autoResume,
         );
+      }
+      if (scenario === "resume") {
         yield* orchestrator.dispatch({
           type: "thread.metadata.update",
           commandId: CommandId.make(`recovery:clear:${scenario}`),
@@ -5967,6 +5978,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       autoResume: true,
       manualSnooze: true,
     },
+    // A user's resume on a delegated thread, every record of it written before `explicit`.
+    {
+      name: "no-reset on a delegated thread armed on an older server",
+      key: "legacy-delegate",
+      reset: "none",
+      autoResume: false,
+      manualSnooze: false,
+    },
   ] as const)("retries a usage-limit continuation the provider refuses with $name", (row) =>
     Effect.gen(function* () {
       const scenario = row.key;
@@ -5996,6 +6015,26 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         createdBy: "user",
         creationSource: "web",
       });
+      if (scenario === "legacy-delegate") {
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make(`refused-resume:delegated:${scenario}`),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...(yield* orchestrator.getThreadProjection(threadId)).thread,
+                delegatedFrom: {
+                  environmentId: EnvironmentId.make("refused-resume:remote"),
+                  threadId: ThreadId.make("refused-resume:remote-parent"),
+                  title: "Remote parent",
+                },
+              },
+            },
+          ],
+        });
+      }
       yield* orchestrator.dispatch({
         type: "message.dispatch",
         commandId: CommandId.make(`refused-resume:message:${scenario}`),
@@ -6081,6 +6120,21 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
             });
           } else if (command !== null) {
             yield* orchestrator.dispatch(command);
+          }
+          const { thread: stored } = yield* orchestrator.getThreadProjection(threadId);
+          if (scenario === "legacy-delegate" && stored.limitRecovery?.explicit !== undefined) {
+            const { explicit: _, ...limitRecovery } = stored.limitRecovery;
+            yield* events.write({
+              events: [
+                {
+                  id: EventId.make(`refused-resume:older-server:${limitRecovery.requestId}`),
+                  type: "thread.metadata-updated",
+                  threadId,
+                  occurredAt: yield* DateTime.now,
+                  payload: { ...stored, limitRecovery },
+                },
+              ],
+            });
           }
         });
       const continuationOf = (runId: RunId) =>

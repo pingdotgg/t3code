@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -45,7 +46,7 @@ import {
   turnItemUpdatedEvent,
 } from "../../testkit/PersistenceFixtures.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
-import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand, userChoseLimitRecovery } from "./usageLimitRecovery.ts";
 
 it.effect("idle sweeps skip SQL until the next wake time or a relevant event", () =>
   Effect.gen(function* () {
@@ -194,6 +195,45 @@ const failedThread = (failedAgoMs: number, resetAgoMs: number) => {
   return candidate;
 };
 
+// Recoveries stored before `explicit`: T's run B is the refused continuation of run A.
+describe("userChoseLimitRecovery", () => {
+  const threadId = ThreadId.make("T");
+  const [runA, runB] = [RunId.make("run:thread:T:ordinal:1"), RunId.make("run:thread:T:ordinal:2")];
+  const armA = `limit-arm:T:${runA}:1000`;
+  const armB = CommandId.make(`limit-arm:T:${runB}:2000`);
+  const chain = (requestForA: string) => [
+    {
+      runId: runB,
+      refusedContinuationOfRunId: runA,
+      userMessageId: `limit-resume:T:${runA}:1000:${requestForA}`,
+    },
+  ];
+  const chose = (runId: RunId, requestId: string, requestForA: string) =>
+    userChoseLimitRecovery(
+      threadId,
+      {
+        runId,
+        resetAt: "2026-10-19T12:00:00.000Z",
+        autoResume: true,
+        requestId: CommandId.make(requestId),
+      },
+      chain(requestForA),
+    );
+
+  it("reads a retry's origin from the request that sent the refused continuation", () => {
+    assert.isTrue(chose(runB, armB, "client-uuid"));
+    assert.isFalse(chose(runB, armB, armA));
+    // A resume refused while archived rotated A's request before it was sent.
+    assert.isTrue(chose(runB, armB, `limit-resume:T:${runA}:1000:client-uuid`));
+    assert.isFalse(chose(runB, armB, `limit-resume:T:${runA}:1000:${armA}`));
+  });
+
+  it("takes the worker's arm of a first failure for the setting, and a client's for the user", () => {
+    assert.isFalse(chose(runA, armA, armA));
+    assert.isTrue(chose(runA, "client-uuid", armA));
+  });
+});
+
 describe("limitRecoveryCommand arming", () => {
   it("does not freshly arm a failure whose reset passed days ago", () => {
     const thread = failedThread(5 * 24 * HOUR_MS, 4 * 24 * HOUR_MS);
@@ -207,13 +247,21 @@ describe("limitRecoveryCommand arming", () => {
     assert.equal(arm?.type, "thread.metadata.update");
   });
 
+  // The resume-after-limits setting is on throughout: it arms main threads only.
   it.effect.each([
-    { cancel: "after its limit", cancelStatus: "failed", resumed: false },
-    { cancel: "as its limit lands", cancelStatus: "cancel_requested", resumed: false },
-    { cancel: "never", cancelStatus: null, resumed: true },
+    { cancel: "after its limit", cancelStatus: "failed", armedBy: "user", resumed: false },
+    {
+      cancel: "as its limit lands",
+      cancelStatus: "cancel_requested",
+      armedBy: "nobody",
+      resumed: false,
+    },
+    { cancel: "never", cancelStatus: null, armedBy: "user", resumed: true },
+    { cancel: "never", cancelStatus: null, armedBy: "nobody", resumed: false },
+    { cancel: "never", cancelStatus: null, armedBy: "an older server", resumed: false },
   ] as const)(
-    "a delegated child whose task is cancelled $cancel resumes at the reset: $resumed",
-    ({ cancel, cancelStatus, resumed }) =>
+    "a delegated child armed by $armedBy whose task is cancelled $cancel resumes at the reset: $resumed",
+    ({ cancel, cancelStatus, armedBy, resumed }) =>
       Effect.gen(function* () {
         const driver = ProviderDriverKind.make("claudeAgent");
         const instanceId = ProviderInstanceId.make("claudeAgent");
@@ -405,6 +453,48 @@ describe("limitRecoveryCommand arming", () => {
           yield* Fiber.join(childFailed);
           yield* worker.drain();
           yield* sweep;
+          const childThread = (yield* orchestrator.getThreadProjection(childThreadId)).thread;
+          assert.isNotTrue(childThread.limitRecovery?.autoResume, "the setting armed a delegate");
+          const limitRecovery = {
+            runId: child.turn.runId,
+            resetAt: DateTime.formatIso(DateTime.add(now, { minutes: 1 })),
+            autoResume: true,
+          };
+          if (armedBy === "user") {
+            yield* orchestrator.dispatch({
+              type: "thread.metadata.update",
+              commandId: CommandId.make("resume-at-reset"),
+              threadId: childThreadId,
+              limitRecovery,
+            });
+          } else if (armedBy === "an older server") {
+            // Before `explicit`, the setting armed delegates under the worker's own request ID.
+            yield* eventSink.write({
+              events: [
+                {
+                  id: EventId.make("older-server-arm"),
+                  type: "thread.metadata-updated",
+                  threadId: childThreadId,
+                  occurredAt: now,
+                  payload: {
+                    ...childThread,
+                    limitRecovery: {
+                      ...limitRecovery,
+                      requestId: CommandId.make(
+                        `limit-arm:${childThreadId}:${limitRecovery.runId}:${Date.parse(limitRecovery.resetAt)}`,
+                      ),
+                    },
+                  },
+                },
+              ],
+            });
+            yield* sweep;
+            assert.isFalse(
+              (yield* orchestrator.getThreadProjection(childThreadId)).thread.limitRecovery
+                ?.autoResume,
+              "an older server's arm was left to fire",
+            );
+          }
           if (cancel === "after its limit") cancelled = yield* cancelTask;
           if (cancel === "never") {
             const sibling = { ...delegation, commandId: CommandId.make("waiting-sibling") };
