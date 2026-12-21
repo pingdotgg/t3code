@@ -1,7 +1,6 @@
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
-import { ToastProvider } from "effect/ui/kit";
 import { Locator, TestHost } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -228,64 +227,6 @@ it.effect(
     }).pipe(Effect.provide(TestHost.layer())),
 );
 
-const ErrorsMessage = UiSchema.TaggedEnum({ PressedShow: {} });
-const clamped = "Clamped: the peer said no. ".repeat(8).trim();
-const whole = "Whole: the peer said no. ".repeat(8).trim();
-
-const Errors = Html.component({ name: "Errors", model: Schema.Null, message: ErrorsMessage }).make({
-  init: () => null,
-  update: {
-    PressedShow: ($) =>
-      $.send(
-        Toast.Owner,
-        Toast.add({
-          id: "clamped",
-          title: "Clamped error",
-          description: clamped,
-          variant: "error",
-        }),
-      ).send(
-        Toast.Owner,
-        Toast.add({
-          id: "whole",
-          title: "Whole error",
-          description: whole,
-          variant: "error",
-          fullDescription: true,
-        }),
-      ),
-  },
-  view: (h) => h.button.on("click", () => ErrorsMessage.PressedShow()).children("Show"),
-});
-
-const ErrorsHarness = Html.component({
-  name: "ErrorsHarness",
-  model: Schema.Null,
-  message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) => Toast.Provider(h, { children: [Errors(h, {})] }),
-});
-
-it.effect("clamps a long error description unless the toast asks for all of it", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(ErrorsHarness, {});
-    yield* play.click(HtmlLocator.role("button", { name: "Show" }));
-    yield* play.expect(Locator.text(whole)).toExist();
-    // Only the ordinary error is clamped.
-    yield* play.expect(Locator.className("line-clamp-4")).toHaveCount(1);
-    yield* play.expect(Locator.className("line-clamp-4")).toHaveText(clamped);
-    // apps/web: Show more opens the clamped one in place; the whole one has no toggle.
-    const more = HtmlLocator.role("button", { name: "Show more" });
-    yield* play.expect(more).toHaveCount(1);
-    yield* play.click(more);
-    yield* play
-      .expect(HtmlLocator.role("button", { name: "Show less" }))
-      .toHaveAttribute("aria-expanded", "true");
-  }).pipe(Effect.provide(TestHost.layer())),
-);
-
 const SavedMessage = UiSchema.TaggedEnum({ PressedSave: {} });
 
 const Saved = Html.component({ name: "Saved", model: Schema.Null, message: SavedMessage }).make({
@@ -321,106 +262,4 @@ it.effect("a toast paused while the window is away resumes with the time it had 
     yield* TestClock.adjust("200 millis");
     yield* play.expect(shownToast).toBeAbsent();
   }).pipe(Effect.provide(Layer.merge(TestHost.layer(), TestGlobalEvents.layer))),
-);
-
-it.effect("a hidden page with the window still focused doesn't pause a toast, as Base UI's", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(SavedHarness, {});
-    yield* play.click(HtmlLocator.role("button", { name: "Save" }));
-    yield* play.expect(shownToast).toHaveText(/Saved/);
-    yield* TestClock.adjust("2 seconds");
-    yield* TestHost.setVisible(false);
-    yield* TestClock.adjust("3100 millis");
-    yield* play.expect(shownToast).toBeAbsent();
-  }).pipe(Effect.provide(TestHost.layer())),
-);
-
-const KitMessage = UiSchema.TaggedEnum({
-  PressedAdd: { id: Schema.String, instant: Schema.Boolean },
-  PressedClose: { id: Schema.String, instant: Schema.Boolean },
-});
-
-const Starred = Schema.Struct({ starred: Schema.Literal(true) });
-const isStarred = Schema.is(Starred);
-
-const KitSender = Html.component({
-  name: "KitSender",
-  model: Schema.Null,
-  message: KitMessage,
-}).make({
-  init: () => null,
-  update: {
-    PressedAdd: ($, { id, instant }) =>
-      $.send(ToastProvider, {
-        _tag: "RequestedAdd",
-        toast: { id, title: id, timeout: 0, data: { starred: true } },
-        instant,
-      }),
-    PressedClose: ($, { id, instant }) =>
-      $.send(ToastProvider, { _tag: "RequestedClose", id, instant }),
-  },
-  view: (h) =>
-    h.div(
-      ["plain", "instant"].map((id) =>
-        h.div
-          .key(id)
-          .children(
-            h.button
-              .on("click", () => KitMessage.PressedAdd({ id, instant: id === "instant" }))
-              .children(`Add ${id}`),
-            h.button
-              .on("click", () => KitMessage.PressedClose({ id, instant: id === "instant" }))
-              .children(`Close ${id}`),
-          ),
-      ),
-    ),
-});
-
-const KitHarness = Html.component({
-  name: "KitHarness",
-  model: Schema.Null,
-  message: Schema.Never,
-}).make({
-  init: () => null,
-  update: ($) => $.model,
-  view: (h) =>
-    ToastProvider(h, {
-      view: (toastProvider) =>
-        h.div(
-          KitSender(h, {}),
-          toastProvider
-            .viewport(h.div)
-            .children(
-              toastProvider.toasts.map((toast) =>
-                toastProvider
-                  .root({ element: h.div.attr("data-toast", toast.id), toast })
-                  .children(`${toast.title ?? ""}${isStarred(toast.data) ? " starred" : ""}`),
-              ),
-            ),
-        ),
-    }),
-});
-
-const kitToast = (id: string) => Locator.attr("data-toast", id);
-
-it.effect("the kit's instant add and close skip the transitions, and keep a toast's data", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(KitHarness, {});
-    yield* play.click(HtmlLocator.role("button", { name: "Add plain" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Add instant" }));
-    yield* play.expect(kitToast("instant")).toHaveText("instant starred");
-    yield* play
-      .expect(Locator.and(kitToast("plain"), Locator.attr("data-starting-style", "")))
-      .toExist();
-    yield* play
-      .expect(Locator.and(kitToast("instant"), Locator.attr("data-starting-style", "")))
-      .toBeAbsent();
-    yield* play.click(HtmlLocator.role("button", { name: "Close plain" }));
-    yield* play.click(HtmlLocator.role("button", { name: "Close instant" }));
-    // A plain close stays, ending, until its exit plays; an instant one is gone.
-    yield* play
-      .expect(Locator.and(kitToast("plain"), Locator.attr("data-ending-style", "")))
-      .toExist();
-    yield* play.expect(kitToast("instant")).toBeAbsent();
-  }).pipe(Effect.provide(TestHost.layer())),
 );

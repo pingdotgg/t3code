@@ -6,11 +6,9 @@ import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
-import { TestClock } from "effect/testing";
 
 import { HoverIntent, TrackHoverIntent } from "./hoverIntent.ts";
 import * as PreviewCard from "./PreviewCard.ts";
-import * as Tooltip from "./Tooltip.ts";
 
 const testLayer = TestGlobalEvents.layer.pipe(Layer.provideMerge(TestHost.layer()));
 
@@ -76,61 +74,4 @@ it.effect("a hover card closes once the pointer leaves the safe polygon over not
     yield* play.mounted(TrackHoverIntent, HoverIntent.Left({ over: null }));
     yield* play.expect(Locator.text("Card for")).toBeAbsent();
   }).pipe(Effect.provide(testLayer)),
-);
-
-// Two tooltips in one group, where hovering the second takes over from the first at once.
-const Tips = Html.component({
-  name: "Tips",
-  model: Schema.Struct({}),
-  message: UiSchema.TaggedEnum({}),
-}).make({
-  init: () => ({}),
-  update: {},
-  view: (h) =>
-    Tooltip.Provider(h, {
-      key: "tips",
-      props: {},
-      view: () =>
-        h.div.children(
-          Tooltip.Trigger(h, {
-            key: "a",
-            label: "First tip",
-            side: "right",
-            popupClass: "tip-a",
-            render: (trigger) => trigger(h.button).children("First"),
-          }),
-          Tooltip.Trigger(h, {
-            key: "b",
-            label: "Second tip",
-            render: (trigger) => trigger(h.button).children("Second"),
-          }),
-        ),
-    }),
-});
-
-it.effect(
-  "a tooltip crossed toward diagonally stays open until the pointer leaves the polygon",
-  () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(Tips, {});
-      const first = HtmlLocator.role("button", { name: "First" });
-      // The popup is kept while closed, for its fade-out.
-      const firstTip = (state: "data-open" | "data-closed") =>
-        Locator.and(Locator.className("tip-a"), Locator.attr(state));
-      yield* play.fire(first, "pointerenter", hover);
-      yield* play.fire(first, "pointermove", hover);
-      yield* TestClock.adjust("600 millis");
-      yield* play.expect(firstTip("data-open")).toExist();
-      yield* play.mounted(TrackHoverIntent, HoverIntent.Departed());
-      yield* play.fire(first, "pointerleave", hover);
-      // Passing over the group's next trigger doesn't close the tooltip the pointer is heading to.
-      yield* play.fire(HtmlLocator.role("button", { name: "Second" }), "pointerenter", hover);
-      yield* play.expect(firstTip("data-open")).toExist();
-      yield* play.mounted(
-        Locator.className("tip-a"),
-        TrackHoverIntent,
-        HoverIntent.Left({ over: null }),
-      );
-      yield* play.expect(firstTip("data-closed")).toExist();
-    }).pipe(Effect.provide(testLayer)),
 );

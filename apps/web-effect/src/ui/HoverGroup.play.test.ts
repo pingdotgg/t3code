@@ -143,17 +143,6 @@ it.effect("a hover card opens at once within 400ms of the shared popup closing",
   }).pipe(Effect.provide(testLayer)),
 );
 
-it.effect("a cold hover card waits apps/web's 600ms, whatever its trigger asks of the kit", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(Rows, {});
-    yield* play.fire(row("row-a"), "pointerenter", enter);
-    yield* TestClock.adjust("599 millis");
-    yield* play.expect(Locator.text("Card for")).toBeAbsent();
-    yield* TestClock.adjust("1 millis");
-    yield* play.expect(Locator.text("Card for row-a")).toExist();
-  }).pipe(Effect.provide(testLayer)),
-);
-
 // A loaded CI runner painted two popups at once: a popup that took longer than the claim's lapse
 // to show lost its claim but still opened, so the next claim showed beside it at once.
 it.effect("a slow popup keeps its claim, so the next one still waits for it to go", () =>

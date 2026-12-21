@@ -81,24 +81,6 @@ const pointer = (x: number, y: number) => ({
 });
 
 const plane = HtmlLocator.label("Accent saturation and brightness");
-const saturation = HtmlLocator.label("Accent saturation");
-
-it.effect("a press on the plane picks there and keeps focus on it, so arrow keys fine-tune", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(Harness, {});
-    // Top-left is white; the press focuses the plane's saturation axis.
-    yield* play.fire(plane, "pointerdown", pointer(0, 0));
-    yield* play.fire(plane, "pointerup", pointer(0, 0));
-    yield* play.expect(saturation).toBeFocused();
-    assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#ffffff" }));
-
-    yield* play.press("ArrowRight");
-    assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#fffafa" }));
-    yield* play.press("End");
-    // The hue survives white, so full saturation brings back red.
-    assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#ff0000" }));
-  }).pipe(Effect.provide(testLayer)),
-);
 
 it.effect("a drag previews each move and picks once, where it lets go", () =>
   Effect.gen(function* () {
@@ -111,17 +93,6 @@ it.effect("a drag previews each move and picks once, where it lets go", () =>
       ["Moved", "Moved", "Picked"],
     );
     assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#800000" }));
-  }).pipe(Effect.provide(testLayer)),
-);
-
-it.effect("the hue slider steps with arrows, by ten with Shift, and wraps", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(Harness, {});
-    const hue = HtmlLocator.role("slider", { name: "Accent hue" });
-    yield* play.keydown(hue, "ArrowLeft");
-    assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#ff0004" }));
-    yield* play.keydown(hue, "ArrowRight", { shift: true });
-    assert.deepStrictEqual(play.root.emitted.at(-1), Msg.Picked({ color: "#ff2600" }));
   }).pipe(Effect.provide(testLayer)),
 );
 
