@@ -382,7 +382,7 @@ export function terminalLinkAtPositionWithRange(
     const range = rangeOf(match.start, match.end);
     if (!range) return null;
     const shorter = match.fallback
-      ? { ...match.fallback, start: match.start }
+      ? { ...match.fallback, start: match.start, ...(match.inner ? { inner: match.inner } : {}) }
       : match.inner?.find(contains);
     const fallback = shorter && contains(shorter) ? linkOf({ kind: "path", ...shorter }) : null;
     return { text: match.text, range, ...(fallback ? { fallback } : {}) };
