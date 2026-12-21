@@ -1,6 +1,9 @@
+import * as Base64 from "effect/encoding/Base64";
+import * as Result from "effect/Result";
 import { describe, expect, it } from "vite-plus/test";
 
 import { attachmentViewer } from "./attachmentViewer.ts";
+import { svgPreviewDocument } from "./svgPreviewDocument.ts";
 
 describe("attachmentViewer", () => {
   it.each([
@@ -26,5 +29,38 @@ describe("attachmentViewer", () => {
     ["scan.pdf", "application/pdf", "pdf"],
   ] as const)("%s (%s) opens as %s", (name, mimeType, viewer) => {
     expect(attachmentViewer({ name, mimeType })).toBe(viewer);
+  });
+});
+
+describe("svgPreviewDocument", () => {
+  it("isolates SVG markup behind a strict CSP data image URL", () => {
+    const html = svgPreviewDocument(
+      '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.test/beacon.png"/></svg>',
+      "#111827",
+    );
+    expect(html).toContain(
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline';\">",
+    );
+    expect(html).toContain('<img src="data:image/svg+xml;base64,');
+    expect(html).not.toContain("<svg");
+    expect(html).not.toContain("https://example.test/beacon.png");
+  });
+
+  it("round-trips UTF-8 emoji and Illustrator DOCTYPE entities verbatim", () => {
+    const svg =
+      '<!DOCTYPE svg [ <!ENTITY ns_extend "http://ns.adobe.com/Extensibility/1.0/"> ]><svg xmlns="http://www.w3.org/2000/svg" xmlns:x="&ns_extend;" viewBox="0 0 120 40"><text>🚀</text></svg>';
+    const html = svgPreviewDocument(svg, "transparent");
+    const match = html.match(/src="data:image\/svg\+xml;base64,([^"]+)"/);
+    expect(match).not.toBeNull();
+    expect(Result.getOrThrow(Base64.decodeString(match![1]!))).toBe(svg);
+  });
+
+  it.each([
+    ["#111827", "#111827"],
+    ["rgb(17, 24, 39)", "rgb(17, 24, 39)"],
+    ["#fff}</style><script>", "transparent"],
+    ["red;background:url(https://example.test)", "transparent"],
+  ])("sanitizes background color %j to %j", (input, expected) => {
+    expect(svgPreviewDocument("<svg/>", input)).toContain(`background:${expected};`);
   });
 });

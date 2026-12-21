@@ -6,10 +6,7 @@ import { useMessages } from "../../i18n/messages.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { WebView } from "../../ui/WebView.tsx";
 import { ListMessage } from "../forge/ForgeUI.tsx";
-
-function svgDocument(svg: string, background: string): string {
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=6,user-scalable=yes"><style>html,body{margin:0;width:100%;height:100%;display:flex;align-items:center;justify-content:center;background:${background};overflow:auto;}svg{max-width:100%;max-height:100%;height:auto;width:auto;display:block;}</style></head><body>${svg}</body></html>`;
-}
+import { svgPreviewDocument } from "./svgPreviewDocument.ts";
 
 /** Crisp, pinch-zoomable sandboxed SVG viewer (JavaScript disabled). */
 export function SvgFilePreview(props: {
@@ -22,7 +19,7 @@ export function SvgFilePreview(props: {
 
   const source = useMemo(() => {
     if (props.svg !== undefined && props.svg !== null) {
-      return { html: svgDocument(props.svg, theme.card) };
+      return { html: svgPreviewDocument(props.svg, theme.card) };
     }
     if (props.url !== undefined && props.url !== null) {
       return { url: props.url };
