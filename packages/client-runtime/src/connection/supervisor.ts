@@ -73,6 +73,10 @@ const LONG_RESUME_PROBE_TIMEOUT = "1500 millis";
 const SILENT_SOCKET_CHECK_AFTER = "500 millis";
 // A brief app switch delays the dial. A long resume delays only the handover.
 const RESUME_PROBE_HEAD_START = "150 millis";
+// A local check can beat a healthy tunnel. On the same remote route, allow
+// a lost packet on wake without forcing a full refresh of open queries.
+const PREFERRED_ROUTE_PROBE_GRACE = "250 millis";
+const SAME_ROUTE_PROBE_GRACE = "700 millis";
 const SILENT_SOCKET_RECHECK_EVERY = "1 second";
 const FRAME_CHECK_EVERY = "100 millis";
 // A request no frame has followed for this long checks the socket, which the
@@ -1333,9 +1337,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       while ((yield* driver.checkHost(lease.prepared)) !== "answered") {
         yield* Effect.sleep(SILENT_SOCKET_RECHECK_EVERY);
       }
-      if (!answersQuickly(routeKind) && !longResume) {
+      if (!answersQuickly(routeKind)) {
         const silentFor = (yield* Clock.monotonicTimeNanos) - startedAt;
-        const remaining = Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER) - silentFor;
+        const remaining =
+          Duration.toNanosUnsafe(longResume ? SAME_ROUTE_PROBE_GRACE : REMOTE_SILENT_SOCKET_AFTER) -
+          silentFor;
         if (remaining > 0n) yield* Effect.sleep(Duration.nanos(remaining));
       }
       return (yield* socketSilent) ? ("silent" as const) : ("alive" as const);
@@ -1357,7 +1363,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   // A checked route can fail at upgrade. Keep the live lease and its streams
   // until the new socket is ready and outstanding requests have had time to finish.
-  const moveToRoute = Effect.fnUntraced(function* (lease: ConnectedLease, routeId: string) {
+  const moveToRoute = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    routeId: string,
+    canContinue: Effect.Effect<boolean> = Effect.succeed(true),
+  ) {
     if (!(yield* canUseCheckedRoute(routeId))) return false;
     yield* Ref.set(replacementSynchronizedRoutes, 0);
     return yield* Effect.acquireUseRelease(
@@ -1369,33 +1379,30 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
               Effect.timeoutOption(establishmentTimeout),
             );
             if (Option.isNone(result) || Exit.isFailure(result.value)) return null;
-            if (lease.session.awaitIdle) {
+            const live = yield* canContinue;
+            if (live && lease.session.awaitIdle) {
               yield* lease.session.awaitIdle.pipe(Effect.timeoutOption("5 seconds"));
             }
-            return result.value.value;
+            return { candidate: result.value.value, live };
           });
-          // Leave the signal for the monitor. A probe and a move must never compete.
+          // Leave any new wake or disconnect for the monitor.
           const result = yield* Effect.raceFirst(
             ready,
             Queue.peek(signals).pipe(Effect.as(undefined)),
           );
           if (result === undefined || !(yield* canUseCheckedRoute(routeId))) return false;
-          if (!result || result.closed.pollUnsafe()) {
+          if (!result || result.candidate.closed.pollUnsafe()) {
             yield* coolDownRoute(routeId);
             return false;
           }
-          RpcSession.continueQueries(lease.session, result.lease.session);
+          if (result.live)
+            RpcSession.continueQueries(lease.session, result.candidate.lease.session);
           replacement = dial;
           replacementReady = true;
           return true;
         }),
-      (dial) =>
-        replacement === dial
-          ? Effect.void
-          : closeReplacement(dial).pipe(
-              Effect.forkIn(supervisorScope, { startImmediately: true, uninterruptible: true }),
-              Effect.asVoid,
-            ),
+      // The supervisor's scope may already be closing on sign-out.
+      (dial) => (replacement === dial ? Effect.void : closeReplacement(dial)),
     );
   });
 
@@ -1461,6 +1468,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       yield* Ref.set(probeUnanswered, {});
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
+      const probeStartedAt = yield* Clock.monotonicTimeNanos;
       let probe = yield* Effect.forkScoped(lease.session.probe);
       // A busy server can miss one foreground probe while the socket is still
       // healthy, so the first miss asks again and only the follow-up's miss
@@ -1554,6 +1562,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
             if (Exit.isFailure(exit)) return yield* Effect.never;
             const { closed } = exit.value;
             if (resuming && !resumeDue && !closed.pollUnsafe()) {
+              if (
+                !answersQuickly(routeKind) &&
+                connectionRouteId(exit.value.lease.prepared.target) ===
+                  connectionRouteId(lease.prepared.target)
+              ) {
+                const until =
+                  (yield* Deferred.await(resumed)) + Duration.toNanosUnsafe(SAME_ROUTE_PROBE_GRACE);
+                const left = until - (yield* Clock.monotonicTimeNanos);
+                if (left > 0n) yield* Effect.sleep(Duration.nanos(left));
+              }
               return { _tag: "ReplacementReady" } as const;
             }
             yield* Fiber.await(closed);
@@ -1634,12 +1652,20 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent.signal._tag === "BetterRouteAvailable") {
           const { generation, routeId } = probeEvent.signal;
           if (generation !== lease.generation || !(yield* canUseCheckedRoute(routeId))) continue;
-          // Until the old socket answers, we cannot assume its reads are current.
-          // Reconnect on the checked route without waiting for the probe deadline.
           yield* cancelLosingReplacement;
-          yield* stopSilentSocketCheck;
-          yield* Ref.set(preferredRouteId, Option.some(routeId));
-          return true;
+          const answered = Effect.gen(function* () {
+            const elapsed = (yield* Clock.monotonicTimeNanos) - probeStartedAt;
+            const left = Duration.toNanosUnsafe(PREFERRED_ROUTE_PROBE_GRACE) - elapsed;
+            if (left > 0n)
+              yield* Fiber.await(probe).pipe(Effect.timeoutOption(Duration.nanos(left)));
+            const exit = probe.pollUnsafe();
+            return exit !== undefined && Exit.isSuccess(exit);
+          });
+          if (yield* moveToRoute(lease, routeId, answered)) {
+            yield* stopSilentSocketCheck;
+            return true;
+          }
+          continue;
         }
         if (yield* shouldEndLease(probeEvent.signal, lease)) {
           // The lease ends on request, and a replacement would carry its route and credential.

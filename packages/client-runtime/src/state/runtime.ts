@@ -54,24 +54,26 @@ import * as RpcSession from "../rpc/session.ts";
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
 
-/**
- * Holds back the unavailable failure of a query whose session went away. The
- * query atom reruns when it sees that session change, so settling first would
- * show a failure for a query that is about to retry. While `session` is still
- * current no rerun is coming, and the failure stands.
- */
+// A read lost with the socket will run again as soon as the new session is published.
 const pendingOnceSessionReplaced =
   (session: RpcSession.RpcSession) =>
   <A, E, R>(effect: Effect.Effect<A, E, R>) =>
     effect.pipe(
-      // The query's error type is generic, so its tags are unknown to `catchTags`.
-      Effect.catchIf(isEnvironmentRpcUnavailable, (error) =>
-        EnvironmentSupervisor.EnvironmentSupervisor.pipe(
-          Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.session)),
-          Effect.flatMap((current) =>
-            Option.isSome(current) && current.value === session ? Effect.fail(error) : Effect.never,
+      Effect.catchCauseIf(
+        (cause) =>
+          isLostTransportCause(cause) ||
+          cause.reasons.some(
+            (reason) => reason._tag === "Fail" && isEnvironmentRpcUnavailable(reason.error),
           ),
-        ),
+        (cause) =>
+          EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+            Effect.flatMap((supervisor) => SubscriptionRef.get(supervisor.session)),
+            Effect.flatMap((current) =>
+              Option.isSome(current) && current.value === session && !RpcSession.isRetiring(session)
+                ? Effect.failCause(cause)
+                : Effect.never,
+            ),
+          ),
       ),
     );
 
@@ -815,7 +817,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
       >((get) => {
         const key = get(connectionAtom(target.environmentId));
         const transport = environmentConnectionAtom(runtime, target.environmentId);
-        const connection =
+        const readConnection = () =>
           typeof key === "number" ? AsyncResult.getOrElse(get.once(transport), () => null) : key;
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
@@ -844,14 +846,15 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           | AtomRegistry.AtomRegistry
           | Exclude<R, EnvironmentSupervisor.EnvironmentSupervisor>
         > => {
+          const connection = readConnection();
           if (connection === null) return Effect.never;
           const [connectionState, session] = connection;
           switch (connectionState.phase) {
             case "connected": {
               if (Option.isNone(session)) return Effect.never;
-              // Watch the physical socket only until this read finishes. The
-              // query session stays the same across a live move.
-              const stop = get.registry.subscribe(transport, (result) => {
+              // Only an answered read may ignore a live move. A transport failure
+              // can arrive before the replacement is published.
+              let stop: (() => void) | undefined = get.registry.subscribe(transport, (result) => {
                 const next = AsyncResult.getOrElse(result, () => null);
                 if (next?.[0].phase !== "connected" || Option.isNone(next[1])) return;
                 const current = next[1].value;
@@ -859,6 +862,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                   get.refreshSelf();
                 }
               });
+              get.addFinalizer(() => stop?.());
               return runInEnvironment(
                 target.environmentId,
                 options
@@ -871,7 +875,13 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
                     ),
                   )
                   .pipe(pendingOnceSessionReplaced(session.value)),
-              ).pipe(Effect.ensuring(Effect.sync(stop)));
+              ).pipe(
+                Effect.map((value) => {
+                  stop?.();
+                  stop = undefined;
+                  return value;
+                }),
+              );
             }
             case "connecting":
             case "backoff":
@@ -926,10 +936,7 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           const cached = Option.isSome(previous)
             ? previous
             : yield* persistence.load(target.environmentId, cacheKey);
-          if (
-            Option.isSome(cached) &&
-            (connection === null || connection[0].phase !== "connected")
-          ) {
+          if (Option.isSome(cached) && readConnection()?.[0].phase !== "connected") {
             return cached.value;
           }
           if (Option.isNone(previous) && Option.isSome(cached)) yield* emit(cached.value);

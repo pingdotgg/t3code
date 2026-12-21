@@ -314,7 +314,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
-  it.effect("moves open PRs to a learned LAN and retries only the unanswered read", () => {
+  describe("a checked LAN becomes ready while a tunnel read is pending", () => {
     const tunnel = "https://mobile.example.test";
     const lan = "http://192.168.1.50:3773";
     const box = Story.Host.define("move-pr", {
@@ -324,11 +324,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       dpopEnabled: true,
     });
     const input = { ...Story.PullRequests.ACTION_REFERENCE, host: "github.com" };
-    return Story.make({
+    const run = Story.make({
       name: "move-mounted-queries",
       initialCloudAccount: { accountId: "account-1" },
       hosts: [box],
-    })(
+    });
+    const moving = [
       Story.PullRequests.setupHost(box, { refreshStream: "silent", gateDetailOnRead: 2 }),
       Story.Relay.linkHost(box, { httpBaseUrl: tunnel }),
       Story.Client.registerRelay(box),
@@ -345,12 +346,49 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
       Story.settle(),
       Story.advance("1 second"),
+      Story.settle(),
       Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: tunnel } }),
-      Connection.stepUntil(box, { step: "250 millis", maxSteps: 28, preparedUrlIncludes: lan }),
+      Connection.expectTransport(box, { socketCount: 2 }),
+    ];
+    const onLan = [
+      Connection.stepUntil(box, {
+        step: "250 millis",
+        maxSteps: 32,
+        connected: true,
+        preparedUrlIncludes: lan,
+      }),
       Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrlContains: lan } }),
+      Story.settle(),
       Story.PullRequests.expectAtom("pending", { number: 2 }),
-      Story.PullRequests.expectHostStats(box, { detailByNumber: { 1: 1, 2: 2 } }),
-      Story.PullRequests.releaseHostGate(box, "detail"),
+    ];
+
+    it.effect("retries only the unanswered read on a live move", () =>
+      run(
+        ...moving,
+        ...onLan,
+        Story.PullRequests.expectHostStats(box, { detailByNumber: { 1: 1, 2: 2 } }),
+        Story.PullRequests.releaseHostGate(box, "detail"),
+      ),
+    );
+
+    it.effect("closes both sockets on sign-out", () =>
+      run(
+        ...moving,
+        Story.Relay.signOut(),
+        Story.settle(),
+        Connection.expectTransport(box, { allSocketsClosed: true }),
+        Story.PullRequests.releaseHostGate(box, "detail"),
+      ),
+    );
+
+    it.effect("refreshes both reads if the tunnel drops before the move", () =>
+      run(
+        ...moving,
+        Story.Host.configure(box, "drop the tunnel", (host) => host.sockets[0]!.serverClose()),
+        ...onLan,
+        Story.PullRequests.expectHostStats(box, { detailByNumber: { 1: 2, 2: 2 } }),
+        Story.PullRequests.releaseHostGate(box, "detail"),
+      ),
     );
   });
 
@@ -372,8 +410,13 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.registerRelay(box),
       Story.Client.awaitConnected(box),
       Story.settle(),
-      Connection.setEndpoint(box, { origin: lan, failSocketOpen: true }),
+      Connection.setEndpoint(box, { origin: lan, httpSilent: true }),
       Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+      Story.settle(),
+      Story.advance("3 seconds"),
+      Connection.setEndpoint(box, { origin: lan, httpSilent: false, failSocketOpen: true }),
+      Story.Host.setProbeBehavior(box, { mode: "ok", delay: "100 millis" }),
+      Story.Network.wakeup("application-active-probe"),
       Story.settle(),
       Story.advance("1 second"),
       Connection.expectTransport(box, { socketCount: 2 }),

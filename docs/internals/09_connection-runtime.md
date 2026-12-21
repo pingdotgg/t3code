@@ -14,9 +14,10 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). A socket that died during suspension or a
   network change can give no close event. On a brief app switch, give the probe a head start
-  before dialing. After a long suspension, dial immediately and give the probe the same extra
-  time after the dial finishes. The silence check can end either wait sooner. Ignore queued
-  frames until that check starts counting new traffic. Drop a replacement that closes while it waits.
+  before dialing. After a long suspension, dial immediately. On the same remote route, give
+  the probe time to recover from a lost packet as the radio wakes, even if the new socket
+  opens first. A confirmed disconnect ends the wait. Ignore queued frames until the silence
+  check starts counting new traffic. Drop a replacement that closes while it waits.
   A network change alone starts the dial but keeps the route's usual silence rules. A faster
   handshake cannot prove a live socket failed. Once a fresh host check proves the old
   address works but the socket is silent, prefer that address over a pending fallback.
@@ -98,11 +99,13 @@ active connections stay manageable without extending the credential's lifetime.
   bounded page over HTTP. A subscription would keep the provider session loaded.
   Update only the saved copy, and only if absent or older at write time. Skip threads with a
   reader or resume snapshot because that state seeds the next open and can overwrite the copy.
-- Moving between two live routes preserves settled queries. Dial only the checked address
-  while keeping the old socket live. Give outstanding requests time to finish, then retry
-  unfinished reads on the new socket. If the old socket has an unanswered probe when the
-  route check succeeds, reconnect on that route immediately and refresh the reads.
-  Subscriptions, activity reports and HTTP origin checks follow the physical socket even
-  when both sockets share one query session.
+- A preferred LAN address can answer a host check before a healthy tunnel answers its probe.
+  Dial the checked route while the probe runs. Decide when the socket is ready, giving the
+  probe a short grace period. If the old socket failed or the probe is still unanswered,
+  refresh all reads. A failed upgrade leaves the old lease in place and cools down the route.
+- A move between live routes keeps successful reads. Give requests, including commands that
+  stream progress, time to finish. Retry pending or failed reads on the new socket, even
+  when the old transport fails before the new session is published. Subscriptions, activity
+  reports and HTTP origin checks follow the physical socket and never hold up a move.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

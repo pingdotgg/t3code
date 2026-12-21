@@ -299,6 +299,7 @@ function withIdleOnlyClientPings(
 }
 
 const querySessions = new WeakMap<RpcSession, number>();
+const retiringSessions = new WeakSet<RpcSession>();
 let nextQuerySession = 0;
 
 /** A live route change keeps settled reads, but streams still follow the physical session. */
@@ -311,12 +312,25 @@ export function querySessionId(session: RpcSession): number {
 }
 
 export function continueQueries(previous: RpcSession, next: RpcSession) {
+  if (previous.isDisconnected?.()) return;
+  retiringSessions.add(previous);
   querySessions.set(next, querySessionId(previous));
 }
 
-const streamingMethods: ReadonlySet<string> = new Set(
+export function isRetiring(session: RpcSession) {
+  return retiringSessions.has(session) || session.isDisconnected?.() === true;
+}
+
+export const streamCommandMethods = [
+  WS_METHODS.chatGptHandoffSubscribe,
+  WS_METHODS.cloudInstallRelayClient,
+  WS_METHODS.serverUpdateServerWithProgress,
+  WS_METHODS.gitRunStackedAction,
+] as const;
+const commands: ReadonlySet<string> = new Set(streamCommandMethods);
+const subscriptions: ReadonlySet<string> = new Set(
   [...WsRpcGroup.requests.values()]
-    .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema))
+    .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema) && !commands.has(rpc._tag))
     .map((rpc) => rpc._tag),
 );
 
@@ -336,6 +350,7 @@ export interface RpcSession {
   readonly awaitRequest?: Effect.Effect<void>;
   /** Unlike the liveness latch, unrelated inbound frames do not complete a request. */
   readonly awaitIdle?: Effect.Effect<void>;
+  readonly isDisconnected?: () => boolean;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -612,6 +627,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
     const idle = yield* Latch.make(true);
+    let transportEnded = false;
     const requests = new Set<string>();
     const finishRequest = (id: string) => {
       if (requests.delete(id) && requests.size === 0) idle.openUnsafe();
@@ -620,6 +636,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     };
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
+      socket.addEventListener("close", () => {
+        transportEnded = true;
+      });
       socket.addEventListener("message", () => {
         inboundFrames += 1;
         awaitingReply.closeUnsafe();
@@ -678,8 +697,9 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                   const id = String(message.requestId);
                   finishRequest(id);
                 } else if (message._tag === "Defect" || message._tag === "ClientProtocolError") {
+                  // A failed transport is not idle. Let the disconnect end the lease.
+                  transportEnded = true;
                   requests.clear();
-                  idle.openUnsafe();
                   byteWindowedRequests.clear();
                   ackedChunksByRequest.clear();
                 }
@@ -691,7 +711,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               if (request._tag === "Request") {
                 awaitingReply.openUnsafe();
                 const id = String(request.id);
-                if (!streamingMethods.has(request.tag)) {
+                if (!subscriptions.has(request.tag)) {
                   requests.add(id);
                   idle.closeUnsafe();
                 }
@@ -1173,6 +1193,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
       awaitIdle: idle.await,
+      isDisconnected: () =>
+        transportEnded ||
+        Deferred.isDoneUnsafe(disconnected) ||
+        Deferred.isDoneUnsafe(configSubscriptionClosed),
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;
