@@ -91,9 +91,10 @@ export async function listTranscriptFiles(
   readonly files: readonly TranscriptFile[];
   readonly walked: readonly string[];
   readonly failedPaths: number;
+  readonly failedFilePaths: readonly string[];
 }> {
   const fileName = options?.fileName;
-  let failedPaths = 0;
+  const failedFilePaths: string[] = [];
   let reading = 0;
   const waiting: Array<() => void> = [];
   const isMissing = (error: unknown) =>
@@ -113,7 +114,7 @@ export async function listTranscriptFiles(
     try {
       entries = await NodeFSP.readdir(dir, { withFileTypes: true });
     } catch {
-      failedPaths += 1;
+      failedFilePaths.push(dir);
       return { files: [], links: [] };
     } finally {
       // A waiting directory takes over this slot, so the count only drops when none waits.
@@ -136,7 +137,7 @@ export async function listTranscriptFiles(
           try {
             if ((await statFile(child)).isDirectory()) return { files: [], links: [child] };
           } catch (error) {
-            if (!isMissing(error)) failedPaths += 1;
+            if (!isMissing(error)) failedFilePaths.push(child);
           }
         }
         return { files: [], links: [] };
@@ -157,7 +158,7 @@ export async function listTranscriptFiles(
     try {
       realDir = await NodeFSP.realpath(dir);
     } catch {
-      failedPaths += 1;
+      failedFilePaths.push(dir);
       continue;
     }
     const listing = await walk(dir, realDir);
@@ -177,14 +178,19 @@ export async function listTranscriptFiles(
           found[index] = { path, size: stats.size, mtimeMs: stats.mtimeMs };
         }
       } catch (error) {
-        if (!isMissing(error)) failedPaths += 1;
+        if (!isMissing(error)) failedFilePaths.push(path);
       }
     }
   };
   await Promise.all(
     Array.from({ length: Math.min(STAT_CONCURRENCY, candidates.length) }, statQueued),
   );
-  return { files: found.filter((file) => file !== undefined), walked: candidates, failedPaths };
+  return {
+    files: found.filter((file) => file !== undefined),
+    walked: candidates,
+    failedPaths: failedFilePaths.length,
+    failedFilePaths,
+  };
 }
 
 export async function readDirectoryVolumeId(path: string): Promise<string> {

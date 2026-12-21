@@ -2158,7 +2158,135 @@ describe("UsageService", () => {
           const noneAllowed = yield* service.readSummary(WINDOW);
           assert.strictEqual(totalOutputTokens(noneAllowed), 0);
           assert.deepStrictEqual(noneAllowed.sources, []);
+
+          // Walk/stat failure inside a revoked sibling root does not mark remaining allowed roots partial or suppress scan coverage.
+          yield* setPair(codexA, codexB);
+          const badLink = NodePath.join(sampleBDir, "loop.jsonl");
+          yield* Effect.promise(() => NodeFSP.symlink(badLink, badLink));
+          const bothWithBadLink = yield* service.readSummary(WINDOW);
+          assert.strictEqual(bothWithBadLink.sources[0]?.status, "partial");
+          yield* TestClock.adjust("2 minutes");
+          const scanAtMs = yield* Clock.currentTimeMillis;
+          onSampleBExists = () =>
+            setPair(codexA, { ...codexB, usageAccess: "denied" }).pipe(Effect.orDie);
+          const afterRevokingBadRoot = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(afterRevokingBadRoot), 30);
+          assert.strictEqual(afterRevokingBadRoot.sources.length, 1);
+          assert.strictEqual(afterRevokingBadRoot.sources[0]?.status, "ok");
+          assert.strictEqual(afterRevokingBadRoot.sources[0]?.message, null);
+          yield* setPair(
+            { ...codexA, enabled: false, usageAccess: "allowed" },
+            { ...codexB, usageAccess: "denied" },
+          );
+          yield* TestClock.adjust("1 minute");
+          const retainedCoverage = yield* service.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(retainedCoverage), 30);
+          assert.strictEqual(Date.parse(retainedCoverage.readAt), scanAtMs);
         }).pipe(Effect.scoped, Effect.provide(Layer.merge(baseLayer, wrappedFs)));
+      }),
+  );
+
+  it.effect(
+    "fails closed on retained snapshot errors and revalidates retained grants after async pricing",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, home } = yield* setup;
+        yield* Effect.promise(() =>
+          NodeFSP.writeFile(
+            transcript,
+            claudeLine(1, 5, "2026-08-01T12:00:00Z", "claude-unlisted-repro"),
+          ),
+        );
+        const claudeId = ProviderInstanceId.make("claudeAgent");
+        let failSnapshots = false;
+        let onRatesRequest: (() => Effect.Effect<void>) | undefined;
+        let ratesCalls = 0;
+        const baseLayer = layerService({
+          prefix: "usage-service-retained-fail-closed-pricing",
+          home,
+          settings: {
+            providerInstances: {
+              [claudeId]: {
+                driver: ProviderDriverKind.make("claudeAgent"),
+                enabled: true,
+                usageAccess: "allowed",
+                config: { homePath: NodePath.join(home, "claude") },
+              },
+            },
+          },
+          ratesResponse: () =>
+            Effect.gen(function* () {
+              ratesCalls += 1;
+              if (onRatesRequest !== undefined) {
+                const run = onRatesRequest;
+                onRatesRequest = undefined;
+                yield* run();
+              }
+              return Response.json({
+                "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
+              });
+            }),
+        });
+        const wrappedSettings = Layer.effect(
+          ServerSettings.ServerSettingsService,
+          Effect.map(ServerSettings.ServerSettingsService, (svc) => ({
+            ...svc,
+            withSettingsSnapshot: (use) =>
+              failSnapshots
+                ? Effect.fail(new Error("settings snapshot unavailable") as never)
+                : svc.withSettingsSnapshot(use),
+          })),
+        ).pipe(Layer.provide(baseLayer));
+
+        yield* Effect.gen(function* () {
+          const settingsService = yield* ServerSettings.ServerSettingsService;
+          const setClaude = (patch: Partial<ProviderInstanceConfig>) =>
+            Effect.flatMap(settingsService.getSettings, (current) =>
+              settingsService.updateSettings({
+                providerInstances: {
+                  ...current.providerInstances,
+                  [claudeId]: { ...current.providerInstances[claudeId]!, ...patch },
+                },
+              }),
+            );
+          yield* Effect.gen(function* () {
+            const first = yield* UsageService.make;
+            assert.strictEqual(totalOutputTokens(yield* first.readSummary(WINDOW)), 5);
+          }).pipe(Effect.scoped);
+
+          // Disabled-but-allowed history fails closed on snapshot errors without caching, and recovers next read.
+          yield* setClaude({ enabled: false, usageAccess: "allowed" });
+          yield* Effect.gen(function* () {
+            const service = yield* UsageService.make;
+            failSnapshots = true;
+            const failedRead = yield* service.readSummary(WINDOW);
+            failSnapshots = false;
+            assert.strictEqual(totalOutputTokens(failedRead), 0);
+            assert.deepStrictEqual(failedRead.sources, []);
+            const recoveredRead = yield* service.readSummary(WINDOW);
+            assert.strictEqual(totalOutputTokens(recoveredRead), 5);
+            assert.strictEqual(recoveredRead.sources.length, 1);
+          }).pipe(Effect.scoped);
+
+          // Revoking a retained instance during async pricing excludes it from the in-flight response and skips caching.
+          yield* TestClock.adjust("10 minutes");
+          yield* Effect.gen(function* () {
+            const restarted = yield* UsageService.make;
+            const callsBefore = ratesCalls;
+            onRatesRequest = () =>
+              setClaude({ enabled: false, usageAccess: "denied" }).pipe(Effect.orDie);
+            const revokedDuringPricing = yield* restarted.readSummary(WINDOW);
+            assert.isAbove(ratesCalls, callsBefore);
+            assert.strictEqual(totalOutputTokens(revokedDuringPricing), 0);
+            assert.deepStrictEqual(revokedDuringPricing.sources, []);
+
+            // Re-allowing preserves retained history when grants stay allowed through pricing.
+            yield* setClaude({ enabled: false, usageAccess: "allowed" });
+            const allowedRead = yield* restarted.readSummary(WINDOW);
+            assert.strictEqual(totalOutputTokens(allowedRead), 5);
+            assert.strictEqual(allowedRead.sources.length, 1);
+          }).pipe(Effect.scoped);
+        }).pipe(Effect.provide(Layer.merge(baseLayer, wrappedSettings)));
       }),
   );
 
