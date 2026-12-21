@@ -1,4 +1,3 @@
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import {
   findProjectByPath,
@@ -20,7 +19,6 @@ import { useAtomCommand } from "../state/use-atom-command";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { reportProjectFailure } from "./useProjectGroupUpdate";
 import { useNewThreadHandler } from "./useHandleNewThread";
-import { useProjectRailStore } from "../projectRailStore";
 
 /**
  * Opens a folder on this computer as a project in this computer's environment: an
@@ -79,10 +77,6 @@ export function useOpenLocalWorkspace() {
             ? error
             : new Error(m(msg("T3 Code could not add the project.")));
         }
-        // A project added on this client belongs on its rail.
-        useProjectRailStore
-          .getState()
-          .setVisible([scopeProjectRef(environmentId, projectId)], true);
         return projectId;
       },
       waitForProject: async (projectRef) => {

@@ -98,7 +98,6 @@ import {
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { useProjectScans } from "../../onboarding/useProjectScans";
 import { projectEnvironment } from "../../state/projects";
-import { useProjectRailStore } from "../../projectRailStore";
 import { environmentProvidersIgnoringCheckedAtAtom, serverEnvironment } from "../../state/server";
 import {
   readEnvironmentScope,
@@ -1829,9 +1828,6 @@ function useProjectImport({
             }
             continue;
           }
-          useProjectRailStore
-            .getState()
-            .setVisible([scopeProjectRef(environmentId, projectId)], true);
         }
 
         if (!hasAccess()) {

@@ -7,7 +7,6 @@ import {
   buildProjectGroups,
   derivePhysicalProjectKey,
   parseMachineScopedProjectKey,
-  machineScopedProjectKey,
   isPickableProjectMember,
   pickableProjectGroups,
   resolveScratchProjectScopeKey,
@@ -17,7 +16,20 @@ import {
 import { msg, mSource, type Msg } from "gt-react";
 
 import type { MessageResolver } from "./i18n/messages";
+import {
+  activeMachineProject,
+  logicalSidebarProjectKey,
+  resolveScopedProjectGroups,
+  toggleSidebarProjectScope,
+} from "./machineScopedProjectScope";
 import type { Project } from "./types";
+
+export {
+  activeMachineProject,
+  logicalSidebarProjectKey,
+  resolveScopedProjectGroups,
+  toggleSidebarProjectScope,
+};
 
 export const PROJECT_GROUPING_MODE_LABELS: Record<SidebarProjectGroupingMode, string | Msg> = {
   repository: msg({ context: "sidebar project grouping mode" })`Group by repository`,
@@ -74,47 +86,6 @@ export interface SidebarProjectPickerEntry {
   group: SidebarProjectSnapshot;
   targetProject: SidebarProjectGroupMember;
   isPreferred: boolean;
-}
-
-export function logicalSidebarProjectKey(key: string): string {
-  return parseMachineScopedProjectKey(key)?.projectKey ?? key;
-}
-
-export function toggleSidebarProjectScope(
-  keys: readonly string[],
-  group: SidebarProjectSnapshot,
-  environmentId?: EnvironmentId,
-): string[] {
-  const otherProjects = keys.filter((key) => logicalSidebarProjectKey(key) !== group.projectKey);
-  if (environmentId === undefined) {
-    return otherProjects.length === keys.length ? [...keys, group.projectKey] : otherProjects;
-  }
-  const machineKey = machineScopedProjectKey(group.projectKey, environmentId);
-  if (keys.includes(group.projectKey)) {
-    const remainingMachines = new Set(
-      group.memberProjects
-        .filter((member) => member.archivedAt == null && member.environmentId !== environmentId)
-        .map((member) => machineScopedProjectKey(group.projectKey, member.environmentId)),
-    );
-    return [...otherProjects, ...remainingMachines];
-  }
-  return keys.includes(machineKey)
-    ? keys.filter((key) => key !== machineKey)
-    : [...keys, machineKey];
-}
-
-export function activeMachineProject(
-  group: SidebarProjectSnapshot,
-  members: readonly SidebarProjectGroupMember[],
-) {
-  return (
-    members.find(
-      (member) =>
-        member.archivedAt == null &&
-        member.environmentId === group.environmentId &&
-        member.id === group.id,
-    ) ?? members.find((member) => member.archivedAt == null)
-  );
 }
 
 export function getSidebarProjectSettingsKey(
@@ -176,54 +147,6 @@ export function resolveSidebarProjectScopeKeys(input: {
   return [
     ...new Set(input.keys.flatMap((key) => resolveSidebarProjectScopeKey({ ...input, key }) ?? [])),
   ];
-}
-
-/**
- * The snapshots a persisted scope selects. A machine-qualified key
- * yields a snapshot holding only that machine's members, so thread filtering,
- * search and folder scoping stay on that machine.
- */
-export function resolveScopedProjectGroups(input: {
-  readonly groups: ReadonlyArray<SidebarProjectSnapshot>;
-  readonly keys: ReadonlyArray<string>;
-  readonly primaryEnvironmentId: EnvironmentId | null;
-  readonly resolveEnvironmentLabel?: (environmentId: EnvironmentId) => string | null;
-}): SidebarProjectSnapshot[] {
-  const keys = new Set(input.keys);
-  return input.groups.flatMap((group) => {
-    if (keys.has(group.projectKey)) return [group];
-    return [...keys].flatMap((key) => {
-      const scope = parseMachineScopedProjectKey(key);
-      if (scope?.projectKey !== group.projectKey) return [];
-      const { environmentId } = scope;
-      const memberProjects = group.memberProjects.filter(
-        (member) => member.environmentId === environmentId,
-      );
-      const representative = activeMachineProject(group, memberProjects);
-      if (!representative) return [];
-      const environmentLabel = input.resolveEnvironmentLabel?.(environmentId) ?? null;
-      return [
-        {
-          ...group,
-          ...representative,
-          projectKey: key,
-          displayName: environmentLabel
-            ? `${group.displayName} · ${environmentLabel}`
-            : group.displayName,
-          groupedProjectCount: memberProjects.length,
-          environmentPresence:
-            environmentId === input.primaryEnvironmentId ? "local-only" : "remote-only",
-          memberProjects,
-          memberProjectRefs: group.memberProjectRefs.filter(
-            (projectRef) => projectRef.environmentId === environmentId,
-          ),
-          remoteEnvironmentLabels: environmentLabel ? [environmentLabel] : [],
-          pinned: memberProjects.some((member) => member.pinnedAt != null),
-          archived: false,
-        } satisfies SidebarProjectSnapshot,
-      ];
-    });
-  });
 }
 
 export function filterSidebarProjectScopeKeysByEnvironment(input: {

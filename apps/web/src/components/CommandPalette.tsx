@@ -145,7 +145,6 @@ import { useWorkflowEnvironmentIds } from "./workflows/useWorkflowEnvironmentIds
 import { useStartTriage } from "../hooks/useStartTriage";
 import { pickTriageEnvironment } from "../lib/triageTarget";
 import { useNewProject } from "../hooks/useNewProject";
-import { useProjectRailStore } from "../projectRailStore";
 import { useSetEnvironmentPinned } from "../hooks/useEnvironmentPin";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
@@ -2544,9 +2543,6 @@ function OpenCommandPaletteDialog(props: {
       return;
     }
 
-    useProjectRailStore
-      .getState()
-      .setVisible([scopeProjectRef(input.environmentId, projectId)], true);
     const navigationResult = await settlePromise(() =>
       openAddedProject(
         scopeProjectRef(input.environmentId, projectId),

@@ -9,7 +9,9 @@ import {
   memberIconFallbacks,
   type ProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import { WS_METHODS, type EnvironmentId } from "@t3tools/contracts";
+import { WS_METHODS, type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 
 import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -17,6 +19,7 @@ import { environmentShell, environmentSnapshotAtom, expectsPrimaryEnvironment } 
 import { parseScopedProjectKey } from "@t3tools/client-runtime/environment";
 import { AVAILABLE_CONNECTION_STATE } from "@t3tools/client-runtime/connection";
 import { AsyncResult, Atom } from "effect/reactivity";
+import { useProjectRailStore } from "../projectRailStore";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { serverEnvironment } from "./server";
 
@@ -25,19 +28,21 @@ export const environmentProjects = createEnvironmentProjectAtoms({
   snapshotAtom: environmentSnapshotAtom,
   serverConfigValueAtom: serverEnvironment.configValueAtom,
 });
-let previousSnapshotEnvironmentIds: readonly EnvironmentId[] = [];
+
 export const projectSnapshotEnvironmentIdsAtom = Atom.make((get) => {
   const ids = [...enabledEnvironmentIds(get(environmentCatalog.catalogValueAtom))].filter(
     (id) =>
       get(environmentShell.hasSnapshotAtom(id)) &&
       get(serverEnvironment.configValueAtom(id)) !== null,
   );
+  const previous = Option.getOrNull(get.self<readonly EnvironmentId[]>());
   if (
-    ids.length === previousSnapshotEnvironmentIds.length &&
-    ids.every((id, index) => id === previousSnapshotEnvironmentIds[index])
-  )
-    return previousSnapshotEnvironmentIds;
-  previousSnapshotEnvironmentIds = ids;
+    previous !== null &&
+    ids.length === previous.length &&
+    ids.every((id, index) => id === previous[index])
+  ) {
+    return previous;
+  }
   return ids;
 }).pipe(Atom.withLabel("web-project-snapshot-environment-ids"));
 
@@ -78,9 +83,51 @@ export function useProjectIconFallbacks(
   return matches ?? EMPTY_ICON_FALLBACKS;
 }
 
-export const projectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
+export function tapProjectRailVisibility<A, E, R>(
+  resolveProjectRef: (result: A) => ScopedProjectRef | null,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> {
+  return effect.pipe(
+    Effect.tap((result) =>
+      Effect.sync(() => {
+        const ref = resolveProjectRef(result);
+        if (ref !== null) useProjectRailStore.getState().setVisible([ref], true);
+      }),
+    ),
+  );
+}
+
+const rawProjectEnvironment = createProjectEnvironmentAtoms(connectionAtomRuntime, {
   projectAtom: environmentProjects.projectAtom,
 });
+
+export const projectEnvironment = {
+  ...rawProjectEnvironment,
+  create: {
+    ...rawProjectEnvironment.create,
+    run: (...[registry, target]: Parameters<typeof rawProjectEnvironment.create.run>) =>
+      tapProjectRailVisibility(
+        () => ({ environmentId: target.environmentId, projectId: target.input.projectId }),
+        rawProjectEnvironment.create.run(registry, target),
+      ),
+  },
+  createNew: {
+    ...rawProjectEnvironment.createNew,
+    run: (...[registry, target]: Parameters<typeof rawProjectEnvironment.createNew.run>) =>
+      tapProjectRailVisibility(
+        (result) => ({ environmentId: target.environmentId, projectId: result.projectId }),
+        rawProjectEnvironment.createNew.run(registry, target),
+      ),
+  },
+  createFromThread: {
+    ...rawProjectEnvironment.createFromThread,
+    run: (...[registry, target]: Parameters<typeof rawProjectEnvironment.createFromThread.run>) =>
+      tapProjectRailVisibility(
+        (result) => ({ environmentId: target.environmentId, projectId: result.projectId }),
+        rawProjectEnvironment.createFromThread.run(registry, target),
+      ),
+  },
+};
 export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:projects:search-contents",
   tag: WS_METHODS.projectsSearchContents,
