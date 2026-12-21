@@ -263,7 +263,7 @@ const GRAPHVIZ_FILE_PATTERN = new RegExp(
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
 const BIBTEX_FILE_PATTERN = new RegExp(
-  String.raw`(?<=--line \d+ of file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=\s*$)`,
+  String.raw`(?<=--line \d+ of file )(?! )(?:(?!--line \d)(?:${BARE_CHAR}|[ /]))+\.\p{L}[\p{L}\p{M}\p{N}_-]*$`,
   "u",
 );
 // Git names a config file it cannot parse after the line, e.g. `fatal: bad config line 2 in file .gitmodules`.
@@ -1040,6 +1040,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const bibtexFile =
+    continues || !separatedLine.includes("--line ")
+      ? null
+      : BIBTEX_FILE_PATTERN.exec(separatedLine.trimEnd());
   const kshSpacedFile =
     continues || !separatedLine.includes("]: ")
       ? null
@@ -1085,6 +1089,7 @@ function extractUnframedLinks(
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (bibtexFile?.[0].includes(" ") ? bibtexFile : null) ??
     (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
       ? kshSpacedFile
       : null) ??
@@ -1178,10 +1183,6 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("Error: ")
       ? null
       : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
-  const bibtexFile =
-    continues || !separatedLine.includes("--line ")
-      ? null
-      : BIBTEX_FILE_PATTERN.exec(separatedLine);
   const gitConfigFile =
     continues ||
     !(
@@ -1225,7 +1226,7 @@ function extractUnframedLinks(
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile && swigFile !== spaced ? [swigFile] : []),
-      ...(bibtexFile ? [bibtexFile] : []),
+      ...(bibtexFile && !bibtexFile[0].includes(" ") ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
       ...folderPaths,
