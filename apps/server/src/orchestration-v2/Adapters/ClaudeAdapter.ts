@@ -6693,6 +6693,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         : path.join(hostHome, ".claude.json");
       return (yield* readClaudeInChromeDefaultEnabled(accountConfigPath)) !== false;
     },
+    Effect.timeoutOrElse({ duration: "250 millis", orElse: () => Effect.succeed(false) }),
     Effect.provideService(FileSystem.FileSystem, fileSystem),
     Effect.provideService(Path.Path, path),
   );
