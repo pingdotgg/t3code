@@ -56,9 +56,15 @@ const provideTestEnv = Effect.provide(
   ConfigProvider.layer(ConfigProvider.fromEnv({ env: TEST_ENV })),
 );
 
+interface DeviceFlowReply {
+  readonly status: number;
+  readonly body: string;
+  readonly contentType?: string;
+}
+
 interface DeviceFlowServer {
   readonly requests: Array<RecordedTokenRequest>;
-  readonly tokenReplies: Array<{ readonly status: number; readonly body: string }>;
+  readonly tokenReplies: Array<DeviceFlowReply>;
 }
 
 const DEVICE_AUTHORIZATION_BODY = JSON.stringify({
@@ -90,7 +96,7 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
         const body =
           request.body._tag === "Uint8Array" ? new TextDecoder().decode(request.body.body) : "";
         server.requests.push({ url: request.url, params: new URLSearchParams(body) });
-        const reply = request.url.endsWith("/oauth/device_authorization")
+        const reply: DeviceFlowReply = request.url.endsWith("/oauth/device_authorization")
           ? { status: 200, body: DEVICE_AUTHORIZATION_BODY }
           : ((server.tokenReplies.length > 1
               ? server.tokenReplies.shift()
@@ -100,7 +106,7 @@ const layerDeviceFlow = (server: DeviceFlowServer) =>
             request,
             new Response(reply.body, {
               status: reply.status,
-              headers: { "content-type": "application/json" },
+              headers: { "content-type": reply.contentType ?? "application/json" },
             }),
           ),
         );
@@ -327,6 +333,73 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))(
           assert.equal(poll.params.get("device_code"), "device-code-1");
           assert.equal(poll.params.get("client_id"), "oauth_client_test");
         }
+      }),
+    );
+
+    it.effect.each([
+      {
+        label: "HTTP 429 plain text",
+        reply: { status: 429, body: "Too Many Requests", contentType: "text/plain" },
+      },
+      {
+        label: "HTTP 429 JSON without OAuth error field",
+        reply: {
+          status: 429,
+          body: JSON.stringify({ errors: [{ code: "too_many_requests" }] }),
+        },
+      },
+      {
+        label: "HTTP 408 request timeout",
+        reply: { status: 408, body: "Request Timeout", contentType: "text/plain" },
+      },
+    ])("backs off on $label and succeeds on the next poll", ({ reply }) =>
+      Effect.gen(function* () {
+        const server: DeviceFlowServer = {
+          requests: [],
+          tokenReplies: [reply, tokenGranted],
+        };
+        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+          Effect.provide(layerDeviceFlow(server)),
+          provideTestEnv,
+          Effect.forkChild,
+        );
+
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.lengthOf(tokenRequests(server.requests), 1);
+
+        // Slow-down adds 5s to the 5s poll interval, so no second poll runs at +5s.
+        yield* TestClock.adjust(Duration.seconds(5));
+        assert.lengthOf(tokenRequests(server.requests), 1);
+
+        yield* TestClock.adjust(Duration.seconds(5));
+        const { token } = yield* Fiber.join(fiber);
+
+        assert.equal(token.accessToken, "access-token-1");
+        assert.lengthOf(tokenRequests(server.requests), 2);
+      }),
+    );
+
+    it.effect.each([
+      { code: "access_denied", tag: "CloudCliAuthorizationDeniedError" },
+      { code: "expired_token", tag: "CloudCliAuthorizationTimeoutError" },
+    ])("fails immediately on OAuth $code", ({ code, tag }) =>
+      Effect.gen(function* () {
+        const server: DeviceFlowServer = {
+          requests: [],
+          tokenReplies: [oauthError(code), tokenGranted],
+        };
+        const fiber = yield* CliTokenManager.deviceAuthorizationLogin(() => Effect.void).pipe(
+          Effect.provide(layerDeviceFlow(server)),
+          provideTestEnv,
+          Effect.flip,
+          Effect.forkChild,
+        );
+
+        yield* TestClock.adjust(Duration.seconds(5));
+        const error = yield* Fiber.join(fiber);
+
+        assert.equal(error._tag, tag);
+        assert.lengthOf(tokenRequests(server.requests), 1);
       }),
     );
   },
