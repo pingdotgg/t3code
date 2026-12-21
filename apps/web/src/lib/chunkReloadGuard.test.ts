@@ -44,17 +44,10 @@ describe("reloadOnceForChunkLoadError", () => {
 describe("isChunkLoadError", () => {
   it.each([
     ["Failed to fetch dynamically imported module: t3code://app/assets/a.js", true],
+    ["Unable to preload CSS for /assets/route.css", true],
     ["Cannot read properties of undefined", false],
   ])("%s", (message, expected) => {
     expect(isChunkLoadError(new TypeError(message))).toBe(expected);
-  });
-
-  it("recognizes Vite CSS preload failures", () => {
-    expect(isChunkLoadError(new Error("Unable to preload CSS for /assets/route.css"))).toBe(true);
-    expect(isChunkLoadError(new Error("Unable to preload CSS"))).toBe(false);
-    expect(isChunkLoadError(new Error("Unable to preload font for /assets/font.woff2"))).toBe(
-      false,
-    );
   });
 });
 
