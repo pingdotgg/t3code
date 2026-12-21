@@ -59,7 +59,7 @@ const stepWords = (step: DesktopStep) =>
     .filter((line) => line !== undefined)
     .join("\n");
 
-export const locatePrompt = (frame: Frame, step: DesktopStep) =>
+const locatePrompt = (frame: Frame, step: DesktopStep) =>
   `You are the eyes of a desktop assistant. The image is a screenshot of one Mac display, ${frame.width}x${frame.height} pixels. Another model planned this step:
 
 ${stepWords(step)}
@@ -68,7 +68,7 @@ Find the target on the screenshot. Reply with only one JSON object, no prose:
 - found: {"found": true, "x": <int>, "y": <int>} where x and y are the pixel to click in this ${frame.width}x${frame.height} image. Give your best guess when you are not sure.
 - not found: {"found": false, "reason": "not-found" | "ambiguous", "detail": "<one short sentence>"}, with ambiguous when more than one thing matches and the target does not say which.`;
 
-export const checkPrompt = (frame: Frame, expect: string) =>
+const checkPrompt = (frame: Frame, expect: string) =>
   `The image is a screenshot of one Mac display, ${frame.width}x${frame.height} pixels. Does it show this?
 
 ${expect}
@@ -93,7 +93,7 @@ const unreadable = (text: string) => () =>
   });
 
 /** The actor's reply as a point in the frame, or a reason to hand back. */
-export const readLocate = (frame: Frame, reply: typeof LocateReply.Type): Located => {
+const readLocate = (frame: Frame, reply: typeof LocateReply.Type): Located => {
   if (!reply.found || reply.x === undefined || reply.y === undefined) {
     return {
       kind: "escalate",

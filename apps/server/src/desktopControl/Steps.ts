@@ -17,7 +17,7 @@ const CLICKS = new Set<DesktopStep["action"]>(["click", "double-click", "right-c
 const SETTLE_MS = 400;
 
 /** The desktop_act lines for a step, with its target already found; a string is why it can't run. */
-export const linesOf = (
+const linesOf = (
   step: DesktopStep,
   at: { readonly x: number; readonly y: number } | undefined,
 ): ReadonlyArray<string> | string => {
