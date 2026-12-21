@@ -15,7 +15,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
@@ -26,6 +26,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as TestClock from "effect/testing/TestClock";
 
 import { makeMuseAdapter } from "./adapter.ts";
@@ -388,6 +389,97 @@ describe("MuseAdapter", () => {
         providerId: "meta",
       });
       yield* fake.takeCall("turn/start");
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("keeps per-turn effort when an older host lacks the session setter", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      fake.queueResponse(
+        "session/setReasoningEffort",
+        new MspError({
+          code: -32601,
+          message: "Method not found",
+          data: { kind: "methodNotFound" },
+        }),
+      );
+      const { thread } = yield* openMuse(fake);
+      for (const _ of [1, 2]) {
+        const turn = yield* thread.startTurn("Hello Muse");
+        const call = yield* fake.takeCall("turn/start");
+        assert.strictEqual(call.params.reasoningEffort, "max");
+        yield* fake.emit("turn/completed", { turnId: call.commandId!, terminal: "completed" });
+        yield* turn.awaitTerminal();
+      }
+      assert.strictEqual(
+        fake.calls.filter((call) => call.method === "session/setReasoningEffort").length,
+        1,
+      );
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("surfaces session effort failures other than an unsupported method", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      fake.queueResponse(
+        "session/setReasoningEffort",
+        new MspError({
+          code: -32000,
+          message: "Setter rejected",
+          data: { kind: "commandRejected" },
+        }),
+      );
+      const { thread } = yield* openMuse(fake);
+      const error = yield* thread.startTurn("Hello Muse").pipe(Effect.flip);
+      assert.instanceOf(error, ProviderAdapter.ProviderAdapterTurnStartError);
+      assert.instanceOf(error.cause, ProviderAdapter.ProviderAdapterProtocolError);
+      assert.match(error.cause.detail, /Setter rejected/);
+      assert.isFalse(fake.calls.some((call) => call.method === "turn/start"));
+    }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
+  );
+
+  it.effect("runs the follow-up turns Muse starts itself at the thread's selected effort", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeMuse();
+      const offers =
+        yield* Queue.unbounded<ProviderContinuationRequests.ProviderContinuationRequest>();
+      const { thread } = yield* openMuse(fake, {
+        adapterOverrides: {
+          continuationRequests: {
+            offer: (request) => Queue.offer(offers, request).pipe(Effect.asVoid),
+          },
+        },
+      });
+      // Muse runs a turn it starts itself at the session default, else its own host default.
+      const sessionEffort = () =>
+        fake.calls.filter((call) => call.method === "session/setReasoningEffort").at(-1)?.params
+          .reasoningEffort ?? "host-default";
+      for (const [index, effort] of ["max", "low"].entries()) {
+        const turn = yield* thread.startTurn("Hello Muse", {
+          modelSelection: {
+            ...MODEL_SELECTION,
+            options: [{ id: "reasoningEffort", value: effort }],
+          },
+        });
+        const call = yield* fake.takeCall("turn/start");
+        yield* fake.emit("turn/completed", { turnId: call.commandId!, terminal: "completed" });
+        yield* turn.awaitTerminal();
+
+        const reportId = `report-${index + 1}`;
+        const reportEffort = sessionEffort();
+        yield* fake.emit("turn/started", { turnId: reportId });
+        const continuation = yield* Queue.take(offers);
+        const followUp = Option.getOrThrow(
+          yield* continuation.dispatchIfCurrent!(
+            thread.startTurn("", { createdBy: "agent", creationSource: "provider" }),
+          ),
+        );
+        const adopted = yield* followUp.awaitStarted();
+        assert.strictEqual(adopted.nativeTurnRef?.nativeId, reportId);
+        yield* fake.emit("turn/completed", { turnId: reportId, terminal: "completed" });
+        assert.strictEqual((yield* followUp.awaitTerminal()).status, "completed");
+        assert.strictEqual(reportEffort, effort);
+      }
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
 
