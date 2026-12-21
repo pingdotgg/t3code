@@ -1168,7 +1168,7 @@ describe("DesktopWindow", () => {
   );
 
   it.effect(
-    "restores a minimized Windows window back to its previous display when Electron drops it on the primary display",
+    "returns a restored Windows window to its previous display only while that display is connected",
     () =>
       Effect.gen(function* () {
         const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
@@ -1225,53 +1225,11 @@ describe("DesktopWindow", () => {
             fakeWindow.setBounds.mock.invocationCallOrder[0]!,
             fakeWindow.maximize.mock.invocationCallOrder[0]!,
           );
-        }).pipe(
-          Effect.provide(layer),
-          Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),
-        );
-      }),
-  );
 
-  it.effect(
-    "does not move a restored Windows window when its previous display is no longer connected",
-    () =>
-      Effect.gen(function* () {
-        const displayOne = { x: 0, y: 0, width: 1920, height: 1080 };
-        const displayTwo = { x: 1920, y: 0, width: 1920, height: 1080 };
-        const getAllDisplays = vi.mocked(Electron.screen.getAllDisplays);
-        getAllDisplays.mockReturnValue([
-          { bounds: displayOne, workArea: displayOne },
-          { bounds: displayTwo, workArea: displayTwo },
-        ] as unknown as Electron.Display[]);
-
-        const fakeWindow = makeFakeBrowserWindow();
-        fakeWindow.isMaximized.mockReturnValue(true);
-        fakeWindow.getBounds.mockReturnValue(displayTwo);
-        fakeWindow.getNormalBounds.mockReturnValue({ x: 2330, y: 126, width: 1100, height: 780 });
-
-        const layer = layerTest({
-          window: fakeWindow.window,
-          createCount: yield* Ref.make(0),
-          mainWindow: yield* Ref.make<Option.Option<Electron.BrowserWindow>>(Option.none()),
-          platform: "win32",
-        });
-
-        yield* Effect.gen(function* () {
-          const desktopWindow = yield* DesktopWindow.DesktopWindow;
-          yield* desktopWindow.handleBackendReady(new URL("http://127.0.0.1:3773"));
-
-          const move = fakeWindow.windowListeners.get("move");
-          const minimize = fakeWindow.windowListeners.get("minimize");
-          const restore = fakeWindow.windowListeners.get("restore");
-          if (!move || !minimize || !restore) {
-            return yield* Effect.die("expected move, minimize, and restore listeners");
-          }
-
+          fakeWindow.getBounds.mockReturnValue(displayTwo);
           move();
           fakeWindow.isMinimized.mockReturnValue(true);
           minimize();
-
-          // Secondary display disconnected before restore.
           getAllDisplays.mockReturnValue([
             { bounds: displayOne, workArea: displayOne },
           ] as unknown as Electron.Display[]);
@@ -1279,9 +1237,7 @@ describe("DesktopWindow", () => {
           fakeWindow.getBounds.mockReturnValue(displayOne);
           restore();
 
-          assert.equal(fakeWindow.unmaximize.mock.calls.length, 0);
-          assert.equal(fakeWindow.setBounds.mock.calls.length, 0);
-          assert.equal(fakeWindow.maximize.mock.calls.length, 0);
+          assert.equal(fakeWindow.setBounds.mock.calls.length, 1);
         }).pipe(
           Effect.provide(layer),
           Effect.ensuring(Effect.sync(() => getAllDisplays.mockReset())),

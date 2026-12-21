@@ -292,23 +292,17 @@ export function resolveInitialMainWindowBounds(
   return DesktopAppSettings.DEFAULT_MAIN_WINDOW_SIZE;
 }
 
-export function resolveRestoredMainWindowState(
-  preMinimizeState: MainWindowState,
+function restoredOnAnotherDisplay(
+  previousBounds: DisplayBounds,
   currentBounds: DisplayBounds,
   displays: readonly DisplayBounds[],
-): MainWindowState | null {
-  const previousDisplay = displayMatching(preMinimizeState.bounds, displays);
-  if (
-    previousDisplay === undefined ||
-    !windowFitsWithinDisplay(preMinimizeState.bounds, previousDisplay)
-  ) {
-    return null;
-  }
-  const currentDisplay = displayMatching(currentBounds, displays);
-  if (currentDisplay !== undefined && windowBoundsEqual(currentDisplay, previousDisplay)) {
-    return null;
-  }
-  return preMinimizeState;
+): boolean {
+  const previousDisplay = displayMatching(previousBounds, displays);
+  return (
+    previousDisplay !== undefined &&
+    windowFitsWithinDisplay(previousBounds, previousDisplay) &&
+    displayMatching(currentBounds, displays) !== previousDisplay
+  );
 }
 
 function buildConnectingSplashDataUrl(
@@ -1075,36 +1069,23 @@ export const make = Effect.gen(function* () {
         window.isMinimized() || !window.isVisible(),
       );
     };
-    // On Windows, restoring a hidden-titlebar window from minimized can drop it onto the primary
-    // display; move it back to its pre-minimize display when that display is still connected.
-    const restorePreMinimizeDisplay = () => {
-      const preMinimizeState = minimizedWindowState;
+    // Windows can restore a hidden-titlebar window onto the primary display, and emits move there
+    // before restore, so the state to return to is captured at minimize.
+    const returnToPreMinimizeDisplay = () => {
+      const previous = minimizedWindowState;
       minimizedWindowState = null;
       if (
-        preMinimizeState === null ||
+        previous === null ||
         window.isDestroyed() ||
         window.isMinimized() ||
-        window.isFullScreen()
+        window.isFullScreen() ||
+        !restoredOnAnotherDisplay(previous.bounds, window.getBounds(), readDisplayBoundsOrEmpty())
       ) {
         return;
       }
-      const targetState = resolveRestoredMainWindowState(
-        preMinimizeState,
-        window.getBounds(),
-        readDisplayBoundsOrEmpty(),
-      );
-      if (targetState === null) {
-        return;
-      }
-      if (targetState.isMaximized) {
-        if (window.isMaximized()) {
-          window.unmaximize();
-        }
-        window.setBounds(targetState.bounds);
-        window.maximize();
-        return;
-      }
-      window.setBounds(targetState.bounds);
+      if (window.isMaximized()) window.unmaximize();
+      window.setBounds(previous.bounds);
+      if (previous.isMaximized) window.maximize();
     };
     window.on("minimize", () => {
       if (environment.platform === "win32") {
@@ -1114,7 +1095,7 @@ export const make = Effect.gen(function* () {
     });
     window.on("restore", () => {
       if (environment.platform === "win32") {
-        restorePreMinimizeDisplay();
+        returnToPreMinimizeDisplay();
       }
       sendHiddenState();
     });
