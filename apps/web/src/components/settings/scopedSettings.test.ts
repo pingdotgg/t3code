@@ -85,7 +85,7 @@ const laptop = environment("Laptop");
 const server = environment("Server");
 const offline = environment("Offline", { connected: false });
 const loading = environment("Loading", { loaded: false });
-const environments = [laptop, server, offline, loading];
+const environments = [laptop, server, offline];
 const all = resolveSettingsScope({}, [], environments);
 const named = resolveSettingsScope({ machine: server.environmentId }, [], environments);
 
@@ -166,7 +166,9 @@ describe("scoped settings targets", () => {
     expect(pending({ ...offline, connection: { phase: "connecting" } })).toBe(true);
     expect(pending({ ...loading, connection: { phase: "reconnecting" } })).toBe(false);
     expect(pending(offline)).toBe(false);
-    expect(selectScopedSettingsEnvironments(all, environments, null).configPending).toBe(false);
+    const mixed = [laptop, loading];
+    const scope = resolveSettingsScope({}, [], mixed);
+    expect(selectScopedSettingsEnvironments(scope, mixed, null).configPending).toBe(false);
   });
 
   it("resolves each member's effective settings and source at project scope", () => {
@@ -238,17 +240,22 @@ describe("scoped settings writes", () => {
     ]);
   });
 
-  it("writes an aggregate preference only to connected environments with loaded configuration", async () => {
+  it("reports connected targets still loading configuration without writing to them or offline targets", async () => {
+    const targets = [...environments, loading];
+    const scope = resolveSettingsScope({}, [], targets);
     const persistServer = vi.fn().mockResolvedValue({ _tag: "Success" });
     const persistClient = vi.fn();
-    await persistScopedSettingsPatch(
-      planScopedSettingsPatch(all, environments, { enableProviderUpdateChecks: false }),
+    const result = await persistScopedSettingsPatch(
+      planScopedSettingsPatch(scope, targets, { newWorktreesStartFromOrigin: false }),
       persistServer,
       persistClient,
     );
     expect(persistServer.mock.calls.map(([input]) => input.environmentId)).toEqual([
       laptop.environmentId,
       server.environmentId,
+    ]);
+    expect(result.failedEnvironments).toMatchObject([
+      { environmentId: loading.environmentId, label: loading.label },
     ]);
     expect(persistClient).not.toHaveBeenCalled();
   });

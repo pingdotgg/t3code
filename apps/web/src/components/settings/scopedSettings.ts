@@ -335,7 +335,11 @@ export function planScopedSettingsPatch(
     Object.entries(patch).filter(([key]) => SERVER_KEYS.has(key)),
   ) as ServerSettingsPatch;
   const serverKeys = Object.keys(serverPatch);
-  const { connectedEnvironments } = selectScopedSettingsEnvironments(scope, environments, null);
+  const { connectedEnvironments, environments: selected } = selectScopedSettingsEnvironments(
+    scope,
+    environments,
+    null,
+  );
   // Client settings are stored per device, so a project has nowhere to keep an override.
   const unscopableKeys = isProjectScope
     ? [
@@ -453,7 +457,18 @@ export function planScopedSettingsPatch(
             : scope.kind === "environment"
               ? m(msg`Connect ${{ environment: scope.label }} to save this setting.`)
               : m(msg("Connect an environment to save this setting."));
-  return { clientPatch, hasClientWrite, serverWrites, unavailableReason };
+  // A connected target without its first config cannot receive a destination-specific patch.
+  const loadingTargets =
+    scope.kind === "all" && serverKeys.length > 0
+      ? selected.filter((target) => target.connection.phase === "connected" && !target.serverConfig)
+      : [];
+  return {
+    clientPatch,
+    hasClientWrite,
+    serverWrites,
+    unavailableReason,
+    ...(loadingTargets.length > 0 ? { loadingTargets } : {}),
+  };
 }
 
 /** The fields of an object setting a row edits: one, or several (the rest belong to other rows). */
@@ -831,7 +846,14 @@ async function persistScopedSettingsPlan(
   });
   const savedEnvironments = writes.filter((_, index) => saved(index));
   return {
-    failedEnvironments,
+    failedEnvironments: [
+      ...failedEnvironments,
+      ...(plan.loadingTargets ?? []).map(({ environmentId, label }) => ({
+        environmentId,
+        label,
+        message: m(msg("Try again in a moment.")),
+      })),
+    ],
     savedEnvironments,
     savedEnvironmentCount: savedEnvironments.length,
   };
