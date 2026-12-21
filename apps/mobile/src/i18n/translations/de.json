@@ -451,6 +451,7 @@
   "434e56cd74e98446": "Pause",
   "da538f16f19de0d3": "Wird geladen…",
   "c8f628c10dd40f1c": "Abspielen",
+  "55d6547d5a55c878": "Dieses Audio konnte nicht abgespielt werden. Versuch es erneut oder speichere es, um es in einer anderen App zu öffnen.",
   "8d035762fcba998e": "Tabelle auf die ersten 100 Zeilen und 30 Spalten begrenzt. „Quelltext“ zeigt den Rest.",
   "a7723be8b02333ac": "Keine Vorschau für diese Datei",
   "f21cba54359bc29e": "Die Datei konnte nicht dargestellt werden.",
@@ -461,6 +462,7 @@
   "e415d3fa370ee1ca": "Im Browser öffnen",
   "67e986f069cdaa44": "In Safari öffnen",
   "6a46665bf291e113": "Teilen",
+  "e7f5f1c91048079e": "Öffne sie im Browser oder teile sie mit einer anderen App.",
   "aaa8d2ef5b9ce1ab": "Video speichern",
   "e5d6452f7cc33d19": "Bild speichern",
   "803b8be95bc84f86": ["In ", ["folder"], " gespeichert"],
@@ -10236,6 +10238,40 @@
   "bd4f319919f61b8c": "Lauf unterbrochen",
   "499d4cb718be8538": "Nutzungslimit erreicht",
   "257edec5a125ff6e": "Anbieterfehler",
+  "8d7d4c2cb1e435e6": ["Anbieter wird erneut versucht (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Anbieter wiederhergestellt (", ["progress"], " Versuch)"],
+        "other": ["Anbieter wiederhergestellt (", ["progress"], " Versuche)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Nutzungslimit nach ", ["progress"], " Versuch erreicht"],
+        "other": ["Nutzungslimit nach ", ["progress"], " Versuchen erreicht"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Anbieterfehler nach ", ["progress"], " Versuch"],
+        "other": ["Anbieterfehler nach ", ["progress"], " Versuchen"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Wiederholung beim Anbieter gestoppt (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Neuer Versuch in ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Neuer Versuch in ", ["delay"], " s."],
   "dd4c9171aa1932db": "Kontext übergeben",
   "93518930036bf744": "Thread geforkt",
   "680804065f42e3a9": "Thread erstellt",
