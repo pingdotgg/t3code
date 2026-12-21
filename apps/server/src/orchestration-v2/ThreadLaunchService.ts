@@ -550,7 +550,16 @@ const make = Effect.gen(function* () {
     const checkSelectedBase = Effect.fnUntraced(function* () {
       const available = yield* taskFolders
         .hasBaseBranch(taskPlan, baseRef, strategy.startFromOrigin === true)
-        .pipe(Effect.orElseSucceed(() => true));
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              new TaskFolderError({
+                operation: "plan",
+                detail: `Could not verify the base '${baseRef}' in the selected repositories.`,
+                cause,
+              }),
+          ),
+        );
       if (!available)
         return yield* new ThreadLaunchBaseRefError({
           projectId: project.id,
@@ -910,9 +919,9 @@ const make = Effect.gen(function* () {
               startRef,
               configuredBase && startFromOrigin,
             ).pipe(Effect.mapError(fail))));
+        const needsTrackedBase = !projectHasBase && configuredBase;
         if (
-          !projectHasBase &&
-          configuredBase &&
+          needsTrackedBase &&
           !(yield* taskFolders
             .hasBaseBranch(taskPlan, requestedBaseRef, startFromOrigin)
             .pipe(Effect.mapError(fail)))
@@ -926,7 +935,7 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        if (projectIsRepository && !projectHasBase) {
+        if (projectIsRepository && !projectHasBase && !needsTrackedBase) {
           const remoteName =
             remote?.remoteName ??
             (yield* git
@@ -1042,7 +1051,7 @@ const make = Effect.gen(function* () {
                 .create({
                   plan: taskPlan,
                   branch: branch!,
-                  projectStart: { refName: startRef, baseRefName },
+                  projectStart: needsTrackedBase ? null : { refName: startRef, baseRefName },
                   baseBranch: input.workspaceStrategy.baseRef,
                   startFromOrigin,
                   projectCommands: projectCommandsNow,
