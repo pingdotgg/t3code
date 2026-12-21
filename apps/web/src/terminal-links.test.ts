@@ -714,6 +714,25 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it.each([
+    ["TestA#test_eq [t_test.rb:4]:", "t_test.rb:4", []],
+    ["TestA#test_eq [my dir/t_test.rb:4]:", "my dir/t_test.rb:4", ["dir/t_test.rb:4"]],
+    [
+      "TestA#test_eq [/tmp/my dir/t_test.rb:4]:",
+      "/tmp/my dir/t_test.rb:4",
+      ["/tmp/my", "dir/t_test.rb:4"],
+    ],
+    ["A#test_0001_adds one [my dir/a_test.rb:6]:", "my dir/a_test.rb:6", ["dir/a_test.rb:6"]],
+  ])("opens the Ruby test of the minitest failure %j at its line", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
+
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
       [],

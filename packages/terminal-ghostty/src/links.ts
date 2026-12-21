@@ -148,6 +148,11 @@ const HADOLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:|\s)(?:${BARE_CHAR}|[ /])+:\d+(?= (?:DL|SC)\d{4} )`,
   "u",
 );
+// minitest brackets a failed test's Ruby file after the test, e.g. `TestA#test_eq [my dir/t_test.rb:4]:`.
+const MINITEST_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<= \[)(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ /])+\.rb:\d+(?=\]:$)`,
+  "u",
+);
 // codespell names a file as given, with the typo and its fix after the line, e.g. `README.md:1: teh ==> the`.
 const CODESPELL_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!-:)${BARE_CHAR}+:\d+(?=: [^\s:]+ ==> )`,
@@ -1000,6 +1005,10 @@ function extractUnframedLinks(
     : null;
   const m4File = separatedLine.startsWith("m4:") ? M4_LOCATION_PATTERN.exec(separatedLine) : null;
   const hadolintFile = HADOLINT_LOCATION_PATTERN.exec(separatedLine);
+  const minitestFile =
+    continues || !separatedLine.endsWith("]:")
+      ? null
+      : MINITEST_LOCATION_PATTERN.exec(separatedLine);
   const rakuFrame =
     continues || !separatedLine.includes(".raku line ")
       ? null
@@ -1046,6 +1055,7 @@ function extractUnframedLinks(
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
+    (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
@@ -1166,6 +1176,7 @@ function extractUnframedLinks(
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
       ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),
+      ...(minitestFile && minitestFile !== spaced ? [minitestFile] : []),
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),
