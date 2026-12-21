@@ -378,6 +378,33 @@ function parseResumeCursor(raw: string): ResumeBoundary | null {
   return { updatedBefore, seenAt };
 }
 
+function sameBoundaryInstant(left: string, right: string): boolean {
+  if (left === right) return true;
+  const leftInstant = DateTime.make(left);
+  const rightInstant = DateTime.make(right);
+  return (
+    Option.isSome(leftInstant) &&
+    Option.isSome(rightInstant) &&
+    DateTime.toEpochMillis(leftInstant.value) === DateTime.toEpochMillis(rightInstant.value)
+  );
+}
+
+function resolveResumeCursor(cursor: ProviderListCursor): ResumeBoundary {
+  const ordinary: ResumeBoundary = {
+    updatedBefore: cursor.updatedBefore,
+    seenAt: cursor.seenAt ?? [],
+  };
+  const resumed = cursor.resumeAfter === undefined ? null : parseResumeCursor(cursor.resumeAfter);
+  if (resumed === null) return ordinary;
+  if (sameBoundaryInstant(resumed.updatedBefore, ordinary.updatedBefore)) {
+    return {
+      updatedBefore: resumed.updatedBefore,
+      seenAt: [...new Set([...resumed.seenAt, ...ordinary.seenAt])],
+    };
+  }
+  return resumed;
+}
+
 function encodeResumeCursor(boundary: ResumeBoundary): string | undefined {
   if (
     boundary.updatedBefore.length === 0 ||
@@ -743,14 +770,7 @@ export const make = Effect.gen(function* () {
                           (login) => login.toLowerCase() === reviewerLower,
                         ))));
           const effectiveCursor: ResumeBoundary | undefined =
-            input.cursor === undefined
-              ? undefined
-              : ((input.cursor.resumeAfter === undefined
-                  ? null
-                  : parseResumeCursor(input.cursor.resumeAfter)) ?? {
-                  updatedBefore: input.cursor.updatedBefore,
-                  seenAt: input.cursor.seenAt ?? [],
-                });
+            input.cursor === undefined ? undefined : resolveResumeCursor(input.cursor);
           const search = input.query?.trim() ?? "";
           // Exclude already-sent IDs in the boundary millisecond before applying the page limit.
           const predicates = [

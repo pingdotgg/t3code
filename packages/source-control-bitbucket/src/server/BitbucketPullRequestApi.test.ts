@@ -136,6 +136,45 @@ layer("BitbucketPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect("merges delivered exclusions on equal resume boundaries and preserves older ones", () =>
+    Effect.gen(function* () {
+      mockedRequest
+        .mockReturnValueOnce(Effect.succeed(response(page(0, 1))))
+        .mockReturnValueOnce(Effect.succeed(response(page(0, 1))));
+      const api = yield* BitbucketPullRequestApi.BitbucketPullRequestApi;
+
+      yield* api.listPullRequests({
+        repository: "acme/web",
+        state: "open",
+        limit: 1,
+        cursor: {
+          updatedBefore: "2026-12-01T10:00:00.000Z",
+          delivered: 1,
+          seenAt: [40],
+          resumeAfter: "2026-12-01T10:00:00.000Z~1_2",
+        },
+      });
+      yield* api.listPullRequests({
+        repository: "acme/web",
+        state: "open",
+        limit: 1,
+        cursor: {
+          updatedBefore: "2026-12-01T12:00:00.000Z",
+          delivered: 1,
+          seenAt: [100],
+          resumeAfter: "2026-12-01T11:00:00.000Z~99_98",
+        },
+      });
+
+      expect(filterOfCall(0)).toBe(
+        "updated_on < 2026-12-01T10:00:00.001Z AND id != 1 AND id != 2 AND id != 40",
+      );
+      expect(filterOfCall(1)).toBe(
+        "updated_on < 2026-12-01T11:00:00.001Z AND id != 99 AND id != 98",
+      );
+    }),
+  );
+
   it.effect("leaves another author to the row filter and still narrows by draft state", () =>
     Effect.gen(function* () {
       mockedRequest.mockReturnValueOnce(
