@@ -194,7 +194,12 @@ describe("project query refresh", () => {
       expect(savedQuery.isFile).toBe(false);
 
       // An unsaved draft stays visible so the user does not lose edits.
-      registry.set(optimistic, { saved: false, data: file("unsaved draft") });
+      registry.set(optimistic, {
+        saved: false,
+        data: file("unsaved draft"),
+        replaces: null,
+        changedOnDisk: false,
+      });
       expect(useProjectFileQuery(environmentId, "/repo", "src/preview.ts").data?.contents).toBe(
         "unsaved draft",
       );
