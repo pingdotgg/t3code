@@ -67,3 +67,27 @@ it("joins bundled ZWJ emoji halves emitted with the joiner in the same run", () 
     join([segment("\u{1F3C3}", 0, [0], 0), segment("\u200Dx", 2, [0, 3], 12, 0)]),
   ).toHaveLength(2);
 });
+
+it("joins ASCII keycap emoji bases with their missing combining keycap mark", () => {
+  const part = (text: string, docStart: number, ids: number[], fontId = 1) => ({
+    ...run(text, docStart, []),
+    fontId,
+    docEnd: docStart + text.length,
+    glyphs: ids.map((id, index) => ({ id, x: docStart * 10 + index, y: 20, cluster: 0 })),
+  });
+  const join = (runs: GlyphRunPrimitive[]) =>
+    withWholeMissingGlyphs({ pageIndex: 0, width: 100, height: 100, primitives: runs }, measure)
+      .primitives;
+
+  const [keycap, ...rest] = join([part("1", 0, [400], 0), part("\uFE0F\u20E3", 1, [3, 0])]);
+  expect(rest).toEqual([]);
+  expect(keycap).toMatchObject({ text: "1\uFE0F\u20E3", docStart: 0, docEnd: 3 });
+  expect(keycap?.kind === "glyphRun" && keycap.glyphs.map((glyph) => glyph.cluster)).toEqual([
+    0, 1, 1,
+  ]);
+
+  expect(join([part("1", 0, [400], 0), part("\u{1F44D}", 1, [0])])).toHaveLength(2);
+  expect(
+    join([part("1", 0, [400], 0), part("2", 1, [401], 0), part("\uFE0F\u20E3", 2, [3, 0])]),
+  ).toHaveLength(2);
+});

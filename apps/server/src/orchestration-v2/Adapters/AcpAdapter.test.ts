@@ -337,6 +337,7 @@ interface OpenAcpOptions {
   readonly testHooks?: AcpAdapterOptions["testHooks"];
   readonly continuation?: boolean;
   readonly ensureThread?: boolean;
+  readonly initialTurnAllowsPromptSuggestions?: boolean;
   readonly promptSuggestions?: Effect.Effect<boolean>;
   readonly runtime?:
     | FakeAcpRuntimeOptions
@@ -404,6 +405,7 @@ const openAcpHarness = Effect.fn("openAcpHarness")(function* (options: OpenAcpOp
     runtimeMode: runtimePolicy.runtimeMode,
     interactionMode: runtimePolicy.interactionMode,
     ...(options.cwd === undefined ? {} : { cwd: options.cwd }),
+    initialTurnAllowsPromptSuggestions: options.initialTurnAllowsPromptSuggestions === true,
     ...(options.promptSuggestions === undefined
       ? {}
       : { promptSuggestions: options.promptSuggestions }),
@@ -562,7 +564,7 @@ describe("AcpAdapter", () => {
       ];
       const acp = yield* openAcpHarness({
         continuation: true,
-        flavor: { reportsPerTurnPromptUsage: true, enablePostSettleContinuation: true },
+        flavor: { enablePostSettleContinuation: true },
         runtime: {
           onPrompt: () => {
             const usage = usages[promptOrdinal++];
@@ -606,6 +608,61 @@ describe("AcpAdapter", () => {
       });
       assert.equal(promptOrdinal, 2, "continuation turn must not dispatch session/prompt");
     }).pipe(Effect.provide(layerTest)),
+  );
+
+  it.effect(
+    "marks steered turn usage partial when only some prompts in the turn report usage",
+    () =>
+      Effect.gen(function* () {
+        const firstStarted = yield* Deferred.make<void>();
+        const firstGate = yield* Deferred.make<EffectAcpSchema.PromptResponse>();
+        const steerSent = yield* Deferred.make<void>();
+        const releaseSteer = yield* Deferred.make<void>();
+        let promptOrdinal = 0;
+        const acp = yield* openAcpHarness({
+          flavor: { steersWithPrompt: () => true, steerPromptMeta: { agent: { steer: true } } },
+          runtime: {
+            onPrompt: Effect.fn("steerUsage.onPrompt")(function* (payload) {
+              promptOrdinal += 1;
+              if (promptOrdinal === 1) {
+                yield* Deferred.succeed(firstStarted, undefined);
+                return yield* Deferred.await(firstGate);
+              }
+              if (payload._meta !== undefined) {
+                yield* Deferred.succeed(steerSent, undefined);
+                yield* Deferred.await(releaseSteer);
+                yield* Deferred.succeed(firstGate, {
+                  stopReason: "cancelled",
+                  usage: { inputTokens: 400, outputTokens: 25, totalTokens: 425 },
+                });
+                return END_TURN;
+              }
+              return END_TURN;
+            }),
+          },
+        });
+
+        const turn = yield* acp.thread.startTurn("Start");
+        yield* Deferred.await(firstStarted);
+        yield* turn.steer("Finish");
+        yield* Deferred.await(steerSent);
+        yield* Deferred.succeed(releaseSteer, undefined);
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        const id = yield* turn.providerTurnId;
+        assert.deepEqual(
+          acp
+            .eventsOf("provider_turn.updated")
+            .find((e) => e.providerTurn.id === id && e.providerTurn.status === "completed")
+            ?.providerTurn.turnTokenUsage ?? null,
+          {
+            usageScope: "main_agent",
+            usageStatus: "partial",
+            hasSubagents: false,
+            inputTokens: 400,
+            outputTokens: 25,
+          },
+        );
+      }).pipe(Effect.provide(layerTest)),
   );
 
   it.effect("fails an end_turn the outcome check rejects and restarts before the next turn", () =>
@@ -2312,7 +2369,17 @@ describe("AcpAdapter", () => {
   it.effect("offers and withdraws an agent's text prompt suggestion while the setting is on", () =>
     Effect.gen(function* () {
       const enabled = yield* Ref.make(true);
-      const acp = yield* openAcpHarness({ promptSuggestions: Ref.get(enabled) });
+      const automated = yield* openAcpHarness({
+        promptSuggestions: Ref.get(enabled),
+        initialTurnAllowsPromptSuggestions: false,
+      });
+      assert.isUndefined(
+        automated.runtimeInputs[0]?.clientCapabilities?.session?.promptSuggestions,
+      );
+      const acp = yield* openAcpHarness({
+        promptSuggestions: Ref.get(enabled),
+        initialTurnAllowsPromptSuggestions: true,
+      });
       const suggest = (...prompts: ReadonlyArray<ReadonlyArray<EffectAcpSchema.ContentBlock>>) =>
         acp.controller().emitSessionUpdate({
           sessionUpdate: "prompt_suggestions_update",
@@ -2334,6 +2401,9 @@ describe("AcpAdapter", () => {
         text: "add tests for subtract",
       });
       yield* suggest([]);
+      yield* acp.thread.turn("Check the logs.", { createdBy: "agent", creationSource: "mcp" });
+      yield* suggest([{ type: "text", text: "show the logs" }]);
+      yield* acp.thread.turn("What's next?");
       yield* Ref.set(enabled, false);
       yield* suggest([{ type: "text", text: "run the tests" }]);
       // The next turn's terminal drains the suggestions queued before it.

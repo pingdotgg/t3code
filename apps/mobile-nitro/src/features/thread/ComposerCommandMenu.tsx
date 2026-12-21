@@ -80,7 +80,13 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
+import {
+  addComposerDraftRecord,
+  composerDraftContext,
+  readComposerDraft,
+  setFreshSessionPending,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -116,7 +122,7 @@ type CommandItem =
       readonly id: string;
       /** T3's own commands, which the composer runs rather than sends. */
       readonly type: "command";
-      readonly command: "side" | "btw" | "clear" | "fork" | "usage";
+      readonly command: "side" | "btw" | "clear" | "fork" | "usage" | "secret";
       readonly label: string;
       readonly description: string;
     }
@@ -272,6 +278,7 @@ function slashItems(input: {
   readonly cwd: string | null;
   readonly hasThread: boolean;
   readonly local: LocalCommands;
+  readonly offersSecret: boolean;
   readonly resolve: MessageResolver;
 }): CommandItem[] {
   const { resolve } = input;
@@ -289,7 +296,10 @@ function slashItems(input: {
     : [];
   const skills = input.provider ? resolveProviderSkillsForCwd(input.provider, input.cwd) : [];
   const visibleSkills = getProviderSkillsForSlashMenu(skills, true);
-  const local = (command: "side" | "btw" | "clear" | "fork" | "usage", description: string) => {
+  const local = (
+    command: "side" | "btw" | "clear" | "fork" | "usage" | "secret",
+    description: string,
+  ) => {
     if (command.includes(query)) {
       items.push({
         id: `cmd:${command}`,
@@ -300,6 +310,8 @@ function slashItems(input: {
       });
     }
   };
+  // Like /model, /secret works anywhere in a message.
+  if (input.offersSecret) local("secret", resolve(msg("Add a key or password, kept out of chat")));
   // Providers expand commands only at the start of a message, and T3's own run only there too.
   if (input.atPromptStart && input.local.sideChatUnavailableReason === null) {
     local("side", resolve(msg("Ask a side question in a new side chat")));
@@ -728,6 +740,7 @@ function MenuPopover(props: {
   readonly expandsSkillText: boolean;
   readonly onEdit: ComposerMenuEdit;
   readonly onExpandSkill: ComposerSkillExpand;
+  readonly onAddSecret: (() => void) | null;
 }) {
   const theme = useTheme();
   const m = useMessages();
@@ -794,6 +807,7 @@ function MenuPopover(props: {
           cwd: props.cwd,
           hasThread: props.hasThread,
           local: props.local,
+          offersSecret: props.onAddSecret !== null,
           resolve: m,
         })
       : trigger.kind === "skill"
@@ -912,7 +926,19 @@ function MenuPopover(props: {
         break;
     }
     if (item.type === "command" && item.command === "fork") {
-      void props.local.forkLatest?.(() => props.onEdit(trigger, "", props.draftKey));
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      const draftKey = props.draftKey;
+      void props.local.forkLatest?.(
+        () =>
+          readDraftAttachments(draftKey).length === 0 &&
+          !draftImportsPending(draftKey) &&
+          composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
+          props.onEdit(trigger, "", draftKey),
+      );
+      return;
+    }
+    if (item.type === "command" && item.command === "secret") {
+      if (props.onEdit(trigger, "")) props.onAddSecret?.();
       return;
     }
     props.onEdit(trigger, replacementFor(item));
@@ -1030,6 +1056,8 @@ export const ComposerCommandMenu = memo(
     readonly onEdit: ComposerMenuEdit;
     /** Must keep its identity across renders. */
     readonly onExpandSkill: ComposerSkillExpand;
+    /** Null where `/secret` is unavailable; otherwise must keep its identity across renders. */
+    readonly onAddSecret: (() => void) | null;
   }) {
     const { picks, local, project, cwd } = props;
     const environmentId = props.threadRef.environmentId;
@@ -1077,6 +1105,7 @@ export const ComposerCommandMenu = memo(
         expandsSkillText={props.expandsSkillText}
         onEdit={props.onEdit}
         onExpandSkill={props.onExpandSkill}
+        onAddSecret={props.onAddSecret}
       />
     );
   },
@@ -1096,6 +1125,7 @@ export const ComposerCommandMenu = memo(
       previous.hasThread === next.hasThread &&
       previous.onEdit === next.onEdit &&
       previous.onExpandSkill === next.onExpandSkill &&
+      previous.onAddSecret === next.onAddSecret &&
       previous.draftKey === next.draftKey &&
       previous.picks === next.picks &&
       previous.local === next.local &&
