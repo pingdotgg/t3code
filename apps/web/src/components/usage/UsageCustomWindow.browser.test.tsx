@@ -118,22 +118,21 @@ it("opens on the last window and saves it unchanged, seconds included", async ()
   expect(save).toHaveBeenCalledWith(recent);
 });
 
-it("accepts Now for today's end time", async () => {
+it("moves an earlier end to today with Now", async () => {
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, timestampFormat: "24-hour" });
   vi.setSystemTime(new Date(2026, 10, 15, 12, 30));
   try {
-    await using _screen = await render(<Example />);
+    await using screen = await render(<Example />);
     await page.getByRole("button", { name: "Custom" }).click();
+    await page.getByRole("button", { name: /November 13, 2026/ }).click();
     await page.getByRole("button", { name: /November 14, 2026/ }).click();
-    await page.getByRole("button", { name: /November 15, 2026/ }).click();
     await page.getByRole("button", { name: "Choose time" }).last().click();
     await page.getByRole("button", { name: "Now", exact: true }).click();
     await expect.element(page.getByLabelText("End time")).toHaveValue("12:30");
     await page.getByRole("button", { name: "Set", exact: true }).click();
     await page.getByRole("button", { name: "Save", exact: true }).click();
-    await expect
-      .element(page.getByRole("button", { name: "Custom" }))
-      .toHaveAttribute("aria-pressed", "true");
+    const saved = `to ${new Date(2026, 10, 15, 12, 30).toISOString()}`;
+    await expect.element(screen.getByRole("status").filter({ hasText: saved })).toBeVisible();
   } finally {
     vi.useRealTimers();
   }

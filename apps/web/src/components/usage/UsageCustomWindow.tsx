@@ -129,6 +129,13 @@ export function UsageCustomWindow({
     targetRef.current?.focus();
   }
 
+  function endNow() {
+    const today = new Date();
+    setDraft({ ...draft, end: { day: today, time: localUsageTime(today) } });
+    setMonth(today);
+    setNow(today);
+  }
+
   const selected = draft.start.day ?? draft.end.day;
   return (
     <Popover open={open} onOpenChange={changeOpen}>
@@ -187,7 +194,7 @@ export function UsageCustomWindow({
                 <TimePicker
                   ref={endpoint === "start" ? startTimeRef : endTimeRef}
                   size="compact"
-                  onNow={endpoint === "end" ? () => setNow(new Date()) : undefined}
+                  onNow={endpoint === "end" ? endNow : undefined}
                   aria-label={endpoint === "start" ? gt`Start time` : gt`End time`}
                   aria-invalid={instant === null || (instant !== undefined && instant > now)}
                   value={time}
