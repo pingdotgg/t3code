@@ -321,6 +321,62 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "boom at /Users/dev/My Scripts/t.pl line 3.",
+      "/Users/dev/My Scripts/t.pl",
+      "/Users/dev/My Scripts/t.pl:3",
+    ],
+    [
+      "\tFoo::f() called at /Users/dev/My Scripts/c.pl line 3",
+      "/Users/dev/My Scripts/c.pl",
+      "/Users/dev/My Scripts/c.pl:3",
+    ],
+    [
+      'syntax error at /Users/dev/My Scripts/s.pl line 1, near "= ;"',
+      "/Users/dev/My Scripts/s.pl",
+      "/Users/dev/My Scripts/s.pl:1",
+    ],
+    ["Died at C:\\My Scripts\\t.pl line 3.", "C:\\My Scripts\\t.pl", "C:\\My Scripts\\t.pl:3"],
+  ])(
+    "opens the spaced absolute script of the Perl diagnostic %j at its line",
+    (line, path, text) => {
+      const start = line.indexOf(path);
+      expect(extractTerminalLinks(line)[0]).toMatchObject({
+        kind: "path",
+        text,
+        start,
+        end: start + path.length,
+      });
+    },
+  );
+
+  it("prefers a Perl script under a spaced working folder to the folder's own path", () => {
+    const line = "boom at /work/My Project/My Scripts/t.pl line 3.";
+    expect(extractTerminalLinks(line, "/work/My Project")[0]).toMatchObject({
+      text: "/work/My Project/My Scripts/t.pl:3",
+      start: 8,
+      end: 40,
+    });
+  });
+
+  it("keeps the path a Perl message names as a fallback for a spaced script", () => {
+    const line = "look at /etc/hosts then open app.pl line 3.";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      text: "/etc/hosts then open app.pl:3",
+      inner: [{ kind: "path", text: "/etc/hosts", start: 8, end: 18 }],
+    });
+  });
+
+  it("ends an absolute path a Perl message names before the script's ` at `", () => {
+    const line = "nothing listening at /var/run/app.sock at t.pl line 3.";
+    const start = line.indexOf("t.pl");
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "/var/run/app.sock", start: 21, end: 38 },
+      { kind: "path", text: "t.pl:3", start, end: start + 4 },
+    ]);
+  });
+
+  it.each([
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
     ["  in sub at at t.raku line 1", "t.raku", "t.raku:1"],
@@ -753,6 +809,13 @@ describe("extractTerminalLinks", () => {
       "my dir/d_test.cpp:4: ERROR: CHECK( 1 == 2 ) is NOT correct!",
       "my dir/d_test.cpp:4",
       ["dir/d_test.cpp:4"],
+    ],
+    ["my tests/t.cpp:4: FAILED:", "my tests/t.cpp:4", ["tests/t.cpp:4"]],
+    ["/tmp/my tests/t.cpp:4: FAILED:", "/tmp/my tests/t.cpp:4", ["/tmp/my", "tests/t.cpp:4"]],
+    [
+      "/tmp/my tests/t.cpp:4: failed: x == 2 for: 1 == 2",
+      "/tmp/my tests/t.cpp:4",
+      ["/tmp/my", "tests/t.cpp:4"],
     ],
   ])(
     "opens the spaced source of the test failure %j, with its bare paths as fallbacks",
@@ -1786,6 +1849,28 @@ describe("extractTerminalLinks", () => {
       ]);
     },
   );
+
+  it.each([
+    [
+      "core.exception.ArrayIndexError@",
+      "app.d(3)",
+      ": index [3] is out of bounds for array of length 0",
+    ],
+    ["core.exception.AssertError@", "/home/dev/my app/source/app.d(2)", ": Assertion failure"],
+  ])("links the source of the uncaught D exception %s%s at its line", (name, text, rest) => {
+    expect(extractTerminalLinks(`${name}${text}${rest}`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: name.length,
+        end: name.length + text.length,
+        fallback: {
+          text: text.replace(/\((\d+)\)$/u, ":$1"),
+          end: name.length + text.length,
+        },
+      },
+    ]);
+  });
 
   it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
