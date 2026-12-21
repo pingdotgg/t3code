@@ -42,6 +42,10 @@
       "types": "./src/delimitedPreview.ts",
       "import": "./src/delimitedPreview.ts"
     },
+    "./rtf": {
+      "types": "./src/rtf.ts",
+      "import": "./src/rtf.ts"
+    },
     "./rtfFormField": {
       "types": "./src/rtfFormField.ts",
       "import": "./src/rtfFormField.ts"
