@@ -18,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
@@ -638,11 +639,17 @@ it.live(
   () =>
     withGitRepo("launch-cancel-setup-", ({ repo, git }) =>
       Effect.gen(function* () {
-        const setupEntered = yield* Deferred.make<void>();
+        const command = (args: ReadonlyArray<string>) =>
+          git
+            .execute({ operation: "launch-test", cwd: repo, args })
+            .pipe(Effect.map(({ stdout }) => stdout.trim()));
+        // Nothing listens on port 1.
+        yield* command(["remote", "add", "origin", "http://127.0.0.1:1/repo.git"]);
+        yield* command(["update-ref", "refs/remotes/origin/main", "HEAD"]);
+        const setups = yield* Queue.unbounded<void>();
         const fixture = makeLaunchFixture({
           workspaceRoot: repo,
-          runSetup: () =>
-            Deferred.succeed(setupEntered, undefined).pipe(Effect.andThen(Effect.never)),
+          runSetup: () => Queue.offer(setups, undefined).pipe(Effect.andThen(Effect.never)),
         });
         yield* Effect.gen(function* () {
           const launches = yield* ThreadLaunch.ThreadLaunchService;
@@ -653,10 +660,14 @@ it.live(
             command: "command:launch:cancel-setup",
             thread: "thread:cancel-setup",
             message: "Start",
-            workspace: { type: "worktree", baseRef: "main" },
+            workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
           });
           const launched = yield* launches.launch(input);
-          yield* Deferred.await(setupEntered);
+          yield* Queue.take(setups);
+          const readNotice = threads
+            .getThreadProjection(launched.threadId)
+            .pipe(Effect.map(({ turnItems }) => turnItems.find((i) => i.type === "system_notice")));
+          assert.equal((yield* readNotice)?.status, "completed");
           assert.equal((yield* tracker.get(launched.threadId))?.phase, "running");
           assert.isTrue(yield* tracker.cancel(launched.threadId));
           assert.equal((yield* tracker.get(launched.threadId))?.phase, "cancelled");
@@ -667,6 +678,22 @@ it.live(
             yield* outbox.listByCommandId(CommandId.make(`${input.commandId}:release`)),
           );
           assert.notInclude(yield* git.listLocalBranchNames(repo), "generated-branch");
+
+          // The notice was about the removed checkout. With a network, a retry makes a fresh one.
+          yield* command(["commit", "--allow-empty", "-m", "pushed meanwhile"]);
+          yield* command(["remote", "set-url", "origin", repo]);
+          yield* launches.retryPreparation({
+            commandId: CommandId.make("command:launch:cancel-setup:retry"),
+            threadId: launched.threadId,
+            runId: projection.runs[0]!.id,
+          });
+          yield* Queue.take(setups);
+          const { thread } = yield* threads.getThreadProjection(launched.threadId);
+          assert.equal(
+            (yield* git.resolveCommit({ cwd: thread.worktreePath!, revision: "HEAD" })).commitSha,
+            yield* command(["rev-parse", "HEAD"]),
+          );
+          assert.equal((yield* readNotice)?.status, "cancelled");
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),

@@ -14,6 +14,7 @@ export function turnItemIsWorkspacePreparation(item: OrchestrationV2TurnItem): b
     (item.status === "cancelled" &&
       (item.type === "run_interrupt_request" ||
         item.type === "run_interrupt_result" ||
+        item.type === "system_notice" ||
         (item.type === "error" &&
           item.failure.code === ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE)))
   );

@@ -429,6 +429,7 @@ const make = Effect.gen(function* () {
       threadId: ThreadId,
       runId: RunId,
       notice: { readonly signal: string; readonly title: string; readonly message: string },
+      status: "completed" | "cancelled" = "completed",
     ) {
       const now = yield* DateTime.now;
       yield* eventSink.write({
@@ -450,7 +451,7 @@ const make = Effect.gen(function* () {
               parentItemId: null,
               // EventSink allocates the real position, after the run's existing items.
               ordinal: 0,
-              status: "completed",
+              status,
               title: notice.title,
               startedAt: now,
               completedAt: now,
@@ -715,6 +716,15 @@ const make = Effect.gen(function* () {
     let workspaceRecorded = false;
     let workspaceReleased = false;
     let staleBase: string | null = null;
+    const recordStaleBase = (status: "completed" | "cancelled") =>
+      staleBase === null || runId === null
+        ? Effect.void
+        : recordNotice(
+            threadId,
+            runId,
+            { signal: "stale-base", title: "Started from an older base", message: staleBase },
+            status,
+          );
     // Stop background renames before forgetting worktrees; completed renames record them again.
     let branchRename: Fiber.Fiber<unknown> | null = null;
     let stopBranchName: Effect.Effect<void> = Effect.void;
@@ -1092,13 +1102,7 @@ const make = Effect.gen(function* () {
             Effect.uninterruptible,
           );
         // A retry keeps this worktree and does not fetch again, so say it now.
-        if (staleBase !== null && runId !== null) {
-          yield* recordNotice(threadId, runId, {
-            signal: "stale-base",
-            title: "Started from an older base",
-            message: staleBase,
-          });
-        }
+        yield* recordStaleBase("completed");
       } else {
         workspaceRecorded = true;
       }
@@ -1415,6 +1419,8 @@ const make = Effect.gen(function* () {
               if (yield* worktreeIsShared(removedTaskFolder ?? removedPath, threadId)) return;
               // Keep the binding if removal fails so a retry can find the checkout.
               yield* remove;
+              // A retry fetches again.
+              yield* recordStaleBase("cancelled");
               yield* threads
                 .dispatch({
                   type: "thread.metadata.update",
