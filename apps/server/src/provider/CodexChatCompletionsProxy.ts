@@ -28,6 +28,7 @@ const DEFAULT_RATE_LIMIT_MAX_DELAY_MS = 32_000;
 const DEFAULT_RATE_LIMIT_MAX_TOTAL_WAIT_MS = 65_000;
 const DEFAULT_RATE_LIMIT_JITTER_RATIO = 0.25;
 const SAFE_ERROR_TOKEN = /^[a-zA-Z0-9_.-]{1,64}$/;
+const SAFE_HEADER_VALUE = /^[\t\x20-\x7e]{1,256}$/;
 const NON_RETRYABLE_429_CODES = new Set([
   "insufficient_quota",
   "billing_hard_limit_reached",
@@ -107,7 +108,7 @@ function pickForwardedErrorHeaders(headers: Headers, apiKey: string): Record<str
   const forwarded: Record<string, string> = {};
   for (const name of FORWARDED_ERROR_HEADERS) {
     const value = headers.get(name)?.trim();
-    if (!value || containsSecret(value, apiKey)) continue;
+    if (!value || !SAFE_HEADER_VALUE.test(value) || containsSecret(value, apiKey)) continue;
     forwarded[name] = value;
   }
   return forwarded;
@@ -130,6 +131,7 @@ function parseRetryAfterMs(value: string | null, nowMs: number): number | undefi
 async function readLimitedBodyText(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
+  signal: AbortSignal,
 ): Promise<string> {
   if (!body) return "";
   const reader = body.getReader();
@@ -148,33 +150,29 @@ async function readLimitedBodyText(
       }
       chunks.push(value);
     }
-  } catch {
+  } catch (cause) {
+    if (signal.aborted) throw cause;
     return "";
   } finally {
     reader.releaseLock();
   }
+  if (signal.aborted) throw signal.reason;
   return overflow ? "" : Buffer.concat(chunks).toString("utf8");
 }
 
-async function readUpstreamError(upstream: Response, apiKey: string): Promise<UpstreamErrorInfo> {
-  const raw = await readLimitedBodyText(upstream.body, MAX_ERROR_BYTES);
-  if (!raw.trim()) return {};
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    return {};
-  }
+function parseUpstreamErrorPayload(parsed: unknown, apiKey: string): UpstreamErrorInfo {
   if (!isRecord(parsed)) return {};
   const detail = isRecord(parsed.error) ? parsed.error : parsed;
   const rawMessage =
-    typeof detail.message === "string"
-      ? detail.message
-      : typeof parsed.message === "string"
-        ? parsed.message
-        : typeof parsed.detail === "string"
-          ? parsed.detail
-          : undefined;
+    typeof parsed.error === "string"
+      ? parsed.error
+      : typeof detail.message === "string"
+        ? detail.message
+        : typeof parsed.message === "string"
+          ? parsed.message
+          : typeof parsed.detail === "string"
+            ? parsed.detail
+            : undefined;
   const rawType = typeof detail.type === "string" ? detail.type.trim() : undefined;
   const rawCode =
     typeof detail.code === "string"
@@ -196,6 +194,20 @@ async function readUpstreamError(upstream: Response, apiKey: string): Promise<Up
     ...(type ? { type } : {}),
     ...(code ? { code } : {}),
   };
+}
+
+async function readUpstreamError(
+  upstream: Response,
+  apiKey: string,
+  signal: AbortSignal,
+): Promise<UpstreamErrorInfo> {
+  const raw = await readLimitedBodyText(upstream.body, MAX_ERROR_BYTES, signal);
+  if (!raw.trim()) return {};
+  try {
+    return parseUpstreamErrorPayload(JSON.parse(raw), apiKey);
+  } catch {
+    return {};
+  }
 }
 
 function isNonRetryable429(info: UpstreamErrorInfo): boolean {
@@ -279,6 +291,23 @@ export async function startCodexChatCompletionsProxy(options: {
         },
         extra?.headers,
       );
+    const failUpstream = (
+      status: number,
+      prefix: string,
+      upstreamError: UpstreamErrorInfo,
+      upstreamHeaders: Record<string, string>,
+    ) =>
+      fail(
+        status,
+        upstreamError.message
+          ? `${prefix} (${status}): ${upstreamError.message}`
+          : `${prefix} (${status}).`,
+        {
+          ...(upstreamError.type ? { type: upstreamError.type } : {}),
+          ...(upstreamError.code ? { code: upstreamError.code } : {}),
+          headers: upstreamHeaders,
+        },
+      );
     let streamResponseId: string | undefined;
     try {
       if (request.headers.authorization !== `Bearer ${token}`) {
@@ -294,17 +323,12 @@ export async function startCodexChatCompletionsProxy(options: {
         const upstream = await fetch(`${endpoint}/models`, { headers, signal, redirect: "error" });
         if (!upstream.ok) {
           const upstreamHeaders = pickForwardedErrorHeaders(upstream.headers, options.apiKey);
-          const upstreamError = await readUpstreamError(upstream, options.apiKey);
-          fail(
+          const upstreamError = await readUpstreamError(upstream, options.apiKey, signal);
+          failUpstream(
             upstream.status,
-            upstreamError.message
-              ? `Upstream model listing failed (${upstream.status}): ${upstreamError.message}`
-              : `Upstream model listing failed (${upstream.status}).`,
-            {
-              ...(upstreamError.type ? { type: upstreamError.type } : {}),
-              ...(upstreamError.code ? { code: upstreamError.code } : {}),
-              headers: upstreamHeaders,
-            },
+            "Upstream model listing failed",
+            upstreamError,
+            upstreamHeaders,
           );
           return;
         }
@@ -378,7 +402,7 @@ export async function startCodexChatCompletionsProxy(options: {
         }
         failureStatus = candidate.status;
         failureHeaders = pickForwardedErrorHeaders(candidate.headers, options.apiKey);
-        failureError = await readUpstreamError(candidate, options.apiKey);
+        failureError = await readUpstreamError(candidate, options.apiKey, signal);
         if (
           candidate.status !== 429 ||
           attempt >= maxRateLimitRetries ||
@@ -402,24 +426,16 @@ export async function startCodexChatCompletionsProxy(options: {
           delayMs = Math.min(jitteredMs, remainingBudget);
           if (delayMs <= 0) break;
         }
-        rateLimitCooldownUntil = Math.max(
-          rateLimitCooldownUntil,
-          currentNow + Math.min(delayMs, maxDelayMs),
-        );
+        rateLimitCooldownUntil = Math.max(rateLimitCooldownUntil, currentNow + delayMs);
         await sleep(delayMs, signal);
         waitedMs += delayMs;
       }
       if (!upstream) {
-        fail(
+        failUpstream(
           failureStatus,
-          failureError.message
-            ? `Upstream Chat Completions request failed (${failureStatus}): ${failureError.message}`
-            : `Upstream Chat Completions request failed (${failureStatus}).`,
-          {
-            ...(failureError.type ? { type: failureError.type } : {}),
-            ...(failureError.code ? { code: failureError.code } : {}),
-            headers: failureHeaders,
-          },
+          "Upstream Chat Completions request failed",
+          failureError,
+          failureHeaders,
         );
         return;
       }
@@ -599,28 +615,13 @@ async function translateStream(
     if (!trimmed) return false;
     if (trimmed === "[DONE]") return true;
     const raw: unknown = JSON.parse(trimmed);
-    if (
-      isRecord(raw) &&
-      isRecord(raw.error) &&
-      (!Array.isArray(raw.choices) || raw.choices.length === 0)
-    ) {
-      const rawMessage = typeof raw.error.message === "string" ? raw.error.message : undefined;
-      const scrubbed = rawMessage ? scrubUpstreamText(rawMessage, apiKey) : "";
-      const rawCode =
-        typeof raw.error.code === "string"
-          ? raw.error.code.trim()
-          : typeof raw.error.code === "number"
-            ? String(raw.error.code)
-            : undefined;
-      const code =
-        rawCode && SAFE_ERROR_TOKEN.test(rawCode) && !containsSecret(rawCode, apiKey)
-          ? rawCode
-          : "server_error";
+    if (isRecord(raw) && raw.error != null) {
+      const parsedError = parseUpstreamErrorPayload(raw, apiKey);
       const error: UpstreamStreamError = {
         _tag: "UpstreamStreamError",
-        code,
-        message: scrubbed
-          ? `Upstream Chat Completions stream failed: ${scrubbed}`
+        code: parsedError.code ?? "server_error",
+        message: parsedError.message
+          ? `Upstream Chat Completions stream failed: ${parsedError.message}`
           : "Upstream Chat Completions stream failed.",
       };
       throw error;

@@ -245,8 +245,17 @@ it("retries transient 429 responses using Retry-After and backoff, and shares co
     if (attempts === 2) {
       response.writeHead(429, {
         "content-type": "application/json",
+        // HTTP-date 20s ahead of fake clock at 1_003_000ms (exceeds maxDelayMs=16s, fits maxTotalWaitMs=30s).
+        "retry-after": "Thu, 01 Jan 1970 00:17:03 GMT",
       });
       response.end(JSON.stringify({ error: { message: "Still busy" } }));
+      return;
+    }
+    if (attempts === 3) {
+      response.writeHead(429, {
+        "content-type": "application/json",
+      });
+      response.end(JSON.stringify({ error: { message: "No Retry-After" } }));
       return;
     }
     response.writeHead(200, { "content-type": "application/json" });
@@ -287,23 +296,23 @@ it("retries transient 429 responses using Retry-After and backoff, and shares co
     });
     expect(recovered.status).toBe(200);
     expect(await recovered.json()).toMatchObject({
-      id: "chatcmpl_3",
+      id: "chatcmpl_4",
       status: "completed",
       output: [{ type: "message", content: [{ type: "output_text", text: "recovered" }] }],
     });
-    expect(attempts).toBe(3);
-    // First 429 honors Retry-After: 3s; second 429 uses exponential backoff for attempt 1 (4s).
-    expect(sleeps).toEqual([3_000, 4_000]);
+    expect(attempts).toBe(4);
+    // Attempt 0: Retry-After 3s; attempt 1: HTTP-date 20s (> maxDelayMs=16s); attempt 2: remaining budget 7s.
+    expect(sleeps).toEqual([3_000, 20_000, 7_000]);
 
-    // Roll back the fake clock inside the active cooldown window and confirm a new request waits.
-    currentNow -= 1_500;
+    // Roll back into the 20s Retry-After cooldown window (18s before its expiry) to verify it was not clamped to 16s.
+    currentNow = 1_003_000 + 2_000;
     const afterCooldown = await fetch(`${proxy.baseUrl}/responses`, {
       method: "POST",
       headers: { authorization: `Bearer ${proxy.token}`, "content-type": "application/json" },
       body: JSON.stringify({ model: "deepseek-v4.1-flash", stream: false, input: "next" }),
     });
     expect(afterCooldown.status).toBe(200);
-    expect(sleeps).toEqual([3_000, 4_000, 1_500]);
+    expect(sleeps).toEqual([3_000, 20_000, 7_000, 25_000]);
   } finally {
     await proxy.close();
   }
@@ -318,6 +327,22 @@ it("forwards rate-limit headers, scrubs secrets, skips non-retryable or over-bud
     for await (const _chunk of request) {
       // Drain request body before responding.
     }
+    if (request.url === "/v1/models") {
+      response.writeHead(429, {
+        "content-type": "application/json",
+        "retry-after": "60",
+        "m-traceid": "trace-models-1",
+      });
+      response.end(
+        JSON.stringify({
+          error: {
+            message: "Model list rate limited for secret-api-key",
+            code: "rate_limit_exceeded",
+          },
+        }),
+      );
+      return;
+    }
     upstreamAttempts += 1;
     if (scenario === "over-budget") {
       response.writeHead(429, {
@@ -325,6 +350,7 @@ it("forwards rate-limit headers, scrubs secrets, skips non-retryable or over-bud
         "retry-after": "120",
         "x-ratelimit-remaining-requests": "0",
         "m-traceid": "trace-abc-123",
+        "x-request-id": "bad-\u00e9-header",
         "set-cookie": "session=secret-cookie",
       });
       response.end(
@@ -399,7 +425,22 @@ it("forwards rate-limit headers, scrubs secrets, skips non-retryable or over-bud
     expect(overBudget.headers.get("retry-after")).toBe("120");
     expect(overBudget.headers.get("x-ratelimit-remaining-requests")).toBe("0");
     expect(overBudget.headers.get("m-traceid")).toBe("trace-abc-123");
+    expect(overBudget.headers.get("x-request-id")).toBeNull();
     expect(overBudget.headers.get("set-cookie")).toBeNull();
+
+    const modelsRejected = await fetch(`${proxy.baseUrl}/models`, {
+      headers: { authorization: `Bearer ${proxy.token}` },
+    });
+    expect(modelsRejected.status).toBe(429);
+    expect(modelsRejected.headers.get("retry-after")).toBe("60");
+    expect(modelsRejected.headers.get("m-traceid")).toBe("trace-models-1");
+    expect(await modelsRejected.json()).toEqual({
+      error: {
+        message: "Upstream model listing failed (429): Model list rate limited for [REDACTED]",
+        type: "rate_limit_error",
+        code: "rate_limit_exceeded",
+      },
+    });
     const overBudgetBody = (await overBudget.json()) as {
       error: { message: string; type: string; code?: string };
     };
@@ -450,7 +491,8 @@ it("forwards rate-limit headers, scrubs secrets, skips non-retryable or over-bud
 });
 
 it("handles nullable SSE chunks, multi-chunk reused tool indexes, malformed function args, and mid-stream errors", async () => {
-  let scenario: "quirky-tools" | "stream-error" = "quirky-tools";
+  let scenario: "quirky-tools" | "stream-error" | "string-error" | "unknown-object" =
+    "quirky-tools";
   const upstream = NodeHttp.createServer(async (request, response) => {
     for await (const _chunk of request) {
       // Drain request body before responding.
@@ -463,6 +505,17 @@ it("handles nullable SSE chunks, multi-chunk reused tool indexes, malformed func
       response.end(
         `data: ${JSON.stringify({ error: { message: "Backend limit on secret-api-key", code: "rate_limit_exceeded" } })}\n\n`,
       );
+      return;
+    }
+    if (scenario === "string-error") {
+      response.write(
+        `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content: "hi" }, finish_reason: "stop" }] })}\n\n`,
+      );
+      response.end(`data: ${JSON.stringify({ error: "Overloaded for secret-api-key" })}\n\n`);
+      return;
+    }
+    if (scenario === "unknown-object") {
+      response.end(`data: ${JSON.stringify({ status: 429, msg: "busy" })}\n\n`);
       return;
     }
     // Empty keep-alive data frame + nullable id/index + reused index 0 across multi-chunk calls.
@@ -642,6 +695,48 @@ it("handles nullable SSE chunks, multi-chunk reused tool indexes, malformed func
         error: {
           code: "rate_limit_exceeded",
           message: "Upstream Chat Completions stream failed: Backend limit on [REDACTED]",
+        },
+      },
+    });
+
+    scenario = "string-error";
+    const stringErrRes = await fetch(`${proxy.baseUrl}/responses`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${proxy.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash", stream: true, input: "hi" }),
+    });
+    const stringErrFrames = (await stringErrRes.text())
+      .split("\n\n")
+      .filter(Boolean)
+      .map((frame) => JSON.parse(frame.split("\ndata: ")[1]!));
+    expect(stringErrFrames.at(-1)).toMatchObject({
+      type: "response.failed",
+      response: {
+        status: "failed",
+        error: {
+          code: "server_error",
+          message: "Upstream Chat Completions stream failed: Overloaded for [REDACTED]",
+        },
+      },
+    });
+
+    scenario = "unknown-object";
+    const unknownRes = await fetch(`${proxy.baseUrl}/responses`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${proxy.token}`, "content-type": "application/json" },
+      body: JSON.stringify({ model: "deepseek-v4.1-flash", stream: true, input: "hi" }),
+    });
+    const unknownFrames = (await unknownRes.text())
+      .split("\n\n")
+      .filter(Boolean)
+      .map((frame) => JSON.parse(frame.split("\ndata: ")[1]!));
+    expect(unknownFrames.at(-1)).toMatchObject({
+      type: "response.failed",
+      response: {
+        status: "failed",
+        error: {
+          code: "server_error",
+          message: "Unsupported or malformed protocol payload.",
         },
       },
     });
