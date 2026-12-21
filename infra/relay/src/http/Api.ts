@@ -212,6 +212,8 @@ const relayRequestDeadline = <E, R>(
     ),
   );
 
+const PRIVATE_REQUEST_HEADER =
+  /^(user-agent|cf-connecting-ip|cf-connecting-ipv6|cf-pseudo-ipv4|x-forwarded-for|x-real-ip|true-client-ip|forwarded)$/i;
 const SENDER_TRACE_HEADER = /^(traceparent|tracestate|b3|x-b3-.*)$/i;
 
 // Where the request entered Cloudflare's network. The Worker runs near its
@@ -248,7 +250,7 @@ const traceRelayHttpRequest = Effect.fnUntraced(function* <E, R>(
     headers: Headers.removeMany(
       request.headers,
       Object.keys(request.headers).filter(
-        (name) => name.toLowerCase() === "user-agent" || (isHook && SENDER_TRACE_HEADER.test(name)),
+        (name) => PRIVATE_REQUEST_HEADER.test(name) || (isHook && SENDER_TRACE_HEADER.test(name)),
       ),
     ),
     ...(isHook ? { url: redactRelayHookUrl(request.url) } : {}),
@@ -995,6 +997,7 @@ export const layerHostEnrollmentApi = HttpApiBuilder.group(
               return yield* new HostRequests.HostRequestRateLimited({});
             }
             return yield* hostRequests.create({
+              clientIp,
               proof: payload.proof,
               observed: yield* observedHostNetwork,
             });

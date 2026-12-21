@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  EnvironmentId,
   EventId,
   MessageId,
   NodeId,
@@ -31,7 +32,7 @@ import * as McpClientOAuth from "../mcp/McpClientOAuth.ts";
 import * as McpGateway from "../mcp/McpGateway.ts";
 import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import { agentTools } from "../mcp/resolveAgentTools.ts";
-import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "../orchestration-v2/ProviderSessionManager.ts";
@@ -218,6 +219,8 @@ const withHarness = <A, E>(
     readonly t3CantSignIn?: boolean;
     /** T3 refused where the server sends its sign-in. */
     readonly untrusted?: boolean;
+    /** Fails the second T3 start attempt as untrusted to exercise retry overlap. */
+    readonly untrustedAfterFirst?: boolean;
     /** Settings no longer have the server the route was recorded for. */
     readonly removed?: boolean;
     /** The thread's session already reaches the server through the gateway. */
@@ -240,6 +243,7 @@ const withHarness = <A, E>(
   }) => Effect.Effect<A, E>,
 ) => {
   let releasedCount = 0;
+  let startCount = 0;
   let holdsToken = options.routed === true;
   const calls = {
     t3Completed: [] as Array<string>,
@@ -293,18 +297,21 @@ const withHarness = <A, E>(
   const layerOAuth = Layer.succeed(
     McpClientOAuth.McpClientOAuth,
     McpClientOAuth.McpClientOAuth.of({
-      start: (server) =>
-        options.t3CantSignIn || options.untrusted
+      start: (server) => {
+        startCount += 1;
+        const untrusted = options.untrusted || (options.untrustedAfterFirst && startCount > 1);
+        return options.t3CantSignIn || untrusted
           ? Effect.fail(
               new McpClientOAuth.McpClientOAuthError({
                 server: server.name,
-                detail: options.untrusted
+                detail: untrusted
                   ? "logs sends its sign-in to a server it doesn't trust."
                   : "logs doesn't offer an OAuth sign-in.",
-                ...(options.untrusted ? { untrusted: true } : {}),
+                ...(untrusted ? { untrusted: true } : {}),
               }),
             )
-          : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" }),
+          : Effect.succeed({ authorizationUrl: "https://logs.example/authorize" });
+      },
       complete: (_server, callbackUrl) =>
         Effect.sync(() => {
           holdsToken = true;
@@ -429,12 +436,26 @@ it.effect("keeps the agent's own sign-in when Labs is off or T3 can't sign the s
 );
 
 it.effect("finishes a sign-in only with the owner that started it", () =>
-  // Without a T3 start, a pasted address goes to the agent, never to T3's OAuth.
+  // Without an active start, a pasted address goes to neither T3's OAuth nor the agent.
   withHarness({ enabled: true }, ({ service, calls }) =>
     Effect.gen(function* () {
-      yield* service.complete({ ...input, callbackUrl });
+      const error = yield* Effect.flip(service.complete({ ...input, callbackUrl }));
+      assert.strictEqual(error.detail, "Start the sign-in to logs again.");
       assert.deepStrictEqual(calls.t3Completed, []);
-      assert.deepStrictEqual(calls.native, ["complete"]);
+      assert.deepStrictEqual(calls.native, []);
+    }),
+  ),
+);
+
+it.effect("keeps the active T3 sign-in owner when a second start fails", () =>
+  withHarness({ enabled: true, untrustedAfterFirst: true }, ({ service, calls }) =>
+    Effect.gen(function* () {
+      yield* service.start(input);
+      const retryError = yield* Effect.flip(service.start(input));
+      assert.include(retryError.detail, "doesn't trust");
+      yield* service.complete({ ...input, callbackUrl });
+      assert.deepStrictEqual(calls.t3Completed, [callbackUrl]);
+      assert.deepStrictEqual(calls.native, []);
     }),
   ),
 );
@@ -504,6 +525,7 @@ const withToolsHarness = <A, E, R = never>(
   },
   body: (input: {
     readonly service: McpSignIn.McpSignIn["Service"];
+    readonly mcpSessions: McpProviderSessions.McpProviderSessions["Service"];
     readonly calls: {
       readonly serverChanged: Array<string>;
       readonly signedOut: Array<ResolvedMcpServer>;
@@ -625,10 +647,11 @@ const withToolsHarness = <A, E, R = never>(
       ),
     ),
   );
+  const layerSessions = McpProviderSessions.layer;
   const layerSignIn = Layer.fresh(McpSignIn.layer).pipe(
     Layer.provide(
       Layer.mergeAll(
-        McpProviderSessions.layer,
+        layerSessions,
         layerNotices,
         layerGateway,
         layerOAuth,
@@ -637,11 +660,12 @@ const withToolsHarness = <A, E, R = never>(
       ),
     ),
   );
-  const layerAll = Layer.mergeAll(layerCore, layerSignIn);
+  const layerAll = Layer.mergeAll(layerCore, layerSessions, layerSignIn);
   return Effect.gen(function* () {
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     yield* seedThread({ id: threadId, providerThreadId, runningRun: true });
     const service = yield* McpSignIn.McpSignIn;
+    const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
     const readNotices = projections
       .getThreadRecords(threadId, ["turnItems"], { turnItemTypes: ["system_notice"] })
       .pipe(
@@ -654,7 +678,7 @@ const withToolsHarness = <A, E, R = never>(
         ),
         Effect.orDie,
       );
-    return yield* body({ service, calls, readNotices });
+    return yield* body({ service, mcpSessions, calls, readNotices });
   }).pipe(Effect.provide(layerAll));
 };
 
@@ -1007,3 +1031,102 @@ it.effect("signs out a grant a project's server at the same address can't use", 
       }),
   );
 });
+
+it.effect("signing into an environment server from Settings clears its startup failure", () => {
+  const logsServer = {
+    name: McpServerName.make("logs"),
+    transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+  };
+  return withToolsHarness(true, {}, ({ service, mcpSessions }) =>
+    Effect.gen(function* () {
+      yield* mcpSessions.set({
+        environmentId: EnvironmentId.make("env-test"),
+        threadId,
+        providerSessionId: "session-env",
+        providerInstanceId: claude,
+        endpoint: "http://127.0.0.1/mcp",
+        authorizationHeader: "Bearer test",
+        browserToolsAvailable: false,
+        tools: { servers: [logsServer], disabledSkills: [], fingerprint: "fp-env" },
+      });
+      yield* mcpSessions.reportStartup(threadId, claude, "logs", { canDisable: false });
+      assert.strictEqual((yield* mcpSessions.startupFailures).length, 1);
+
+      yield* service.gatewaySignInStart({ server: McpServerName.make("logs") });
+      yield* service.gatewaySignInComplete({ server: McpServerName.make("logs"), callbackUrl });
+
+      assert.deepStrictEqual(yield* mcpSessions.startupFailures, []);
+    }),
+  );
+});
+
+it.effect(
+  "signing into a project's own server from Settings clears its startup failure and keeps an environment server's failure",
+  () => {
+    const project = ProjectId.make("project-a");
+    const envLogs = {
+      name: McpServerName.make("logs"),
+      transport: { type: "http" as const, url: "https://logs.example/mcp", headers: [] },
+    };
+    const projectLogs = {
+      name: McpServerName.make("logs"),
+      transport: { type: "http" as const, url: "https://project.example/mcp", headers: [] },
+    };
+    return withToolsHarness(
+      true,
+      {
+        projectSettingsOverrides: {
+          [project]: {
+            mcpServers: {
+              logs: { enabled: true, transport: projectLogs.transport },
+            },
+          },
+        },
+      },
+      ({ service, mcpSessions }) =>
+        Effect.gen(function* () {
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("env-test"),
+            threadId,
+            providerSessionId: "session-project",
+            providerInstanceId: claude,
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+            tools: { servers: [projectLogs], disabledSkills: [], fingerprint: "fp-project" },
+            mcpProject: { id: project, servers: new Set(["logs"]) },
+          });
+          yield* mcpSessions.set({
+            environmentId: EnvironmentId.make("env-test"),
+            threadId: otherThreadId,
+            providerSessionId: "session-env",
+            providerInstanceId: claude,
+            endpoint: "http://127.0.0.1/mcp",
+            authorizationHeader: "Bearer test",
+            browserToolsAvailable: false,
+            tools: { servers: [envLogs], disabledSkills: [], fingerprint: "fp-env" },
+          });
+          yield* mcpSessions.reportStartup(threadId, claude, "logs", { canDisable: false });
+          yield* mcpSessions.reportStartup(otherThreadId, claude, "logs", { canDisable: false });
+
+          yield* service.gatewaySignInStart({
+            server: McpServerName.make("logs"),
+            projectId: project,
+          });
+          yield* service.gatewaySignInComplete({
+            server: McpServerName.make("logs"),
+            projectId: project,
+            callbackUrl,
+          });
+
+          assert.deepStrictEqual(
+            (yield* mcpSessions.startupFailures).map((failure) => ({
+              definedBy: failure.definedBy,
+              projectId: failure.projectId,
+            })),
+            [{ definedBy: "settings", projectId: null }],
+          );
+        }),
+    );
+  },
+);

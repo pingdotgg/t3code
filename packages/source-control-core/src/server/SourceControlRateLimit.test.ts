@@ -13,6 +13,7 @@ it("parses Retry-After seconds and HTTP dates", () => {
     SourceControlRateLimit.retryAtFromHeader("Thu, 01 Jan 1970 00:02:01 GMT", 1_000),
     121_000,
   );
+  assert.isUndefined(SourceControlRateLimit.retryAtFromHeader("0", 1_000));
   assert.isUndefined(SourceControlRateLimit.retryAtFromHeader("later", 1_000));
 });
 
