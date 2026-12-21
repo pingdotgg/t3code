@@ -114,12 +114,13 @@ const RELAY_RESTART_BACKOFF_MAX_MS = 60_000;
 // Newly created tunnels can fail authorization briefly while Cloudflare propagates their token.
 const TUNNEL_AUTHORIZATION_FAILURES_BEFORE_RECOVERY = 4;
 // Unknown rejection wording can leave a dead tunnel unconnected; periodically request recovery.
-const CONNECTOR_REGISTRATION_TIMEOUT = Duration.minutes(3);
+const CONNECTOR_REGISTRATION_TIMEOUT = Duration.seconds(30);
 // cloudflared resolves edges only at startup and can keep dialing stale addresses after a network change.
-const CONNECTOR_READINESS_INTERVAL = Duration.seconds(30);
+// Three 10 s checks restart a dead tunnel in about 30 s; the doubling threshold caps at 5 min between restarts.
+const CONNECTOR_READINESS_INTERVAL = Duration.seconds(10);
 const CONNECTOR_READINESS_REQUEST_TIMEOUT = Duration.seconds(5);
-const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 6;
-const CONNECTOR_NOT_READY_CHECKS_MAX = 60;
+const CONNECTOR_NOT_READY_CHECKS_BEFORE_RESTART = 3;
+const CONNECTOR_NOT_READY_CHECKS_MAX = 30;
 // cloudflared stuck on a dead HTTP/2 socket can ignore SIGTERM for minutes.
 const RELAY_CLIENT_FORCE_KILL_AFTER = Duration.seconds(5);
 const RELAY_CLIENT_METRICS_LINE = /\bStarting metrics server on (127\.0\.0\.1:\d+)\/metrics\b/u;

@@ -582,6 +582,33 @@ describe("CloudManagedEndpointRuntime", () => {
     }),
   );
 
+  it.effect("restarts a connector that stays not ready for three checks", () =>
+    Effect.gen(function* () {
+      const httpClient = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }))),
+      );
+      const fixture = yield* makeTransportSpawner();
+      const runtime = yield* buildCloudManagedEndpointRuntime(
+        fixture.spawner,
+        layerRelayClientAvailable,
+        httpClient,
+      );
+      yield* runtime.applyConfig(tunnelConfig);
+      expect(yield* Queue.take(fixture.started)).toBe(0);
+      yield* fixture.observe(
+        runtime,
+        0,
+        "2026-10-16T20:30:00Z INF Starting metrics server on 127.0.0.1:20241/metrics\n",
+      );
+
+      yield* TestClock.adjust(Duration.seconds(20));
+      expect(fixture.killed).toEqual([]);
+      yield* TestClock.adjust(Duration.seconds(10));
+      expect(fixture.killed).toContain(800);
+      expect(yield* Queue.take(fixture.started)).toBe(1);
+    }),
+  );
+
   // Collects each output line the observer logged, so the TestClock moves only between lines.
   const withObservedOutput = <A, E, R>(
     body: (observed: Queue.Queue<unknown>) => Effect.Effect<A, E, R>,
