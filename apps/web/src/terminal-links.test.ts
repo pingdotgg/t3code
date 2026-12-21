@@ -698,7 +698,7 @@ describe("extractTerminalLinks", () => {
       "my dir/t.rb:1:1",
     ],
     [
-      "my dir/t.rb:2:3: W: [Correctable] Lint/UselessAssignment: Useless assignment to variable - x.",
+      "my dir/t.rb:2:3: W: Lint/UselessAssignment: Useless assignment to variable - x.",
       "my dir/t.rb:2:3",
     ],
     [
