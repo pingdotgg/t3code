@@ -419,16 +419,16 @@ describe("resolveThreadDetailsUsageSelection", () => {
     ).toEqual({ providerInstanceId: claude1, model: "claude-opus-4-6" });
   });
 
-  it("uses the thread's bound instance when its explicit pick is the same instance", () => {
+  it("uses the composer model when the same instance is explicitly picked with another model", () => {
     expect(
       resolveThreadDetailsUsageSelection({
         activeProviderInstanceId: claude2,
-        activeUsageModel: "claude-opus-4-6",
-        composerSelection: selection(claude2, "claude-opus-4-6"),
+        activeUsageModel: "claude-opus-4-7",
+        composerSelection: selection(claude2, "claude-opus-4-7"),
         runtimeProviderInstanceId: claude2,
         threadSelection: selection(claude2, "claude-opus-4-6"),
       }),
-    ).toEqual({ providerInstanceId: claude2, model: "claude-opus-4-6" });
+    ).toEqual({ providerInstanceId: claude2, model: "claude-opus-4-7" });
   });
 
   it("keeps the composer pick's usage when an explicit pick is a provider switch", () => {

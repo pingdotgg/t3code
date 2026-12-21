@@ -650,9 +650,11 @@ export function resolveThreadDetailsUsageSelection(input: {
   return {
     providerInstanceId,
     model:
-      input.threadSelection?.instanceId === providerInstanceId
-        ? input.threadSelection.model
-        : input.activeUsageModel,
+      input.composerSelection?.instanceId === providerInstanceId
+        ? input.composerSelection.model
+        : input.threadSelection?.instanceId === providerInstanceId
+          ? input.threadSelection.model
+          : input.activeUsageModel,
   };
 }
 
