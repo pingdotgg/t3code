@@ -284,12 +284,12 @@ const make = Effect.gen(function* () {
       }
     }
     const missingProjectBase =
-      projectIsRepository &&
       input.baseRef === undefined &&
       settings.defaultWorktreeBaseBranch !== null &&
       !startedFromOrigin &&
       !localBranchNames.includes(stripLocalBranchPrefix(baseRef)) &&
-      (startFromOrigin ||
+      (!projectIsRepository ||
+        startFromOrigin ||
         baseRef.startsWith("refs/heads/") ||
         !(yield* gitWorkflow
           .hasCommit({ cwd: projectCwd, refName: `refs/remotes/${baseRef}` })

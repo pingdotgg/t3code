@@ -541,17 +541,33 @@ const make = Effect.gen(function* () {
       projectId: project.id,
       repositories: strategy.repositories,
     });
-    // Each repository of a plain project folder starts from its own default branch.
-    if (taskPlan !== null && !taskPlan.projectIsRepository) return;
     const { baseRef, branch } = strategy;
-    // A cached tracking ref can outlive the remote branch. Only an exact local branch lets
-    // a configured remote base skip the fetch before the caller gives up its draft.
-    const needsFreshBase =
-      strategy.startFromOrigin === true &&
+    const plainFolder = taskPlan?.projectIsRepository === false;
+    const configuredBase =
+      (plainFolder || strategy.startFromOrigin === true) &&
       (yield* projectSettings(project.id).pipe(
         Effect.map((settings) => settings.defaultWorktreeBaseBranch === baseRef),
         Effect.orElseSucceed(() => false),
       ));
+    const checkSelectedBase = Effect.fnUntraced(function* () {
+      const available = yield* taskFolders
+        .hasBaseBranch(taskPlan, baseRef, strategy.startFromOrigin === true)
+        .pipe(Effect.orElseSucceed(() => true));
+      if (!available)
+        return yield* new ThreadLaunchBaseRefError({
+          projectId: project.id,
+          projectTitle: project.title,
+          workspaceRoot: cwd,
+          baseRef,
+        });
+    });
+    if (plainFolder) {
+      if (configuredBase) yield* checkSelectedBase();
+      return;
+    }
+    // A cached tracking ref can outlive the remote branch. Only an exact local branch lets
+    // a configured remote base skip the fetch before the caller gives up its draft.
+    const needsFreshBase = configuredBase && strategy.startFromOrigin === true;
     // Errors keep their order below: missing repository, then base ref, then branch exists or conflicts.
     const [repositoryRoot, hasBaseCommit, localBranches] = yield* Effect.all(
       [
@@ -588,20 +604,9 @@ const make = Effect.gen(function* () {
       if (yield* git.hasRefNamed({ cwd, refName: baseRef })) return true;
       return !(yield* git.hasCommit({ cwd, refName: "HEAD" }));
     });
-    // A selected repository with the base starts there; the project folder falls back to its default branch.
-    const baseResolves =
-      hasBaseCommit ||
-      (yield* resolvesAtRoot().pipe(Effect.orElseSucceed(() => true))) ||
-      (yield* taskFolders
-        .hasBaseBranch(taskPlan, baseRef, strategy.startFromOrigin === true)
-        .pipe(Effect.orElseSucceed(() => true)));
-    if (!baseResolves)
-      return yield* new ThreadLaunchBaseRefError({
-        projectId: project.id,
-        projectTitle: project.title,
-        workspaceRoot: project.workspaceRoot,
-        baseRef,
-      });
+    if (!hasBaseCommit && !(yield* resolvesAtRoot().pipe(Effect.orElseSucceed(() => true)))) {
+      yield* checkSelectedBase();
+    }
     if (branch === undefined) return;
     if (localBranches.includes(branch))
       return yield* new ThreadLaunchBranchExistsError({
@@ -893,36 +898,36 @@ const make = Effect.gen(function* () {
         if (shouldFetch) yield* setupTracker.stageStatus(threadId, "fetch", "done");
         const fail = mapError(input, "provision-worktree", threadId);
         const configuredBase =
-          projectIsRepository &&
           !scheduled &&
           !fetchedBase &&
           requestedBaseRef ===
             (yield* projectSettings(project.id).pipe(Effect.mapError(fail)))
               .defaultWorktreeBaseBranch;
         const projectHasBase =
-          !projectIsRepository ||
           fetchedBase ||
-          (yield* hasLocalBase(
-            project.workspaceRoot,
-            startRef,
-            configuredBase && startFromOrigin,
-          ).pipe(Effect.mapError(fail)));
-        if (!projectHasBase) {
-          if (
-            configuredBase &&
-            !(yield* taskFolders
-              .hasBaseBranch(taskPlan, requestedBaseRef, startFromOrigin)
-              .pipe(Effect.mapError(fail)))
-          ) {
-            return yield* fail(
-              new ThreadLaunchBaseRefError({
-                projectId: project.id,
-                projectTitle: project.title,
-                workspaceRoot: project.workspaceRoot,
-                baseRef: requestedBaseRef,
-              }),
-            );
-          }
+          (projectIsRepository &&
+            (yield* hasLocalBase(
+              project.workspaceRoot,
+              startRef,
+              configuredBase && startFromOrigin,
+            ).pipe(Effect.mapError(fail))));
+        if (
+          !projectHasBase &&
+          configuredBase &&
+          !(yield* taskFolders
+            .hasBaseBranch(taskPlan, requestedBaseRef, startFromOrigin)
+            .pipe(Effect.mapError(fail)))
+        ) {
+          return yield* fail(
+            new ThreadLaunchBaseRefError({
+              projectId: project.id,
+              projectTitle: project.title,
+              workspaceRoot: project.workspaceRoot,
+              baseRef: requestedBaseRef,
+            }),
+          );
+        }
+        if (projectIsRepository && !projectHasBase) {
           const remoteName =
             remote?.remoteName ??
             (yield* git
@@ -2080,16 +2085,15 @@ const make = Effect.gen(function* () {
       const { baseRef, plainProjectBaseRef, ...worktree } = strategy;
       const hasSelectedRepositories = (worktree.repositories?.length ?? 0) > 0;
       if (baseRef !== undefined && hasSelectedRepositories) return { ...worktree, baseRef };
-      if (yield* isNonGitProject(input.projectId)) {
-        if (!hasSelectedRepositories) {
-          const taskPlan = yield* taskFolders
-            .plan({ projectId: input.projectId })
-            .pipe(Effect.orElseSucceed(() => undefined));
-          if (taskPlan === null) return { type: "root" };
-        }
-        return { ...worktree, baseRef: baseRef ?? plainProjectBaseRef ?? "HEAD" };
+      const plainFolder = yield* isNonGitProject(input.projectId);
+      if (plainFolder && !hasSelectedRepositories) {
+        const taskPlan = yield* taskFolders
+          .plan({ projectId: input.projectId })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        if (taskPlan === null) return { type: "root" };
       }
-      if (baseRef !== undefined) return { ...worktree, baseRef };
+      const selected = baseRef ?? (plainFolder ? plainProjectBaseRef : undefined);
+      if (selected !== undefined) return { ...worktree, baseRef: selected };
       if (input.commandId !== undefined) {
         const receipt = yield* receipts
           .getByCommandId(
@@ -2109,8 +2113,10 @@ const make = Effect.gen(function* () {
       const settings = yield* projectSettings(input.projectId).pipe(
         Effect.orElseSucceed(() => null),
       );
-      if (settings?.defaultWorktreeBaseBranch == null)
+      if (settings?.defaultWorktreeBaseBranch == null) {
+        if (plainFolder) return { ...worktree, baseRef: "HEAD" };
         return yield* new ThreadLaunchBaseRefRequiredError();
+      }
       return {
         ...worktree,
         baseRef: settings.defaultWorktreeBaseBranch,

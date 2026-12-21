@@ -427,6 +427,39 @@ it.live("starts from a project base that only a selected repository has", () =>
   ),
 );
 
+it.live("a configured base in a plain folder must exist in a selected repository", () =>
+  withGitRepo("launch-plain-base-", ({ tmp, repo, git }) => {
+    const fixture = makeLaunchFixture({
+      workspaceRoot: tmp,
+      trackedFolders: [{ path: repo, name: "repo" }],
+      serverSettings: {
+        projectSettingsOverrides: { [projectId]: { defaultWorktreeBaseBranch: "release" } },
+      },
+    });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const workspace = yield* launches.resolveClientWorkspaceStrategy({
+        projectId,
+        workspaceStrategy: {
+          type: "worktree",
+          repositories: [{ path: repo }],
+          startFromOrigin: false,
+        },
+      });
+      const check = launches.checkWorktreeBase({ projectId, workspaceStrategy: workspace });
+      assert.equal((yield* Effect.flip(check))._tag, "ThreadLaunchBaseRefError");
+      const launched = yield* launches.launch(
+        launchInput({ command: "command:plain-missing-base", message: "Start", workspace }),
+      );
+      const settled = yield* preparationSettled(launched.threadId);
+      assert.equal(settled.runs[0]?.status, "failed");
+      assert.isNull(settled.thread.worktreePath);
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["branch", "release"] });
+      yield* check;
+    }).pipe(Effect.provide(fixture.layer));
+  }),
+);
+
 it.live("a deleted project base cannot start a worktree from a stale remote ref or from HEAD", () =>
   withGitRepo("launch-project-base-", ({ repo, git }) =>
     Effect.gen(function* () {
