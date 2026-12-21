@@ -576,7 +576,7 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         }),
         options: {
           cwd,
-          env: { HOME: cwd },
+          env: { HOME: cwd, NO_AUTH: "1", DISABLE_AUTH: "true" },
           sessionId: "test-session",
           model: "test",
           tools: [],
@@ -8313,10 +8313,13 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
     { rescheduled: true, firedAfter: "60 seconds" },
     { rescheduled: false, firedAfter: "30 seconds" },
   ] as const)(
-    "ScheduleWakeup holds across user turns and releases when fired unless rescheduled (rescheduled=$rescheduled, after=$firedAfter)",
+    "ScheduleWakeup survives an MCP gateway shutdown until it fires or reschedules (rescheduled=$rescheduled, after=$firedAfter)",
     ({ rescheduled, firedAfter }) =>
       Effect.gen(function* () {
-        const h = yield* makeClaudeHarness();
+        let gatewayEnabled = true;
+        const h = yield* makeClaudeHarness({
+          query: { mcp: { lostStdioRoute: () => !gatewayEnabled } },
+        });
         yield* startScheduleWakeupTurn(h);
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
@@ -8330,11 +8333,21 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.isTrue(backgroundWorkHoldsCompletion(h.publishedRoster()));
         assert.isTrue(yield* h.hasPendingBackgroundWork);
 
+        gatewayEnabled = false;
+        const refused = yield* h
+          .startTurn("Read my files.", { providerTurnOrdinal: 3 })
+          .pipe(Effect.flip);
+        assert.instanceOf(
+          refused.cause,
+          ClaudeAdapter.ClaudeBackgroundWorkBlocksQueryReplacementError,
+        );
+        assert.equal(h.claude.closeCount(), 0);
+
         yield* TestClock.adjust(firedAfter);
         yield* h.claude.emitAndWait(wakeTurnInit);
         yield* h.awaitContinuation(1);
         const now = yield* DateTime.now;
-        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 3 });
+        yield* h.startWakeTurn("say WOKE", { providerTurnOrdinal: 4 });
         if (rescheduled) {
           for (const frame of scheduleWakeupFrames({
             toolUseId: "toolu_schedule_wakeup_2",
@@ -8349,6 +8362,12 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
         assert.equal(h.harness.terminals()[2]?.status, "completed");
         assert.equal(backgroundWorkHoldsCompletion(h.publishedRoster()), rescheduled);
         assert.equal(yield* h.hasPendingBackgroundWork, rescheduled);
+        if (!rescheduled) {
+          yield* h.startTurn("Read my files.", { providerTurnOrdinal: 5 });
+          assert.equal(h.claude.processCount(), 2);
+          assert.equal(h.claude.latestOptions()?.resume, NATIVE_SESSION);
+          yield* h.finishTurn();
+        }
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 

@@ -934,7 +934,7 @@ export class ClaudeBackgroundWorkBlocksQueryReplacementError extends Schema.Tagg
   {},
 ) {
   override get message(): string {
-    return "Claude is still running background agents or commands, and this model or setting change would end them. Wait for them to finish, or press Stop, then send the message again.";
+    return "Claude has background or scheduled work that this model or setting change would cancel. Wait for it to finish, or press Stop, then send the message again.";
   }
 }
 
@@ -15641,7 +15641,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.startedWithApiModelId !== compiledSelection.apiModelId &&
             claudeProgramWasReplaced(existing.program, yield* readProgram) &&
             !(yield* liveProcessRunsBackgroundWork(existing));
-          if (
+          const canReuse =
             !startsUpdatedProgram &&
             !turnInput.resume &&
             existing !== null &&
@@ -15649,21 +15649,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.queryPolicyKey === queryPolicyKey &&
             !existing.stopping &&
             !replaceStaleProcess &&
+            (existing.selection.queryIdentity === compiledSelection.queryIdentity ||
+              (canApplyClaudeSelectionLive(existing.selection, compiledSelection) &&
+                (existing.selection.apiModelId === compiledSelection.apiModelId ||
+                  existing.openedPermissionMode === queryPolicy.permissionMode)));
+          // Switching off the gateway revokes the CLI's URLs without changing the configured commands.
+          if (
+            canReuse &&
             existing.selection.queryIdentity !== compiledSelection.queryIdentity &&
-            canApplyClaudeSelectionLive(existing.selection, compiledSelection) &&
-            (existing.selection.apiModelId === compiledSelection.apiModelId ||
-              existing.openedPermissionMode === queryPolicy.permissionMode)
+            !existing.query.lostStdioRoute?.()
           ) {
             yield* applySelectionLive(existing, compiledSelection);
           }
           if (
-            !startsUpdatedProgram &&
-            !turnInput.resume &&
-            existing !== null &&
-            existing.nativeThreadId === nativeThreadId &&
-            existing.queryPolicyKey === queryPolicyKey &&
+            canReuse &&
             !existing.stopping &&
-            !replaceStaleProcess &&
+            !existing.query.lostStdioRoute?.() &&
             existing.selection.queryIdentity === compiledSelection.queryIdentity
           ) {
             // A denied ExitPlanMode leaves Claude in plan mode. Restore only from plan:
@@ -15683,7 +15684,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }),
                 );
             }
-            // Switching off the gateway revokes the CLI's URLs without changing the configured commands.
             if (
               (yield* Ref.get(queryContext)) === existing &&
               !existing.stopping &&
@@ -15700,7 +15700,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             (existing.nativeThreadId === nativeThreadId ||
               existing.lastTurn?.input.threadId === turnInput.threadId) &&
             !existing.stopping &&
-            (yield* liveProcessRunsBackgroundWork(existing))
+            ((yield* liveProcessRunsBackgroundWork(existing)) ||
+              (canReuse &&
+                existing.query.lostStdioRoute?.() &&
+                (scheduledWakeupsByNativeThread.has(nativeThreadId) ||
+                  sessionCronsByNativeThread.has(nativeThreadId))))
           ) {
             return yield* new ClaudeBackgroundWorkBlocksQueryReplacementError();
           }

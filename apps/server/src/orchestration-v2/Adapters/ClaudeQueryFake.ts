@@ -510,6 +510,7 @@ export interface FakeClaudeQueryOptions {
   readonly mcp?: Partial<
     Pick<
       ClaudeAdapter.ClaudeAgentSdkQuerySession,
+      | "lostStdioRoute"
       | "mcpServerStatus"
       | "readMcpResource"
       | "callMcpTool"
@@ -929,6 +930,7 @@ export const makeFakeClaudeQueryRunner = Effect.fn("ClaudeQueryFake.make")(funct
           }).pipe(
             Effect.andThen(options.onStopTask?.(taskId, controller, processIndex) ?? Effect.void),
           ),
+        lostStdioRoute: options.mcp?.lostStdioRoute ?? (() => false),
         mcpServerStatus: options.mcp?.mcpServerStatus ?? Effect.succeed([]),
         readMcpResource:
           options.mcp?.readMcpResource ??

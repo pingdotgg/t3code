@@ -83,6 +83,7 @@ function catalogTtl(catalog: typeof Catalog.Type) {
 }
 
 const credentialUrl = /^[a-z][\w+.-]*:\/\/[^/]*@/i;
+const trivialEnvValue = /^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i;
 const credentialName =
   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
 const volatileName =
@@ -555,13 +556,12 @@ function exposesSecret(
         : [],
     ) ?? []),
     ...transport.env.flatMap(({ value, sensitive }) =>
-      /^(?:0|1|true|false|trace|debug|info|warn|error|off)$/i.test(value) ||
-      (!sensitive && /^[a-z]{1,12}$/i.test(value))
-        ? []
-        : [value],
+      trivialEnvValue.test(value) || (!sensitive && /^[a-z]{1,12}$/i.test(value)) ? [] : [value],
     ),
     ...Object.entries(env).flatMap(([key, s]) =>
-      s && (credentialName.test(key) || credentialUrl.test(s)) ? [s] : [],
+      s && !trivialEnvValue.test(s) && (credentialName.test(key) || credentialUrl.test(s))
+        ? [s]
+        : [],
     ),
   ];
   return secrets.some((s) => s && text.includes(JSON.stringify(s).slice(1, -1)));
