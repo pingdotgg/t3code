@@ -189,4 +189,79 @@ describe("findLatestTurnChangingFile", () => {
       ),
     ).toMatchObject({ path: "lib/parser.ts" });
   });
+
+  it("ignores repositories outside the thread folder for both matching and truncation", () => {
+    const older = turn(["demo/math.ts"]);
+    const files = turn(["math.ts"]).files;
+    const filesTotal = { count: 2, additions: 0, deletions: 0 };
+    const outside = (relativePath: string | undefined, cwd?: string, truncated = false) => ({
+      ...(relativePath === undefined ? {} : { relativePath }),
+      ...(cwd === undefined ? {} : { cwd }),
+      files,
+      ...(truncated ? { filesTotal } : {}),
+    });
+
+    expect(
+      findLatestTurnChangingFile(
+        [{ files: [], repositories: [outside("..", "/work")] }],
+        "../math.ts",
+      ),
+    ).toBeNull();
+    expect(
+      findLatestTurnChangingFile(
+        [{ files: [], repositories: [outside("..", "/work")] }],
+        "math.ts",
+      ),
+    ).toBeNull();
+
+    for (const repo of [
+      outside("..", "/work", true),
+      outside("../sibling", "/work/sibling", true),
+      outside(undefined, "D:\\other", true),
+      outside("/other", "/other", true),
+      outside("D:/other", "D:\\other", true),
+      outside("d:\\other", "d:\\other", true),
+      outside("..\\sibling", "C:\\work\\sibling", true),
+      outside("\\other", "\\other", true),
+    ]) {
+      expect(
+        findLatestTurnChangingFile([older, { files: [], repositories: [repo] }], "math.ts"),
+      ).toEqual({ summary: older, path: "demo/math.ts" });
+    }
+
+    const withOutsideTruncated = {
+      ...older,
+      repositories: [outside("../sibling", "/work/sibling", true)],
+    };
+    expect(findLatestTurnChangingFile([withOutsideTruncated], "math.ts")).toEqual({
+      summary: withOutsideTruncated,
+      path: "demo/math.ts",
+    });
+
+    expect(
+      findLatestTurnChangingFile(
+        [
+          {
+            files: [],
+            repositories: [
+              { relativePath: String.raw`\\repo`, cwd: String.raw`/work/task/\\repo`, files },
+            ],
+          },
+        ],
+        "math.ts",
+      ),
+    ).toMatchObject({ path: String.raw`\\repo/math.ts` });
+    expect(
+      findLatestTurnChangingFile(
+        [{ files: [], repositories: [{ relativePath: "..api", cwd: "/work/task/..api", files }] }],
+        "math.ts",
+      ),
+    ).toMatchObject({ path: "..api/math.ts" });
+    expect(
+      findLatestTurnChangingFile(
+        [older, { files: [], repositories: [{ relativePath: "lib", files: [], filesTotal }] }],
+        "math.ts",
+      ),
+    ).toBeNull();
+  });
 });
