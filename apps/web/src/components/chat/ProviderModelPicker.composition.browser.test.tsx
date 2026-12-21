@@ -102,6 +102,59 @@ function DockedPicker() {
   );
 }
 
+function providerEntry(providerInstanceId: string, driver: string) {
+  return {
+    instanceId: ProviderInstanceId.make(providerInstanceId),
+    driver: ProviderDriverKind.make(driver),
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready" as const,
+    auth: { status: "authenticated" as const },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [],
+    slashCommands: [],
+    skills: [],
+  };
+}
+
+function DockedPickerWithProviders() {
+  const [model, setModel] = useState("original");
+  const [showSecondProvider, setShowSecondProvider] = useState(false);
+  const entries = deriveProviderInstanceEntries([
+    providerEntry("codex", "codex"),
+    ...(showSecondProvider ? [providerEntry("claudeAgent", "claudeAgent")] : []),
+  ]);
+  return (
+    <>
+      <button type="button" onClick={() => setShowSecondProvider(true)}>
+        Add provider
+      </button>
+      <ProviderModelPicker
+        environmentId={null}
+        activeInstanceId={instanceId}
+        model={model}
+        lockedProvider={null}
+        instanceEntries={entries}
+        modelOptionsByInstance={
+          new Map([
+            [
+              instanceId,
+              [
+                { slug: "original", name: "Original model" },
+                { slug: "target", name: "Target model" },
+              ],
+            ],
+          ])
+        }
+        triggerAriaLabel="Choose model"
+        effortColumn={<div>Effort</div>}
+        onInstanceModelChange={(_, selected) => setModel(selected)}
+      />
+    </>
+  );
+}
+
 it("keeps a docked picker mounted between opens and resets it", async () => {
   await using screen = await render(<DockedPicker />);
   expect(document.querySelector("[data-model-picker-content]")).toBeNull();
@@ -122,6 +175,33 @@ it("keeps a docked picker mounted between opens and resets it", async () => {
   await expect.element(search).toHaveFocus();
   expect(search.element()).toBe(firstInput);
   await expect.element(search).toHaveValue("");
+});
+
+it("re-measures the provider marker when providers change while the docked picker is closed", async () => {
+  await using screen = await render(<DockedPickerWithProviders />);
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  const search = page.getByPlaceholder("Search models...");
+  await expect.element(search).toBeVisible();
+  const indicator = () =>
+    document.querySelector<HTMLElement>("[data-model-picker-selected-indicator]");
+  const selected = () =>
+    document.querySelector<HTMLElement>('[data-model-picker-provider="codex"]');
+  const expectedTop = () => {
+    const item = selected();
+    return item ? item.offsetTop + item.offsetHeight / 2 - 10 : null;
+  };
+  await vi.waitFor(() => {
+    expect(Number.parseFloat(indicator()?.style.top ?? "")).toBeCloseTo(expectedTop() ?? NaN, 1);
+  });
+
+  await userEvent.keyboard("{Escape}");
+  await expect.element(search).not.toBeVisible();
+  await screen.getByRole("button", { name: "Add provider" }).click();
+  await screen.getByRole("button", { name: "Choose model" }).click();
+  await expect.element(search).toBeVisible();
+  await vi.waitFor(() => {
+    expect(Number.parseFloat(indicator()?.style.top ?? "")).toBeCloseTo(expectedTop() ?? NaN, 1);
+  });
 });
 
 it("keeps composition keys out of model selection and dismissal", async () => {

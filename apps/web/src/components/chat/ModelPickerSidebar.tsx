@@ -140,6 +140,7 @@ const ModelPickerSidebarItem = memo(function ModelPickerSidebarItem(props: {
 });
 
 export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
+  open: boolean;
   selectedInstanceId: ProviderInstanceId | "favorites";
   onSelectInstance: (instanceId: ProviderInstanceId | "favorites") => void;
   onFocusSearch: () => void;
@@ -160,6 +161,7 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
   const [selectedIndicatorTop, setSelectedIndicatorTop] = useState<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reads the selected provider item's DOM offset to position the selection indicator
   useLayoutEffect(() => {
+    if (!props.open) return;
     const content = sidebarContentRef.current;
     if (!content) {
       return;
@@ -181,7 +183,8 @@ export const ModelPickerSidebar = memo(function ModelPickerSidebar(props: {
     const frame = view.requestAnimationFrame(measure);
     return () => view.cancelAnimationFrame(frame);
   }, [
-    // Adding, removing or reordering providers moves the selected item, so the indicator re-measures.
+    // Reopening and adding, removing or reordering providers move the selected item, so the indicator re-measures.
+    props.open,
     props.instanceEntries,
     props.selectedInstanceId,
     showFavorites,
