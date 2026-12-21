@@ -124,6 +124,7 @@ import {
   compactProviderModelCapabilities,
   diffServerSettingsWire,
   encodeSparseServerSettings,
+  resolveClientSettingsPatch,
   serverConfigSnapshotDigest,
   serverConfigSnapshotUnchangedEvent,
   serverProviderCheckStamps,
@@ -1393,9 +1394,10 @@ function hasCompatibleOrchestrationProtocol(url: URL): boolean {
   );
 }
 
-function readSettingsClient(url: URL) {
+function readSettingsClient(url: URL, surface: ClientSurface | undefined) {
   const capabilities = url.searchParams.get(CLIENT_CAPABILITIES_QUERY_PARAM)?.split(",") ?? [];
   return {
+    surface,
     secretReferences: capabilities.includes(SETTINGS_SECRET_REFERENCES_CAPABILITY),
     httpUsageLimitSources: capabilities.includes(HTTP_USAGE_LIMIT_SOURCES_CAPABILITY),
   };
@@ -2471,7 +2473,10 @@ export const layerServerConfigWsRpc = (options: {
                   Effect.provide(deviceHostContext),
                 )
               : undefined;
-            const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const nextPatch = resolveClientSettingsPatch(
+              deviceHosts ? { ...patch, deviceHosts } : patch,
+              settingsClient.surface,
+            );
             const settings = yield* providerInstanceMutation === undefined
               ? serverSettings.updateSettings(nextPatch)
               : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
@@ -5140,7 +5145,7 @@ export const makeWsRoute = <E, R>(
       const connection: WsConnectionContext = {
         session,
         clientAnalyticsProps,
-        settingsClient: readSettingsClient(url.value),
+        settingsClient: readSettingsClient(url.value, clientAnalyticsProps.surface),
         directFileAttachments: isDirectRouteRequest(request)
           ? {
               maxUploadBytes: PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES,

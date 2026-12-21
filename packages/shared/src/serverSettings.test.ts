@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  resolveClientSettingsPatch,
   SecretProviderId,
   SecretProviderKind,
   ServerSettings,
@@ -449,7 +450,7 @@ describe("serverSettings helpers", () => {
         [unchanged]: { ...overrides?.[unchanged], worktreeSubmodules: "recursive" },
       },
     });
-    const updated = applyServerSettingsPatch(current, echoed);
+    const updated = applyServerSettingsPatch(current, resolveClientSettingsPatch(echoed, "mobile"));
     expect(updated.projectSettingsOverrides[unchanged]).toEqual(
       current.projectSettingsOverrides[unchanged],
     );
@@ -462,8 +463,8 @@ describe("serverSettings helpers", () => {
       projectSettingsOverrides: { [project]: { ...entry, responseStreamingMode: "paragraph" } },
     });
     expect(
-      applyServerSettingsPatch(updated, explicit).projectSettingsOverrides[project]
-        ?.responseStreamingMode,
+      applyServerSettingsPatch(updated, resolveClientSettingsPatch(explicit, "web"))
+        .projectSettingsOverrides[project]?.responseStreamingMode,
     ).toBe("paragraph");
     const legacy = decodeServerSettings(encodeServerSettingsFullWire(updated));
     const reset = clearProjectSettingsOverrides(legacy, project, [
@@ -471,7 +472,18 @@ describe("serverSettings helpers", () => {
       "enableAgentBrowserAccess",
     ]);
     const patch = decodeServerSettingsPatch({ projectSettingsOverrides: { [project]: reset } });
-    expect(applyServerSettingsPatch(updated, patch).projectSettingsOverrides[project]).toEqual({
+    // Resetting just browser access on web sends the same entry as clearing Threads on mobile.
+    expect(
+      applyServerSettingsPatch(updated, resolveClientSettingsPatch(patch, "web"))
+        .projectSettingsOverrides[project],
+    ).toEqual({
+      defaultAutoPull: true,
+      responseStreamingMode: "smooth",
+    });
+    expect(
+      applyServerSettingsPatch(updated, resolveClientSettingsPatch(patch, "mobile"))
+        .projectSettingsOverrides[project],
+    ).toEqual({
       defaultAutoPull: true,
     });
   });

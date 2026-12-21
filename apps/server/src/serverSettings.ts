@@ -1,4 +1,5 @@
 import {
+  type ClientSurface,
   DEFAULT_SERVER_SETTINGS,
   type McpServerName,
   type McpServerProjectOverride,
@@ -175,6 +176,7 @@ const normalizeServerSettings = (
   );
 
 export interface SettingsClient {
+  readonly surface?: ClientSurface | undefined;
   readonly secretReferences: boolean;
   readonly httpUsageLimitSources?: boolean;
 }

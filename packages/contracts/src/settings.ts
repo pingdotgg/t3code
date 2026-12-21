@@ -9,12 +9,14 @@ import {
 } from "./auth.ts";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Record from "effect/Record";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
+  type ClientSurface,
   EnvironmentId,
   ForwardCompatibleNullable,
   CliArgsString,
@@ -2438,19 +2440,6 @@ export const ServerSettingsPatch = Schema.Struct({
             sourceControlWritingStyle: Schema.optionalKey(SourceControlWritingStyleSettings),
             smoothStreamingResetDigest: Schema.optionalKey(Schema.String),
           }),
-        ).pipe(
-          Schema.decode({
-            decode: SchemaGetter.transform((value) => {
-              if (value.smoothStreamingResetDigest === undefined) return value;
-              const { smoothStreamingResetDigest, ...entry } = value;
-              return entry.responseStreamingMode === undefined &&
-                (smoothStreamingResetDigest === "" ||
-                  canonicalJsonDigest(entry) !== smoothStreamingResetDigest)
-                ? { ...entry, responseStreamingMode: "smooth" as const }
-                : entry;
-            }),
-            encode: SchemaGetter.passthrough(),
-          }),
         ),
       ),
     ),
@@ -2577,6 +2566,28 @@ export const ServerSettingsPatch = Schema.Struct({
   disabledSkills: Schema.optionalKey(DisabledSkills),
 });
 export type ServerSettingsPatch = typeof ServerSettingsPatch.Type;
+
+// A legacy web row reset can produce the same patch as a mobile Threads page reset.
+// Only mobile clears the whole page. Missing client metadata must preserve the preference.
+export function resolveClientSettingsPatch(
+  patch: ServerSettingsPatch,
+  surface: ClientSurface | undefined,
+): ServerSettingsPatch {
+  if (!patch.projectSettingsOverrides) return patch;
+  return {
+    ...patch,
+    projectSettingsOverrides: Record.map(patch.projectSettingsOverrides, (value) => {
+      if (value?.smoothStreamingResetDigest === undefined) return value;
+      const { smoothStreamingResetDigest, ...entry } = value;
+      if (entry.responseStreamingMode !== undefined) return entry;
+      const reset =
+        surface === "mobile" &&
+        smoothStreamingResetDigest !== "" &&
+        canonicalJsonDigest(entry) === smoothStreamingResetDigest;
+      return reset ? entry : { ...entry, responseStreamingMode: "smooth" as const };
+    }),
+  };
+}
 
 /** Clients choose approvals through the request that offered them. Theme tools validate their defaults. */
 export const ClientServerSettingsPatch = ServerSettingsPatch.mapFields(
