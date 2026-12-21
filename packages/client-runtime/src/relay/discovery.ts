@@ -297,7 +297,8 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       });
 
       // Sign-out triggers credentials-changed refreshes and must settle to an empty list.
-      // Only session-level missing credentials are benign; relay-side auth failures must surface.
+      // Only an absent session identity is signed out; a signed-in session whose token lookup
+      // fails must surface as an error so empty-catalog readiness distinguishes unavailable creds.
       const tokenResult = yield* Effect.result(session.clerkToken);
       if (tokenResult._tag === "Failure") {
         const failure = tokenResult.failure;
@@ -305,12 +306,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
           if ((yield* Ref.get(accountGeneration)) !== generation) {
             return;
           }
-          yield* SubscriptionRef.update(state, (current) => ({
-            ...current,
-            refreshing: false,
-            unauthenticated: true,
-          }));
-          return;
+          const currentIdentity = yield* session.identity;
+          if (listingAccountId === null || Option.isNone(currentIdentity)) {
+            yield* SubscriptionRef.update(state, (current) => ({
+              ...current,
+              refreshing: false,
+              unauthenticated: true,
+              accountId: null,
+            }));
+            return;
+          }
         }
         return yield* failure;
       }

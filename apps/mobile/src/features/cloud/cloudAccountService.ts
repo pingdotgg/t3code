@@ -2,6 +2,7 @@ import type { getClerkInstance } from "@clerk/expo";
 import {
   createCloudAccountService,
   ManagedRelay,
+  setManagedRelayAuthBootstrap,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import {
@@ -105,4 +106,10 @@ export const cloudAccountService = createCloudAccountService<ClerkInstance>({
     // Issued after cleanup so the sheet never lists the previous account's environments.
     if (isAccountTransition) requestConnectOnboarding(accountId);
   },
+  onStateChange: (state) => {
+    if (state._tag === "SignedOut") setManagedRelayAuthBootstrap(appAtomRegistry, "signed-out");
+    else if (state._tag === "Failed") setManagedRelayAuthBootstrap(appAtomRegistry, "unavailable");
+    else if (state._tag !== "Active") setManagedRelayAuthBootstrap(appAtomRegistry, "pending");
+  },
+  onLaunchUnavailable: () => setManagedRelayAuthBootstrap(appAtomRegistry, "unavailable"),
 });

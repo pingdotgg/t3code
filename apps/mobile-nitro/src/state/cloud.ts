@@ -9,6 +9,7 @@ import {
   ManagedRelay,
   managedRelaySessionAtom,
   readManagedRelaySnapshotState,
+  setManagedRelayAuthBootstrap,
   setManagedRelaySession,
 } from "@t3tools/client-runtime/relay";
 import { createRelayEnvironmentDiscoveryAtoms } from "@t3tools/client-runtime/state/relay";
@@ -163,6 +164,7 @@ function deactivate(): void {
   forgetRelayAccount();
   setPushRegistrationSession(null);
   setManagedRelaySession(appAtomRegistry, null);
+  setManagedRelayAuthBootstrap(appAtomRegistry, "signed-out");
   appAtomRegistry.set(cloudAccountAtom, null);
 }
 
@@ -183,6 +185,7 @@ export function startCloudAccount(): Promise<void> {
     })
     .catch((error: unknown) => {
       started = undefined;
+      setManagedRelayAuthBootstrap(appAtomRegistry, "unavailable");
       throw error;
     });
   return started;

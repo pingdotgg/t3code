@@ -17,6 +17,10 @@ import {
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
 import {
+  createCloudAdoptionStateAtom,
+  createEmptyCatalogCloudDiscoveryAtom,
+} from "@t3tools/client-runtime/state/relay";
+import {
   executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -33,6 +37,9 @@ import {
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { getMessages, msg, type M } from "gt-react-native";
 
+import { environmentCatalog } from "../../connection/catalog";
+import { connectionAtomRuntime } from "../../connection/runtime";
+import { hasCloudPublicConfig } from "../cloud/publicConfig";
 import { findLinkedRoute, findStackRoute, updateLinkedRoute } from "../../lib/appLinking";
 import { rootNavigationRef } from "../../lib/rootNavigation";
 import { scopedThreadKey } from "../../lib/scopedEntities";
@@ -70,11 +77,20 @@ type LinkedDraftRequest = {
   readonly pullRequest: PromptLinkPullRequest | null;
 };
 
+const cloudAdoptionStateAtom = createCloudAdoptionStateAtom(connectionAtomRuntime);
+const emptyCatalogCloudDiscoveryAtom = createEmptyCatalogCloudDiscoveryAtom(
+  cloudAdoptionStateAtom,
+  {
+    hasCloudConfig: hasCloudPublicConfig,
+    label: "mobile:empty-catalog-cloud-discovery",
+  },
+);
+
 // A cold launch from a link has no projects or threads yet. Matching then would offer to clone a
 // repository the user already has.
 const shellsSettledAtom = Atom.make((get) => {
   const workspace = get(workspaceStateAtom);
-  return !(
+  if (
     workspace.isLoadingConnections ||
     workspace.hasPendingShellSnapshot ||
     // A machine still connecting may hold the repository or thread. One that keeps failing to
@@ -83,7 +99,11 @@ const shellsSettledAtom = Atom.make((get) => {
       (environment) =>
         environment.connectionState === "connecting" || environment.connectionError === null,
     )
-  );
+  ) {
+    return false;
+  }
+  if (get(environmentCatalog.catalogValueAtom).entries.size > 0) return true;
+  return get(emptyCatalogCloudDiscoveryAtom) !== "pending";
 }).pipe(Atom.withLabel("mobile:prompt-link-shells-settled"));
 
 let pendingLink: string | null = null;

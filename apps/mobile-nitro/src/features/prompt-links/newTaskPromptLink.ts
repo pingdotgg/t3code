@@ -10,6 +10,10 @@ import {
   resolvePromptLinkModelSelection,
 } from "@t3tools/client-runtime/prompt-links";
 import {
+  createCloudAdoptionStateAtom,
+  createEmptyCatalogCloudDiscoveryAtom,
+} from "@t3tools/client-runtime/state/relay";
+import {
   executeAtomQuery,
   isAtomCommandInterrupted,
   runAtomCommand,
@@ -26,7 +30,9 @@ import {
 import { Atom, type AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 
+import { connectionAtomRuntime } from "../../connection/runtime.ts";
 import { m } from "../../i18n/messages.ts";
+import { environmentCatalog } from "../../state/environmentCatalog.ts";
 import { waitForComposerDraftsLoaded } from "../../state/composerDrafts.ts";
 import { pullRequests } from "../../state/forge.ts";
 import {
@@ -74,16 +80,29 @@ export interface NewTaskPromptLinkNavigation {
   }) => void;
 }
 
+const cloudAdoptionStateAtom = createCloudAdoptionStateAtom(connectionAtomRuntime);
+const emptyCatalogCloudDiscoveryAtom = createEmptyCatalogCloudDiscoveryAtom(
+  cloudAdoptionStateAtom,
+  {
+    hasCloudConfig: () => true,
+    label: "nitro:empty-catalog-cloud-discovery",
+  },
+);
+
 const shellsSettledAtom = Atom.make((get) => {
   const workspace = get(workspaceStateAtom);
-  return !(
+  if (
     workspace.isLoadingConnections ||
     workspace.hasPendingShellSnapshot ||
     workspace.connectingEnvironments.some(
       (environment) =>
         environment.connectionState === "connecting" || environment.connectionError === null,
     )
-  );
+  ) {
+    return false;
+  }
+  if (get(environmentCatalog.catalogValueAtom).entries.size > 0) return true;
+  return get(emptyCatalogCloudDiscoveryAtom) !== "pending";
 }).pipe(Atom.withLabel("nitro:prompt-link-shells-settled"));
 
 let pendingLink: string | null = null;

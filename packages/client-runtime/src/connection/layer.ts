@@ -165,17 +165,26 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
         }
         const accountId = current.accountId ?? null;
         const generation = current.relayGeneration;
+        if (current.refreshing && !current.listed) {
+          yield* setAdoption({ status: "pending", accountId });
+          return;
+        }
+        if (current.unauthenticated) {
+          yield* setAdoption({ status: "unauthenticated", accountId });
+          return;
+        }
+        if (current.offline || Option.isSome(current.error)) {
+          if (
+            !current.listed ||
+            generation === undefined ||
+            (yield* registry.relayGeneration) === generation
+          ) {
+            yield* setAdoption({ status: "unavailable", accountId });
+          }
+          return;
+        }
         if (!current.listed || generation === undefined) {
-          yield* setAdoption({
-            status: current.refreshing
-              ? "pending"
-              : current.unauthenticated
-                ? "unauthenticated"
-                : current.offline || Option.isSome(current.error)
-                  ? "unavailable"
-                  : "pending",
-            accountId,
-          });
+          yield* setAdoption({ status: "pending", accountId });
           return;
         }
         if ((yield* registry.relayGeneration) !== generation) {
@@ -183,14 +192,18 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
         }
         const saved = yield* SubscriptionRef.get(registry.entries);
         let registrationFailed = false;
+        let hasChecking = false;
         for (const { environment, availability, status } of current.environments.values()) {
           const environmentId = environment.environmentId;
           // A machine saved over another route gets no T3 Connect route. An incompatible host
           // is saved when a later health check accepts it.
           const descriptor = Option.getOrUndefined(status)?.descriptor;
+          if (availability === "checking") {
+            hasChecking = true;
+            continue;
+          }
           if (
             saved.has(environmentId) ||
-            availability === "checking" ||
             (descriptor !== undefined &&
               orchestrationProtocolCompatibilityError(descriptor) !== null)
           ) {
@@ -219,7 +232,12 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           return;
         }
         yield* setAdoption({
-          status: current.refreshing ? "pending" : registrationFailed ? "unavailable" : "settled",
+          status:
+            current.refreshing || hasChecking
+              ? "pending"
+              : registrationFailed
+                ? "unavailable"
+                : "settled",
           accountId,
         });
       }),

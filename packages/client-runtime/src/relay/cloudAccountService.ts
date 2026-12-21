@@ -6,6 +6,7 @@ import { reportAtomCommandResult, settlePromise } from "../state/runtime.ts";
  * dedupes emissions down to account changes.
  */
 export interface CloudAccountSource {
+  readonly loaded?: boolean;
   readonly addListener: (
     listener: (resources: {
       readonly client?: { readonly id?: string | null | undefined } | null | undefined;
@@ -229,7 +230,9 @@ export function createCloudAccountService<S extends CloudAccountSource>(
             state._tag === "Unobserved" &&
             !isClientFromClerkApi(resources.client)
           ) {
-            handlers.onLaunchUnavailable?.();
+            if (resources.client?.id !== "client_DUMMY_ID" || source.loaded === true) {
+              handlers.onLaunchUnavailable?.();
+            }
             return;
           }
           observe(source, next);

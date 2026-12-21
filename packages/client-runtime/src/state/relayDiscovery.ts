@@ -5,6 +5,11 @@ import { AsyncResult, Atom } from "effect/reactivity";
 
 import * as Connection from "../connection/layer.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
+import {
+  managedRelayAuthBootstrapAtom,
+  managedRelaySessionAtom,
+  type ManagedRelayAuthBootstrapState,
+} from "../relay/managedRelayState.ts";
 import { createRuntimeCommand } from "./runtime.ts";
 
 export function createRelayEnvironmentDiscoveryAtoms<R, E>(
@@ -64,4 +69,57 @@ export function createCloudAdoptionStateAtom<R, E>(
   return Atom.make((get) =>
     AsyncResult.getOrElse(get(stateAtom), () => Connection.INITIAL_CLOUD_ADOPTION_STATE),
   ).pipe(Atom.withLabel("cloud-environment-adoption-state"));
+}
+
+export type EmptyCatalogCloudDiscoveryState = "pending" | "settled" | "unavailable";
+
+export function resolveEmptyCatalogCloudDiscoveryState(
+  auth: ManagedRelayAuthBootstrapState | "signed-in",
+  sessionAccountId: string | null,
+  adoption: Connection.CloudAdoptionState,
+): EmptyCatalogCloudDiscoveryState {
+  if (auth === "unavailable") return "unavailable";
+  if (auth === "signed-in") {
+    if (sessionAccountId === null || adoption.accountId !== sessionAccountId) {
+      return "pending";
+    }
+    if (adoption.status === "settled") return "settled";
+    if (adoption.status === "unavailable" || adoption.status === "unauthenticated") {
+      return "unavailable";
+    }
+    return "pending";
+  }
+  if (auth === "pending") {
+    return adoption.accountId === null && adoption.status === "unavailable"
+      ? "unavailable"
+      : "pending";
+  }
+  if (adoption.accountId !== null) return "pending";
+  if (adoption.status === "unavailable") return "unavailable";
+  return adoption.status === "settled" || adoption.status === "unauthenticated"
+    ? "settled"
+    : "pending";
+}
+
+export function createEmptyCatalogCloudDiscoveryAtom(
+  adoptionAtom: Atom.Atom<Connection.CloudAdoptionState>,
+  options: {
+    readonly hasCloudConfig: () => boolean;
+    readonly label: string;
+  },
+): Atom.Atom<EmptyCatalogCloudDiscoveryState> {
+  return Atom.make((get) => {
+    const session = get(managedRelaySessionAtom);
+    const auth: ManagedRelayAuthBootstrapState | "signed-in" =
+      session !== null
+        ? "signed-in"
+        : options.hasCloudConfig()
+          ? get(managedRelayAuthBootstrapAtom)
+          : "signed-out";
+    return resolveEmptyCatalogCloudDiscoveryState(
+      auth,
+      session?.accountId ?? null,
+      get(adoptionAtom),
+    );
+  }).pipe(Atom.withLabel(options.label));
 }

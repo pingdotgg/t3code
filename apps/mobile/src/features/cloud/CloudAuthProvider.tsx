@@ -1,8 +1,10 @@
 import { ClerkProvider, getClerkInstance } from "@clerk/expo";
 import { resourceCache } from "@clerk/expo/resource-cache";
 import { tokenCache } from "@clerk/expo/token-cache";
+import { setManagedRelayAuthBootstrap } from "@t3tools/client-runtime/relay";
 import type { ReactNode } from "react";
 
+import { appAtomRegistry } from "../../state/atom-registry";
 import { cloudAccountService, deactivateCloudRelayAccount } from "./cloudAccountService";
 import { resolveCloudPublicConfig } from "./publicConfig";
 
@@ -22,6 +24,7 @@ if (publishableKey) {
   // Without cloud config no account can ever activate, so drop anything a
   // previous build with cloud enabled left registered.
   deactivateCloudRelayAccount();
+  setManagedRelayAuthBootstrap(appAtomRegistry, "signed-out");
 }
 
 export function CloudAuthProvider(props: { readonly children: ReactNode }) {
