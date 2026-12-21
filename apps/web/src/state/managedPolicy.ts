@@ -1,17 +1,31 @@
 import type { EnvironmentId, ManagedPolicySummary, ProviderDriverKind } from "@t3tools/contracts";
-import { msg } from "gt-react";
+import { useAtomValue } from "@effect/atom-react";
+import { Atom } from "effect/reactivity";
+import { mSource, msg } from "gt-react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 
-import { useServerConfigs } from "./entities";
+import { serverEnvironment } from "./server";
 import { usePrimaryEnvironmentId } from "./environments";
+
+const EMPTY_MANAGED_POLICY_ATOM = Atom.make<ManagedPolicySummary | undefined>(undefined).pipe(
+  Atom.withLabel("web-managed-policy:empty"),
+);
+
+const managedPolicyAtomFamily = Atom.family((environmentId: EnvironmentId) =>
+  Atom.make(
+    (get): ManagedPolicySummary | undefined =>
+      get(serverEnvironment.configValueAtom(environmentId))?.managedPolicy,
+  ).pipe(Atom.withLabel(`web-managed-policy:${environmentId}`)),
+);
 
 /** The policy an environment's administrator applies, or undefined when it is unmanaged. */
 export function useManagedPolicy(
   environmentId: EnvironmentId | null | undefined,
 ): ManagedPolicySummary | undefined {
-  const serverConfigs = useServerConfigs();
-  return environmentId == null ? undefined : serverConfigs.get(environmentId)?.managedPolicy;
+  return useAtomValue(
+    environmentId == null ? EMPTY_MANAGED_POLICY_ATOM : managedPolicyAtomFamily(environmentId),
+  );
 }
 
 export function usePrimaryManagedPolicy(): ManagedPolicySummary | undefined {
@@ -36,14 +50,10 @@ export function firstManagedDenial(
 /** What usage-data notices say when the policy turns product analytics off. */
 export function managedTelemetryOffMessage(
   policy: ManagedPolicySummary | undefined,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | undefined {
   return policy?.limits?.telemetry === false
-    ? resolve(
-        msg("{organization} turned off anonymous usage data.", {
-          organization: policy.organization,
-        }),
-      )
+    ? resolve(msg`${{ organization: policy.organization }} turned off product usage data.`)
     : undefined;
 }
 
@@ -61,7 +71,7 @@ export interface ManagedInstanceLocks {
 export function managedInstanceLocks(
   policy: ManagedPolicySummary | undefined,
   driver: ProviderDriverKind,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ManagedInstanceLocks | undefined {
   const paths = policy?.limits?.providers?.lockedInstanceFields?.[driver];
   if (policy === undefined || paths === undefined || paths.length === 0) return undefined;
@@ -71,6 +81,6 @@ export function managedInstanceLocks(
     configKeys: fieldsUnder("config."),
     environmentNames: fieldsUnder("environment."),
     wholeEnvironment: paths.includes("environment"),
-    reason: resolve(msg("Managed by {organization}.", { organization: policy.organization })),
+    reason: resolve(msg`Managed by ${{ organization: policy.organization }}.`),
   };
 }

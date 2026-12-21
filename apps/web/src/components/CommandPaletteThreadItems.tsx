@@ -1,7 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { findForMessageMatch, openThreadFindOnQuery } from "./chat/threadFindStore";
 import {
-  claimThreadOpen,
   nextShownOrder,
   type EnvironmentThreadSearchMatch,
   type ShownOrder,
@@ -15,8 +14,9 @@ import {
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
+import { Atom } from "effect/reactivity";
 import { MessageSquareIcon } from "lucide-react";
-import { useState } from "react";
+import { createContext, use, useState } from "react";
 import { useGT, useMessages } from "gt-react";
 
 import {
@@ -24,18 +24,18 @@ import {
   deriveProviderInstanceEntries,
   type ProviderInstanceEntry,
 } from "../providerInstances";
-import { useDelegatedUnderParent, useVisibleThreadShells } from "../state/entities";
-import {
-  useEnvironmentProviders,
-  useEnvironments,
-  usePrimaryEnvironmentId,
-} from "../state/environments";
+import { readThreadShell, usePaletteThreadShells } from "../state/entities";
+import { useEnvironments } from "../state/environments";
+import { environmentPresentations } from "../state/presentation";
+import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { useThreadSearch } from "../state/queries";
 import { primaryServerProvidersAtom } from "../state/server";
 import { threadEnvironment } from "../state/threads";
+import { useStableCallback } from "../hooks/useStableCallback";
 import { useAtomCommand } from "../state/use-atom-command";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatRelativeTimeLabel } from "../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
+import type { SidebarThreadSummary } from "../types";
 import { buildThreadActionItems, ITEM_ICON_CLASS } from "./CommandPalette.logic";
 import { useEnvironmentLookups, useProjectLookups } from "./CommandPaletteLookups";
 import { ThreadCommandSubtitle } from "./ThreadCommandSubtitle";
@@ -44,26 +44,72 @@ import {
   ThreadRowTrailingStatus,
   ThreadSearchPullRequestNumber,
 } from "./ThreadStatusIndicators";
+import { threadOpens } from "~/state/threadOpens";
 
-function useProviderEntryByEnvironmentAndInstanceId() {
-  const { environments } = useEnvironments();
-  const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const providers = useAtomValue(primaryServerProvidersAtom);
-  const providersByEnvironment = useEnvironmentProviders();
-  return new Map<string, ProviderInstanceEntry>(
-    environments.flatMap((environment) => {
-      const serverConfig = environment.serverConfig;
-      const derived = deriveProviderInstanceEntries(
-        providersByEnvironment.get(environment.environmentId) ??
-          (environment.environmentId === primaryEnvironmentId ? providers : []),
-      );
-      const entries = serverConfig
-        ? applyProviderInstanceSettings(derived, serverConfig.settings, null)
-        : derived;
-      return entries.map(
-        (entry) => [`${environment.environmentId}:${entry.instanceId}`, entry] as const,
-      );
-    }),
+type PaletteProviderEntry = Pick<
+  ProviderInstanceEntry,
+  "driverKind" | "displayName" | "acpRegistryAgentId" | "acpRegistryIconUrl"
+>;
+
+function sameProviderEntries(
+  left: ReadonlyMap<string, PaletteProviderEntry>,
+  right: ReadonlyMap<string, PaletteProviderEntry>,
+): boolean {
+  if (left.size !== right.size) return false;
+  for (const [key, entry] of left) {
+    const other = right.get(key);
+    if (
+      other === undefined ||
+      other.driverKind !== entry.driverKind ||
+      other.displayName !== entry.displayName ||
+      other.acpRegistryAgentId !== entry.acpRegistryAgentId ||
+      other.acpRegistryIconUrl !== entry.acpRegistryIconUrl
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Only what a thread row shows of its provider, so a status push that leaves those alone
+// does not rebuild every row.
+const providerEntryByEnvironmentAndInstanceIdAtom = Atom.make((get) => {
+  const primaryEnvironmentId = get(primaryEnvironmentIdAtom);
+  const providersByEnvironment = get(environmentPresentations.providersByEnvironmentAtom);
+  const entries = new Map<string, PaletteProviderEntry>();
+  for (const [environmentId, presentation] of get(environmentPresentations.presentationsAtom)) {
+    const derived = deriveProviderInstanceEntries(
+      providersByEnvironment.get(environmentId) ??
+        (environmentId === primaryEnvironmentId ? get(primaryServerProvidersAtom) : []),
+    );
+    const serverConfig = presentation.serverConfig;
+    for (const entry of serverConfig
+      ? applyProviderInstanceSettings(derived, serverConfig.settings, null)
+      : derived) {
+      entries.set(`${environmentId}:${entry.instanceId}`, {
+        driverKind: entry.driverKind,
+        displayName: entry.displayName,
+        acpRegistryAgentId: entry.acpRegistryAgentId,
+        acpRegistryIconUrl: entry.acpRegistryIconUrl,
+      });
+    }
+  }
+  return entries;
+}).pipe(Atom.withEquality(sameProviderEntries), Atom.withLabel("command-palette:provider-entries"));
+
+/**
+ * The query thread rows match a pull request number against. A context, so typing re-renders
+ * only the number, not every thread row.
+ */
+export const CommandPaletteThreadQueryContext = createContext("");
+
+function PaletteThreadPullRequestNumber({ thread }: { thread: SidebarThreadSummary }) {
+  return (
+    <ThreadSearchPullRequestNumber
+      thread={thread}
+      query={use(CommandPaletteThreadQueryContext)}
+      settled={thread.settledOverride === "settled"}
+    />
   );
 }
 
@@ -90,34 +136,32 @@ function useConnectedThreadSearch(query: string) {
   );
 }
 
+type PaletteActiveThread = {
+  readonly environmentId: EnvironmentId;
+  readonly id: ThreadId;
+};
+
 /**
- * Every visible thread as a palette item, plus, for a non-empty
- * `threadSearchQuery`, the threads whose messages match, best first.
+ * Every visible thread as a palette item. Its own hook, so the rows are cached on the
+ * threads alone and keep their identity while the query changes.
  */
-export function useCommandPaletteThreadItems(input: {
-  readonly activeThread: { readonly environmentId: EnvironmentId; readonly id: ThreadId } | null;
-  readonly threadSearchQuery: string;
+function useThreadActionItems(input: {
+  readonly activeThread: PaletteActiveThread | null;
+  readonly runThread: (thread: SidebarThreadSummary) => Promise<void>;
 }) {
-  const { activeThread, threadSearchQuery } = input;
+  const { activeThread, runThread } = input;
   const messages = useMessages();
   const gt = useGT();
-  const navigate = useNavigate();
-  const threads = useVisibleThreadShells();
-  const delegatedUnderParent = useDelegatedUnderParent();
+  const threads = usePaletteThreadShells();
   const { projectEnvironmentLocationById } = useEnvironmentLookups();
-  const providerEntryByEnvironmentAndInstanceId = useProviderEntryByEnvironmentAndInstanceId();
-  const messageSearch = useConnectedThreadSearch(threadSearchQuery);
-  const { projectByKey } = useProjectLookups();
-  const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
-  // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
-  const [now] = useState(() => Date.now());
-
-  const { environments } = useEnvironments();
-  const threadItems = buildThreadActionItems(
+  const providerEntryByEnvironmentAndInstanceId = useAtomValue(
+    providerEntryByEnvironmentAndInstanceIdAtom,
+  );
+  const { projectByKey, projectIconFallbacksByKey } = useProjectLookups();
+  return buildThreadActionItems(
     {
       threads,
-      delegatedUnderParent,
-      ...(environments.length > 1
+      ...(projectEnvironmentLocationById.size > 1
         ? {
             environmentLabelOf: (thread: (typeof threads)[number]) =>
               projectEnvironmentLocationById.get(thread.environmentId)?.label ?? null,
@@ -129,15 +173,12 @@ export function useCommandPaletteThreadItems(input: {
       renderLeadingContent: (thread) => <ThreadRowLeadingStatus thread={thread} />,
       renderTrailingContent: (thread) => (
         <>
-          <ThreadSearchPullRequestNumber
-            thread={thread}
-            query={threadSearchQuery}
-            settled={thread.settledOverride === "settled"}
-          />
+          <PaletteThreadPullRequestNumber thread={thread} />
           <ThreadRowTrailingStatus thread={thread} />
         </>
       ),
       renderDescription: (thread, { projectTitle }) => {
+        const projectKey = `${thread.environmentId}:${thread.projectId}`;
         const modelInstanceId =
           thread.runtime?.providerInstanceId ?? thread.modelSelection.instanceId;
         const providerEntry =
@@ -146,11 +187,12 @@ export function useCommandPaletteThreadItems(input: {
           ) ?? null;
         return (
           <ThreadCommandSubtitle
-            project={projectByKey.get(`${thread.environmentId}:${thread.projectId}`) ?? null}
+            project={projectByKey.get(projectKey) ?? null}
+            projectIconFallbacks={projectIconFallbacksByKey.get(projectKey) ?? []}
             projectTitle={projectTitle ?? null}
             environmentLabel={
               projectEnvironmentLocationById.get(thread.environmentId)?.label ??
-              gt("Remote", { $context: "machine location" })
+              gt({ context: "machine location" })`Remote`
             }
             branch={thread.branch}
             worktreePath={thread.worktreePath}
@@ -166,39 +208,64 @@ export function useCommandPaletteThreadItems(input: {
           />
         );
       },
-      runThread: async (thread) => {
-        // A pick sends its open with the query, always, so the server records
-        // it; the thread view then skips its own open. The open thread is no pick.
-        const isOpen =
-          activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
-        if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
-          // oxlint-disable-next-line react/purity -- runs in an event handler (oxc#27309)
-          claimThreadOpen(thread.environmentId, thread.id, Date.now());
-        }
-        if (
-          threadSearchQuery.trim().length > 0 &&
-          !threadSearchQuery.startsWith(">") &&
-          thread.lastVisitedAt !== undefined &&
-          !isOpen
-        ) {
-          void visitThread({
-            environmentId: thread.environmentId,
-            input: {
-              threadId: thread.id,
-              visitedAt: thread.updatedAt,
-              opened: true,
-              searchQuery: pickedQuery(threadSearchQuery),
-            },
-          });
-        }
-        await navigate({
-          to: "/$environmentId/$threadId",
-          params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
-        });
-      },
+      runThread,
     },
     messages,
   );
+}
+
+/**
+ * Every visible thread as a palette item, plus, for a non-empty
+ * `threadSearchQuery`, the threads whose messages match, best first.
+ */
+export function useCommandPaletteThreadItems(input: {
+  readonly activeThread: PaletteActiveThread | null;
+  readonly threadSearchQuery: string;
+  readonly hasInteractedWithResults?: boolean;
+}) {
+  const { activeThread, threadSearchQuery, hasInteractedWithResults = false } = input;
+  const messages = useMessages();
+  const navigate = useNavigate();
+  const messageSearch = useConnectedThreadSearch(threadSearchQuery);
+  const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
+  // Ranking is relative to when the palette opened, so rows do not reorder as time passes.
+  const [now] = useState(() => Date.now());
+  // Rows already shown keep their places when a slower environment answers.
+  const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
+  // Reads the query when picked, so the rows need not be rebuilt on every keystroke.
+  const runThread = useStableCallback(async (thread: SidebarThreadSummary) => {
+    // A pick sends its open with the query, always, so the server records
+    // it; the thread view then skips its own open. The open thread is no pick.
+    const isOpen =
+      activeThread?.environmentId === thread.environmentId && activeThread.id === thread.id;
+    if (threadSearchQuery.trim().length > 0 && !threadSearchQuery.startsWith(">") && !isOpen) {
+      threadOpens.claim(thread.environmentId, thread.id, Date.now());
+    }
+    if (
+      threadSearchQuery.trim().length > 0 &&
+      !threadSearchQuery.startsWith(">") &&
+      thread.lastVisitedAt !== undefined &&
+      !isOpen
+    ) {
+      void visitThread({
+        environmentId: thread.environmentId,
+        input: {
+          threadId: thread.id,
+          // The palette's rows hold `updatedAt` through streaming ticks.
+          visitedAt:
+            readThreadShell(scopeThreadRef(thread.environmentId, thread.id))?.updatedAt ??
+            thread.updatedAt,
+          opened: true,
+          searchQuery: pickedQuery(threadSearchQuery),
+        },
+      });
+    }
+    await navigate({
+      to: "/$environmentId/$threadId",
+      params: buildThreadRouteParams(scopeThreadRef(thread.environmentId, thread.id)),
+    });
+  });
+  const threadItems = useThreadActionItems({ activeThread, runThread });
 
   const itemByValue = new Map(threadItems.map((item) => [item.value, item]));
   const itemForMatch = (match: EnvironmentThreadSearchMatch) =>
@@ -219,12 +286,13 @@ export function useCommandPaletteThreadItems(input: {
         ...rest,
         // When the matching message was written, not when the thread last moved.
         ...(match.messageCreatedAt
-          ? { timestamp: formatRelativeTimeLabel(match.messageCreatedAt, undefined, messages) }
+          ? { timestamp: formatRelativeTimeLabel(match.messageCreatedAt, messages) }
           : {}),
         threadContentMatch: {
           source: match.source,
           snippet: match.snippet,
           query: messageSearch.query,
+          quality: match.quality,
         },
         // Opens the thread with find on the word at the matched message, so it is in view.
         run: async () => {
@@ -238,13 +306,12 @@ export function useCommandPaletteThreadItems(input: {
     ];
   });
 
-  // Rows already shown keep their places when a slower environment answers.
-  const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   const order = nextShownOrder(
     shownOrder,
     messageSearch.query,
     rankedMessageItems.map((item) => item.value),
     PALETTE_MESSAGE_LIMIT,
+    { locked: hasInteractedWithResults || messageSearch.isSettled },
   );
   if (order !== shownOrder) setShownOrder(order);
   const messageItemByValue = new Map(rankedMessageItems.map((item) => [item.value, item]));

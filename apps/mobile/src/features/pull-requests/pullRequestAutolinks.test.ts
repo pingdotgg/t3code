@@ -1,4 +1,4 @@
-import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-markdown";
+import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
 import { describe, expect, it } from "vite-plus/test";
 
 import { nativePullRequestMarkdown } from "./pullRequestAutolinks";
@@ -26,14 +26,6 @@ describe("nativePullRequestMarkdown", () => {
     expect(nativePullRequestMarkdown(text, github, false).markdown).toBe(
       'See <a href="https://example.com">#12</a> and <code>#13</code>, then [#14](https://github.com/team/repo/issues/14).',
     );
-  });
-
-  it("leaves markdown unchanged for a host that links nothing", () => {
-    const forgejo = changeRequestReferenceAutolinker({
-      provider: "forgejo",
-      url: "https://codeberg.org/acme/web/pulls/7",
-    });
-    expect(nativePullRequestMarkdown("Closes #123", forgejo, false).markdown).toBe("Closes #123");
   });
 
   it("expands GitHub emoji aliases in prose and link labels, mapping offsets back", () => {

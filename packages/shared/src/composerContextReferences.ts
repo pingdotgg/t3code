@@ -1,17 +1,23 @@
 import {
   COMPOSER_CONTEXT_LABEL_MAX_CHARS,
-  type ComposerContextId,
+  ComposerContextId,
   type ComposerContextKind,
   type ComposerContextRecord,
   type ElementContextDetails,
   type EnvironmentId,
   type KnownComposerContextRecord,
   type ScopedThreadRef,
+  type EnvironmentContextRecord,
   type ThreadContextRecord,
 } from "@t3tools/contracts";
 
+import type { Nodes } from "mdast";
+import remarkParse from "remark-parse";
+import { unified } from "unified";
+
 import { expandAssistantCitationsForProvider } from "./assistantCitations.ts";
-import { replaceThreadLinks, threadLinkCandidates } from "./threadLinks.ts";
+import { graphemeCutIndex, trimCutPrefix } from "./String.ts";
+import { replaceThreadLinks, threadLinkCandidates, threadLinkLabelText } from "./threadLinks.ts";
 
 const CONTEXT_PROTOCOL = "t3-context:";
 const COMPOSER_CONTEXT_HREF_PREFIX = `${CONTEXT_PROTOCOL}//v1/`;
@@ -74,11 +80,15 @@ export function sanitizeComposerContextLabel(label: string, kind: ComposerContex
     .replace(/[[\]\\\r\n]/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  let end = COMPOSER_CONTEXT_LABEL_MAX_CHARS;
-  const before = normalized.charCodeAt(end - 1);
-  const after = normalized.charCodeAt(end);
-  if (before >= 0xd800 && before <= 0xdbff && after >= 0xdc00 && after <= 0xdfff) end--;
-  const cleaned = normalized.slice(0, end);
+  if (normalized.length <= COMPOSER_CONTEXT_LABEL_MAX_CHARS) return normalized || kind;
+  // The contract limit counts UTF-16 units, so find the last code point that fits.
+  const characters = Array.from(normalized);
+  let end = 0;
+  for (let units = 0; units + characters[end]!.length <= COMPOSER_CONTEXT_LABEL_MAX_CHARS; end++) {
+    units += characters[end]!.length;
+  }
+  end = graphemeCutIndex(characters, end);
+  const cleaned = trimCutPrefix(characters.slice(0, end).join(""), characters[end] ?? "");
   return cleaned.length > 0 ? cleaned : kind;
 }
 
@@ -93,6 +103,20 @@ export function threadContextRecord(ref: ScopedThreadRef, title: string): Thread
     environmentId: ref.environmentId,
     threadId: ref.threadId,
     title: label,
+  };
+}
+
+/** One record per machine, so mentioning the same machine twice reuses its chip. */
+export function environmentContextRecord(
+  environmentId: EnvironmentId,
+  label: string,
+): EnvironmentContextRecord {
+  return {
+    version: 1,
+    kind: "environment",
+    contextId: toKindScopedComposerContextId("environment", environmentId),
+    label: sanitizeComposerContextLabel(label, "environment"),
+    environmentId,
   };
 }
 
@@ -112,7 +136,7 @@ export function threadLinkContextReferences(
   const rewritten = replaceThreadLinks(text, (link, label) => {
     if (link.environmentId === null) return undefined;
     const candidates = threadLinkCandidates(link, link.environmentId);
-    const record =
+    const found =
       copied.find(
         (candidate): candidate is ThreadContextRecord =>
           candidate.kind === "thread" &&
@@ -126,7 +150,16 @@ export function threadLinkContextReferences(
         const known = title(ref);
         return known === undefined ? [] : [threadContextRecord(ref, known)];
       })[0] ??
-      threadContextRecord(candidates[0]!, label?.trim() || "Thread");
+      threadContextRecord(candidates[0]!, (label && threadLinkLabelText(label).trim()) || "Thread");
+    // Threads on two machines can share an id, as an imported provider session does.
+    const owner = `${found.environmentId}/${found.threadId}`;
+    let chipId = found.contextId;
+    for (let attempt = 0; ; attempt += 1) {
+      const taken = records.get(chipId);
+      if (taken === undefined || `${taken.environmentId}/${taken.threadId}` === owner) break;
+      chipId = toKindScopedComposerContextId("thread", `${owner}/${attempt}`);
+    }
+    const record = chipId === found.contextId ? found : { ...found, contextId: chipId };
     const contextId = accept(record);
     if (contextId === undefined) return undefined;
     records.set(record.contextId, record);
@@ -155,12 +188,104 @@ export interface ComposerContextReferenceOccurrence {
   end: number;
 }
 
+function createMarkdownParser() {
+  return unified().use(remarkParse);
+}
+let markdownParser: ReturnType<typeof createMarkdownParser> | undefined;
+const FENCE_OPENER = /^(?:`{3,}|~{3,})/;
+const FENCE_CLOSER = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/;
+
+// Parsed rather than matched: a fence ends with its list item or blockquote, and a four-space
+// indent is not one. Context extraction counts only closed fences: chips are appended at the end
+// of the prompt, and an unclosed fence above them would run to the end and silently drop their
+// context. Completion also treats a fence still being typed as code.
+function codeRanges(
+  markdown: string,
+  mode: "fences" | "inline" | "completion" | "display" = "fences",
+) {
+  const ranges: Array<{ start: number; end: number }> = [];
+  const inline = mode !== "fences";
+  if (mode !== "display" && !markdown.includes(inline ? "`" : "```") && !markdown.includes("~~~"))
+    return ranges;
+  // Remark omits the leading BOM from its offsets.
+  const sourceOffset = markdown.startsWith("\uFEFF") ? 1 : 0;
+  const visit = (node: Nodes) => {
+    if (
+      node.type === "code" ||
+      (inline && node.type === "inlineCode") ||
+      (mode === "display" &&
+        (node.type === "link" ||
+          node.type === "linkReference" ||
+          node.type === "image" ||
+          node.type === "imageReference"))
+    ) {
+      const position = node.position;
+      if (position?.start.offset === undefined || position.end.offset === undefined) return;
+      const start = position.start.offset + sourceOffset;
+      const end = position.end.offset + sourceOffset;
+      if (node.type !== "code" || mode === "display") {
+        ranges.push({ start, end });
+        return;
+      }
+      const source = markdown.slice(start, end);
+      const opener = FENCE_OPENER.exec(source)?.[0];
+      const lastLineStart = Math.max(source.lastIndexOf("\n"), source.lastIndexOf("\r")) + 1;
+      const closer = FENCE_CLOSER.exec(source.slice(lastLineStart))?.[1];
+      const sourceLines = position.end.line - position.start.line + 1;
+      let valueLines = node.value.length === 0 ? 0 : 1;
+      const breaks = /\r\n?|\n/g;
+      while (breaks.test(node.value)) valueLines++;
+      if (
+        opener !== undefined &&
+        lastLineStart > 0 &&
+        closer !== undefined &&
+        closer[0] === opener[0] &&
+        closer.length >= opener.length &&
+        valueLines + 2 <= sourceLines
+      ) {
+        ranges.push({ start, end });
+      } else if (mode === "completion" && opener !== undefined) {
+        // Include the end offset: the caret sits there while typing in the fence.
+        ranges.push({ start, end: end + 1 });
+      }
+    } else if ("children" in node) {
+      for (const child of node.children) visit(child);
+    }
+  };
+  visit((markdownParser ??= createMarkdownParser()).parse(markdown));
+  return ranges;
+}
+
+export function markdownLinkExclusionRanges(markdown: string) {
+  return codeRanges(markdown, "display");
+}
+
+/** Completion stays out of Markdown code, as the web editor's code check does for its rich text. */
+export function isInsideMarkdownCode(markdown: string, cursor: number): boolean {
+  return codeRanges(markdown, "completion").some(
+    ({ start, end }) => start < cursor && cursor < end,
+  );
+}
+
 export function collectComposerContextReferences(
   text: string,
 ): ComposerContextReferenceOccurrence[] {
   const occurrences: ComposerContextReferenceOccurrence[] = [];
   if (!text.includes("](t3-context:")) return occurrences;
+  const firstTicks = text.indexOf("```");
+  const firstTildes = text.indexOf("~~~");
+  let fences: ReturnType<typeof codeRanges> | undefined;
+  let fenceIndex = 0;
   for (const match of text.matchAll(CONTEXT_LINK)) {
+    const start = match.index;
+    const end = start + match[0].length;
+    // A closed fence must open before the link ends and close after it starts.
+    // Links are ordered, so a missing closer rules out every later link too.
+    if ((firstTicks >= 0 && firstTicks < end) || (firstTildes >= 0 && firstTildes < end)) {
+      fences ??= text.includes("```", start) || text.includes("~~~", start) ? codeRanges(text) : [];
+      while (fenceIndex < fences.length && fences[fenceIndex]!.end <= start) fenceIndex += 1;
+      if (fences[fenceIndex] !== undefined && end > fences[fenceIndex]!.start) continue;
+    }
     const parsed = parseComposerContextHref(match[3]!);
     if (!parsed) continue;
     occurrences.push({
@@ -168,8 +293,8 @@ export function collectComposerContextReferences(
       label: sanitizeComposerContextLabel(match[2]!, parsed.kind),
       image: match[1] === "!",
       source: match[0],
-      start: match.index,
-      end: match.index + match[0].length,
+      start,
+      end,
     });
   }
   return occurrences;
@@ -372,7 +497,7 @@ function formatComposerContextProviderPayload(record: KnownComposerContextRecord
       return [
         `label: ${record.label}`,
         `environmentId: ${record.environmentId}`,
-        "The user means this machine. Not linked here yet: call t3_environment_link with this environmentId. Linked: pass it as environmentId, or target.environmentId for delegate_task.",
+        "To move this thread, pass this environmentId to t3_thread_handoff. For other work, link it if needed with t3_environment_link. Pass environmentId, or target.environmentId for delegate_task.",
       ].join("\n");
   }
 }
@@ -401,19 +526,25 @@ export function projectComposerContextForProvider(input: {
   for (const record of input.records) {
     recordsById.set(record.contextId, recordsById.has(record.contextId) ? undefined : record);
   }
+  // Drafts keep a chip the user wrapped in backticks; only an unbound link there is an example.
+  const inline = codeRanges(input.text, "inline");
+  const isExample = ({ contextId, start, end }: ComposerContextReferenceOccurrence) =>
+    !recordsById.has(contextId) && inline.some((code) => code.start <= start && end <= code.end);
   const body = expandAssistantCitationsForProvider(
     replaceComposerContextReferences(input.text, (occurrence) =>
-      formatComposerContextProviderMarker(
-        recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
-        occurrence.label,
-        occurrence.contextId,
-      ),
+      isExample(occurrence)
+        ? occurrence.source
+        : formatComposerContextProviderMarker(
+            recordsById.get(occurrence.contextId)?.kind ?? occurrence.kind,
+            occurrence.label,
+            occurrence.contextId,
+          ),
     ),
   );
   const seen = new Set<ComposerContextId>();
   const entries: string[] = [];
   for (const occurrence of occurrences) {
-    if (seen.has(occurrence.contextId)) continue;
+    if (seen.has(occurrence.contextId) || isExample(occurrence)) continue;
     seen.add(occurrence.contextId);
     const record = recordsById.get(occurrence.contextId);
     const entry = formatEnvelopeEntry(
@@ -428,7 +559,11 @@ export function projectComposerContextForProvider(input: {
 }
 
 const ENVELOPE_CLOSE = `</${CONTEXT_ENVELOPE_TAG}>`;
-const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ([^[\];\n]*); ref=([^[\]\s]+)\]/g;
+const PROVIDER_MARKER = /\[([A-Z][^[\]:;\n]*): ((?:&lt;|[^[\];\n])*); ref=([^[\]\s]+)\]/g;
+const ESCAPED_ENVELOPE_TAG = new RegExp(
+  String.raw`&lt;(?=/?(?:${CONTEXT_ENVELOPE_TAG}|${CONTEXT_ENTRY_TAG})\b)`,
+  "gi",
+);
 const MARKER_ENVELOPE_PREFIX = `\n\n<${CONTEXT_ENVELOPE_TAG} version="1">\n<${CONTEXT_ENTRY_TAG} kind="`;
 
 /**
@@ -439,7 +574,9 @@ export function composerContextProviderTextForDisplay(text: string): string {
   let result = "";
   let cursor = 0;
   for (const match of text.matchAll(PROVIDER_MARKER)) {
-    if (match.index < cursor) continue;
+    if (match.index < cursor || match[2]!.replace(ESCAPED_ENVELOPE_TAG, "").includes("&lt;")) {
+      continue;
+    }
     const markerEnd = match.index + match[0].length;
     if (!text.startsWith(MARKER_ENVELOPE_PREFIX, markerEnd)) continue;
     const kindEnd = text.indexOf('"', markerEnd + MARKER_ENVELOPE_PREFIX.length);
@@ -448,7 +585,7 @@ export function composerContextProviderTextForDisplay(text: string): string {
     }
     const close = text.indexOf(ENVELOPE_CLOSE, kindEnd);
     if (close === -1) continue;
-    result += `${text.slice(cursor, match.index)}[${match[1]}: ${match[2]}]`;
+    result += `${text.slice(cursor, match.index)}[${match[1]}: ${match[2]!.replace(ESCAPED_ENVELOPE_TAG, "<")}]`;
     cursor = close + ENVELOPE_CLOSE.length;
   }
   return result + text.slice(cursor);
@@ -496,5 +633,39 @@ export function remapComposerContextAttachments(
         ? { ...record, attachmentId: ids.get(record.attachmentId) ?? record.attachmentId }
         : record,
     ),
+  };
+}
+
+/** Imports with fresh identities so a pasted record cannot overwrite an existing snapshot. */
+export function reidentifyComposerContext(
+  text: string,
+  records: readonly ComposerContextRecord[],
+  createId: () => string,
+) {
+  const ids = new Map(
+    records.map((record) => [record.contextId, ComposerContextId.make(createId())]),
+  );
+  return {
+    text: replaceComposerContextReferences(text, (ref) =>
+      formatComposerContextReference({
+        ...ref,
+        contextId: ids.get(ref.contextId) ?? ref.contextId,
+      }),
+    ),
+    context: {
+      version: 1 as const,
+      records: records.map((record) => ({
+        ...record,
+        contextId: ids.get(record.contextId)!,
+        ...(record.kind === "preview-annotation" &&
+        "screenshotContextId" in record &&
+        record.screenshotContextId
+          ? {
+              screenshotContextId:
+                ids.get(record.screenshotContextId) ?? record.screenshotContextId,
+            }
+          : {}),
+      })),
+    },
   };
 }

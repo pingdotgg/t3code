@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import {
+  GitRefName,
   IsoDateTime,
   NonNegativeInt,
   PositiveInt,
@@ -24,7 +25,10 @@ export const ThreadLinkedPullRequest = Schema.Struct({
 });
 export type ThreadLinkedPullRequest = typeof ThreadLinkedPullRequest.Type;
 
-/** stack-dismissed hides an unlinked native member and prevents sync from re-adding it. */
+/**
+ * stack-dismissed hides an unlinked native stack member or branch pull request, so neither sync
+ * nor the branch fallback brings it back.
+ */
 export const ThreadPullRequestLinkSource = Schema.Literals([
   "manual",
   "created",
@@ -37,8 +41,8 @@ export type ThreadPullRequestLinkSource = typeof ThreadPullRequestLinkSource.Typ
 export const ThreadPullRequestSnapshot = Schema.Struct({
   state: PullRequestState,
   title: TrimmedNonEmptyString,
-  headBranch: TrimmedNonEmptyString,
-  baseBranch: TrimmedNonEmptyString,
+  headBranch: GitRefName,
+  baseBranch: GitRefName,
   isDraft: Schema.Boolean,
   updatedAt: Schema.NullOr(IsoDateTime),
   syncedAt: IsoDateTime,
@@ -57,7 +61,7 @@ export type ThreadPullRequestSnapshot = typeof ThreadPullRequestSnapshot.Type;
 
 export const ThreadPullRequestStackLayer = Schema.Struct({
   number: PositiveInt,
-  headBranch: TrimmedNonEmptyString,
+  headBranch: GitRefName,
   state: PullRequestState,
 });
 export type ThreadPullRequestStackLayer = typeof ThreadPullRequestStackLayer.Type;
@@ -68,7 +72,7 @@ export const ThreadPullRequestStack = Schema.Struct({
   id: TrimmedNonEmptyString,
   number: PositiveInt,
   url: TrimmedNonEmptyString,
-  base: TrimmedNonEmptyString,
+  base: GitRefName,
   layers: Schema.Array(ThreadPullRequestStackLayer),
 });
 export type ThreadPullRequestStack = typeof ThreadPullRequestStack.Type;
@@ -121,8 +125,12 @@ export const ThreadPullRequestWatch = Schema.Struct({
    * watch keep its thread waiting; absent on watches not read since it existed.
    */
   checksPending: Schema.optional(Schema.Boolean),
+  /** When a push cleared the checks answer, until the host catches up. */
+  pushedAt: Schema.optional(IsoDateTime),
   /** How long the watch holds its thread. Absent means until every check finished. */
   until: Schema.optional(Schema.Literal("merged")),
+  /** Set on an ended watch when Stop cleared it, so the next turn is told once. */
+  stoppedAt: Schema.optional(IsoDateTime),
 });
 export type ThreadPullRequestWatch = typeof ThreadPullRequestWatch.Type;
 
@@ -136,6 +144,7 @@ export const ThreadPullRequestLink = Schema.Struct({
   /** An actual browser or clone URL; older agent display URLs may be synthesized. */
   repositoryWebUrl: Schema.optional(TrimmedNonEmptyString),
   source: ThreadPullRequestLinkSource,
+  reviewTarget: Schema.optional(Schema.Boolean),
   linkedAt: IsoDateTime,
   snapshot: Schema.NullOr(ThreadPullRequestSnapshot),
   stack: Schema.NullOr(ThreadPullRequestStack),

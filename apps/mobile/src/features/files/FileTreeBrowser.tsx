@@ -95,7 +95,7 @@ const FileTreeRow = function FileTreeRow(props: {
       {node.kind === "directory" && props.expanded && props.loading ? (
         <AppActivityIndicator
           size="small"
-          accessibilityLabel={gt("Loading {name}", { name: node.name })}
+          accessibilityLabel={gt`Loading ${{ name: node.name }}`}
         />
       ) : null}
     </Pressable>
@@ -121,6 +121,7 @@ export function FileTreeBrowser(props: {
   readonly onPreviewFile?: (path: string) => void;
   readonly onRefresh: () => void;
   readonly onSelectFile: (path: string) => void;
+  readonly bottomPadding?: number;
 }) {
   const { expandedPaths, setExpandedPaths } = props;
   const gt = useGT();
@@ -182,7 +183,7 @@ export function FileTreeBrowser(props: {
     if (expand) onLoadDirectory(path, true);
     setExpandedPaths((current) => {
       const next = new Set(current);
-      if (next.has(path)) {
+      if (!expand) {
         next.delete(path);
       } else {
         next.add(path);
@@ -208,7 +209,11 @@ export function FileTreeBrowser(props: {
     <FileTreeRow
       item={item}
       selected={item.node.kind === "file" && item.node.path === selectedPath}
-      expanded={expandedPaths.has(item.node.path)}
+      expanded={
+        props.searchResultPaths !== null
+          ? item.node.kind === "directory"
+          : expandedPaths.has(item.node.path)
+      }
       loading={loadingDirectories.has(item.node.path)}
       onPressDirectory={toggleDirectory}
       onPreviewFile={onPreviewFile}
@@ -236,7 +241,7 @@ export function FileTreeBrowser(props: {
       recycleItems
       maintainVisibleContentPosition
       extraData={extraData}
-      contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 }}
+      contentContainerStyle={{ paddingTop: 8, paddingBottom: 8 + (props.bottomPadding ?? 0) }}
       refreshControl={
         <RefreshControl refreshing={props.isRefreshing} onRefresh={props.onRefresh} />
       }
@@ -270,7 +275,7 @@ export function FileTreeBrowser(props: {
               </Text>
               <View className="mt-3">
                 <Button
-                  label={gt("Try again")}
+                  label={gt`Try again`}
                   tone="secondary"
                   onPress={props.onRefresh}
                   disabled={props.isPending}
@@ -286,8 +291,8 @@ export function FileTreeBrowser(props: {
               </Text>
               <Text className="mt-1 text-xs leading-normal text-foreground-muted">
                 {props.searchQuery.trim().length > 0
-                  ? gt("Try a different search.")
-                  : gt("The workspace is empty.")}
+                  ? gt`Try a different search.`
+                  : gt`The workspace is empty.`}
               </Text>
             </>
           )}

@@ -8,6 +8,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { BOOT_SERVICE_UNIT_FILE } from "./bootService.ts";
+import { RESTORE_OOMD_WATCH_SCRIPT } from "./userManagerOom.ts";
 
 const PROTECT_DROP_IN = "90-t3code-protect.conf";
 const SYSTEM_UNIT_DIR = "/etc/systemd/system";
@@ -119,13 +120,13 @@ export function renderPrivilegedScript(plan: ProtectionPlan, mode: "apply" | "un
     }
   } else {
     remove(plan.system.filter((dropIn) => dropIn.shared !== true));
-    const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
-    lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
-    remove(
-      plan.system.filter((dropIn) => dropIn.shared === true),
-      "  ",
-    );
-    lines.push("fi");
+    const shared = plan.system.filter((dropIn) => dropIn.shared === true);
+    if (shared.length > 0) {
+      const otherUsers = `${quoteShell(plan.systemUnitDir)}/user@*.service.d/${PROTECT_DROP_IN}`;
+      lines.push(`set -- ${otherUsers}`, 'if [ ! -e "$1" ]; then');
+      remove(shared, "  ");
+      lines.push("fi");
+    }
   }
   lines.push(
     "systemctl daemon-reload",
@@ -172,7 +173,7 @@ function parseUnits(text: string): Array<Map<string, string>> {
 }
 
 /** Loaded remote-access units by canonical name, so an alias such as sshd.service counts once. */
-export function loadedRemoteAccessUnits(systemctlShow: string): ReadonlyArray<string> {
+function loadedRemoteAccessUnits(systemctlShow: string): ReadonlyArray<string> {
   const units = parseUnits(systemctlShow)
     .filter((values) => values.get("LoadState") === "loaded")
     .map((values) => values.get("Id") ?? "")
@@ -210,10 +211,12 @@ export const detectRemoteAccessUnits = run("list remote-access services", "syste
   Effect.withSpan("ServiceProtection.detectRemoteAccessUnits"),
 );
 
-const reloadUserManager = run("reload systemd user units", "systemctl", [
-  "--user",
-  "daemon-reload",
-]);
+const reloadUserManager = Effect.andThen(
+  run("reload systemd user units", "systemctl", ["--user", "daemon-reload"]),
+  run("restore systemd-oomd's watch", "/bin/sh", ["-c", RESTORE_OOMD_WATCH_SCRIPT]).pipe(
+    Effect.ignore,
+  ),
+);
 
 const writeDropIns = Effect.fn("ServiceProtection.writeDropIns")(function* (
   dropIns: ReadonlyArray<DropIn>,

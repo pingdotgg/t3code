@@ -162,10 +162,12 @@ export function backgroundWorkNotification(
   const [first, ...rest] = reports;
   if (first === undefined) return null;
   const outcome = combinedOutcome(reports.map((report) => report.outcome));
+  const command = rest.length === 0 && first.kind === "command" ? first.label?.trim() : undefined;
   return {
     source: reportsSource([first, ...rest]),
     outcome,
     summary: reportsSummary([first, ...rest]),
+    ...(command && command !== reportLabel(command) ? { detail: command } : {}),
   };
 }
 
@@ -214,15 +216,29 @@ function delegatedCompletionNotification(
       summary: `Delegated task${label === undefined ? "" : ` "${label}"`} ${verb}`,
     };
   }
-  const labels = reports.flatMap((report) => reportLabel(report.label) ?? []);
-  const count =
-    delegatedByRun > taskIds.length
-      ? `${taskIds.length} of ${delegatedByRun}`
-      : `${taskIds.length}`;
+  const groups = OUTCOME_GROUPS.flatMap((group) => {
+    const members = reports.filter(
+      (report) => (report.outcome === "unknown" ? "completed" : report.outcome) === group,
+    );
+    const labels = members.flatMap((report) => reportLabel(report.label) ?? []);
+    return members.length === 0 ? [] : [{ group, count: members.length, labels }];
+  });
+  const partial = delegatedByRun > taskIds.length;
+  const count = partial ? `${taskIds.length} of ${delegatedByRun}` : `${taskIds.length}`;
+  const summary =
+    groups.length > 1
+      ? `${partial ? `${count} delegated tasks: ` : ""}${joinNames(
+          groups.map(({ group, count: n, labels }, index) => {
+            const subject =
+              index === 0 && !partial ? ` delegated ${n === 1 ? "task" : "tasks"}` : "";
+            return `${n}${subject} ${groupVerb(group, n)}${labels.length === 0 ? "" : ` (${labels.join(", ")})`}`;
+          }),
+        )}`
+      : `${count} delegated tasks ${verb}${groups[0]?.labels.length ? `: ${groups[0].labels.join(", ")}` : ""}`;
   return {
     source: { kind: "delegated_task", taskIds },
     outcome,
-    summary: `${count} delegated tasks ${verb}${labels.length === 0 ? "" : `: ${labels.join(", ")}`}`,
+    summary,
   };
 }
 

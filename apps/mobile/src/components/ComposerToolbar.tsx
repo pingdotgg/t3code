@@ -30,6 +30,8 @@ export function ComposerInlineControl(props: {
   readonly accessibilityLabel?: string;
   readonly disabled?: boolean;
   readonly emphasized?: boolean;
+  /** The control asks for a decision; it stays usable. */
+  readonly tone?: "warning";
   readonly icon?: ComponentProps<typeof SymbolView>["name"];
   readonly renderIcon?: (size: number) => ReactNode;
   readonly label: string;
@@ -70,9 +72,10 @@ export function ComposerInlineControl(props: {
         style={{ opacity: props.disabled ? 0.45 : 1 }}
       >
         {props.renderIcon ? (
+          // minWidth, not width: an account tab beside the logo makes the icon wider.
           <View
-            className="size-4 shrink-0 items-center justify-center"
-            style={{ width: iconSize, height: iconSize }}
+            className="shrink-0 items-center justify-center"
+            style={{ minWidth: iconSize, height: iconSize }}
           >
             {props.renderIcon(iconSize)}
           </View>
@@ -81,7 +84,11 @@ export function ComposerInlineControl(props: {
             name={props.icon}
             size={iconSize}
             tintColorClassName={
-              props.emphasized || props.selected ? "accent-icon" : "accent-icon-muted"
+              props.tone === "warning"
+                ? "accent-warning-foreground"
+                : props.emphasized || props.selected
+                  ? "accent-icon"
+                  : "accent-icon-muted"
             }
             type="monochrome"
           />
@@ -94,7 +101,11 @@ export function ComposerInlineControl(props: {
             <Text
               className={cn(
                 props.size === "large" ? "text-base font-t3-medium" : "text-sm font-t3-medium",
-                props.emphasized || props.selected ? "text-foreground" : "text-foreground-muted",
+                props.tone === "warning"
+                  ? "text-warning-foreground"
+                  : props.emphasized || props.selected
+                    ? "text-foreground"
+                    : "text-foreground-muted",
               )}
               numberOfLines={1}
               ellipsizeMode={props.labelEllipsizeMode}
@@ -366,6 +377,7 @@ export function ComposerToolbarButton(props: {
     <Pressable
       accessibilityLabel={props.accessibilityLabel ?? props.label}
       accessibilityRole="button"
+      accessibilityState={props.active === undefined ? undefined : { selected: props.active }}
       disabled={props.disabled}
       onPress={props.onPress}
       className={cn(

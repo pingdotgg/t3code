@@ -12,12 +12,12 @@ import {
   type ProviderSettingsFormSchemaAnnotation,
   type SecretReference,
 } from "@t3tools/contracts";
-import { msg, T, useGT, useMessages } from "gt-react";
+import { mSource, msg, T, useGT, useMessages, type Msg } from "gt-react";
 import { PlusIcon, XIcon } from "lucide-react";
 
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { cn } from "../../lib/utils";
-import { Button } from "../ui/button";
+import { Button, InlineButton } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Input } from "../ui/input";
 import { SecretInput } from "./SecretInput";
@@ -37,6 +37,7 @@ export interface ProviderSettingsFieldModel {
   readonly control: ProviderSettingsFormControl;
   readonly label: string;
   readonly description?: string | undefined;
+  readonly descriptionLink?: ProviderSettingsFormAnnotation["descriptionLink"];
   readonly placeholder?: string | undefined;
   readonly clearWhenEmpty: "omit" | "persist";
   /** Kept in the server's secret store: a saved value arrives as `SECRET_REDACTED` and never shows. */
@@ -102,7 +103,7 @@ function fieldAcceptsString(
 
 // Field text authored in contracts and the provider and source-control packages, which the server
 // also imports. Keyed by that English; text not listed here shows as authored.
-const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
+const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Binary path", msg("Binary path")],
   ["CODEX_HOME path", msg("CODEX_HOME path")],
   ["Shadow home path", msg("Shadow home path")],
@@ -123,7 +124,7 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ["Access token", msg("Access token")],
   ["Atlassian account email", msg("Atlassian account email")],
   ["API token", msg("API token")],
-  ["Token", msg("Token", { $context: "settings field, an access token" })],
+  ["Token", msg({ context: "settings field, an access token" })`Token`],
   [
     "Path to the Codex binary used by this instance.",
     msg("Path to the Codex binary used by this instance."),
@@ -162,8 +163,10 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     ),
   ],
   [
-    "Google accounts use your subscription; API keys and Agent Platform bill usage.",
-    msg("Google accounts use your subscription; API keys and Agent Platform bill usage."),
+    "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+    msg(
+      "Google account and Gemini Enterprise use your existing plan. Gemini API key and Agent Platform charge per use to your key or Google Cloud project.",
+    ),
   ],
   [
     "Gemini or Vertex AI express key. Stored separately on the host.",
@@ -201,7 +204,6 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     "Path to the fx binary. All fx instances on this machine share its fx login.",
     msg("Path to the fx binary. All fx instances on this machine share its fx login."),
   ],
-  ["Path to the Grok CLI binary.", msg("Path to the Grok CLI binary.")],
   ["Path to the Kiro CLI binary.", msg("Path to the Kiro CLI binary.")],
   [
     "Path to the Muse Code binary on this environment. Sign in with muse login on that host.",
@@ -229,11 +231,10 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
     msg("With an API token instead of an access token."),
   ],
   [
-    "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
-    msg(
-      "Reaches every repository your Atlassian account can. Give it read and write access to repositories and pull requests, plus read:user:bitbucket and read:workspace:bitbucket.",
-    ),
+    "Reaches every repository your Atlassian account can.",
+    msg("Reaches every repository your Atlassian account can."),
   ],
+  ["Create an API token", msg("Create an API token")],
   [
     "A git.cafe token, used before CAFE_TOKEN and the cafe login, so GitCafe works without the CLI signed in.",
     msg(
@@ -242,12 +243,12 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string> = new Map([
   ],
   ["e.g. --chrome", msg("e.g. --chrome")],
   ["e.g. 300000", msg("e.g. 300000")],
-  ["Optional", msg("Optional", { $context: "placeholder of an optional settings field" })],
-  ["Automatic", msg("Automatic", { $context: "placeholder, chosen automatically when empty" })],
+  ["Optional", msg({ context: "placeholder of an optional settings field" })`Optional`],
+  ["Automatic", msg({ context: "placeholder, chosen automatically when empty" })`Automatic`],
   ["Registry default", msg("Registry default")],
   ["When you return", msg("When you return")],
   ["Before the cache expires (beta)", msg("Before the cache expires (beta)")],
-  ["Never", msg("Never", { $context: "option, never compact idle threads" })],
+  ["Never", msg({ context: "option, never compact idle threads" })`Never`],
   ["Use default", msg("Use default")],
   ["Google account", msg("Google account")],
   ["Gemini API key", msg("Gemini API key")],
@@ -259,10 +260,29 @@ function packageFieldText(text: string, resolve: MessageResolver): string {
   return entry === undefined ? text : resolve(entry);
 }
 
+/** An unset select shows, and acts as, its first option. */
+function readSelectValue(
+  config: unknown,
+  key: string,
+  options: ReadonlyArray<ProviderSettingsFormOption> | undefined,
+): string {
+  return readProviderConfigString(config, key) || (options?.[0]?.value ?? "");
+}
+
+function hasConfiguredValue(config: unknown, key: string): boolean {
+  if (config === null || typeof config !== "object") return false;
+  const value = (config as Record<string, unknown>)[key];
+  return value !== undefined && value !== "";
+}
+
+/**
+ * Without a `value`, lists every field. With one, a `visibleWhen` field is hidden only while empty:
+ * a leftover value still reaches the server, so it stays visible and clearable.
+ */
 export function deriveProviderSettingsFields(
   definition: SettingsFormDefinition,
   value?: unknown,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): ReadonlyArray<ProviderSettingsFieldModel> {
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
@@ -285,6 +305,23 @@ export function deriveProviderSettingsFields(
       const fieldSchema = definition.settingsSchema.fields[key]!;
       const formAnnotation = readProviderSettingsFormAnnotation(fieldSchema);
       if (formAnnotation.hidden) return [];
+      const visibleWhen = formAnnotation.visibleWhen;
+      const controller =
+        visibleWhen === undefined ? undefined : definition.settingsSchema.fields[visibleWhen.field];
+      if (
+        visibleWhen !== undefined &&
+        value !== undefined &&
+        !hasConfiguredValue(value, key) &&
+        !visibleWhen.values.includes(
+          readSelectValue(
+            value,
+            visibleWhen.field,
+            controller && readProviderSettingsFormAnnotation(controller).options,
+          ),
+        )
+      ) {
+        return [];
+      }
       if (isLocalAcp && key !== "source" && key !== "commandPath") return [];
 
       const annotatedTitle = readFieldAnnotationString(fieldSchema, "title");
@@ -310,6 +347,14 @@ export function deriveProviderSettingsFields(
               ? { placeholder: packageFieldText(formAnnotation.placeholder, resolve) }
               : {}),
           clearWhenEmpty: formAnnotation.clearWhenEmpty ?? "omit",
+          ...(formAnnotation.descriptionLink
+            ? {
+                descriptionLink: {
+                  label: packageFieldText(formAnnotation.descriptionLink.label, resolve),
+                  href: formAnnotation.descriptionLink.href,
+                },
+              }
+            : {}),
           ...(isSecretSetting(fieldSchema) ? { secret: true } : {}),
           ...(acceptsSecretReference(fieldSchema) ? { acceptsSecretReference: true } : {}),
           ...(formAnnotation.control === "switch"
@@ -365,8 +410,25 @@ const makeCommandArgumentDraftRow = (value: string) => ({
   value,
 });
 
-const toCommandArgumentRows = (args: ReadonlyArray<string>) =>
-  args.map(makeCommandArgumentDraftRow);
+// A reseed keeps the id of the next unclaimed row with the same value, so another tab's edit
+// does not remount a row mid-typing and drop what it holds. A value that lost copies remounts:
+// nothing says which copy went, so a deleted row's unfinished edit must not land on a survivor.
+export function toCommandArgumentRows(
+  args: ReadonlyArray<string>,
+  previousRows: ReadonlyArray<{ readonly id: string; readonly value: string }> = [],
+) {
+  const count = (values: ReadonlyArray<string>, value: string) =>
+    values.filter((candidate) => candidate === value).length;
+  const previousValues = previousRows.map((row) => row.value);
+  const unclaimed = previousRows.filter(
+    (row) => count(previousValues, row.value) <= count(args, row.value),
+  );
+  return args.map((value) => {
+    const match = unclaimed.findIndex((row) => row.value === value);
+    const [previous] = match < 0 ? [] : unclaimed.splice(match, 1);
+    return previous === undefined ? makeCommandArgumentDraftRow(value) : { id: previous.id, value };
+  });
+}
 
 function commandArgumentsEqual(left: ReadonlyArray<string>, right: ReadonlyArray<string>) {
   return left.length === right.length && left.every((argument, index) => argument === right[index]);
@@ -392,7 +454,9 @@ function ProviderCommandArguments({
   const gt = useGT();
   const args = configuredCommandArgs(value);
   const [storedDraft, setDraft] = useState(() => seedRowsDraft(args, toCommandArgumentRows));
-  const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, toCommandArgumentRows);
+  const draft = reconcileRowsDraft(storedDraft, args, commandArgumentsEqual, (incoming) =>
+    toCommandArgumentRows(incoming, storedDraft.rows),
+  );
   if (draft !== storedDraft) setDraft(draft);
   const rows = draft.rows;
 
@@ -406,8 +470,8 @@ function ProviderCommandArguments({
 
   return (
     <SettingsRow
-      title={gt("Arguments")}
-      description={gt("One literal argument per row, in launch order.")}
+      title={gt`Arguments`}
+      description={gt`One literal argument per row, in launch order.`}
       managed={managedReason}
       control={
         <Button
@@ -441,7 +505,7 @@ function ProviderCommandArguments({
                       ),
                     )
                   }
-                  aria-label={gt("Argument {number}", { number: index + 1 })}
+                  aria-label={gt`Argument ${{ number: index + 1 }}`}
                   spellCheck={false}
                 />
                 <Button
@@ -451,7 +515,7 @@ function ProviderCommandArguments({
                   onClick={() =>
                     updateArguments(rows.filter((current) => current.id !== argument.id))
                   }
-                  aria-label={gt("Remove argument {number}", { number: index + 1 })}
+                  aria-label={gt`Remove argument ${{ number: index + 1 }}`}
                 >
                   <XIcon />
                 </Button>
@@ -566,7 +630,7 @@ function SecretSettingsControl({
           size="icon-sm"
           variant="ghost-destructive"
           onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
-          aria-label={gt("Clear {field}", { field: field.label })}
+          aria-label={gt`Clear ${{ field: field.label }}`}
         >
           <XIcon className="size-3.5" />
         </Button>
@@ -592,7 +656,7 @@ function ProviderSettingsSelect({
 }) {
   const options = field.options ?? [];
   const fallback = options[0]?.value ?? "";
-  const current = readProviderConfigString(value, field.key) || fallback;
+  const current = readSelectValue(value, field.key, options);
   const label = options.find((option) => option.value === current)?.label ?? current;
   return (
     <Select
@@ -629,7 +693,16 @@ function ProviderSettingsTextInput({
   readonly descriptionId: string | undefined;
   readonly onChange: ProviderSettingsFormProps["onChange"];
 }) {
-  const [rejected, setRejected] = useState<string | null>(null);
+  const persisted = readProviderConfigString(value, field.key);
+  const [rejectedState, setRejectedState] = useState<{
+    readonly persisted: string;
+    readonly value: string;
+  } | null>(null);
+  const rejected =
+    rejectedState !== null && rejectedState.persisted === persisted ? rejectedState.value : null;
+  if (rejectedState !== null && rejected === null) {
+    setRejectedState(null);
+  }
   return (
     <div className="flex w-full min-w-0 flex-col gap-1 @min-[32rem]/settings-row:w-56">
       <DraftInput
@@ -639,22 +712,22 @@ function ProviderSettingsTextInput({
         className="w-full max-w-full"
         type={field.control === "password" ? "password" : undefined}
         autoComplete={field.control === "password" ? "off" : undefined}
-        value={rejected ?? readProviderConfigString(value, field.key)}
+        value={rejected ?? persisted}
         placeholder={field.placeholder}
         onCommit={(next) => {
           const clears = field.clearWhenEmpty === "omit" && next.trim().length === 0;
           if (!clears && field.accepts?.(next) === false) {
-            setRejected(next);
+            setRejectedState({ persisted, value: next });
             return;
           }
-          setRejected(null);
+          setRejectedState(null);
           onChange(nextProviderConfigWithFieldValue(value, field, next));
         }}
         aria-invalid={rejected !== null || undefined}
         spellCheck={false}
       />
       {rejected !== null ? (
-        <p className="text-2xs text-destructive">
+        <p role="alert" className="text-2xs text-destructive">
           <T>Enter a valid value. It was not saved.</T>
         </p>
       ) : null}
@@ -698,12 +771,30 @@ function ProviderSettingsFieldRow({
       ? "text-2xs text-muted-foreground"
       : "mt-1 block text-xs text-muted-foreground";
   const label = <span className="text-xs font-medium text-foreground">{field.label}</span>;
-  const description = field.description ? (
-    <span className={descriptionClassName}>{field.description}</span>
+  const descriptionContent =
+    field.description || field.descriptionLink ? (
+      <>
+        {field.description}
+        {field.descriptionLink ? (
+          <>
+            {" "}
+            <InlineButton
+              render={
+                <a href={field.descriptionLink.href} target="_blank" rel="noreferrer noopener" />
+              }
+            >
+              {field.descriptionLink.label}
+            </InlineButton>
+          </>
+        ) : null}
+      </>
+    ) : null;
+  const description = descriptionContent ? (
+    <span className={descriptionClassName}>{descriptionContent}</span>
   ) : null;
 
   if (variant === "settings") {
-    const descriptionId = field.description ? `${inputId}-description` : undefined;
+    const descriptionId = descriptionContent ? `${inputId}-description` : undefined;
     const secretConfigured =
       field.secret === true && readProviderConfigString(value, field.key).length > 0;
     const control =
@@ -763,7 +854,7 @@ function ProviderSettingsFieldRow({
               size="icon-sm"
               variant="ghost-destructive"
               onClick={() => onChange(nextProviderConfigWithFieldValue(value, field, ""))}
-              aria-label={gt("Clear {field}", { field: field.label })}
+              aria-label={gt`Clear ${{ field: field.label }}`}
             >
               <XIcon className="size-3.5" />
             </Button>
@@ -785,7 +876,7 @@ function ProviderSettingsFieldRow({
           field.control === "switch" ? field.label : <label htmlFor={inputId}>{field.label}</label>
         }
         description={
-          field.description ? <span id={descriptionId}>{field.description}</span> : undefined
+          descriptionContent ? <span id={descriptionId}>{descriptionContent}</span> : undefined
         }
         control={control}
         managed={managedReason}
@@ -901,7 +992,7 @@ export function ProviderSettingsForm({
   environmentId,
 }: ProviderSettingsFormProps) {
   const resolve = useMessages();
-  const fields = deriveProviderSettingsFields(definition, value, resolve);
+  const fields = deriveProviderSettingsFields(definition, value ?? {}, resolve);
   const isLocalAcp =
     definition.driverKind === "acpRegistry" &&
     readProviderConfigString(value, "source") === "local";

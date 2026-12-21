@@ -1,24 +1,35 @@
 import type { UsageSource } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mSource, msg, plural, part } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 import {
   formatRelativeHourShort as formatRelativeHourShortWith,
+  formatUsd,
   usageSourceMessages as usageSourceMessagesWith,
 } from "./usageFormat.ts";
-import type { UsageContractMismatch } from "./usageMerge.ts";
+import type { CostQuality, UsageContractMismatch } from "./usageMerge.ts";
+
+/** @public */
+export function formatCacheSavings(quality: CostQuality, resolve: M, locale: string): string {
+  if (quality.cacheSavingsStatus === "unavailable") return resolve(msg("Unavailable"));
+  const amount = formatUsd(quality.cacheSavingsUsd, locale);
+  return quality.cacheSavingsStatus === "partial" ? resolve(msg`${{ amount }} (partial)`) : amount;
+}
 
 /** @public */
 export function usageSourceMessages(
   sources: readonly UsageSource[],
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): readonly string[] {
   return usageSourceMessagesWith(sources, (count) =>
     resolve(
-      msg(
-        "{count, plural, one {{count} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.} other {{count} malformed or inconsistent usage record(s) were skipped; usage may be incomplete.}}",
+      msg`${plural(
         { count },
-      ),
+        {
+          one: part`${{ count }} malformed or inconsistent usage record was skipped; usage may be incomplete.`,
+          other: part`${{ count }} malformed or inconsistent usage records were skipped; usage may be incomplete.`,
+        },
+      )}`,
     ),
   );
 }
@@ -27,19 +38,14 @@ export function usageSourceMessages(
 export function formatUsageContractMismatch(
   environmentLabel: string,
   mismatch: Pick<UsageContractMismatch, "direction">,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
 ): string {
   return mismatch.direction === "serverBehind"
     ? resolve(
-        msg("{environment} runs an older server version and is excluded from totals.", {
-          environment: environmentLabel,
-        }),
+        msg`${{ environment: environmentLabel }} runs an older server version and is excluded from totals.`,
       )
     : resolve(
-        msg(
-          "This client is older than the server on {environment}; its usage is excluded from totals.",
-          { environment: environmentLabel },
-        ),
+        msg`This client is older than the server on ${{ environment: environmentLabel }}; its usage is excluded from totals.`,
       );
 }
 
@@ -49,7 +55,7 @@ export function formatRelativeHourShort(
   relativeTo: string,
   timeZone?: string,
   hour12 = true,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mSource,
   locale?: string,
 ): string {
   return formatRelativeHourShortWith(
@@ -58,9 +64,7 @@ export function formatRelativeHourShort(
     timeZone,
     hour12,
     (hour, daysAgo) =>
-      daysAgo === 0
-        ? resolve(msg("{hour} today", { hour }))
-        : resolve(msg("{hour} yesterday", { hour })),
+      daysAgo === 0 ? resolve(msg`${{ hour }} today`) : resolve(msg`${{ hour }} yesterday`),
     locale,
   );
 }

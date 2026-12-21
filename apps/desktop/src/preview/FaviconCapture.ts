@@ -1,7 +1,7 @@
 import { FAVICON_DATA_URL_MAX_LENGTH } from "@t3tools/contracts";
 
 export const MAX_FAVICON_RESPONSE_BYTES = 100_000;
-export const MAX_FAVICON_CANDIDATES = 8;
+const MAX_FAVICON_CANDIDATES = 8;
 const MAX_FAVICON_HTTP_URL_LENGTH = 2_048;
 
 const MAX_FAVICON_CANDIDATE_INPUT_UNITS = 262_144;
@@ -203,6 +203,14 @@ function decodeInlineFaviconPayload(payload: string): Buffer | null {
   return decoded.subarray(0, outputOffset);
 }
 
+function trimAsciiSpaces(value: string): string {
+  let start = 0;
+  let end = value.length;
+  while (start < end && value.charCodeAt(start) === 0x20) start += 1;
+  while (end > start && value.charCodeAt(end - 1) === 0x20) end -= 1;
+  return start === 0 && end === value.length ? value : value.slice(start, end);
+}
+
 function parseInlineFavicon(
   url: string,
 ): { readonly buffer: Buffer; readonly mime: string } | null {
@@ -213,7 +221,7 @@ function parseInlineFavicon(
   const parameters = match[2]
     ?.split(";")
     .filter(Boolean)
-    .map((parameter) => parameter.toLowerCase());
+    .map((parameter) => trimAsciiSpaces(parameter).toLowerCase());
   const payload = match[3];
   if (!mime || !parameters || !payload) return null;
   const base64 = parameters.at(-1) === "base64";
@@ -222,9 +230,19 @@ function parseInlineFavicon(
   let buffer: Buffer;
   try {
     if (base64) {
-      if (!/^[a-z0-9+/]*={0,2}$/i.test(payload) || payload.length % 4 === 1) return null;
-      buffer = Buffer.from(payload, "base64");
-      if (buffer.toString("base64").replace(/=+$/, "") !== payload.replace(/=+$/, "")) {
+      const encoded = decodeInlineFaviconPayload(payload.split("#", 1)[0] ?? "")
+        ?.toString("latin1")
+        .replace(/[\t\n\f\r ]+/g, "");
+      if (
+        !encoded ||
+        !/^[a-z0-9+/]*={0,2}$/i.test(encoded) ||
+        encoded.length % 4 === 1 ||
+        (encoded.endsWith("=") && encoded.length % 4 !== 0)
+      ) {
+        return null;
+      }
+      buffer = Buffer.from(encoded, "base64");
+      if (buffer.toString("base64").replace(/=+$/, "") !== encoded.replace(/=+$/, "")) {
         return null;
       }
     } else {

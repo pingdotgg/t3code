@@ -1,7 +1,9 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This native boundary keeps one JXA process open while the permission helper tracks System Settings.
+// oxlint-disable effecttsgo/node-builtin-import -- This native boundary keeps one JXA process open while the permission helper tracks System Settings.
 import * as NodeChildProcess from "node:child_process";
 import * as Schema from "effect/Schema";
 import type * as Electron from "electron";
+
+import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 
 const SettingsWindow = Schema.NullOr(
   Schema.Struct({
@@ -72,13 +74,10 @@ export function watchMacSettingsWindow(
   onChange: (window: SettingsWindow) => void,
   onUnavailable: () => void,
 ): () => void {
-  const child = NodeChildProcess.spawn(
-    "/usr/bin/osascript",
-    ["-l", "JavaScript", "-e", SETTINGS_WINDOW_SCRIPT],
-    {
-      stdio: ["ignore", "pipe", "ignore"],
-    },
-  );
+  const child = NodeChildProcess.spawn("/usr/bin/osascript", JXA_STDIN_ARGS, {
+    stdio: ["pipe", "pipe", "ignore"],
+  });
+  sendJxaScript(child.stdin, SETTINGS_WINDOW_SCRIPT);
   let pending = "";
   let closed = false;
   child.stdout.setEncoding("utf8");
