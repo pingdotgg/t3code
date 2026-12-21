@@ -331,6 +331,7 @@ import {
   focusedSelection,
   isElementOfAnyWindow,
 } from "../lib/ownerWindow.ts";
+import { wslPastedImage } from "../lib/wslImagePaste.ts";
 
 export { ThreadViewMessage };
 
@@ -1048,6 +1049,30 @@ class OpenFileInPreview extends Command.Service<OpenFileInPreview>()(
                       : error.message,
                 }),
             }),
+          );
+    }),
+  );
+}
+
+/**
+ * apps/web's paste-to-focus under WSLg: the screenshot an empty paste stood for goes to the
+ * composer as a pasted file would. The desktop app answers null for any other empty paste.
+ */
+class TakeWslImagePaste extends Command.Service<TakeWslImagePaste>()(
+  "t3/thread/TakeWslImagePaste",
+  { args: {}, success: Schema.Union([ThreadViewMessage, Component.Noop]) },
+) {
+  static readonly layer = this.toLayer(
+    Effect.succeed(() => {
+      const read = window.desktopBridge?.takeWslImagePaste;
+      return read === undefined
+        ? Effect.succeed(Component.noop)
+        : Effect.promise(() => read().catch(() => null)).pipe(
+            Effect.map((png) =>
+              png === null
+                ? Component.noop
+                : ThreadViewMessage.DroppedFiles({ files: [wslPastedImage(png)] }),
+            ),
           );
     }),
   );
@@ -3395,6 +3420,7 @@ const ThreadViewBase = Html.component({
         askComposer($.evolve({ fileDragActive: false }), ComposerAsk.Attach({ files })),
       PastedOutsideComposer: ($, { text }) =>
         askComposer($, ComposerAsk.PasteAtEnd({ text, asText: false })),
+      PastedEmptyOutsideComposer: ($) => $.run(TakeWslImagePaste.make({})),
       RequestedComposerThreadMention: ($, { threadId, title }) =>
         askComposer($, ComposerAsk.Insert({ text: "", thread: { threadId, title } })),
       PressedOpenChanges: ($) => askPanel($, PanelAsk.OpenChanges(), $.props.diffPanelOpen),
@@ -4657,7 +4683,9 @@ const ThreadViewBase = Html.component({
                           : // A pasted screenshot or file has no field to land in either.
                             files.length > 0
                             ? ThreadViewMessage.DroppedFiles({ files: [...files] })
-                            : undefined,
+                            : window.desktopBridge?.takeWslImagePaste !== undefined
+                              ? ThreadViewMessage.PastedEmptyOutsideComposer()
+                              : undefined,
                     { preventDefault: true },
                   )
                   .children(
@@ -5370,6 +5398,7 @@ const ThreadViewBase = Html.component({
       OpenPath.layer,
       StartNativeFileDrag.layer,
       OpenFileInPreview.layer,
+      TakeWslImagePaste.layer,
       ResolveRelatedThread.layer,
       RenameThread.layer,
       SetThreadModel.layer,
