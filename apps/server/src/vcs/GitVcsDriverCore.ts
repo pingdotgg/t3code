@@ -3729,6 +3729,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const resolveComparisonBaseRef = Effect.fn("resolveComparisonBaseRef")(function* (
     cwd: string,
     baseRef: string,
+    readsRef?: (ref: string) => Effect.Effect<void>,
   ) {
     const comparisonRef =
       baseRef.startsWith("refs/heads/") || baseRef.startsWith("refs/remotes/")
@@ -3737,6 +3738,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ? `refs/remotes/${baseRef}`
           : null;
     if (comparisonRef === null) return null;
+    if (readsRef) yield* readsRef(comparisonRef);
     const resolved = yield* executeGit(
       "GitVcsDriver.resolveComparisonBaseRef",
       cwd,
@@ -3767,37 +3769,63 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     cwd: string,
     refName: string,
     options?: { readonly allowRemoteOfCurrent?: boolean },
-    trace?: { dependsOnRemoteOfCurrent: boolean; degraded: boolean },
+    trace?: {
+      dependsOnRemoteOfCurrent: boolean;
+      degraded: boolean;
+      // Called before each read of a ref's state, so what it records is never newer than the answer.
+      readonly readsRef?: (ref: string) => Effect.Effect<void>;
+      readonly readsUnnamedRefs?: () => void;
+    },
   ) {
+    const readsRef = (ref: string) => trace?.readsRef?.(ref) ?? Effect.void;
+    const branchExistsRead = (name: string) =>
+      Effect.andThen(readsRef(`refs/heads/${name}`), branchExists(cwd, name));
+    const remoteBranchExistsRead = (remoteName: string, name: string) =>
+      Effect.andThen(
+        readsRef(`refs/remotes/${remoteName}/${name}`),
+        remoteBranchExists({ cwd, remoteName, refName: name }),
+      );
+    const resolveTrackedBase = Effect.fnUntraced(function* (name: string) {
+      const tracked = yield* resolveTrackedRemoteBaseRef(cwd, name);
+      if (!trace?.readsRef) return tracked;
+      // The upstream's name is known only once it resolves, so its state is recorded and then
+      // confirmed. An upstream that does not resolve names no ref to record.
+      if (tracked !== null) {
+        yield* trace.readsRef(tracked.comparisonRef);
+        if ((yield* resolveComparisonBaseRef(cwd, tracked.comparisonRef)) !== null) return tracked;
+      }
+      trace.readsUnnamedRefs?.();
+      return tracked;
+    });
     const configuredBaseRef = yield* readConfigValue(cwd, `branch.${refName}.t3-merge-base-ref`);
     if (
       configuredBaseRef?.startsWith("refs/heads/") ||
       configuredBaseRef?.startsWith("refs/remotes/")
     ) {
-      const base = yield* resolveComparisonBaseRef(cwd, configuredBaseRef);
+      const base = yield* resolveComparisonBaseRef(cwd, configuredBaseRef, readsRef);
       if (base !== null) {
         const shortRef = configuredBaseRef.replace(/^refs\/remotes\//, "");
         return {
           ...base,
-          baseRef: (yield* branchExists(cwd, shortRef)) ? configuredBaseRef : shortRef,
+          baseRef: (yield* branchExistsRead(shortRef)) ? configuredBaseRef : shortRef,
         };
       }
     }
 
     const configuredBaseBranch = (yield* readBranchBase(cwd, refName)) ?? "";
-    const configuredBase = yield* resolveComparisonBaseRef(cwd, configuredBaseBranch);
+    const configuredBase = yield* resolveComparisonBaseRef(cwd, configuredBaseBranch, readsRef);
     if (
       configuredBase !== null &&
       configuredBaseBranch.includes("/") &&
       !configuredBaseBranch.startsWith("refs/") &&
-      (yield* branchExists(cwd, configuredBaseBranch))
+      (yield* branchExistsRead(configuredBaseBranch))
     ) {
       const comparisonRef = `refs/heads/${configuredBaseBranch}`;
       return { baseRef: comparisonRef, comparisonRef };
     }
     if (configuredBase !== null) return configuredBase;
     if (configuredBaseBranch.length > 0 && configuredBaseBranch !== refName) {
-      const trackedBase = yield* resolveTrackedRemoteBaseRef(cwd, configuredBaseBranch);
+      const trackedBase = yield* resolveTrackedBase(configuredBaseBranch);
       if (trackedBase !== null) return trackedBase;
     }
 
@@ -3811,7 +3839,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       Effect.succeed(configuredBaseBranch),
       primaryRemoteName === null
         ? Effect.succeed(null)
-        : resolveDefaultBranchName(cwd, primaryRemoteName),
+        : Effect.andThen(
+            readsRef(`refs/remotes/${primaryRemoteName}/HEAD`),
+            resolveDefaultBranchName(cwd, primaryRemoteName),
+          ),
       ...DEFAULT_BASE_BRANCH_CANDIDATES.map(Effect.succeed),
     ];
 
@@ -3835,16 +3866,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         // Without allowRemoteOfCurrent the answer it would have given here is unknown.
         if (trace) trace.dependsOnRemoteOfCurrent = true;
         if (options?.allowRemoteOfCurrent) {
-          const trackedRemoteBase = yield* resolveTrackedRemoteBaseRef(cwd, refName);
+          const trackedRemoteBase = yield* resolveTrackedBase(refName);
           if (trackedRemoteBase !== null) return trackedRemoteBase;
           if (trace) trace.dependsOnRemoteOfCurrent = false;
           if (
             primaryRemoteName &&
-            (yield* remoteBranchExists({
-              cwd,
-              remoteName: primaryRemoteName,
-              refName: normalizedCandidate,
-            }))
+            (yield* remoteBranchExistsRead(primaryRemoteName, normalizedCandidate))
           ) {
             if (trace) trace.dependsOnRemoteOfCurrent = true;
             return {
@@ -3858,11 +3885,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
       if (
         primaryRemoteName &&
-        (yield* remoteBranchExists({
-          cwd,
-          remoteName: primaryRemoteName,
-          refName: normalizedCandidate,
-        }))
+        (yield* remoteBranchExistsRead(primaryRemoteName, normalizedCandidate))
       ) {
         return {
           baseRef: `${primaryRemoteName}/${normalizedCandidate}`,
@@ -3870,7 +3893,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         };
       }
 
-      if (yield* branchExists(cwd, normalizedCandidate)) {
+      if (yield* branchExistsRead(normalizedCandidate)) {
         return {
           baseRef: normalizedCandidate,
           comparisonRef: `refs/heads/${normalizedCandidate}`,
@@ -3891,116 +3914,186 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   >();
   const sha256Hex = (text: string) =>
     Effect.map(digest.digest(Digest.sha256, new TextEncoder().encode(text)), Hex.encode);
-  const readBaseBranchInputsStamp = Effect.fn("GitVcsDriverCore.readBaseBranchInputsStamp")(
-    function* (cwd: string, gitCommonDir: string) {
-      const effectiveConfig = yield* executeGit(
-        "GitVcsDriver.readBaseBranchInputsStamp",
-        cwd,
-        ["config", "--list", "-z"],
-        { allowNonZeroExit: true },
-      );
-      if (effectiveConfig.exitCode !== 0 || effectiveConfig.stdoutTruncated) return null;
-      const statToken = (target: string) =>
-        fileSystem.stat(target).pipe(
-          Effect.map(
-            (info) =>
-              `${Option.getOrElse(info.ino, () => "")}:${info.size}:${Option.match(info.mtime, {
-                onNone: () => "",
-                onSome: (mtime) => mtime.getTime(),
-              })}`,
-          ),
-          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("-")),
-        );
-      const packedRefsPath = path.join(gitCommonDir, "packed-refs");
-      const [packedToken, reftableToken] = yield* Effect.all(
-        [statToken(packedRefsPath), statToken(path.join(gitCommonDir, "reftable", "tables.list"))],
-        { concurrency: "unbounded" },
-      );
-      let packed = packedRefNames.get(gitCommonDir);
-      if (packed?.token !== packedToken) {
-        const contents =
-          packedToken === "-"
-            ? ""
-            : yield* fileSystem
-                .readFileString(packedRefsPath)
-                .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
-        const names = contents
-          .split("\n")
-          .map((line) => line.slice(line.indexOf(" ") + 1))
-          .filter((name) => name.startsWith("refs/heads/") || name.startsWith("refs/remotes/"));
-        packed = {
-          token: packedToken,
-          hash: yield* sha256Hex(names.join("\0")),
-          names: new Set(names),
-        };
-        packedRefNames.set(gitCommonDir, packed);
-      }
-      const remotesDirectory = path.join(gitCommonDir, "refs", "remotes");
-      const directories = [path.join(gitCommonDir, "refs", "heads"), remotesDirectory];
-      const looseNames: Array<string> = [];
-      const remoteHeads: Array<string> = [];
-      for (let index = 0; index < directories.length; index++) {
-        const directory = directories[index]!;
-        const entries = yield* fileSystem
-          .readDirectoryEntries(directory)
-          .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
-        for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
-          const entryPath = path.join(directory, entry.name);
-          if (entry.type === "Directory") {
-            directories.push(entryPath);
-            continue;
-          }
-          const name = path.relative(gitCommonDir, entryPath).split(path.sep).join("/");
-          if (!packed.names.has(name)) looseNames.push(name);
-          // A remote name may contain "/", so its HEAD can sit deeper than refs/remotes/<name>.
-          if (entry.name === "HEAD" && directory.startsWith(remotesDirectory + path.sep)) {
-            remoteHeads.push(entryPath);
-          }
-        }
-      }
-      const remoteHeadTargets = yield* Effect.forEach(
-        remoteHeads,
-        (head) =>
-          fileSystem.readFileString(head).pipe(
-            Effect.map((target) => `${head}=${target}`),
-            Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(`${head}=-`)),
-          ),
-        { concurrency: "unbounded" },
-      );
-      // Hashed: names alone reach ~1 MB in busy repositories, and keys behind a stale stamp
-      // linger in the cache until its capacity evicts them.
-      return yield* sha256Hex(
-        [
-          effectiveConfig.stdout,
-          packed.hash,
-          reftableToken,
-          ...looseNames,
-          ...remoteHeadTargets,
-        ].join("\0"),
-      );
-    },
-  );
-  const readCurrentBaseBranchInputsStamp = Effect.fnUntraced(function* (cwd: string) {
+  const readBaseBranchInputs = Effect.fn("GitVcsDriverCore.readBaseBranchInputs")(function* (
+    cwd: string,
+  ) {
     const gitCommonDir = (yield* resolveRepositoryPaths(cwd).pipe(Effect.orElseSucceed(() => null)))
       ?.gitCommonDir;
     if (gitCommonDir === undefined) return null;
-    return yield* readBaseBranchInputsStamp(cwd, gitCommonDir).pipe(
-      Effect.orElseSucceed(() => null),
+    const effectiveConfig = yield* executeGit(
+      "GitVcsDriver.readBaseBranchInputs",
+      cwd,
+      ["config", "--list", "-z"],
+      { allowNonZeroExit: true },
+    );
+    if (effectiveConfig.exitCode !== 0 || effectiveConfig.stdoutTruncated) return null;
+    const statToken = (target: string) =>
+      fileSystem.stat(target).pipe(
+        Effect.map(
+          (info) =>
+            `${Option.getOrElse(info.ino, () => "")}:${info.size}:${Option.match(info.mtime, {
+              onNone: () => "",
+              onSome: (mtime) => mtime.getTime(),
+            })}`,
+        ),
+        Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("-")),
+      );
+    const packedRefsPath = path.join(gitCommonDir, "packed-refs");
+    const [packedToken, reftableToken] = yield* Effect.all(
+      [statToken(packedRefsPath), statToken(path.join(gitCommonDir, "reftable", "tables.list"))],
+      { concurrency: "unbounded" },
+    );
+    let packed = packedRefNames.get(gitCommonDir);
+    if (packed?.token !== packedToken) {
+      const contents =
+        packedToken === "-"
+          ? ""
+          : yield* fileSystem
+              .readFileString(packedRefsPath)
+              .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("")));
+      const names = contents
+        .split("\n")
+        .map((line) => line.slice(line.indexOf(" ") + 1))
+        .filter((name) => name.startsWith("refs/heads/") || name.startsWith("refs/remotes/"));
+      packed = {
+        token: packedToken,
+        hash: yield* sha256Hex(names.join("\0")),
+        names: new Set(names),
+      };
+      packedRefNames.set(gitCommonDir, packed);
+    }
+    return { gitCommonDir, config: effectiveConfig.stdout, packed, reftableToken };
+  });
+  type BaseBranchInputs = NonNullable<Effect.Success<ReturnType<typeof readBaseBranchInputs>>>;
+  const stampAllBaseBranchRefs = Effect.fnUntraced(function* ({
+    gitCommonDir,
+    config,
+    packed,
+    reftableToken,
+  }: BaseBranchInputs) {
+    const remotesDirectory = path.join(gitCommonDir, "refs", "remotes");
+    const directories = [path.join(gitCommonDir, "refs", "heads"), remotesDirectory];
+    const looseNames: Array<string> = [];
+    const remoteHeads: Array<string> = [];
+    for (let index = 0; index < directories.length; index++) {
+      const directory = directories[index]!;
+      const entries = yield* fileSystem
+        .readDirectoryEntries(directory)
+        .pipe(Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed([])));
+      for (const entry of entries.toSorted((a, b) => a.name.localeCompare(b.name))) {
+        const entryPath = path.join(directory, entry.name);
+        if (entry.type === "Directory") {
+          directories.push(entryPath);
+          continue;
+        }
+        const name = path.relative(gitCommonDir, entryPath).split(path.sep).join("/");
+        if (!packed.names.has(name)) looseNames.push(name);
+        // A remote name may contain "/", so its HEAD can sit deeper than refs/remotes/<name>.
+        if (entry.name === "HEAD" && directory.startsWith(remotesDirectory + path.sep)) {
+          remoteHeads.push(entryPath);
+        }
+      }
+    }
+    const remoteHeadTargets = yield* Effect.forEach(
+      remoteHeads,
+      (head) =>
+        fileSystem.readFileString(head).pipe(
+          Effect.map((target) => `${head}=${target}`),
+          Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(`${head}=-`)),
+        ),
+      { concurrency: "unbounded" },
+    );
+    // Hashed: names alone reach ~1 MB in busy repositories, and keys behind a stale stamp
+    // linger in the cache until its capacity evicts them.
+    return yield* sha256Hex(
+      ["all", config, packed.hash, reftableToken, ...looseNames, ...remoteHeadTargets].join("\0"),
     );
   });
+  // What Git answers about one ref follows from this: whether it exists, and through which refs
+  // when it is symbolic. Null is a state this cannot describe, which the walk above still covers.
+  const readBaseBranchRefState = (
+    inputs: BaseBranchInputs,
+    ref: string,
+    symbolicDepth = 0,
+  ): Effect.Effect<string | null> => {
+    const parts = ref.split("/");
+    // Config text names these refs; only a plain name may become a path.
+    if (
+      inputs.reftableToken !== "-" ||
+      symbolicDepth > 5 ||
+      parts.length < 3 ||
+      parts[0] !== "refs" ||
+      (parts[1] !== "heads" && parts[1] !== "remotes") ||
+      parts.some((part) => part.length === 0 || part.startsWith(".") || /[\0-\x1f\\:]/.test(part))
+    ) {
+      return Effect.succeed(null);
+    }
+    return fileSystem.readFileString(path.join(inputs.gitCommonDir, ...parts)).pipe(
+      Effect.flatMap((contents) => {
+        if (/^(?:[\da-f]{40}|[\da-f]{64})\n?$/.test(contents)) return Effect.succeed("present");
+        const target = /^ref: (\S+)\n?$/.exec(contents)?.[1];
+        return target === undefined
+          ? Effect.succeed(null)
+          : Effect.map(readBaseBranchRefState(inputs, target, symbolicDepth + 1), (state) =>
+              state === null ? null : `${target}=${state}`,
+            );
+      }),
+      Effect.catchReason("PlatformError", "NotFound", () =>
+        Effect.succeed(inputs.packed.names.has(ref) ? "present" : "absent"),
+      ),
+      Effect.orElseSucceed(() => null),
+    );
+  };
+  const stampBaseBranchRefs = (
+    config: string,
+    refStates: ReadonlyArray<readonly [string, string]>,
+  ) =>
+    sha256Hex(["refs", config, ...refStates.map(([ref, state]) => `${ref}=${state}`)].join("\0"));
   // The stamp lives in the value, not the key: a key per stamp would leave every superseded
   // stamp's entry behind until capacity evicts it, since TTL only expires a key that is read again.
   const baseBranchCache = yield* Cache.makeWith(
     Effect.fnUntraced(function* (key: BaseBranchCacheKey) {
-      const inputsStamp = yield* readCurrentBaseBranchInputsStamp(key.cwd);
-      const trace = { dependsOnRemoteOfCurrent: false, degraded: false };
+      const inputs = yield* readBaseBranchInputs(key.cwd).pipe(Effect.orElseSucceed(() => null));
+      const allRefsStamp =
+        inputs === null
+          ? null
+          : yield* stampAllBaseBranchRefs(inputs).pipe(Effect.orElseSucceed(() => null));
+      // The refs this resolution asks Git about. A later hit is checked against these alone and
+      // skips the walk above; null once an answer depended on a ref it cannot name. Both stamps
+      // are read before the answers they cover, so a ref changed meanwhile fails the next check.
+      let refStates: Map<string, string> | null = new Map();
+      const trace = {
+        dependsOnRemoteOfCurrent: false,
+        degraded: false,
+        readsRef: Effect.fnUntraced(function* (ref: string) {
+          if (inputs === null || refStates === null || refStates.has(ref)) return;
+          const state = yield* readBaseBranchRefState(inputs, ref);
+          if (state === null) refStates = null;
+          else refStates?.set(ref, state);
+        }),
+        readsUnnamedRefs: () => {
+          refStates = null;
+        },
+      };
       const base = yield* findBaseBranchForNoUpstream(
         key.cwd,
         key.refName,
         { allowRemoteOfCurrent: key.allowRemoteOfCurrent },
         trace,
       );
-      return { base, inputsStamp, ...trace };
+      const refs = refStates === null ? null : [...refStates.keys()];
+      return {
+        base,
+        refs,
+        inputsStamp:
+          inputs === null || refStates === null
+            ? allRefsStamp
+            : yield* stampBaseBranchRefs(inputs.config, [...refStates]).pipe(
+                Effect.orElseSucceed(() => null),
+              ),
+        dependsOnRemoteOfCurrent: trace.dependsOnRemoteOfCurrent,
+        degraded: trace.degraded,
+      };
     }),
     {
       capacity: 2_048,
@@ -4009,6 +4102,21 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         onFailure: () => Duration.zero,
       }),
     },
+  );
+  const readCurrentBaseBranchInputsStamp = Effect.fnUntraced(
+    function* (cwd: string, refs: ReadonlyArray<string> | null) {
+      const inputs = yield* readBaseBranchInputs(cwd);
+      if (inputs === null) return null;
+      if (refs === null) return yield* stampAllBaseBranchRefs(inputs);
+      const refStates: Array<readonly [string, string]> = [];
+      for (const ref of refs) {
+        const state = yield* readBaseBranchRefState(inputs, ref);
+        if (state === null) return null;
+        refStates.push([ref, state]);
+      }
+      return yield* stampBaseBranchRefs(inputs.config, refStates);
+    },
+    Effect.orElseSucceed(() => null),
   );
   const resolveBaseBranchForNoUpstream = Effect.fn("resolveBaseBranchForNoUpstream.cached")(
     function* (
@@ -4021,7 +4129,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const cacheKey = new BaseBranchCacheKey({ ...key, allowRemoteOfCurrent });
       const cached = yield* Cache.getOption(baseBranchCache, cacheKey);
       if (Option.isSome(cached)) {
-        const inputsStamp = yield* readCurrentBaseBranchInputsStamp(cwd);
+        const inputsStamp = yield* readCurrentBaseBranchInputsStamp(cwd, cached.value.refs);
         if (inputsStamp !== null && inputsStamp === cached.value.inputsStamp) {
           return cached.value.base;
         }

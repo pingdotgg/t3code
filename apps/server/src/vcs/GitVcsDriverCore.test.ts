@@ -994,8 +994,21 @@ it.effect("resolves a branch's base once while its refs and branch config are un
             )
           : delegate.spawn(command);
       });
+      const fileSystem = yield* FileSystem.FileSystem;
+      const reads = { refDirectories: 0, packedRefs: 0 };
       const driver = yield* makeGitVcsDriverCore().pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fileSystem,
+          readDirectoryEntries: (directory) => {
+            if (directory.includes("/.git/refs/")) reads.refDirectories++;
+            return fileSystem.readDirectoryEntries(directory);
+          },
+          readFileString: (file, encoding) => {
+            if (file.endsWith("/.git/packed-refs")) reads.packedRefs++;
+            return fileSystem.readFileString(file, encoding);
+          },
+        }),
       );
       const cwd = yield* makeTmpDir();
       yield* initRepoWithCommit(cwd);
@@ -1052,8 +1065,22 @@ it.effect("resolves a branch's base once while its refs and branch config are un
 
       // Git for Windows' no-op `fetch --dry-run` touches a refs directory without moving a ref.
       NodeFS.utimesSync(`${cwd}/.git/refs/heads`, 1_893_456_000, 1_893_456_000);
+      reads.refDirectories = 0;
       yield* driver.statusDetailsLocal(cwd);
       assert.equal(lookups(), 0);
+
+      // A cached base is checked against the refs it was chosen from, not every loose ref
+      // directory, and packed-refs is read once per change to it.
+      yield* git(cwd, ["pack-refs", "--all"]);
+      yield* git(cwd, ["branch", "topic/y"]);
+      yield* driver.statusDetailsLocal(cwd);
+      yield* driver.statusDetailsLocal(cwd);
+      assert.equal(lookups(), 0);
+      assert.deepStrictEqual(reads, { refDirectories: 0, packedRefs: 1 });
+      yield* git(cwd, ["branch", "-m", "main", "trunk"]);
+      yield* driver.statusDetailsLocal(cwd);
+      assert.equal(lookups(), 1);
+      yield* git(cwd, ["branch", "-m", "trunk", "main"]);
 
       yield* git(cwd, ["config", "branch.feature/x.t3-merge-base-ref", "refs/heads/main"]);
       yield* driver.statusDetailsLocal(cwd);
