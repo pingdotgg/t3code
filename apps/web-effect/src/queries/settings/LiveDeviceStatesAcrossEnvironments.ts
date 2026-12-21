@@ -68,7 +68,8 @@ const project = (environmentId: EnvironmentId, state: DeviceServiceState): Membe
 export class LiveDeviceStatesAcrossEnvironments extends Query.StreamService<LiveDeviceStatesAcrossEnvironments>()(
   "settings/LiveDeviceStatesAcrossEnvironments",
   {
-    args: { environmentId: Schema.NullOr(EnvironmentId) },
+    /** `connected` keys the read on the machines connected now; the read finds them itself. */
+    args: { environmentId: Schema.NullOr(EnvironmentId), connected: Schema.Array(EnvironmentId) },
     success: Schema.Array(MemberDeviceState),
   },
 ) {

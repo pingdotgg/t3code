@@ -31,7 +31,8 @@ export type DeviceHostsMember = typeof DeviceHostsMember.Type;
 export class GetDeviceHostsAcrossEnvironments extends Query.Service<GetDeviceHostsAcrossEnvironments>()(
   "settings-agents/GetDeviceHostsAcrossEnvironments",
   {
-    args: { environmentId: Schema.NullOr(EnvironmentId) },
+    /** `connected` keys the read on the machines connected now; the read finds them itself. */
+    args: { environmentId: Schema.NullOr(EnvironmentId), connected: Schema.Array(EnvironmentId) },
     success: Schema.Array(DeviceHostsMember),
     staleTime: "30 seconds",
     tags: [AgentsDeviceHostsTag, AgentsEnvironmentTag],

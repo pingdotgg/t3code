@@ -2329,13 +2329,24 @@ export const AgentsDeviceSources = Html.component({
       query: LiveDeviceCheckTargets,
       args: ({ props }) => ({ environmentId: props.environmentId }),
     },
+    // Keyed on the machines the checks can reach, so one that connects later is read too.
     members: {
       query: GetDeviceHostsAcrossEnvironments,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props, queries }) => ({
+        environmentId: props.environmentId,
+        connected: targetsOf(queries)
+          .filter((target) => target.connected)
+          .map((target) => target.environmentId),
+      }),
     },
     states: {
       query: LiveDeviceStatesAcrossEnvironments,
-      args: ({ props }) => ({ environmentId: props.environmentId }),
+      args: ({ props, queries }) => ({
+        environmentId: props.environmentId,
+        connected: targetsOf(queries)
+          .filter((target) => target.connected)
+          .map((target) => target.environmentId),
+      }),
     },
   },
 })
