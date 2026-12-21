@@ -13,7 +13,7 @@ import {
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
+import { Activity, useEffect, useEffectEvent, useState, useSyncExternalStore } from "react";
 
 import {
   decideManagedRelayHostRequestCommand,
@@ -92,7 +92,11 @@ export function DesktopHostRequestNotice() {
     (listener) => subscribeDocumentActivity(listener, view),
     () => getDocumentActivity(view),
   );
-  return activity.visible ? <HostRequestWatcher /> : null;
+  return (
+    <Activity mode={activity.visible ? "visible" : "hidden"}>
+      <HostRequestWatcher />
+    </Activity>
+  );
 }
 
 function HostRequestWatcher() {
