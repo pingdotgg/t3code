@@ -99,8 +99,8 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   const listeners = new Set<() => void>();
 
   // Persisted, non-archived, non-hidden, non-moved threads (includes subagents opened in main view).
-  const openableThreadKeys = () => {
-    const needsYouOnly = getClientSettings().recentThreadsNeedYouOnly;
+  // `needsYouOnly` narrows the list as it opens; a listed thread that starts working still opens.
+  const openableThreadKeys = (needsYouOnly: boolean) => {
     const now = new Date().toISOString();
     const visible = registry
       .get(environmentThreadShells.visibleThreadShellsAtom)
@@ -134,7 +134,7 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
       releaseKeys = null;
     }
     // A thread archived or deleted while the list was open is not opened.
-    if (result.switchTo !== null && openableThreadKeys().has(result.switchTo))
+    if (result.switchTo !== null && openableThreadKeys(false).has(result.switchTo))
       navigateTo(result.switchTo);
   };
 
@@ -143,12 +143,15 @@ function createRecentThreadSwitcher(router: AnyRouter, registry: AtomRegistry.At
   };
 
   const readList = (backwards: boolean) => {
-    const { keys, ownCount } = recentThreadList(readThreadVisits(), openableThreadKeys(), () =>
-      registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
-        key: threadKeyOf(thread),
-        // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
-        recentUse: threadRecentUse(threadSearchRecency(thread)),
-      })),
+    const { keys, ownCount } = recentThreadList(
+      readThreadVisits(),
+      openableThreadKeys(getClientSettings().recentThreadsNeedYouOnly),
+      () =>
+        registry.get(environmentThreadShells.liveNavigationThreadShellsAtom).map((thread) => ({
+          key: threadKeyOf(thread),
+          // Not `threadSearchSubject`: its cache holds one subject per shell, the palette's.
+          recentUse: threadRecentUse(threadSearchRecency(thread)),
+        })),
     );
     // The first row is covered unless the window is on its thread. The latest location already
     // names a switch that has not resolved yet, so a quick second tap sees where the first went.
