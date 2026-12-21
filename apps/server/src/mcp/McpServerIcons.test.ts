@@ -3,8 +3,10 @@ import * as NodeHttp from "node:http";
 
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as McpServerIcons from "./McpServerIcons.ts";
 import { faviconCandidates, redirectAllowed } from "./McpServerIcons.ts";
@@ -116,4 +118,61 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
     Effect.scoped,
     Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
   ),
+);
+
+const FAVICON = `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`;
+
+/** A signed-in server advertising `icons`: `/stalled.png` never answers, the favicon takes 1.5s. */
+const advertising = (icons: ReadonlyArray<string>) =>
+  McpServerIcons.layer.pipe(
+    Layer.provide(
+      Layer.succeed(
+        HttpClient.HttpClient,
+        HttpClient.make((request, url) =>
+          Effect.gen(function* () {
+            if (url.pathname === "/stalled.png") return yield* Effect.never;
+            if (url.pathname === "/favicon.ico") {
+              yield* Effect.sleep("1500 millis");
+              return new Response("ico", { headers: { "content-type": "image/x-icon" } });
+            }
+            if (request.body._tag !== "Uint8Array") return new Response(null, { status: 404 });
+            const message = JSON.parse(new TextDecoder().decode(request.body.body)) as {
+              id?: number;
+            };
+            if (message.id === undefined) return new Response(null, { status: 202 });
+            return Response.json({
+              jsonrpc: "2.0",
+              id: message.id,
+              result: {
+                protocolVersion: "2025-11-25",
+                capabilities: {},
+                serverInfo: { name: "notes", version: "1", icons: icons.map((src) => ({ src })) },
+              },
+            });
+          }).pipe(Effect.map((response) => HttpClientResponse.fromWeb(request, response))),
+        ),
+      ),
+    ),
+  );
+
+const signedInIcon = Effect.gen(function* () {
+  const icons = yield* McpServerIcons.McpServerIcons;
+  const lookup = yield* Effect.forkChild(
+    icons.iconFor("https://mcp.example.com/mcp", { authorization: "Bearer t3-token" }),
+  );
+  yield* TestClock.adjust("1500 millis");
+  yield* TestClock.adjust("2500 millis");
+  return yield* Fiber.join(lookup);
+});
+
+it.effect("uses a later advertised icon when the ones before it cannot be used", () =>
+  Effect.gen(function* () {
+    assert.strictEqual(yield* signedInIcon, PIXEL);
+  }).pipe(Effect.provide(advertising(["https://cdn.other.example/logo.png", "/missing", PIXEL]))),
+);
+
+it.effect("keeps the favicon when a later advertised icon never answers", () =>
+  Effect.gen(function* () {
+    assert.strictEqual(yield* signedInIcon, FAVICON);
+  }).pipe(Effect.provide(advertising(["https://cdn.other.example/logo.png", "/stalled.png"]))),
 );
