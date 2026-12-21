@@ -6534,6 +6534,23 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("keeps the warm Claude process when an agent turn follows a user turn", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({ promptSuggestions: true });
+      yield* h.startTurn("Run the tests.");
+      yield* h.finishTurn();
+      const warm = h.claude.latestOptions();
+      assert.isTrue(warm?.promptSuggestions);
+
+      yield* h.startTurn("Check the build.", { createdBy: "agent", creationSource: "mcp" });
+      assert.equal(h.claude.processCount(), 1);
+      assert.strictEqual(h.claude.latestOptions(), warm);
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
+      assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["root", "mcp", "subagent", "remote"] as const)(
     "asks Claude for prompt suggestions only on user-driven threads (%s)",
     (lineage) =>
