@@ -148,6 +148,7 @@ import {
   enqueueWithPendingVoice,
   hasPendingVoice,
 } from "../features/voice-input/voiceOutboxRuntime";
+import { removeVoiceMarkers } from "../features/voice-input/voiceMarkers";
 import { hasComposerDraftOperations } from "./composerDraftOperations";
 import { dispatchingQueuedMessageIdsAtom, useThreadOutboxMessages } from "./use-thread-outbox";
 import { threadEnvironment } from "./threads";
@@ -705,7 +706,8 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const sideChatCommand = parseSideChatCommand(text);
+    // A dictation's marker stays behind in the draft; its words do not follow into a side chat.
+    const sideChatCommand = parseSideChatCommand(removeVoiceMarkers(text));
     if (sideChatCommand) {
       if (sideChatUnavailableReason !== null) {
         Dialog.alert(m(msg("Side chat not started")), sideChatUnavailableReason);

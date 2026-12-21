@@ -1,6 +1,7 @@
 import { useFocusEffect } from "@react-navigation/native";
 import { useCallback, useEffect, useRef } from "react";
 import {
+  resolveTranscriptCommit,
   voiceInputBlocksSubmission,
   type VoiceInputState,
 } from "@t3tools/client-runtime/voice-input";
@@ -10,7 +11,20 @@ import type { ComposerEditorSelection } from "../../components/ComposerEditor";
 import { useGlobalVoiceInput } from "./VoiceInputProvider";
 import { createVoiceInputTarget } from "./voiceInputSession";
 import { CLOUD_VOICE_ID } from "./voiceAccess";
-import { chooseVoiceEnvironment, voiceOutbox } from "./voiceOutboxRuntime";
+import {
+  chooseVoiceEnvironment,
+  subscribeVoiceMarkerFills,
+  voiceDraftLanguage,
+  voiceOutbox,
+} from "./voiceOutboxRuntime";
+import type { VoiceMarkerFill } from "./voiceMarkers";
+
+/** Where a cursor ends up once a marker before or around it took its words. */
+function shiftedPosition(position: number, fill: VoiceMarkerFill): number {
+  if (position >= fill.end) return position + fill.shift;
+  if (position > fill.start) return Math.max(fill.start, fill.end + fill.shift);
+  return position;
+}
 
 const IDLE_STATE: VoiceInputState = { phase: "idle", error: null, errorAction: null };
 
@@ -54,6 +68,21 @@ export function useVoiceInputController(input: {
     };
   }, []);
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the outbox fills markers in the draft store outside React; the cursor must follow the text that moved
+  useEffect(
+    () =>
+      subscribeVoiceMarkerFills((ownerKey, fill) => {
+        const latest = latestInput.current;
+        if (!mounted.current || latest.ownerKey !== ownerKey) return;
+        const start = shiftedPosition(latest.selection.start, fill);
+        const end = shiftedPosition(latest.selection.end, fill);
+        if (start !== latest.selection.start || end !== latest.selection.end) {
+          latest.onChangeSelection({ start, end });
+        }
+      }),
+    [],
+  );
+
   useFocusEffect(
     useCallback(() => {
       const ownerKey = input.ownerKey;
@@ -67,6 +96,27 @@ export function useVoiceInputController(input: {
     const captured = latestInput.current;
     if (!captured.ownerKey || captured.disabled) return;
     const { ownerKey, serverTarget } = captured;
+    // Where the dictation started is where its words go, even if they take a while.
+    const startDraft = {
+      ownerKey,
+      text: captured.readDraftMessage() ?? "",
+      selection: captured.selection,
+    };
+    const placeMarker = (marker: string) => {
+      const text = captured.readDraftMessage();
+      if (text === null) return;
+      const result = resolveTranscriptCommit(
+        startDraft,
+        { ...startDraft, text },
+        marker,
+        voiceDraftLanguage(),
+      );
+      if (result.kind !== "commit") return;
+      captured.onChangeDraftMessage(result.text);
+      if (mounted.current && latestInput.current.ownerKey === ownerKey) {
+        latestInput.current.onChangeSelection(result.selection);
+      }
+    };
     const environmentId = serverTarget
       ? chooseVoiceEnvironment(String(serverTarget.environmentId))
       : null;
@@ -87,6 +137,9 @@ export function useVoiceInputController(input: {
             sendsThroughDraft: serverTarget.sendsThroughDraft,
             readDraftText: () => captured.readDraftMessage() ?? "",
             clearDraftText: serverTarget.clearDraftText,
+            // A composer that cannot send text (a queued message being edited) saves its draft
+            // as it is, so it gets the words appended instead of a marker.
+            ...(serverTarget.canSendText ? { placeMarker } : {}),
             steersActiveTurn: () => {
               const latest = latestInput.current;
               const current = latest.ownerKey === ownerKey ? latest.serverTarget : serverTarget;

@@ -11,6 +11,7 @@ import {
   type VoiceItemProgress,
   type VoiceOutboxItem,
 } from "./voiceOutbox";
+import { composeVoiceText, hasVoiceMarker, voiceMarkersForDisplay } from "./voiceMarkers";
 
 export const VOICE_MESSAGE_LABEL = "Voice message";
 
@@ -58,8 +59,11 @@ export const withoutVoicePlaceholder = (text: string) =>
       : text;
 
 export const voiceItemText = (item: VoiceOutboxItem) =>
-  [item.prefixText, voicePreviewText(item.previewText)].filter(Boolean).join("\n\n") ||
-  VOICE_MESSAGE_LABEL;
+  (hasVoiceMarker(item.prefixText, item.id)
+    ? voiceMarkersForDisplay(item.prefixText)
+    : [voiceMarkersForDisplay(item.prefixText), voicePreviewText(item.previewText)]
+        .filter(Boolean)
+        .join("\n\n")) || VOICE_MESSAGE_LABEL;
 
 /** One state per label: transcribing already says the upload is done. A steering one adds that it sends itself. */
 function voiceProgressLabel(item: VoiceOutboxItem, resolve: MessageResolver): string {
@@ -116,7 +120,7 @@ export function voiceFailureDetail(item: VoiceOutboxItem, label: string): string
 /** Everything said in the recording that this phone knows of, with the typed text before it. */
 export function voiceItemWords(item: VoiceOutboxItem): string {
   const heard = item.transcript?.trim() || item.previewText?.trim() || "";
-  return [item.prefixText.trim(), heard].filter(Boolean).join("\n\n");
+  return composeVoiceText(item.prefixText, [[item.id, heard]]);
 }
 
 export function voiceItemLabel(item: VoiceOutboxItem, resolve: MessageResolver = m): string {
@@ -207,7 +211,7 @@ export function voiceDeliveryNotice(
   items: ReadonlyArray<VoiceOutboxItem>,
   resolve: MessageResolver = m,
 ): { readonly title: string; readonly text: string } | null {
-  const pending = items.filter(needsPhone);
+  const pending = items.filter((item) => needsPhone(item, items));
   if (pending.length === 0) return null;
   return {
     title: resolve(
@@ -215,7 +219,7 @@ export function voiceDeliveryNotice(
     ),
     text: pending.some((item) => item.phase === "uploading")
       ? resolve(msg("Uploading the recording"))
-      : resolve(msg("Transcribing on your computer, then this phone sends it")),
+      : resolve(msg("Transcribing, then this phone sends it")),
   };
 }
 

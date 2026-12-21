@@ -86,7 +86,6 @@ import {
   type VoiceThreadStart,
 } from "../voice-input/voiceOutboxRuntime";
 import { isInFlight } from "../voice-input/voiceOutbox";
-import { useAppForeground } from "../../lib/appState";
 import { newChatVoiceItem, voiceThreadStartOf } from "../voice-input/voiceThreadMessages";
 import { NewChatVoiceMessage } from "../voice-input/NewChatVoiceMessage";
 import {
@@ -640,10 +639,8 @@ export function NewTaskDraftScreen(props: {
     readonly voice: VoiceThreadStart | undefined;
   } | null>(null);
 
-  /** `leaving`: the screen is closing, so the chat starts on its current machine and stays put. */
   async function startTask(
     voice?: VoiceThreadStart,
-    leaving = false,
   ): Promise<import("@t3tools/contracts").MessageId | null> {
     const selectedProject = flow.selectedProject;
     const draftKey = flow.draftKey;
@@ -738,7 +735,6 @@ export function NewTaskDraftScreen(props: {
     }
 
     if (
-      !leaving &&
       flow.automaticEnvironment.rechecksBeforeSend &&
       rebalancedToRef.current !== selectedProject.environmentId
     ) {
@@ -799,14 +795,12 @@ export function NewTaskDraftScreen(props: {
       return null;
     }
     if (!queued.value) return null;
-    if (!leaving) {
-      promptInputRef.current?.blur();
-      navigation.dispatch(
-        CommonActions.setParams(
-          submittedThreadParams(String(message.environmentId), String(message.threadId)),
-        ),
-      );
-    }
+    promptInputRef.current?.blur();
+    navigation.dispatch(
+      CommonActions.setParams(
+        submittedThreadParams(String(message.environmentId), String(message.threadId)),
+      ),
+    );
     // The composer has moved to the submitted thread; a pick still converting
     // would otherwise resurrect this draft.
     abortComposerDraftOperations(draftKey);
@@ -843,22 +837,12 @@ export function NewTaskDraftScreen(props: {
   // A recording sent here stands in for its chat until the chat holds it (see newChatVoiceItem).
   const sentVoice = newChatVoiceItem(useVoiceOutboxItems(), flow.draftKey);
   const [stalledVoiceStart, setStalledVoiceStart] = useState<string | null>(null);
-  const appForeground = useAppForeground();
-  // While someone watches, an Automatic chat waits for its words and then picks the least busy
-  // machine: the transcription can take long enough for the load to change. The words' own send
-  // starts it; leaving the screen or the app starts it at once, so it never waits unseen.
-  const defersVoiceStart =
-    sentVoice !== null &&
-    isInFlight(sentVoice) &&
-    flow.automaticEnvironment.rechecksBeforeSend &&
-    isFocused &&
-    appForeground;
+  // The chat opens at once and holds the message until its words are in, as in a chat.
   // Each change that may lift a block is worth another try while the recording is on its way.
   const voiceStartKey =
     sentVoice !== null && isInFlight(sentVoice)
       ? [
           sentVoice.id,
-          String(defersVoiceStart),
           setupBlockReason ?? "",
           String(environmentConnected),
           flow.selectedProject?.environmentId ?? "",
@@ -868,26 +852,11 @@ export function NewTaskDraftScreen(props: {
       : null;
   const startVoiceThread = useEffectEvent((key: string) => {
     // A send moving machine resumes on its own once the draft shows the new machine.
-    if (
-      sentVoice === null ||
-      defersVoiceStart ||
-      setupBlockReason !== null ||
-      sendAfterMove !== null
-    ) {
-      return;
-    }
+    if (sentVoice === null || setupBlockReason !== null || sendAfterMove !== null) return;
     void startTask(voiceThreadStartOf(sentVoice)).then((messageId) =>
       setStalledVoiceStart(messageId === null ? key : null),
     );
   });
-  const startVoiceThreadOnLeave = useEffectEvent(() => {
-    if (sentVoice !== null && defersVoiceStart) void startTask(voiceThreadStartOf(sentVoice), true);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the navigator announces the screen closing; a recording still waiting for its words leaves with its chat
-  useEffect(
-    () => navigation.addListener("beforeRemove", () => startVoiceThreadOnLeave()),
-    [navigation],
-  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- the recording lives in the voice outbox outside React; its chat starts as soon as nothing blocks it
   useEffect(() => {
     if (voiceStartKey === null) return;
@@ -914,11 +883,9 @@ export function NewTaskDraftScreen(props: {
   const voiceWaitNote =
     setupBlockReason !== null && !flow.submitting
       ? gt`The chat opens once this is done: ${{ reason: setupBlockReason }}`
-      : defersVoiceStart
-        ? gt`The chat opens on the least busy machine once the words are in.`
-        : stalledVoiceStart !== null && stalledVoiceStart === voiceStartKey
-          ? gt`The chat opens once the words are in.`
-          : null;
+      : stalledVoiceStart !== null && stalledVoiceStart === voiceStartKey
+        ? gt`The chat opens once the words are in.`
+        : null;
 
   // Keep the current surface until the local draft selection is ready. Publishing
   // an empty loading surface here flashes between two already-cached threads.

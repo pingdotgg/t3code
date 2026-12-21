@@ -4,6 +4,7 @@ import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineToken
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
+import { voiceMarkerChip, withVoiceMarkerTokens } from "../features/voice-input/voiceMarkerChips";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
@@ -193,7 +194,13 @@ export function ComposerEditor({
   const chipTextColor = createNativeComposerTheme(theme).text;
   const tokensJson = useMemo(() => {
     return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
+      withVoiceMarkerTokens(
+        props.value,
+        composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens),
+      ).map((token) => {
+        if (token.type === "voice") {
+          return voiceMarkerChip(token, theme, chipTextColor, messages);
+        }
         const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
         const record =
           token.type === "context"
