@@ -6,6 +6,7 @@ import {
   mentionLinkPattern,
   mentionLinksJson,
   mentionLinkTarget,
+  mentionSkillCommand,
 } from "./mentionLinks.logic.ts";
 import {
   liveThreadLinkMarkdown,
@@ -115,5 +116,21 @@ describe("mention links", () => {
       details: "Codex\nmodel:codex/gpt-6",
     });
     expect(mentionLinkTarget("$HOME", skills, models)).toBeNull();
+  });
+
+  // regression: #58719 a link to a path named like the message's skill command opened the skill
+  it("draws and opens a leading skill command only while the message spells it once", () => {
+    const command = { source: "/review", skill: skills[0]! };
+    const links = (text: string) => {
+      const linked = mentionSkillCommand(text, command);
+      return {
+        json: mentionLinksJson([], [], mentionLook, linked && { ...linked, text }),
+        target: mentionLinkTarget("/review", [], [], linked),
+      };
+    };
+    const once = links("/review please");
+    expect(JSON.parse(once.json)[1]).toMatchObject({ url: "/review", pill: { label: "Review" } });
+    expect(once.target).toMatchObject({ kind: "skill", name: "review" });
+    expect(links("/review see [notes](/review)")).toEqual({ json: "", target: null });
   });
 });

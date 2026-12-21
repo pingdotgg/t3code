@@ -32,6 +32,7 @@ import {
   mentionModels,
   type MentionSkill,
   type MentionSkillCommand,
+  mentionSkillCommand,
 } from "./mentionLinks.logic.ts";
 import { messageChipColor, messageTextColor } from "./threadLinkChips.logic.ts";
 
@@ -190,6 +191,7 @@ export function useMentionLinks(
   return useMemo(() => {
     const skills = mentionedSkills(text, threadSkills);
     const body = messageTextColor(theme, variant);
+    const linked = mentionSkillCommand(text, command);
     return {
       linksJson: mentionLinksJson(
         skills,
@@ -198,9 +200,9 @@ export function useMentionLinks(
           color: (accent) => (accent === undefined ? body : messageChipColor(theme, accent, body)),
           fontFamily: medium === regular ? "" : medium,
         },
-        command && { ...command, text },
+        linked && { ...linked, text },
       ),
-      target: (url: string) => mentionLinkTarget(url, skills, models, command),
+      target: (url: string) => mentionLinkTarget(url, skills, models, linked),
     };
   }, [text, threadSkills, models, theme, variant, regular, medium, command]);
 }

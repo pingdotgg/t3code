@@ -20,6 +20,17 @@ export interface MentionSkillCommand {
   readonly skill: MentionSkill;
 }
 
+/**
+ * The command a message's renderer can link: null when the rendered `text` spells it again, so a
+ * later line or an explicit link to that path is never drawn or opened as the skill.
+ */
+export function mentionSkillCommand(
+  text: string,
+  command: MentionSkillCommand | null | undefined,
+): MentionSkillCommand | undefined {
+  return command && skillCommandLinkPattern(text, command.source) !== null ? command : undefined;
+}
+
 /** A model a message names as `model:<instance>/<slug>`. */
 export interface MentionModel {
   readonly source: string;
