@@ -1,87 +1,156 @@
-// The pill: TruHub's launcher on the Mac, as OpenAI Skydive's composer is. The user summons it
-// (hold Control and press Shift twice, or from TruHub), types or speaks a request, and it stays up
-// showing what the agent is doing until they dismiss it. A request while the agent works steers it:
-// the running batch stops and the words go to that agent's thread.
+// Launcher.swift: Tandem's native macOS 26 Liquid Glass pill (NSGlassEffectView + sibling
+// shadowPanel), Metal BlossomView orb, multiline growing NSTextView with 100-entry persistent
+// prompt history, Option+Space / Cmd+Shift+. shortcuts, top-rail 3-anchor snap, Mission Control
+// awareness, background hover cursors (CoreCursorSetAndReturnSeed), synthesized voice chimes,
+// FFT SpeechEnvelope, and PointerPassthrough support.
 
+import Accelerate
 import AppKit
 import AVFoundation
+import Carbon.HIToolbox
 import Speech
 
-// TruHub's mark (apps/web/public/truly-free-mark.svg).
+// Tandem's mark (apps/web/public/truly-free-mark.svg), used for the menu bar icon.
 let markSVG = """
   <svg width="383" height="383" viewBox="0 0 383 383" xmlns="http://www.w3.org/2000/svg"><path fill-rule="evenodd" \
   d="M352.815 66.3309C326.962 102.261 312.935 119.783 276.55 119.783C240.165 119.783 203.684 119.712 167.227 119.712C148.436 96.9709 114.756 93.7633 92.0156 112.554L106.45 130.029C70.0889 130.029 56.0615 147.575 30.209 183.481C70.4719 183.481 110.711 183.505 150.998 183.505L193.87 234.707C213.403 258.764 212.134 294.91 200.931 316.741C239.902 287.083 265.251 236.91 228.459 192.984L220.632 183.649L242.726 183.553C279.111 183.553 293.138 166.031 318.991 130.1C271.284 130.1 223.576 130.076 175.845 130.053L167.203 119.735C167.203 90.2205 191.117 66.307 220.632 66.307C220.632 66.2591 341.756 66.3309 352.815 66.3309Z" \
   fill="#4D8EFF"/></svg>
   """
 
-/// A borderless panel that can take the keyboard without activating the helper, as Spotlight does.
+let truhubBlue = srgb(0x4D8EFF)
+
+/// A borderless panel that can take the keyboard without activating the helper, as Spotlight/Skydive does.
 final class KeyPanel: NSPanel {
   override var canBecomeKey: Bool { true }
 }
 
 enum Rim { case plain, focused, listening, error }
 
-/// Frosted dark glass with a thin rim, after Skydive's composer. Drawn once per state change.
+/// The pill with the optional answer card under it. Empty space between them lets clicks through.
+final class PillStack: NSView {
+  override var isFlipped: Bool { true }
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    return hit === self ? nil : hit
+  }
+}
+
+/// Separate sibling shadow view rendered in a click-through `shadowPanel` behind the Liquid Glass pill.
+final class GlassShadowView: NSView {
+  override var isFlipped: Bool { true }
+  var pillRect: NSRect = .zero { didSet { needsDisplay = true } }
+  var pillRadius: CGFloat = 18
+  var cardRect: NSRect = .zero { didSet { needsDisplay = true } }
+  var cardRadius: CGFloat = 18
+
+  override func draw(_ dirtyRect: NSRect) {
+    let shadow = NSShadow()
+    shadow.shadowColor = NSColor.black.withAlphaComponent(0.28)
+    shadow.shadowBlurRadius = 18
+    shadow.shadowOffset = NSSize(width: 0, height: -6)
+
+    NSGraphicsContext.saveGraphicsState()
+    shadow.set()
+    NSColor.black.withAlphaComponent(0.01).setFill()
+    if !pillRect.isEmpty {
+      NSBezierPath(roundedRect: pillRect, xRadius: pillRadius, yRadius: pillRadius).fill()
+    }
+    if !cardRect.isEmpty {
+      NSBezierPath(roundedRect: cardRect, xRadius: cardRadius, yRadius: cardRadius).fill()
+    }
+    NSGraphicsContext.restoreGraphicsState()
+  }
+}
+
+/// Native macOS 26 Liquid Glass (`NSGlassEffectView`) adapting automatically to Light & Dark Aqua.
 final class PillBackground: NSView {
-  private let glass = NSVisualEffectView()
-  private let chrome = PillChrome()
-  var rim: Rim = .plain { didSet { if rim != oldValue { chrome.needsDisplay = true } } }
+  private let glass = NSGlassEffectView()
+  let content = FlippedDragContainer()
+  private let focusRim = CAShapeLayer()
+  var rim: Rim = .plain { didSet { if rim != oldValue { updateRim() } } }
+  var onReset: (() -> Void)? {
+    get { content.onReset }
+    set { content.onReset = newValue }
+  }
+  var onDragStateChanged: ((Bool) -> Void)? {
+    get { content.onDragStateChanged }
+    set { content.onDragStateChanged = newValue }
+  }
 
   override init(frame: NSRect) {
     super.init(frame: frame)
-    glass.material = .hudWindow
-    glass.blendingMode = .behindWindow
-    glass.state = .active
-    glass.appearance = NSAppearance(named: .darkAqua)
-    glass.wantsLayer = true
-    glass.layer?.masksToBounds = true
-    chrome.owner = self
+    wantsLayer = true
+    glass.style = .regular
+    glass.contentView = content
     addSubview(glass)
-    addSubview(chrome)
+
+    focusRim.fillColor = nil
+    focusRim.lineWidth = 1.25
+    content.wantsLayer = true
+    content.layer?.isGeometryFlipped = true
+    content.layer?.addSublayer(focusRim)
   }
   required init?(coder: NSCoder) { fatalError() }
 
   override var isFlipped: Bool { true }
   override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
-  var radius: CGFloat { bounds.height > 50 ? 18 : bounds.height / 2 }
+  func addContentSubview(_ view: NSView) {
+    content.addSubview(view)
+  }
+
+  var radius: CGFloat { bounds.height > 54 ? 20 : bounds.height / 2 }
 
   override func layout() {
     super.layout()
+    let r = radius
     glass.frame = bounds
-    glass.isHidden = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    glass.layer?.cornerRadius = radius
-    chrome.frame = bounds
-    chrome.needsDisplay = true
+    glass.cornerRadius = r
+    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
+    glass.tintColor = reduced ? NSColor.windowBackgroundColor.withAlphaComponent(0.95) : nil
+    content.frame = bounds
+    updateRim()
+  }
+
+  private func updateRim() {
+    CATransaction.begin()
+    CATransaction.setDisableActions(true)
+    let r = max(0, radius - 0.75)
+    focusRim.frame = bounds
+    focusRim.path = CGPath(roundedRect: bounds.insetBy(dx: 0.75, dy: 0.75), cornerWidth: r, cornerHeight: r, transform: nil)
+    let stroke: NSColor? =
+      switch rim {
+      case .plain: nil
+      case .focused: truhubBlue.withAlphaComponent(0.42)
+      case .listening: truhubBlue.withAlphaComponent(0.55)
+      case .error: srgb(0xFF6B6B, 0.45)
+      }
+    focusRim.strokeColor = stroke?.cgColor
+    CATransaction.commit()
   }
 }
 
-final class PillChrome: NSView {
-  weak var owner: PillBackground?
+final class FlippedDragContainer: NSView {
   override var isFlipped: Bool { true }
-  override func hitTest(_ point: NSPoint) -> NSView? { nil }
+  override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+  var onReset: (() -> Void)?
+  var onDragStateChanged: ((Bool) -> Void)?
 
-  override func draw(_ dirtyRect: NSRect) {
-    guard let owner else { return }
-    let r = owner.radius
-    let outer = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.25, dy: 0.25), xRadius: r, yRadius: r)
-    let solid = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-    (solid ? srgb(0x14151A) : srgb(0x101116, 0.8)).setFill()
-    outer.fill()
-    srgb(0x000000, 0.3).setStroke()
-    outer.lineWidth = 0.5
-    outer.stroke()
-    let inner = NSBezierPath(roundedRect: bounds.insetBy(dx: 1, dy: 1), xRadius: r - 0.75, yRadius: r - 0.75)
-    let rim: NSColor =
-      switch owner.rim {
-      case .plain: srgb(0xFFFFFF, 0.14)
-      case .focused: srgb(0x4D8EFF, 0.35)
-      case .listening: srgb(0x4D8EFF, 0.4)
-      case .error: srgb(0xFF6B6B, 0.32)
-      }
-    rim.setStroke()
-    inner.lineWidth = 1
-    inner.stroke()
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    let hit = super.hitTest(point)
+    if hit is PillButton || hit is NSTextView || hit is NSScroller { return hit }
+    return hit == nil ? nil : self
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == eventTag { return }
+    if event.clickCount == 2 {
+      onReset?()
+    } else {
+      onDragStateChanged?(true)
+      window?.performDrag(with: event)
+      onDragStateChanged?(false)
+    }
   }
 }
 
@@ -114,10 +183,10 @@ final class PillButton: NSView {
     let circle = bounds.insetBy(dx: 0.5, dy: 0.5)
     let fill: NSColor? =
       switch style {
-      case .quiet: srgb(0xFFFFFF, hovering ? 0.12 : 0.06)
+      case .quiet: NSColor.labelColor.withAlphaComponent(hovering ? 0.14 : 0.07)
       case .accent: hovering ? srgb(0x5E9BFF) : truhubBlue
       case .danger: hovering ? srgb(0xE5484D) : srgb(0xDC353B)
-      case .bare: hovering ? srgb(0xFFFFFF, 0.08) : nil
+      case .bare: hovering ? NSColor.labelColor.withAlphaComponent(0.10) : nil
       }
     if let fill {
       fill.setFill()
@@ -134,9 +203,9 @@ final class PillButton: NSView {
     }
     let tint: NSColor =
       switch style {
-      case .quiet: hovering ? srgb(0xF5F7FA) : srgb(0xC8CDD8)
+      case .quiet: hovering ? .labelColor : .secondaryLabelColor
       case .accent, .danger: .white
-      case .bare: hovering ? srgb(0xC8CDD8) : srgb(0x7C8394)
+      case .bare: hovering ? .labelColor : .tertiaryLabelColor
       }
     let weight: NSFont.Weight = symbol == "arrow.up" ? .bold : symbol == "xmark" ? .semibold : .medium
     let size: CGFloat = symbol == "xmark" ? 10.5 : 13
@@ -149,7 +218,6 @@ final class PillButton: NSView {
   }
 }
 
-/// An SF Symbol in one colour; a filled symbol's inner glyph stays cut out.
 func symbolImage(_ name: String, size: CGFloat, weight: NSFont.Weight, tint: NSColor) -> NSImage? {
   let configuration = NSImage.SymbolConfiguration(pointSize: size, weight: weight)
   guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -170,7 +238,115 @@ extension NSImage {
   }
 }
 
-/// Four bars that move with the voice and rest as dots in silence. Nothing changes while it's quiet.
+// MARK: - Persistent 100-entry Prompt History (`tandem.launcherHistory`)
+
+final class LauncherHistory {
+  private static let key = "tandem.launcherHistory"
+  private static let maxEntries = 100
+  private var entries: [String]
+  private var position: Int?
+  private var draft: String = ""
+
+  init() {
+    entries = UserDefaults.standard.stringArray(forKey: Self.key) ?? []
+  }
+
+  func record(_ prompt: String) {
+    let trimmed = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return }
+    if entries.last != trimmed {
+      entries.append(trimmed)
+      if entries.count > Self.maxEntries {
+        entries.removeFirst(entries.count - Self.maxEntries)
+      }
+      UserDefaults.standard.set(entries, forKey: Self.key)
+    }
+    position = nil
+    draft = ""
+  }
+
+  func resetNavigation() {
+    position = nil
+    draft = ""
+  }
+
+  func previous(currentText: String) -> String? {
+    guard !entries.isEmpty else { return nil }
+    if let pos = position {
+      guard pos > 0 else { return nil }
+      position = pos - 1
+      return entries[pos - 1]
+    }
+    draft = currentText
+    position = entries.count - 1
+    return entries[entries.count - 1]
+  }
+
+  func next() -> String? {
+    guard let pos = position else { return nil }
+    if pos + 1 < entries.count {
+      position = pos + 1
+      return entries[pos + 1]
+    }
+    position = nil
+    return draft
+  }
+}
+
+// MARK: - Multiline Growing Composer NSTextView (Return submits, Shift+Return newline, Up/Down history)
+
+final class ComposerTextView: NSTextView {
+  var placeholderString: String = "" { didSet { if placeholderString != oldValue { needsDisplay = true } } }
+  var onSubmit: (() -> Void)?
+  var onCancel: (() -> Void)?
+  var onHistoryPrevious: (() -> Void)?
+  var onHistoryNext: (() -> Void)?
+
+  override func draw(_ dirtyRect: NSRect) {
+    super.draw(dirtyRect)
+    if string.isEmpty && !placeholderString.isEmpty {
+      let attrs: [NSAttributedString.Key: Any] = [
+        .font: font ?? NSFont.systemFont(ofSize: 13.5),
+        .foregroundColor: NSColor.placeholderTextColor,
+      ]
+      (placeholderString as NSString).draw(at: NSPoint(x: 2, y: textContainerInset.height), withAttributes: attrs)
+    }
+  }
+
+  override func keyDown(with event: NSEvent) {
+    switch event.keyCode {
+    case 36, 76:  // Return / keypad Enter
+      if event.modifierFlags.contains(.shift) {
+        insertNewline(nil)
+      } else {
+        onSubmit?()
+      }
+    case 53:  // Escape
+      onCancel?()
+    case 126:  // Up arrow (navigate history when on first line or empty)
+      let sel = selectedRange()
+      let prefix = (string as NSString).substring(to: min(sel.location, (string as NSString).length))
+      if !prefix.contains("\n") {
+        onHistoryPrevious?()
+      } else {
+        super.keyDown(with: event)
+      }
+    case 125:  // Down arrow (navigate history when on last line or empty)
+      let sel = selectedRange()
+      let suffix = (string as NSString).substring(from: min(sel.location + sel.length, (string as NSString).length))
+      if !suffix.contains("\n") {
+        onHistoryNext?()
+      } else {
+        super.keyDown(with: event)
+      }
+    default:
+      super.keyDown(with: event)
+    }
+  }
+}
+
+// MARK: - Voice Waveform Meter & Synthesized Voice Chimes
+
 final class LevelMeter: NSView {
   private let bars = (0..<4).map { _ in CALayer() }
   private static let weights: [CGFloat] = [0.72, 1, 0.92, 0.65]
@@ -185,26 +361,25 @@ final class LevelMeter: NSView {
       bar.cornerRadius = 1
       bar.bounds = CGRect(x: 0, y: 0, width: 2, height: 3)
       bar.position = CGPoint(x: 1 + CGFloat(index) * 4, y: 7)
-      bar.backgroundColor = srgb(0x4D8EFF, 0.55).cgColor
+      bar.backgroundColor = truhubBlue.withAlphaComponent(0.55).cgColor
       layer?.addSublayer(bar)
     }
   }
   required init?(coder: NSCoder) { fatalError() }
 
-  /// 0...1 per audio buffer; under 0.05 (about -48 dBFS) is silence.
   func level(_ value: CGFloat) {
     let now = CACurrentMediaTime()
-    if value > 0.05 {
+    if value > 0.04 {
       lastLoud = now
       resting = false
       CATransaction.begin()
-      CATransaction.setAnimationDuration(0.06)
+      CATransaction.setAnimationDuration(0.055)
       for (index, bar) in bars.enumerated() {
-        bar.bounds.size.height = 3 + 11 * min(1, value * Self.weights[index] * 1.4)
+        bar.bounds.size.height = 3 + 11 * min(1, value * Self.weights[index] * 1.45)
         bar.backgroundColor = truhubBlue.cgColor
       }
       CATransaction.commit()
-    } else if !resting && now - lastLoud > 0.25 {
+    } else if !resting && now - lastLoud > 0.22 {
       rest()
     }
   }
@@ -217,142 +392,484 @@ final class LevelMeter: NSView {
     CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(controlPoints: 0.16, 1, 0.3, 1))
     for bar in bars {
       bar.bounds.size.height = 3
-      bar.backgroundColor = srgb(0x4D8EFF, 0.55).cgColor
+      bar.backgroundColor = truhubBlue.withAlphaComponent(0.55).cgColor
     }
     CATransaction.commit()
   }
 }
 
-final class Launcher: NSObject, NSTextFieldDelegate {
-  static let height: CGFloat = 32
-  static let composerHeight: CGFloat = 42
-  static let composerWidth: CGFloat = 368
+/// Synthesizes crisp, short macOS-style start/end voice chimes in memory (zero external asset files).
+final class VoiceSounds {
+  static let shared = VoiceSounds()
+  private var player: AVAudioPlayer?
+  private lazy var startWav: Data = VoiceSounds.makeChime(notes: [(523.25, 0.0, 0.11), (659.25, 0.06, 0.16)])
+  private lazy var endWav: Data = VoiceSounds.makeChime(notes: [(659.25, 0.0, 0.10), (493.88, 0.06, 0.15)])
+
+  func playStart() { play(startWav) }
+  func playEnd() { play(endWav) }
+
+  private func play(_ data: Data) {
+    DispatchQueue.global(qos: .userInteractive).async { [weak self] in
+      guard let p = try? AVAudioPlayer(data: data) else { return }
+      p.volume = 0.28
+      p.prepareToPlay()
+      p.play()
+      self?.player = p
+    }
+  }
+
+  private static func makeChime(notes: [(freq: Double, start: Double, dur: Double)]) -> Data {
+    let sampleRate = 48_000
+    let totalDur = notes.map { $0.start + $0.dur }.max() ?? 0.22
+    let count = Int(Double(sampleRate) * totalDur)
+    var samples = [Int16](repeating: 0, count: count)
+    for i in 0..<count {
+      let t = Double(i) / Double(sampleRate)
+      var val = 0.0
+      for note in notes where t >= note.start && t <= note.start + note.dur {
+        let local = t - note.start
+        let env = sin(.pi * min(1, local / 0.012) * 0.5) * exp(-local * 14.0)
+        val += env * (0.75 * sin(2 * .pi * note.freq * local) + 0.25 * sin(4 * .pi * note.freq * local))
+      }
+      samples[i] = Int16(max(-32767, min(32767, val * 18000)))
+    }
+    var data = Data()
+    func append<T>(_ value: T) {
+      var v = value
+      withUnsafeBytes(of: &v) { data.append(contentsOf: $0) }
+    }
+    let dataSize = UInt32(count * 2)
+    data.append("RIFF".data(using: .ascii)!)
+    append(UInt32(36 + dataSize).littleEndian)
+    data.append("WAVEfmt ".data(using: .ascii)!)
+    append(UInt32(16).littleEndian)
+    append(UInt16(1).littleEndian)
+    append(UInt16(1).littleEndian)
+    append(UInt32(sampleRate).littleEndian)
+    append(UInt32(sampleRate * 2).littleEndian)
+    append(UInt16(2).littleEndian)
+    append(UInt16(16).littleEndian)
+    data.append("data".data(using: .ascii)!)
+    append(dataSize.littleEndian)
+    samples.withUnsafeBufferPointer { buf in
+      data.append(UnsafeBufferPointer(start: UnsafeRawPointer(buf.baseAddress)?.assumingMemoryBound(to: UInt8.self), count: Int(dataSize)))
+    }
+    return data
+  }
+}
+
+// MARK: - FFT SpeechEnvelope (Accelerate/vDSP adaptive noise floor + voice band energy)
+
+final class SpeechEnvelope {
+  private var noiseFloor: Float = 0.015
+  private var smoothed: Float = 0
+
+  func process(_ buffer: AVAudioPCMBuffer) -> CGFloat {
+    guard let samples = buffer.floatChannelData?[0] else { return 0 }
+    let count = Int(buffer.frameLength)
+    guard count >= 256 else { return 0 }
+
+    let n = 1 << Int(floor(log2(Double(min(count, 2048)))))
+    let half = n / 2
+    guard let setup = vDSP_create_fftsetup(vDSP_Length(log2(Float(n))), FFTRadix(kFFTRadix2)) else {
+      return 0
+    }
+    defer { vDSP_destroy_fftsetup(setup) }
+
+    var window = [Float](repeating: 0, count: n)
+    vDSP_hann_window(&window, vDSP_Length(n), Int32(vDSP_HANN_NORM))
+    var windowed = [Float](repeating: 0, count: n)
+    vDSP_vmul(samples, 1, window, 1, &windowed, 1, vDSP_Length(n))
+
+    var real = [Float](repeating: 0, count: half)
+    var imag = [Float](repeating: 0, count: half)
+    var magnitudes = [Float](repeating: 0, count: half)
+    real.withUnsafeMutableBufferPointer { rBuf in
+      imag.withUnsafeMutableBufferPointer { iBuf in
+        var split = DSPSplitComplex(realp: rBuf.baseAddress!, imagp: iBuf.baseAddress!)
+        windowed.withUnsafeBytes { raw in
+          let typed = raw.bindMemory(to: DSPComplex.self)
+          vDSP_ctoz(typed.baseAddress!, 2, &split, 1, vDSP_Length(half))
+        }
+        vDSP_fft_zrip(setup, &split, 1, vDSP_Length(log2(Float(n))), FFTDirection(FFT_FORWARD))
+        vDSP_zvmags(&split, 1, &magnitudes, 1, vDSP_Length(half))
+      }
+    }
+
+    // Speech band (~120 Hz .. 3400 Hz)
+    let sr = Float(buffer.format.sampleRate)
+    let binHz = sr / Float(n)
+    let lo = max(1, Int(120 / binHz))
+    let hi = min(half - 1, Int(3400 / binHz))
+    guard hi > lo else { return 0 }
+    var bandEnergy: Float = 0
+    for i in lo...hi { bandEnergy += sqrt(magnitudes[i]) }
+    let avg = bandEnergy / Float(hi - lo + 1) / Float(n) * 14.0
+
+    // Adaptive noise floor (rises slowly during silence, falls faster when quieter)
+    if avg < noiseFloor {
+      noiseFloor = noiseFloor * 0.88 + avg * 0.12
+    } else if avg < noiseFloor * 1.8 {
+      noiseFloor = noiseFloor * 0.992 + avg * 0.008
+    }
+
+    let above = max(0, avg - noiseFloor * 1.35)
+    let normalized = min(1.0, above * 4.5)
+    let alpha: Float = normalized > smoothed ? 0.55 : 0.22
+    smoothed += (normalized - smoothed) * alpha
+    return CGFloat(smoothed)
+  }
+}
+
+// MARK: - Mission Control Detector (`ComposerOverview` parity)
+
+final class MissionControlMonitor {
+  private var hiddenForMissionControl = false
+  private var timer: Timer?
+
+  func start() {
+    guard timer == nil else { return }
+    timer = Timer.scheduledTimer(withTimeInterval: 0.35, repeats: true) { [weak self] _ in
+      self?.check()
+    }
+  }
+
+  private func check() {
+    let active = isMissionControlOpen()
+    if active != hiddenForMissionControl {
+      hiddenForMissionControl = active
+      launcher.setMissionControlHidden(active)
+    }
+  }
+
+  private func isMissionControlOpen() -> Bool {
+    guard let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+      return false
+    }
+    let mainW = CGDisplayBounds(CGMainDisplayID()).width
+    for w in windows {
+      guard (w[kCGWindowLayer as String] as? Int) == 14,
+        let owner = w[kCGWindowOwnerName as String] as? String,
+        owner == "WindowManager" || owner == "Dock",
+        let dict = w[kCGWindowBounds as String] as? NSDictionary,
+        let rect = CGRect(dictionaryRepresentation: dict),
+        rect.width >= mainW * 0.9, rect.minY <= 40, rect.height > 20, rect.height < 400
+      else { continue }
+      return true
+    }
+    return false
+  }
+}
+
+let missionControlMonitor = MissionControlMonitor()
+
+// MARK: - Launcher Pill
+
+final class Launcher: NSObject, NSTextViewDelegate {
+  static let compactHeight: CGFloat = 36
+  static let activityHeight: CGFloat = 38
+  static let composerMinHeight: CGFloat = 44
+  static let composerMaxEditorHeight: CGFloat = 116
+  static let composerWidth: CGFloat = 429
+  static let shadowBleed: CGFloat = 28
+
   private static let font = NSFont.systemFont(ofSize: 12.5, weight: .medium)
-  private static let composerFont = NSFont.systemFont(ofSize: 13, weight: .medium)
+  private static let composerFont = NSFont.systemFont(ofSize: 13.5)
+
+  private lazy var shadowPanel: NSPanel = {
+    let p = overlayPanel(frame: NSRect(x: 0, y: 0, width: 200, height: 80), levelOffset: 1)
+    p.isExcludedFromWindowsMenu = true
+    p.setAccessibilityHidden(true)
+    p.contentView = shadowView
+    return p
+  }()
+  private let shadowView = GlassShadowView()
 
   private lazy var panel: KeyPanel = {
     let panel = KeyPanel(
-      contentRect: NSRect(x: 0, y: 0, width: 160, height: Self.height),
+      contentRect: NSRect(x: 0, y: 0, width: 240, height: Self.compactHeight),
       styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     panel.isOpaque = false
     panel.backgroundColor = .clear
-    panel.hasShadow = true
+    panel.hasShadow = false  // Rendered by sibling shadowPanel
     panel.animationBehavior = .none
-    panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)) + 3)
+    panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.popUpMenuWindow)) + 2)
     panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
     panel.hidesOnDeactivate = false
     panel.isFloatingPanel = true
-    panel.becomesKeyOnlyIfNeeded = false
-    panel.contentView = background
+    panel.becomesKeyOnlyIfNeeded = true
+    panel.acceptsMouseMovedEvents = true
+    panel.isExcludedFromWindowsMenu = true
+    panel.contentView = stack
     return panel
   }()
+
+  private let stack = PillStack()
   private let background = PillBackground()
-  private let mark = NSImageView(image: NSImage(data: Data(markSVG.utf8)) ?? NSImage())
+  private let card = PillBackground()
+  private let answerScroll = NSScrollView()
+  private let answerView = NSTextView()
+  private var answer: [Character] = []
+  private var answerShown = 0
+  private var typingTimer: Timer?
+
+  private let blossom = BlossomView(frame: NSRect(x: 0, y: 0, width: 24, height: 24))
   private let badge = NSImageView()
   private let label = NSTextField(labelWithString: "")
   private let divider = NSView()
   private let meter = LevelMeter(frame: NSRect(x: 0, y: 0, width: 14, height: 14))
-  private let field = NSTextField()
+  private let editorScroll = NSScrollView()
+  private let editor = ComposerTextView()
   private let mic = PillButton(symbol: "mic.fill")
   private let send = PillButton(symbol: "arrow.up")
   private let stop = PillButton(symbol: "stop")
   private let close = PillButton(symbol: "xmark")
+  private let history = LauncherHistory()
+
   private var failed = false
+  private var draggingPill = false
+  private var hoveringPill = false
+  private var hiddenForMissionControl = false
+  private var passthroughActive = false
 
   private var top: CGPoint?
+  private var pinned: CGPoint?
+  private var placing = false
   private var generation = 0
   private(set) var composing = false
   private var status = ""
   private var working = false
+
   private let listener = Listener()
-  private var listening = false
+  private(set) var listening = false
   private var heard: [String] = []
   private var heardPartial = ""
   private var sendHeard: DispatchWorkItem?
+  private static let unfinished: Set<String> = [
+    "a", "an", "the", "and", "or", "but", "so", "because", "for", "to", "of", "with", "in", "on", "at",
+    "from", "about", "like", "is", "was", "are", "if", "that", "which", "my", "your", "um", "uh",
+  ]
   private var heardText = ""
-  /// The app that had the keyboard before the pill took it; it gets it back after a send.
   private var previousApp: NSRunningApplication?
+  private var lastBackgroundCursor: NSCursor?
 
   override init() {
     super.init()
     label.font = Self.font
-    label.textColor = NSColor(white: 1, alpha: 0.92)
+    label.textColor = .labelColor
     label.lineBreakMode = .byTruncatingTail
-    field.isBordered = false
-    field.isBezeled = false
-    field.drawsBackground = false
-    field.focusRingType = .none
-    field.font = NSFont.systemFont(ofSize: 13.5)
-    field.textColor = srgb(0xF5F7FA)
-    field.delegate = self
-    field.cell?.isScrollable = true
-    field.cell?.wraps = false
+
+    editor.font = Self.composerFont
+    editor.textColor = .labelColor
+    editor.insertionPointColor = truhubBlue
+    editor.drawsBackground = false
+    editor.isRichText = false
+    editor.isVerticallyResizable = true
+    editor.isHorizontallyResizable = false
+    editor.textContainer?.widthTracksTextView = true
+    editor.textContainer?.lineFragmentPadding = 2
+    editor.textContainerInset = NSSize(width: 0, height: 4)
+    editor.delegate = self
+    editor.onSubmit = { [weak self] in self?.submit() }
+    editor.onCancel = { [weak self] in self?.handleEscapeInEditor() }
+    editor.onHistoryPrevious = { [weak self] in self?.recallPreviousPrompt() }
+    editor.onHistoryNext = { [weak self] in self?.recallNextPrompt() }
+
+    editorScroll.documentView = editor
+    editorScroll.drawsBackground = false
+    editorScroll.hasVerticalScroller = true
+    editorScroll.autohidesScrollers = true
+    editorScroll.scrollerStyle = .overlay
+
     divider.wantsLayer = true
-    divider.layer?.backgroundColor = srgb(0xFFFFFF, 0.1).cgColor
+    divider.layer?.backgroundColor = NSColor.separatorColor.cgColor
+
     mic.action = { [weak self] in self?.toggleListening() }
     send.style = .accent
     send.action = { [weak self] in self?.submit() }
     stop.style = .danger
     stop.action = { requestStop("button") }
-    stop.toolTip = "Stop agent (⌃⌥⎋ or ⎋⎋)"
+    stop.toolTip = "Stop agent (⌘⇧., ⌃⌥⎋, or ⎋⎋)"
     close.style = .bare
     close.action = { [weak self] in self?.dismiss() }
-    close.toolTip = "Hide TruHub (⌃ then ⇧⇧)"
-    for view in [mark, badge, label, divider, meter, field, mic, send, stop, close] as [NSView] {
-      background.addSubview(view)
+    close.toolTip = "Hide Tandem (⌥Space)"
+
+    for view in [blossom, badge, label, divider, meter, editorScroll, mic, send, stop, close] as [NSView] {
+      background.addContentSubview(view)
     }
+    background.onReset = { [weak self] in self?.place(at: nil) }
+    background.onDragStateChanged = { [weak self] dragging in
+      self?.draggingPill = dragging
+      if dragging {
+        PrivateAPI.shared.setBackgroundCursor(.closedHand)
+      } else {
+        self?.snapToTopRailIfClose()
+        PrivateAPI.shared.setBackgroundCursor(.arrow)
+      }
+    }
+    card.onReset = { [weak self] in self?.place(at: nil) }
+
+    answerView.isEditable = false
+    answerView.isSelectable = true
+    answerView.drawsBackground = false
+    answerView.font = Self.composerFont
+    answerView.textColor = .labelColor
+    answerView.textContainerInset = .zero
+    answerView.textContainer?.lineFragmentPadding = 0
+    answerView.isVerticallyResizable = true
+    answerView.isHorizontallyResizable = false
+    answerView.textContainer?.widthTracksTextView = true
+    answerScroll.documentView = answerView
+    answerScroll.drawsBackground = false
+    answerScroll.hasVerticalScroller = true
+    answerScroll.autohidesScrollers = true
+    answerScroll.scrollerStyle = .overlay
+    card.addContentSubview(answerScroll)
+
+    stack.addSubview(background)
+    stack.addSubview(card)
+
+    NotificationCenter.default.addObserver(
+      forName: NSWindow.didMoveNotification, object: panel, queue: .main
+    ) { [weak self] _ in self?.userMoved() }
+
+    pointerHover.addObserver { [weak self] p in self?.updateBackgroundHoverCursor(at: p) }
   }
 
-  /// Zero when the pill isn't up; screenshots leave this window out.
+  /// Window numbers owned by the launcher (pill + sibling shadow panel), excluded from capture & passthrough.
+  var ownWindowNumbers: [Int] {
+    var ids: [Int] = []
+    if panel.isVisible { ids.append(panel.windowNumber) }
+    if shadowPanel.isVisible { ids.append(shadowPanel.windowNumber) }
+    return ids
+  }
+
   var windowNumber: Int { panel.isVisible ? panel.windowNumber : 0 }
-  /// While the user types into the pill, the agent's keys go straight to the app it works in.
   var hasKeyboard: Bool { panel.isKeyWindow }
   var isUp: Bool { panel.isVisible && panel.alphaValue > 0 }
 
-  // MARK: Showing
+  /// Global top-left display center + radius of the Metal Blossom orb (CursorDock anchor).
+  var blossomGlobalAnchor: (center: CGPoint, radius: CGFloat)? {
+    guard panel.isVisible, !hiddenForMissionControl else { return nil }
+    let inPanel = blossom.convert(
+      NSPoint(x: blossom.bounds.midX, y: blossom.bounds.midY), to: nil)
+    let onScreen = panel.convertPoint(toScreen: inPanel)
+    let mainH = CGDisplayBounds(CGMainDisplayID()).height
+    return (CGPoint(x: onScreen.x, y: mainH - onScreen.y), blossom.bounds.width * 0.5)
+  }
 
-  /// Opens the composer with the keyboard in it, or closes it if it already has the keyboard.
+  func blossomCrossing(delta: CGPoint, reveal: Double, active: Bool) {
+    blossom.setCrossing(delta: delta, reveal: reveal, active: active)
+  }
+
+  /// Toggles click-through on the pill + shadow panel so agent clicks pass straight underneath.
+  func setPointerPassthrough(_ on: Bool) {
+    passthroughActive = on
+    panel.ignoresMouseEvents = on
+    shadowPanel.ignoresMouseEvents = true
+  }
+
+  /// Cursor shape appropriate if the user's cursor is parked or hovering over the pill.
+  func cursorShape(at globalPoint: CGPoint) -> NSCursor {
+    guard panel.isVisible, !passthroughActive else { return .arrow }
+    if draggingPill { return .closedHand }
+    let cocoa = cocoaPoint(globalPoint)
+    guard panel.frame.contains(cocoa) else { return .arrow }
+    let inWin = panel.convertPoint(fromScreen: cocoa)
+    let inEditor = editorScroll.convert(inWin, from: nil)
+    if composing && !editorScroll.isHidden && editorScroll.bounds.contains(inEditor) {
+      return .iBeam
+    }
+    return .arrow
+  }
+
+  private func updateBackgroundHoverCursor(at globalPoint: CGPoint) {
+    guard panel.isVisible, !pointer.isHeld, !passthroughActive else { return }
+    let cocoa = cocoaPoint(globalPoint)
+    let inside = panel.frame.contains(cocoa)
+    if inside != hoveringPill {
+      hoveringPill = inside
+      if !composing { layout() }
+    }
+    if inside {
+      let desired = cursorShape(at: globalPoint)
+      if desired !== lastBackgroundCursor {
+        lastBackgroundCursor = desired
+        PrivateAPI.shared.setBackgroundCursor(desired)
+      }
+    } else if lastBackgroundCursor != nil {
+      lastBackgroundCursor = nil
+      PrivateAPI.shared.setBackgroundCursor(.arrow)
+    }
+  }
+
+  func setMissionControlHidden(_ hidden: Bool) {
+    hiddenForMissionControl = hidden
+    if hidden {
+      panel.orderOut(nil)
+      shadowPanel.orderOut(nil)
+    } else if composing || working || listening || !answer.isEmpty {
+      shadowPanel.orderFrontRegardless()
+      panel.orderFrontRegardless()
+    }
+  }
+
+  // MARK: Showing & Lifecycle
+
   func toggle() {
     if composing && panel.isKeyWindow { dismiss() } else { summon() }
   }
 
   func summon() {
-    if !composing { previousApp = NSWorkspace.shared.frontmostApplication }
+    if !composing {
+      previousApp = NSWorkspace.shared.frontmostApplication
+      reply(["event": "opened"])
+    }
     composing = true
+    history.resetNavigation()
     present(anchorAgain: !panel.isVisible)
     panel.makeKeyAndOrderFront(nil)
-    panel.makeFirstResponder(field)
+    panel.makeFirstResponder(editor)
   }
 
-  /// Closes the composer; the pill stays as a status line while the agent works or listens.
   func dismiss() {
+    reply(["event": "closed"])
+    clearAnswer()
     composing = false
-    field.stringValue = ""
+    editor.string = ""
+    history.resetNavigation()
     giveBackKeyboard()
     if working || listening { layout() } else { fadeOut(after: 0) }
   }
 
-  /// The agent started on the desktop: show what it's doing.
   func agentWorking(_ words: String) {
     working = true
     failed = false
     status = words
+    blossom.setState(voice: listening, thinking: true, speech: 0)
     present(anchorAgain: !panel.isVisible)
   }
 
   func say(_ words: String) {
+    guard words != status else { return }
     status = words
-    if panel.isVisible { layout() }
+    if panel.isVisible {
+      // Subtle TitleShimmer cross-fade on activity updates.
+      let fade = CATransition()
+      fade.duration = 0.14
+      label.layer?.add(fade, forKey: "shimmer")
+      layout()
+    }
   }
 
-  /// The agent's turn is over. The pill keeps the word; it leaves unless the user is using it.
   func agentFinished(_ word: String) {
     working = false
     failed = word == "Failed"
     status = word
+    blossom.setState(voice: listening, thinking: false, speech: 0)
     guard panel.isVisible else { return }
     layout()
-    if !composing && !listening { fadeOut(after: 2.5) }
+    if !composing && !listening && answer.isEmpty { fadeOut(after: 2.5) }
   }
 
   func problem(_ text: String) {
@@ -362,16 +879,25 @@ final class Launcher: NSObject, NSTextFieldDelegate {
   }
 
   private func present(anchorAgain: Bool) {
+    guard !hiddenForMissionControl else { return }
     generation += 1
-    if anchorAgain { top = workingWindowTop() }
+    if anchorAgain {
+      let screen = screenUnderPointer()
+      top = pinned.map { spot($0, on: screen) } ?? topRailCenter(on: screen)
+    }
     let appearing = !panel.isVisible || panel.alphaValue < 1
     layout()
+    shadowPanel.orderFrontRegardless()
     panel.orderFrontRegardless()
+    captureEngine.refreshFilter()
     guard appearing else { return }
+    shadowPanel.alphaValue = 0
+    panel.alphaValue = 0
     NSAnimationContext.runAnimationGroup { context in
       context.duration = 0.18
       context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
       panel.animator().alphaValue = 1
+      shadowPanel.animator().alphaValue = 1
     }
   }
 
@@ -379,13 +905,18 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     generation += 1
     let mine = generation
     DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [self] in
-      guard generation == mine, !composing, !listening, !working else { return }
+      guard generation == mine, !composing, !listening, !working, answer.isEmpty else { return }
       NSAnimationContext.runAnimationGroup({ context in
         context.duration = delay == 0 ? 0.14 : 0.3
         context.timingFunction = CAMediaTimingFunction(controlPoints: 0.4, 0, 1, 1)
         panel.animator().alphaValue = 0
+        shadowPanel.animator().alphaValue = 0
       }) { [self] in
-        if generation == mine { panel.orderOut(nil) }
+        if generation == mine {
+          panel.orderOut(nil)
+          shadowPanel.orderOut(nil)
+          captureEngine.refreshFilter()
+        }
       }
     }
   }
@@ -396,46 +927,73 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     if let app, app.processIdentifier != getpid() { app.activate() }
   }
 
-  private var typed: Bool { !field.stringValue.trimmingCharacters(in: .whitespaces).isEmpty }
+  private var typed: Bool { !editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+  // MARK: Layout
+
+  private func measureEditorHeight(width: CGFloat) -> CGFloat {
+    guard let container = editor.textContainer, let lm = editor.layoutManager else { return 22 }
+    container.containerSize = NSSize(width: max(40, width), height: .greatestFiniteMagnitude)
+    lm.ensureLayout(for: container)
+    let used = ceil(lm.usedRect(for: container).height) + 8
+    return min(Self.composerMaxEditorHeight - 16, max(24, used))
+  }
 
   private func layout() {
-    let h = composing ? Self.composerHeight : Self.height
     let big = composing
     let done = !working && status == "Done"
     let stopped = !working && status == "Stopped"
     let shownStatus = listening && !composing && heardText.isEmpty ? "Listening…" : listening ? heardText : status
     let font = big ? Self.composerFont : Self.font
     func width(_ text: String) -> CGFloat {
-      // A label's cell pads its text by a few points on each side.
       text.isEmpty ? 0 : ceil((text as NSString).size(withAttributes: [.font: font]).width) + 8
     }
 
-    // Right side, from the edge in.
+    // Right-side buttons
     var right: [PillButton] = []
     if big {
-      if working { right = typed ? [stop, send] : [stop, mic] } else { right = typed ? [send, mic] : [close, mic] }
+      if working {
+        right = typed ? [stop, send] : [stop, mic]
+      } else {
+        right = typed ? [send, mic] : [close, mic]
+      }
     } else if working {
-      right = listening ? [stop, mic] : [stop]
+      right = listening ? [stop, mic] : (hoveringPill ? [close, stop] : [stop])
     } else if listening {
-      right = [mic]
+      right = hoveringPill ? [close, mic] : [mic]
+    } else if !answer.isEmpty || hoveringPill {
+      right = [close]
     }
-    let inset: CGFloat = big ? 7 : 4
-    let gap: CGFloat = big ? 6 : 6
+
+    let inset: CGFloat = big ? 8 : 5
+    let gap: CGFloat = 6
     func side(_ button: PillButton) -> CGFloat { big ? (button === close ? 24 : 28) : 24 }
     let buttonsWidth = right.reduce(0) { $0 + side($1) } + gap * CGFloat(max(0, right.count - 1))
 
-    let markSize: CGFloat = big ? 18 : 16
-    let left: CGFloat = big ? 12 : 10
-    let textLeft = left + markSize + (big ? 10 : 7)
+    let blossomSize: CGFloat = big ? 26 : 22
+    let left: CGFloat = big ? 10 : 8
+    let textLeft = left + blossomSize + (big ? 10 : 8)
     let badgeName: String? = failed ? "exclamationmark.triangle.fill" : done ? "checkmark.circle.fill"
       : stopped ? "stop.circle.fill" : nil
-    let badgeWidth: CGFloat = badgeName == nil ? 0 : 13 + 5
+    let badgeWidth: CGFloat = badgeName == nil ? 0 : 14 + 5
     let meterWidth: CGFloat = listening ? 14 + 8 : 0
+
     let w: CGFloat =
       big
       ? Self.composerWidth
-      : min(320, max(92, textLeft + meterWidth + badgeWidth + width(shownStatus)
-        + (right.isEmpty ? 11 : 9 + buttonsWidth + inset)))
+      : min(320, max(120, textLeft + meterWidth + badgeWidth + width(shownStatus)
+        + (right.isEmpty ? 12 : 10 + buttonsWidth + inset)))
+
+    // Compute multiline height when composing
+    let prefixWidth: CGFloat = big && !(typed || listening || shownStatus.isEmpty) ? min(width(shownStatus), 130) : 0
+    let textRight = right.isEmpty ? w - 12 : (w - inset - buttonsWidth - 8)
+    let editorLeft = textLeft + meterWidth + (badgeName != nil && !typed ? badgeWidth : 0)
+      + (prefixWidth > 0 ? prefixWidth + 17 : 0)
+    let editorW = max(80, textRight - editorLeft)
+    let editorH = big ? measureEditorHeight(width: editorW) : 0
+    let h: CGFloat = big
+      ? max(Self.composerMinHeight, min(Self.composerMaxEditorHeight, editorH + 18))
+      : (working ? Self.activityHeight : Self.compactHeight)
 
     var x = w - inset
     for button in [mic, send, stop, close] { button.isHidden = !right.contains { $0 === button } }
@@ -445,13 +1003,11 @@ final class Launcher: NSObject, NSTextFieldDelegate {
       button.frame = NSRect(x: x, y: (h - size) / 2, width: size, height: size)
       x -= gap
     }
-    let textRight = (right.isEmpty ? w - 11 : x + gap - 8)
 
-    mark.frame = NSRect(x: left, y: (h - markSize) / 2, width: markSize, height: markSize)
-    mark.alphaValue = stopped ? 0.55 : 1
+    blossom.frame = NSRect(x: left, y: (h - blossomSize) / 2, width: blossomSize, height: blossomSize)
     mic.style = listening ? .accent : .quiet
     mic.toolTip = listening ? "Stop voice listening" : "Start voice listening"
-    send.toolTip = working ? "Stop current step and steer (↩)" : "Send (↩)"
+    send.toolTip = working ? "Stop current step and steer (↩)" : "Send (↩, ⇧↩ newline)"
     background.rim = failed ? .error : listening ? .listening : composing && panel.isKeyWindow ? .focused : .plain
 
     var cursor = textLeft
@@ -464,89 +1020,181 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     }
     badge.isHidden = badgeName == nil || (big && typed)
     if let badgeName, !badge.isHidden {
-      let color = failed ? srgb(0xFF6B6B) : done ? srgb(0x34D399) : srgb(0x9DA5B8)
+      let color = failed ? srgb(0xFF6B6B) : done ? srgb(0x34D399) : .secondaryLabelColor
       badge.image = symbolImage(badgeName, size: 13, weight: .medium, tint: color)
       badge.frame = NSRect(x: cursor, y: (h - 14) / 2, width: 14, height: 14)
       cursor += 14 + 5
     }
 
     label.font = font
-    label.textColor = failed ? srgb(0xFFB4B4) : stopped ? srgb(0xC8CDD8) : srgb(0xF5F7FA)
+    label.textColor = failed ? srgb(0xFF6B6B) : stopped ? .secondaryLabelColor : .labelColor
     label.stringValue = shownStatus
     let labelHeight = ceil(font.boundingRectForFont.height)
     if big {
-      let prefix = typed || listening || shownStatus.isEmpty ? 0 : min(width(shownStatus), 150)
-      label.isHidden = prefix == 0
-      label.frame = NSRect(x: cursor, y: (h - labelHeight) / 2, width: prefix, height: labelHeight)
-      if prefix > 0 { cursor += prefix + 8 }
-      divider.isHidden = prefix == 0
+      label.isHidden = prefixWidth == 0
+      label.frame = NSRect(x: cursor, y: (h - labelHeight) / 2, width: prefixWidth, height: labelHeight)
+      if prefixWidth > 0 { cursor += prefixWidth + 8 }
+      divider.isHidden = prefixWidth == 0
       divider.frame = NSRect(x: cursor, y: (h - 14) / 2, width: 1, height: 14)
-      if prefix > 0 { cursor += 1 + 8 }
-      field.isHidden = false
-      let placeholder =
-        listening ? "Listening…" : working ? "Type to steer…" : done ? "Ask next…" : "Tell TruHub what to do…"
-      if field.placeholderString != placeholder {
-        field.placeholderAttributedString = NSAttributedString(
-          string: placeholder,
-          attributes: [
-            .foregroundColor: prefix > 0 ? srgb(0x7C8394) : srgb(0x8E95A5),
-            .font: NSFont.systemFont(ofSize: prefix > 0 ? 13 : 13.5),
-          ])
-      }
-      field.frame = NSRect(x: cursor, y: (h - 18) / 2, width: max(40, textRight - cursor), height: 18)
+      if prefixWidth > 0 { cursor += 1 + 8 }
+      editorScroll.isHidden = false
+      editor.placeholderString = listening
+        ? "Listening…"
+        : working ? "Type to steer… (⌘⇧. to stop)" : done ? "Ask next…" : "Tell Tandem what to do…"
+      let eW = max(60, textRight - cursor)
+      editorScroll.frame = NSRect(x: cursor, y: (h - editorH) / 2, width: eW, height: editorH)
+      editor.frame.size.width = editorScroll.contentSize.width
+      editor.needsDisplay = true
     } else {
       label.isHidden = false
       divider.isHidden = true
-      field.isHidden = true
+      editorScroll.isHidden = true
       label.frame = NSRect(x: cursor, y: (h - labelHeight) / 2, width: max(0, textRight - cursor), height: labelHeight)
     }
 
-    let anchor = top ?? workingWindowTop()
-    let corner = cocoaPoint(CGPoint(x: anchor.x - w / 2, y: anchor.y + h))
-    panel.setFrame(NSRect(x: corner.x, y: corner.y, width: w, height: h), display: true)
-    background.frame = NSRect(x: 0, y: 0, width: w, height: h)
+    // Optional answer card hanging 8 pt below the pill
+    let answering = answerShown > 0
+    let cardWidth = Self.composerWidth
+    let pad: CGFloat = 14
+    var cardHeight: CGFloat = 0
+    if answering, let container = answerView.textContainer, let manager = answerView.layoutManager {
+      container.containerSize = NSSize(width: cardWidth - pad * 2, height: .greatestFiniteMagnitude)
+      manager.ensureLayout(for: container)
+      cardHeight = min(260, ceil(manager.usedRect(for: container).height) + pad * 2 - 4)
+    }
+    card.isHidden = !answering
+    let fullWidth = answering ? max(w, cardWidth) : w
+    let fullHeight = answering ? h + 8 + cardHeight : h
+
+    let anchor = top ?? topRailCenter(on: screenUnderPointer())
+    var frame = NSRect(
+      origin: cocoaPoint(CGPoint(x: anchor.x - fullWidth / 2, y: anchor.y + fullHeight)),
+      size: NSSize(width: fullWidth, height: fullHeight))
+    if let screen = NSScreen.screens.first(where: { $0.frame.intersects(frame) }) ?? panel.screen {
+      let room = screen.visibleFrame.insetBy(dx: 4, dy: 4)
+      frame.origin.x = min(max(frame.minX, room.minX), room.maxX - fullWidth)
+      frame.origin.y = min(max(frame.minY, room.minY), room.maxY - fullHeight)
+    }
+    placing = true
+    panel.setFrame(frame, display: true)
+    placing = false
+
+    stack.frame = NSRect(x: 0, y: 0, width: fullWidth, height: fullHeight)
+    background.frame = NSRect(x: (fullWidth - w) / 2, y: 0, width: w, height: h)
     background.needsLayout = true
-    panel.invalidateShadow()
+    if answering {
+      card.frame = NSRect(x: (fullWidth - cardWidth) / 2, y: h + 8, width: cardWidth, height: cardHeight)
+      answerScroll.frame = card.bounds.insetBy(dx: pad, dy: pad - 2)
+      answerView.frame.size.width = answerScroll.contentSize.width
+      card.needsLayout = true
+    }
+
+    // Sync sibling shadowPanel frame & shapes
+    let bleed = Self.shadowBleed
+    shadowPanel.setFrame(frame.insetBy(dx: -bleed, dy: -bleed), display: true)
+    shadowView.frame = NSRect(origin: .zero, size: shadowPanel.frame.size)
+    shadowView.pillRect = background.frame.offsetBy(dx: bleed, dy: bleed)
+    shadowView.pillRadius = background.radius
+    shadowView.cardRect = answering ? card.frame.offsetBy(dx: bleed, dy: bleed) : .zero
+    shadowView.cardRadius = card.radius
   }
 
-  // MARK: Typing
+  // MARK: Typing & History
 
-  func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
-    switch selector {
-    case #selector(NSResponder.insertNewline(_:)):
-      submit()
-      return true
-    case #selector(NSResponder.cancelOperation(_:)):
-      if field.stringValue.isEmpty { dismiss() } else { field.stringValue = "" }
-      return true
-    default:
-      return false
+  func textDidChange(_ notification: Notification) {
+    layout()
+  }
+
+  private func handleEscapeInEditor() {
+    if editor.string.isEmpty { dismiss() } else { editor.string = ""; history.resetNavigation(); layout() }
+  }
+
+  private func recallPreviousPrompt() {
+    if let prev = history.previous(currentText: editor.string) {
+      editor.string = prev
+      editor.setSelectedRange(NSRange(location: (prev as NSString).length, length: 0))
+      layout()
     }
   }
 
-  func controlTextDidChange(_ notification: Notification) { layout() }
+  private func recallNextPrompt() {
+    if let next = history.next() {
+      editor.string = next
+      editor.setSelectedRange(NSRange(location: (next as NSString).length, length: 0))
+      layout()
+    }
+  }
 
   private func submit() {
-    let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+    let text = editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !text.isEmpty else { return }
-    field.stringValue = ""
-    send(text)
-    composing = false
+    history.record(text)
+    editor.string = ""
+    // Subtle Skydive submit recoil pulse
+    if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+      let pulse = CABasicAnimation(keyPath: "transform.scale")
+      pulse.fromValue = 0.985
+      pulse.toValue = 1.0
+      pulse.duration = 0.16
+      pulse.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.2, 0.36, 1)
+      background.layer?.add(pulse, forKey: "recoil")
+    }
+    sendPrompt(text)
     giveBackKeyboard()
     layout()
   }
 
-  /// Hands the user's words to the server. Mid-batch, they stop the batch first: that is steering.
-  private func send(_ text: String) {
+  private func sendPrompt(_ text: String) {
     failed = false
     if session.busy { stopSignal.set("steer") }
+    clearAnswer()
     reply(["event": "prompt", "text": text])
     working = true
     status = "Sending"
+    blossom.setState(voice: listening, thinking: true, speech: 0)
     present(anchorAgain: false)
   }
 
-  // MARK: Listening
+  // MARK: Answering
+
+  func agentAnswered(_ text: String) {
+    let next = Array(text)
+    if answerShown > next.count || Array(next.prefix(answerShown)) != Array(answer.prefix(answerShown)) {
+      answerShown = 0
+    }
+    answer = next
+    if answer.isEmpty { return clearAnswer() }
+    present(anchorAgain: !panel.isVisible)
+    guard typingTimer == nil else { return }
+    typingTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
+      self?.typeMore()
+    }
+  }
+
+  private func typeMore() {
+    let left = answer.count - answerShown
+    guard left > 0 else {
+      typingTimer?.invalidate()
+      typingTimer = nil
+      return
+    }
+    answerShown += max(2, left / 14)
+    answerShown = min(answerShown, answer.count)
+    answerView.string = String(answer.prefix(answerShown))
+    layout()
+    answerView.scrollToEndOfDocument(nil)
+  }
+
+  private func clearAnswer() {
+    typingTimer?.invalidate()
+    typingTimer = nil
+    answer = []
+    answerShown = 0
+    answerView.string = ""
+    if panel.isVisible { layout() }
+  }
+
+  // MARK: Listening (Audio Chimes + FFT SpeechEnvelope + Responsive Silence Heuristic)
 
   func toggleListening() {
     if listening {
@@ -556,13 +1204,21 @@ final class Launcher: NSObject, NSTextFieldDelegate {
       heard = []
       heardPartial = ""
       heardText = ""
+      VoiceSounds.shared.playStart()
+      blossom.setState(voice: true, thinking: working, speech: 0)
       present(anchorAgain: !panel.isVisible)
       listener.start(
-        onLevel: { [weak self] level in DispatchQueue.main.async { self?.meter.level(level) } },
+        onLevel: { [weak self] level in
+          DispatchQueue.main.async {
+            self?.meter.level(level)
+            self?.blossom.setState(voice: true, thinking: self?.working ?? false, speech: Float(level))
+          }
+        },
         onText: { [weak self] text, final in DispatchQueue.main.async { self?.heard(text, final: final) } },
         onFailure: { [weak self] message in
           DispatchQueue.main.async {
             self?.listening = false
+            self?.blossom.setState(voice: false, thinking: self?.working ?? false, speech: 0)
             self?.problem(message)
           }
         })
@@ -571,13 +1227,14 @@ final class Launcher: NSObject, NSTextFieldDelegate {
 
   private func stopListening() {
     listening = false
+    VoiceSounds.shared.playEnd()
+    blossom.setState(voice: false, thinking: working, speech: 0)
     listener.stop()
     flushHeard()
     heardText = ""
     if !working && !composing { agentFinished(status) } else { layout() }
   }
 
-  /// Finished phrases gather until the user pauses; then they go as one request.
   private func heard(_ text: String, final: Bool) {
     guard listening else { return }
     if final {
@@ -595,38 +1252,120 @@ final class Launcher: NSObject, NSTextFieldDelegate {
     sendHeard?.cancel()
     let item = DispatchWorkItem { [weak self] in self?.flushHeard() }
     sendHeard = item
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: item)
+    DispatchQueue.main.asyncAfter(deadline: .now() + pause(after: shown), execute: item)
+  }
+
+  /// Responsive Skydive-grade silence pause: 0.9 s after `.?!`, 1.3 s normal, 2.2 s mid-phrase/unfinished.
+  private func pause(after words: String) -> TimeInterval {
+    let last = words.lowercased().split(whereSeparator: { !$0.isLetter && $0 != "'" }).last.map(String.init) ?? ""
+    let ended = words.last.map { ".?!".contains($0) } ?? false
+    if !heardPartial.isEmpty || Self.unfinished.contains(last) || words.hasSuffix(",") || words.hasSuffix("…") {
+      return 2.2
+    }
+    return ended ? 0.9 : 1.3
   }
 
   private func flushHeard() {
     sendHeard?.cancel()
-    let text = heard.joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+    let combined = (heard + (heardPartial.isEmpty ? [] : [heardPartial]))
+      .joined(separator: " ")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
     heard = []
-    guard !text.isEmpty else { return }
-    send(text)
+    heardPartial = ""
+    guard !combined.isEmpty else { return }
+    history.record(combined)
+    sendPrompt(combined)
   }
 
-  // MARK: Placement
+  // MARK: Placement (Top-Rail 3-Anchor Spring Snap + Free Drag)
 
-  /// The top centre of the front app's window, or of the main display, in global points.
-  private func workingWindowTop() -> CGPoint {
-    let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
-    let windows =
-      CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
-      as? [[String: Any]] ?? []
-    for window in windows
-    where (window[kCGWindowOwnerPID as String] as? pid_t) == pid && (window[kCGWindowLayer as String] as? Int) == 0 {
-      if let bounds = window[kCGWindowBounds as String] as? NSDictionary,
-        let rect = CGRect(dictionaryRepresentation: bounds), rect.width > 200, rect.height > 100
-      {
-        return CGPoint(x: rect.midX, y: max(rect.minY, safeTop(at: CGPoint(x: rect.midX, y: rect.midY))) + 12)
-      }
+  func place(at p: CGPoint?) {
+    if let p {
+      let screen = screen(containing: p) ?? screenUnderPointer()
+      pinned = fraction(of: p, on: screen)
+      top = p
+    } else {
+      pinned = nil
+      top = topRailCenter(on: screenUnderPointer())
     }
-    let main = CGDisplayBounds(CGMainDisplayID())
-    return CGPoint(x: main.midX, y: safeTop(at: CGPoint(x: main.midX, y: main.midY)) + 12)
+    if panel.isVisible { layout() }
   }
 
-  /// The highest y on that point's screen clear of the menu bar and the camera notch.
+  private func userMoved() {
+    guard !placing, panel.isVisible else { return }
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let p = CGPoint(x: panel.frame.midX, y: mainHeight - panel.frame.maxY)
+    top = p
+    pinned = fraction(of: p, on: panel.screen ?? screenUnderPointer())
+    let bleed = Self.shadowBleed
+    shadowPanel.setFrame(panel.frame.insetBy(dx: -bleed, dy: -bleed), display: true)
+  }
+
+  /// Snaps cleanly to Skydive's 3 top-rail anchors (left / center / right, 12 pt below menu bar, 20 pt side inset)
+  /// whenever the user drops the pill near the top edge.
+  private func snapToTopRailIfClose() {
+    guard let p = top, let screen = panel.screen ?? screen(containing: p) else { return }
+    let area = visibleRect(of: screen)
+    let railY = safeTop(at: p) + 12
+    guard abs(p.y - railY) < 72 else { return }
+    let halfW = background.frame.width / 2
+    let leftX = area.minX + halfW + 20
+    let rightX = area.maxX - halfW - 20
+    let centerX = min(max(area.midX, leftX), rightX)
+    let candidates = [leftX, centerX, rightX]
+    let snappedX = candidates.min(by: { abs($0 - p.x) < abs($1 - p.x) }) ?? centerX
+    let target = CGPoint(x: snappedX, y: railY)
+    top = target
+    pinned = fraction(of: target, on: screen)
+    NSAnimationContext.runAnimationGroup { ctx in
+      ctx.duration = 0.22
+      ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.15, 0.36, 1)
+      let fullW = panel.frame.width
+      let fullH = panel.frame.height
+      let dest = NSRect(
+        origin: cocoaPoint(CGPoint(x: target.x - fullW / 2, y: target.y + fullH)),
+        size: NSSize(width: fullW, height: fullH))
+      placing = true
+      panel.animator().setFrame(dest, display: true)
+      shadowPanel.animator().setFrame(dest.insetBy(dx: -Self.shadowBleed, dy: -Self.shadowBleed), display: true)
+      placing = false
+    }
+  }
+
+  private func screenUnderPointer() -> NSScreen {
+    let mouse = NSEvent.mouseLocation
+    return NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) ?? NSScreen.main
+      ?? NSScreen.screens[0]
+  }
+
+  private func screen(containing p: CGPoint) -> NSScreen? {
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let cocoa = NSPoint(x: p.x, y: mainHeight - p.y)
+    return NSScreen.screens.first(where: { NSMouseInRect(cocoa, $0.frame, false) })
+  }
+
+  private func visibleRect(of screen: NSScreen) -> CGRect {
+    let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
+    let v = screen.visibleFrame
+    return CGRect(x: v.minX, y: mainHeight - v.maxY, width: v.width, height: v.height)
+  }
+
+  private func fraction(of p: CGPoint, on screen: NSScreen) -> CGPoint {
+    let r = visibleRect(of: screen)
+    return CGPoint(x: (p.x - r.minX) / r.width, y: (p.y - r.minY) / r.height)
+  }
+
+  private func spot(_ f: CGPoint, on screen: NSScreen) -> CGPoint {
+    let r = visibleRect(of: screen)
+    return CGPoint(x: r.minX + f.x * r.width, y: r.minY + f.y * r.height)
+  }
+
+  /// Skydive default top rail: 12 pt below the menu bar / notch, horizontally centered on the active screen.
+  private func topRailCenter(on screen: NSScreen) -> CGPoint {
+    let area = visibleRect(of: screen)
+    return CGPoint(x: area.midX, y: safeTop(at: CGPoint(x: area.midX, y: area.midY)) + 12)
+  }
+
   private func safeTop(at p: CGPoint) -> CGFloat {
     let mainHeight = CGDisplayBounds(CGMainDisplayID()).height
     let cocoa = NSPoint(x: p.x, y: mainHeight - p.y)
@@ -639,13 +1378,12 @@ final class Launcher: NSObject, NSTextFieldDelegate {
 
 let launcher = Launcher()
 
-// MARK: - Summoning: hold Control, press Shift twice
+// MARK: - Summoning: Option+Space (Skydive default) + Control then Shift twice
 
 final class SummonGesture {
   private var lastShift = Date.distantPast
   private var shiftDown = false
 
-  /// Fed every flagsChanged the user makes. Shift pressed twice within 0.45 s, with Control held.
   func flagsChanged(_ event: CGEvent) {
     let code = event.getIntegerValueField(.keyboardEventKeycode)
     guard code == 56 || code == 60 else { return }
@@ -665,13 +1403,79 @@ final class SummonGesture {
 
 let summonGesture = SummonGesture()
 
-// MARK: - Listening: on-device transcription of the microphone, until turned off
+/// Global Carbon hotkeys: Option+Space to summon Tandem, plus Cmd+Shift+. and Ctrl+Opt+Esc to stop.
+final class GlobalHotkeys {
+  private var installed = false
+  private var summonRef: EventHotKeyRef?
+  private var stopCmdShiftDotRef: EventHotKeyRef?
+  private var stopCtrlOptEscRef: EventHotKeyRef?
+
+  private func ensureHandler() {
+    guard !installed else { return }
+    installed = true
+    var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+    InstallEventHandler(
+      GetApplicationEventTarget(),
+      { _, event, _ in
+        var hkID = EventHotKeyID()
+        GetEventParameter(
+          event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID), nil,
+          MemoryLayout<EventHotKeyID>.size, nil, &hkID)
+        DispatchQueue.main.async {
+          switch hkID.id {
+          case 1: launcher.toggle()
+          case 2, 3: requestStop("shortcut")
+          default: break
+          }
+        }
+        return noErr
+      },
+      1, &spec, nil, nil)
+  }
+
+  func registerSummon() {
+    ensureHandler()
+    guard summonRef == nil else { return }
+    // Option+Space (Skydive's default launcherShortcut)
+    RegisterEventHotKey(
+      UInt32(kVK_Space), UInt32(optionKey), EventHotKeyID(signature: 0x5441_4E44, id: 1),
+      GetApplicationEventTarget(), 0, &summonRef)
+  }
+
+  func registerStop() {
+    ensureHandler()
+    if stopCmdShiftDotRef == nil {
+      // Command+Shift+Period (Skydive's default stopShortcut)
+      RegisterEventHotKey(
+        UInt32(kVK_ANSI_Period), UInt32(cmdKey | shiftKey), EventHotKeyID(signature: 0x5441_4E44, id: 2),
+        GetApplicationEventTarget(), 0, &stopCmdShiftDotRef)
+    }
+    if stopCtrlOptEscRef == nil {
+      // Control+Option+Escape (Tandem legacy shortcut)
+      RegisterEventHotKey(
+        UInt32(kVK_Escape), UInt32(controlKey | optionKey), EventHotKeyID(signature: 0x5441_4E44, id: 3),
+        GetApplicationEventTarget(), 0, &stopCtrlOptEscRef)
+    }
+  }
+
+  func unregisterStop() {
+    if let ref = stopCmdShiftDotRef { UnregisterEventHotKey(ref) }
+    stopCmdShiftDotRef = nil
+    if let ref = stopCtrlOptEscRef { UnregisterEventHotKey(ref) }
+    stopCtrlOptEscRef = nil
+  }
+}
+
+let globalHotkeys = GlobalHotkeys()
+
+// MARK: - Listening: On-Device SpeechAnalyzer + FFT SpeechEnvelope
 
 final class Listener {
   private var engine: AVAudioEngine?
   private var continuation: AsyncStream<AnalyzerInput>.Continuation?
   private var analyzer: SpeechAnalyzer?
   private var task: Task<Void, Never>?
+  private let envelope = SpeechEnvelope()
 
   func start(
     onLevel: @escaping (CGFloat) -> Void, onText: @escaping (String, Bool) -> Void,
@@ -702,8 +1506,8 @@ final class Listener {
         guard let converter = AVAudioConverter(from: inputFormat, to: format) else {
           throw ListenFailure("Can't read the microphone")
         }
-        input.installTap(onBus: 0, bufferSize: 4096, format: inputFormat) { buffer, _ in
-          onLevel(Listener.level(of: buffer))
+        input.installTap(onBus: 0, bufferSize: 2048, format: inputFormat) { [weak self] buffer, _ in
+          if let level = self?.envelope.process(buffer) { onLevel(level) }
           let ratio = format.sampleRate / inputFormat.sampleRate
           let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 16
           guard let out = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity) else { return }
@@ -748,16 +1552,6 @@ final class Listener {
     analyzer = nil
     task?.cancel()
     task = nil
-  }
-
-  private static func level(of buffer: AVAudioPCMBuffer) -> CGFloat {
-    guard let samples = buffer.floatChannelData?[0] else { return 0 }
-    let count = Int(buffer.frameLength)
-    guard count > 0 else { return 0 }
-    var sum: Float = 0
-    for index in 0..<count { sum += samples[index] * samples[index] }
-    let rms = sqrt(sum / Float(count))
-    return CGFloat(min(1, max(0, (20 * log10(max(rms, 1e-6)) + 50) / 40)))
   }
 }
 

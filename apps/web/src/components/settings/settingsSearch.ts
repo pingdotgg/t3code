@@ -57,6 +57,7 @@ export interface SettingsSearchItem {
   readonly title: string | Msg;
   readonly to: SettingsPath;
   readonly targetId?: string;
+  readonly keybindingCommand?: KeybindingCommand;
   readonly searchTerms?: ReadonlyArray<string | Msg>;
   readonly scope?: SettingsSearchScope;
   readonly desktopOnly?: boolean;
@@ -237,6 +238,7 @@ const KEYBINDING_SEARCH_ITEMS = STATIC_KEYBINDING_COMMANDS.toSorted((left, right
     id: keybindingSearchAnchorId(command),
     title: commandLabel(command, untranslated),
     to: "/settings/keybindings" as const,
+    keybindingCommand: command,
     searchTerms: [command, ...defaultKeys],
     secondary: true,
   };
@@ -265,7 +267,7 @@ function sourceControlHostSearchItems(
         to: "/settings/source-control" as const,
         searchTerms: [
           credentials
-            ? `${names} ${credentials.cliName} account login user host switch multiple accounts disable sign in token personal access token pat api key credential`
+            ? `${names} ${credentials.cliName} account login user host switch multiple accounts disable sign in token personal access token pat api key credential${credentials.accountRules ? " owner organization org work company per repository" : ""}`
             : `${names} ${Object.keys(definition.settings.fields).join(" ")} token credentials sign in`,
         ],
         environmentOnly: true,
@@ -463,12 +465,6 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("latex tex katex equations formulas markdown")],
   },
   {
-    id: "minimap-system-audio",
-    title: msg("Sync minimap to system audio"),
-    to: "/settings/appearance",
-    desktopOnly: true,
-  },
-  {
     id: "panel-animations",
     title: msg("Panel animations"),
     to: "/settings/appearance",
@@ -526,6 +522,12 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "composer-context",
     title: msg("Composer context"),
     to: "/settings/appearance",
+  },
+  {
+    id: "shared-panel-width",
+    title: msg("Shared panel width"),
+    to: "/settings/appearance",
+    searchTerms: [msg("right side panel diff changes browser resize size every all threads")],
   },
   {
     id: "project-grouping",
@@ -601,6 +603,12 @@ const SETTINGS_SEARCH_ITEMS = [
     // Shown inside the boring sidebar row only while it is on, so search lands on the parent.
     targetId: "boring-sidebar",
     searchTerms: [msg("beta boring sidebar folder rows multiline branch pull request details")],
+  },
+  {
+    id: "broadcast-mode",
+    title: msg("Broadcast mode"),
+    to: "/settings/labs",
+    searchTerms: [msg("streaming screen sharing privacy secrets")],
   },
   {
     id: "thread-popout-windows",
@@ -718,12 +726,14 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "desktop-control",
-    title: msg("Desktop control"),
+    title: msg("Tandem"),
     to: "/settings/labs",
     scope: "environment",
     desktopControlOnly: true,
     searchTerms: [
-      msg("computer use screen mouse keyboard click type agents control mac desktop screenshot"),
+      msg(
+        "tandem desktop control computer use screen mouse keyboard click type agents mac pill screenshot",
+      ),
     ],
   },
   {
@@ -919,6 +929,19 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Messaging notifications"),
     to: "/settings/general",
     searchTerms: [msg("notification messaging chat dm direct message mention channel team relay")],
+  },
+  {
+    id: "notifications-only-when-needed",
+    title: msg("Only when a thread needs you"),
+    to: "/settings/general",
+    searchTerms: [msg("notification sound quiet completion finished approval input failure")],
+  },
+  {
+    id: "host-request-notifications",
+    title: msg("T3 Connect join requests"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: [msg("Notifications"), msg("Add machine")],
   },
   {
     id: "in-app-notifications",
@@ -1237,7 +1260,7 @@ const SETTINGS_SEARCH_ITEMS = [
   {
     id: "agent-feedback",
     title: msg("Agent feedback"),
-    to: "/settings/labs",
+    to: "/settings/maintenance",
     scope: "environment-defaults",
     agentFeedbackOnly: true,
     searchTerms: [

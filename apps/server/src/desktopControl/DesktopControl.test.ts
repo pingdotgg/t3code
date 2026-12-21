@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../config.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
@@ -31,11 +32,12 @@ const setup = (options: {
   readonly platform?: NodeJS.Platform;
   readonly act?: DesktopControl.HelperActOutput;
   readonly stops?: Queue.Queue<DesktopControl.StopReason>;
-  readonly prompts?: Queue.Queue<string>;
+  readonly prompts?: Queue.Queue<DesktopControl.PillEvent>;
   readonly runs?: Queue.Queue<{
     readonly threadId: ThreadId;
     readonly status: OrchestrationV2RunStatus;
   }>;
+  readonly answers?: Queue.Queue<{ readonly threadId: ThreadId; readonly text: string }>;
   /** What the click finder answers, in turn; unset means none is set up. */
   readonly found?: ReadonlyArray<{ readonly x: number; readonly y: number }>;
 }) => {
@@ -57,9 +59,10 @@ const setup = (options: {
   const sent: Array<ReadonlyArray<DesktopControl.HelperStep>> = [];
   const interrupted: Array<{ threadId: string; reason: string }> = [];
   const shell = { run: RunId.make("run-1"), running: true };
-  const steered: Array<{ threadId: string; text: string }> = [];
+  const sentTo: Array<{ threadId: string; text: string }> = [];
   const launched: Array<{ text: string; like: string | undefined }> = [];
   const statuses: Array<{ working: boolean; text: string }> = [];
+  const replies: Array<string> = [];
   const helper = DesktopControl.MacHelper.of({
     info: Effect.succeed(info),
     capture: (_display, _size, captureOptions) =>
@@ -73,6 +76,7 @@ const setup = (options: {
     exits: Stream.never,
     openLauncher: Effect.void,
     status: (working, text) => Effect.sync(() => void statuses.push({ working, text })),
+    reply: (text) => Effect.sync(() => void replies.push(text)),
     act: (steps) =>
       Effect.sync(() => {
         sent.push(steps);
@@ -82,13 +86,14 @@ const setup = (options: {
   const turns = DesktopControl.Turns.of({
     current: () => Effect.sync(() => ({ run: shell.run, running: shell.running })),
     interrupt: (threadId, reason) => Effect.sync(() => void interrupted.push({ threadId, reason })),
-    steer: (threadId, text) => Effect.sync(() => void steered.push({ threadId, text })),
+    send: (threadId, text) => Effect.sync(() => void sentTo.push({ threadId, text })),
     launch: (text, like) =>
       Effect.sync(() => {
         launched.push({ text, like });
         return ThreadId.make("thread-new");
       }),
     runs: options.runs === undefined ? Stream.never : Stream.fromQueue(options.runs),
+    answers: options.answers === undefined ? Stream.never : Stream.fromQueue(options.answers),
   });
   const layer = Layer.effect(DesktopControl.DesktopControl, DesktopControl.make()).pipe(
     Layer.provide(Layer.succeed(DesktopControl.MacHelper, helper)),
@@ -104,7 +109,7 @@ const setup = (options: {
       ),
     ),
   );
-  return { sent, interrupted, shell, captures, asked, steered, launched, statuses, layer };
+  return { sent, interrupted, shell, captures, asked, sentTo, launched, statuses, replies, layer };
 };
 
 describe("DesktopControl", () => {
@@ -133,7 +138,7 @@ describe("DesktopControl", () => {
         thread,
       );
       const [click, , circle] = sent[0]!;
-      expect(click!.kind === "click" && click!.at.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
+      expect(click!.kind === "click" && click!.at?.x).toBeCloseTo(-3440 + 0.5 / (1568 / 3440));
       expect(circle).toMatchObject({
         kind: "ink",
         shape: "circle",
@@ -219,11 +224,11 @@ describe("DesktopControl", () => {
           expect(interrupted).toEqual([
             {
               threadId: "thread-a",
-              reason: "The user pressed Escape twice, which stops desktop control",
+              reason: "The user pressed Escape twice, which stops Tandem",
             },
           ]);
           const refused = yield* Effect.flip(desktop.act({ commands: "click 2 2" }, thread));
-          expect(refused.message).toContain("stopped desktop control for this turn");
+          expect(refused.message).toContain("stopped Tandem for this turn");
           expect(sent).toHaveLength(1);
 
           shell.run = RunId.make("run-2");
@@ -234,36 +239,68 @@ describe("DesktopControl", () => {
   );
 
   it.effect(
-    "a pill request steers the running turn, or starts a thread whose turn the pill shows",
+    "while the pill is open its requests go to one thread: steering it, then continuing it",
     () =>
       Effect.gen(function* () {
-        const prompts = yield* Queue.unbounded<string>();
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
         const runs = yield* Queue.unbounded<{
           readonly threadId: ThreadId;
           readonly status: OrchestrationV2RunStatus;
         }>();
-        const { shell, steered, launched, statuses, layer } = setup({
+        const answers = yield* Queue.unbounded<{
+          readonly threadId: ThreadId;
+          readonly text: string;
+        }>();
+        const { shell, sentTo, launched, statuses, replies, layer } = setup({
           prompts,
           runs,
+          answers,
           act: { results: [{ status: "done" }], stopped: "steer" },
         });
+        const ask = (text: string) => Queue.offer(prompts, { kind: "prompt", text });
         yield* Effect.gen(function* () {
           const desktop = yield* DesktopControl.DesktopControl;
           const steering = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
-          expect(steering.stopped).toContain("new request from the TruHub pill");
+          expect(steering.stopped).toContain("new request from the Tandem pill");
           expect(steering.results.map((r) => r.status)).toEqual(["done", "skipped"]);
 
-          yield* Queue.offer(prompts, "use the blue one");
+          yield* ask("use the blue one");
           yield* Effect.yieldNow;
-          expect(steered).toEqual([{ threadId: "thread-a", text: "use the blue one" }]);
           // A steered batch is not a stop: the same turn may keep using the desktop.
           yield* desktop.act({ commands: "click 3 3" }, thread);
 
           shell.running = false;
-          yield* Queue.offer(prompts, "now email it to Bryant");
+          yield* ask("now email it to Bryant");
           yield* Effect.yieldNow;
-          expect(launched).toEqual([{ text: "now email it to Bryant", like: "thread-a" }]);
-          expect(statuses.at(-1)).toEqual({ working: true, text: "Thinking" });
+          expect(sentTo).toEqual([
+            { threadId: "thread-a", text: "use the blue one" },
+            { threadId: "thread-a", text: "now email it to Bryant" },
+          ]);
+          expect(launched).toEqual([]);
+
+          // Closing the pill ends the session: the next request starts a thread.
+          yield* Queue.offer(prompts, { kind: "closed" });
+          yield* ask("open my calendar");
+          yield* Effect.yieldNow;
+          expect(launched).toEqual([{ text: "open my calendar", like: "thread-a" }]);
+          yield* ask("and add lunch on Friday");
+          yield* Effect.yieldNow;
+          expect(sentTo.at(-1)).toEqual({
+            threadId: "thread-new",
+            text: "and add lunch on Friday",
+          });
+
+          // The session's answer shows under the pill as it streams; other threads' don't.
+          const answer = (threadId: string, text: string) =>
+            Queue.offer(answers, { threadId: ThreadId.make(threadId), text });
+          yield* answer("thread-new", "Done.");
+          yield* TestClock.adjust("200 millis");
+          expect(replies).toEqual([]);
+          yield* answer("thread-a", "Not the pill's thread.");
+          yield* answer("thread-new", "Lunch is");
+          yield* answer("thread-new", "Lunch is on **Friday** at `12:00`.");
+          yield* TestClock.adjust("200 millis");
+          expect(replies).toEqual(["Lunch is on Friday at 12:00."]);
 
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-a"), status: "completed" });
           yield* Queue.offer(runs, { threadId: ThreadId.make("thread-new"), status: "completed" });
@@ -275,6 +312,46 @@ describe("DesktopControl", () => {
         }).pipe(Effect.provide(layer));
       }),
   );
+
+  it.effect(
+    "an open pill streams frames of the pointer's display, so a look is ready at once",
+    () =>
+      Effect.gen(function* () {
+        const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+        const { captures, layer } = setup({ prompts });
+        yield* Effect.gen(function* () {
+          const desktop = yield* DesktopControl.DesktopControl;
+          yield* Queue.offer(prompts, { kind: "opened" });
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust("1 second");
+          expect(captures).toEqual([{ quiet: true }, { quiet: true }]);
+
+          // The pointer is on display 1; omitting display picks display 1 and reuses the cached frame.
+          const look = yield* desktop.observe({}, thread);
+          expect(look.display).toBe(1);
+          expect(captures).toHaveLength(2);
+
+          yield* Queue.offer(prompts, { kind: "closed" });
+          yield* TestClock.adjust("30 seconds");
+          const stopped = captures.length;
+          yield* TestClock.adjust("5 seconds");
+          expect(captures).toHaveLength(stopped);
+        }).pipe(Effect.provide(layer));
+      }),
+  );
+
+  it.effect("user mouse takeover interrupts the batch softly without ending the turn", () => {
+    const { interrupted, layer } = setup({
+      act: { results: [{ status: "done" }], stopped: "user-input" },
+    });
+    return Effect.gen(function* () {
+      const desktop = yield* DesktopControl.DesktopControl;
+      const result = yield* desktop.act({ commands: "click 1 1\nclick 2 2" }, thread);
+      expect(result.stopped).toContain("Blocked or interrupted by user input");
+      expect(result.results.map((r) => r.status)).toEqual(["done", "skipped"]);
+      expect(interrupted).toEqual([]);
+    }).pipe(Effect.provide(layer));
+  });
 
   it.effect("refuses while turned off in Settings, or off macOS", () => {
     const off = setup({ enabled: false });

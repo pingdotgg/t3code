@@ -1,7 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { threadErrorText, visibilityParentKey } from "@t3tools/client-runtime/state/threads";
+import {
+  threadErrorText,
+  type ThreadSyncError,
+  visibilityParentKey,
+} from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
@@ -15,11 +19,13 @@ import {
   WorkspacePaneContext,
   type WorkspacePaneContextValue,
 } from "./split/splitViewContext";
+import { WorkspacePageHeader } from "./WorkspacePageHeader";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
 import { useComposerDraftStore } from "../composerDraftStore";
+import { isElectron } from "../env";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import { useThreadPopout } from "../threadPopoutStore";
 import { useAnyEnvironmentHiding, useQuietThreadShell } from "../state/entities";
@@ -60,13 +66,13 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
 export function useThreadLoadFailure(
   threadRef: ScopedThreadRef | null,
   renderState: ThreadRouteRenderState,
-  error: Option.Option<string>,
-): string | null {
+  error: Option.Option<ThreadSyncError>,
+): ThreadSyncError | null {
   const key = threadRef === null ? null : scopedThreadKey(threadRef);
-  const [last, setLast] = useState<{ key: string; error: string } | null>(null);
+  const [last, setLast] = useState<{ key: string; error: ThreadSyncError } | null>(null);
   const next =
     renderState === "failed" && key !== null && Option.isSome(error)
-      ? last?.key === key && last.error === error.value
+      ? last?.key === key && last.error.message === error.value.message
         ? last
         : { key, error: error.value }
       : renderState === "loading" && last?.key === key
@@ -275,7 +281,12 @@ export function ThreadRouteView({
       else redirect = <Navigate to="/" replace />;
     }
   } else if (poppedOut) {
-    view = <PoppedOutThreadState threadRef={target.threadRef} />;
+    view = (
+      <>
+        {isElectron ? <WorkspacePageHeader electron /> : null}
+        <PoppedOutThreadState threadRef={target.threadRef} />
+      </>
+    );
   } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
     view = (
       <ChatView
@@ -312,7 +323,7 @@ export function ThreadRouteView({
   );
 }
 
-function ThreadLoadFailedState({ error }: { error: string }) {
+function ThreadLoadFailedState({ error }: { error: ThreadSyncError }) {
   const messages = useMessages();
   return (
     <Empty className="flex-1">

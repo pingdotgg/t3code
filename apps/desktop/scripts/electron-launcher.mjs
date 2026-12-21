@@ -23,7 +23,7 @@ const APP_BUNDLE_ID = isDevelopment
 const APP_PROTOCOL_SCHEMES = isDevelopment
   ? [INSTALL_IDENTITY.devUrlScheme]
   : [INSTALL_IDENTITY.urlScheme];
-const LAUNCHER_VERSION = 21;
+const LAUNCHER_VERSION = 22;
 const developmentMacIconPngPath = NodePath.join(
   repoRoot,
   "assets",
@@ -111,11 +111,12 @@ function shellSingleQuote(value) {
   return `'${value.replaceAll("'", "'\\''")}'`;
 }
 
-function makeDevelopmentEnvironmentScript(environment) {
+export function makeDevelopmentEnvironmentScript(environment) {
   const envEntries = [
     ["VITE_DEV_SERVER_URL", environment.VITE_DEV_SERVER_URL],
     ["T3CODE_PORT", environment.T3CODE_PORT],
     ["T3CODE_HOME", environment.T3CODE_HOME],
+    ["T3CODE_DESKTOP_USER_DATA_DIR", environment.T3CODE_DESKTOP_USER_DATA_DIR],
     ["T3CODE_COMMIT_HASH", environment.T3CODE_COMMIT_HASH],
     ["T3CODE_OTLP_TRACES_URL", environment.T3CODE_OTLP_TRACES_URL],
     ["T3CODE_OTLP_EXPORT_INTERVAL_MS", environment.T3CODE_OTLP_EXPORT_INTERVAL_MS],
@@ -272,9 +273,7 @@ function resolveMacBundleInfoPlistStrings(executableName) {
     CFBundleIdentifier: APP_BUNDLE_ID,
     CFBundleExecutable: executableName,
     CFBundleIconFile: "icon.icns",
-    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} uses screen access for window snapshots and to start chat minimap audio sync. Sync stops video immediately.`,
-    NSAudioCaptureUsageDescription:
-      "The chat minimap reacts to system audio, including calls and alerts. Audio stays on this Mac and is never saved.",
+    NSScreenCaptureUsageDescription: `${INSTALL_IDENTITY.productName} captures the active window when you use the snapshot shortcut.`,
     NSDocumentsFolderUsageDescription: `${INSTALL_IDENTITY.productName} reads project files you open in the desktop app.`,
   };
 }

@@ -1,13 +1,19 @@
-# Desktop control
+# Desktop control (Tandem)
 
-Desktop control lets an agent in one of the owner's threads see the Mac the server runs on, use it
-like a person at the keyboard, and draw on the screen to show the person things. It exists only
-when the server starts with `T3CODE_FEATURE_FLAGS` containing `desktop_control`. With the flag, the
+Desktop control, called Tandem in the product, lets an agent in one of the owner's threads see the Mac the server runs on, use it
+like a person at the keyboard, and draw on the screen to show the person things. It is enabled by
+default; setting `desktop_control=0` in `T3CODE_FEATURE_FLAGS` removes it. The
 `enableDesktopControl` server setting (Settings > Labs, on by default) turns it off and on again
 without a restart; turning it off ends the helper, which takes the agent's cursor and ink with it.
 
-There is one mode, and it is permissive on purpose: no dry runs, confirmations, refusals or waits.
-Add a limit only when the maintainers ask for one. A stop on the Mac (Escape twice, the pill's Stop, or Control-Option-Escape) reaches the server as a helper event with no request id. It interrupts the thread that last used the desktop, and the server refuses that thread's desktop calls until its run changes, because a model may keep calling tools after its turn is interrupted. Those keys stop only while the agent is at work, so Escape stays Escape otherwise.
+There is one mode, and it is permissive on purpose: no dry runs, refusals or artificial limits.
+A stop on the Mac (Escape twice within 1 s, the pill's Stop, Command-Shift-Period, or
+Control-Option-Escape) reaches the server as a helper event with no request id. It interrupts the
+thread that last used the desktop, and the server refuses that thread's desktop calls until its
+run changes, because a model may keep calling tools after its turn is interrupted. Moving the mouse
+physically mid-action immediately hands the real cursor back and ends only the running batch with
+`stopped: "user-input"`. Those keys stop only while the agent is at work, so Escape stays Escape
+otherwise.
 
 The command grammar follows [freefall](https://github.com/walidboulanouar/freefall) by Walid
 Boulanouar (MIT, "Copyright (c) 2026 Freefall contributors"). The pointer handling follows what
@@ -20,10 +26,12 @@ later keeps its notice in the file that holds it.
   ink mark) and `desktop_act` (one command per line). They live in the server so every client and
   every provider gets them as MCP tools. The thread's own agent plans; frames go only to the
   provider that thread already uses.
-- **Helper.** `native/desktop-control/DesktopControl.swift`, built like the Apple Speech helper and
-  shipped only in the macOS desktop app. The server starts it on first use and keeps it running,
-  because the overlay and a borrowed pointer outlive a single call. One JSON request per stdin
-  line, one reply per stdout line, strictly in order (see the file's header).
+- **Helper.** `native/desktop-control/` (`DesktopControl.swift`, `PointerEngine.swift`,
+  `CaptureEngine.swift`, `CursorEngine.swift`, `InkEngine.swift`, `BlossomView.swift`,
+  `ConfirmPill.swift`, `Launcher.swift`), built like the Apple Speech helper and shipped only in
+  the macOS desktop app. The server starts it on first use and keeps it running, because the
+  overlay, persistent `SCStream` capture buffer, and per-turn borrowed pointer outlive a single
+  call. One JSON request per stdin line, one reply per stdout line, strictly in order.
 - **Finding it.** `T3CODE_DESKTOP_CONTROL_HELPER`, then the path the desktop app passes in its
   bootstrap (`desktopControlHelperPath`), then `native/desktop-control/build/<arch>/` in a dev
   checkout (`node apps/desktop/scripts/build-desktop-control.mjs`). Without one, the tools fail
@@ -38,23 +46,26 @@ later keeps its notice in the file that holds it.
   0–1000 per axis on whatever image it gets; an ultrawide shrunk to 1568 is too small to read, so
   above a 1.6× shrink it looks again at the half around its first guess. Its server and runbook:
   [07_desktop-control-click-finder.md](../operations/07_desktop-control-click-finder.md).
-- **Frames.** One JPEG per look serves both the agent and the click finder. While an agent works
-  and a click finder is set, the service takes a quiet frame of its display every second and has
-  the click finder read it ahead (`truhub_prefetch`), so a click usually finds its image cached
-  (about 0.4 s instead of 1.1 s). Quiet frames don't touch the pill; they stop 20 s after the
+- **Frames.** One JPEG per look serves both the agent and the click finder. From the moment the
+  pill opens (of the display the pointer is on), and while an agent works with a click finder set,
+  the service takes a quiet frame every second and has the click finder read it ahead
+  (`truhub_prefetch`). A look within 1.2 s of a frame, with nothing done since, reuses it, and a
+  click usually finds its image cached (about 0.4 s instead of 1.1 s). Quiet frames don't touch
+  the pill; they stop when it closes, or 20 s after the
   agent's last call.
 
 ## Traps
 
-- **The pointer is borrowed, not avoided.** Clicks, drags and scrolls hide the cursor, warp the
-  real pointer to each target, post ordinary HID events, and at the end of the batch warp it to
-  where the person's own movements left it (tracked by a listen-only tap that ignores events
-  tagged with field 42). Clicked windows come to the front; that is accepted. Sending clicks to a
-  background app by PID was tried and TextEdit ignores them.
-- **Hiding the cursor from a background process needs a private call**,
-  `CGSSetConnectionProperty(cid, cid, "SetsCursorInBackground", 1)`, resolved with `dlsym`. If it
-  is missing the cursor just stays visible. A one-second lease shows it again if a batch hangs;
-  macOS shows it when the helper exits.
+- **The pointer is borrowed per turn, with a parked user cursor.** On the first pointer action of
+  a turn, the helper hides the real cursor (with a 60 Hz `keepHidden` re-check via
+  `CGCursorIsVisible`), draws a parked copy of the user's cursor scaled to their Accessibility
+  pointer size, warps only on acquire and restore (glides post pure HID events with delta fields
+  4/5 and 170/171 and await session-tap delivery), and hands control back immediately on physical
+  user mouse movement > 1 pt or at turn end. Clicked windows come to the front.
+- **Background cursor APIs are optional private symbols**, resolved with `dlsym` (`SetsCursorInBackground`,
+  `CGCursorIsVisible`, `CoreCursorSetAndReturnSeed` + `_coreCursorType` for pill hover cursors,
+  `IgnoreForScreencaptureWindowSelection`). Missing symbols degrade gracefully. A one-second lease
+  shows the cursor again if the helper hangs; macOS shows it when the helper exits.
 - **Why Swift, not `osascript`.** A JXA overlay was tried: it cannot override `drawRect:`, cannot
   hand a `CGColor` to a layer, and its animation callbacks crashed `osascript`. The helper also
   needs an event tap and ScreenCaptureKit.
@@ -62,8 +73,10 @@ later keeps its notice in the file that holds it.
   against TruHub when the desktop app started the server, or the terminal otherwise. The helper
   inherits them; it needs no grants of its own.
 - **Screenshots include the overlay on purpose**, so the agent sees its own cursor and ink; the
-  observe result also lists the marks with their ids. The pill is the exception: it is left out,
-  and the agent's own clicks on it are ignored.
+  observe result also lists the marks with their ids. The pill, its sibling shadow panel, the
+  confirm pill, and hover-close buttons are left out, and `PointerPassthrough` toggles
+  `ignoresMouseEvents` and polls `windowNumberAtPoint:` before pointer delivery so clicks land
+  underneath them cleanly.
 - **The pill is a launcher, so the helper runs whenever desktop control is on.** `layerLauncher` builds
   `DesktopControl` at server startup (the MCP toolkit's copy is the same memoized layer), and it
   restarts a helper that exits. A request typed or said into the pill is a `prompt` event: it steers

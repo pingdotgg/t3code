@@ -50,6 +50,7 @@ import {
   applyServerSettingsWirePatch,
   expandCompactServerConfig,
   expandProviderModelCapabilities,
+  serverConfigSnapshotDigest,
   type AuthAccessStreamEvent,
   type OrchestrationV2AppThread,
   type OrchestrationV2Checkpoint,
@@ -124,7 +125,7 @@ import * as SecretResolver from "./secrets/SecretResolver.ts";
 import { USAGE_LIMITS_COMMAND } from "@t3tools/shared/usageLimits";
 import * as ServerSettings from "./serverSettings.ts";
 
-import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
 import * as ThreadManagement from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
@@ -2915,6 +2916,29 @@ it.effect("a git action that fails partway still refreshes the repository status
   }),
 );
 
+it.effect("stopping a Git stream interrupts the push and refreshes after cleanup", () =>
+  Effect.gen(function* () {
+    const pushing = yield* Deferred.make<void>();
+    const events: string[] = [];
+    const push = Deferred.succeed(pushing, undefined).pipe(
+      Effect.andThen(Effect.never),
+      Effect.onInterrupt(() => Effect.sync(() => events.push("interrupted"))),
+    );
+    const fiber = yield* Ws.runGitStackedActionStream(
+      { actionId: "action", cwd: "/repo", action: "commit_push" },
+      {
+        gitWorkflow: { runStackedAction: () => push },
+        refreshStatus: (cwd) => Effect.sync(() => void events.push(cwd)),
+        beforeCheckout: Effect.void,
+        onSuccess: () => Effect.sync(() => void events.push("success")),
+      },
+    ).pipe(Stream.runDrain, Effect.forkChild);
+    yield* Deferred.await(pushing);
+    yield* Fiber.interrupt(fiber);
+    assert.deepEqual(events, ["interrupted", "/repo"]);
+  }),
+);
+
 // Pruned history cannot be replayed: a cursor below the boundary must resync from a snapshot,
 // or, for a shell client that loads it over HTTP, be told to without the server building one.
 it.effect.each([
@@ -4715,6 +4739,114 @@ it.effect(
         requestId: mismatchedRequestId,
         interruptors: [],
       });
+    }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
+);
+
+it.effect(
+  "subscribeServerConfig replies with snapshotUnchanged when knownConfigDigest matches, continues streaming settingsPatched, and resends full snapshot when settings change",
+  () =>
+    Effect.gen(function* () {
+      const scopes = [AuthOrchestrationReadScope, AuthSettingsWriteScope];
+      const services = Layer.mergeAll(
+        layerServerConfigRpcServices("known-config-digest-test"),
+        overrideService(ProviderRegistry.ProviderRegistry, {
+          getProviders: Effect.succeed([]),
+          streamChanges: Stream.never,
+        }),
+      );
+      const coldId = RpcMessage.RequestId("config-cold");
+      const unchangedId = RpcMessage.RequestId("config-unchanged");
+      const changedId = RpcMessage.RequestId("config-changed");
+      const makeEvents = () => Queue.unbounded<ServerConfigStreamEvent, CompactConfigRpcError>();
+      const [coldEvents, unchangedEvents, changedEvents] = yield* Effect.all([
+        makeEvents(),
+        makeEvents(),
+        makeEvents(),
+      ]);
+      const unaryReplies = yield* Queue.unbounded<
+        readonly [string, CompactConfigRpcSuccess],
+        CompactConfigRpcError
+      >();
+      const streamQueues = new Map([
+        [coldId, coldEvents],
+        [unchangedId, unchangedEvents],
+        [changedId, changedEvents],
+      ]);
+      const server = yield* RpcServer.makeNoSerialization(compactConfigRpcs, {
+        ...WS_RPC_SERVER_OPTIONS,
+        onFromServer: makeCompactConfigResponseHandler(streamQueues, unaryReplies),
+      }).pipe(
+        Effect.provide(
+          makeServerConfigRpcLayer("known-config-digest", scopes).pipe(
+            Layer.provide(services),
+            Layer.merge(RpcAuthorization.layer(scopes)),
+          ),
+        ),
+      );
+      const compactOptions = {
+        keybindingsOverridesOnly: true,
+        keybindingsDefaultsDigest: KEYBINDINGS_DEFAULTS_DIGEST,
+        modelCapabilityProfiles: true,
+        sparseSettings: true,
+        settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        providerStatusDeltas: true,
+        checkStampDeltas: true,
+        discoveryDeltas: true,
+      };
+      const subscribe = (id: RpcMessage.RequestId, knownConfigDigest?: string) =>
+        server.write(0, {
+          _tag: "Request",
+          id,
+          tag: WS_METHODS.subscribeServerConfig,
+          payload: knownConfigDigest ? { ...compactOptions, knownConfigDigest } : compactOptions,
+          headers: Headers.empty,
+        });
+
+      yield* subscribe(coldId);
+      const coldBootstrap = yield* Queue.take(coldEvents);
+      assert.equal(coldBootstrap.type, "compactSnapshot");
+      if (coldBootstrap.type !== "compactSnapshot") return;
+      const heldConfig = {
+        ...expandCompactServerConfig(coldBootstrap.config),
+        keybindings: mergeWithDefaultKeybindings(coldBootstrap.config.keybindings),
+      };
+      yield* server.write(0, { _tag: "Interrupt", requestId: coldId, interruptors: [] });
+
+      const digest = serverConfigSnapshotDigest(heldConfig);
+      yield* subscribe(unchangedId, digest);
+      const unchangedBootstrap = yield* Queue.take(unchangedEvents);
+      assert.equal(unchangedBootstrap.type, "snapshotUnchanged");
+      if (unchangedBootstrap.type !== "snapshotUnchanged") return;
+      yield* server.write(0, { _tag: "Ack", requestId: unchangedId });
+
+      yield* server.write(0, {
+        _tag: "Request",
+        id: RpcMessage.RequestId("update-after-unchanged"),
+        tag: WS_METHODS.serverUpdateSettings,
+        payload: {
+          patch: { defaultAutoPull: true },
+          sparseResult: true,
+          settingsDefaultsDigest: SERVER_SETTINGS_DEFAULTS_DIGEST,
+        },
+        headers: Headers.empty,
+      });
+      yield* takeSettingsUpdateReply(unaryReplies);
+      const liveSettingsEvent = yield* Queue.take(unchangedEvents);
+      assert.equal(liveSettingsEvent.type, "settingsPatched");
+      if (liveSettingsEvent.type === "settingsPatched") {
+        assert.isTrue(
+          applyServerSettingsWirePatch(heldConfig.settings, liveSettingsEvent.payload)
+            .defaultAutoPull,
+        );
+      }
+      yield* server.write(0, { _tag: "Interrupt", requestId: unchangedId, interruptors: [] });
+
+      yield* subscribe(changedId, digest);
+      const changedBootstrap = yield* Queue.take(changedEvents);
+      assert.equal(changedBootstrap.type, "compactSnapshot");
+      if (changedBootstrap.type !== "compactSnapshot") return;
+      assert.isTrue(expandCompactServerConfig(changedBootstrap.config).settings.defaultAutoPull);
+      yield* server.write(0, { _tag: "Interrupt", requestId: changedId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources)), Effect.scoped),
 );
 

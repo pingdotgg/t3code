@@ -49,7 +49,7 @@ import {
   useHiddenThreadKeys,
   useQuietThreadShell,
 } from "~/state/entities";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { useThreadSearch } from "~/state/queries";
 import { findForMessageMatch, openThreadFindOnQuery } from "../chat/threadFindStore";
 import { ThreadSearchMatchExcerpt } from "../ThreadSearchMatch";
@@ -310,7 +310,7 @@ function EnvironmentBotsList({
                         className="ml-auto shrink-0 text-2xs text-sidebar-muted-foreground"
                         dateTime={match.messageCreatedAt}
                       >
-                        {formatRelativeTimeLabel(match.messageCreatedAt, undefined, messages)}
+                        {formatRelativeTimeLabel(match.messageCreatedAt, messages)}
                       </time>
                     ) : null}
                   </span>

@@ -30,7 +30,6 @@ import { lazy, Suspense, useContext, useState } from "react";
 
 import { isBrowserSettingsReadError } from "~/browser/openFileInPreview";
 import { usePreviewAvailable } from "~/browser/previewRuntime";
-import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import { ComposerHandleContext } from "~/composerHandleContext";
 import { isElectron } from "~/env";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
@@ -94,6 +93,7 @@ import {
   BotAvatar,
   buildBotRouteParams,
   type BotDrawerSection,
+  type BotHubChat,
   type BotSpriteState,
 } from "./botPresentation";
 import { BotHubDrawer } from "./BotHubDrawer";
@@ -131,12 +131,15 @@ export function BotHubPage({
   drawerSection,
   embedded = false,
   onDrawerSectionChange,
+  chat,
 }: {
   readonly environmentId: EnvironmentId;
   readonly botId: BotId;
   readonly drawerSection: BotDrawerSection | null;
   readonly embedded?: boolean;
   readonly onDrawerSectionChange?: (next: BotDrawerSection | null) => void;
+  /** Which conversation to show: a thread, or the new-conversation composer. */
+  readonly chat?: BotHubChat | undefined;
 }) {
   const gt = useGT();
   const pane = useContext(WorkspacePaneContext);
@@ -207,9 +210,10 @@ export function BotHubPage({
 
   return (
     <BotHubBody
-      key={`${environmentId}:${bot.id}`}
+      key={`${environmentId}:${bot.id}:${chat ?? ""}`}
       environmentId={environmentId}
       bot={bot}
+      chat={chat}
       drawerSection={drawerSection}
       onDrawerSectionChange={onDrawerSectionChange}
     />
@@ -221,11 +225,13 @@ function BotHubBody({
   bot,
   drawerSection,
   onDrawerSectionChange,
+  chat,
 }: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
   readonly drawerSection: BotDrawerSection | null;
   readonly onDrawerSectionChange?: ((next: BotDrawerSection | null) => void) | undefined;
+  readonly chat?: BotHubChat | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
@@ -258,7 +264,13 @@ function BotHubBody({
   const [workspaceLayoutElement, setWorkspaceLayoutElement] = useState<HTMLDivElement | null>(null);
   const [chatOverride, setChatOverride] = useState<
     { readonly mode: "new" } | { readonly mode: "thread"; readonly threadId: ThreadId } | null
-  >(null);
+  >(() =>
+    chat === undefined
+      ? null
+      : chat === "new"
+        ? { mode: "new" }
+        : { mode: "thread", threadId: ThreadId.make(chat) },
+  );
 
   const setDrawerSection = (next: BotDrawerSection | null) => {
     if (onDrawerSectionChange) {
@@ -527,9 +539,6 @@ function BotHubBody({
     "rightPanel.toggleMaximized",
   );
 
-  const resolvePreviewRuntimeTabId = (tabId: string) =>
-    previewRuntimeTabId(panelRef, previewState.serverEpoch, tabId);
-
   return (
     <div {...workspaceAreaProps("chat", 1)} className="flex min-h-0 flex-1 flex-col bg-background">
       <WorkspacePageHeader electron={isElectron} className="relative bg-background">
@@ -725,9 +734,7 @@ function BotHubBody({
             environmentId={environmentId}
             activeSurfaceId={activeBotSurface.id}
             pendingSurfaceIds={EMPTY_PENDING_SURFACES}
-            previewSessions={previewState.sessions}
-            desktopByTabId={previewState.desktopByTabId}
-            previewRuntimeTabId={resolvePreviewRuntimeTabId}
+            threadRef={panelRef}
             terminalLabelsById={EMPTY_TERMINAL_LABELS}
             onActivate={activateRightPanelSurface}
             onCloseSurface={closeRightPanelSurface}

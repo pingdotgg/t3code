@@ -1,7 +1,8 @@
 import * as Schema from "effect/Schema";
 
 const DisplayIndex = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)).annotate({
-  description: "Display from `displays`; 0 is the main display. Default 0.",
+  description:
+    "Display from `displays`; 0 is the main display. Defaults to the display under the pointer.",
 });
 
 export const DesktopDisplay = Schema.Struct({
@@ -27,10 +28,25 @@ export const DesktopInk = Schema.Struct({
   width: Schema.optional(Schema.Int),
   height: Schema.optional(Schema.Int),
   text: Schema.optional(Schema.String),
-  /** `#rrggbb`; unset is the default indigo. */
+  /** `#rrggbb`, `#rrggbbaa`, or a semantic AppKit colour name (`primary`, `accent`, etc.). */
   color: Schema.optional(Schema.String),
-  /** The box behind text and labels; unset is the default. */
+  /** Fill colour for closed vector shapes (`rect`, `circle`). */
+  fill: Schema.optional(Schema.String),
+  /** The box behind text and labels, or a platter's tint (`none` for clear glass). */
   background: Schema.optional(Schema.String),
+  /** The name the agent gave the mark with `id NAME`. */
+  name: Schema.optional(Schema.String),
+  /** An arc's ends, in degrees clockwise from 3 o'clock. */
+  start: Schema.optional(Schema.Number),
+  end: Schema.optional(Schema.Number),
+  stroke: Schema.optional(Schema.Int),
+  size: Schema.optional(Schema.Int),
+  /** macOS Dynamic Type text style for labels (`title1`, `headline`, `body`, `caption1`, etc.). */
+  textStyle: Schema.optional(Schema.String),
+  font: Schema.optional(Schema.String),
+  bold: Schema.optional(Schema.Boolean),
+  wrap: Schema.optional(Schema.Int),
+  corner: Schema.optional(Schema.Int),
 });
 export type DesktopInk = typeof DesktopInk.Type;
 
@@ -42,6 +58,10 @@ export const DesktopObserveResult = Schema.Struct({
   pointer: Schema.NullOr(Schema.Struct({ x: Schema.Int, y: Schema.Int })),
   /** Every mark still on screen, on any display. */
   ink: Schema.Array(DesktopInk),
+  /** Modifiers currently held by Tandem (e.g. `cmd`, `shift`), if any. */
+  heldModifiers: Schema.optional(Schema.Array(Schema.String)),
+  /** Monotonic uptime in seconds when this frame was captured. */
+  monotonicSeconds: Schema.optional(Schema.Number),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
     data: Schema.String,
@@ -55,7 +75,7 @@ export const DesktopActInput = Schema.Struct({
   display: Schema.optional(DisplayIndex),
   commands: Schema.String.annotate({
     description:
-      'One command per line, run in order. Coordinates are pixels of the last desktop_observe screenshot of this display. Input: click X Y | double-click X Y | right-click X Y | move X Y (each also takes a description instead of X Y, such as click "the Send button in Slack", when a click finder is set up; it is found on the screen as the lines before it leave it) | drag X1 Y1 X2 Y2 | scroll up|down|left|right [N] [X Y] | type "text" (JSON string; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12; modifiers cmd shift ctrl alt fn) | open "App Name" | wait SECONDS. Ink, drawn on screen for the user until cleared: point X Y ["label"] [C] | text X Y "words" [C] [on C] | circle X Y R [C] | arrow X1 Y1 X2 Y2 [C] | highlight X Y W H [C] | clear [#id]. C is a colour, a name (red orange yellow green teal blue indigo purple pink black white gray and more) or a hex like #ff8800; ink is indigo unless the user wants another colour. For text, C colours the words and "on C" the box behind them. Clicks bring their window to the front.',
+      'One command per line, run in order. Coordinates are pixels of the last desktop_observe screenshot of this display. Input: click [X Y] | double-click [X Y] | right-click [X Y] | middle-click [X Y] (omit X Y to click in place; repeated clicks at the same spot within double-click interval auto-increment click count for double/triple clicks) | move X Y [MS|fast|balanced|deliberate|@SPEED] (prefix + or - on X or Y for relative offset; click/move also take a JSON description like click "the Send button" when a click finder is set up) | speed fast|balanced|deliberate | angle DEG (-360..360 cursor tilt) | drag X1 Y1 X2 Y2 | hold mouse|right-mouse|middle-mouse|KEYS, then move to drag along any path or press/click with modifiers held | release | scroll up|down|left|right [N|Npx] [X Y] (pixel-smooth scrolling, preserves held modifiers) | type "text" (JSON string; uses keyboard layout keycodes; \\n presses Return) | press cmd+shift+t (keys: a-z 0-9 return tab space escape delete forward-delete up down left right home end pageup pagedown f1-f12 right-shift right-opt right-ctrl right-cmd; modifiers cmd shift ctrl alt fn) | hotkey NAME (macOS system shortcut: spotlight spotlight_window mission_control application_windows show_desktop space_left space_right screenshot screenshot_region screenshot_to_clipboard screenshot_region_to_clipboard character_viewer look_up_word focus_menu_bar focus_dock focus_next_window focus_application_window focus_toolbar focus_floating_window focus_status_items focus_next_control toggle_full_keyboard_access toggle_dock_autohide toggle_voice_over previous_input_source next_input_source toggle_zoom zoom_in zoom_out toggle_zoom_smoothing invert_screen increase_contrast decrease_contrast help) | open "App Name" | wait SECONDS | sleep MS | confirm SECONDS X Y ["label"] (shows a floating countdown pill with Tab-to-continue) | confirm cancel | pill X Y | pill home. Drawing (persists per display until cleared; Liquid Glass platters are draggable and hover-dismissable): point X Y ["label"] | text X Y "words" | label X Y "words" [style largeTitle|title1|title2|title3|headline|body|callout|subheadline|footnote|caption1|caption2 | size N] [font "Name"] [bold|emphasized] [wrap W] (supports \\n and inline SF Symbols [[sf:symbol.name]]) | circle X Y R [fill C] | arc X Y R START END | arrow X1 Y1 X2 Y2 | line X1 Y1 X2 Y2 | polyline X1 Y1 X2 Y2 ... | highlight X Y W H | rect|box X Y W H [fill C] | platter X Y W H [tint C|none] [radius N] | pen|pen2..pen7|marker|eraser [C] [size N] [@SPEED] X1 Y1 [X2 Y2 ...] [+] (or `pen up [X Y]` for physics-brushed freehand raster ink traced by an ink nib) | clear [#id|NAME|all]. Colours C accept named colours, semantic AppKit colours (primary, secondary, tertiary, accent, link, separator, primaryfill), #RGB, #RRGGBB, or #RRGGBBAA.',
   }),
 });
 export type DesktopActInput = typeof DesktopActInput.Type;

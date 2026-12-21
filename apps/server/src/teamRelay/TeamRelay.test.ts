@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as HttpClient from "effect/http/HttpClient";
@@ -16,6 +18,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as KevBinding from "../bots/KevBinding.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
+import { TEAM_RELAY_KEY_SECRET } from "./nip98.ts";
 import * as TeamRelay from "./TeamRelay.ts";
 
 const RELAY = "wss://relay.example.test/";
@@ -441,6 +444,32 @@ describe("TeamRelay", () => {
       const after = (yield* relay.rotateKey).pubkey;
       expect(after).toMatch(/^[0-9a-f]{64}$/);
       expect(after).not.toBe(before);
+    }).pipe(Effect.provide(layer));
+  });
+
+  it.effect("rotating ends the TruSphere binding before the old key goes", () => {
+    const events: Array<string> = [];
+    const { layer, secrets } = layerFor(
+      { teamRelayUrl: RELAY },
+      fakeRelay([], () => ({ status: 403, body: { error: "unknown key" } })),
+      Layer.empty,
+      Layer.mock(KevBinding.KevBinding)({
+        replaceKey: (remove) => {
+          const seen = Effect.sync(
+            () => void events.push(secrets.has(TEAM_RELAY_KEY_SECRET) ? "with key" : "without key"),
+          );
+          return seen.pipe(Effect.andThen(remove), Effect.andThen(seen), Effect.as(true));
+        },
+        status: Effect.succeed({ state: "not-bound", expiresAt: null, lastFailure: null }),
+      }),
+    );
+    return Effect.gen(function* () {
+      const relay = yield* TeamRelay.TeamRelay;
+      yield* relay.status;
+      yield* relay.rotateKey;
+      // The key goes as a write of the binding, so Work never serves on a binding for a key that
+      // is gone, and no read runs across the removal.
+      expect(events).toEqual(["with key", "without key"]);
     }).pipe(Effect.provide(layer));
   });
 
@@ -1181,20 +1210,25 @@ describe("TeamRelay", () => {
         needs: boolean;
         reply: () => KevBinding.KevBindOutcome;
         readonly outcomes: Array<KevBinding.KevBindOutcome>;
+        /** What each `bindRelay` was told to bind only if: the generation, or undefined. */
+        readonly onlyIf: Array<number | undefined>;
       }
+      /** The binding's generation as `needsRelayBind` judges it due. */
+      const JUDGED_AT = 41;
       const trust = (
         reply: () => KevBinding.KevBindOutcome = () => ({
           _tag: "bound",
           expiresAt: 7 * 86_400_000,
         }),
-      ): Trust => ({ needs: true, reply, outcomes: [] });
+      ): Trust => ({ needs: true, reply, outcomes: [], onlyIf: [] });
       /** The binding as KevBinding keeps it: attests for TruSphere's origin, then binds. */
       const trustBinding = (state: Trust) =>
         Layer.mock(KevBinding.KevBinding)({
           bind: () => Effect.succeed(KEV_OFF),
-          needsRelayBind: Effect.sync(() => state.needs),
-          bindRelay: (attest) =>
-            attest(TRUSPHERE).pipe(
+          needsRelayBind: Effect.sync(() => (state.needs ? Option.some(JUDGED_AT) : Option.none())),
+          bindRelay: (attest, onlyIf) =>
+            Effect.sync(() => void state.onlyIf.push(onlyIf)).pipe(
+              Effect.andThen(attest(TRUSPHERE)),
               Effect.map((attestation): KevBinding.KevBindOutcome => {
                 expect(attestation).toEqual(ATTESTATION);
                 return state.reply();
@@ -1282,6 +1316,8 @@ describe("TeamRelay", () => {
           state.needs = true;
           yield* TestClock.adjust("10 minutes");
           expect(attests(seen)).toHaveLength(5);
+          // Automatic binds are conditional on the generation judged; a click binds as it is.
+          expect(state.onlyIf).toEqual([JUDGED_AT, JUDGED_AT, undefined, undefined, JUDGED_AT]);
         }).pipe(Effect.provide(TeamRelay.layerRelayTrustRenewal.pipe(Layer.provideMerge(layer))));
       });
 
@@ -1368,6 +1404,45 @@ describe("TeamRelay", () => {
           const ok = yield* connectWith(() => ({ status: 200, body: { result: ATTESTATION } }));
           expect(ok.result).toMatchObject({ _tag: "Success", success: { connected: true } });
         }),
+      );
+
+      it.effect(
+        "an automatic renewal stalled on its read gives up in its bound, so Connect goes on",
+        () =>
+          Effect.gen(function* () {
+            const asked = yield* Deferred.make<void>();
+            const { layer } = layerFor(
+              { teamRelayUrl: RELAY, teamRelayTruSphereUrl: TRUSPHERE },
+              attesting([]),
+              loopback,
+              Layer.mock(KevBinding.KevBinding)({
+                needsRelayBind: Deferred.succeed(asked, undefined).pipe(
+                  Effect.andThen(Effect.never),
+                ),
+                bindRelay: (attest) =>
+                  attest(TRUSPHERE).pipe(
+                    Effect.as<KevBinding.KevBindOutcome>({ _tag: "bound", expiresAt: 1 }),
+                    Effect.catch((failure) =>
+                      Effect.succeed<KevBinding.KevBindOutcome>({ _tag: "failed", failure }),
+                    ),
+                  ),
+                status: Effect.succeed({ state: "not-bound", expiresAt: null, lastFailure: null }),
+              }),
+            );
+            yield* Effect.gen(function* () {
+              const relay = yield* TeamRelay.TeamRelay;
+              yield* Effect.forkChild(relay.renewTruSphereRelayTrust);
+              yield* Deferred.await(asked);
+              const connecting = yield* Effect.forkChild(relay.connectTruSphere);
+              yield* TestClock.adjust("45 seconds");
+              const connected = yield* TestClock.withLive(
+                Effect.timeoutOption(Fiber.join(connecting), "10 seconds"),
+              );
+              expect(connected, "Connect waited behind the stalled renewal").toEqual(
+                Option.some({ connected: true }),
+              );
+            }).pipe(Effect.provide(layer));
+          }),
       );
 
       it.effect("names a TruSphere-only sign-in apart from a relay sign-in", () => {

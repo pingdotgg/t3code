@@ -20,6 +20,7 @@ it.effect("routine outputs post PR comments through the forge and relay posts as
               Layer.succeed(RoutineOutputs.RoutineOutputTargets, targets),
               Layer.mock(PullRequestService.PullRequestService)({
                 comment: (input) => Effect.sync(() => void comments.push(input)),
+                pollsChecks: () => false,
               }),
               Layer.mock(TeamRelayBots.TeamRelayBots)({
                 channel: undefined as never,

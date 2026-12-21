@@ -85,7 +85,7 @@ export function sanitizeLinkedPrompt(raw: string): LinkedPrompt {
 
 // `owner/name` and `owner/name/123` (or `#123`) are short for GitHub.
 const SHORT_FORM_HOST = "github.com";
-const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const OWNER = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9-])?$/;
 const NAME = /^[A-Za-z0-9._-]{1,100}$/;
 
 function shortFormRepositoryUrl(owner: string, name: string): string | null {
@@ -233,6 +233,35 @@ export function buildNewThreadLink(input: {
 
 const APP_SCHEME = new RegExp(`^${INSTALL_IDENTITY.urlScheme}(?:-[a-z]+)?:$`);
 const THREAD_PATH = /^\/([^/]+)\/([^/]+)\/?$/;
+/**
+ * An extension page (`trucode://x/work/tickets/4821` opens `/x/work/tickets/4821`): a lowercase
+ * extension id, then path segments of URL-safe characters (percent escapes allowed). Nothing that
+ * decodes to a dot segment or a slash, so a link can't climb out of the extension.
+ */
+const EXTENSION_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+const EXTENSION_SEGMENT = /^[A-Za-z0-9._~!$&'()*+,;=:@%-]{1,200}$/;
+
+function extensionAppPath(raw: string, url: URL): string | null {
+  if (url.hash !== "") return null;
+  // The URL parser resolves `..` and `.` before we see the path: refuse any link it rewrote.
+  const afterHost = raw.slice(raw.indexOf("://x") + "://x".length);
+  if (afterHost !== `${url.pathname}${url.search}`) return null;
+  const segments = url.pathname.split("/").slice(1);
+  const [extension, ...rest] = segments;
+  if (extension === undefined || !EXTENSION_ID.test(extension)) return null;
+  if (rest.length === 1 && rest[0] === "") rest.pop();
+  for (const segment of rest) {
+    if (!EXTENSION_SEGMENT.test(segment)) return null;
+    let decoded: string;
+    try {
+      decoded = decodeURIComponent(segment);
+    } catch {
+      return null;
+    }
+    if (decoded === "." || decoded === ".." || /[/\\]/.test(decoded)) return null;
+  }
+  return `/x/${[extension, ...rest].join("/")}${url.search}`;
+}
 
 export function promptLinkAppPath(
   value: string,
@@ -244,6 +273,7 @@ export function promptLinkAppPath(
     if (url.host === "new" && (url.pathname === "" || url.pathname === "/")) {
       return `/new${url.search}`;
     }
+    if (url.host === "x") return extensionAppPath(value.trim(), url);
     const thread = url.host === "threads" ? THREAD_PATH.exec(url.pathname) : null;
     return thread ? `/${thread[1]}/${thread[2]}${url.search}` : null;
   }

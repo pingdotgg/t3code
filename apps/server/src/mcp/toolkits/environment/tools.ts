@@ -1,6 +1,7 @@
 import {
   BackgroundActivityProfile,
   BackgroundActivityProfileSelection,
+  EnvironmentName,
   ExecutionEnvironmentDescriptor,
   HostPressureLevel,
   McpServerName,
@@ -28,6 +29,7 @@ import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import { describedField } from "../../advertisedJsonSchema.ts";
 
 const PreferenceFields = {
+  environmentName: ServerSettings.fields.environmentName,
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
   enableProviderUpdateChecks: ServerSettings.fields.enableProviderUpdateChecks,
@@ -97,9 +99,12 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
   description:
-    "Update environment-wide preferences. Live full-access or default caller thread only. Omitted fields are unchanged; `customInstructions: ''` clears it. Returns all preferences after the change; read them first with `t3_environment_read`.",
+    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears. Returns all preferences after the change; read them first with `t3_environment_read`.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    environmentName: Schema.optionalKey(
+      describedField(EnvironmentName, "This environment's display name. `''` clears it."),
+    ),
     defaultThreadEnvMode: Schema.optionalKey(
       Schema.NullOr(ThreadEnvMode).annotate({
         description: "Where new threads run: the project checkout or a new worktree. null: unset.",

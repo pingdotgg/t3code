@@ -138,7 +138,7 @@ const make = Effect.gen(function* () {
     if (target === undefined) {
       return yield* new ClickFinderError({
         reason:
-          "Clicking by description needs a click finder, which the user sets up in TruHub Settings > Labs > Desktop control. Use X Y instead.",
+          "Clicking by description needs a click finder, which the user sets up in TruHub Settings > Labs > Tandem. Use X Y instead.",
       });
     }
     const failed = (why: string) =>

@@ -125,6 +125,7 @@ export function PaneContentRenderer({
             environmentId={target.environmentId}
             botId={target.botId}
             drawerSection={target.tab ?? null}
+            chat={target.chat}
             embedded={isSplit}
             onDrawerSectionChange={(next) =>
               onNavigateInPane({

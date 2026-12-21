@@ -65,18 +65,22 @@ describe("parseNewThreadLink", () => {
     };
     for (const search of [
       "?prompt=x&repo=octocat/Hello-World.git",
+      "?prompt=x&repo=mona_acme/tool",
       "?prompt=x&repo=https://bitbucket.org/a/b",
       "?pr=octocat/Hello-World/4",
       "?pr=octocat/Hello-World%234",
+      "?pr=mona_acme/tool%2342",
       "?pr=https://bitbucket.org/a/b/pull-requests/4",
     ]) {
       parseNewThreadLink(search, recording);
     }
     expect(seen).toEqual([
       "https://github.com/octocat/Hello-World",
+      "https://github.com/mona_acme/tool",
       "https://bitbucket.org/a/b",
       "https://github.com/octocat/Hello-World/pull/4",
       "https://github.com/octocat/Hello-World/pull/4",
+      "https://github.com/mona_acme/tool/pull/42",
       "https://bitbucket.org/a/b/pull-requests/4",
     ]);
   });
@@ -88,6 +92,13 @@ describe("parseNewThreadLink", () => {
     expect(parseNewThreadLink("?prompt=x&repo=a/b", noSourceControl).ok).toBe(false);
     expect(parseNewThreadLink("?pr=a/b/1", noSourceControl).ok).toBe(false);
     expect(parseNewThreadLink(`?prompt=${"x".repeat(8_001)}`, noSourceControl).ok).toBe(false);
+    const acceptAll: PromptLinkSourceControl = {
+      ...noSourceControl,
+      repository: (url) => ({ host: "github.com", path: "a/b", url }),
+    };
+    for (const owner of ["_foo", "foo_", "a".repeat(40)]) {
+      expect(parseNewThreadLink(`?prompt=x&repo=${owner}/tool`, acceptAll).ok, owner).toBe(false);
+    }
   });
 });
 
@@ -144,6 +155,41 @@ describe("link round trips", () => {
     const deepLink = promptLinkDeepLink(path!);
     expect(deepLink).toBe("trucode://threads/env-1/mcp%3A1");
     expect(promptLinkAppPath(deepLink)).toBe(path);
+  });
+
+  it("opens an extension page from an app-scheme link (trucode://x/work/...)", () => {
+    expect(promptLinkAppPath("trucode://x/work/tickets/views/view-1")).toBe(
+      "/x/work/tickets/views/view-1",
+    );
+    expect(promptLinkAppPath("trucode-dev://x/work/tickets/4821")).toBe("/x/work/tickets/4821");
+    expect(promptLinkAppPath("trucode://x/work/assets/AST-0194?tab=files")).toBe(
+      "/x/work/assets/AST-0194?tab=files",
+    );
+    // Encoded ids stay encoded, as the app's router expects.
+    expect(promptLinkAppPath("trucode://x/work/tickets/views/a%3Ab")).toBe(
+      "/x/work/tickets/views/a%3Ab",
+    );
+    expect(promptLinkAppPath("trucode://x/work")).toBe("/x/work");
+  });
+
+  it("refuses extension links that could leave the extension or are malformed", () => {
+    for (const link of [
+      "trucode://x",
+      "trucode://x/",
+      "trucode://x/../settings",
+      "trucode://x/work/../../settings",
+      "trucode://x/work/%2e%2e/settings",
+      "trucode://x/work//tickets",
+      "trucode://x/Work/tickets",
+      "trucode://x/-work/tickets",
+      "trucode://x/work/tickets%2F..%2Fsettings",
+      "trucode://x/work/a\\b",
+      "trucode://x/work/tickets#frag",
+      "https://app.t3.codes/x/work/tickets/1",
+      "https://evil.example/x/work/tickets/1",
+    ]) {
+      expect(promptLinkAppPath(link), link).toBeNull();
+    }
   });
 
   it("maps app scheme and hosted links to in-app paths, and nothing else", () => {

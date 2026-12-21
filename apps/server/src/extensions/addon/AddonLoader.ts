@@ -21,14 +21,22 @@ import {
   verifyAddonFiles,
   verifyAddonManifest,
 } from "@t3tools/contracts";
-import { EXTENSION_API_VERSION, type ExtensionContracts } from "@t3tools/extension-api";
+import {
+  EXTENSION_API_VERSION,
+  SignedHttpError,
+  type ExtensionContracts,
+} from "@t3tools/extension-api";
+import { setExtensionAvailabilityGate } from "@t3tools/contracts/extensionHost";
 import type { RegisterServerExtension } from "@t3tools/extension-api/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { compareAddonVersions } from "@t3tools/shared/semver";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -40,6 +48,7 @@ import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import {
   FetchHttpClient,
   HttpClient,
@@ -54,6 +63,7 @@ import packageJson from "../../../package.json" with { type: "json" };
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as KevBinding from "../../bots/KevBinding.ts";
 import * as ServerConfig from "../../config.ts";
+import * as SignedHttpClient from "../../signedHttp/SignedHttpClient.ts";
 import * as WorkUpdateToken from "../../workUpdates/WorkUpdateToken.ts";
 import * as ServerExtensionHost from "../ServerExtensionHost.ts";
 import { publishServerHostModules } from "./hostModules.ts";
@@ -70,7 +80,7 @@ const BUILD_ADDON_PUBLIC_KEY =
 
 /** One deadline for a whole download: the token, every file's headers and body. */
 const DOWNLOAD_DEADLINE = Duration.minutes(3);
-/** Access is checked again this often, and whenever the bound account changes. */
+/** Access is decided again this often (the lease renewed), and whenever the bound account changes. */
 const RECHECK_EVERY = Duration.hours(6);
 const BINDING_POLL = Duration.minutes(1);
 
@@ -191,6 +201,12 @@ const STATE_FILE = "state.json";
 const GENERATION_NAME = /^([0-9a-f]{64})(?:-[0-9a-f]{16})?$/u;
 /** Staging directories and temporary files, made with exclusive creation. */
 const SCRATCH_NAME = /^\.(?:staging|tmp)-[0-9a-f]{16}$/u;
+/**
+ * What a refusal took out of the cache, renamed aside under the cache's lock and deleted after it.
+ * Only this name is ever deleted outside the lock: a deletion Node could not stop (one cut short
+ * still runs on disk) can then never reach a version directory a later download wrote.
+ */
+const REVOKED_NAME = /^\.revoked-[0-9a-f]{16}$/u;
 const VERSION_NAME = /^\d{1,9}\.\d{1,9}\.\d{1,9}(?:[-+][0-9A-Za-z.+-]{1,64})?$/u;
 
 export class AddonCacheError extends Schema.TaggedError<AddonCacheError>()("AddonCacheError", {
@@ -200,7 +216,7 @@ export class AddonCacheError extends Schema.TaggedError<AddonCacheError>()("Addo
 
 const cacheError = (detail: string, cause?: unknown) => new AddonCacheError({ detail, cause });
 const isNotFound = (error: PlatformError.PlatformError) => error.reason._tag === "NotFound";
-const randomName = (prefix: "staging" | "tmp") =>
+const randomName = (prefix: "staging" | "tmp" | "revoked") =>
   `.${prefix}-${Array.from(globalThis.crypto.getRandomValues(new Uint8Array(8)), (byte) =>
     byte.toString(16).padStart(2, "0"),
   ).join("")}`;
@@ -383,10 +399,14 @@ const removeOwnEntry = Effect.fn("AddonLoader.removeOwnEntry")(function* (
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const entry = path.join(dir, name);
-  const info = yield* fs.lstat(entry).pipe(Effect.option);
-  if (Option.isNone(info)) return;
+  const info = yield* fs.lstat(entry).pipe(Effect.result);
+  if (info._tag === "Failure") {
+    // Gone already is done; anything else (no permission to look) leaves it in place.
+    if (isNotFound(info.failure)) return;
+    return yield* cacheError(`${entry} cannot be read`, info.failure);
+  }
   yield* fs
-    .remove(entry, { recursive: info.value.type === "Directory" })
+    .remove(entry, { recursive: info.success.type === "Directory" })
     .pipe(Effect.mapError((cause) => cacheError(`${entry} could not be removed`, cause)));
 });
 
@@ -495,36 +515,94 @@ const publishGeneration = Effect.fn("AddonLoader.publishGeneration")(function* (
   yield* pruneVersion(layout, expected.truhubVersion);
 });
 
+/** Which refused entries a quarantine moves aside; see `quarantineAddonCache`. */
+interface QuarantineScope {
+  /** Every app version's and scratch entry ("all"), or only these names (and `STATE_FILE`). */
+  readonly entries: "all" | ReadonlySet<string>;
+  /** An app version to leave in place: the one a live lease granted again since. */
+  readonly keep?: string;
+  /** Whether the state file stops authorizing any account (not while a lease is live). */
+  readonly clearAccount: boolean;
+}
+
 /**
- * Access refused: the cache is no longer authorized for any account, and every app version's
- * cached add-on goes. The replay floor stays, so a later grant cannot be served an older add-on.
- * Fails when either step fails; the caller keeps the add-on off and tries again later.
+ * Access refused, under the cache's lock: the account is cleared and each refused entry renamed
+ * aside (`REVOKED_NAME`); the replay floor stays. Gives the names still owed (`STATE_FILE` for the
+ * account); fails only when the cache itself cannot be looked at.
  */
-export const revokeAddonCache = Effect.fn("AddonLoader.revokeAddonCache")(function* (root: string) {
+const quarantineAddonCache = Effect.fn("AddonLoader.quarantineAddonCache")(function* (
+  root: string,
+  scope: QuarantineScope,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const layout = cacheLayout(path, root);
-  const state = yield* readState(layout);
-  const failures: Array<string> = [];
-  // A damaged state file already authorizes nothing; it is left for the next download to replace.
-  if (state._tag === "Present" && state.state.account !== undefined) {
-    yield* writeState(layout, { accepted: state.state.accepted }).pipe(
-      Effect.catch((error) => Effect.sync(() => failures.push(error.detail))),
-    );
-  }
-  const dirs = yield* checkDirectories([layout.addons, layout.root]);
-  if (dirs === "unsafe") failures.push("the add-on cache is not a plain directory");
-  if (dirs === "ok") {
-    const entries = yield* fs.readDirectory(root).pipe(Effect.result);
-    if (entries._tag === "Failure") failures.push("the add-on cache cannot be listed");
-    for (const name of entries._tag === "Success" ? entries.success : []) {
-      if (!VERSION_NAME.test(name) && !SCRATCH_NAME.test(name)) continue;
-      yield* removeOwnEntry(root, name).pipe(
-        Effect.catch((error) => Effect.sync(() => failures.push(error.detail))),
+  const wanted = (name: string) => scope.entries === "all" || scope.entries.has(name);
+  const failed: Array<string> = [];
+  if (scope.clearAccount && wanted(STATE_FILE)) {
+    const state = yield* readState(layout);
+    // A damaged state file already authorizes nothing; it is left for the next download to replace.
+    if (state._tag === "Present" && state.state.account !== undefined) {
+      yield* writeState(layout, { accepted: state.state.accepted }).pipe(
+        Effect.catch(() => Effect.sync(() => failed.push(STATE_FILE))),
       );
     }
   }
+  const dirs = yield* checkDirectories([layout.addons, layout.root]);
+  if (dirs === "unsafe") return yield* cacheError("the add-on cache is not a plain directory");
+  if (dirs === "missing") return failed;
+  const entries = yield* fs
+    .readDirectory(root)
+    .pipe(Effect.mapError((cause) => cacheError("the add-on cache cannot be listed", cause)));
+  for (const name of entries) {
+    if (!VERSION_NAME.test(name) && !SCRATCH_NAME.test(name)) continue;
+    if (name === scope.keep || !wanted(name)) continue;
+    const entry = path.join(root, name);
+    const info = yield* fs.lstat(entry).pipe(Effect.result);
+    if (info._tag === "Failure") {
+      // Gone already is done; anything else (no permission to look) leaves it owed.
+      if (!isNotFound(info.failure)) failed.push(name);
+      continue;
+    }
+    yield* fs
+      .rename(entry, path.join(root, randomName("revoked")))
+      .pipe(Effect.catch(() => Effect.sync(() => failed.push(name))));
+  }
+  return failed;
+});
+
+/**
+ * Deletes what refusals moved aside. Needs no lock: nothing else uses those names, and a deletion
+ * that outlives its deadline can only delete what was refused.
+ */
+const purgeRevoked = Effect.fn("AddonLoader.purgeRevoked")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const layout = cacheLayout(path, root);
+  const dirs = yield* checkDirectories([layout.addons, layout.root]);
+  if (dirs === "missing") return;
+  if (dirs === "unsafe") return yield* cacheError("the add-on cache is not a plain directory");
+  const entries = yield* fs
+    .readDirectory(root)
+    .pipe(Effect.mapError((cause) => cacheError("the add-on cache cannot be listed", cause)));
+  const failures: Array<string> = [];
+  for (const name of entries) {
+    if (!REVOKED_NAME.test(name)) continue;
+    yield* removeOwnEntry(root, name).pipe(
+      Effect.catch((error) => Effect.sync(() => failures.push(error.detail))),
+    );
+  }
   if (failures.length > 0) return yield* cacheError(failures.join("; "));
+});
+
+/**
+ * Access refused: the cached add-on goes, for every app version, and nothing authorizes the cache
+ * (see `quarantineAddonCache`, then `purgeRevoked`). Fails when any step fails.
+ */
+export const revokeAddonCache = Effect.fn("AddonLoader.revokeAddonCache")(function* (root: string) {
+  const failed = yield* quarantineAddonCache(root, { entries: "all", clearAccount: true });
+  if (failed.length > 0) return yield* cacheError(`could not move aside: ${failed.join(", ")}`);
+  yield* purgeRevoked(root);
 });
 
 /** Startup tidying: what a crash left beside each version's generation. */
@@ -563,6 +641,32 @@ export type AddonResolution =
   | { readonly _tag: "Unbound" }
   /** No valid copy, from the channel or the cache, or the new floor could not be saved. */
   | { readonly _tag: "None" };
+
+/**
+ * Recovers from a failure or defect with `recover`; an interruption still interrupts, with its
+ * original interruptions and any defect that came with them. A typed failure beside them cannot
+ * travel on (the caller does not declare it), so it is logged first rather than lost. Exported
+ * for tests.
+ */
+export const recoverUnlessInterrupted =
+  <B, E2, R2>(recover: (cause: Cause.Cause<unknown>) => Effect.Effect<B, E2, R2>) =>
+  <A, E, R>(self: Effect.Effect<A, E, R>): Effect.Effect<A | B, E2, R | R2> =>
+    Effect.catchCause(self, (cause) => {
+      if (!Cause.hasInterrupts(cause)) return recover(cause);
+      const failures = cause.reasons.filter(Cause.isFailReason);
+      const interrupted = Effect.failCause(
+        Cause.fromReasons<never>(
+          cause.reasons.filter(
+            (reason): reason is Cause.Die | Cause.Interrupt => !Cause.isFailReason(reason),
+          ),
+        ),
+      );
+      return failures.length === 0
+        ? interrupted
+        : Effect.logError("an interrupted add-on step had also failed", {
+            failures: failures.map((reason) => String(reason.error)),
+          }).pipe(Effect.andThen(interrupted));
+    });
 
 /**
  * The verified add-on for this version: the channel's when it serves a valid one that is not older
@@ -651,7 +755,7 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
         }
         const placed = yield* placeGeneration(options.expected, layout, addon).pipe(
           Effect.asSome,
-          Effect.catchCause((cause) =>
+          recoverUnlessInterrupted((cause) =>
             Effect.logWarning("the add-on could not be cached; it runs from memory", {
               cause,
             }).pipe(Effect.as(Option.none<string>())),
@@ -676,7 +780,7 @@ export const resolveAddon = Effect.fn("AddonLoader.resolve")(function* (options:
         }
         if (Option.isSome(placed)) {
           yield* publishGeneration(options.expected, layout, placed.value).pipe(
-            Effect.catchCause((cause) =>
+            recoverUnlessInterrupted((cause) =>
               Effect.logWarning("the cached add-on could not be made current", { cause }),
             ),
           );
@@ -806,6 +910,8 @@ const issueGrant = Effect.fn("AddonLoader.issueGrant")(function* (truhubVersion:
 export const liveChannel = Effect.fn("AddonLoader.channel")(function* (truhubVersion: string) {
   const http = yield* HttpClient.HttpClient;
   const services = yield* Effect.context<WorkUpdateToken.WorkUpdateToken>();
+  // A token asked for again (on a 401) is asked as the same account as the first, or refused.
+  const signAs = yield* SignedHttpClient.SigningAccount;
   let grant = yield* issueGrant(truhubVersion);
   let refreshed = false;
   // Redirects are followed by hand: the token goes to TruSphere only, never the storage host.
@@ -839,7 +945,10 @@ export const liveChannel = Effect.fn("AddonLoader.channel")(function* (truhubVer
     const first = yield* get(url, "trusphere", grant.token);
     if (first.status === 401 && !refreshed) {
       refreshed = true;
-      grant = yield* issueGrant(truhubVersion).pipe(Effect.provideContext(services));
+      grant = yield* issueGrant(truhubVersion).pipe(
+        Effect.provideContext(services),
+        Effect.provideService(SignedHttpClient.SigningAccount, signAs),
+      );
       return yield* fetch(file);
     }
     if (first.status >= 200 && first.status < 300)
@@ -888,8 +997,150 @@ const importVerifiedModule = Effect.fn("AddonLoader.importVerifiedModule")(funct
   });
 });
 
-/** Imports the verified server module and installs it; false when it does not run. */
-const activateAddon = Effect.fn("AddonLoader.activate")(function* (addon: VerifiedAddon) {
+/** The gate as entry points see it: while Work serves, the signal that completes when it stops. */
+type GateEntry = Effect.Effect<Deferred.Deferred<void> | null>;
+
+/**
+ * What the add-on's entry points and the context it is given check as each call is made (see
+ * `gateRegistration`), never a value copied earlier.
+ */
+interface Gate {
+  /** While Work serves, the signal that completes when it stops; null while it does not. */
+  readonly entry: Effect.Effect<Deferred.Deferred<void> | null>;
+  /** The lease generation a registration that starts now belongs to. */
+  readonly claim: () => number;
+  /** Whether that generation's lease still holds: positive, current, not run out. */
+  readonly holds: (generation: number) => Effect.Effect<boolean>;
+  /** The account that generation's lease is for while it holds; null once it does not. */
+  readonly account: (generation: number) => Effect.Effect<string | null>;
+}
+
+/**
+ * `register` behind the gate: its RPCs and tools refuse while it is shut, and what began while it
+ * was open stops when it shuts. Its context works only while the lease generation it began under
+ * holds, checked as each call starts and as it settles; a late result is dropped.
+ */
+const gateRegistration = (
+  contracts: ExtensionContracts,
+  register: RegisterServerExtension,
+  gate: Gate,
+): RegisterServerExtension => {
+  const message = `The ${contracts.id} extension is not available to this server's account.`;
+  const refused = Effect.die(new Error(message));
+  const shut = (signal: Deferred.Deferred<void>) =>
+    Deferred.await(signal).pipe(Effect.andThen(refused));
+  const streams = new Set<string>();
+  for (const [tag, rpc] of contracts.rpcs.requests) {
+    if (RpcSchema.isStreamSchema((rpc as unknown as { successSchema: Schema.Top }).successSchema)) {
+      streams.add(tag);
+    }
+  }
+  const entry = gate.entry;
+  type Handler = (payload: unknown, options: unknown) => unknown;
+  return (ctx) => {
+    const generation = gate.claim();
+    const holds = gate.holds(generation);
+    const guard = Effect.fn("AddonLoader.guard")(function* <A, E>(
+      effect: Effect.Effect<A, E>,
+      failure: () => E,
+    ) {
+      if (!(yield* holds)) return yield* Effect.fail(failure());
+      const value = yield* effect;
+      if (!(yield* holds)) return yield* Effect.fail(failure());
+      return value;
+    });
+    /**
+     * A signed request, made only as the account the lease is for: the credential refuses to sign
+     * with a binding for anyone else, read as it signs (`SignedHttpClient.SigningAccount`).
+     */
+    const signedAs = Effect.fn("AddonLoader.signedAs")(function* <A, E>(
+      effect: Effect.Effect<A, E>,
+      failure: () => E,
+    ) {
+      const account = yield* gate.account(generation);
+      if (account === null) return yield* Effect.fail(failure());
+      const value = yield* Effect.provideService(effect, SignedHttpClient.SigningAccount, account);
+      if (!(yield* holds)) return yield* Effect.fail(failure());
+      return value;
+    });
+    const storeLost = () => ({ _tag: "ExtensionStoreFailure" as const, message });
+    const httpLost = () => new SignedHttpError({ reason: "not-configured", message });
+    // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- a registration may fail with anything; the host records it
+    return register({
+      ...ctx,
+      http: {
+        ...ctx.http,
+        baseUrl: Effect.flatMap(holds, (held) => (held ? ctx.http.baseUrl : Effect.succeedNone)),
+        execute: (request) => signedAs(ctx.http.execute(request), httpLost),
+        json: (request, schema) => signedAs(ctx.http.json(request, schema), httpLost),
+      },
+      secrets: {
+        get: (name) => guard(ctx.secrets.get(name), storeLost),
+        set: (name, value) => guard(ctx.secrets.set(name, value), storeLost),
+        remove: (name) => guard(ctx.secrets.remove(name), storeLost),
+      },
+      settings: {
+        get: (key, schema) =>
+          guard(ctx.settings.get(key, schema), () => undefined).pipe(
+            Effect.orElseSucceed(() => Option.none()),
+          ),
+        set: (key, schema, value) => guard(ctx.settings.set(key, schema, value), storeLost),
+        remove: (key) => guard(ctx.settings.remove(key), storeLost),
+      },
+      handle: (handlers) => {
+        const gated: Record<string, Handler> = {};
+        for (const [tag, handler] of Object.entries(handlers as Record<string, Handler>)) {
+          if (typeof handler !== "function") continue;
+          gated[tag] = streams.has(tag)
+            ? (payload, options) =>
+                Stream.unwrap(
+                  Effect.map(entry, (signal) =>
+                    signal === null
+                      ? Stream.die(new Error(message))
+                      : (handler(payload, options) as Stream.Stream<unknown, unknown>).pipe(
+                          Stream.interruptWhen(shut(signal)),
+                        ),
+                  ),
+                )
+            : (payload, options) =>
+                Effect.flatMap(entry, (signal) =>
+                  signal === null
+                    ? refused
+                    : Effect.raceFirst(
+                        handler(payload, options) as Effect.Effect<unknown, never>,
+                        shut(signal),
+                      ),
+                );
+        }
+        return ctx.handle(gated as unknown as Parameters<typeof ctx.handle>[0]);
+      },
+      addAgentTool: (tool) => {
+        const denied = { code: "capability_denied" as const, message };
+        return ctx.addAgentTool({
+          ...tool,
+          handle: (params) =>
+            Effect.flatMap(entry, (signal) =>
+              signal === null
+                ? Effect.fail(denied)
+                : Effect.raceFirst(
+                    tool.handle(params),
+                    Deferred.await(signal).pipe(Effect.andThen(Effect.fail(denied))),
+                  ),
+            ),
+        });
+      },
+    });
+  };
+};
+
+/**
+ * Imports the verified server module and installs it behind `gate` (see `gateRegistration`);
+ * false when it does not run.
+ */
+const activateAddon = Effect.fn("AddonLoader.activate")(function* (
+  addon: VerifiedAddon,
+  gate: Gate,
+) {
   const host = yield* ServerExtensionHost.ServerExtensionHost;
   const serverModule = addon.files.get("server.js");
   if (serverModule === undefined) return false;
@@ -914,7 +1165,7 @@ const activateAddon = Effect.fn("AddonLoader.activate")(function* (addon: Verifi
     });
     return false;
   }
-  return yield* host.install(contracts, register, {
+  return yield* host.install(contracts, gateRegistration(contracts, register, gate), {
     manifestSha256: addon.manifestSha256,
     truhubVersion: addon.manifest.truhubVersion,
   });
@@ -926,7 +1177,7 @@ export interface RunningAddon {
   /** The verified bytes the web fetches, by file; all from this one generation. */
   readonly webFiles: Readonly<Record<AddonWebFile, Uint8Array>>;
   readonly manifestSha256: string;
-  /** False while its person has no confirmed access: the web route refuses its files. */
+  /** Whether it serves now: only while a fresh, positive lease holds and the host confirmed it. */
   readonly available: boolean;
 }
 
@@ -942,13 +1193,572 @@ export class AddonLoader extends Context.Service<
   }
 >()("t3/extensions/addon/AddonLoader") {}
 
+/** How long a check waits for the host to switch the add-on on or off before going on. */
+const SWITCH_DEADLINE = Duration.seconds(15);
+/** How long a refused add-on's cache removal may run before it is stopped and owed again. */
+const CACHE_CLEANUP_DEADLINE = Duration.minutes(2);
+/** How long anything waits for the cache's lock, which a stalled disk can hold for good. */
+const CACHE_LOCK_DEADLINE = Duration.minutes(1);
+/**
+ * How long supplying the add-on (download, cache reads and writes) may take before it gives up
+ * with nothing changed: past the download's own deadline, for the disk work around it.
+ */
+const RESOLVE_DEADLINE = Duration.minutes(5);
+/**
+ * How many retired host switches (past their deadline, still running) may be pending before no
+ * new switch is started. The add-on stays off meanwhile; a retired switch that ends brings the next.
+ */
+const MAX_RETIRED_SWITCHES = 3;
+/**
+ * How long one positive decision from TruSphere authorizes Work. Renewed at each check that gets
+ * another (every RECHECK_EVERY); one that does not, for any reason, lets it run out.
+ */
+const LEASE_TTL = Duration.hours(7);
+/** How long a check waits for TruSphere's decision; none in time revokes the lease. */
+const DECISION_DEADLINE = Duration.seconds(90);
+/** How long anything waits to read the binding; a read past it revokes the lease. */
+const BINDING_DEADLINE = Duration.seconds(10);
+/** After an outage, or a decision or binding read with no answer, the next check comes this soon. */
+const RETRY_EVERY = Duration.minutes(5);
+/**
+ * How long the first install (the host registering the add-on) is waited for. Past it the add-on
+ * stays off; an install that still ends is not trusted until the host is asked again.
+ */
+const INSTALL_DEADLINE = Duration.minutes(1);
+
+export interface LoaderOptions {
+  /** How long a check waits for the host's switch; an unanswered one leaves the add-on off. */
+  readonly switchDeadline?: Duration.Input;
+  /** How long a cache removal may run; one cut short is tried again at the next check. */
+  readonly cacheCleanupDeadline?: Duration.Input;
+  /** How long a removal or a download waits for the cache's lock before giving up for now. */
+  readonly cacheLockDeadline?: Duration.Input;
+  /** How long supplying the add-on may take before it gives up with nothing changed. */
+  readonly resolveDeadline?: Duration.Input;
+  /** How long a positive decision authorizes Work unless renewed. */
+  readonly leaseTtl?: Duration.Input;
+  /** How long a check waits for TruSphere's decision before revoking. */
+  readonly decisionDeadline?: Duration.Input;
+  /** How long a read of the binding may take before it revokes. */
+  readonly bindingDeadline?: Duration.Input;
+  /** How long the first install is waited for before the add-on stays off. */
+  readonly installDeadline?: Duration.Input;
+}
+
+/** A lease: Work is authorized for `account` until `expiresAt`, as generation `generation`. */
+interface Lease {
+  readonly account: string;
+  readonly generation: number;
+  readonly expiresAt: number;
+}
+
+/** The authorizer's whole state, changed only in single `Ref` steps. */
+interface Authorization {
+  readonly lease: Lease | null;
+  /**
+   * Set while Work serves, for the lease generation it opened under; its `shut` completes when it
+   * stops. It serves only while that generation's lease still holds.
+   */
+  readonly serving: { readonly generation: number; readonly shut: Deferred.Deferred<void> } | null;
+  /** The last lease generation handed out; every loss and every fresh grant moves it on. */
+  readonly epoch: number;
+  /** Moves on whenever a retired host switch ends late: a gate opening it outlived is void. */
+  readonly switches: number;
+}
+
+/** TruSphere's answer to a check, asked apart from the cache. */
+type Decision =
+  | {
+      readonly _tag: "Granted";
+      readonly fetch: AddonFetch;
+      /** The manifest the decision fetched, None when nothing is published for this version. */
+      readonly manifest: Option.Option<Uint8Array>;
+    }
+  | { readonly _tag: "Denied"; readonly detail: string }
+  | { readonly _tag: "Unbound" }
+  | { readonly _tag: "Offline"; readonly detail: string }
+  | { readonly _tag: "NoAnswer" }
+  | { readonly _tag: "Broken"; readonly cause: Cause.Cause<never> };
+
 /** The loader for `expected`; `layer` passes this build's own. Exported for tests. */
-export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectation) {
+export const makeLoader = Effect.fnUntraced(function* (
+  expected: AddonExpectation,
+  options: LoaderOptions = {},
+) {
+  const switchDeadline = options.switchDeadline ?? SWITCH_DEADLINE;
+  const cacheCleanupDeadline = options.cacheCleanupDeadline ?? CACHE_CLEANUP_DEADLINE;
+  const cacheLockDeadline = options.cacheLockDeadline ?? CACHE_LOCK_DEADLINE;
+  const resolveDeadline = options.resolveDeadline ?? RESOLVE_DEADLINE;
+  const decisionDeadline = options.decisionDeadline ?? DECISION_DEADLINE;
+  const bindingDeadline = options.bindingDeadline ?? BINDING_DEADLINE;
+  const installDeadline = options.installDeadline ?? INSTALL_DEADLINE;
+  const millis = (duration: Duration.Input) =>
+    Duration.toMillis(Duration.fromInputUnsafe(duration));
+  const bindingDeadlineMillis = millis(bindingDeadline);
+  const leaseTtl = millis(options.leaseTtl ?? LEASE_TTL);
+  // A lease is renewed before it runs out, with time to retry an outage on the way.
+  const renewEvery = Math.min(millis(RECHECK_EVERY), Math.floor((leaseTtl * 6) / 7));
+  const retryEvery = millis(RETRY_EVERY);
   const config = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const binding = yield* KevBinding.KevBinding;
   const host = yield* ServerExtensionHost.ServerExtensionHost;
-  const running = yield* Ref.make(Option.none<RunningAddon>());
+  const clock = yield* Clock.Clock;
+  const running = yield* Ref.make(Option.none<Omit<RunningAddon, "available">>());
+  const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
+    Option.getOrNull(left) === Option.getOrNull(right);
+
+  // ── Supervised work ─────────────────────────────────────────────────────────────────────────
+  // Work that must not hold a check (the host's switch, a cache removal, a read that may stall)
+  // runs on fibers of its own, each with a deadline. Shutdown interrupts whatever is still running
+  // and does not wait for it: a host or disk that hangs never holds the server's stop.
+  const detached = new Set<Fiber.Fiber<unknown, unknown>>();
+  let stopped = false;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      stopped = true;
+      for (const fiber of detached) fiber.interruptUnsafe();
+      detached.clear();
+    }),
+  );
+  const supervise = <A, E, R>(effect: Effect.Effect<A, E, R>, startImmediately = false) =>
+    Effect.forkDetach(effect, { startImmediately }).pipe(
+      Effect.tap((fiber) =>
+        Effect.sync(() => {
+          if (stopped) return fiber.interruptUnsafe();
+          detached.add(fiber);
+          fiber.addObserver(() => detached.delete(fiber));
+        }),
+      ),
+    );
+  /**
+   * Runs `effect` on a supervised fiber and gives its exit if it ends within `deadline`; None
+   * otherwise, the fiber then interrupted but never waited for: something Node cannot stop (a
+   * filesystem call, a finalizer) holds nothing past the deadline.
+   */
+  const within = Effect.fn("AddonLoader.within")(function* <A, E>(
+    effect: Effect.Effect<A, E>,
+    deadline: Duration.Input,
+  ) {
+    // Started at once: work that ends without waiting (a binding read) ends before any deadline.
+    const fiber = yield* supervise(effect, true);
+    const done = fiber.pollUnsafe();
+    if (done !== undefined) return Option.some(done);
+    const exit = yield* Fiber.await(fiber).pipe(
+      Effect.timeoutOption(deadline),
+      // Cancelled, it stops the work too, again without waiting for it.
+      Effect.onInterrupt(() => Effect.sync(() => fiber.interruptUnsafe())),
+    );
+    if (Option.isNone(exit)) fiber.interruptUnsafe();
+    return exit;
+  });
+  /** `within` on a supervised fiber of its own: cancelling the caller stops neither the work nor its deadline. */
+  const detachedWithin = <A, E>(effect: Effect.Effect<A, E>, deadline: Duration.Input) =>
+    supervise(within(effect, deadline)).pipe(Effect.flatMap(Fiber.join));
+  /**
+   * The account and generation (`KevBinding.snapshot`) within `bindingDeadline`; None without an
+   * answer. One read at a time: later callers wait on it, and past its deadline get None at once.
+   * Use `observeBinding`, which acts on the answer.
+   */
+  type BindingRead = {
+    readonly account: Option.Option<string>;
+    readonly generation: number;
+    readonly expiresAt?: number | null;
+  };
+  let bindingRead: {
+    readonly fiber: Fiber.Fiber<BindingRead, unknown>;
+    readonly startedAt: number;
+  } | null = null;
+  const readBinding = Effect.gen(function* () {
+    const at = yield* Clock.currentTimeMillis;
+    let read = bindingRead;
+    if (read === null || read.fiber.pollUnsafe() !== undefined) {
+      // Started at once: a read that ends without waiting ends before any deadline.
+      read = { fiber: yield* supervise(binding.snapshot, true), startedAt: at };
+      bindingRead = read;
+    }
+    const fiber = read.fiber;
+    const done = fiber.pollUnsafe();
+    const left = read.startedAt + bindingDeadlineMillis - at;
+    const exit =
+      done !== undefined
+        ? Option.some(done)
+        : left <= 0
+          ? Option.none<Exit.Exit<BindingRead, unknown>>()
+          : yield* Fiber.await(fiber).pipe(Effect.timeoutOption(Duration.millis(left)));
+    if (Option.isNone(exit)) {
+      fiber.interruptUnsafe();
+      return Option.none<BindingRead>();
+    }
+    return Exit.isSuccess(exit.value) ? Option.some(exit.value.value) : Option.none<BindingRead>();
+  });
+
+  // When the next decision is due, and the account the last check read.
+  let nextDecisionAt = 0;
+  let checkedFor = Option.none<string>();
+  // The lease was revoked for another account: the next tick checks, even if it changed back since.
+  let rebound = false;
+  // Every write of the binding `KevBinding` told of (`onAccountChange`), counted as it is told: an
+  // answer TruSphere gave while one came is never granted (see `grant`).
+  let bindingWrites = 0;
+
+  // ── The authorizer: a lease, apart from all disk and cache work ─────────────────────────────
+  // Work serves only while a positive decision for the account bound now holds, until it runs out.
+  // Every other state is off. Nothing here takes the cache's lock or waits for the host.
+  const authorization = yield* Ref.make<Authorization>({
+    lease: null,
+    serving: null,
+    epoch: 0,
+    switches: 0,
+  });
+  const liveLease = (now: Authorization, at: number) =>
+    now.lease !== null && at < now.lease.expiresAt ? now.lease : null;
+  const current = Effect.zipWith(Ref.get(authorization), Clock.currentTimeMillis, (now, at) => ({
+    now,
+    lease: liveLease(now, at),
+  }));
+  const entry: GateEntry = Effect.map(current, ({ now, lease }) =>
+    lease !== null && now.serving !== null && now.serving.generation === lease.generation
+      ? now.serving.shut
+      : null,
+  );
+  const isOpen = Effect.map(entry, (signal) => signal !== null);
+  // The lease generation the next registration belongs to: set before the host is asked to
+  // register, read by the registration as it starts (see `gateRegistration`).
+  let registeringFor = 0;
+  const gate: Gate = {
+    entry,
+    claim: () => registeringFor,
+    holds: (generation) =>
+      Effect.map(current, ({ lease }) => lease !== null && lease.generation === generation),
+    account: (generation) =>
+      Effect.map(current, ({ lease }) =>
+        lease !== null && lease.generation === generation ? lease.account : null,
+      ),
+  };
+  /**
+   * The gate as the registry reads it, at every call and with no fiber running (see
+   * `setExtensionAvailabilityGate`): a live lease and a registration the host confirmed for it.
+   * What the environment advertises follows this, whatever the host's own flag says.
+   */
+  const openNow = () => {
+    const now = Ref.getUnsafe(authorization);
+    const lease = liveLease(now, clock.currentTimeMillisUnsafe());
+    return lease !== null && now.serving !== null && now.serving.generation === lease.generation;
+  };
+  let gatesRegistry = false;
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      if (gatesRegistry) setExtensionAvailabilityGate(() => false);
+    }),
+  );
+  // Whenever the gate shuts, and as it opens (`openGate`), sockets are told (`host.announce`), so a
+  // client that connected meanwhile reconnects and reads the capabilities as they are now.
+  const signal = (shut: Deferred.Deferred<void> | undefined) =>
+    shut === undefined
+      ? Effect.void
+      : Deferred.succeed(shut, undefined).pipe(Effect.andThen(host.announce));
+  /** Stops serving without touching the lease: what began while it served is stopped. */
+  const stopServing = Effect.uninterruptible(
+    Ref.modify(
+      authorization,
+      (now) => [now.serving?.shut, { ...now, serving: null }] as const,
+    ).pipe(Effect.flatMap(signal)),
+  );
+
+  // The host: what it last confirmed (its registration off, or on, and for which lease
+  // generation); "unknown" while a switch failed, was cut short or is unanswered. Nothing reopens
+  // until it has confirmed the last registration off.
+  const hostState = yield* Ref.make<"off" | "on" | "unknown">("off");
+  let hostGeneration = 0;
+  // `switches` as it was when the host last confirmed a registration on.
+  let confirmedSwitches = 0;
+  // A late switch end, to put right at the next tick.
+  let recoverSoon = false;
+  // Each switch has its own number. One that ends after a later one began (it ran past its
+  // deadline and was retired) may have changed the host after that one's answer: it stops Work
+  // serving, leaves the host unconfirmed and moves `switches` on, voiding any answer or gate
+  // opening that was pending as it ended; the next tick asks the host again.
+  let switchId = 0;
+  const endedLate = (available: boolean) =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        recoverSoon = true;
+        yield* Ref.set(hostState, "unknown");
+        const shut = yield* Ref.modify(
+          authorization,
+          (now) =>
+            [now.serving?.shut, { ...now, serving: null, switches: now.switches + 1 }] as const,
+        );
+        yield* signal(shut);
+        yield* Effect.logWarning(
+          "an earlier switch of the add-on host ended late; it stays off until asked again",
+          { available },
+        );
+      }),
+    );
+
+  /**
+   * The host's answer to a switch within the deadline; None when it gave none in time, or a late
+   * switch end came while it waited. A switch past its deadline is interrupted and retired; the
+   * next one goes ahead once the host answers. While `MAX_RETIRED_SWITCHES` retired ones are still
+   * running, none is started: the host is hung, and the add-on stays off until one of them ends.
+   */
+  const retiredSwitches = new Set<Fiber.Fiber<unknown, unknown>>();
+  const askHost = Effect.fn("AddonLoader.askHost")(function* (available: boolean) {
+    if (retiredSwitches.size >= MAX_RETIRED_SWITCHES) {
+      yield* Effect.logWarning(
+        "the add-on host has not ended its earlier switches; not asking it",
+        {
+          pending: retiredSwitches.size,
+        },
+      );
+      return Option.none<Exit.Exit<boolean>>();
+    }
+    const id = ++switchId;
+    const switchesBefore = (yield* Ref.get(authorization)).switches;
+    const fiber = yield* supervise(
+      host
+        .setAvailable(available)
+        .pipe(Effect.onExit(() => (id === switchId ? Effect.void : endedLate(available)))),
+    );
+    const answer = yield* Fiber.await(fiber).pipe(Effect.timeoutOption(switchDeadline));
+    if (Option.isNone(answer)) {
+      if (id === switchId) switchId += 1;
+      fiber.interruptUnsafe();
+      if (fiber.pollUnsafe() === undefined) {
+        retiredSwitches.add(fiber);
+        fiber.addObserver(() => retiredSwitches.delete(fiber));
+      }
+    }
+    if ((yield* Ref.get(authorization)).switches !== switchesBefore) {
+      return Option.none<Exit.Exit<boolean>>();
+    }
+    return answer;
+  });
+  const unconfirmed = (answer: Option.Option<Exit.Exit<boolean>>) =>
+    Option.match(answer, {
+      onNone: () => "no answer in time",
+      onSome: (exit) =>
+        Exit.isSuccess(exit) ? `answered ${String(exit.value)}` : Cause.pretty(exit.cause),
+    });
+
+  /**
+   * Makes the host and gate match the lease, one at a time, every wait bounded. No lease: stop
+   * serving, then the host drops its registration. A lease: the host is confirmed off unless its
+   * registration is this generation's, then registers afresh; the gate opens last (`openGate`).
+   */
+  const switchLock = yield* Semaphore.make(1);
+  let detachPending = false;
+  const reconcile: Effect.Effect<void> = switchLock.withPermit(
+    Effect.gen(function* () {
+      detachPending = false;
+      recoverSoon = false;
+      const installed = Option.isSome(yield* Ref.get(running));
+      const { lease } = yield* current;
+      if (lease === null || !installed) {
+        yield* stopServing;
+        if (!installed || (yield* Ref.get(hostState)) === "off") return;
+        yield* Ref.set(hostState, "unknown");
+        const answer = yield* askHost(false);
+        if (Option.isSome(answer) && Exit.isSuccess(answer.value) && !answer.value.value) {
+          return yield* Ref.set(hostState, "off");
+        }
+        return yield* Effect.logError("the add-on host did not confirm it off; it stays off", {
+          answer: unconfirmed(answer),
+        });
+      }
+      const state = yield* Ref.get(hostState);
+      if (state === "on" && hostGeneration === lease.generation) {
+        if (!(yield* isOpen)) yield* openGate(lease, confirmedSwitches);
+        return;
+      }
+      yield* stopServing;
+      if (state !== "off") {
+        yield* Ref.set(hostState, "unknown");
+        const answer = yield* askHost(false);
+        if (!(Option.isSome(answer) && Exit.isSuccess(answer.value) && !answer.value.value)) {
+          return yield* Effect.logError(
+            "the add-on's last registration is not confirmed off; it stays off",
+            { answer: unconfirmed(answer) },
+          );
+        }
+        yield* Ref.set(hostState, "off");
+      }
+      const switches = (yield* Ref.get(authorization)).switches;
+      registeringFor = lease.generation;
+      yield* Ref.set(hostState, "unknown");
+      const answer = yield* askHost(true);
+      if (Option.isSome(answer) && Exit.isSuccess(answer.value)) {
+        yield* Ref.set(hostState, answer.value.value ? "on" : "off");
+        if (answer.value.value) {
+          hostGeneration = lease.generation;
+          confirmedSwitches = switches;
+          yield* openGate(lease, switches);
+        }
+        return;
+      }
+      yield* Effect.logError("the add-on host did not switch it on; it stays off", {
+        answer: unconfirmed(answer),
+      });
+    }),
+  );
+  /** Runs `reconcile` on a fiber of its own, apart from any check or cache work. */
+  const detachSoon = Effect.suspend(() => {
+    if (detachPending) return Effect.void;
+    detachPending = true;
+    return supervise(
+      reconcile.pipe(
+        recoverUnlessInterrupted((cause) =>
+          Effect.logError("the add-on host could not be switched", { cause }),
+        ),
+      ),
+    ).pipe(Effect.asVoid);
+  });
+
+  /**
+   * Ends the lease, and with it Work serving and every registration's context, in one step. With
+   * `detach`, the host is then asked to drop its registration on a fiber of its own.
+   */
+  const revoke = (reason: string, detach = true) =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        const { had, shut } = yield* Ref.modify(authorization, (now) => {
+          const had = now.lease !== null || now.serving !== null;
+          return [
+            { had, shut: now.serving?.shut },
+            had ? { ...now, lease: null, serving: null, epoch: now.epoch + 1 } : now,
+          ] as const;
+        });
+        yield* signal(shut);
+        if (had) yield* Effect.logInfo("the add-on's authorization ended; it is off", { reason });
+      }),
+    ).pipe(Effect.andThen(detach ? detachSoon : Effect.void));
+
+  /**
+   * Reads the binding (`readBinding`) and acts on it, wherever it is read: no answer in time revokes
+   * the lease, and so does another account than the lease's. Every read of the binding goes
+   * through here.
+   */
+  const observeBinding = Effect.gen(function* () {
+    const bound = yield* readBinding;
+    if (Option.isNone(bound)) {
+      nextDecisionAt = Math.min(nextDecisionAt, (yield* Clock.currentTimeMillis) + retryEvery);
+      yield* revoke("the binding could not be read in time");
+      return bound;
+    }
+    const { lease } = yield* current;
+    if (lease !== null && !sameAccount(bound.value.account, Option.some(lease.account))) {
+      rebound = true;
+      yield* revoke("another account is bound");
+    }
+    return bound;
+  });
+
+  /**
+   * A lease for `account`: renewed if one for it still holds, else a fresh generation. It ends by
+   * `bindingExpiresAt`, when the binding that authorizes it runs out. Null, and nothing changed,
+   * when `KevBinding` told of a write of the binding since `writes` was counted (when the check that
+   * asked began): that answer may be for a binding that is no longer the one.
+   */
+  const grant = Effect.fn("AddonLoader.grant")(function* (
+    account: string,
+    writes: number,
+    bindingExpiresAt: number | null | undefined,
+  ) {
+    const at = yield* Clock.currentTimeMillis;
+    const expiresAt = Math.min(at + leaseTtl, bindingExpiresAt ?? Number.POSITIVE_INFINITY);
+    const granted = yield* Ref.modify(authorization, (now) => {
+      if (bindingWrites !== writes) return [null, now] as const;
+      const live = liveLease(now, at);
+      if (live !== null && live.account === account) {
+        const renewed: Lease = { ...live, expiresAt };
+        return [
+          { lease: renewed, shut: undefined },
+          { ...now, lease: renewed },
+        ] as const;
+      }
+      const fresh: Lease = { account, generation: now.epoch + 1, expiresAt };
+      return [
+        { lease: fresh, shut: now.serving?.shut },
+        { ...now, lease: fresh, serving: null, epoch: fresh.generation },
+      ] as const;
+    });
+    if (granted === null) return null;
+    const { lease, shut } = granted;
+    yield* signal(shut);
+    yield* endsAt(lease, at);
+    return lease;
+  });
+
+  // A lease runs out on its own: the gate compares the clock at every call, and this tells the host.
+  const endsAt = (lease: Lease, at: number) =>
+    supervise(
+      Effect.sleep(Duration.millis(Math.max(0, lease.expiresAt - at))).pipe(
+        Effect.andThen(Ref.get(authorization)),
+        Effect.flatMap((now) =>
+          now.lease?.generation === lease.generation && now.lease.expiresAt === lease.expiresAt
+            ? revoke("the lease ran out without a fresh decision")
+            : Effect.void,
+        ),
+      ),
+    );
+
+  /** Ends `lease` by `expiresAt` if it would outlast it. */
+  const shorten = Effect.fn("AddonLoader.shorten")(function* (lease: Lease, expiresAt: number) {
+    const at = yield* Clock.currentTimeMillis;
+    const shortened = yield* Ref.modify(authorization, (now) => {
+      if (now.lease?.generation !== lease.generation || now.lease.expiresAt <= expiresAt) {
+        return [null, now] as const;
+      }
+      const next: Lease = { ...now.lease, expiresAt };
+      return [next, { ...now, lease: next }] as const;
+    });
+    if (shortened !== null) yield* endsAt(shortened, at);
+  });
+
+  /**
+   * Opens the gate for `lease`, in one step that checks the lease is still that generation, for
+   * that account, not run out, and that no late switch end came since `switches` was read (when
+   * the host was asked): any change meanwhile voids the opening. The binding is read just before,
+   * within its deadline; another account, or no answer, revokes. Whether it opened.
+   */
+  const openGate = Effect.fn("AddonLoader.openGate")(function* (lease: Lease, switches: number) {
+    const bound = yield* observeBinding;
+    if (Option.isNone(bound)) return false;
+    if (!sameAccount(bound.value.account, Option.some(lease.account))) {
+      yield* revoke("another account is bound");
+      return false;
+    }
+    const at = yield* Clock.currentTimeMillis;
+    const shut = yield* Deferred.make<void>();
+    const opened = yield* Ref.modify(
+      authorization,
+      (now): readonly [false | "already" | "opened", Authorization] => {
+        const live = liveLease(now, at);
+        if (
+          live === null ||
+          live.generation !== lease.generation ||
+          live.account !== lease.account ||
+          now.switches !== switches
+        ) {
+          return [false, now] as const;
+        }
+        if (now.serving?.generation === lease.generation) return ["already", now] as const;
+        return ["opened", { ...now, serving: { generation: lease.generation, shut } }] as const;
+      },
+    );
+    if (opened === false) {
+      yield* Effect.logInfo("the authorization or the host changed as it switched; it stays off");
+      return false;
+    }
+    // A socket that connected while the host registered the add-on saw it off: tell it.
+    if (opened === "opened") yield* host.announce;
+    return true;
+  });
+
+  // ── Supply: the cache and the download ──────────────────────────────────────────────────────
+  // They make the add-on available to run, never keep it on: a stall here only delays it.
   const services = yield* Effect.context<
     | WorkUpdateToken.WorkUpdateToken
     | HttpClient.HttpClient
@@ -957,168 +1767,571 @@ export const makeLoader = Effect.fnUntraced(function* (expected: AddonExpectatio
     | ServerExtensionHost.ServerExtensionHost
   >();
   const root = path.join(config.stateDir, "addons", expected.id);
-  // One writer at a time: a recheck never races the first load over the cache.
-  const lock = yield* Semaphore.make(1);
-  const lastCheck = yield* Ref.make<{
-    readonly account: Option.Option<string>;
-    readonly at: number;
-  }>({ account: Option.none(), at: 0 });
-  // A refusal whose cache cleanup failed: retried at every check until it succeeds.
-  const revokePending = yield* Ref.make(false);
-  // TruSphere refused access in this process. Only a fresh grant from TruSphere (an add-on from
-  // the channel) lifts it: an outage falling back to a cache the cleanup could not remove must
-  // never bring back what was refused.
-  const revoked = yield* Ref.make(false);
+  // One decision at a time.
+  const checkLock = yield* Semaphore.make(1);
+  // The cache's own lock: a refusal moves the cache aside under it, so a removal that outlived
+  // the check that started it never meets a fresh download. A stalled disk can hold it for good,
+  // so it is waited for at most `cacheLockDeadline` (see `withCacheLock`).
+  const cacheLock = yield* Semaphore.make(1);
+  // Node cannot stop a filesystem call it began: interrupted, Effect's call ends at once while
+  // Node's goes on. Under the cache's lock, the calls that change the cache run uninterruptibly,
+  // so a holder cut short keeps the lock until Node's call has settled; the caller's wait is
+  // bounded apart (`within`), never by stopping the holder.
+  const realFs = Context.get(services, FileSystem.FileSystem);
+  const settledFs: FileSystem.FileSystem = {
+    ...realFs,
+    rename: (from, to) => Effect.uninterruptible(realFs.rename(from, to)),
+    remove: (file, removeOptions) => Effect.uninterruptible(realFs.remove(file, removeOptions)),
+    writeFile: (file, data, writeOptions) =>
+      Effect.uninterruptible(realFs.writeFile(file, data, writeOptions)),
+    makeDirectory: (dir, makeOptions) =>
+      Effect.uninterruptible(realFs.makeDirectory(dir, makeOptions)),
+  };
+  const withCacheLock = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        // Taken on a fiber of its own, so giving up never leaves a permit taken at that moment.
+        // Started at once: a free lock is taken before any deadline can pass.
+        const taking = yield* restore(
+          Effect.forkDetach(cacheLock.take(1), { startImmediately: true }),
+        );
+        const taken = yield* restore(
+          Fiber.await(taking).pipe(Effect.timeoutOption(cacheLockDeadline)),
+        ).pipe(Effect.exit);
+        if (
+          Exit.isSuccess(taken) &&
+          Option.isSome(taken.value) &&
+          Exit.isSuccess(taken.value.value)
+        ) {
+          return yield* restore(
+            Effect.provideService(effect, FileSystem.FileSystem, settledFs),
+          ).pipe(Effect.ensuring(cacheLock.release(1)));
+        }
+        taking.interruptUnsafe();
+        yield* Effect.forkDetach(
+          Fiber.await(taking).pipe(
+            Effect.flatMap((exit) => (Exit.isSuccess(exit) ? cacheLock.release(1) : Effect.void)),
+          ),
+        );
+        if (Exit.isFailure(taken)) return yield* Effect.failCause(taken.cause);
+        return yield* cacheError("the add-on cache is still held by a stalled operation");
+      }),
+    );
 
-  const setAvailable = Effect.fn("AddonLoader.setAvailable")(function* (available: boolean) {
-    const current = yield* Ref.get(running);
-    if (Option.isNone(current) || current.value.available === available) return;
-    const now = yield* host.setAvailable(available);
-    yield* Ref.set(running, Option.some({ ...current.value, available: now }));
+  // What refusals still owe moving aside: everything (a refusal not yet carried out), and each
+  // name an attempt could not move. Kept per entry until moved, whatever is granted since; only
+  // the app version a live lease granted again (and the state file's account) is left out.
+  let owed: { readonly all: boolean; readonly entries: ReadonlySet<string> } = {
+    all: false,
+    entries: new Set(),
+  };
+  let oweRound = 0;
+  const oweAll = Effect.sync(() => {
+    owed = { all: true, entries: owed.entries };
+    oweRound += 1;
+  });
+  /**
+   * A refusal's step under the cache's lock: what is owed moved aside (see
+   * `quarantineAddonCache`), on its own fiber, stopped at `cacheCleanupDeadline` and never waited
+   * on past it. Cancelling the check stops neither the step nor its deadline.
+   */
+  const quarantine = Effect.gen(function* () {
+    if (!owed.all && owed.entries.size === 0) return;
+    const round = oweRound;
+    const { lease } = yield* current;
+    const scope: QuarantineScope = {
+      entries: owed.all ? "all" : owed.entries,
+      ...(lease === null ? {} : { keep: expected.truhubVersion }),
+      clearAccount: lease === null,
+    };
+    const exit = yield* detachedWithin(
+      withCacheLock(quarantineAddonCache(root, scope)).pipe(Effect.provideContext(services)),
+      cacheCleanupDeadline,
+    );
+    if (Option.isSome(exit) && Exit.isSuccess(exit.value)) {
+      const failed = exit.value.value;
+      owed =
+        round === oweRound
+          ? { all: false, entries: new Set(failed) }
+          : { all: true, entries: new Set([...owed.entries, ...failed]) };
+      if (failed.length === 0) return;
+      return yield* Effect.logError("part of the refused cache could not be moved aside; owed", {
+        entries: failed,
+      });
+    }
+    yield* Effect.logError("the add-on's cache could not be moved aside; it stays off", {
+      cause: Option.match(exit, {
+        onNone: () => "ran out of time",
+        onSome: (ended) => (Exit.isFailure(ended) ? Cause.pretty(ended.cause) : ""),
+      }),
+    });
   });
 
-  const revoke = revokeAddonCache(root).pipe(
-    Effect.andThen(Ref.set(revokePending, false)),
-    Effect.catchCause((cause) =>
-      Ref.set(revokePending, true).pipe(
-        Effect.andThen(
-          Effect.logError("the add-on's cache could not be removed; it stays off", { cause }),
-        ),
+  /**
+   * Deletes what refusals moved aside, at every check until none is left, whatever was granted
+   * since: a deletion that keeps failing is never forgotten. One at a time, on its own fiber with
+   * `cacheCleanupDeadline`; a check while one still runs leaves it to finish.
+   */
+  let purging = false;
+  const purge = Effect.gen(function* () {
+    if (purging) return;
+    purging = true;
+    const exit = yield* detachedWithin(
+      purgeRevoked(root).pipe(
+        Effect.provideContext(services),
+        Effect.ensuring(Effect.sync(() => (purging = false))),
       ),
-    ),
-  );
-
-  const sameAccount = (left: Option.Option<string>, right: Option.Option<string>) =>
-    Option.getOrNull(left) === Option.getOrNull(right);
-
-  const check = lock
-    .withPermit(
-      Effect.gen(function* () {
-        if (isBuildExtension()) return;
-        if (expected.publicKey === "") {
-          yield* Effect.logDebug("this build has no add-on key; it runs without an add-on");
-          return;
-        }
-        const account = yield* binding.account;
-        const previous = yield* Ref.get(lastCheck);
-        yield* Ref.set(lastCheck, { account, at: yield* Clock.currentTimeMillis });
-        // Another person, or none: off before asking again, so nothing runs for the wrong person.
-        if (!sameAccount(account, previous.account)) yield* setAvailable(false);
-        if (yield* Ref.get(revokePending)) yield* revoke;
-        // An answer is for the binding it was asked with; a change meanwhile voids a grant.
-        const stillBound = Effect.map(binding.account, (now) => sameAccount(now, account));
-        const resolution = yield* resolveAddon({
-          expected,
-          root,
-          account,
-          channel: liveChannel(expected.truhubVersion).pipe(Effect.provideContext(services)),
-          stillBound,
-        });
-        if (resolution._tag === "Denied") {
-          // A refusal counts even if another person bound meanwhile: the refused account's cache
-          // goes. Off first, in memory, whatever the disk does next.
-          yield* Ref.set(revoked, true);
-          yield* setAvailable(false);
-          yield* revoke;
-          return;
-        }
-        if (!(yield* stillBound)) {
-          yield* setAvailable(false);
-          yield* Effect.logInfo("the binding changed during the add-on check; it stays off");
-          return;
-        }
-        switch (resolution._tag) {
-          case "Unbound":
-            yield* setAvailable(false);
-            return;
-          case "None":
-            return;
-          case "Loaded":
-            break;
-        }
-        const { addon, source } = resolution;
-        if (source === "cache" && (yield* Ref.get(revoked))) {
-          yield* Effect.logInfo(
-            "access was refused; the cached add-on stays off until TruSphere grants it",
-          );
-          return;
-        }
-        if (source === "channel") {
-          // A fresh grant: what an earlier refusal left to clean up no longer applies.
-          yield* Ref.set(revoked, false);
-          yield* Ref.set(revokePending, false);
-        }
-        const current = yield* Ref.get(running);
-        if (Option.isSome(current)) {
-          yield* setAvailable(true);
-          if (!(yield* stillBound)) {
-            yield* setAvailable(false);
-            yield* Effect.logInfo("the binding changed while the add-on came back; it stays off");
-            return;
-          }
-          if (current.value.manifestSha256 !== addon.manifestSha256) {
-            yield* Effect.logInfo("a newer add-on is cached; it runs from the next start", {
-              addonVersion: addon.manifest.addonVersion,
-            });
-          }
-          return;
-        }
-        if (!(yield* activateAddon(addon))) return;
-        const file = (name: string) => addon.files.get(name) ?? new Uint8Array();
-        yield* Ref.set(
-          running,
-          Option.some({
-            manifest: addon.manifest,
-            source,
-            manifestSha256: addon.manifestSha256,
-            available: true,
-            webFiles: {
-              [ADDON_MANIFEST_FILE]: addon.manifestBytes,
-              [ADDON_SIGNATURE_FILE]: addon.signature,
-              "web.js": file("web.js"),
-              "web.css": file("web.css"),
-            },
-          }),
-        );
-        if (!(yield* stillBound)) {
-          yield* setAvailable(false);
-          yield* Effect.logInfo("the binding changed while the add-on installed; it stays off");
-          return;
-        }
-        yield* Effect.logInfo("the add-on is running", {
-          extension: addon.manifest.id,
-          addonVersion: addon.manifest.addonVersion,
-          source,
-        });
+      cacheCleanupDeadline,
+    );
+    if (Option.isSome(exit) && Exit.isSuccess(exit.value)) return;
+    yield* Effect.logError("what a refusal moved aside could not be deleted; tried again later", {
+      cause: Option.match(exit, {
+        onNone: () => "ran out of time",
+        onSome: (ended) => (Exit.isFailure(ended) ? Cause.pretty(ended.cause) : ""),
       }),
-    )
-    .pipe(
-      Effect.provideContext(services),
-      Effect.catchCause((cause) =>
-        Effect.logError("the add-on could not be checked; nothing changed", { cause }),
+    });
+  });
+
+  /** A refusal: the lease ends at once; the host and the cache follow, side by side. */
+  const refuse = (reason: string) =>
+    Effect.uninterruptible(revoke(reason, false).pipe(Effect.andThen(oweAll))).pipe(
+      Effect.andThen(
+        Effect.all([reconcile, quarantine.pipe(Effect.andThen(purge))], {
+          concurrency: "unbounded",
+          discard: true,
+        }),
       ),
     );
 
-  const first = lock
-    .withPermit(pruneCache(root).pipe(Effect.provideContext(services), Effect.ignore))
+  /**
+   * TruSphere's decision for `account`, bounded by `decisionDeadline`. The feed token, and any token
+   * asked for again later, is signed only as `account` (`SignedHttpClient.SigningAccount`): with
+   * anyone else bound by then, the credential signs nothing and the answer is "unbound".
+   */
+  const decide = Effect.fn("AddonLoader.decide")(function* (account: string) {
+    const ended = yield* within(
+      liveChannel(expected.truhubVersion).pipe(
+        Effect.flatMap((fetch) =>
+          fetch(ADDON_MANIFEST_FILE).pipe(
+            Effect.map((manifest): Decision => ({
+              _tag: "Granted",
+              fetch,
+              manifest: Option.some(manifest),
+            })),
+            // Nothing published for this version is no refusal: the grant stands, and the cache
+            // may supply it.
+            Effect.catchIf(
+              (failure) => failure.kind === "not-published",
+              () => Effect.succeed<Decision>({ _tag: "Granted", fetch, manifest: Option.none() }),
+            ),
+          ),
+        ),
+        Effect.catch((failure) =>
+          Effect.succeed<Decision>(
+            failure.kind === "denied"
+              ? { _tag: "Denied", detail: failure.detail }
+              : failure.kind === "unbound"
+                ? { _tag: "Unbound" }
+                : { _tag: "Offline", detail: failure.detail },
+          ),
+        ),
+        Effect.provideContext(services),
+        Effect.provideService(SignedHttpClient.SigningAccount, account),
+      ),
+      decisionDeadline,
+    );
+    if (Option.isNone(ended)) return { _tag: "NoAnswer" } as Decision;
+    if (Exit.isFailure(ended.value))
+      return { _tag: "Broken", cause: ended.value.cause } as Decision;
+    return ended.value.value;
+  });
+
+  /**
+   * Makes the add-on available for `account`'s live lease: the channel's copy through the
+   * decision's grant (cached for next time), else the cache's. Bounded by `resolveDeadline` on a
+   * fiber of its own, one at a time: a supply still stalled leaves the next to wait its turn.
+   * Installs it the first time. Never turns anything on itself: `reconcile` does, from the lease.
+   */
+  let supplying = false;
+  /**
+   * The first install, one at a time. One given up on that the host still completes is not
+   * trusted: recorded, the host's state unknown, `reconcile` asks it off, then on. The host's
+   * `installedLater` says it installed: the interrupted install's own fiber ends interrupted.
+   */
+  interface InstallAttempt {
+    abandoned: boolean;
+    installed: boolean;
+    readonly record: Effect.Effect<void>;
+  }
+  let installing = false;
+  let installAttempt: InstallAttempt | null = null;
+  const lateInstall = (attempt: InstallAttempt) =>
+    Effect.uninterruptible(
+      Effect.gen(function* () {
+        if (installAttempt !== attempt) return;
+        installAttempt = null;
+        yield* attempt.record;
+        yield* Ref.set(hostState, "unknown");
+        recoverSoon = true;
+        yield* Effect.logWarning(
+          "the add-on's first install ended after its deadline; asking again",
+        );
+        yield* detachSoon;
+      }),
+    );
+  let watchingInstall = false;
+  const watchInstalls = Effect.suspend(() => {
+    if (watchingInstall) return Effect.void;
+    watchingInstall = true;
+    return supervise(
+      host.installedLater.pipe(
+        Effect.andThen(
+          Effect.suspend(() => {
+            const attempt = installAttempt;
+            if (attempt === null) return Effect.void;
+            attempt.installed = true;
+            return attempt.abandoned ? lateInstall(attempt) : Effect.void;
+          }),
+        ),
+      ),
+    ).pipe(Effect.asVoid);
+  });
+  const supply = Effect.fn("AddonLoader.supply")(function* (
+    account: string,
+    decision: Extract<Decision, { readonly _tag: "Granted" | "Offline" }>,
+  ) {
+    const { lease } = yield* current;
+    if (lease === null || lease.account !== account) return;
+    // An outage only matters to an add-on not yet running, which the cache may then supply.
+    if (decision._tag === "Offline" && Option.isSome(yield* Ref.get(running))) return;
+    if (supplying) {
+      return yield* Effect.logInfo("the add-on is still being supplied; not again meanwhile");
+    }
+    supplying = true;
+    const channel =
+      decision._tag === "Granted"
+        ? Effect.succeed<AddonFetch>((file) =>
+            file === ADDON_MANIFEST_FILE && Option.isSome(decision.manifest)
+              ? Effect.succeed(decision.manifest.value)
+              : decision.fetch(file),
+          )
+        : Effect.fail(new AddonFetchFailure({ kind: "offline", detail: decision.detail }));
+    const resolved = yield* within(
+      withCacheLock(
+        resolveAddon({
+          expected,
+          root,
+          account: Option.some(account),
+          channel,
+          // An answer is for the binding it was asked with; a change meanwhile voids it.
+          stillBound: Effect.map(
+            observeBinding,
+            (now) => Option.isSome(now) && sameAccount(now.value.account, Option.some(account)),
+          ),
+        }),
+      ).pipe(
+        Effect.provideContext(services),
+        Effect.ensuring(
+          Effect.sync(() => {
+            supplying = false;
+          }),
+        ),
+      ),
+      resolveDeadline,
+    );
+    // A supply that fails or runs out of time ends the check: nothing more changes until the next.
+    if (Option.isNone(resolved)) return yield* cacheError("supplying the add-on ran out of time");
+    if (Exit.isFailure(resolved.value)) return yield* Effect.failCause(resolved.value.cause);
+    const resolution = resolved.value.value;
+    switch (resolution._tag) {
+      case "Denied":
+        return yield* refuse("TruSphere refused a file of the add-on");
+      case "Unbound":
+        return yield* revoke("TruSphere does not know this server's account");
+      case "None":
+        return;
+      case "Loaded":
+        break;
+    }
+    const { addon, source } = resolution;
+    const installed = yield* Ref.get(running);
+    if (Option.isSome(installed)) {
+      if (installed.value.manifestSha256 !== addon.manifestSha256) {
+        yield* Effect.logInfo("a newer add-on is cached; it runs from the next start", {
+          addonVersion: addon.manifest.addonVersion,
+        });
+      }
+      return;
+    }
+    // The first install, for the lease that holds now; the gate opens only in `reconcile`.
+    const now = (yield* current).lease;
+    if (now === null || now.account !== account) return;
+    if (installing) {
+      return yield* Effect.logInfo("the add-on's first install is still under way");
+    }
+    const switches = (yield* Ref.get(authorization)).switches;
+    registeringFor = now.generation;
+    if (!gatesRegistry) {
+      gatesRegistry = true;
+      setExtensionAvailabilityGate(openNow);
+    }
+    const file = (name: string) => addon.files.get(name) ?? new Uint8Array();
+    const record = Ref.set(
+      running,
+      Option.some({
+        manifest: addon.manifest,
+        source,
+        manifestSha256: addon.manifestSha256,
+        webFiles: {
+          [ADDON_MANIFEST_FILE]: addon.manifestBytes,
+          [ADDON_SIGNATURE_FILE]: addon.signature,
+          "web.js": file("web.js"),
+          "web.css": file("web.css"),
+        },
+      }),
+    );
+    // The install runs on a fiber of its own and is waited for only `installDeadline`: a
+    // registration stuck on a write nothing can cut short holds neither this check nor shutdown.
+    const attempt: InstallAttempt = { abandoned: false, installed: false, record };
+    installAttempt = attempt;
+    yield* watchInstalls;
+    installing = true;
+    const ended = yield* within(
+      activateAddon(addon, gate).pipe(
+        Effect.provideContext(services),
+        Effect.ensuring(
+          Effect.sync(() => {
+            installing = false;
+          }),
+        ),
+      ),
+      installDeadline,
+    );
+    if (Option.isNone(ended) || Exit.isFailure(ended.value) || !ended.value.value) {
+      attempt.abandoned = true;
+      // The host may have installed it as the wait ended.
+      if (attempt.installed) return yield* lateInstall(attempt);
+      if (Option.isSome(ended) && Exit.isFailure(ended.value)) {
+        return yield* Effect.failCause(ended.value.cause);
+      }
+      if (Option.isSome(ended)) return;
+      return yield* Effect.logError("the add-on's first install did not end in time; it stays off");
+    }
+    installAttempt = null;
+    yield* Ref.set(hostState, "on");
+    hostGeneration = now.generation;
+    confirmedSwitches = switches;
+    yield* record;
+    yield* Effect.logInfo("the add-on is installed", {
+      extension: addon.manifest.id,
+      addonVersion: addon.manifest.addonVersion,
+      source,
+    });
+  });
+
+  // ── Checks ──────────────────────────────────────────────────────────────────────────────────
+
+  /**
+   * One check: the binding and TruSphere's decision (no cache lock, each with a deadline) set the
+   * lease; owed cache cleanup runs; then supply, then `reconcile` makes the host and gate match.
+   */
+  const check = Effect.gen(function* () {
+    if (isBuildExtension()) return;
+    if (expected.publicKey === "") {
+      yield* Effect.logDebug("this build has no add-on key; it runs without an add-on");
+      return;
+    }
+    const decided = yield* checkLock.withPermit(
+      Effect.gen(function* () {
+        // Another person, none, or no answer: off before asking again (`observeBinding`), so
+        // nothing runs for the wrong person. This check is the one a change asks for.
+        // Counted before the binding is read: a write told of after this voids the answer.
+        const writes = bindingWrites;
+        const bound = yield* observeBinding;
+        rebound = false;
+        const at = yield* Clock.currentTimeMillis;
+        if (Option.isNone(bound)) {
+          nextDecisionAt = at + retryEvery;
+          return null;
+        }
+        const account = bound.value.account;
+        const generation = bound.value.generation;
+        checkedFor = account;
+        // A switch the host never confirmed is asked again first.
+        if ((yield* Ref.get(hostState)) === "unknown") yield* reconcile;
+        yield* quarantine;
+        yield* purge;
+        if (Option.isNone(account)) {
+          nextDecisionAt = at + millis(RECHECK_EVERY);
+          yield* Effect.logInfo("no add-on: this server is not bound to a TruSphere account");
+          yield* revoke("no account is bound");
+          return null;
+        }
+        const decision = yield* decide(account.value);
+        // A write told of while it was asked keeps a check due, whatever the answer was.
+        const due = (later: number) => (bindingWrites === writes ? later : at);
+        switch (decision._tag) {
+          case "Granted": {
+            // An answer is for the binding it was asked with: any write of it meanwhile (its
+            // generation moved on) voids the answer, even one that bound the same account again.
+            const still = yield* observeBinding;
+            rebound = false;
+            if (!(Option.isSome(still) && sameAccount(still.value.account, account))) {
+              nextDecisionAt = Option.isNone(still) ? at + retryEvery : at;
+              yield* revoke("the binding changed while TruSphere was asked");
+              return null;
+            }
+            // The same account, written again meanwhile: no grant from this answer. A lease that
+            // holds for it stays (a write for anyone else revoked it as it was told); the next
+            // tick asks again.
+            const granted =
+              still.value.generation === generation
+                ? yield* grant(account.value, writes, still.value.expiresAt)
+                : null;
+            if (granted === null) {
+              nextDecisionAt = at;
+              yield* Effect.logInfo(
+                "the binding was written while TruSphere was asked; asking again",
+              );
+              return null;
+            }
+            // A lease that ends with its binding is asked for again as it ends.
+            nextDecisionAt = Math.min(at + renewEvery, granted.expiresAt);
+            return { account: account.value, decision };
+          }
+          case "Denied":
+            nextDecisionAt = due(at + millis(RECHECK_EVERY));
+            yield* Effect.logInfo("no add-on: this person has no access to it", {
+              detail: decision.detail,
+            });
+            yield* refuse("TruSphere refused access");
+            return "settled" as const;
+          case "Unbound":
+            nextDecisionAt = due(at + millis(RECHECK_EVERY));
+            yield* revoke("TruSphere does not know this server's account");
+            return null;
+          case "Offline":
+            // No renewal: a lease that holds runs out unless a later check gets a decision.
+            nextDecisionAt = due(at + retryEvery);
+            yield* Effect.logInfo("TruSphere could not be asked; the lease is not renewed", {
+              detail: decision.detail,
+            });
+            return { account: account.value, decision };
+          case "NoAnswer":
+            nextDecisionAt = due(at + retryEvery);
+            yield* revoke("TruSphere gave no answer in time");
+            return null;
+          case "Broken":
+            nextDecisionAt = due(at + retryEvery);
+            yield* revoke("asking TruSphere broke");
+            return yield* Effect.failCause(decision.cause);
+        }
+      }),
+    );
+    if (decided === "settled") return;
+    if (decided !== null) yield* supply(decided.account, decided.decision);
+    yield* reconcile;
+  }).pipe(
+    Effect.provideContext(services),
+    recoverUnlessInterrupted((cause) =>
+      Effect.logError("the add-on could not be checked; nothing changed", { cause }),
+    ),
+  );
+
+  // Startup tidying, on the same terms as a removal: a stalled disk never holds the first check.
+  const first = checkLock
+    .withPermit(
+      within(
+        withCacheLock(pruneCache(root)).pipe(
+          Effect.andThen(purgeRevoked(root)),
+          Effect.provideContext(services),
+        ),
+        cacheCleanupDeadline,
+      ),
+    )
     .pipe(Effect.andThen(check));
   const fiber = yield* Effect.forkScoped(first);
 
-  // Access is checked again every RECHECK_EVERY, and as soon as the binding changes or expires.
+  // Each minute: a check when one is due, or the binding changed; else the host is put right
+  // after a late switch end, asked off again while the lease is gone and it is not off, or asked
+  // on again while a lease holds for an installed add-on that is not serving (a switch on that did
+  // not take is retried here, not at the next decision).
   const tick = Effect.gen(function* () {
-    const previous = yield* Ref.get(lastCheck);
-    const account = yield* binding.account;
-    const now = yield* Clock.currentTimeMillis;
-    const changed = !sameAccount(account, previous.account);
-    if (changed || now - previous.at >= Duration.toMillis(RECHECK_EVERY)) yield* check;
+    const bound = yield* observeBinding;
+    const at = yield* Clock.currentTimeMillis;
+    const changed =
+      rebound || (Option.isSome(bound) && !sameAccount(bound.value.account, checkedFor));
+    if (changed || at >= nextDecisionAt) {
+      rebound = false;
+      return yield* check;
+    }
+    const { lease } = yield* current;
+    const installed = Option.isSome(yield* Ref.get(running));
+    if (
+      recoverSoon ||
+      (lease === null && (yield* Ref.get(hostState)) !== "off") ||
+      (lease !== null && installed && !(yield* isOpen))
+    ) {
+      yield* reconcile;
+    }
   });
+  // Each runs on a child fiber, so whatever ends one (an interruption raised inside it included)
+  // ends that check only; interrupting this loop, as shutdown does, stops it and the child.
+  const supervisedTick = Effect.forkChild(tick).pipe(
+    Effect.flatMap(Fiber.await),
+    Effect.flatMap((exit) =>
+      Exit.isFailure(exit)
+        ? Effect.logWarning("an add-on check ended early; the checks go on", {
+            cause: exit.cause,
+          })
+        : Effect.void,
+    ),
+  );
   yield* Fiber.await(fiber).pipe(
-    Effect.andThen(tick.pipe(Effect.repeat(Schedule.spaced(BINDING_POLL)))),
+    Effect.andThen(supervisedTick.pipe(Effect.repeat(Schedule.spaced(BINDING_POLL)))),
     Effect.forkScoped,
   );
 
+  // The binding is also watched apart from the checks, which a stalled host or disk can hold: a
+  // binding that cannot be read in time, or names another account than the lease's, revokes at
+  // the next poll whatever any check is doing. Only a check for the new account grants again.
+  const watch = Effect.asVoid(observeBinding);
+  yield* watch.pipe(Effect.repeat(Schedule.spaced(BINDING_POLL)), Effect.forkScoped);
+
+  // And as it is written: a binding stored for another account, forgotten, or written with an
+  // outcome not known (a write that failed partway, another TruSphere URL) revokes the lease before
+  // the write returns, with no poll between. Every write voids an answer still being asked for.
+  yield* binding.onAccountChange((next, expiresAt) =>
+    Effect.gen(function* () {
+      bindingWrites += 1;
+      const { lease } = yield* current;
+      if (lease === null) {
+        // No lease: any write, even of the account last checked (a reconnect after a transient
+        // "unbound"), asks again at the next tick instead of at the next decision, hours away.
+        // `checkedFor` is cleared too, so no stale account can hold that check back.
+        rebound = true;
+        checkedFor = Option.none();
+        return;
+      }
+      if (next === "unknown") {
+        rebound = true;
+        return yield* revoke("the binding was written and what it holds now is not known");
+      }
+      if (!sameAccount(next, Option.some(lease.account))) {
+        rebound = true;
+        return yield* revoke("another account was bound");
+      }
+      // The same account, renewed: the lease ends by the new binding's expiry now, and the next tick
+      // grants again for the binding as it is.
+      nextDecisionAt = 0;
+      if (expiresAt !== null) yield* shorten(lease, expiresAt);
+    }),
+  );
+
   return AddonLoader.of({
-    running: Ref.get(running),
+    running: Effect.zipWith(Ref.get(running), isOpen, (installed, available) =>
+      Option.map(installed, (addon) => ({ ...addon, available })),
+    ),
     settled: Fiber.await(fiber).pipe(Effect.asVoid),
     recheck: check,
   });

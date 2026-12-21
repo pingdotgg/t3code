@@ -116,3 +116,13 @@ export {
 export { Textarea } from "../components/ui/textarea";
 export { toastManager } from "../components/ui/toast";
 export { Tooltip, TooltipPopup, TooltipTrigger } from "../components/ui/tooltip";
+export {
+  SendToBotButton,
+  SendToBotPortProvider,
+  SendToBotSelectionArea,
+  type BotHandoff,
+  type BotHandoffSource,
+  type BotTarget,
+  type HandoffDelivery,
+  type SendToBotPort,
+} from "../components/bots/SendToBot";

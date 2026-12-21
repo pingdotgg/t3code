@@ -3,6 +3,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   escapeAsterisksOutsideMath,
+  markdownMathRanges,
   markdownReferenceDefinitions,
   wordsHast,
   type WordsHastOptions,
@@ -108,11 +109,35 @@ const CASES: ReadonlyArray<readonly [markdown: string, html: string]> = [
     "From <A> to <A> keeps /tmp/a.ts",
     '<p dir="ltr">From &#x3C;A> to &#x3C;A> keeps <a href="/tmp/a.ts">/tmp/a.ts</a></p>',
   ],
+  [
+    'Open <a href="docs/safe.md" HREF="/etc/passwd">the guide</a>',
+    '<p dir="ltr">Open <a href="docs/safe.md">the guide</a></p>',
+  ],
+  [
+    "<dl><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>",
+    '<dl dir="rtl"><dt>Name</dt><dt>الاسم</dt><dt>العمر</dt><dd>ID</dd><dd>السن</dd><dd>المدينة</dd></dl>',
+  ],
 ];
 
 describe("wordsHast", () => {
   it.each(CASES)("renders %j as the remark pipeline did", (markdown, html) => {
     expect(wordsHtml(markdown)).toBe(html);
+  });
+
+  it("keeps an escaped warning marker literal and ordinary warnings tagged", () => {
+    expect(wordsHtml("> \\[!WARNING\\]\n> Body text.")).toBe(
+      '<blockquote dir="ltr">\n<p>[!WARNING]\nBody text.</p>\n</blockquote>',
+    );
+    expect(wordsHtml("> [!WARNING]\n> Body text.")).toBe(
+      '<blockquote data-alert="warning" dir="ltr">\n<p>Body text.</p>\n</blockquote>',
+    );
+    // An escaped example in a list's code, or a quote earlier in the list, shifts no other quote.
+    expect(wordsHtml("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(wordsHtml("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
   });
 
   it.each([
@@ -397,12 +422,14 @@ describe("wordsHast", () => {
   it("makes a saved file's Markdown inert", () => {
     expect(
       wordsHtml(
-        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y>\n\n```mermaid\nA\n```",
+        "[a](https://x.dev) ![b](https://x.dev/i.png) `c` <img src=y> [**d** e](f)\n\n```mermaid\nA\n```",
         {
           extensions: { inert: true },
         },
       ),
-    ).toBe('<p dir="ltr">a b c </p>\n<pre><code class="language-text">A\n</code></pre>');
+    ).toBe(
+      '<p dir="ltr">a b c  <strong>d</strong> e</p>\n<pre><code class="language-text">A\n</code></pre>',
+    );
   });
 
   it("links a change request's references and resolves its root-relative media", () => {
@@ -435,6 +462,10 @@ describe("wordsHast", () => {
     expect(html.match(/<svg /g)).toHaveLength(2);
     expect(html).toContain('aria-label="x^2 \\text{ for } n"');
     expect(html).toContain('style="white-space:pre"> for </text>');
+    // A heading slugs math from its TeX, so links GitHub would write still reach it.
+    expect(wordsHtml("## Energy $E=mc^2$", { math: true })).toContain(
+      'id="user-content-energy-emc2"',
+    );
     for (const [source, expected] of [
       ["$x^2$", '<p dir="ltr">$x^2$</p>'],
       ["$$\n\\frac{a}{b}\n$$", '<p dir="ltr">$$\n\\frac{a}{b}\n$$</p>'],
@@ -449,6 +480,75 @@ describe("wordsHast", () => {
     }
   });
 
+  it("keeps a change request's backslash-escaped brackets as text, as its forge does", () => {
+    const changeRequest = { repositoryUrl: "https://github.com/o/r", autolinks: null };
+    const html = wordsHtml("- [T-1](https://x.dev/T-1) - \\[Endpoint MFE\\] text, \\(foo bar\\)", {
+      math: true,
+      extensions: { changeRequest },
+    });
+    expect(html).not.toContain("<svg ");
+    expect(html).toContain("[Endpoint MFE] text, (foo bar)");
+    expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
+  });
+
+  it.each([
+    "Edit [$verify-pr](/skills/verify-pr/SKILL.md:6) and [$fixup-external](/skills/fixup-external/SKILL.md:6).",
+    "Pay $5 for [page.ts](src/(app)/$id/page.ts).",
+    "Pay $5 for [\\_app.$id.tsx](/repo/_app.%24id.tsx).",
+    "Open [route.$org.{-$tab}.tsx](/repo/route.$org.{-$tab}.tsx).",
+    "Open [$org-$repo.ts](/repo/%24org-%24repo.ts:6).",
+    "| Skill | Route |\n| --- | --- |\n| [$deploy](/deploy/SKILL.md) | [page.ts](/r/$id/page.ts) |",
+  ])("keeps links identical with math on or off in %s", (source) => {
+    const plain = wordsHtml(source);
+    expect(plain).toContain("<a href=");
+    expect(wordsHtml(source, { math: true })).toBe(plain);
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it.each([
+    [
+      "Pay $5 for [routes/$id/[slug].tsx](/r/routes/$id/[slug].tsx).",
+      '<a href="/r/routes/$id/%5Bslug%5D.tsx">routes/$id/[slug].tsx</a>',
+    ],
+    [
+      "Pay $5 for [src/$org/[draft(v2].md](<src/$org/[draft(v2].md>).",
+      '<a href="src/$org/%5Bdraft(v2%5D.md">src/$org/[draft(v2].md</a>',
+    ],
+  ])("preserves the nested file link in %s", (source, link) => {
+    const html = wordsHtml(source, { math: true });
+    expect(html).toContain(link);
+    expect(html).toBe(wordsHtml(source));
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it("keeps a long inline file link after a price", () => {
+    const path = `src/$org/${"segment/".repeat(150)}page.ts`;
+    const source = `Pay $5 for [${path}](${path})`;
+    expect(wordsHtml(source, { math: true })).toContain(`Pay $5 for <a href="${path}">${path}</a>`);
+    expect(markdownMathRanges(source)).toEqual([]);
+  });
+
+  it("still renders math after a paragraph of unclosed TeX delimiters", () => {
+    const unclosed = Array.from({ length: 2000 }, (_, index) => `\\(${index}`).join(" ");
+    const source = `${unclosed}\n\nLater \\(x\\) and \\[y\\] math.`;
+    const html = wordsHtml(source, { math: true });
+    expect(html.slice(html.lastIndexOf("<p"))).toContain("Later <span data-math-start=");
+    expect(html.match(/<svg /g)).toHaveLength(2);
+  });
+
+  it("preserves linked and adjacent formulas after a price and a file link", () => {
+    const source =
+      "Pay $5 for [$org-$repo.ts](/r/$org-$repo.ts), then see [$[0,1)$](/r/$id.ts) and $[a,b](x)$.";
+    const html = wordsHtml(source, { math: true });
+    expect(html).toContain('<a href="/r/$org-$repo.ts">$org-$repo.ts</a>');
+    expect(html).toContain('<a href="/r/$id.ts">');
+    expect(html.match(/<svg /g)).toHaveLength(2);
+    expect(markdownMathRanges(source).map(({ start, end }) => source.slice(start, end))).toEqual([
+      "$[0,1)$",
+      "$[a,b](x)$",
+    ]);
+  });
+
   it("keeps prose direction separate from inline math", () => {
     const dir = (source: string) =>
       /^<\w+[^>]* dir="(\w+)"/.exec(wordsHtml(source, { math: true }))?.[1];
@@ -457,6 +557,22 @@ describe("wordsHast", () => {
     expect(dir("> الصيغة:\n>\n> $$\\text{total cost} = \\text{base price}$$")).toBe("ltr");
     expect(dir("$x$")).toBe("ltr");
     expect(dir("١٠ - $x$ = ٧؟")).toBe("ltr");
+  });
+
+  it.each([
+    ["> مرحبا بالعالم\n>\n> $$\\sqrt{x+1} + \\frac{a}{b}$$", "rtl"],
+    ["$$\n\\text{שלום} + x\n$$", "ltr"],
+  ])("isolates display math left to right in %j", (source, blockDir) => {
+    const hast = wordsHast(source, { ...ASSISTANT, math: true });
+    const block = hast.children.find((node): node is Element => node.type === "element")!;
+    expect(block.properties.dir).toBe(blockDir);
+    const mathDirs: Array<unknown> = [];
+    const visit = (node: Element) => {
+      if (node.properties.dataMarkdownMath === "display") mathDirs.push(node.properties.dir);
+      for (const child of node.children) if (child.type === "element") visit(child);
+    };
+    visit(block);
+    expect(mathDirs).toEqual(["ltr"]);
   });
 
   it("keeps control bytes, blank lines, unclosed blocks, shell vars, and table dollars intact in math", () => {

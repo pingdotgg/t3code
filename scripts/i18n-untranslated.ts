@@ -2,6 +2,7 @@
 // Report unwrapped source copy and untranslated web catalog entries.
 import * as NodeChildProcess from "node:child_process";
 import * as NodePath from "node:path";
+import { vitePlusCommand } from "./check-changed-command.ts";
 
 import web from "../apps/web/gt.config.json" with { type: "json" };
 
@@ -88,14 +89,17 @@ export async function untranslatedWebMessages() {
 }
 
 if (import.meta.main) {
-  const lint = NodeChildProcess.spawnSync(
-    "effect-tsgo",
-    ["vp", "lint", "--format=json", ...ROOTS],
-    {
-      encoding: "utf8",
-      maxBuffer: 512 * 1024 * 1024,
-    },
-  );
+  const [command, args] = vitePlusCommand([
+    "lint",
+    "--config",
+    "vite.i18n-audit.config.ts",
+    "--format=json",
+    ...ROOTS,
+  ]);
+  const lint = NodeChildProcess.spawnSync(command, args, {
+    encoding: "utf8",
+    maxBuffer: 512 * 1024 * 1024,
+  });
   const report: { diagnostics: ReadonlyArray<{ code?: string; filename: string }> } = JSON.parse(
     lint.stdout,
   );

@@ -1,6 +1,6 @@
-# Desktop control's click finder
+# Tandem's click finder
 
-Desktop control can click by description (`click "the Send button"`) when TruHub knows a click
+Tandem (desktop control) can click by description (`click "the Send button"`) when TruHub knows a click
 finder: [Holo-3.1](https://huggingface.co/Hcompany/Holo-3.1-35B-A3B) from H Company, served on an
 Apple silicon Mac. Truly Free hosts one on an AI cluster Mac reachable over the tailnet. This page
 sets one up and gives people access. How TruHub uses it:
@@ -45,7 +45,7 @@ Needs an Apple silicon Mac with about 25 GB of free GPU memory for the 35B model
    revoke them.
 2. Let them reach port 8091 over the tailnet. Grant a named group, not every member: contractors
    are tailnet members too.
-3. In TruHub, Settings > Labs > Desktop control: **Click finder URL** `http://<host>:8091`, and their
+3. In TruHub, Settings > Labs > Tandem: **Click finder URL** `http://<host>:8091`, and their
    token as **Click finder key** (kept in TruHub's secret store).
 
 ## Expect
