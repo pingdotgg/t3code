@@ -620,7 +620,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
 }
 
 // Antigravity wraps the user's prompt in `<USER_REQUEST>...</USER_REQUEST>` along with metadata.
-const ANTIGRAVITY_USER_REQUEST = /<USER_REQUEST(?:\s[^>]*)?>([\s\S]*?)<\/USER_REQUEST>/;
+const ANTIGRAVITY_USER_REQUEST_OPEN = /<USER_REQUEST(?:\s[^>]*)?>/;
 
 function antigravityVisibleText(record: DecodedTranscriptRecord): {
   readonly role: "user" | "assistant";
@@ -628,8 +628,13 @@ function antigravityVisibleText(record: DecodedTranscriptRecord): {
 } | null {
   if (typeof record.content !== "string") return null;
   if (record.type === "USER_INPUT") {
-    const match = ANTIGRAVITY_USER_REQUEST.exec(record.content);
-    const text = trimBlankLines(match ? (match[1] ?? "") : record.content).trim();
+    const open = ANTIGRAVITY_USER_REQUEST_OPEN.exec(record.content);
+    const close = open === null ? -1 : record.content.lastIndexOf("</USER_REQUEST>");
+    const inner =
+      open !== null && close > open.index
+        ? record.content.slice(open.index + open[0].length, close)
+        : record.content;
+    const text = trimBlankLines(inner).trim();
     return text.length > 0 ? { role: "user", text } : null;
   }
   if (record.type === "PLANNER_RESPONSE") {
@@ -2070,6 +2075,7 @@ export const make = Effect.gen(function* () {
     if (
       Option.isSome(compactStats) &&
       compactStats.value.type === "File" &&
+      Number(compactStats.value.size) > 0 &&
       Option.isSome(compactStats.value.mtime)
     ) {
       return { filePath: compactPath, stats: compactStats.value };
@@ -2078,9 +2084,10 @@ export const make = Effect.gen(function* () {
   });
 
   const parseFileUriPath = (uri: string): string | null => {
-    if (!uri.toLowerCase().startsWith("file://")) return null;
+    const normalized = uri.trim();
+    if (!normalized.toLowerCase().startsWith("file://")) return null;
     try {
-      return NodeURL.fileURLToPath(uri);
+      return NodeURL.fileURLToPath(normalized);
     } catch {
       return null;
     }
@@ -2197,47 +2204,52 @@ export const make = Effect.gen(function* () {
     const historyPath = path.join(cliDir, "history.jsonl");
     const historyStats = yield* statOption(historyPath);
     if (Option.isSome(historyStats) && historyStats.value.type === "File") {
-      const contents = yield* Effect.scoped(
-        Effect.gen(function* () {
-          const file = yield* fileSystem.open(historyPath, { flag: "r" });
-          const size = Number((yield* file.stat).size);
-          const start = Math.max(0, size - MAX_CODEX_SESSION_INDEX_BYTES - 1);
-          yield* file.seek(BigInt(start), "start");
-          const bytes = yield* file.readAlloc(size - start);
-          const text = Option.match(bytes, {
-            onNone: () => "",
-            onSome: (value) => new TextDecoder().decode(value),
-          });
-          return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
-        }),
-      ).pipe(Effect.orElseSucceed(() => ""));
-      const cliConversations = new Map<string, { cwd: string; title: string | undefined }>();
-      for (const line of contents.split("\n")) {
-        if (line.trim().length === 0) continue;
-        try {
-          const entry = JSON.parse(line) as {
-            conversationId?: unknown;
-            workspace?: unknown;
-            display?: unknown;
-          };
-          const conversationId =
-            typeof entry.conversationId === "string" ? entry.conversationId.trim() : "";
-          const workspace = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
-          const cwd = parseFileUriPath(workspace) ?? workspace;
-          if (conversationId.length === 0 || cwd.length === 0) continue;
-          const title =
-            typeof entry.display === "string" && entry.display.trim().length > 0
-              ? entry.display.trim().split("\n", 1)[0]?.slice(0, 100)
-              : undefined;
-          if (!cliConversations.has(conversationId)) {
-            cliConversations.set(conversationId, { cwd, title });
+      if (operationsRemaining <= 0) {
+        if (Number(historyStats.value.size) > 0) truncated = true;
+      } else {
+        const contents = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const file = yield* fileSystem.open(historyPath, { flag: "r" });
+            const size = Number((yield* file.stat).size);
+            const start = Math.max(0, size - MAX_CODEX_SESSION_INDEX_BYTES - 1);
+            if (start > 0) truncated = true;
+            yield* file.seek(BigInt(start), "start");
+            const bytes = yield* file.readAlloc(size - start);
+            const text = Option.match(bytes, {
+              onNone: () => "",
+              onSome: (value) => new TextDecoder().decode(value),
+            });
+            return start > 0 ? text.slice(text.indexOf("\n") + 1) : text;
+          }),
+        ).pipe(Effect.orElseSucceed(() => ""));
+        const cliConversations = new Map<string, { cwd: string; title: string | undefined }>();
+        for (const line of contents.split("\n")) {
+          if (line.trim().length === 0) continue;
+          try {
+            const entry = JSON.parse(line) as {
+              conversationId?: unknown;
+              workspace?: unknown;
+              display?: unknown;
+            };
+            const conversationId =
+              typeof entry.conversationId === "string" ? entry.conversationId.trim() : "";
+            const workspace = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
+            const cwd = parseFileUriPath(workspace) ?? workspace;
+            if (conversationId.length === 0 || cwd.length === 0) continue;
+            const title =
+              typeof entry.display === "string" && entry.display.trim().length > 0
+                ? graphemePrefix(entry.display.trim().split("\n", 1)[0] ?? "", 100)
+                : undefined;
+            if (!cliConversations.has(conversationId)) {
+              cliConversations.set(conversationId, { cwd, title });
+            }
+          } catch {
+            // Skip malformed history lines
           }
-        } catch {
-          // Skip malformed history lines
         }
-      }
-      for (const [conversationId, meta] of cliConversations) {
-        yield* addTranscript(cliDir, conversationId, meta.cwd, meta.title);
+        for (const [conversationId, meta] of cliConversations) {
+          yield* addTranscript(cliDir, conversationId, meta.cwd, meta.title);
+        }
       }
     }
 
@@ -2483,6 +2495,7 @@ export const make = Effect.gen(function* () {
         discovered.reduce((total, result) => total + result.operationsUsed, 0);
       let starved = discovered.flatMap((result, index) => (result.truncated ? [index] : []));
       while (unused > 0 && starved.length > 0) {
+        const progressed = new Set<number>();
         for (const [position, index] of starved.entries()) {
           if (unused <= 0) break;
           const home = homes[index]!;
@@ -2491,8 +2504,11 @@ export const make = Effect.gen(function* () {
           const result = yield* discover(home.homePath, home.providerInstanceId, before + extra);
           discovered[index] = result;
           unused -= result.operationsUsed - before;
+          if (result.operationsUsed > before) progressed.add(index);
         }
-        starved = starved.filter((index) => discovered[index]!.truncated);
+        // Truncation that extra budget cannot lift (e.g. a tail-read history
+        // index) makes no progress; rescanning it would loop forever.
+        starved = starved.filter((index) => discovered[index]!.truncated && progressed.has(index));
       }
       for (const result of discovered) {
         truncated ||= result.truncated;

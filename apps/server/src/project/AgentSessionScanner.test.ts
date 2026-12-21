@@ -1184,7 +1184,18 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         ],
       ]);
       yield* writeSummaries("antigravity-ide", [
-        ["55555555-5555-4555-8555-555555555555", "IDE chat", JSON.stringify(workspaceUri), null],
+        [
+          "55555555-5555-4555-8555-555555555555",
+          "IDE chat",
+          JSON.stringify(` ${workspaceUri} `),
+          null,
+        ],
+        [
+          "99999999-9999-4999-8999-999999999999",
+          "Empty chat",
+          JSON.stringify([workspaceUri]),
+          null,
+        ],
       ]);
       yield* writeAntigravityTranscript(
         "antigravity",
@@ -1229,10 +1240,19 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         transcript("CLI full prompt", "CLI full reply"),
         nowMs - 500,
       );
+      yield* writeAntigravityTranscript(
+        "antigravity-ide",
+        "99999999-9999-4999-8999-999999999999",
+        "transcript.jsonl",
+        "",
+        nowMs - 100,
+      );
       yield* writeTranscript({
         filePath: path.join(geminiHome, "antigravity-cli", "history.jsonl"),
         contents:
           [
+            // Older history beyond the 1 MiB tail read must flag truncation.
+            "x".repeat(1_100_000),
             encodeTranscriptRecord({
               conversationId: "66666666-6666-4666-8666-666666666666",
               workspace,
@@ -1267,6 +1287,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       const result = yield* runScan(input).pipe(
         Effect.provideService(HostProcess.HomeDirectory, homeDir),
       );
+      expect(result.truncated).toBe(true);
       expect(result.candidates).toEqual([
         {
           path: workspace,
@@ -2877,7 +2898,7 @@ describe("parseAgentSessionTranscript", () => {
         status: "done",
         created_at: "2026-08-24T12:00:00.000Z",
         content:
-          '<system>meta</system>\n<USER_REQUEST sender="user" timestamp="2026-08-24T12:00:00Z">\nFix the login bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>',
+          '<system>meta</system>\n<USER_REQUEST sender="user" timestamp="2026-08-24T12:00:00Z">\nFix </USER_REQUEST> handling\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>',
       },
       {
         step_index: 1,
@@ -2921,7 +2942,7 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread?.model).toBe("gemini-2.5-pro");
     expect(thread?.messages.map((message) => ({ role: message.role, text: message.text }))).toEqual(
       [
-        { role: "user", text: "Fix the login bug" },
+        { role: "user", text: "Fix </USER_REQUEST> handling" },
         { role: "assistant", text: "Fixed the login bug." },
       ],
     );
