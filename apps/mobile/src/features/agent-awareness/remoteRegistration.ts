@@ -1111,15 +1111,37 @@ const endUnregisteredStartedLiveActivity = Effect.fn(
   const lock = observeLiveActivityPushTokens(activity);
   const registered = yield* Deferred.make<void>();
   liveActivityRegistrationWaiters.set(activityId, registered);
-  yield* Effect.gen(function* () {
-    // Reads a token whose listener event was missed.
-    yield* lock.withPermit(
-      canRegisterRemoteLiveActivities()
-        ? registerCurrentLiveActivityPushToken(activity)
-        : Effect.void,
+  // Fork the token probe outside the timeout so expiring the wait cannot interrupt an in-flight
+  // relay request and release the lock before that request settles.
+  if (canRegisterRemoteLiveActivities()) {
+    yield* Effect.forkDetach(
+      lock.withPermit(
+        Effect.gen(function* () {
+          if (
+            endedUnregisteredLiveActivityIds.has(activityId) ||
+            !unregisteredStartedLiveActivities.has(activityId)
+          ) {
+            return;
+          }
+          const ok = yield* registerCurrentLiveActivityPushToken(activity).pipe(
+            Effect.catch((error) =>
+              Effect.sync(() => {
+                logRegistrationError("unregistered live activity registration failed", error);
+                return false;
+              }),
+            ),
+          );
+          if (!ok) {
+            yield* endLiveActivityLeftToLockHolder(activityId, activity);
+          }
+        }),
+      ),
+      { startImmediately: true },
     );
+  }
+  yield* Effect.gen(function* () {
     if (!unregisteredStartedLiveActivities.has(activityId)) return;
-    // ActivityKit may not have issued the token yet; its listener can still register the card.
+    // ActivityKit may not have issued the token yet; the probe or listener can still register it.
     yield* Deferred.await(registered);
   }).pipe(
     Effect.timeout(BACKGROUND_ACTIVITY_REGISTRATION_TIMEOUT),

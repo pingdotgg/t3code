@@ -681,6 +681,8 @@ describe("makeRelayDeviceRegistrationRequest", () => {
     ["accepted", "token listener"],
     ["rejected", "token listener"],
     ["rejected", "retry"],
+    ["accepted", "background cleanup"],
+    ["rejected", "background cleanup"],
   ] as const)(
     "settles a card whose registration is still in flight in the background once the relay has %s it (%s)",
     ([outcome, registeredBy]) => {
@@ -700,11 +702,14 @@ describe("makeRelayDeviceRegistrationRequest", () => {
       return Effect.gen(function* () {
         yield* armCardOnSend(activity);
 
+        const relayRequested = yield* Deferred.make<void>();
         const relayReply = yield* Deferred.make<void>();
+        const relaySettled = yield* Deferred.make<void>();
         const client = yield* ManagedRelay.ManagedRelayClient;
         const register = client.registerLiveActivity;
         vi.spyOn(client, "registerLiveActivity").mockImplementationOnce((...args) =>
-          Deferred.await(relayReply).pipe(
+          Deferred.succeed(relayRequested, undefined).pipe(
+            Effect.andThen(Deferred.await(relayReply)),
             Effect.andThen(
               outcome === "accepted"
                 ? register(...args)
@@ -716,33 +721,47 @@ describe("makeRelayDeviceRegistrationRequest", () => {
                     }),
                   ),
             ),
+            Effect.ensuring(Deferred.succeed(relaySettled, undefined)),
           ),
         );
-        if (registeredBy === "retry") {
+        let inFlight: Fiber.Fiber<unknown, AgentAwarenessRegistrationError> | undefined;
+        if (registeredBy === "background cleanup") {
           pushToken = "activity-token";
-          vi.advanceTimersByTime(15_000);
         } else {
-          tokenListener?.({ pushToken: "activity-token" });
+          if (registeredBy === "retry") {
+            pushToken = "activity-token";
+            vi.advanceTimersByTime(15_000);
+          } else {
+            tokenListener?.({ pushToken: "activity-token" });
+          }
+          const registration = backgroundRuntime.pending.shift()!;
+          inFlight = yield* Effect.forkChild(
+            registration.operation as Effect.Effect<
+              unknown,
+              AgentAwarenessRegistrationError,
+              ManagedRelay.ManagedRelayClient
+            >,
+          );
         }
-        const registration = backgroundRuntime.pending.shift()!;
-        const inFlight = yield* Effect.forkChild(
-          registration.operation as Effect.Effect<
-            unknown,
-            AgentAwarenessRegistrationError,
-            ManagedRelay.ManagedRelayClient
-          >,
-        );
 
         appStateMock.currentState = "background";
         for (const listener of appStateMock.listeners) listener("background");
         const cleanup = yield* Effect.forkChild(runBackgroundOperations());
+        yield* Deferred.await(relayRequested);
         yield* TestClock.adjust("3 seconds");
         yield* Fiber.join(cleanup);
         // Ending it now would let the late token replace a newer card's on the relay.
         expect(activity.end).not.toHaveBeenCalled();
 
         yield* Deferred.succeed(relayReply, undefined);
-        yield* Fiber.join(inFlight);
+        if (inFlight) {
+          yield* Fiber.join(inFlight);
+        } else {
+          yield* Deferred.await(relaySettled);
+          // Let the detached probe finish its post-failure cleanup before asserting.
+          yield* Effect.yieldNow;
+          yield* Effect.yieldNow;
+        }
         if (outcome === "accepted") {
           expect(registrations).toEqual([
             { deviceId: "device-1", activityPushToken: "activity-token" },
