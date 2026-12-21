@@ -256,6 +256,21 @@ export interface AzureDevOpsRepositoryCloneUrls {
   readonly sshUrl: string;
 }
 
+interface AzureDevOpsCommandInput {
+  readonly cwd: string;
+  readonly args: ReadonlyArray<string>;
+  readonly timeoutMs?: number;
+  /** Undefined discovers a remote when needed. Null means discovery already found none. */
+  readonly remoteUrl?: string | null;
+  readonly maxOutputBytes?: number;
+  readonly stdin?: string;
+}
+
+type AzureDevOpsCommand = Effect.Effect<
+  SourceControlHost.SourceControlProcessOutput,
+  AzureDevOpsCliError
+>;
+
 export class AzureDevOpsCli extends Context.Service<
   AzureDevOpsCli,
   {
@@ -271,15 +286,14 @@ export class AzureDevOpsCli extends Context.Service<
       { readonly organization: string; readonly project?: string } | null,
       AzureDevOpsCliError
     >;
-    readonly execute: (input: {
-      readonly cwd: string;
-      readonly args: ReadonlyArray<string>;
-      readonly timeoutMs?: number;
-      readonly maxOutputBytes?: number;
-      /** Undefined discovers a remote when needed. Null means discovery already found none. */
-      readonly remoteUrl?: string | null;
-      readonly stdin?: string;
-    }) => Effect.Effect<SourceControlHost.SourceControlProcessOutput, AzureDevOpsCliError>;
+    /** Resolve the organization once and defer running az until the CLI path is needed. */
+    readonly prepareCommand: (
+      input: AzureDevOpsCommandInput,
+    ) => Effect.Effect<
+      { readonly organization: string | undefined; readonly run: AzureDevOpsCommand },
+      AzureDevOpsCliError
+    >;
+    readonly execute: (input: AzureDevOpsCommandInput) => AzureDevOpsCommand;
 
     /**
      * `execute` for several reads at once, each with its own outcome. Where the interpreter is
@@ -1018,41 +1032,44 @@ export const make = Effect.gen(function* () {
     };
   });
 
-  const execute: AzureDevOpsCli["Service"]["execute"] = Effect.fn("AzureDevOpsCli.execute")(
-    function* (input) {
-      const context = {
-        operation: "execute",
-        command: "az",
-        cwd: input.cwd,
-        argumentCount: input.args.length,
-      } as const;
-      const detect = detectsScope(input.args);
-      const remoteUrl =
-        input.remoteUrl !== undefined
-          ? input.remoteUrl
-          : detect
-            ? ((yield* PullRequestCheckoutRemote) ?? (yield* resolveCheckoutRemote(input)))
-            : null;
-      let args = remoteUrl === null ? input.args : scopeAzureCliArgs(input.args, remoteUrl);
-      if (
-        detect &&
-        args === input.args &&
-        remoteUrl !== null &&
-        azureDevOpsOrganizationKey(remoteUrl) !== null
-      ) {
-        return yield* new AzureDevOpsRemoteDiscoveryError({
-          ...context,
-          cause: "The selected Azure DevOps remote cannot scope this command",
-        });
-      }
-      if ((remoteUrl === null || !isAzCandidate(remoteUrl)) && needsOrganization(args)) {
-        const defaults = yield* readDefaults({
-          ...input,
-          includeProject: acceptsProject(args) && !hasOption(args, PROJECT_OPTION),
-        });
-        if (defaults !== null) args = pinScope(args, defaults);
-      }
-      const env = yield* credentialEnvironment(organizationArg(args), context);
+  const prepareCommand: AzureDevOpsCli["Service"]["prepareCommand"] = Effect.fn(
+    "AzureDevOpsCli.prepareCommand",
+  )(function* (input) {
+    const context = {
+      operation: "execute",
+      command: "az",
+      cwd: input.cwd,
+      argumentCount: input.args.length,
+    } as const;
+    const detect = detectsScope(input.args);
+    const remoteUrl =
+      input.remoteUrl !== undefined
+        ? input.remoteUrl
+        : detect
+          ? ((yield* PullRequestCheckoutRemote) ?? (yield* resolveCheckoutRemote(input)))
+          : null;
+    let args = remoteUrl === null ? input.args : scopeAzureCliArgs(input.args, remoteUrl);
+    if (
+      detect &&
+      args === input.args &&
+      remoteUrl !== null &&
+      azureDevOpsOrganizationKey(remoteUrl) !== null
+    ) {
+      return yield* new AzureDevOpsRemoteDiscoveryError({
+        ...context,
+        cause: "The selected Azure DevOps remote cannot scope this command",
+      });
+    }
+    if ((remoteUrl === null || !isAzCandidate(remoteUrl)) && needsOrganization(args)) {
+      const defaults = yield* readDefaults({
+        ...input,
+        includeProject: acceptsProject(args) && !hasOption(args, PROJECT_OPTION),
+      });
+      if (defaults !== null) args = pinScope(args, defaults);
+    }
+    const organization = organizationArg(args);
+    const run = Effect.gen(function* () {
+      const env = yield* credentialEnvironment(organization, context);
       return yield* process
         .run({
           operation: "AzureDevOpsCli.execute",
@@ -1067,18 +1084,16 @@ export const make = Effect.gen(function* () {
           ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
         })
         .pipe(
-          Effect.mapError((error) =>
-            AzureDevOpsCommandFailedError.fromVcsError(
-              {
-                operation: "execute",
-                command: "az",
-                cwd: input.cwd,
-                argumentCount: input.args.length,
-              },
-              error,
-            ),
-          ),
+          Effect.mapError((error) => AzureDevOpsCommandFailedError.fromVcsError(context, error)),
         );
+    });
+    return { organization, run };
+  });
+
+  const execute: AzureDevOpsCli["Service"]["execute"] = Effect.fn("AzureDevOpsCli.execute")(
+    function* (input) {
+      const command = yield* prepareCommand(input);
+      return yield* command.run;
     },
   );
 
@@ -1219,6 +1234,7 @@ export const make = Effect.gen(function* () {
   return AzureDevOpsCli.of({
     resolveCheckoutRemote,
     readDefaults,
+    prepareCommand,
     execute,
     executeAll,
     listPullRequests: Effect.fn("AzureDevOpsCli.listPullRequests")(function (input) {

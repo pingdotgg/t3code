@@ -1,13 +1,25 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import type { PullRequestCheck, PullRequestCheckStatus } from "@t3tools/contracts";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  type PullRequestCheck,
+  type PullRequestCheckStatus,
+} from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import { PullRequestCheckoutRemote } from "@t3tools/source-control-core/server/PullRequestProvider";
+import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 
 import * as AzureDevOpsCli from "./AzureDevOpsCli.ts";
+import * as AzureDevOpsCredentials from "./AzureDevOpsCredentials.ts";
 import * as AzureDevOpsPullRequestCli from "./AzureDevOpsPullRequestCli.ts";
 import { make, MAX_DIFF_SPAWNS } from "./AzureDevOpsPullRequestProvider.ts";
+import * as AzureDevOpsRest from "./AzureDevOpsRest.ts";
 import { MAX_DIFF_SLICE_BYTES } from "./azureDevOpsDiff.ts";
 import type { AzureDevOpsChangeEntry } from "./azureDevOpsPullRequestJson.ts";
 
@@ -122,6 +134,154 @@ function patchedPaths(patch: string): ReadonlyArray<string> {
 }
 
 describe("getChangeRequest", () => {
+  it.effect.each(["REST", "CLI fallback"] as const)(
+    "loads an uncached detail through %s with the selected organization's token",
+    (mode) => {
+      const projectId = "11112222-3333-4444-8555-666677778888";
+      const organization = "https://dev.azure.com/acme";
+      const repositoryApi = `${organization}/platform/_apis/git/repositories/web`;
+      const pullRequest = {
+        pullRequestId: 7,
+        title: "Add the page",
+        status: "active",
+        sourceRefName: "refs/heads/feat/page",
+        targetRefName: "refs/heads/main",
+        creationDate: "2026-07-01T00:00:00Z",
+        repository: {
+          name: "web",
+          url: repositoryApi,
+          webUrl: `${organization}/platform/_git/web`,
+          project: { id: projectId, name: "platform" },
+        },
+      };
+      const policy = (name: string, type = "0609b952-1397-4640-95ec-e00a01b2c241") => ({
+        status: "approved",
+        configuration: { type: { id: type }, isBlocking: true, settings: { displayName: name } },
+      });
+      const cliReads: string[] = [];
+      const host = TestSourceControlHost.layer({
+        settings: {
+          ...DEFAULT_SERVER_SETTINGS,
+          sourceControlHosts: {
+            "azure-devops": {
+              tokens: { "dev.azure.com/acme": "acme-pat", "dev.azure.com/other": "other-pat" },
+            },
+          },
+        },
+        process: {
+          run: ({ command, args, env }) =>
+            Effect.sync(() => {
+              expect(command).toBe("az");
+              expect(args).toContain(organization);
+              expect(env?.AZURE_DEVOPS_EXT_PAT).toBe("acme-pat");
+              if (args[2] === "show") {
+                cliReads.push("show");
+                return TestSourceControlHost.processOutput(JSON.stringify(pullRequest));
+              }
+              if (args[2] === "policy") {
+                cliReads.push(`policy:${args[args.indexOf("--skip") + 1]}`);
+                return TestSourceControlHost.processOutput(JSON.stringify([policy("CLI checks")]));
+              }
+              expect(args).toContain("pullRequestLabels");
+              cliReads.push("labels");
+              return TestSourceControlHost.processOutput(
+                JSON.stringify({ value: [{ name: "cli-label" }] }),
+              );
+            }),
+        },
+      });
+      const policyOffsets: Array<string | null> = [];
+      const httpReads: string[] = [];
+      const http = HttpClient.make((request, url) =>
+        Effect.sync(() => {
+          expect(request.headers.authorization).toBe(
+            `Basic ${Buffer.from(":acme-pat").toString("base64")}`,
+          );
+          expect(url.host).toBe("dev.azure.com");
+          expect(url.pathname.startsWith("/acme/")).toBe(true);
+          httpReads.push(url.pathname);
+          const answer = (body: unknown) =>
+            HttpClientResponse.fromWeb(request, Response.json(body));
+          if (url.pathname === "/acme/_apis/git/pullrequests/7") {
+            return answer(
+              mode === "REST"
+                ? pullRequest
+                : {
+                    ...pullRequest,
+                    title: "Wrong organization",
+                    repository: {
+                      ...pullRequest.repository,
+                      url: repositoryApi.replace("/acme/", "/other/"),
+                    },
+                  },
+            );
+          }
+          if (url.pathname.endsWith("/labels")) {
+            return mode === "REST"
+              ? answer({ value: [{ name: "rest-label" }] })
+              : HttpClientResponse.fromWeb(request, new Response(null, { status: 503 }));
+          }
+          if (url.pathname.endsWith("/iterations")) return answer({ value: [] });
+          expect(url.pathname).toBe(`/acme/${projectId}/_apis/policy/evaluations`);
+          expect(url.searchParams.get("api-version")).toBe("7.1-preview.1");
+          expect(url.searchParams.get("artifactId")).toBe(
+            `vstfs:///CodeReview/CodeReviewId/${projectId}/7`,
+          );
+          expect(url.searchParams.get("$top")).toBe("100");
+          const offset = url.searchParams.get("$skip");
+          policyOffsets.push(offset);
+          return answer({
+            value:
+              offset === "0"
+                ? [
+                    policy("First page"),
+                    ...Array.from({ length: 99 }, () => policy("Filtered", "reviewer")),
+                  ]
+                : mode === "REST"
+                  ? [policy("Second page")]
+                  : [{ status: "running" }],
+          });
+        }),
+      );
+      const cliLayer = AzureDevOpsPullRequestCli.layer.pipe(
+        Layer.provide(AzureDevOpsRest.layer),
+        Layer.provide(AzureDevOpsCli.layer),
+        Layer.provide(AzureDevOpsCredentials.layer),
+        Layer.provide(host),
+        Layer.provide(Layer.succeed(HttpClient.HttpClient, http)),
+        Layer.provide(Layer.succeed(HostProcess.Platform, "linux")),
+        Layer.provide(Layer.succeed(HostProcess.Environment, { AZURE_EXTENSION_DIR: "/ext" })),
+        Layer.provide(NodeServices.layer),
+      );
+      return Effect.gen(function* () {
+        const provider = yield* make;
+        const detail = yield* provider
+          .getChangeRequest({
+            cwd: "/w",
+            repository: "platform/web",
+            host: "dev.azure.com",
+            number: 7,
+          })
+          .pipe(
+            Effect.provideService(
+              PullRequestCheckoutRemote,
+              "git@ssh.dev.azure.com:v3/acme/platform/web",
+            ),
+          );
+        expect(detail.title).toBe("Add the page");
+        expect(detail.labels.map(({ name }) => name)).toEqual([
+          mode === "REST" ? "rest-label" : "cli-label",
+        ]);
+        expect(detail.checks.map(({ name }) => name).sort()).toEqual(
+          mode === "REST" ? ["First page", "Second page"] : ["CLI checks"],
+        );
+        expect(policyOffsets).toEqual(["0", "100"]);
+        expect(httpReads).toHaveLength(5);
+        expect(cliReads.sort()).toEqual(mode === "REST" ? [] : ["labels", "policy:0", "show"]);
+      }).pipe(Effect.provide(cliLayer));
+    },
+  );
+
   it.effect(
     "reads the pull request once for overlapping detail and conversation, then its diff",
     () =>

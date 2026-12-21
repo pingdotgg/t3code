@@ -62,7 +62,12 @@ const RawPullRequestSchema = Schema.Struct({
         url: Schema.optional(Schema.NullOr(Schema.String)),
         webUrl: Schema.optional(Schema.NullOr(Schema.String)),
         project: Schema.optional(
-          Schema.NullOr(Schema.Struct({ name: Schema.optional(Schema.NullOr(Schema.String)) })),
+          Schema.NullOr(
+            Schema.Struct({
+              name: Schema.optional(Schema.NullOr(Schema.String)),
+              id: Schema.optional(Schema.NullOr(Schema.String)),
+            }),
+          ),
         ),
       }),
     ),
@@ -166,6 +171,7 @@ const RawPolicyEvaluationSchema = Schema.Struct({
 export interface AzureDevOpsRepositoryLocation {
   readonly project: string;
   readonly repository: string;
+  readonly projectId?: string;
   /** The repository's REST URL, `…/_apis/git/repositories/{id}`, when Azure gave one. */
   readonly apiUrl?: string;
 }
@@ -233,12 +239,20 @@ function toMergeability(value: string | null | undefined): PullRequestMergeabili
   }
 }
 
+const isProjectId = Schema.is(Schema.String.check(Schema.isGUID()));
+
 function toLocation(raw: typeof RawPullRequestSchema.Type): AzureDevOpsRepositoryLocation | null {
   const project = trimmed(raw.repository?.project?.name);
   const repository = trimmed(raw.repository?.name);
   if (project === null || repository === null) return null;
   const apiUrl = repositoryApiUrl(trimmed(raw.repository?.url));
-  return apiUrl === null ? { project, repository } : { project, repository, apiUrl };
+  const projectId = raw.repository?.project?.id;
+  return {
+    project,
+    repository,
+    ...(apiUrl === null ? {} : { apiUrl }),
+    ...(isProjectId(projectId) ? { projectId } : {}),
+  };
 }
 
 /**
@@ -338,7 +352,9 @@ const decodeViewer = decodeJsonResult(RawViewerSchema);
 const decodeConnectionData = decodeJsonResult(RawConnectionDataSchema);
 const decodeLabelPage = decodeJsonResult(Schema.Struct({ value: Schema.Array(Schema.Unknown) }));
 const decodeLabelEntry = Schema.decodeUnknownExit(RawLabelSchema);
-const decodePolicyEvaluations = decodeJsonResult(Schema.Array(RawPolicyEvaluationSchema));
+const PolicyEvaluations = Schema.Array(RawPolicyEvaluationSchema);
+const decodePolicyEvaluations = decodeJsonResult(PolicyEvaluations);
+const decodeRestPolicyEvaluations = decodeJsonResult(Schema.Struct({ value: PolicyEvaluations }));
 
 type DecodeFailure = Cause.Cause<Schema.SchemaError>;
 
@@ -538,9 +554,11 @@ export interface AzureDevOpsPolicyCheckPage {
 /** Unlike the tolerant decoders above, one bad row fails the page: a lost required check reads as passed. */
 export function decodePolicyChecksJson(
   raw: string,
-  input: { readonly isDraft: boolean },
+  input: { readonly isDraft: boolean; readonly rest?: boolean },
 ): Result.Result<AzureDevOpsPolicyCheckPage, DecodeFailure> {
-  const decoded = decodePolicyEvaluations(raw);
+  const decoded = input.rest
+    ? Result.map(decodeRestPolicyEvaluations(raw), (page) => page.value)
+    : decodePolicyEvaluations(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
   return Result.succeed({
     checks: decoded.success.flatMap((evaluation) => {

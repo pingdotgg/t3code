@@ -36,6 +36,7 @@ import {
   type AzureDevOpsChangeEntry,
   type AzureDevOpsItemContent,
   type AzureDevOpsIteration,
+  type AzureDevOpsPolicyCheckPage,
   type AzureDevOpsPullRequest,
   type AzureDevOpsRepositoryLocation,
 } from "./azureDevOpsPullRequestJson.ts";
@@ -116,6 +117,7 @@ export type AzureDevOpsPullRequestCliError =
   | AzureDevOpsViewerUnavailableError;
 
 const REST_API_VERSION = "7.1";
+const PR_DETAIL_MAX_OUTPUT_BYTES = 1_000_000;
 const PULL_REQUEST_LIST_MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 /** A 2,000-file page exceeds the default 1 MiB output budget. */
 const CHANGE_ENTRIES_MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
@@ -184,6 +186,7 @@ export class AzureDevOpsPullRequestCli extends Context.Service<
     readonly listPolicyChecks: (input: {
       readonly cwd: string;
       readonly number: number;
+      readonly location: AzureDevOpsRepositoryLocation | null;
       /** Azure holds builds back on a draft, which reads the same as a build about to start. */
       readonly isDraft: boolean;
     }) => Effect.Effect<ReadonlyArray<PullRequestCheck>, AzureDevOpsPullRequestCliError>;
@@ -336,6 +339,12 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
 
   const detectArgs = ["--detect", "true"] as const;
+  const jsonArgs = (args: ReadonlyArray<string>) => [
+    ...args,
+    "--only-show-errors",
+    "--output",
+    "json",
+  ];
 
   const executeJson = (input: {
     readonly cwd: string;
@@ -347,10 +356,21 @@ const make = Effect.gen(function* () {
     azure.execute({
       cwd: input.cwd,
       ...(input.remoteUrl === undefined ? {} : { remoteUrl: input.remoteUrl }),
-      args: [...input.args, "--only-show-errors", "--output", "json"],
+      args: jsonArgs(input.args),
       ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
       ...(input.stdin === undefined ? {} : { stdin: input.stdin }),
     });
+
+  // The enclosing read operation already has a span.
+  const readRest = Effect.fnUntraced(function* <A>(
+    input: Parameters<AzureDevOpsRest.AzureDevOpsRest["Service"]["getJson"]>[0],
+    decode: (raw: string) => Result.Result<A, unknown>,
+  ): Effect.fn.Return<Option.Option<A>> {
+    const body = yield* rest.getJson(input);
+    if (Option.isNone(body)) return Option.none();
+    const decoded = decode(body.value.trim());
+    return Result.isSuccess(decoded) ? Option.some(decoded.success) : Option.none();
+  });
 
   /**
    * `textOption`s for one command. az has one stdin, so each further value starting with `@`
@@ -394,23 +414,20 @@ const make = Effect.gen(function* () {
   });
 
   /** Use the extension's credentials; `az rest` uses the default tenant. */
-  const invoke = <A>(
-    input: {
-      readonly cwd: string;
-      readonly operation: string;
-      readonly resource: string;
-      readonly routeParameters: ReadonlyArray<string>;
-      readonly queryParameters?: ReadonlyArray<string>;
-      readonly decode: (raw: string) => Result.Result<A, unknown>;
-    } & (
-      | { readonly restUrl?: undefined; readonly maxOutputBytes?: number }
-      | { readonly restUrl: string | undefined; readonly maxOutputBytes: number }
-    ),
-  ): Effect.Effect<A, AzureDevOpsPullRequestCliError> => {
+  const invoke = <A>(input: {
+    readonly cwd: string;
+    readonly operation: string;
+    readonly resource: string;
+    readonly routeParameters: ReadonlyArray<string>;
+    readonly queryParameters?: ReadonlyArray<string>;
+    readonly decode: (raw: string) => Result.Result<A, unknown>;
+    readonly restUrl: string | undefined;
+    readonly maxOutputBytes: number;
+  }): Effect.Effect<A, AzureDevOpsPullRequestCliError> => {
     const viaCli = Effect.suspend(() =>
       executeJson({
         cwd: input.cwd,
-        ...(input.maxOutputBytes === undefined ? {} : { maxOutputBytes: input.maxOutputBytes }),
+        maxOutputBytes: input.maxOutputBytes,
         args: [
           "devops",
           "invoke",
@@ -445,15 +462,10 @@ const make = Effect.gen(function* () {
     );
     if (input.restUrl === undefined) return viaCli;
     // A REST answer that does not decode is read again through az, which keeps its own errors.
-    return rest
-      .getJson({ cwd: input.cwd, url: input.restUrl, maxOutputBytes: input.maxOutputBytes })
-      .pipe(
-        Effect.flatMap((body) => {
-          if (Option.isNone(body)) return viaCli;
-          const decoded = input.decode(body.value.trim());
-          return Result.isSuccess(decoded) ? Effect.succeed(decoded.success) : viaCli;
-        }),
-      );
+    return readRest(
+      { cwd: input.cwd, url: input.restUrl, maxOutputBytes: input.maxOutputBytes },
+      input.decode,
+    ).pipe(Effect.flatMap(Option.match({ onNone: () => viaCli, onSome: Effect.succeed })));
   };
 
   /** A resource under the repository's REST URL; query values are encoded here. */
@@ -483,6 +495,30 @@ const make = Effect.gen(function* () {
     ...repositoryRoute(input.location),
     `pullRequestId=${input.number}`,
   ];
+
+  const unreadablePolicyChecks = (cwd: string, cause: unknown) =>
+    new AzureDevOpsPullRequestReadError({
+      command: "az",
+      cwd,
+      operation: "listPolicyChecks",
+      cause,
+    });
+
+  // Both transports share the listPolicyChecks span and count raw rows before filtering.
+  const readPolicyPages = Effect.fnUntraced(function* (
+    cwd: string,
+    readPage: (
+      skip: number,
+    ) => Effect.Effect<AzureDevOpsPolicyCheckPage, AzureDevOpsPullRequestCliError>,
+  ) {
+    const checks: PullRequestCheck[] = [];
+    for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
+      const page = yield* readPage(skip);
+      checks.push(...page.checks);
+      if (page.rawCount < POLICY_EVALUATIONS_PER_PAGE) return sortChecks(checks);
+    }
+    return yield* unreadablePolicyChecks(cwd, "Policy evaluations exceeded the read limit");
+  });
 
   /** Decoding can shorten a non-final page; advance by raw rows. */
   const listPullRequestPage = (input: {
@@ -716,11 +752,33 @@ const make = Effect.gen(function* () {
       });
     }),
 
-    getPullRequest: Effect.fn("AzureDevOpsPullRequestCli.getPullRequest")(function (input) {
-      return executeJson({
+    getPullRequest: Effect.fn("AzureDevOpsPullRequestCli.getPullRequest")(function* (input) {
+      const command = yield* azure.prepareCommand({
         cwd: input.cwd,
-        args: ["repos", "pr", "show", ...detectArgs, "--id", String(input.number)],
-      }).pipe(
+        args: jsonArgs(["repos", "pr", "show", ...detectArgs, "--id", String(input.number)]),
+      });
+      const organization = azureDevOpsOrganizationKey(command.organization ?? "");
+      if (organization !== null) {
+        const pulled = yield* readRest(
+          {
+            cwd: input.cwd,
+            url: `https://${organization}/_apis/git/pullrequests/${input.number}`,
+            maxOutputBytes: PR_DETAIL_MAX_OUTPUT_BYTES,
+          },
+          decodePullRequestJson,
+        );
+        if (Option.isSome(pulled) && pulled.value?.number === input.number) {
+          const pullRequest = pulled.value;
+          const apiUrl = pullRequest.location?.apiUrl;
+          if (
+            azureDevOpsOrganizationKey(pullRequest.url) === organization &&
+            (apiUrl === undefined || azureDevOpsOrganizationKey(apiUrl) === organization)
+          ) {
+            return pullRequest;
+          }
+        }
+      }
+      return yield* command.run.pipe(
         Effect.flatMap(
           (result): Effect.Effect<AzureDevOpsPullRequest, AzureDevOpsPullRequestCliError> => {
             const decoded = decodePullRequestJson(result.stdout.trim());
@@ -749,16 +807,41 @@ const make = Effect.gen(function* () {
     }),
 
     listPolicyChecks: Effect.fn("AzureDevOpsPullRequestCli.listPolicyChecks")(function* (input) {
-      const unreadable = (cause: unknown) =>
-        new AzureDevOpsPullRequestReadError({
-          command: "az",
-          cwd: input.cwd,
-          operation: "listPolicyChecks",
-          cause,
-        });
-      const checks: PullRequestCheck[] = [];
-      for (let skip = 0; skip < MAX_POLICY_EVALUATIONS; skip += POLICY_EVALUATIONS_PER_PAGE) {
-        const result = yield* executeJson({
+      const unreadable = (cause: unknown) => unreadablePolicyChecks(input.cwd, cause);
+      const organization = azureDevOpsOrganizationKey(input.location?.apiUrl ?? "");
+      const projectId = input.location?.projectId;
+      if (organization !== null && projectId !== undefined) {
+        const url = new URL(`https://${organization}/${projectId}/_apis/policy/evaluations`);
+        url.searchParams.set(
+          "artifactId",
+          `vstfs:///CodeReview/CodeReviewId/${projectId}/${input.number}`,
+        );
+        url.searchParams.set("$top", String(POLICY_EVALUATIONS_PER_PAGE));
+        // A failed page restarts through the CLI so two transports cannot supply one list.
+        const viaRest = yield* readPolicyPages(input.cwd, (skip) => {
+          url.searchParams.set("$skip", String(skip));
+          return readRest(
+            {
+              cwd: input.cwd,
+              url: url.href,
+              apiVersion: "7.1-preview.1",
+              maxOutputBytes: PR_DETAIL_MAX_OUTPUT_BYTES,
+            },
+            (raw) => decodePolicyChecksJson(raw, { isDraft: input.isDraft, rest: true }),
+          ).pipe(
+            Effect.flatMap(
+              Option.match({
+                onNone: () => Effect.fail(unreadable("REST policy evaluations page unavailable")),
+                onSome: Effect.succeed,
+              }),
+            ),
+          );
+        }).pipe(Effect.option);
+        if (Option.isSome(viaRest)) return viaRest.value;
+      }
+
+      return yield* readPolicyPages(input.cwd, (skip) =>
+        executeJson({
           cwd: input.cwd,
           args: [
             "repos",
@@ -773,14 +856,17 @@ const make = Effect.gen(function* () {
             "--skip",
             String(skip),
           ],
-        });
-        if (result.stdoutTruncated) return yield* unreadable("Policy output was truncated");
-        const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
-        if (!Result.isSuccess(page)) return yield* unreadable(page.failure);
-        checks.push(...page.success.checks);
-        if (page.success.rawCount < POLICY_EVALUATIONS_PER_PAGE) return sortChecks(checks);
-      }
-      return yield* unreadable("Policy evaluations exceeded the read limit");
+        }).pipe(
+          Effect.flatMap((result) => {
+            if (result.stdoutTruncated)
+              return Effect.fail(unreadable("Policy output was truncated"));
+            const page = decodePolicyChecksJson(result.stdout.trim(), { isDraft: input.isDraft });
+            return Result.isSuccess(page)
+              ? Effect.succeed(page.success)
+              : Effect.fail(unreadable(page.failure));
+          }),
+        ),
+      );
     }),
 
     listThreads: Effect.fn("AzureDevOpsPullRequestCli.listThreads")(function (input) {
@@ -801,6 +887,8 @@ const make = Effect.gen(function* () {
         operation: "listLabels",
         resource: "pullRequestLabels",
         routeParameters: pullRequestRoute(input),
+        restUrl: restUrl(input.location, `pullRequests/${input.number}/labels`),
+        maxOutputBytes: PR_DETAIL_MAX_OUTPUT_BYTES,
         decode: decodeLabelsJson,
       });
     }),

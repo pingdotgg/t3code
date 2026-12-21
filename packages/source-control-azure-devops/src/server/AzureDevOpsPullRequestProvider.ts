@@ -291,6 +291,7 @@ export const make = Effect.gen(function* () {
     cli.listPolicyChecks({
       cwd: input.cwd,
       number: pullRequest.number,
+      location: pullRequest.location,
       isDraft: pullRequest.isDraft,
     });
 

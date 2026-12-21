@@ -39,6 +39,11 @@ const layer = it.layer(
         execute: mockedExecute,
         resolveCheckoutRemote: mockedResolveCheckoutRemote,
         readDefaults: mockedReadDefaults,
+        prepareCommand: (input) =>
+          Effect.succeed({
+            organization: undefined,
+            run: Effect.suspend(() => mockedExecute(input)),
+          }),
       }),
     ),
     Layer.provide(Layer.mock(AzureDevOpsRest.AzureDevOpsRest)({ getJson: mockedGetJson })),
