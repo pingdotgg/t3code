@@ -30,8 +30,9 @@ export function lazyPanel<Props extends object>(
     return Component ? <Component {...props} /> : null;
   }
 
-  function Ready({ children, fallback }: { children: ReactNode; fallback?: ReactNode }) {
-    return usePanel() ? <Suspense fallback={fallback}>{children}</Suspense> : fallback;
+  function Ready(props: { children: ReactNode; fallback?: ReactNode; pending?: boolean }) {
+    if (!usePanel() || props.pending) return props.fallback;
+    return <Suspense fallback={props.fallback}>{props.children}</Suspense>;
   }
 
   return Object.assign(Panel, { preload: () => preloadChunk(read), Ready });
