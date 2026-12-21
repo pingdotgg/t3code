@@ -267,6 +267,12 @@ const JSHINT_FILE_PATTERN = new RegExp(
   String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
   "u",
 );
+// Typst and Gleam name the file after a box arrow, e.g. `  ┌─ my dir/doc.typ:3:5`.
+// The path runs to the line at the end, spaces included.
+const BOX_ARROW_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^ *┌─ )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?$`,
+  "u",
+);
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
@@ -289,6 +295,12 @@ const SANITIZER_SUMMARY_LOCATION_PATTERN = new RegExp(
 // `my dir/T.hs:2:7-9: Warning: Redundant bracket`. The path runs to the line and column, spaces included.
 const HLINT_LOCATION_PATTERN = new RegExp(
   String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.l?hs:\d+:\d+(?=(?:-\d+)?: (?:Warning|Suggestion|Error): )`,
+  "u",
+);
+// Biome heads each diagnostic with the file as given, its position if any, the category and a rule,
+// e.g. `my dir/a.js:2:1 lint/style/useConst  FIXABLE  ━━━━`. The path runs to the position, spaces included.
+const BIOME_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+:\d+)?(?= (?:lint|assist|parse|format)(?:\/[\w/]+)? .*━$)`,
   "u",
 );
 // RSpec lists each failed example to rerun with its spec as given, e.g. `rspec ./spec/my dir/a_spec.rb:2 # A eq`.
@@ -1108,6 +1120,7 @@ function extractUnframedLinks(
   const hlintFile = separatedLine.includes("hs:")
     ? HLINT_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const biomeFile = separatedLine.endsWith("━") ? BIOME_LOCATION_PATTERN.exec(separatedLine) : null;
   const rspecFile = separatedLine.startsWith("rspec ")
     ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
     : null;
@@ -1147,6 +1160,10 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
       ? null
       : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
+  const boxArrowFile =
+    continues || !separatedLine.includes("┌─ ")
+      ? null
+      : BOX_ARROW_LOCATION_PATTERN.exec(separatedLine.trimEnd());
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1202,6 +1219,7 @@ function extractUnframedLinks(
     (sanitizerFile?.[0].includes(" ") ? sanitizerFile : null) ??
     (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
     (hlintFile?.[0].includes(" ") ? hlintFile : null) ??
+    (biomeFile?.[0].includes(" ") ? biomeFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
@@ -1214,6 +1232,7 @@ function extractUnframedLinks(
       : null) ??
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
+    (boxArrowFile?.[0].includes(" ") ? boxArrowFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
