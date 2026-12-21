@@ -4565,6 +4565,19 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                       <T>Show all projects</T>
                     </button>
                   </>
+                ) : hasEnvironmentFilter ? (
+                  <>
+                    <span>
+                      <T>No threads in the selected environments</T>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => changeEnvironmentFilter(new Set())}
+                      className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-sidebar-border px-2.5 py-1 text-2xs font-medium text-sidebar-muted-foreground transition-colors hover:bg-sidebar-row-hover hover:text-sidebar-foreground"
+                    >
+                      <T>Show all environments</T>
+                    </button>
+                  </>
                 ) : (
                   <T>No threads yet</T>
                 )}

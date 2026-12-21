@@ -1902,7 +1902,7 @@ it.live(
                     if (tool.name === "mn_thread_import") {
                       importCalls++;
                       importedInputs.push(input);
-                      if (importCalls === 1) {
+                      if (importCalls <= 2) {
                         return Effect.fail(
                           new OrchestratorMcpFailure({
                             code: "orchestration_error",
@@ -2031,21 +2031,22 @@ it.live(
           ),
         });
 
-        yield* handoff.settle(threadId);
+        const restarted = yield* Layer.build(layerHere);
+        yield* Context.get(restarted, ThreadHandoff.ThreadHandoff).settle(threadId);
         const done = (yield* orchestrator.getThreadProjection(threadId)).thread.handoff;
         expect(done).toMatchObject({
           state: "departed",
           threadId: "thread:box-subagent",
         });
-        expect(importedInputs).toHaveLength(2);
-        expect(importedInputs[1]).toMatchObject({
+        expect(importedInputs).toHaveLength(3);
+        expect(importedInputs[2]).toMatchObject({
           bundle: { attachmentId: "att_subagent_1" },
           subagentBranches: [{ branch: "subagent/task-1", commit: "fedcba987654" }],
           continuationPrompt: expect.stringContaining(
             "Git LFS files in this checkout arrived as pointers.",
           ),
         });
-        expect((importedInputs[1] as { continuationPrompt: string }).continuationPrompt).toBe(
+        expect((importedInputs[2] as { continuationPrompt: string }).continuationPrompt).toBe(
           (importedInputs[0] as { continuationPrompt: string }).continuationPrompt,
         );
       }),

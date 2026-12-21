@@ -713,19 +713,20 @@ t3_installed_runtime() {
     printf '%s\\n' "$T3_CANDIDATE"
   done | sort -V | tail -n 1
 }
-if ! t3_runtime_ready; then
-  mkdir -p "$HOME/.t3/runtime/versions"
-  T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
-  T3_STAGING=
-${REMOTE_LOCK_SCRIPT}
-  t3_cleanup_install() {
-    if [ -n "$T3_STAGING" ]; then rm -rf "$T3_STAGING"; fi
-    t3_release_lock "$T3_LOCK"
-  }
-  trap t3_cleanup_install EXIT
-  trap 'exit 1' HUP INT PIPE TERM
-  t3_acquire_lock "$T3_LOCK" @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ "t3 $T3_ARCHIVE_VERSION" installation
+if t3_runtime_ready; then
+  exec "$T3_RUNTIME_DIR/t3" "$@"
 fi
+mkdir -p "$HOME/.t3/runtime/versions"
+T3_LOCK="$HOME/.t3/runtime/versions/.$T3_ARCHIVE_VERSION.install.lock"
+T3_STAGING=
+${REMOTE_LOCK_SCRIPT}
+t3_cleanup_install() {
+  if [ -n "$T3_STAGING" ]; then rm -rf "$T3_STAGING"; fi
+  t3_release_lock "$T3_LOCK"
+}
+trap t3_cleanup_install EXIT
+trap 'exit 1' HUP INT PIPE TERM
+t3_acquire_lock "$T3_LOCK" @@T3_ARCHIVE_LOCK_WAIT_SECONDS@@ "t3 $T3_ARCHIVE_VERSION" installation
 if ! t3_runtime_ready; then
   # Keep aligned with CLI_ARCHIVE_PLATFORM_KEYS in packages/shared/src/cliRelease.ts.
   case "$(uname -s) $(uname -m)" in

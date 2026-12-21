@@ -159,7 +159,7 @@ const refusesArgument = (failure: OrchestratorMcpFailure, name: string) =>
 
 // Older peers returned invalid_request for conflicts that prove the thread already landed.
 const ALREADY_IMPORTED_REFUSAL = /^This handoff was already imported /;
-const NOT_PENDING = "The file must be a pending upload from t3_attachment_prepare_upload.";
+const NOT_PENDING = "The file must be a pending upload from mn_attachment_prepare_upload.";
 
 const isLegacyWorkspaceRefusal = (message: string) =>
   message === "Only the caller that prepared a pending upload can import it." ||
@@ -749,7 +749,8 @@ const make = Effect.gen(function* () {
       // The saved bundle can outlive its checkout. Only extra branches need commit ids
       // missing from the saved state. Confirm those moves before rebuilding their bundle.
       const saved = replaceBundle || recovery.upload ? undefined : handoff.sentBundle;
-      const confirmOnly = saved !== undefined && requested.length > 0;
+      const confirmOnly =
+        saved !== undefined && requested.length > 0 && handoff.sentSubagentBranches === undefined;
       let scratch = handoff.sentScratch;
       const uploadScratch = Effect.gen(function* () {
         if (!project) {
@@ -821,32 +822,47 @@ const make = Effect.gen(function* () {
         recovery.upload?.extras.length === 0 &&
         recovery.upload.bundle.attachmentId !== handoff.sentBundle?.attachmentId
       ) {
+        const {
+          sentSubagentBranches: _oldSubagentBranches,
+          sentLfsNotice: _oldLfsNotice,
+          ...rest
+        } = handoff;
+        const nextLfsNotice = recovery.upload.lfs
+          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+          : "";
         yield* setHandoff(
           threadId,
           "departing",
-          { ...handoff, sentBundle: recovery.upload.bundle },
+          {
+            ...rest,
+            sentBundle: recovery.upload.bundle,
+            ...(nextLfsNotice === "" ? {} : { sentLfsNotice: nextLfsNotice }),
+          },
           `replace-bundle:${recovery.upload.bundle.attachmentId}`,
         ).pipe(Effect.uninterruptible);
       }
+      const useSentBundle = recovery.upload === undefined && saved !== undefined;
       const bundle =
         recovery.upload?.bundle ??
         (confirmOnly ? { ...saved, attachmentId: "confirm-only" } : saved);
       const extras = recovery.upload?.extras ?? [];
-      const subagentBranches = extras.flatMap(({ branch, commit }) =>
-        commit === null ? [] : [{ branch, commit }],
-      );
+      const subagentBranches = useSentBundle
+        ? (handoff.sentSubagentBranches ?? [])
+        : extras.flatMap(({ branch, commit }) => (commit === null ? [] : [{ branch, commit }]));
       const continuation =
         handoff.continuationPrompt ??
         (bundle === undefined && scratch === undefined
           ? "This thread was moved here with its conversation. Continue where it left off."
           : DEFAULT_CONTINUATION);
-      const lfsNotice = saved
-        ? ` If the moved checkout or its subagent branches contain Git LFS pointers, follow this guidance. ${LFS_DOWNLOAD_GUIDANCE}`
-        : recovery.upload?.lfs
-          ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-          : extras.some((extra) => extra.commit !== null && extra.lfs)
-            ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
-            : "";
+      const freshLfsNotice = recovery.upload?.lfs
+        ? ` Git LFS files in this checkout arrived as pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+        : extras.some((extra) => extra.commit !== null && extra.lfs)
+          ? ` Some moved subagent branches contain Git LFS pointers. ${LFS_DOWNLOAD_GUIDANCE}`
+          : "";
+      const lfsNotice = useSentBundle
+        ? (handoff.sentLfsNotice ??
+          ` If the moved checkout or its subagent branches contain Git LFS pointers, follow this guidance. ${LFS_DOWNLOAD_GUIDANCE}`)
+        : freshLfsNotice;
       const importArgs = {
         source: {
           environmentId: hereId,
@@ -987,8 +1003,7 @@ const make = Effect.gen(function* () {
         bundle !== undefined &&
         (reply.failure.code === "thread_not_found" || reply.failure.code === "invalid_request") &&
         (confirmOnly
-          ? reply.failure.message ===
-            "The file must be a pending upload from t3_attachment_prepare_upload."
+          ? reply.failure.message === NOT_PENDING
           : reply.failure.message === UPLOAD_OWNER_REFUSAL ||
             reply.failure.message === "The upload was not found. Upload it again.")
       ) {
