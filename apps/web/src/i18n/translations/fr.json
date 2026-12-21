@@ -24032,5 +24032,9 @@
   "c92bbabf1eecd3d7": "Demandes d’accès à T3 Connect",
   "af82430ae1f4707a": "Afficher une notification lorsqu’une machine demande à rejoindre T3 Connect. Fermer la notification ou refuser la demande suspend les notifications pendant 24 heures.",
   "01a419e11bbdf6df": "Ajouter une machine",
-  "db97f5806fa2df30": "Nom déclaré"
+  "db97f5806fa2df30": "Nom déclaré",
+  "22ff9f071eaa84b1": "Ce fil attend une approbation ou une question. Répondez-y avant de le clore.",
+  "5513b9b073717b6a": "Ce fil est encore en cours d’exécution. Arrêtez-le avant de le clore.",
+  "df01d5f7dda1f185": "Ce fil a un message en file d’attente. Envoyez-le ou retirez-le de la file d’attente avant de le clore.",
+  "82339f75928d3421": "Ce fil exécute encore des agents ou des commandes en arrière-plan, et le clore y mettrait fin. Attendez qu’ils se terminent, ouvrez le fil pour les arrêter ou reportez-le plutôt."
 }

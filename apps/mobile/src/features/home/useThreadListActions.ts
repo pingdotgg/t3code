@@ -68,11 +68,7 @@ const ACTION_FAILURES: Record<ThreadListAction, string> = {
 };
 
 function actionFailureMessage(action: ThreadListAction, cause: Cause.Cause<unknown>, m: M): string {
-  const error = Cause.squash(cause);
-  if (error instanceof Error && error.message.trim().length > 0) {
-    return error.message;
-  }
-  return m(ACTION_FAILURES[action]);
+  return causeErrorText(cause, m(ACTION_FAILURES[action]), m);
 }
 
 function selectionHaptic(): void {

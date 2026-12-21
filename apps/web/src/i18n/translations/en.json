@@ -23616,5 +23616,9 @@
   "c92bbabf1eecd3d7": "T3 Connect join requests",
   "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
   "01a419e11bbdf6df": "Add machine",
-  "db97f5806fa2df30": "Reported name"
+  "db97f5806fa2df30": "Reported name",
+  "22ff9f071eaa84b1": "This thread is waiting on an approval or question. Answer it before settling.",
+  "5513b9b073717b6a": "This thread is still running. Stop it before settling.",
+  "df01d5f7dda1f185": "This thread has a queued message. Send it or remove it from the queue before settling.",
+  "82339f75928d3421": "This thread is still running background agents or commands, and settling would end them. Wait for them to finish, open the thread to stop them, or snooze it instead."
 }

@@ -23757,5 +23757,9 @@
   "c92bbabf1eecd3d7": "Förfrågningar om att gå med i T3 Connect",
   "af82430ae1f4707a": "Visa en avisering när en maskin vill ansluta. Om du stänger aviseringen eller avslår förfrågan tystas nya aviseringar i 24 timmar.",
   "01a419e11bbdf6df": "Lägg till maskin",
-  "db97f5806fa2df30": "Rapporterat namn"
+  "db97f5806fa2df30": "Rapporterat namn",
+  "22ff9f071eaa84b1": "Den här tråden väntar på ett godkännande eller svar på en fråga. Svara innan du markerar den som klar.",
+  "5513b9b073717b6a": "Den här tråden körs fortfarande. Stoppa den innan du markerar den som klar.",
+  "df01d5f7dda1f185": "Den här tråden har ett köat meddelande. Skicka det eller ta bort det från kön innan du markerar den som klar.",
+  "82339f75928d3421": "Den här tråden kör fortfarande bakgrundsagenter eller kommandon, och att markera den som klar skulle avsluta dem. Vänta tills de är klara, öppna tråden för att stoppa dem eller snooza den i stället."
 }

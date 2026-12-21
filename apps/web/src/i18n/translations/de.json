@@ -23995,5 +23995,9 @@
   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
-  "db97f5806fa2df30": "Gemeldeter Name"
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "22ff9f071eaa84b1": "Dieser Thread wartet auf eine Genehmigung oder Frage. Beantworte sie, bevor du ihn erledigst.",
+  "5513b9b073717b6a": "Dieser Thread läuft noch. Stoppe ihn, bevor du ihn erledigst.",
+  "df01d5f7dda1f185": "Dieser Thread hat eine eingereihte Nachricht. Sende sie oder entferne sie aus der Warteschlange, bevor du ihn erledigst.",
+  "82339f75928d3421": "In diesem Thread laufen noch Hintergrund-Agenten oder -Befehle, und das Erledigen würde sie beenden. Warte, bis sie fertig sind, öffne den Thread, um sie zu stoppen, oder stelle ihn stattdessen zurück."
 }
