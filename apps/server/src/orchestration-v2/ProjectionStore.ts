@@ -7092,10 +7092,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   json_extract(t.payload_json, '$.limitRecovery.resetAt') IS json_extract(item.payload_json, '$.failure.resetAt')
                   OR NOT ${laterReset}
                 )
-                AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                AND (
+                  json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                  -- An older server's snooze on a delegated thread, retired below.
+                  OR (
+                    ${delegatedThread}
+                    AND ${explicitRecovery} IS NULL
+                    AND json_extract(t.payload_json, '$.limitRecovery.snooze') = 1
+                  )
+                )
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
-                  -- limitRecoveryCommand retires an automatic resume on a delegated thread at once.
+                  -- limitRecoveryCommand retires an automatic recovery on a delegated thread at once.
                   OR (${delegatedThread} AND ${explicitRecovery} IS NOT 1)
                   OR (
                     julianday(json_extract(t.payload_json, '$.limitRecovery.resetAt')) <= julianday(${DateTime.formatIso(options.now)})

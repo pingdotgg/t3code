@@ -272,7 +272,11 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { limitRecoveryCommand, userChoseLimitRecovery } from "./usageLimitRecovery.ts";
+import {
+  limitRecoveryCommand,
+  retiresOnDelegatedThread,
+  userChoseLimitRecovery,
+} from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -8694,8 +8698,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const run = usageLimitBlockedRun(projection.runs, projection.turnItems, null);
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
-      const blockedDelegatedAutoResume =
-        isDelegatedAppThread(projection.thread) && !userChoseLimitRecovery(recovery);
+      const delegated = isDelegatedAppThread(projection.thread);
+      const blockedDelegatedAutoResume = delegated && !userChoseLimitRecovery(recovery);
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
@@ -8723,25 +8727,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: {
             ...projection.thread,
-            ...(recovery?.autoResume &&
-            recovery.requestId === command.usageLimitRecoveryRequestId &&
-            recovery.runId === command.usageLimitContinuationOfRunId &&
-            (blockedDelegatedAutoResume ||
-              projection.thread.archivedAt !== null ||
-              projection.thread.providerInstanceId !== run?.providerInstanceId ||
-              projection.runtimeRequests.some((request) => request.status === "pending") ||
-              (projection.thread.snoozedUntil != null &&
-                DateTime.toEpochMillis(projection.thread.snoozedUntil) >
-                  DateTime.toEpochMillis(now)))
-              ? {
-                  limitRecovery: {
-                    ...recovery,
-                    // An automatic recovery left on a delegated thread is retired, not retried.
-                    ...(blockedDelegatedAutoResume ? { autoResume: false, snooze: false } : {}),
-                    requestId: command.commandId,
-                  },
-                }
-              : {}),
+            ...(!recovery ||
+            recovery.requestId !== command.usageLimitRecoveryRequestId ||
+            recovery.runId !== command.usageLimitContinuationOfRunId
+              ? {}
+              : delegated && retiresOnDelegatedThread(recovery)
+                ? {
+                    // An automatic recovery left on a delegated thread is retired, timer included.
+                    limitRecovery: {
+                      ...recovery,
+                      autoResume: false,
+                      snooze: false,
+                      requestId: command.commandId,
+                    },
+                    ...(recovery.snooze &&
+                    projection.thread.snoozedUntil != null &&
+                    DateTime.toEpochMillis(projection.thread.snoozedUntil) ===
+                      Date.parse(recovery.resetAt)
+                      ? { snoozedUntil: null, snoozedAt: null, lastSnoozeWakeAt: now }
+                      : {}),
+                  }
+                : recovery.autoResume &&
+                    (projection.thread.archivedAt !== null ||
+                      projection.thread.providerInstanceId !== run?.providerInstanceId ||
+                      projection.runtimeRequests.some((request) => request.status === "pending") ||
+                      (projection.thread.snoozedUntil != null &&
+                        DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+                          DateTime.toEpochMillis(now)))
+                  ? { limitRecovery: { ...recovery, requestId: command.commandId } }
+                  : {}),
           },
         });
         return;

@@ -23,6 +23,20 @@ export function userChoseLimitRecovery(
   );
 }
 
+/**
+ * An automatic recovery left on a delegated thread, which dispatch retires. This server records
+ * a snooze on a delegated thread only when a user chose it, so only older rows count here.
+ */
+export function retiresOnDelegatedThread(
+  recovery: OrchestrationV2LimitRecovery | null | undefined,
+): boolean {
+  return (
+    !!recovery &&
+    !userChoseLimitRecovery(recovery) &&
+    (recovery.autoResume || (recovery.snooze === true && recovery.explicit === undefined))
+  );
+}
+
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
   autoResume: boolean,
@@ -73,12 +87,12 @@ export function limitRecoveryCommand(
       },
     };
   }
-  if (!recovery.autoResume) return null;
-  // An automatic resume left on a delegated thread is sent at once for dispatch to retire it.
-  const retires = thread.delegated && !userChoseLimitRecovery(recovery);
+  // An automatic recovery left on a delegated thread is sent at once for dispatch to retire it.
+  const retires = thread.delegated === true && retiresOnDelegatedThread(recovery);
   if (
     !retires &&
-    (resetMs > nowMs ||
+    (!recovery.autoResume ||
+      resetMs > nowMs ||
       (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs))
   )
     return null;

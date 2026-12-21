@@ -5929,10 +5929,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
   it.effect.each([
     { kind: "subagent", origin: "automatic" },
     { kind: "remote-delegate", origin: "automatic" },
+    { kind: "remote-delegate", origin: "automatic-snooze" },
     { kind: "subagent", origin: "user" },
     { kind: "remote-delegate", origin: "user" },
   ] as const)(
-    "sweeps a $origin usage-limit resume saved by an older server on a $kind thread",
+    "sweeps a $origin usage-limit recovery saved by an older server on a $kind thread",
     ({ kind, origin }) =>
       Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -6024,10 +6025,14 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
                 limitRecovery: {
                   runId: run.id,
                   resetAt,
-                  autoResume: true,
-                  snooze: false,
+                  autoResume: origin !== "automatic-snooze",
+                  snooze: origin !== "user",
                   requestId: armRequestId,
                 },
+                // An older server's automatic arms snoozed until reset when that default was on.
+                ...(origin === "user"
+                  ? {}
+                  : { snoozedUntil: DateTime.makeUnsafe(resetAt), snoozedAt: now }),
               },
             },
             {
@@ -6087,10 +6092,22 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
         const after = yield* orchestrator.getThreadProjection(threadId);
         if (origin === "user") {
           assert.lengthOf(after.runs, 2);
-        } else {
-          assert.lengthOf(after.runs, 1);
-          assert.isFalse(after.thread.limitRecovery?.autoResume);
+          return;
         }
+        assert.lengthOf(after.runs, 1);
+        assert.deepInclude(after.thread.limitRecovery, { autoResume: false, snooze: false });
+        assert.isNull(after.thread.snoozedUntil);
+        // Nothing holds the finished delegate any more, so it settles before the reset.
+        yield* orchestrator.dispatch({
+          type: "thread.auto-settle",
+          commandId: CommandId.make(`legacy-delegated-limit:settle:${kind}:${origin}`),
+          threadId,
+          snapshotAt: yield* DateTime.now,
+        });
+        assert.equal(
+          (yield* orchestrator.getThreadProjection(threadId)).thread.settledOverride,
+          "settled",
+        );
       }),
   );
 
