@@ -2659,6 +2659,39 @@ describe("extractTerminalLinks", () => {
       "src/bad.js",
     ]);
   });
+  it("links a spaced path after a message's at before a comma and line", () => {
+    expect(
+      extractTerminalLinks("jq: error: f/0 is not defined at /w/my dir/m.jq, line 3:").at(-1),
+    ).toMatchObject({ kind: "path", text: "/w/my dir/m.jq:3", start: 33, end: 47 });
+    expect(
+      extractTerminalLinks(
+        "jq: error: syntax error, unexpected ':' at C:\\my dir\\a.jq, line 3:",
+      )[0],
+    ).toMatchObject({ text: "C:\\my dir\\a.jq:3", start: 43 });
+    expect(
+      extractTerminalLinks(
+        "jq: error: syntax error, unexpected ':' at my at work dir/a.jq, line 3:",
+      )[0],
+    ).toMatchObject({
+      text: "my at work dir/a.jq:3",
+      start: 43,
+      end: 62,
+      inner: [{ text: "at work dir/a.jq:3", inner: [{ text: "work dir/a.jq:3", start: 49 }] }],
+    });
+  });
+
+  it.each(["src/work in progress/a.jq", "my at work dir/a.jq", "note: src/my at work dir/a.jq"])(
+    "keeps the whole of %s before a comma and line",
+    (path) => {
+      const start = path.startsWith("note: ") ? 6 : 0;
+      expect(extractTerminalLinks(`${path}, line 3:`)[0]).toMatchObject({
+        text: `${path.slice(start)}:3`,
+        start,
+        end: path.length,
+      });
+    },
+  );
+
   it("links spaced Ruby backtrace frame paths", () => {
     expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in 'foo'")[0]).toMatchObject({
       kind: "path",

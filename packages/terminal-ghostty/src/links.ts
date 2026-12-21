@@ -112,7 +112,17 @@ function diagnosticStart(before: string, after: string) {
     if (at >= 0) return at + 4;
   }
   if (after.startsWith(" # ")) return before.indexOf(" ") + 1;
-  return ROW_PREFIX.exec(before)?.[0].length ?? LABEL.exec(before)?.[0].length ?? 0;
+  const start = ROW_PREFIX.exec(before)?.[0].length ?? LABEL.exec(before)?.[0].length ?? 0;
+  if (after.startsWith(", line ")) {
+    const rooted = [...before.matchAll(/ at (?=(?:[A-Za-z]:|\.{1,2}|~)?[\\/])/gu)].at(-1);
+    if (rooted) return rooted.index + rooted[0].length;
+    // A message that no path can hold ends at its " at ", as in "unexpected ':' at my dir/a.jq,
+    // line 3". Text that could all be a path keeps its " at ": "my at work dir/a.jq, line 3".
+    const message = before.search(/[:"'`<>|][^:"'`<>|]*$/u);
+    const at = message < start ? -1 : before.indexOf(" at ", message);
+    if (at >= 0) return at + 4;
+  }
+  return start;
 }
 
 // Require stronger evidence for a filename without a directory. Ordinary prose
