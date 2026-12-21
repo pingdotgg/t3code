@@ -533,8 +533,10 @@ describe("extractTerminalLinks", () => {
       "C:\\Users\\Jane Doe\\app\\src\\main.rs:2:18",
       5,
     ],
-  ])("opens the spaced source of the rustc location %j at its line", (line, text, start) => {
-    expect(extractTerminalLinks(line)).toMatchObject([
+    [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
+    [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
+  ])("opens a spaced path after a diagnostic arrow in %j", (line, text, start) => {
+    expect(extractTerminalLinks(line, "/w")).toMatchObject([
       { kind: "path", text, start, end: start + text.length },
     ]);
   });
