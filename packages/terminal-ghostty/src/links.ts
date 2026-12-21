@@ -86,7 +86,7 @@ const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
 // Multiplexed logs prefix each row with `<stream> | `; exclude bare numeric line gutters.
 const PIPE_PREFIX = /^(?:\d+:\d+:\d+ )?(?!\d+ )[\w.-]+ +\| /u;
 const ROW_PREFIX =
-  /^(?:#\d+ (?=\/|[A-Za-z]:[\\/])|\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
+  /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
 const LOCATION_PREFIX =
   /^(?:In file included from |\s+from | *(?:--+>|[┌└]─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
 const FIELD = /[,:] file |\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
@@ -173,12 +173,13 @@ function diagnosticPath(line: string, continues: boolean, location: RegExpExecAr
   // A message can wrap below the viewport after a complete compiler location.
   const compilerPosition = position.startsWith("(") || /^:\d+:\d+$/u.test(position);
   if (continues && (!compilerPosition || !/^(?: - |: )/u.test(after))) return;
-  // A type can prefix a frame as "module.Exception@path(3)". Elsewhere @ belongs to the path.
-  const typePrefix =
+  // A type or number can prefix a frame, as in "module.Exception@path(3): " or "#0 /path(3): ".
+  // Elsewhere @ and # belong to the path.
+  const framePrefix =
     /^\(\d+\)$/u.test(position) && after.startsWith(": ")
-      ? /^(?:\w+\.)*[A-Z]\w*@/u.exec(before)
+      ? /^(?:(?:\w+\.)*[A-Z]\w*@|#\d+ (?=\/|[A-Za-z]:[\\/]))/u.exec(before)
       : null;
-  const start = typePrefix?.[0].length ?? diagnosticStart(before, after);
+  const start = framePrefix?.[0].length ?? diagnosticStart(before, after);
   const name = before.slice(start);
   if (!validDiagnosticPath(name) || /^\d+(?:\.\d+)+$/u.test(name)) return;
   if (after.startsWith(":") && !/^:(?:\s|in |$)/u.test(after)) return;
