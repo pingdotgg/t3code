@@ -4,6 +4,7 @@ import { mSource, msg, part, plural } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import {
   parseUsagePriceForm,
+  parseUsagePriceRate,
   usagePriceForm,
   USAGE_PRICE_FIELDS,
   type UsagePriceForm,
@@ -129,11 +130,13 @@ export function usagePriceTableChanges(
       const missing = USAGE_PRICE_FIELDS.find(
         (field) => !field.optional && form[field.key].trim() === "",
       );
+      // A typed non-number is reported even while another price is blank, so it is not held back.
       errors.set(
         draft.id,
         model === ""
           ? { kind: "modelId" }
-          : missing
+          : missing &&
+              USAGE_PRICE_FIELDS.every((field) => parseUsagePriceRate(form[field.key]) !== null)
             ? { kind: "required", field: missing.key }
             : { kind: "invalid" },
       );

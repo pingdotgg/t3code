@@ -98,8 +98,19 @@ describe("price table edits", () => {
       isNew: true,
       values: { inputCostPerMillionTokens: "0.09" },
     };
-    expect(usagePriceTableErrors([target("a", {}), target("b", {})], [newRow], "en")).toEqual(
-      new Map([["new:1", { message: "Output is required.", incomplete: true }]]),
+    const notANumber: UsagePriceDraft = {
+      ...newRow,
+      id: "new:2",
+      model: "other-model",
+      values: { inputCostPerMillionTokens: " ." },
+    };
+    expect(
+      usagePriceTableErrors([target("a", {}), target("b", {})], [newRow, notANumber], "en"),
+    ).toEqual(
+      new Map([
+        ["new:1", { message: "Output is required.", incomplete: true }],
+        ["new:2", { message: "Use non-negative numbers for prices.", incomplete: false }],
+      ]),
     );
     const errors = usagePriceTableErrors(
       [target("a", {}), target("b", {}, { example: "other-model" }), target("c", {})],
