@@ -1481,6 +1481,15 @@ describe("unseenCompletedSideChatCount", () => {
     });
     const interrupted = makeSideChat("side-interrupted", { status: "interrupted" });
     const archived = makeSideChat("side-archived", { archivedAt: v2Now });
+    const holdingBackground = makeSideChat("side-bg", {
+      pendingBackgroundTasks: [
+        {
+          kind: "command",
+          taskId: "bg-1",
+          awaited: true,
+        },
+      ],
+    });
     const ref = { environmentId, threadId: root.id };
     const disposeLive = registry.mount(threads.threadShellAtom(ref));
     const disposeQuiet = registry.mount(threads.quietThreadShellAtom(ref));
@@ -1501,6 +1510,7 @@ describe("unseenCompletedSideChatCount", () => {
     expect(read([root, seenDone])).toEqual({ running: 0, unseenDone: 0 });
     expect(read([root, interrupted])).toEqual({ running: 0, unseenDone: 0 });
     expect(read([root, archived])).toEqual({ running: 0, unseenDone: 0 });
+    expect(read([root, holdingBackground])).toEqual({ running: 0, unseenDone: 0 });
     expect(read([root, running, unseenDone, seenDone])).toEqual({ running: 1, unseenDone: 1 });
 
     disposeQuiet();

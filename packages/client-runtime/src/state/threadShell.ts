@@ -14,7 +14,10 @@ import {
   isProviderNativeSubagentThread,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
-import { backgroundWorkNeedsUserAction } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
+import {
+  backgroundWorkHoldsCompletion,
+  backgroundWorkNeedsUserAction,
+} from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom } from "effect/reactivity";
@@ -323,6 +326,7 @@ const toIsoOrNull = (value: DateTime.Utc | null): string | null =>
 
 function sideChatHasUnseenCompletion(thread: OrchestrationV2ThreadShell): boolean {
   if (thread.latestRunId === null || thread.status === "idle") return false;
+  if (backgroundWorkHoldsCompletion(thread.pendingBackgroundTasks ?? [])) return false;
   const completedAt =
     thread.latestRunCompletedAt === undefined
       ? thread.status === "completed" || thread.status === "failed"
