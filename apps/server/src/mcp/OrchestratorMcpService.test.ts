@@ -1617,6 +1617,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
     readonly driver: ProviderDriverKind;
     readonly model?: string;
     readonly enabled?: boolean;
+    readonly usageLimits?: ServerProvider["usageLimits"];
   }): ServerProvider => ({
     instanceId: input.instanceId,
     driver: input.driver,
@@ -1633,6 +1634,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         : [{ slug: input.model, name: input.model, isCustom: false, capabilities: null }],
     slashCommands: [],
     skills: [],
+    ...(input.usageLimits === undefined ? {} : { usageLimits: input.usageLimits }),
   });
 
   const parentProjection = (
@@ -3538,9 +3540,114 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             selectedInstanceId: codexAltInstanceId,
             candidateDriver: driver,
           },
+          // Multi-account drivers skip an instance whose usage window is already exhausted.
+          {
+            name: "spent-inherited-falls-back-to-peer-with-room",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited"],
+          },
+          {
+            name: "all-spent-keeps-inherited",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited", "peer"],
+          },
+          // Without a model named, each instance is judged on its own model: a limit on another one does not count.
+          {
+            name: "peer-limit-on-another-model-still-has-room",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited", "peer-other-model"],
+          },
+          // An instance without the requested model never wins over one that has it, spent or not.
+          {
+            name: "spent-inherited-beats-peer-without-the-model",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited"],
+            model: "gpt-5.4",
+          },
+          // Cross-driver parent skips a first-listed target instance whose quota is exhausted.
+          {
+            name: "other-driver-parent-skips-spent-first-instance",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited"],
+            parentOnOtherDriver: true,
+          },
+          // A limit whose reset time has passed no longer counts.
+          {
+            name: "expired-limit-counts-as-room",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited-expired"],
+          },
+          // A retry of an accepted delegation stays on the instance it was accepted on.
+          {
+            name: "retry-keeps-committed-instance",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+            spent: ["peer"],
+            retryCommittedOn: codexAltInstanceId,
+          },
         ] as const;
+        const spentLimits: ServerProvider["usageLimits"] = {
+          checkedAt: "2026-09-13T00:00:00.000Z",
+          windows: [
+            {
+              id: "primary",
+              kind: "session",
+              label: "Session",
+              usedPercent: 100,
+              resetsAt: "2099-01-01T00:00:00.000Z",
+            },
+          ],
+        };
+        const isSpent = (
+          testCase: (typeof cases)[number],
+          which: "inherited" | "inherited-expired" | "peer" | "peer-other-model",
+        ) => "spent" in testCase && (testCase.spent as ReadonlyArray<string>).includes(which);
+        const expiredLimits: ServerProvider["usageLimits"] = {
+          ...spentLimits,
+          windows: spentLimits.windows.map((window) => ({
+            ...window,
+            resetsAt: "1970-01-01T00:00:05.000Z",
+          })),
+        };
+        const otherModelLimits: ServerProvider["usageLimits"] = {
+          ...spentLimits,
+          windows: spentLimits.windows.map((window) => ({ ...window, modelIds: ["other-model"] })),
+        };
 
+        // Advance the test clock slightly past epoch so expiredLimits.resetsAt is in the past.
+        yield* TestClock.adjust(Duration.seconds(10));
         for (const testCase of cases) {
+          const parentSelection =
+            "parentOnOtherDriver" in testCase
+              ? { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-test" }
+              : parentModelSelection;
           const dispatched = yield* Ref.make<ReadonlyArray<OrchestrationV2ServerCommand>>([]);
           let delegated = false;
 
@@ -3556,7 +3663,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                           ? codexInstanceId
                           : testCase.selectedInstanceId,
                     } as const)
-                  : ({ driverKind: testCase.candidateDriver } as const);
+                  : ({
+                      driverKind: testCase.candidateDriver,
+                      ...("model" in testCase ? { model: testCase.model } : {}),
+                    } as const);
             if (testCase.selectedInstanceId === null) {
               const error = yield* service
                 .delegateTask(scope, {
@@ -3632,7 +3742,13 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               testCase.selectedInstanceId,
               testCase.name,
             );
-            if (testCase.name === "healthy-inherited") {
+            if (testCase.name === "spent-inherited-beats-peer-without-the-model") {
+              assert.equal(request.modelSelection.model, "gpt-5.4", testCase.name);
+            } else if (
+              testCase.name === "healthy-inherited" ||
+              testCase.name === "all-spent-keeps-inherited" ||
+              testCase.name === "expired-limit-counts-as-room"
+            ) {
               assert.deepEqual(request.modelSelection, parentModelSelection, testCase.name);
             } else {
               assert.equal(request.modelSelection.model, "codex-alt-model", testCase.name);
@@ -3646,12 +3762,22 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     driver,
                     model: "gpt-5.4",
                     enabled: testCase.inheritedEnabled,
+                    ...(isSpent(testCase, "inherited")
+                      ? { usageLimits: spentLimits }
+                      : isSpent(testCase, "inherited-expired")
+                        ? { usageLimits: expiredLimits }
+                        : {}),
                   }),
                   providerSnapshot({
                     instanceId: codexAltInstanceId,
                     driver: testCase.candidateDriver,
                     model: "codex-alt-model",
                     enabled: testCase.peerEnabled,
+                    ...(isSpent(testCase, "peer")
+                      ? { usageLimits: spentLimits }
+                      : isSpent(testCase, "peer-other-model")
+                        ? { usageLimits: otherModelLimits }
+                        : {}),
                   }),
                 ],
                 adapterInstanceIds:
@@ -3661,13 +3787,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 wrapThreads: (real) =>
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
-                    hasReceipt: () => Effect.succeed(false),
+                    hasReceipt: () => Effect.succeed("retryCommittedOn" in testCase),
+                    getThreadShell: () =>
+                      Effect.succeed(
+                        "retryCommittedOn" in testCase
+                          ? ({
+                              modelSelection: {
+                                instanceId: testCase.retryCommittedOn,
+                                model: "codex-alt-model",
+                              },
+                            } as never)
+                          : null,
+                      ),
                     assertProviderInstanceEnabled: () => Effect.void,
                     isProviderInstanceEnabledForProject: () => Effect.succeed(true),
                     getThreadRecords: (threadId) =>
                       Effect.succeed(
                         threadId === parentThreadId
-                          ? parentProjection(delegated ? [task] : [], parentModelSelection)
+                          ? parentProjection(delegated ? [task] : [], parentSelection)
                           : childProjection,
                       ),
                     dispatch: (command) =>
@@ -4380,6 +4517,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
                     hasReceipt: () => Effect.succeed("retry" in testCase),
+                    getThreadShell: () => Effect.succeed(null),
                     assertProviderInstanceEnabled: () => Effect.void,
                     getThreadRecords: (threadId) =>
                       Effect.succeed(

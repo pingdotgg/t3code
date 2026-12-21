@@ -75,6 +75,7 @@ import {
   liveQuestionRequestIds,
   SECRET_REQUEST_UNSAVED_NOTE,
 } from "@t3tools/contracts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { getProviderOptionCurrentValue, withLegacyUltracodeEffort } from "@t3tools/shared/model";
 import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2PendingBackgroundWork";
@@ -84,6 +85,7 @@ import { resolveModelFavoriteSlug } from "@t3tools/shared/serverSettings";
 import { formatThreadLink } from "@t3tools/shared/threadLinks";
 import { threadPullRequestUpdatedAtMs } from "@t3tools/shared/threadPullRequests";
 import { fileChangeOperation } from "@t3tools/shared/toolActivity";
+import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
@@ -2021,10 +2023,38 @@ const make = Effect.gen(function* () {
       const inheritedCandidate = healthyCandidates.find(
         (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
       );
+      // Prefer instances that offer the requested model and still have quota remaining for the
+      // model they would run, then spent ones, then instances that do not advertise the model.
+      const nowMs = yield* Clock.currentTimeMillis;
+      const requestedModel = input.target?.model;
+      const ranks = new Map<ServerProvider, number>();
+      for (const candidate of healthyCandidates) {
+        const offers =
+          requestedModel === undefined ||
+          candidate.models.length === 0 ||
+          advertisedModel(candidate, requestedModel) !== undefined ||
+          antigravitySuffixedModel(candidate, requestedModel) !== undefined ||
+          modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options) !==
+            undefined;
+        const model =
+          requestedModel === undefined
+            ? candidate.instanceId === input.parent.thread.modelSelection.instanceId
+              ? input.parent.thread.modelSelection.model
+              : yield* instanceDefaultModel(candidate).pipe(
+                  Effect.orElseSucceed(() => candidate.models[0]?.slug),
+                )
+            : (antigravitySuffixedModel(candidate, requestedModel)?.model ??
+              advertisedModel(candidate, requestedModel)?.slug ??
+              requestedModel);
+        const spent =
+          input.skipProjectEnablementFilter !== true &&
+          exhaustedUsageWindow(candidate, nowMs, model) !== undefined;
+        ranks.set(candidate, offers ? (spent ? 1 : 0) : 2);
+      }
       const orderedCandidates = [
         ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
         ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
-      ];
+      ].toSorted((left, right) => (ranks.get(left) ?? 0) - (ranks.get(right) ?? 0));
       for (const candidate of orderedCandidates) {
         const enabledForProject =
           input.skipProjectEnablementFilter === true ||
@@ -3386,9 +3416,18 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      // A retry keeps the instance its accepted delegation runs on, regardless of quota changes.
+      const committedChild = isRetryOfAcceptedDelegation
+        ? yield* threadManagement
+            .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
+            .pipe(Effect.orElseSucceed(() => null))
+        : null;
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target:
+          committedChild === null
+            ? input.target
+            : { ...input.target, providerInstanceId: committedChild.modelSelection.instanceId },
         providers,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
