@@ -1071,3 +1071,152 @@ describe("buildResourceTelemetryHistory", () => {
     );
   });
 });
+
+describe("buildResourceTelemetryHistory tree replay", () => {
+  const GIT_PID = 302;
+  const ELECTRON_ROOT = { pid: ELECTRON_PID, startTimeMs: ELECTRON_PID * 100 };
+  const read = (
+    snapshots: ReadonlyArray<ResourceMonitorSnapshotEvent>,
+    readAtMs: number,
+    sinceTimestamp?: number,
+  ) =>
+    buildResourceTelemetryHistory({
+      readAt: DateTime.makeUnsafe(readAtMs),
+      windowMs: 60_000,
+      bucketMs: 10_000,
+      sinceTimestamp,
+      sampleIntervalMs: 1_000,
+      serverPid: SERVER_PID,
+      sidecarPid: Option.some(400),
+      desktopSnapshot: Option.some(desktopSnapshot()),
+      snapshots,
+      health,
+    });
+
+  // Server -> node provider -> shell -> git, plus an Electron root with a renderer.
+  function treeSnapshot(
+    sequence: number,
+    change: (process: ResourceMonitorProcessSample) => ResourceMonitorProcessSample = (p) => p,
+    options: Parameters<typeof snapshot>[4] = { externalProcesses: [ELECTRON_ROOT] },
+  ): ResourceMonitorSnapshotEvent {
+    const tree: ReadonlyArray<readonly [pid: number, ppid: number, name: string]> = [
+      [SERVER_PID, 1, "t3"],
+      [ELECTRON_PID, 1, "electron"],
+      [ELECTRON_PID + 1, ELECTRON_PID, "renderer"],
+      [CHILD_PID, SERVER_PID, "node"],
+      [CHILD_PID + 1, CHILD_PID, "zsh"],
+      [GIT_PID, CHILD_PID + 1, "git"],
+    ];
+    const processes = tree.map(([pid, ppid, name]) =>
+      change(
+        processSample({
+          pid,
+          ppid,
+          startTimeMs: pid * 100,
+          name,
+          command: name === "node" ? "codex" : name,
+          cpuTimeMs: sequence * (pid % 7) * 40,
+          residentBytes: pid * 1_000 + sequence,
+          ioReadBytes: sequence * pid,
+          ioWriteBytes: sequence * 2 * pid,
+        }),
+      ),
+    );
+    return {
+      ...snapshot(sequence, STARTED_AT_MS + sequence * 1_000, 0, 0, options),
+      processes,
+    };
+  }
+
+  it("reuses the tree layout for unchanged samples without re-walking parent links", () => {
+    let parentLinkReads = 0;
+    const counted = ({ ppid, ...rest }: ResourceMonitorProcessSample) => ({
+      ...rest,
+      get ppid() {
+        parentLinkReads += 1;
+        return ppid;
+      },
+    });
+    const snapshots = Array.from({ length: 60 }, (_, index) => treeSnapshot(index + 1, counted));
+    read(snapshots.slice(0, 1), STARTED_AT_MS + 1_500);
+    const firstSampleReads = parentLinkReads;
+    parentLinkReads = 0;
+    read(snapshots, STARTED_AT_MS + 60_500);
+    const readsPerUnchangedSample = (parentLinkReads - firstSampleReads) / (snapshots.length - 1);
+    expect(
+      readsPerUnchangedSample,
+      "parent links re-walked per unchanged process tree sample",
+    ).toBeLessThanOrEqual(2 * snapshots[0]!.processes.length);
+  });
+
+  it("matches a full merge of every sample across tree changes", () => {
+    const update =
+      (pid: number, fields: Partial<ResourceMonitorProcessSample>) => (sequence: number) =>
+        treeSnapshot(sequence, (process) =>
+          process.pid === pid ? { ...process, ...fields } : process,
+        );
+    const roots =
+      (externalProcesses: ResourceMonitorSnapshotEvent["externalProcesses"]) =>
+      (sequence: number) =>
+        treeSnapshot(sequence, undefined, { externalProcesses });
+    const withProcesses =
+      (edit: (processes: ResourceMonitorProcessSample[]) => ResourceMonitorProcessSample[]) =>
+      (sequence: number) => {
+        const sample = treeSnapshot(sequence);
+        return { ...sample, processes: edit([...sample.processes]) };
+      };
+    const base = (sequence: number) => treeSnapshot(sequence);
+    // Runs of three samples, each change between unchanged runs so one field must invalidate the
+    // layout, and a 40s gap before the last run.
+    const runs = [
+      base,
+      update(CHILD_PID, { cpuTimeMs: 5 }),
+      base,
+      update(GIT_PID, { startTimeMs: 9_999 }),
+      base,
+      update(ELECTRON_PID + 1, { ppid: SERVER_PID }),
+      base,
+      update(CHILD_PID, { command: "claude" }),
+      base,
+      update(GIT_PID, { name: "git-remote-https" }),
+      base,
+      update(ELECTRON_PID + 1, { command: "renderer --type=renderer" }),
+      base,
+      update(ELECTRON_PID + 1, { electronRole: "gpu" }),
+      base,
+      withProcesses((processes) => processes.filter((process) => process.pid !== GIT_PID)),
+      base,
+      roots([]),
+      base,
+      roots([{ pid: ELECTRON_PID, startTimeMs: 50_000 }]),
+      base,
+      roots([{ pid: ELECTRON_PID }]),
+      roots(undefined),
+      base,
+      withProcesses((processes) => [...processes, { ...processes[5]!, ppid: 1, startTimeMs: 1 }]),
+      base,
+    ];
+    const snapshots = runs.flatMap((run, runIndex) =>
+      [1, 2, 3].map((offset) => {
+        const sample = run(runIndex * 3 + offset);
+        const gapMs = runIndex === runs.length - 1 ? 40_000 : 0;
+        return { ...sample, sampledAtUnixMs: sample.sampledAtUnixMs + gapMs };
+      }),
+    );
+    // A repeated identical server row changes no output but leaves no layout to reuse.
+    const fullMerge = snapshots.map((sample) => ({
+      ...sample,
+      processes: [...sample.processes, sample.processes[0]!],
+    }));
+    // Read as each run ends, while its last sample still sets every process's latest fields.
+    for (const readAtMs of snapshots
+      .filter((_, index) => index % 3 === 2)
+      .map((sample) => sample.sampledAtUnixMs + 500)) {
+      for (const sinceTimestamp of [undefined, readAtMs - 10_000]) {
+        expect(read(snapshots, readAtMs, sinceTimestamp)).toEqual(
+          read(fullMerge, readAtMs, sinceTimestamp),
+        );
+      }
+    }
+  });
+});
