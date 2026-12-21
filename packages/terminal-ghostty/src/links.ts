@@ -239,7 +239,7 @@ const GRAPHVIZ_FILE_PATTERN = new RegExp(
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
 const BIBTEX_FILE_PATTERN = new RegExp(
-  String.raw`(?<=--line \d+ of file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=\s*$)`,
+  String.raw`(?<=--line \d+ of file )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*$`,
   "u",
 );
 // Git names a config file it cannot parse after the line, e.g. `fatal: bad config line 2 in file .gitmodules`.
@@ -1130,7 +1130,7 @@ function extractUnframedLinks(
   const bibtexFile =
     continues || !separatedLine.includes("--line ")
       ? null
-      : BIBTEX_FILE_PATTERN.exec(separatedLine);
+      : BIBTEX_FILE_PATTERN.exec(separatedLine.trimEnd());
   const gitConfigFile =
     continues ||
     !(

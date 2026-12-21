@@ -2236,6 +2236,12 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+  it("links spaced BibTeX file paths at their line", () => {
+    const line = "I was expecting a `,' or a `}'---line 3 of file my dir/refs.bib";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/refs.bib:3", start: 48, end: 63 },
+    ]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
