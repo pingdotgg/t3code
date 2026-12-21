@@ -109,7 +109,7 @@ describe("DocumentText", () => {
         "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v33.txt");
+      expect(sidecar).toBe(path + "-v34.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       const rtlPath = NodePath.join(config.attachmentsDir, "symbols-rtl.docx");
@@ -229,7 +229,7 @@ describe("DocumentText", () => {
         "☒ Paid\n☐ Shipped\n☒ Signed\n☐ Filed\nSize: Large Red\nSecret\n☐ Open\nWord: Large\nSplit: Large\n☒ Seen\n☒ Late\nHid: Large\nRange: x\nEmpty: x\nKept\nShown\n☒ Inner\nOne:Large";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v33.txt");
+      expect(sidecar).toBe(path + "-v34.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
     }).pipe(Effect.provide(layer)),
@@ -339,6 +339,47 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps ODP slide form controls in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "form.odp");
+      // Impress saves a slide's controls in its office:forms; each draw:control is a shape on the slide.
+      const control = (id: string, extra = "") =>
+        `<draw:control draw:layer="layout" draw:control="${id}"${extra}/>`;
+      const { local, central, end } = buildZip({
+        "styles.xml":
+          '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:master-styles><draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="hidden" draw:display="none"/></draw:layer-set></office:master-styles></office:document-styles>',
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:drawooo="http://openoffice.org/2010/draw" xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:body><office:presentation><draw:page draw:name="page1">' +
+          '<office:forms><form:form form:name="Form">' +
+          '<form:checkbox xml:id="control1" form:id="control1" form:label="Approved" form:current-state="checked"/>' +
+          '<form:checkbox xml:id="control2" form:id="control2" form:label="Draft" form:state="checked"/>' +
+          '<form:radio xml:id="control3" form:id="control3" form:label="Go" form:current-selected="true"/>' +
+          '<form:radio xml:id="control4" form:id="control4" form:label="Hold" form:selected="true"/>' +
+          '<form:text xml:id="control5" form:id="control5" form:current-value="Q4 review"/>' +
+          '<form:time xml:id="control6" form:id="control6" form:current-value="PT14H30M"/>' +
+          '<form:text xml:id="control7" form:id="control7" form:current-value="Secret"/>' +
+          '<form:text xml:id="control8" form:id="control8" form:current-value="Off screen"/>' +
+          "</form:form></office:forms>" +
+          "<draw:frame><draw:text-box><text:p>Slide Heading</text:p></draw:text-box></draw:frame>" +
+          control("control1") +
+          control("control2") +
+          "<draw:frame><draw:image/><svg:desc>Status chart</svg:desc></draw:frame>" +
+          control("control3") +
+          control("control4") +
+          control("control5") +
+          control("control6") +
+          '<draw:control draw:layer="hidden" draw:control="control7"/>' +
+          control("control8", ' drawooo:display="none"') +
+          "</draw:page></office:presentation></office:body></office:document-content>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odp"))).toBe(
+        "## Slide 1\nSlide Heading\n☒ Approved\n☐ Draft\nStatus chart\n◉ Go\n○ Hold\nQ4 review\n14:30",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("preserves ODT Symbol font characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -365,7 +406,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v22.txt");
+      expect(sidecar).toBe(path + "-v23.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -467,8 +508,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v26.txt");
-        expect(NodeFS.readFileSync(path + "-v26.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v27.txt");
+        expect(NodeFS.readFileSync(path + "-v27.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -653,6 +694,11 @@ describe("DocumentText", () => {
           "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
         ],
         [
+          "encoded-cell-breaks",
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl A\u10?B\cell C\'0dD\cell\row\pard E\u10?F}`,
+          "A B\tC D\t\nE\nF",
+        ],
+        [
           "leading-empty-cell",
           String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
           "\tQ1\tQ2\t\nRevenue\t100\t200",
@@ -700,6 +746,24 @@ describe("DocumentText", () => {
             String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}\par }`,
           "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061",
         ],
+        [
+          "list-bullets",
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}{\f10\fnil\fcharset2 Wingdings;}{\f11\fcharset0 Courier New;}{\f12\fcharset2\cpg1252 Symbol;}{\f13\fcharset2\fcharset0 Symbol;}{\f14\fcharset2{\*\fontfile\fcharset0 sym.ttf}Symbol;}{\f15\fcharset204\fcharset2 Symbol;}}` +
+            String.raw`{\listtext\pard\plain \rtlch\af3 \ltrch\dbch\af3 \u61623\'3f\tab}one\par` +
+            String.raw`{\listtext\pard\plain \u61607\'3f\tab}two\par` +
+            String.raw`{\listtext\pard\plain \f10 \u-3929\'3f\tab}three\par` +
+            String.raw`{\listtext\pard\plain \f3\loch\af3\hich\f3 \'b7\tab}four\par` +
+            String.raw`{\listtext\pard\plain \f10\loch\af10\hich\f10 \'a7\tab}five\par` +
+            String.raw`{\pntext\f3\'B7\tab}{\*\pn\pnlvlblt\pnf3\pnindent0{\pntxtb\'B7}}six\par` +
+            String.raw`{\pntext\f0 1.\tab}seven\par` +
+            String.raw`{\listtext\pard\plain \f11 o\tab}eight\par` +
+            String.raw`{\listtext\pard\plain \f12 \'b7\tab}nine\par` +
+            String.raw`{\listtext\pard\plain \f13 \'b7\tab}ten\par` +
+            String.raw`{\listtext\pard\plain \f14 \'b7\tab}{\listtext\pard\plain\v \f3 \'b7\tab}eleven\par` +
+            String.raw`{\listtext\pard\plain \f3 \u-3913\'b7\tab}twelve\par ` +
+            String.raw`body \u61623\'3f {\f3 \'b7} {\f15 \'cf\'f0\'e8\'e2\'e5\'f2}}`,
+          "\u2022\tone\n\u25aa\ttwo\n\u25aa\tthree\n\u2022\tfour\n\u25aa\tfive\n\u2022\tsix\n1.\tseven\no\teight\n\u00b7\tnine\n\u00b7\tten\n\u2022\televen\n\u2022\ttwelve\nbody \uf0b7 \u00b7 Привет",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
@@ -714,10 +778,20 @@ describe("DocumentText", () => {
         }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
+        if (name === "encoded-cell-breaks") {
+          const stale = path + "-v16.txt";
+          NodeFS.writeFileSync(stale, "A\nB\tC\rD\t\nE\nF");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
           NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12 \uf061\uf061");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
+        if (name === "list-bullets") {
+          const stale = path + "-v15.txt";
+          NodeFS.writeFileSync(stale, "\uf0b7\tone\n\u00a7\tfive");
           expect(attachmentStoragePaths(path)).toContain(stale);
         }
         // Text cached before drop-down choices were kept is extracted again.
@@ -857,6 +931,7 @@ describe("DocumentText", () => {
           evalue: "bad value",
           traceback: [cursorStyle + "Check\u001b_Ga=T;\nfoo\u001b\\ input\n", canceled],
         },
+        { output_type: "error", ename: "", evalue: "kernel reset", traceback: [] },
         { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
       ];
       NodeFS.writeFileSync(
@@ -872,11 +947,11 @@ describe("DocumentText", () => {
           ],
         }),
       );
-      const previous = path + "-v9.txt";
+      const previous = path + "-v10.txt";
       const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =
-        "Output:\nBuild passed\nLatency: 42.3 ms\nReport ready\nFAIL: 42 tests\nValueError: bad value\nCheck input\nFAIL: 42 tests\nExisting green text";
+        "Output:\nBuild passed\nLatency: 42.3 ms\nReport ready\nFAIL: 42 tests\nValueError: bad value\nCheck input\nFAIL: 42 tests\nkernel reset\nExisting green text";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
       expect(yield* documents.ensure(path)).toBe(current);
       expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
@@ -1094,7 +1169,7 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(stale, "([a+b])^2");
         const expected = (word ? "" : "## Slide 1\n") + cases.map(([, text]) => text).join("\n");
         expect(yield* Effect.promise(() => extractDocumentText(path, extension))).toBe(expected);
-        const current = path + (word ? "-v33.txt" : "-v27.txt");
+        const current = path + (word ? "-v34.txt" : "-v27.txt");
         expect(yield* documents.ensure(path)).toBe(current);
         expect(NodeFS.readFileSync(current, "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(stale);
@@ -1282,13 +1357,15 @@ describe("DocumentText", () => {
               '<row><c t="s"><v>3</v></c><c t="inlineStr"><is><r><rPr><rFont val="Symbol"/></rPr><t>\uf0b3</t></r><r><t> 1</t></r></is></c></row></worksheet>',
             "xl/worksheets/b.xml":
               '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
-              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
+              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row>' +
+              '<row><c r="A3"><v>41</v></c><c r="c3"><v>73</v></c><c><v>86</v></c></row></worksheet>',
           },
           expected: [
             "## Sheet: Inventory West 9\nLantern\t33\nCells (×10⁶) vs 106\tH₂O, 1st, Fe³ ⁺, SO₄² ⁻\nAngle \u03b1 = 5\u00b12 \uf061\uf0e0\t\u2265 1",
             "## Sheet: Flags",
             "true\tfalse",
             "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+            "41\t\t73\t86",
           ],
         },
         {
@@ -1454,6 +1531,9 @@ describe("DocumentText", () => {
               '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
               '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
               '<p>Sequence: <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>a</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>a</mi><mi>i</mi></msub><mo>+</mo><mn>1</mn></math>.</p>' +
+              '<p>Repeating: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              '<mn>0.1</mn><mover><mn>23</mn><mo accent="true">¯</mo></mover><mo>≠</mo>' +
+              "<mn>0.12</mn><mover><mn>3</mn><mo>¯</mo></mover></math>.</p>" +
               '<p>Series: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
               "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
@@ -1514,6 +1594,7 @@ describe("DocumentText", () => {
             "Length: 2 sqrt(x+1).",
             "Side: root[3](125).",
             "Sequence: a_(i+1)=a_i+1.",
+            "Repeating: 0.1 overline(23)≠0.12 overline(3).",
             "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
             "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
@@ -1615,6 +1696,7 @@ describe("DocumentText", () => {
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx") {
+            NodeFS.writeFileSync(path + "-v7.txt", "41\t73\t86");
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
             NodeFS.writeFileSync(path + "-v3.txt", "Cells (×106) vs 106\tH2O, 1st");
             NodeFS.writeFileSync(path + "-v5.txt", "Angle \uf061 = 5\uf0b12");
@@ -1668,31 +1750,32 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
             NodeFS.writeFileSync(path + "-v20.txt", "Fenced: 23+4,01,(x+1)^2 vs 23+4.");
             NodeFS.writeFileSync(path + "-v21.txt", "Stretchy: ((a+b))^2,([a+b])_i.");
+            NodeFS.writeFileSync(path + "-v26.txt", "Repeating: 0.123¯≠0.123¯.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v22.txt"
+              ? path + "-v23.txt"
               : item.ext === "odp"
-                ? path + "-v10.txt"
+                ? path + "-v12.txt"
                 : item.ext === "ods"
                   ? path + "-v7.txt"
                   : item.ext === "xlsx"
-                    ? path + "-v7.txt"
+                    ? path + "-v8.txt"
                     : item.ext === "docx"
-                      ? path + "-v33.txt"
+                      ? path + "-v34.txt"
                       : item.ext === "pptx"
                         ? path + "-v27.txt"
                         : item.ext === "epub"
-                          ? path + "-v26.txt"
+                          ? path + "-v27.txt"
                           : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
           if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v19.txt");
-          if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v9.txt");
+          if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
-          if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
+          if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v7.txt");
           if (item.ext === "docx")
-            expect(attachmentStoragePaths(path)).toContain(path + "-v32.txt");
+            expect(attachmentStoragePaths(path)).toContain(path + "-v33.txt");
           if (item.ext === "pptx")
             expect(attachmentStoragePaths(path)).toContain(path + "-v26.txt");
         }
@@ -1748,7 +1831,8 @@ describe("DocumentText", () => {
   it.effect("keeps numbers raised or lowered by a Word character style", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
-      const w = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"';
+      const w =
+        'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" xmlns:x="urn:foreign"';
       const run = (style: string, value: string, direct = "") =>
         `<w:r><w:rPr><w:rStyle w:val="${style}"/>${direct}</w:rPr><w:t>${value}</w:t></w:r>`;
       const plain = (value: string) => `<w:r><w:t xml:space="preserve">${value}</w:t></w:r>`;
@@ -1757,19 +1841,29 @@ describe("DocumentText", () => {
         "word/styles.xml":
           `<w:styles ${w}>` +
           '<w:style w:type="character" w:styleId="Superscript"><w:name w:val="Superscript"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="IonCharge"><w:name w:val="IonCharge"/><w:basedOn w:val="Superscript" x:val="Emphasis"/><w:rPr><w:b/><x:vertAlign x:val="baseline"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="DeepCharge"><w:name w:val="DeepCharge"/><w:basedOn w:val="IonCharge"/><w:rPr><w:i/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Subscript"><w:name w:val="Subscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="SubOverSuper"><w:name w:val="SubOverSuper"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="subscript"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="ResetPlain"><w:name w:val="ResetPlain"/><w:basedOn w:val="Superscript"/><w:rPr><w:vertAlign w:val="baseline"/></w:rPr></w:style>' +
+          '<w:style w:type="character" w:styleId="CycleA"><w:name w:val="CycleA"/><w:basedOn w:val="CycleB"/></w:style>' +
+          '<w:style w:type="character" w:styleId="CycleB"><w:name w:val="CycleB"/><w:basedOn w:val="CycleA"/></w:style>' +
           // A style without an ID cannot be referenced, so it raises nothing.
           '<w:style w:type="character"><w:name w:val="Raised"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>' +
           '<w:style w:type="character" w:styleId="Emphasis"><w:name w:val="Emphasis"/><w:rPr><w:i/></w:rPr></w:style>' +
           "</w:styles>",
         "word/document.xml":
-          `<w:document ${w}><w:body><w:p>` +
+          `<w:document ${w} mc:Ignorable="x"><w:body><w:p>` +
           `${plain("H")}${run("Subscript", "2")}${plain("O and x")}${run("Superscript", "2")}` +
           // A direct value wins over the style, and is not raised twice.
           `${plain(", 10")}${run("Superscript", "4", '<w:vertAlign w:val="baseline"/>')}` +
           `${plain(" and 10")}${run("Subscript", "5", '<w:vertAlign w:val="superscript"/>')}` +
           // Letters and styles that do not raise stay as written.
-          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}${plain(" and Na")}${run("Superscript", "1 +")}</w:p>` +
+          `${plain(" and ")}${run("Superscript", "th")}${plain(" ")}${run("Emphasis", "6")}${plain(" and ")}${plain("123")}${plain(" and Na")}${run("Superscript", "1 +")}` +
+          // Derived character styles follow basedOn chains until a style overrides or resets vertAlign.
+          `${plain(", Ca")}${run("IonCharge", "2+")}${plain(", Fe")}${run("DeepCharge", "3+")}${plain(", O")}${run("SubOverSuper", "2")}` +
+          `${plain(", plain ")}${run("ResetPlain", "7")}${plain(" ")}${run("CycleA", "9")}` +
+          `${plain(" ")}<w:r><w:rPr><w:rStyle w:val="ResetPlain" x:val="IonCharge"/></w:rPr><w:t>3</w:t></w:r></w:p>` +
           // Runs in a text box sit inside the drawing run that holds the box.
           '<w:p><w:r><w:drawing><wps:wsp xmlns:wps="urn:wps"><wps:txbx><w:txbxContent>' +
           `<w:p>${plain("CO")}${run("Subscript", "2")}</w:p>` +
@@ -1779,7 +1873,9 @@ describe("DocumentText", () => {
       const path = NodePath.join(config.attachmentsDir, "character-style-scripts.docx");
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       const extracted = yield* Effect.promise(() => extractDocumentText(path, ".docx"));
-      expect(extracted).toBe("H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺\nCO₂");
+      expect(extracted).toBe(
+        "H₂O and x², 104 and 10⁵ and th 6 and 123 and Na¹ ⁺, Ca²⁺, Fe³⁺, O₂, plain 7 9 3\nCO₂",
+      );
     }).pipe(Effect.provide(layer)),
   );
 
@@ -1848,7 +1944,7 @@ describe("DocumentText", () => {
       const { local, central, end } = buildZip({
         mimetype: "application/epub+zip",
         "META-INF/container.xml":
-          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path="EPUB/content.opf" media-type="application/oebps-package+xml"/></rootfiles></container>',
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path=" EPUB/content.opf " media-type="application/oebps-package+xml"/></rootfiles></container>',
         "EPUB/content.opf":
           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
           '<manifest><item id=" ch " href=" text/ch001.xhtml#start " media-type="application/xhtml+xml"/>' +
@@ -1861,6 +1957,28 @@ describe("DocumentText", () => {
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
         "## Chapter 1\nHarbor opens at dawn.\n\n## Chapter 2\nHarbor opens at dawn.",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("reads an EPUB package whose ZIP entry name has outer spaces and an encoded path", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "spaced-package.epub");
+      const { local, central, end } = buildZip({
+        mimetype: "application/epub+zip",
+        "META-INF/container.xml":
+          '<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container" version="1.0"><rootfiles><rootfile full-path=" My%20Book/content.opf " media-type="application/oebps-package+xml"/></rootfiles></container>',
+        " My Book/content.opf ":
+          '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
+          '<manifest><item id="ch" href="ch.xhtml" media-type="application/xhtml+xml"/></manifest>' +
+          '<spine><itemref idref="ch"/></spine></package>',
+        " My Book/ch.xhtml":
+          '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Harbor opens at dawn.</p></body></html>',
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".epub"))).toBe(
+        "## Chapter 1\nHarbor opens at dawn.",
       );
     }).pipe(Effect.provide(layer)),
   );
@@ -1928,7 +2046,7 @@ describe("DocumentText", () => {
           expectedDocx,
         );
         const docxSidecar = yield* documents.ensure(docxPath);
-        expect(docxSidecar).toBe(docxPath + "-v33.txt");
+        expect(docxSidecar).toBe(docxPath + "-v34.txt");
         expect(NodeFS.readFileSync(docxSidecar!, "utf8")).toBe(expectedDocx);
         expect(attachmentStoragePaths(docxPath)).toContain(staleDocx);
 
@@ -1938,6 +2056,7 @@ describe("DocumentText", () => {
             '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">' +
             "<office:body><office:text>" +
             '<text:h text:outline-level="1"/>' +
+            '<text:h text:outline-level="-1">Report</text:h>' +
             '<text:h text:outline-level="2">Revenue</text:h>' +
             "<text:p>Q4 summary.</text:p>" +
             "</office:text></office:body></office:document-content>",
@@ -1945,10 +2064,10 @@ describe("DocumentText", () => {
         NodeFS.writeFileSync(odtPath, Buffer.concat([...odt.local, ...odt.central, odt.end]));
         const staleOdt = odtPath + "-v12.txt";
         NodeFS.writeFileSync(staleOdt, "# \n## Revenue\nQ4 summary.");
-        const expectedOdt = "## Revenue\nQ4 summary.";
+        const expectedOdt = "# Report\n## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v22.txt");
+        expect(odtSidecar).toBe(odtPath + "-v23.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),

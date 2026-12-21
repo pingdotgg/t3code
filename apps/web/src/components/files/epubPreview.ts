@@ -340,14 +340,25 @@ function labelText(node: XmlNode): string {
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
   const only = node.children.length === 1 ? node.children[0] : undefined;
-  if ((tag === "sup" || tag === "sub") && only?.name === "#text")
-    return scriptNumber(tag, only.text) ?? only.text;
-  // A MathML script such as Pandoc's $x^2$ reads the same way.
-  if (tag === "msup" || tag === "msub") {
-    const [base, script, extra] = node.children.filter((child) => child.name !== "#text");
-    const value = script && !extra && plainMath(script) ? navLabelText(script).trim() : "";
-    const number = value ? scriptNumber(tag === "msup" ? "sup" : "sub", value) : undefined;
-    if (base && number) return navLabelText(base) + number;
+  if ((tag === "sup" || tag === "sub") && only?.name === "#text") {
+    // A space inside the tag, as in <sup>6 </sup>, stays beside the raised digits.
+    const number = only.text.trim();
+    const value = scriptNumber(tag, number);
+    return value ? only.text.replace(number, value) : only.text;
+  }
+  // A MathML script such as Pandoc's $x^2$ or $\mathrm{SO}_4^{2-}$ reads the same way.
+  if (tag === "msup" || tag === "msub" || tag === "msubsup") {
+    const [base, ...scripts] = node.children.filter((child) => child.name !== "#text");
+    const kinds: ("sup" | "sub")[] =
+      tag === "msubsup" ? ["sub", "sup"] : [tag === "msup" ? "sup" : "sub"];
+    const numbers = scripts.map((script, index) => {
+      const kind = kinds[index];
+      return kind && plainMath(script)
+        ? scriptNumber(kind, navLabelText(script).trim())
+        : undefined;
+    });
+    if (base && scripts.length === kinds.length && numbers.every(Boolean))
+      return navLabelText(base) + numbers.join("");
   }
   // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
   if (tag === "msqrt") return `√${mathGroup(node.children)}`;

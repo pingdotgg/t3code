@@ -121,6 +121,7 @@ const WORD_STYLE_ELEMENTS = new Set([
   "rPr",
   "rStyle",
   "vanish",
+  "vertAlign",
 ]);
 const WORD_NUMBERING_ELEMENTS = new Set([
   "numbering",
@@ -918,6 +919,16 @@ function isMathmlAccent(script: XmlNode, override: string | undefined) {
   return MATHML_ACCENTS.has(symbol);
 }
 
+function isMathmlOverline(script: XmlNode, override: string | undefined) {
+  if (!isMathmlAccent(script, override)) return false;
+  // Check the whole mark so a bar with its own subscript doesn't lose that subscript.
+  const [mark, more] = text(script)
+    .filter((part) => !isMathBoundary(part) && (typeof part !== "string" || part.trim() !== ""))
+    .take(2)
+    .toArray();
+  return typeof mark === "string" && more === undefined && /^[¯‾ˉ\u0304\u0305]$/u.test(mark.trim());
+}
+
 function mathmlLimitOperator(base: XmlNode) {
   const token = mathmlToken(base);
   const [value] = token?.children ?? [];
@@ -985,7 +996,14 @@ function formatMathmlExpression(
   let upperAccent = false;
   if (node.name === "munder" || node.name === "mover" || node.name === "munderover") {
     limitOperator = mathmlLimitOperator(left);
-    if (!limitOperator) return;
+    if (!limitOperator) {
+      // A trailing bar alone makes 0.1 overline(23) and 0.12 overline(3) both read as 0.123¯.
+      if (node.name === "mover" && isMathmlOverline(right, node.attrs.accent)) {
+        node.mathExpression = true;
+        node.children = ["overline(", left, ")"];
+      }
+      return;
+    }
     // Inline movable limits are scripts even if their marks would otherwise be accents.
     const base = mathmlToken(left);
     const movable =
@@ -2126,9 +2144,9 @@ function xml(
       node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
       node.hasText = true;
     }
-    // Writer draws a form check box or radio button with its label; the control in the text names it by id.
+    // Writer and Impress draw a form check box or radio button with its label; the draw:control names it by id.
     if (
-      extension === ".odt" &&
+      (extension === ".odt" || extension === ".odp") &&
       (node.name === "checkbox" || node.name === "radio") &&
       node.attrs.id &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
@@ -2145,7 +2163,7 @@ function xml(
     }
     // A list box shows its selected options, a fixed label its text, and a value field its current value; a cleared field shows nothing.
     if (
-      extension === ".odt" &&
+      (extension === ".odt" || extension === ".odp") &&
       (node.name === "option" ||
         node.name === "listbox" ||
         node.name === "combobox" ||
@@ -2184,7 +2202,12 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
       odtControlChars += control.length;
-      node.children.unshift(` ${control} `);
+      // An Impress control is a slide shape of its own, so it reads like a text box's paragraph.
+      node.children.unshift(
+        extension === ".odp"
+          ? { name: "p", attrs: {}, children: [control], hasText: true }
+          : ` ${control} `,
+      );
       node.odfControl = true;
       node.hasText = true;
     }
@@ -2653,15 +2676,24 @@ function wordVanish(attrs: XmlNode["attrs"] | undefined): boolean | undefined {
 /** A character style can raise or lower a run, as LibreOffice's Superscript and Subscript do. */
 function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
   const scripts = new Map<string, "superscript" | "subscript">();
+  const entries = new Map<string, "superscript" | "subscript" | null | { to: string }>();
+  const attr = (n: XmlNode | undefined, k: string) => wordStyleChild(n, k)?.wordStyleAttrs?.val;
   for (const style of all(styles, "style")) {
-    const id = style.attrs.styleId;
-    const script = childNamed(childNamed(style, "rPr"), "vertAlign")?.attrs.val;
-    if (
-      id &&
-      style.attrs.type === "character" &&
-      (script === "superscript" || script === "subscript")
-    )
-      scripts.set(id, script);
+    const id = style.wordStyleAttrs?.styleId;
+    if (!id || style.wordStyleAttrs?.type !== "character") continue;
+    const align = attr(wordStyleChild(style, "rPr"), "vertAlign");
+    const to = align === "baseline" ? undefined : attr(style, "basedOn");
+    entries.set(id, align === "superscript" || align === "subscript" ? align : to ? { to } : null);
+  }
+  for (const [id] of entries) {
+    let cur = entries.get(id);
+    const seen = new Set<string>();
+    for (let key = id; cur && typeof cur === "object" && !seen.has(key);) {
+      seen.add(key);
+      cur = entries.get((key = cur.to));
+    }
+    for (const styleId of seen) entries.set(styleId, typeof cur === "string" ? cur : null);
+    if (typeof cur === "string") scripts.set(id, cur);
   }
   if (scripts.size) applyWordRunStyleScripts(root, scripts);
 }
@@ -2671,7 +2703,7 @@ function applyWordRunStyleScripts(
   scripts: ReadonlyMap<string, "superscript" | "subscript">,
 ) {
   const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
-  const styleId = childNamed(properties, "rStyle")?.attrs.val;
+  const styleId = node.name === "r" ? node.wordFonts?.style : undefined;
   const style = styleId ? scripts.get(styleId) : undefined;
   // A run with its own vertAlign was already read, and that value wins.
   const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
@@ -2846,7 +2878,7 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
       const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
-          ? Number(child.attrs["outline-level"]) || 1
+          ? Math.max(1, Number(child.attrs["outline-level"]) || 1)
           : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
@@ -3271,11 +3303,8 @@ function* notebook(source: string): Generator<TextPart, void> {
       } else if ("output_type" in output && output.output_type === "error") {
         const name = outputText("ename" in output ? output.ename : undefined);
         const value = outputText("evalue" in output ? output.evalue : undefined);
-        yield* line(
-          "evalue" in output && NOTEBOOK_OUTPUT_TEXT.test(name + value)
-            ? `${name}: ${value}`
-            : name + value,
-        );
+        const summary = [name, value].filter((part) => NOTEBOOK_OUTPUT_TEXT.test(part));
+        if (summary.length) yield* line(summary.join(": "));
         if ("traceback" in output)
           for (const frame of lines(output.traceback)) {
             yield* line(stripNotebookControls(notebookStripEscStrings(frame)), true);
@@ -3464,6 +3493,11 @@ const RTF_SYMBOLS = new Map([
   ["_", "\u2011"],
   ["-", ""],
 ]);
+// Word's Symbol and Wingdings list bullets, decoded as the web preview does.
+const RTF_LIST_BULLETS = new Map([
+  [0xf0b7, "\u2022"],
+  [0xf0a7, "\u25aa"],
+]);
 // A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}` or
 // Word's `{\super\u8722\'2d3}`. Fallback text after \u is skipped by the \uc count in effect.
 const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
@@ -3569,6 +3603,7 @@ function* rtfParts(
     font: 0,
     fontTable: false,
     fontFile: false,
+    listText: false,
     stylesheet: false,
     definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: ansiDecoder,
@@ -3588,6 +3623,7 @@ function* rtfParts(
   const fontCodePages = new Map<number, RtfDecoder>();
   // LibreOffice writes Symbol-font text as U+F020 to U+F0FF, as Word and Writer store it.
   const symbolFonts = new Set<number>();
+  const symbolCharsetFonts = new Set<number>();
   let defaultFont = 0;
   const decoder = () =>
     fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
@@ -3601,16 +3637,22 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
-  // Only \cell emits a column separator inside a table.
+  // Only \cell and \row split a table, so encoded tabs and line breaks in a cell become spaces.
   const textCharacter = (code: number) => {
-    const char = state.inTable && code === 9 ? " " : String.fromCharCode(code);
+    const char =
+      state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
     return state.script ? scriptNumber(char, state.script) : char;
   };
   function* emitByte(byte: number): Generator<string, void> {
+    const bullet =
+      state.listText &&
+      symbolCharsetFonts.has(state.font) &&
+      !fontCodePages.has(state.font) &&
+      RTF_LIST_BULLETS.get(0xf000 + byte);
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
-    if ((!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
+    if (bullet || (!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
       yield* flushBytes();
-      yield textCharacter(byte);
+      yield bullet || textCharacter(byte);
       return;
     }
     // GB18030 spends up to 4 bytes per UTF-16 unit, so a full buffer decodes past MAX_OUTPUT.
@@ -3744,6 +3786,7 @@ function* rtfParts(
           if (state.fontTable) {
             fontCharsets.delete(value);
             fontCodePages.delete(value);
+            symbolCharsetFonts.delete(value);
             // The entry's name is its own text before ";", outside groups such as {\*\panose}.
             const entry = /^(?:\{[^{}]*\}|[^{};])*;/.exec(source.slice(i + 1, i + 400))?.[0] ?? "";
             const name = entry.replaceAll(/\{[^{}]*\}|\\[a-z]+-?\d* ?/gi, "").trim();
@@ -3754,10 +3797,13 @@ function* rtfParts(
           const codePage = FONT_CODE_PAGES.get(value);
           if (value === 1) fontCharsets.delete(state.font);
           else if (codePage) fontCharsets.set(state.font, rtfDecoder(codePage));
+          if (!state.fontFile && value === 2) symbolCharsetFonts.add(state.font);
+          else if (!state.fontFile) symbolCharsetFonts.delete(state.font);
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
           const fontDecoder = rtfCodePageDecoder(value);
           if (fontDecoder) fontCodePages.set(state.font, fontDecoder);
         }
+        if (control === "listtext" || control === "pntext") state.listText = true;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
         else if (control === "pard") state.inTable = false;
@@ -3797,7 +3843,9 @@ function* rtfParts(
           state.uc = value;
         } else if (control === "u") {
           const code = value < 0 ? value + 65536 : value;
-          const glyph = symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16));
+          const glyph =
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+            (symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16)));
           if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
@@ -4181,7 +4229,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           let nextColumn = 0;
           let columnsTruncated = false;
           for (const cell of children(row).filter((node) => node.name === "c")) {
-            const letters = cell.attrs.r?.match(/^[A-Z]+/)?.[0];
+            const letters = cell.attrs.r?.match(/^[A-Za-z]+/)?.[0]?.toUpperCase();
             const column = letters
               ? [...letters].reduce((n, char) => n * 26 + char.charCodeAt(0) - 64, 0) - 1
               : nextColumn;
@@ -4274,7 +4322,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
     } else if (extension === ".epub") {
       const rootfileAttrs = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs;
-      let rootfile = rootfileAttrs?.["full-path"];
+      const fullPath = rootfileAttrs?.["full-path"] ?? "";
+      let rootfile = fullPath.trim();
       if (!rootfile) {
         if (!notes.length) skip("EPUB package");
         yield* notes;
@@ -4283,14 +4332,24 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const mediaType = rootfileAttrs?.["media-type"]?.trim().toLowerCase();
       const hasLazyPackage = (name: string) =>
         (!mediaType || mediaType === "application/oebps-package+xml") && hasEpubTextPart(name);
-      try {
-        const decoded = decodeURIComponent(rootfile);
-        if (files.has(decoded) || hasLazyPackage(decoded)) rootfile = decoded;
-        else if (!has(rootfile) && !hasLazyPackage(rootfile)) {
-          const normalized = NodePath.posix.normalize(decoded);
-          if (files.has(normalized) || hasLazyPackage(normalized)) rootfile = normalized;
-        }
-      } catch {}
+      const hasPackage = (name: string) => has(name) || hasLazyPackage(name);
+      const resolvePackage = (name: string) => {
+        try {
+          const decoded = decodeURIComponent(name);
+          if (files.has(decoded) || hasLazyPackage(decoded)) return decoded;
+          if (!hasPackage(name)) {
+            const normalized = NodePath.posix.normalize(decoded);
+            if (files.has(normalized) || hasLazyPackage(normalized)) return normalized;
+          }
+        } catch {}
+        return name;
+      };
+      rootfile = resolvePackage(rootfile);
+      // The padding can belong to the ZIP entry name itself.
+      if (fullPath !== rootfile && !hasPackage(rootfile)) {
+        const literal = resolvePackage(fullPath);
+        if (hasPackage(literal)) rootfile = literal;
+      }
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const packageDir = NodePath.posix.dirname(rootfile);

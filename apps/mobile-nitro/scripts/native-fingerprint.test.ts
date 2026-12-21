@@ -66,3 +66,48 @@ it("changes only for the platform whose native inputs changed", () => {
     NodeFS.rmSync(repo, { recursive: true, force: true });
   }
 });
+
+it("ignores git-ignored files inside symlinked directories and follows nested links", () => {
+  const repo = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "nitro-fingerprint-links-"));
+  const write = (file: string, contents: string) => {
+    NodeFS.mkdirSync(NodePath.dirname(NodePath.join(repo, file)), { recursive: true });
+    NodeFS.writeFileSync(NodePath.join(repo, file), contents);
+  };
+  const both = () => [nativeFingerprint("ios", repo), nativeFingerprint("android", repo)];
+  try {
+    write("pnpm-lock.yaml", "nitro-ui-core@0.3.0\n");
+    write(".gitignore", "build/\n.DS_Store\n");
+    write("apps/mobile-nitro/app.json", "{}");
+    write("apps/mobile/modules/terminal/Terminal.swift", "one");
+    write("apps/mobile/modules/shared/Shared.swift", "one");
+    NodeFS.mkdirSync(NodePath.join(repo, "apps/mobile-nitro/Modules/Kit"), { recursive: true });
+    NodeFS.symlinkSync(
+      "../../../mobile/modules/terminal",
+      NodePath.join(repo, "apps/mobile-nitro/Modules/Kit/core"),
+    );
+    NodeFS.symlinkSync("../shared", NodePath.join(repo, "apps/mobile/modules/terminal/nested"));
+    NodeChildProcess.execFileSync("git", ["init", "--quiet"], { cwd: repo });
+
+    const [ios, android] = both();
+    write("apps/mobile/modules/terminal/build/x.o", "ignored");
+    write("apps/mobile/modules/terminal/.DS_Store", "ignored");
+    write("apps/mobile/modules/shared/build/nested.o", "ignored");
+    assert.deepStrictEqual(both(), [ios, android], "git-ignored files in linked directories");
+
+    write("apps/mobile/modules/terminal/Extra.swift", "new");
+    const [iosExtra, androidExtra] = both();
+    assert.notStrictEqual(iosExtra, ios, "non-ignored file in linked directory on iOS");
+    assert.notStrictEqual(androidExtra, android, "non-ignored file in linked directory on Android");
+
+    write("apps/mobile/modules/shared/Shared.swift", "two");
+    const [iosNested, androidNested] = both();
+    assert.notStrictEqual(iosNested, iosExtra, "non-ignored file in nested linked dir on iOS");
+    assert.notStrictEqual(
+      androidNested,
+      androidExtra,
+      "non-ignored file in nested linked dir on Android",
+    );
+  } finally {
+    NodeFS.rmSync(repo, { recursive: true, force: true });
+  }
+});

@@ -833,6 +833,53 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
     }
     return true;
   };
+  type ResyncBucket = { readonly positions: number[]; cursor: number };
+  // Fall back to a lazy `RESYNC_RUN`-gram index once linear resync scanning exceeds a small
+  // budget, keeping short/local resyncs allocation-free while preventing O(N * M) scans on long
+  // divergent replies. Keys hold only letters/digits, so spaces cannot collide, and cursors
+  // advance monotonically with `j`.
+  let resyncIndex: Map<string, ResyncBucket> | null = null;
+  let resyncSteps = 0;
+  const resyncKey = (words: ReadonlyArray<ComparedWord>, from: number) => {
+    let key = words[from]!.key;
+    for (let offset = 1; offset < RESYNC_RUN; offset++) key += ` ${words[from + offset]!.key}`;
+    return key;
+  };
+  const findResync = (from: number, after: number): number => {
+    if (from + RESYNC_RUN > spoken.length) {
+      for (let at = after + 1; at < shown.length; at++) {
+        if (agrees(from, at, RESYNC_RUN)) return at;
+      }
+      return -1;
+    }
+    if (resyncIndex === null) {
+      let at = after + 1;
+      for (; at < shown.length && resyncSteps < 256; at++) {
+        resyncSteps++;
+        if (agrees(from, at, RESYNC_RUN)) return at;
+      }
+      if (at >= shown.length) return -1;
+      resyncIndex = new Map();
+      for (let pos = after + 1; pos + RESYNC_RUN <= shown.length; pos++) {
+        const key = resyncKey(shown, pos);
+        const bucket = resyncIndex.get(key);
+        if (bucket) bucket.positions.push(pos);
+        else resyncIndex.set(key, { positions: [pos], cursor: 0 });
+      }
+    }
+    const bucket = resyncIndex.get(resyncKey(spoken, from));
+    if (bucket) {
+      while (bucket.cursor < bucket.positions.length && bucket.positions[bucket.cursor]! <= after) {
+        bucket.cursor++;
+      }
+      const match = bucket.positions[bucket.cursor];
+      if (match !== undefined) return match;
+    }
+    for (let at = Math.max(after + 1, shown.length - RESYNC_RUN + 1); at < shown.length; at++) {
+      if (agrees(from, at, RESYNC_RUN)) return at;
+    }
+    return -1;
+  };
   let i = 0;
   let j = 0;
   // A lone equal word is trusted only right after a match; elsewhere "the" would match anywhere.
@@ -843,9 +890,10 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
       for (let skip = 0; skip <= distance && !next; skip++)
         if (agrees(i + skip, j + distance - skip, distance === 0 && synced ? 1 : 2))
           next = { i: i + skip, j: j + distance - skip };
-    if (!next)
-      for (let at = j + 1; at < shown.length && !next; at++)
-        if (agrees(i, at, RESYNC_RUN)) next = { i, j: at };
+    if (!next) {
+      const at = findResync(i, j);
+      if (at !== -1) next = { i, j: at };
+    }
     synced = next !== null;
     if (!next) {
       i++;
@@ -872,11 +920,23 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
   // the words said for it, such as "line", would match prose that happens to hold them.
   const speech = speechOf(markdown, false, {}, false);
   const formulas = options.math ? markdownMathRanges(markdown) : [];
+  const overlapsFormula = (start: number, end: number) => {
+    if (formulas.length === 0 || !(start < end)) return false;
+    let low = 0;
+    let high = formulas.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (formulas[mid]!.end > start) high = mid;
+      else low = mid + 1;
+    }
+    const range = formulas[low];
+    return range !== undefined && range.start < end;
+  };
   const spoken = comparedWords(speech.text).map((word) => {
     const sources = speech.sources.slice(word.start, word.end).filter((at) => at !== ADDED);
     const sourceStart = Math.min(...sources);
     const sourceEnd = Math.max(...sources) + 1;
-    const drawn = formulas.some((range) => sourceStart < range.end && sourceEnd > range.start);
+    const drawn = overlapsFormula(sourceStart, sourceEnd);
     return { ...word, sourceStart, sourceEnd, drawn };
   });
   const shownWords = comparedWords(shown);
