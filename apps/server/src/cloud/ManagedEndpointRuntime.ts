@@ -422,7 +422,7 @@ export const make = Effect.gen(function* () {
     if (previousRunning) {
       const previousUsesHttp2 =
         previous.automaticHttp2 || (yield* Ref.get(previous.protocol)) === "http2";
-      if (previousUsesHttp2) {
+      if (!transportChosenByUser && previousUsesHttp2) {
         yield* Ref.set(http2Ref, true);
       }
       if ((yield* Ref.get(ipv4OnlyRef)) && !previous.automaticIpv4) {
