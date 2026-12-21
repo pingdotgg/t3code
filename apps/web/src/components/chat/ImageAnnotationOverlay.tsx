@@ -6,6 +6,7 @@ import {
   type StrokeGeometry,
 } from "~/lib/annotationStroke";
 import type { PreviewAnnotationRect } from "@t3tools/contracts";
+import { resolveEventKeys } from "@t3tools/shared/keybindingMatching";
 import { useGT } from "gt-react";
 import { EraserIcon, PencilIcon, Undo2Icon } from "lucide-react";
 import { use, useEffect, useEffectEvent, useRef, useState, type PointerEvent } from "react";
@@ -185,7 +186,7 @@ export function ImageAnnotationOverlay({
   const handleKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing) return;
     const mod = isMacPlatform(navigator.platform) ? event.metaKey : event.ctrlKey;
-    if (mod && !event.shiftKey && event.key.toLowerCase() === "z") {
+    if (mod && !event.altKey && !event.shiftKey && resolveEventKeys(event).has("z")) {
       event.preventDefault();
       undo();
       return;
