@@ -339,6 +339,47 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("keeps ODP slide form controls in attachment text", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const path = NodePath.join(config.attachmentsDir, "form.odp");
+      // Impress saves a slide's controls in its office:forms; each draw:control is a shape on the slide.
+      const control = (id: string, extra = "") =>
+        `<draw:control draw:layer="layout" draw:control="${id}"${extra}/>`;
+      const { local, central, end } = buildZip({
+        "styles.xml":
+          '<office:document-styles xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"><office:master-styles><draw:layer-set><draw:layer draw:name="layout"/><draw:layer draw:name="hidden" draw:display="none"/></draw:layer-set></office:master-styles></office:document-styles>',
+        "content.xml":
+          '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:drawooo="http://openoffice.org/2010/draw" xmlns:form="urn:oasis:names:tc:opendocument:xmlns:form:1.0" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0"><office:body><office:presentation><draw:page draw:name="page1">' +
+          '<office:forms><form:form form:name="Form">' +
+          '<form:checkbox xml:id="control1" form:id="control1" form:label="Approved" form:current-state="checked"/>' +
+          '<form:checkbox xml:id="control2" form:id="control2" form:label="Draft" form:state="checked"/>' +
+          '<form:radio xml:id="control3" form:id="control3" form:label="Go" form:current-selected="true"/>' +
+          '<form:radio xml:id="control4" form:id="control4" form:label="Hold" form:selected="true"/>' +
+          '<form:text xml:id="control5" form:id="control5" form:current-value="Q4 review"/>' +
+          '<form:time xml:id="control6" form:id="control6" form:current-value="PT14H30M"/>' +
+          '<form:text xml:id="control7" form:id="control7" form:current-value="Secret"/>' +
+          '<form:text xml:id="control8" form:id="control8" form:current-value="Off screen"/>' +
+          "</form:form></office:forms>" +
+          "<draw:frame><draw:text-box><text:p>Slide Heading</text:p></draw:text-box></draw:frame>" +
+          control("control1") +
+          control("control2") +
+          "<draw:frame><draw:image/><svg:desc>Status chart</svg:desc></draw:frame>" +
+          control("control3") +
+          control("control4") +
+          control("control5") +
+          control("control6") +
+          '<draw:control draw:layer="hidden" draw:control="control7"/>' +
+          control("control8", ' drawooo:display="none"') +
+          "</draw:page></office:presentation></office:body></office:document-content>",
+      });
+      NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
+      expect(yield* Effect.promise(() => extractDocumentText(path, ".odp"))).toBe(
+        "## Slide 1\nSlide Heading\n☒ Approved\n☐ Draft\nStatus chart\n◉ Go\n○ Hold\nQ4 review\n14:30",
+      );
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("preserves ODT Symbol font characters in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -1673,7 +1714,7 @@ describe("DocumentText", () => {
             item.ext === "odt"
               ? path + "-v22.txt"
               : item.ext === "odp"
-                ? path + "-v10.txt"
+                ? path + "-v11.txt"
                 : item.ext === "ods"
                   ? path + "-v7.txt"
                   : item.ext === "xlsx"
@@ -1688,7 +1729,7 @@ describe("DocumentText", () => {
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
           if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v19.txt");
-          if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v9.txt");
+          if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
           if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
           if (item.ext === "docx")
