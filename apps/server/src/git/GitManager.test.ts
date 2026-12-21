@@ -1894,12 +1894,13 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       }),
   );
 
-  it.effect("status detects cross-repo PRs from the upstream remote URL owner", () =>
+  it.effect("status detects a fork PR when its remote name starts with refs/remotes/", () =>
     Effect.gen(function* () {
       const repoDir = yield* makeTempDir("t3code-git-manager-");
       yield* initRepo(repoDir);
       const forkDir = yield* createBareRemote();
-      yield* runGit(repoDir, ["remote", "add", "fork-seed", forkDir]);
+      const forkRemote = "refs/remotes/team/fork";
+      yield* runGit(repoDir, ["remote", "add", forkRemote, forkDir]);
       // Origin is the base repository; a lone remote would be the base itself.
       yield* runGit(repoDir, [
         "remote",
@@ -1911,12 +1912,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       NodeFS.writeFileSync(NodePath.join(repoDir, "fork-pr.txt"), "fork pr\n");
       yield* runGit(repoDir, ["add", "fork-pr.txt"]);
       yield* runGit(repoDir, ["commit", "-m", "Fork PR branch"]);
-      yield* runGit(repoDir, ["push", "-u", "fork-seed", "statemachine"]);
+      yield* runGit(repoDir, ["push", "-u", forkRemote, "statemachine"]);
       yield* runGit(repoDir, ["checkout", "-b", "t3code/pr-488/statemachine"]);
-      yield* runGit(repoDir, ["branch", "--set-upstream-to", "fork-seed/statemachine"]);
+      yield* runGit(repoDir, ["branch", "--set-upstream-to", `${forkRemote}/statemachine`]);
       yield* configureVisibleRemoteUrlWithLocalRewrite(
         repoDir,
-        "fork-seed",
+        forkRemote,
         "git@github.com:jasonLaster/codething-mvp.git",
         forkDir,
       );

@@ -95,7 +95,7 @@ import type { ProviderChangeRequestActivity } from "@t3tools/source-control-core
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import { createdPullRequestKey } from "./linkCreatedPullRequest.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
-import { extractBranchNameFromRemoteRef } from "./remoteRefs.ts";
+import { extractBranchNameFromRemoteRef, parseRemoteRefWithRemoteNames } from "./remoteRefs.ts";
 import { detachStackFrame } from "./detachStackFrame.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { type GitManagerFailureReason, GitManagerServiceError } from "@t3tools/contracts";
@@ -2272,9 +2272,15 @@ export const make = Effect.gen(function* () {
       details.remoteName ??
       (yield* readConfigValueNullable(cwd, `branch.${details.branch}.remote`));
     const remoteName = publishedRemoteName(branchRemote);
+    // The short tracking ref can start with "refs/remotes/" as part of the remote's name.
+    const shortUpstream =
+      details.upstreamRef && remoteName
+        ? parseRemoteRefWithRemoteNames(details.upstreamRef, [remoteName])
+        : null;
     const headBranchFromUpstream =
       details.upstreamRef && branchRemote !== "."
-        ? extractBranchNameFromRemoteRef(details.upstreamRef, { remoteName })
+        ? (shortUpstream?.branchName ??
+          extractBranchNameFromRemoteRef(details.upstreamRef, { remoteName }))
         : "";
     const headBranch = headBranchFromUpstream.length > 0 ? headBranchFromUpstream : details.branch;
     const shouldProbeLocalBranchSelector =
