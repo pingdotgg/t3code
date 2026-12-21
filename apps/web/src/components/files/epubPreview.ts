@@ -137,6 +137,17 @@ const mathAttrs = (
   "notation scriptlevel largeop form open close separators frame longdivstyle position shift length crossout"
 ).split(" ");
 
+const attrOrder = (list: readonly string[]) => {
+  const order = new Map<string, number>();
+  for (const key of list) if (!order.has(key)) order.set(key, order.size);
+  return order;
+};
+const htmlAttrOrder = attrOrder(htmlAttrs);
+const formAttrOrder = attrOrder(formAttrs);
+const svgAttrOrder = attrOrder(svgAttrs);
+const mathAttrOrder = attrOrder(mathAttrs);
+const emptyAttrOrder: ReadonlyMap<string, number> = new Map();
+
 const images: Record<string, string> = {
   png: "image/png",
   jpg: "image/jpeg",
@@ -254,7 +265,16 @@ function sniffMediaMime(
   return undefined;
 }
 const xhtmlTypes = new Set(["application/xhtml+xml", "text/html"]);
-const tagName = (node: XmlNode) => node.name.replace(/^\{[^}]*\}|^(?:svg|math):/, "");
+const tagName = (node: XmlNode) => {
+  const { name } = node;
+  if (name.charCodeAt(0) === 123) {
+    const close = name.indexOf("}");
+    return close < 0 ? name : name.slice(close + 1);
+  }
+  if (name.startsWith("svg:")) return name.slice(4);
+  if (name.startsWith("math:")) return name.slice(5);
+  return name;
+};
 const attr = (name: string, value: string | undefined) =>
   value === undefined ? "" : ` ${name}="${escape(value)}"`;
 const urlFragment = (href: string) => /#.*/s.exec(href.trim())?.[0] ?? "";
@@ -1006,22 +1026,39 @@ export async function openEpub(archive: JSZip) {
       }
     }
 
-    async function attributes(node: XmlNode, attrs: readonly string[], base: string) {
-      let result = commonAttrs.map((key) => attr(key, node.attrs[key])).join("");
-      if (!node.attrs.lang) result += attr("lang", node.attrs["xml:lang"]);
-      for (const key of attrs) {
-        if (node.attrs[key] === undefined || commonAttrSet.has(key)) continue;
-        const value =
-          key === "type" && tagName(node) === "source"
-            ? node.attrs.type?.replace(/^[^;]+/, (mime) => {
-                const name = mime.trim().toLowerCase();
-                return Object.hasOwn(legacyMedia, name) ? legacyMedia[name]! : mime;
-              })
-            : node.attrs[key];
-        if (value === undefined) continue;
-        result += attr(key, value.includes("url(") ? await cssUrls(value, base) : value);
+    async function attributes(node: XmlNode, order: ReadonlyMap<string, number>, base: string) {
+      const rawAttrs = node.attrs;
+      let result = "";
+      for (const key of commonAttrs) {
+        const value = rawAttrs[key];
+        if (value !== undefined) result += attr(key, value);
       }
-      if (node.attrs.style) result += attr("style", await cssUrls(node.attrs.style, base));
+      if (!rawAttrs.lang) result += attr("lang", rawAttrs["xml:lang"]);
+      if (order.size > 0) {
+        const keys: string[] = [];
+        for (const key in rawAttrs) {
+          if (
+            Object.hasOwn(rawAttrs, key) &&
+            rawAttrs[key] !== undefined &&
+            !commonAttrSet.has(key) &&
+            order.has(key)
+          )
+            keys.push(key);
+        }
+        if (keys.length > 1) keys.sort((a, b) => order.get(a)! - order.get(b)!);
+        for (const key of keys) {
+          const value =
+            key === "type" && tagName(node) === "source"
+              ? rawAttrs.type?.replace(/^[^;]+/, (mime) => {
+                  const name = mime.trim().toLowerCase();
+                  return Object.hasOwn(legacyMedia, name) ? legacyMedia[name]! : mime;
+                })
+              : rawAttrs[key];
+          if (value === undefined) continue;
+          result += attr(key, value.includes("url(") ? await cssUrls(value, base) : value);
+        }
+      }
+      if (rawAttrs.style) result += attr("style", await cssUrls(rawAttrs.style, base));
       return result;
     }
 
@@ -1061,7 +1098,7 @@ export async function openEpub(archive: JSZip) {
               : "";
         if (src) {
           // Images use the sanitized image path. Other objects keep their authored fallback.
-          const props = await attributes(node, htmlAttrs, base);
+          const props = await attributes(node, htmlAttrOrder, base);
           const alt = node.attrs.alt === undefined ? attr("alt", shortTitle(text(node)) ?? "") : "";
           return bounded(
             `<img${props}${alt}${attr("src", src + (embedded ? "" : urlFragment(data)))}>`,
@@ -1078,12 +1115,12 @@ export async function openEpub(archive: JSZip) {
         ? await attributes(
             node,
             namespace === "svg"
-              ? svgAttrs
+              ? svgAttrOrder
               : namespace === "math"
-                ? mathAttrs
+                ? mathAttrOrder
                 : formTag
-                  ? formAttrs
-                  : htmlAttrs,
+                  ? formAttrOrder
+                  : htmlAttrOrder,
             base,
           )
         : "";
@@ -1245,8 +1282,8 @@ export async function openEpub(archive: JSZip) {
         html: markup,
         title,
         styles,
-        htmlAttrs: html ? bounded(await attributes(html, [], path)) : undefined,
-        bodyAttrs: body ? bounded(await attributes(body, [], path)) : undefined,
+        htmlAttrs: html ? bounded(await attributes(html, emptyAttrOrder, path)) : undefined,
+        bodyAttrs: body ? bounded(await attributes(body, emptyAttrOrder, path)) : undefined,
         fixed: authoredSize ?? imageSize,
       };
     }
