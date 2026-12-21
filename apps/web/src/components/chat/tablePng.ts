@@ -527,34 +527,22 @@ export async function renderTablePng(table: HTMLTableElement): Promise<Blob> {
       pending.push(...copy.querySelectorAll("use"));
     }
     if (copied.size) {
-      const customProps = new Set<string>();
-      for (const match of new XMLSerializer()
-        .serializeToString(defs)
-        .matchAll(SVG_CUSTOM_PROP_REF)) {
-        if (match[1]) customProps.add(match[1]);
-      }
-      if (customProps.size) {
-        const inlineProps = (
-          target: SVGElement,
-          computed: CSSStyleDeclaration,
-          parent?: CSSStyleDeclaration,
-        ) => {
-          for (const prop of customProps) {
-            const value = computed.getPropertyValue(prop).trim();
-            if (value) target.style.setProperty(prop, value);
-            else if (parent?.getPropertyValue(prop).trim()) {
-              target.style.setProperty(prop, "initial");
-            }
-          }
-        };
-        inlineProps(clone, style);
-        const sourceUses = svg.querySelectorAll("use");
-        for (let i = 0; i < clonedUses.length; i++) {
-          const sourceUse = sourceUses[i];
-          const clonedUse = clonedUses[i];
-          if (sourceUse && clonedUse) inlineProps(clonedUse, getComputedStyle(sourceUse), style);
+      // The copied symbols lose the page's cascade, so give each <use> the custom properties they read.
+      const customProps = new Set(
+        [...new XMLSerializer().serializeToString(defs).matchAll(SVG_CUSTOM_PROP_REF)].flatMap(
+          (match) => match[1] ?? [],
+        ),
+      );
+      const sourceUses = svg.querySelectorAll("use");
+      clonedUses.forEach((clonedUse, i) => {
+        const sourceUse = sourceUses[i];
+        if (!sourceUse || !customProps.size) return;
+        const computed = getComputedStyle(sourceUse);
+        for (const prop of customProps) {
+          const value = computed.getPropertyValue(prop).trim();
+          if (value) clonedUse.style.setProperty(prop, value);
         }
-      }
+      });
       clone.prepend(defs);
     }
     if (!clone.hasAttribute("viewBox")) {
