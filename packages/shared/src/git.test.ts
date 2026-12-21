@@ -10,6 +10,7 @@ import {
   normalizeGitRemoteUrl,
   parseGitRemoteRepository,
   parseOriginUrlFromGitConfig,
+  refSearchMatcher,
   refSearchMatches,
   resolveAutoFeatureBranchName,
   sanitizeFeatureBranchName,
@@ -213,6 +214,15 @@ describe("refSearchMatches", () => {
     expect(refSearchMatches("fix/cafe\u0301", "CAF\u00c9")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9", "cafe\u0301")).toBe(true);
     expect(refSearchMatches("fix/caf\u00e9\u0327", "caf\u00e9")).toBe(true);
+  });
+
+  it("prepares a query once for many names", () => {
+    const kelvin = refSearchMatcher("\u212a");
+    expect(kelvin("kelvin")).toBe(true);
+    expect(kelvin("other")).toBe(false);
+    const cafe = refSearchMatcher("caf\u00e9");
+    expect(cafe("fix/caf\u00e9\u0327")).toBe(true);
+    expect(cafe("fix/cafe")).toBe(false);
   });
 });
 
