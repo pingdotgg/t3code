@@ -1500,7 +1500,6 @@ export const layer = Layer.effect(
                 if (Ref.getUnsafe(workspaceRefreshesRef).get(instance)?.get(input.cwd) !== token) {
                   return currentProviders;
                 }
-                scannedRootsByKey.set(scanSlotKey, rootsKey);
                 return currentProviders.map((candidate) => {
                   if (
                     candidate.instanceId !== input.instanceId ||
@@ -1508,6 +1507,10 @@ export const layer = Layer.effect(
                   ) {
                     return candidate;
                   }
+                  const rootsChanged =
+                    scanBase !== undefined &&
+                    (scannedRootsByKey.get(scanSlotKey) ?? "") !== rootsKey;
+                  scannedRootsByKey.set(scanSlotKey, rootsKey);
                   const scanned = upsertProviderWorkspaceSnapshot(
                     candidate,
                     input.cwd,
@@ -1520,10 +1523,10 @@ export const layer = Layer.effect(
                     },
                     fallbackCwd,
                   );
-                  // Clients keep fetched snapshots, so a changed rescan must tell them to fetch again.
+                  // Clients keep fetched snapshots, so a changed rescan or root edit must tell them to fetch again.
                   const rescanned = workspaceSnapshotOf(scanned);
                   const held = heldBeforeWait ?? scanBase;
-                  return input.rescan &&
+                  return (input.rescan || rootsChanged) &&
                     !(
                       Equal.equals(rescanned?.skills, held?.skills) &&
                       Equal.equals(rescanned?.models, held?.models) &&
@@ -1596,6 +1599,9 @@ export const layer = Layer.effect(
       cwd: string,
       extraRoots?: ReadonlyArray<string>,
     ) {
+      if (extraRoots !== undefined) {
+        rememberedRootsByCwd.set(cwd, normalizeExtraRoots(extraRoots, cwd, cwd));
+      }
       const instances = yield* instanceRegistry.listInstances;
       yield* Queue.offerAll(
         workspaceRescans,

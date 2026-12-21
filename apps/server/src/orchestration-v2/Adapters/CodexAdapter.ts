@@ -2607,22 +2607,6 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
-            const skillRoots = (yield* Effect.forEach(
-              input.runtimePolicy.workspace?.folders ?? [],
-              (folder) => {
-                const dir = pathService.join(folder.path, ".agents", "skills");
-                return fileSystem.exists(dir).pipe(
-                  Effect.map((ok) => (ok ? [dir] : [])),
-                  Effect.orElseSucceed(() => []),
-                );
-              },
-            )).flat();
-            if (skillRoots.length > 0) {
-              // Older Codex CLIs lack `skills/extraRoots/set`; ignore unsupported RPC errors.
-              yield* client
-                .request("skills/extraRoots/set", { extraRoots: skillRoots })
-                .pipe(Effect.ignore);
-            }
             yield* Ref.set(initialized, true);
           }),
         );
@@ -2678,6 +2662,55 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             ),
             withAppServerDeadline("config/read"),
           );
+        const threadSkillRoots = new Map<string, ReadonlyArray<string>>();
+        let lastSentSkillRootsKey: string | undefined;
+        let extraSkillRootsUnsupported = false;
+        const syncExtraSkillRoots = Effect.fn("CodexAdapter.syncExtraSkillRoots")(function* (
+          threadKey: string,
+          runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
+        ) {
+          if (runtimePolicy === undefined || extraSkillRootsUnsupported) return;
+          const skillRoots = (yield* Effect.forEach(
+            runtimePolicy.workspace?.folders ?? [],
+            (folder) => {
+              const dir = pathService.join(folder.path, ".agents", "skills");
+              return fileSystem.exists(dir).pipe(
+                Effect.map((ok) => (ok ? [dir] : [])),
+                Effect.orElseSucceed(() => []),
+              );
+            },
+          )).flat();
+          threadSkillRoots.set(threadKey, skillRoots);
+          const nextRoots = [...new Set([...threadSkillRoots.values()].flat())].toSorted();
+          const nextKey = nextRoots.join("\0");
+          if (
+            (lastSentSkillRootsKey === undefined && nextRoots.length === 0) ||
+            lastSentSkillRootsKey === nextKey
+          ) {
+            return;
+          }
+          yield* ensureInitialized.pipe(
+            Effect.andThen(client.request("skills/extraRoots/set", { extraRoots: nextRoots })),
+            withAppServerDeadline("skills/extraRoots/set"),
+            Effect.tap(() =>
+              Effect.sync(() => {
+                lastSentSkillRootsKey = nextKey;
+              }),
+            ),
+            Effect.catchTags({
+              CodexAppServerRequestError: (error) =>
+                Effect.sync(() => {
+                  if (error.code === -32601) extraSkillRootsUnsupported = true;
+                }).pipe(
+                  Effect.andThen(
+                    Effect.logDebug("Codex skills/extraRoots/set rejected.", {
+                      code: error.code,
+                    }),
+                  ),
+                ),
+            }),
+          );
+        });
         const now = yield* DateTime.now;
         const session = providerSession({
           providerSessionId: input.providerSessionId,
@@ -9139,6 +9172,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ),
                 withAppServerDeadline("config/read"),
               );
+            yield* syncExtraSkillRoots(turnInput.threadId, turnInput.runtimePolicy);
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
@@ -9808,6 +9842,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           ensureThread: (threadInput) =>
             rejectIfRetired.pipe(
               Effect.andThen(ensureInitialized),
+              Effect.andThen(syncExtraSkillRoots(threadInput.threadId, threadInput.runtimePolicy)),
               Effect.andThen(
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
@@ -9878,6 +9913,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const nativeThreadId = yield* getNativeThreadId(threadInput.providerThread);
               const appThreadId = threadInput.threadId ?? threadInput.providerThread.appThreadId;
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
+              yield* syncExtraSkillRoots(appThreadId ?? nativeThreadId, threadInput.runtimePolicy);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const asyncCompaction = yield* backgroundCompactionEnabled;
               const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {

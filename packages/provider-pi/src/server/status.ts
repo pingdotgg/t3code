@@ -28,7 +28,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
+import { buildPiRpcLaunch, PI_ARGUMENTS_WITH_VALUES, resolvePiLaunchArgs } from "./mcpInjection.ts";
 import {
   makePiRpcConnection,
   PiRpcError,
@@ -308,10 +308,27 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
+function piLaunchArgsDisableSkills(args: ReadonlyArray<string>): boolean {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (arg === undefined) continue;
+    if (arg === "--") break;
+    if (PI_ARGUMENTS_WITH_VALUES.has(arg)) {
+      index += 1;
+      continue;
+    }
+    if (arg === "--no-skills" || arg === "-ns") return true;
+  }
+  return false;
+}
+
 export const resolvePiExtraSkillArgs = Effect.fn("resolvePiExtraSkillArgs")(function* (
   extraRoots?: ReadonlyArray<string>,
+  launchArgs?: ReadonlyArray<string>,
 ) {
-  if (!extraRoots?.length) return [] as ReadonlyArray<string>;
+  if (!extraRoots?.length || (launchArgs !== undefined && piLaunchArgsDisableSkills(launchArgs))) {
+    return [] as ReadonlyArray<string>;
+  }
   const fileSystem = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const dirs = extraRoots.flatMap((root) => [
@@ -337,7 +354,7 @@ export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
-    const extraSkillArgs = yield* resolvePiExtraSkillArgs(extraRoots);
+    const extraSkillArgs = yield* resolvePiExtraSkillArgs(extraRoots, launchArgs.args);
     const connection = yield* makePiDiscoveryConnection(
       piSettings,
       providerProbeEnvironment(environment),

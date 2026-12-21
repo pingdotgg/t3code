@@ -2859,32 +2859,41 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           return next;
         });
 
-        let cursorSkills: ReadonlyMap<string, ServerProviderSkill> | undefined;
+        let cursorSkillsCache:
+          | { readonly key: string; readonly skills: ReadonlyMap<string, ServerProviderSkill> }
+          | undefined;
         const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
           rawText: string,
           cwd: string | undefined,
           extraRoots?: ReadonlyArray<string>,
         ) {
+          const normalizedExtraRoots = extraRoots?.length
+            ? [...new Set(extraRoots)].filter((root) => root.length > 0 && root !== cwd)
+            : [];
+          const cacheKey = [cwd ?? "", ...normalizedExtraRoots].join("\0");
           if (
-            cursorSkills === undefined &&
+            cursorSkillsCache?.key !== cacheKey &&
             (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
           ) {
             const skills = yield* discoverCursorSkills(
               cwd,
               adapterOptions.environment,
-              extraRoots,
+              normalizedExtraRoots.length > 0 ? normalizedExtraRoots : undefined,
             ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             );
-            cursorSkills = new Map(
-              skills
-                .filter((skill) => skill.enabled && skill.userInvocable !== false)
-                .map((skill) => [skill.name, skill]),
-            );
+            cursorSkillsCache = {
+              key: cacheKey,
+              skills: new Map(
+                skills
+                  .filter((skill) => skill.enabled && skill.userInvocable !== false)
+                  .map((skill) => [skill.name, skill]),
+              ),
+            };
           }
-          if (cursorSkills === undefined) return rawText;
-          const skillsByName = cursorSkills;
+          if (cursorSkillsCache?.key !== cacheKey) return rawText;
+          const skillsByName = cursorSkillsCache.skills;
           const text = rewriteCursorSkillMentions(rawText, new Set(skillsByName.keys()));
           const invoked = yield* Effect.forEach(cursorSlashSkillNames(text), (name) => {
             const skill = skillsByName.get(name);

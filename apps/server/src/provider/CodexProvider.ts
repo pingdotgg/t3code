@@ -512,15 +512,18 @@ function parseCodexSkillsListResponse(
 ): ReadonlyArray<ServerProviderSkill> {
   const requested = typeof cwds === "string" ? [cwds] : cwds;
   const matched = requested.flatMap((cwd) => response.data.filter((entry) => entry.cwd === cwd));
+  const allSkills = (matched.length > 0 ? matched : response.data).flatMap((entry) => entry.skills);
+  const enabledNames = new Set(
+    allSkills.filter((skill) => skill.enabled).map((skill) => skill.name.trim().toLowerCase()),
+  );
   const seen = new Set<string>();
-  const skills = (matched.length > 0 ? matched : response.data)
-    .flatMap((entry) => entry.skills)
-    .filter((skill) => {
-      const key = skill.name.trim().toLowerCase();
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+  const skills = allSkills.filter((skill) => {
+    const key = skill.name.trim().toLowerCase();
+    if (!skill.enabled && enabledNames.has(key)) return false;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 
   return skills.map((skill) => {
     const shortDescription =

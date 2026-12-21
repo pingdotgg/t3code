@@ -16129,7 +16129,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             // installed names cached before the turn begins accepting steers.
             const loadTurnSkills = userInvocableSkills(
               turnInput.runtimePolicy.cwd,
-              turnInput.runtimePolicy.workspace?.folders.map((f) => f.path),
+              turnInput.runtimePolicy.workspace?.extraRoots,
             ).pipe(
               Effect.tap((loaded) =>
                 Effect.sync(() => {
@@ -16733,7 +16733,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (hasClaudeSkillMention(turnInput.message.text)) {
               const skills = yield* userInvocableSkills(
                 currentTurn.input.runtimePolicy.cwd,
-                currentTurn.input.runtimePolicy.workspace?.folders.map((f) => f.path),
+                currentTurn.input.runtimePolicy.workspace?.extraRoots,
               );
               if (planClaudeSkillDispatch(turnInput.message.text, skills) !== undefined) {
                 return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({

@@ -509,6 +509,20 @@ export const discoverAntigravitySkills = Effect.fn("discoverAntigravitySkills")(
       home: undefined,
       scope: "project",
     },
+    ...(input.extraRoots ?? []).flatMap((root) => [
+      {
+        configPath: path.resolve(root, ".agents", "skills.json"),
+        baseDir: root,
+        home: undefined,
+        scope: "project",
+      },
+      {
+        configPath: path.resolve(root, ".agent", "skills.json"),
+        baseDir: root,
+        home: undefined,
+        scope: "project",
+      },
+    ]),
     // agy loads this one (GEMINI_HOME); at launch it references ~/.gemini's skill roots and skills.json.
     {
       configPath: path.join(input.profileDirectory, "config", "skills.json"),

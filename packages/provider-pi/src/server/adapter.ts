@@ -79,8 +79,8 @@ import {
   piRecordField as recordField,
   piRecordNumber as recordNumber,
   piRecordString as recordString,
+  PiRpcError,
   type PiRpcConnection,
-  type PiRpcError,
   type PiRpcRecord,
 } from "./rpc.ts";
 import {
@@ -473,12 +473,17 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
       if (!resolvedLaunchArgs.ok) {
         return yield* protocolError(resolvedLaunchArgs.message);
       }
-      const extraSkillArgs = yield* resolvePiExtraSkillArgs(
-        input.runtimePolicy.workspace?.folders.map((f) => f.path),
-      ).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, path),
-      );
+      const resolveExtraSkillArgsForPolicy = (
+        policy: ProviderAdapter.ProviderAdapterRuntimePolicy,
+      ) =>
+        resolvePiExtraSkillArgs(
+          policy.workspace?.folders.map((f) => f.path),
+          resolvedLaunchArgs.args,
+        ).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
+      let activeExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(input.runtimePolicy);
       // A relative --session-dir yields a cwd-relative sessionFile; a moved thread must still find it.
       const stateSessionFile = (stateData: unknown) => {
         const file = recordString(stateData, "sessionFile");
@@ -509,7 +514,7 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         const connectionScope = yield* Scope.fork(scope, "sequential");
         return yield* Effect.gen(function* () {
           const launch = buildPiRpcLaunch({
-            launchArgs: [...resolvedLaunchArgs.args, ...extraSkillArgs],
+            launchArgs: [...resolvedLaunchArgs.args, ...activeExtraSkillArgs],
             // PortScanner.AGENT_THREAD_ENV, as a literal because this package cannot reach apps/server.
             environment: {
               ...options.environment,
@@ -3794,6 +3799,41 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
               return state.providerThread;
             return yield* protocolError(
               "Cannot switch Pi threads while native work is awaiting a turn",
+            );
+          }
+          const nextExtraSkillArgs = yield* resolveExtraSkillArgsForPolicy(
+            threadInput.runtimePolicy,
+          );
+          if (nextExtraSkillArgs.join("\0") !== activeExtraSkillArgs.join("\0")) {
+            activeExtraSkillArgs = nextExtraSkillArgs;
+            threadState = null;
+            appliedModel = null;
+            appliedThinking = null;
+            appliedSessionName = null;
+            baselineModel = null;
+            baselineThinking = null;
+            contextWindow = null;
+            compactionPoint = null;
+            const gate = yield* Deferred.make<void>();
+            registrationLifecycle = gate;
+            yield* Effect.gen(function* () {
+              yield* Queue.fail(
+                connection.events,
+                new PiRpcError({
+                  operation: "read",
+                  detail: "Replacing Pi connection for updated skill roots",
+                }),
+              );
+              yield* replaceConnection();
+              initialActivationPending = false;
+              yield* Deferred.succeed(initialActivationDone, undefined);
+            }).pipe(
+              Effect.ensuring(
+                Effect.suspend(() => {
+                  if (registrationLifecycle === gate) registrationLifecycle = null;
+                  return Deferred.succeed(gate, undefined);
+                }),
+              ),
             );
           }
           const existing = threadInput.existingProviderThread;

@@ -42,6 +42,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import { planThreadDeletion } from "../orchestration-v2/ThreadDeletion.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverrideSweep.ts";
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -218,6 +219,9 @@ export const make = Effect.gen(function* () {
   const legacyImporter = yield* LegacyV1ThreadImporter.LegacyV1ThreadImporter;
   const threadCommands = yield* ThreadCommandExecutor.ThreadCommandExecutor;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const providerRegistry = Option.getOrUndefined(
+    yield* Effect.serviceOption(ProviderRegistry.ProviderRegistry),
+  );
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
@@ -280,16 +284,18 @@ export const make = Effect.gen(function* () {
       projectId: row.projectId,
     } as const;
     // `row` was read before the scan: an update since then may have added or removed a folder.
+    let syncedFolders: ReadonlyArray<ProjectTrackedFolder> | undefined;
     yield* commit(command, (current) => {
       if (current?.deletedAt !== null || current.workspaceRoot !== row.workspaceRoot)
         return Effect.succeed(null);
       const trackedFolders = mergeProjectFolders(discovered, current.trackedFolders);
-      return Effect.succeed(
-        sameProjectFolders(trackedFolders, current.trackedFolders)
-          ? null
-          : { ...command, trackedFolders },
-      );
+      if (sameProjectFolders(trackedFolders, current.trackedFolders)) return Effect.succeed(null);
+      syncedFolders = trackedFolders;
+      return Effect.succeed({ ...command, trackedFolders });
     });
+    if (syncedFolders !== undefined) {
+      yield* rescanTrackedFolderSkills(row.workspaceRoot, syncedFolders);
+    }
   });
 
   const hydrate = Effect.fn("ProjectService.hydrate")(function* (row: ProjectStore.ProjectRow) {
@@ -350,6 +356,27 @@ export const make = Effect.gen(function* () {
       Effect.provideService(FileSystem.FileSystem, fileSystem),
       Effect.provideService(Path.Path, path),
     );
+
+  const rescanTrackedFolderSkills = (
+    workspaceRoot: string,
+    trackedFolders: ReadonlyArray<ProjectTrackedFolder>,
+  ) =>
+    providerRegistry === undefined
+      ? Effect.void
+      : withDiscovered(workspaceRoot, trackedFolders).pipe(
+          Effect.flatMap((folders) =>
+            Effect.forEach(folders, (folder) =>
+              fileSystem.exists(folder.path).pipe(
+                Effect.map((ok) => (ok ? [folder.path] : [])),
+                Effect.orElseSucceed(() => []),
+              ),
+            ),
+          ),
+          Effect.flatMap((existing) =>
+            providerRegistry.rescanWorkspace(workspaceRoot, existing.flat()),
+          ),
+          Effect.ignore,
+        );
 
   const normalizeTrackedFolders = Effect.fn("ProjectService.normalizeTrackedFolders")(function* (
     projectId: ProjectId,
@@ -787,7 +814,15 @@ export const make = Effect.gen(function* () {
       if (workspaceRoot !== previousRoot || input.faviconPath !== undefined) {
         yield* projectEnrichment.invalidate([previousRoot, workspaceRoot]);
       }
-      return yield* readCommitted(input.projectId);
+      const updated = yield* readCommitted(input.projectId);
+      const updatedTrackedFolders = updated.trackedFolders ?? [];
+      if (
+        updated.workspaceRoot !== previousRoot ||
+        !sameProjectFolders(existing.value.trackedFolders, updatedTrackedFolders)
+      ) {
+        yield* rescanTrackedFolderSkills(updated.workspaceRoot, updatedTrackedFolders);
+      }
+      return updated;
     },
   );
 

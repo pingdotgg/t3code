@@ -707,8 +707,10 @@ const make = Effect.gen(function* () {
         );
       if (taskFolder !== null) return yield* forTaskFolder(cwd, taskFolder);
       const project = yield* projects.findActiveByWorkspaceRoot(path.resolve(cwd)).pipe(
+        Effect.tapError((cause) =>
+          Effect.logDebug("WorkspaceFolders.forCwd failed to read project.", { cwd, cause }),
+        ),
         Effect.mapError(
-          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
           () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
         ),
       );

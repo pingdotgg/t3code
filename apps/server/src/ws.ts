@@ -3636,30 +3636,7 @@ const layerWsRpc = (
         const mutateProject = Effect.fn("ws.projects.mutate")(function* (
           mutation: ProjectMutation,
         ) {
-          const result = yield* mutateProjectWithClone(
-            projectService,
-            projectCloneTracker,
-            mutation,
-          );
-          if (
-            mutation.type === "project.update" &&
-            (mutation.trackedFolders !== undefined ||
-              mutation.trackFolders !== undefined ||
-              mutation.untrackFolders !== undefined)
-          ) {
-            yield* workspaceFolders
-              .forThread({ projectId: mutation.projectId, worktreePath: null })
-              .pipe(
-                Effect.flatMap((w) =>
-                  providerRegistry.rescanWorkspace(
-                    result.workspaceRoot,
-                    w.folders.map((f) => f.path),
-                  ),
-                ),
-                Effect.ignore,
-              );
-          }
-          return result;
+          return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
         });
 
         const handlers = RemainingWsRpcGroup.of({
