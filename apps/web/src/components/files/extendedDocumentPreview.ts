@@ -1,3 +1,4 @@
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
@@ -21,7 +22,6 @@ import {
   imageFits,
   parseXml,
   repeat,
-  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -523,10 +523,8 @@ function withOdsScriptNumbers(
   script: "sup" | "sub" | null = null,
 ): XmlNode {
   if (node.name === "#text") {
-    // A space formatted with the number, as in "6 ", stays beside the raised digits.
-    const number = node.text.trim();
-    const value = script && scriptNumber(script, number);
-    return value ? { ...node, text: node.text.replace(number, value) } : node;
+    const value = script && scriptNumber(script, node.text);
+    return value ? { ...node, text: value } : node;
   }
   const own =
     node.name === "text:span"
