@@ -3887,8 +3887,14 @@ describe("PiRpc framing", () => {
   it.effect("fails the pending request when its response is oversized instead of timing out", () =>
     Effect.gen(function* () {
       const stdout = yield* Queue.unbounded<Uint8Array>();
+      const requested = yield* Deferred.make<void>();
       const spawner = ChildProcessSpawner.make(() =>
-        Effect.succeed(makeFakeChildHandle({ stdout: Stream.fromQueue(stdout) })),
+        Effect.succeed(
+          makeFakeChildHandle({
+            stdin: Sink.forEach(() => Deferred.succeed(requested, undefined)),
+            stdout: Stream.fromQueue(stdout),
+          }),
+        ),
       );
       const connection = yield* makePiRpcConnection({
         command: "pi",
@@ -3900,6 +3906,7 @@ describe("PiRpc framing", () => {
       const listing = yield* connection
         .request({ type: "get_entries" }, 15_000)
         .pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.await(requested);
       const push = (text: string) =>
         Queue.offer(stdout, new TextEncoder().encode(text)).pipe(Effect.asVoid);
       yield* push(
