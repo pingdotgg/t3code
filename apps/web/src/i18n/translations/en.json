@@ -3093,6 +3093,24 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' exceeds the ", ["size"], " attachment limit."],
+  "2aabcddd7a2b2a6b": [
+    "'",
+    ["name"],
+    "' exceeds the ",
+    ["limit"],
+    " MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to ",
+    ["directLimit"],
+    " GB."
+  ],
+  "41bbc658cf19dbe0": [
+    "'",
+    ["name"],
+    "' exceeds the ",
+    ["limit"],
+    " MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ",
+    ["directLimit"],
+    " GB."
+  ],
   "b4761d662bed1fc9": "Cannot fork from the last response.",
   "7a852a806bf97a90": "Could not reach that environment through T3 Connect with this account.",
   "2cab5cc58b8bf952": "Device tool versions have not been checked.",

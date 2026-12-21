@@ -1,4 +1,4 @@
-import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
+import { graphemeSegmenter } from "@t3tools/shared/graphemes";
 
 import type {
   OrchestrationV2ThreadLinkMetadata,
@@ -8625,7 +8625,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       command.idleCompaction === undefined &&
       (projection.contextTransfers.some(
-        (transfer) => transfer.type === "fork" || transfer.type === "merge_back",
+        (transfer) =>
+          transfer.targetThreadId === command.threadId &&
+          (transfer.type === "fork" || transfer.type === "merge_back"),
       ) ||
         [
           dispatchProviderThread(projection, command, command.freshContext === true),
