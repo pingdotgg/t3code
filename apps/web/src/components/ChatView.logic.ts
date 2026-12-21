@@ -1631,9 +1631,19 @@ export function withMessageContext(input: {
   return { text, context };
 }
 
+function optimisticVoiceSource(attachment: ComposerFileAttachment, environmentId: EnvironmentId) {
+  if (voiceMessageDuration(attachment) === null) return {};
+  if (attachment.file) return { voiceFile: attachment.file };
+  // A restored draft keeps the composer's reference id, but plays from its upload.
+  if (attachment.uploadEnvironmentId !== environmentId || !attachment.uploadedAttachmentId)
+    return {};
+  return { voiceUpload: { environmentId, attachmentId: attachment.uploadedAttachmentId } };
+}
+
 /** The attachments the optimistic user row shows before the server echoes the message. */
 export function optimisticMessageAttachments(
   attachments: ReadonlyArray<ComposerImageAttachment | ComposerFileAttachment>,
+  environmentId: EnvironmentId,
 ) {
   return attachments.map((attachment) =>
     attachment.type === "image"
@@ -1653,9 +1663,7 @@ export function optimisticMessageAttachments(
           mimeType: attachment.mimeType,
           sizeBytes: attachment.sizeBytes,
           downloadable: false,
-          ...(attachment.file && voiceMessageDuration(attachment) !== null
-            ? { voiceFile: attachment.file }
-            : {}),
+          ...optimisticVoiceSource(attachment, environmentId),
           // The send path tracks and revokes this blob with the image previews.
           ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
             ? { previewUrl: URL.createObjectURL(attachment.file) }

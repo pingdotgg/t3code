@@ -3,6 +3,7 @@ import type {
   ChatFileAttachment as ContractChatFileAttachment,
   ChatImageAttachment as ContractChatImageAttachment,
   ChatUnknownAttachment as ContractChatUnknownAttachment,
+  EnvironmentId,
   MessageId,
   OrchestrationV2Actor,
   OrchestrationV2CreationSource,
@@ -48,6 +49,7 @@ export interface ChatImageAttachment extends ContractChatImageAttachment {
 
 export interface ChatFileAttachment extends ContractChatFileAttachment {
   readonly voiceFile?: File;
+  readonly voiceUpload?: { readonly environmentId: EnvironmentId; readonly attachmentId: string };
   readonly previewUrl?: string;
   readonly downloadable?: boolean;
   readonly htmlRender?: boolean;

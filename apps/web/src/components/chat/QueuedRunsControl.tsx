@@ -345,8 +345,16 @@ export function QueuedRunsControl({
       </span>
       <ol className="flex flex-col items-end gap-3" id={queueListId}>
         {visibleItems.map((item, position) => {
-          const recordings = queuedVoiceRecordings<ChatAttachment>(item.attachments).filter(
-            ({ file }) => file.downloadable !== false || file.voiceFile,
+          const recordings = queuedVoiceRecordings<ChatAttachment>(item.attachments).flatMap(
+            ({ file, duration }) => {
+              const attachmentId =
+                file.downloadable !== false
+                  ? file.id
+                  : file.voiceUpload?.environmentId === props.environmentId
+                    ? file.voiceUpload.attachmentId
+                    : undefined;
+              return file.voiceFile || attachmentId ? [{ file, duration, attachmentId }] : [];
+            },
           );
           const text = withoutVoiceReferences(
             item.text,
@@ -378,7 +386,7 @@ export function QueuedRunsControl({
                 environmentId={props.environmentId}
                 message={item.message}
                 previewText={previewText}
-                recordings={recordings.map(({ file, duration }) => (
+                recordings={recordings.map(({ file, duration, attachmentId }) => (
                   <InlineAudioPreview
                     key={file.id}
                     name={file.name}
@@ -386,11 +394,11 @@ export function QueuedRunsControl({
                     file={file.voiceFile ?? null}
                     environmentId={props.environmentId}
                     resource={
-                      file.downloadable === false
+                      !attachmentId
                         ? undefined
                         : {
                             _tag: "attachment",
-                            attachmentId: file.id,
+                            attachmentId,
                             fileName: file.name,
                             mimeType: file.mimeType,
                             disposition: "inline",

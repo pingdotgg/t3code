@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import { RunId } from "@t3tools/contracts";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import * as Option from "effect/Option";
 import { AsyncResult, type Atom, AtomRegistry } from "effect/reactivity";
 import { createRef, Profiler, type ComponentProps } from "react";
@@ -12,6 +13,7 @@ const state = vi.hoisted(() => ({
   workflow: null as unknown,
   commandResult: undefined as unknown,
   commandCalls: 0,
+  voiceUrl: "",
 }));
 
 vi.mock(import("@t3tools/client-runtime/state/thread-workflows"), async (importOriginal) => ({
@@ -96,6 +98,10 @@ vi.mock(import("../../state/use-atom-command"), async (importOriginal) => ({
 
 vi.mock(import("../../assets/assetUrls"), async (importOriginal) => ({
   ...(await importOriginal()),
+  useAssetUrlState: (_env, resource) =>
+    resource?._tag === "attachment" && resource.attachmentId === "attachment:voice"
+      ? { _tag: "Success" as const, url: state.voiceUrl, expiresAt: Infinity }
+      : { _tag: "Loading" as const },
   useAssetUrls: ((_environmentId: never, resources: ReadonlyArray<{ attachmentId: string }>) =>
     resources.map((resource) => `https://assets.test/${resource.attachmentId}`)) as never,
 }));
@@ -276,12 +282,23 @@ it("shows model mentions in a queued message as chips", async () => {
     .not.toBeInTheDocument();
 });
 
-it("lets a queued voice recording be played", async () => {
+it("plays and pauses a queued recording without sending or moving the message", async ({
+  onTestFinished,
+}) => {
   setup();
+  const wav = encodeSpeechWav(new Float32Array(64_000));
+  state.voiceUrl = URL.createObjectURL(new Blob([wav], { type: "audio/wav" }));
+  onTestFinished(() => URL.revokeObjectURL(state.voiceUrl));
   state.workflow = {
     activeRun: { id: "run:active" },
-    canPromoteToSteer: false,
+    canPromoteToSteer: true,
     queuedRuns: [
+      {
+        run: { id: RunId.make("run:first"), userMessageId: "message:first" },
+        text: "First in line",
+        attachments: [],
+        stopBlocksPromotion: false,
+      },
       {
         run: { id: RunId.make("run:voice"), userMessageId: "message:voice" },
         text: "",
@@ -291,7 +308,7 @@ it("lets a queued voice recording be played", async () => {
             id: "attachment:voice",
             name: "recording-1700000000000.wav",
             mimeType: "audio/wav",
-            sizeBytes: 32_044,
+            sizeBytes: wav.byteLength,
           },
         ],
         stopBlocksPromotion: false,
@@ -300,5 +317,11 @@ it("lets a queued voice recording be played", async () => {
   };
   await using _screen = await renderQueue();
 
-  await expect.element(page.getByRole("button", { name: "Play recording" })).toBeVisible();
+  const row = page.getByRole("listitem", { name: "Queued message 2 of 2, not sent" });
+  const play = row.getByRole("button", { name: "Play recording" });
+  await play.click();
+  await expect.poll(() => document.querySelector("audio")?.currentTime ?? 0).toBeGreaterThan(0);
+  await row.getByRole("button", { name: "Pause recording" }).click();
+  await expect.element(play).toBeVisible();
+  expect(state.commandCalls).toBe(0);
 });
