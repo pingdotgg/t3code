@@ -264,10 +264,15 @@ export function makeAntigravityAcpAdapterFlavor(
       let projectUpdate: AcpUpdateHandler | undefined;
       let rootSessionId: string | undefined;
       let promptsInFlight = 0;
-      // A reply that ends without a closing update still releases held text or open spans.
+      const flushRootLeaks = Effect.suspend(() => {
+        const root = rootSessionId;
+        return root === undefined ? Effect.void : deliverLeaks(() => leaks.flush(root));
+      });
+      // A reply that ends without a closing update still releases its held text or open span;
+      // background children may keep streaming after the root prompt ends, so only root flushes.
       const releaseLeaks = Effect.suspend(() => {
         promptsInFlight -= 1;
-        return promptsInFlight > 0 ? Effect.void : flushLeaks;
+        return promptsInFlight > 0 ? Effect.void : flushRootLeaks;
       });
       const adoptRoot = (started: { readonly sessionId: string }) =>
         Effect.sync(() => {
@@ -430,11 +435,7 @@ export function makeAntigravityAcpAdapterFlavor(
         ...flavored,
         prompt: (payload, promptOptions) =>
           Effect.suspend(() => {
-            const root = rootSessionId;
-            const flushBefore =
-              promptsInFlight === 0 && root !== undefined
-                ? deliverLeaks(() => leaks.flush(root))
-                : Effect.void;
+            const flushBefore = promptsInFlight === 0 ? flushRootLeaks : Effect.void;
             promptsInFlight += 1;
             return flushBefore.pipe(Effect.andThen(flavored.prompt(payload, promptOptions)));
           }).pipe(
