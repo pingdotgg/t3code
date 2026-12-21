@@ -947,6 +947,7 @@ export function createEnvironmentThreadShellAtoms(input: {
     return Atom.make((get) => {
       const shell = get(quietThreadShellAtomFamily(key));
       if (shell !== null) return shell;
+      if (get(environmentRemovedAtom(ref.environmentId))) return null;
       const family = AsyncResult.getOrElse(
         get(input.threadFamilyAtom(ref.environmentId, ref.threadId)),
         () => null,

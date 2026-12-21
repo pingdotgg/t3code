@@ -95,6 +95,28 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
 }
 
 describe("v2 thread shell lists", () => {
+  it("drops cached linked threads when their environment is removed", () => {
+    const { registry, threads, threadFamilyAtom, catalogValueAtom } = makeHarness();
+    const threadId = ThreadId.make("older-thread");
+    const link = threads.linkedThreadShellAtom({ environmentId, threadId });
+    const dispose = registry.mount(link);
+    registry.set(
+      threadFamilyAtom(environmentId, threadId),
+      AsyncResult.success({
+        snapshotSequence: 1,
+        threads: [{ ...v2ThreadShell, id: threadId, settledOverride: "settled" }],
+      }),
+    );
+    expect(registry.get(link)?.settledOverride).toBe("settled");
+    const catalog = registry.get(catalogValueAtom);
+    registry.set(catalogValueAtom, { ...catalog, entries: new Map() });
+    expect(registry.get(link)?.id).toBeUndefined();
+    registry.set(catalogValueAtom, catalog);
+    expect(registry.get(link)?.id).toBe(threadId);
+    dispose();
+    registry.dispose();
+  });
+
   it("reads a machine's threads as ungrouped while its Thread groups setting is off", () => {
     const { registry, threads, snapshotAtom, threadGroupsEnabledAtom } = makeHarness([
       environmentId,
