@@ -199,12 +199,15 @@ describe("detectComposerTrigger", () => {
     expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
 
-  it.each(["$", ":2fa", ":123", ":re"])("still detects the skill prefix %j", (text) => {
-    expect(detectComposerTrigger(text, text.length)).toMatchObject({
-      kind: "skill",
-      query: text.slice(1),
-    });
-  });
+  it.each(["$", ":2fa", ":123", ":re", ":p:new-name", ":किताब", ":e\u0301clair"])(
+    "still detects the skill prefix %j",
+    (text) => {
+      expect(detectComposerTrigger(text, text.length)).toMatchObject({
+        kind: "skill",
+        query: text.slice(1),
+      });
+    },
+  );
 
   it.each([":", "thanks :", "thanks :D", ":d", ":P", "ok :o", "thanks :-)", "ok :-D", "ok :-P"])(
     "does not open the skill menu for the colon in %j",
