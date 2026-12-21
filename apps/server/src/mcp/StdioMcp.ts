@@ -195,7 +195,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
   nextSession: () => string,
   forget: Effect.Effect<void>,
   startupMs = 30_000,
-  save?: (catalog: Catalog) => Effect.Effect<void, E>,
+  save?: (catalog: Catalog, complete: boolean) => Effect.Effect<void, E>,
   refresh = true,
 ) {
   const expired = HttpServerResponse.empty({ status: 404 });
@@ -204,6 +204,15 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     const catalog = latest;
     const session = nextSession();
     const events = yield* Queue.dropping<Uint8Array, Cause.Done>(256);
+    const notices = new Map<string, Uint8Array>();
+    const listen = Stream.fromQueue(events).pipe(
+      Stream.mapArray((batch) => {
+        if (!notices.size) return batch;
+        const messages = [...batch, ...notices.values()] as const;
+        notices.clear();
+        return messages;
+      }),
+    );
     const waiting = new Map<unknown, Message>();
     const progress = new Map<unknown, typeof events>();
     const encode = (message: object) =>
@@ -211,7 +220,10 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     let hello: Message | undefined;
     let stateless = catalog?.stateless ?? false;
     let handshake: Message["result"];
+    let lastHandshake: Message["result"] = catalog?.handshake;
     const pages: Record<string, unknown> = { ...catalog?.pages };
+    // Partial updates must not extend the lifetime of the untouched lists.
+    let unrefreshed = new Set(Object.keys(pages));
     // Publish a refresh only after every requested list has a replacement.
     // A change notification invalidates the previous request until Claude asks again.
     const pending = new Map<string, Message | undefined>();
@@ -230,7 +242,9 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       if (closed || pending.size || !learning) return;
       const value = Option.getOrUndefined(parseCatalog({ handshake, stateless, pages }));
       if (!value) return yield* forget;
-      const saved = yield* Effect.isSuccess(learning(value));
+      const complete = unrefreshed.size === 0;
+      const saved = yield* Effect.isSuccess(learning(value, complete));
+      if (saved && complete) unrefreshed = new Set(Object.keys(pages));
       if (saved && !closed && !pending.size) latest = value;
     });
     // Claude can request templates without requesting resources, or skip advertised lists.
@@ -241,15 +255,12 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         const key = method && lists.get(method);
         if (!learning || !handshake || !method || !key || closed) return Effect.void;
         // A change notice can arrive before an older request has finished.
-        if (pending.has(method) && pending.get(method) !== message) return Effect.void;
+        if (pending.get(method) !== message) return Effect.void;
         const { result, error } = reply;
         // Cursors are specific to the process that issued them.
-        if (
-          message.params?.cursor ||
-          result?.nextCursor ||
-          (error ? error.code !== -32601 : !Array.isArray(result?.[key]))
-        ) {
-          if (catalog && pending.has(method)) return Effect.void;
+        const paged = message.params?.cursor || result?.nextCursor;
+        if (paged || (error ? error.code !== -32601 : !Array.isArray(result?.[key]))) {
+          if (catalog && !paged) return Effect.void;
           latest = undefined;
           learning = undefined;
           return forget;
@@ -261,6 +272,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           return forget;
         }
         pending.delete(method);
+        unrefreshed.delete(pageKey(message));
         pages[pageKey(message)] = error ? { error } : { result };
         return snapshot;
       },
@@ -276,9 +288,18 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
     };
     const push = (event: Message) => {
       if (closed) return;
-      if (event.method?.endsWith("/list_changed")) {
+      const list =
+        event.method?.startsWith("notifications/") && event.method.endsWith("/list_changed")
+          ? event.method.slice("notifications/".length, -"_changed".length)
+          : undefined;
+      if (list && lists.has(list)) {
         latest = undefined;
-        pending.set(event.method.slice("notifications/".length, -"_changed".length), undefined);
+        pending.set(list, undefined);
+        if ((!stateless || subscription) && event.id === undefined) {
+          const notice = encode(event);
+          if (notices.has(list) || !Queue.offerUnsafe(events, notice)) notices.set(list, notice);
+          return;
+        }
       }
       if (stateless && event.method === "notifications/progress") {
         const queue = progress.get(event.params?.progressToken);
@@ -305,6 +326,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
             const result = (await connection.ask(init)).result;
             if (!result) throw new Error("MCP discovery failed");
             handshake = result;
+            lastHandshake = result;
             if (subscription) connection.send(subscription);
           } else handshake = await connection.initialize(init);
           return connection;
@@ -319,6 +341,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
               if (!request) continue;
               if (!offers(method)) {
                 pending.delete(method);
+                unrefreshed.delete(pageKey(request));
                 delete pages[pageKey(request)];
                 continue;
               }
@@ -377,7 +400,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
               error: { code: -32601, message: "Unsupported handshake" },
             });
           hello = message;
-          return reply({ result: catalog?.handshake ?? handshake });
+          return reply({ result: lastHandshake });
         }
         // A cache miss uses Claude's actual handshake on the session's only child.
         let attempt = live;
@@ -410,6 +433,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         stateless = discover;
         ready = Promise.resolve(live);
         handshake = response.result;
+        lastHandshake = handshake;
         if (learning && !Array.from(lists.keys()).some(offers)) yield* snapshot;
         return reply(response);
       }
@@ -445,7 +469,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
             }),
           );
         return streamEvents(
-          Stream.fromQueue(events).pipe(
+          listen.pipe(
             Stream.ensuring(
               Effect.sync(() => {
                 if (subscription !== message) return;
@@ -468,6 +492,8 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
         error: { code: -32000, message: messageText },
       });
       const result = Effect.gen(function* () {
+        calls++;
+        waiting.set(message.id, message);
         if (closed) return failure("MCP session ended.");
         if (!ready || live?.closed) {
           ready = Effect.runPromiseWith(yield* Effect.context<never>())(start(init));
@@ -484,7 +510,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
               if (ready === started) ready = undefined;
               return failure("MCP server failed to start or timed out during initialization.");
             }
-            if (message.method && pending.has(message.method)) pending.set(message.method, message);
+            if (message.method && lists.has(message.method)) pending.set(message.method, message);
             return connection.ask(message, signal);
           },
           catch: () => "call" as const,
@@ -503,8 +529,6 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
           }),
         ),
       );
-      calls++;
-      waiting.set(message.id, message);
       // Stateless clients have no GET stream. Send progress on the POST that asked for it.
       const meta = message.params?._meta;
       if (stateless && Predicate.isReadonlyObject(meta) && meta.progressToken !== undefined) {
@@ -528,7 +552,7 @@ export const makeStdioRoute = Effect.fn("McpGateway.makeStdioRoute")(function* <
       close,
       initialized: () => !!hello,
       busy: () => calls > 0,
-      listen: () => streamEvents(Stream.fromQueue(events)),
+      listen: () => streamEvents(listen),
     };
   });
   let current = yield* open;

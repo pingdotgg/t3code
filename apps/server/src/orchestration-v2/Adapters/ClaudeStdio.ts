@@ -361,11 +361,14 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
       };
       const forget = fs.remove(file).pipe(Effect.ignore);
       const server = { name, transport, fromClaude };
+      let savedTime = saved?.time;
       const save = Effect.fn("ClaudeAdapter.saveCatalog")(function* (
         catalog: typeof Catalog.Type,
         revision: string | undefined,
+        complete: boolean,
       ) {
-        const time = yield* Clock.currentTimeMillis;
+        const time =
+          complete || savedTime === undefined ? yield* Clock.currentTimeMillis : savedTime;
         const text = stringify({ time, catalog });
         if (exposesSecret(text, transport, environment, session)) {
           yield* forget;
@@ -375,6 +378,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         const temp = file + "." + NodeCrypto.randomUUID();
         yield* fs.writeFileString(temp, text, { mode: 0o600, flag: "wx" });
         yield* fs.rename(temp, file);
+        savedTime = time;
         // Other sessions may have received a newer list change during this refresh.
         if (revision !== undefined)
           yield* markerWrites.withPermits(1)(
@@ -402,7 +406,7 @@ export const prepareClaudeStdio = Effect.fn("ClaudeAdapter.prepareStdio")(
         () => NodeCrypto.randomUUID(),
         forget,
         startupMs,
-        (value) => save(value, marker),
+        (value, complete) => save(value, marker, complete),
         !catalog || age >= catalogTtl(catalog),
       );
       owned.set(id, route);
