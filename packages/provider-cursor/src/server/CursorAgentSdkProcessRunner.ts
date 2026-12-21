@@ -413,18 +413,14 @@ export const makeCursorAgentSdkProcessRunner = Effect.fn("makeCursorAgentSdkProc
                         shellId: id,
                       }),
                       "shell.stop",
-                    ).pipe(
-                      Effect.ignore,
-                      Effect.ensuring(
-                        Effect.sync(() => {
-                          if (pendingShellStops.get(key) === stopFiber) {
-                            pendingShellStops.delete(key);
-                          }
-                        }),
-                      ),
-                    ),
+                    ).pipe(Effect.ignore),
                   );
                   pendingShellStops.set(key, stopFiber);
+                  stopFiber.addObserver(() => {
+                    if (pendingShellStops.get(key) === stopFiber) {
+                      pendingShellStops.delete(key);
+                    }
+                  });
                 };
                 Queue.offerUnsafe(sessionState.queue, {
                   type: "started",
