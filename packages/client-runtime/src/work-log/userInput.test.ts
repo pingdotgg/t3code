@@ -67,6 +67,9 @@ describe("answers with attached files", () => {
 
   it("keeps text the user typed that only looks like a path line", () => {
     expect(text(imgLine, [])).toBe(imgLine);
+    // Answers by message carry no appended paths, so a typed line naming the attachment stays.
+    const typed = 'Attached image "screen.png": "/tmp/original.png"';
+    expect(text(typed, [img])).toBe(typed);
     expect(text(`My note\n${imgLine}`, [img])).toBe(`My note\n${imgLine}`);
   });
 });
