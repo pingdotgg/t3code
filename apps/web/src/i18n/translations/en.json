@@ -10726,6 +10726,8 @@
     }
   ],
   "3237699bd13dd4bb": "Stop subagent",
+  "ae812752ce26628b": "This side chat is archived.",
+  "61d4edbb0b3072a0": "This thread is archived.",
   "075398ac562d74b0": "Disconnect agent session",
   "dc702d4d869058ac": ["Could not add ", ["name"]],
   "e1aa7836151aae97": ["Repository ", ["name"]],

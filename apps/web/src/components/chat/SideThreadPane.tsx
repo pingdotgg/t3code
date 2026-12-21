@@ -27,6 +27,7 @@ import { useClosedViewStore } from "../../closedViewStore";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import { ComposerHandleContext } from "../../composerHandleContext";
 import { useClientSettings } from "../../hooks/useSettings";
+import { useThreadActions } from "../../hooks/useThreadActions";
 import { releaseComposerDraftUploads } from "../../lib/composerDraftUploads";
 import type { SideChatParentPanel } from "../../lib/sideChatPane";
 import { readLocalApi } from "../../localApi";
@@ -207,6 +208,11 @@ export default function SideThreadPane(props: {
   const confirmThreadDelete = useClientSettings((settings) => settings.confirmThreadDelete);
   const [deleting, setDeleting] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const { unarchiveThread } = useThreadActions();
+  const [unarchiving, setUnarchiving] = useState(false);
+  // An archived thread leaves the shell like a deleted one, but its detail still loads.
+  const archived =
+    renderState === "missing" && thread?.archivedAt != null && thread.deletedAt === null;
   // Closing an unused side chat deletes it, which would leave the link unreadable.
   const canAddToChat = shell !== null && shell.latestUserMessageAt !== null;
   const addToChat = () => {
@@ -250,6 +256,21 @@ export default function SideThreadPane(props: {
       toastManager.add({
         type: "error",
         title: gt`Could not delete the side chat`,
+        ...(error instanceof Error ? { description: error.message } : {}),
+      });
+    }
+  };
+
+  const unarchive = async () => {
+    if (unarchiving) return;
+    setUnarchiving(true);
+    const result = await unarchiveThread(threadRef);
+    setUnarchiving(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      const error = squashAtomCommandFailure(result);
+      toastManager.add({
+        type: "error",
+        title: gt`Failed to unarchive thread`,
         ...(error instanceof Error ? { description: error.message } : {}),
       });
     }
@@ -458,7 +479,21 @@ export default function SideThreadPane(props: {
           }
         />
       )}
-      {renderState === "missing" ? (
+      {archived ? (
+        <div className="flex flex-col items-start gap-2 p-3 text-xs text-muted-foreground">
+          <p>{isSideChat ? <T>This side chat is archived.</T> : <T>This thread is archived.</T>}</p>
+          {canOperate ? (
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={unarchiving}
+              onClick={() => void unarchive()}
+            >
+              {gt`Unarchive`}
+            </Button>
+          ) : null}
+        </div>
+      ) : renderState === "missing" ? (
         <p className="p-3 text-xs text-muted-foreground">
           {isSideChat ? (
             <T>This side chat was deleted.</T>
