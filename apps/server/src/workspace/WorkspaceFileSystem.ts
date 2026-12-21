@@ -744,7 +744,8 @@ export const make = Effect.gen(function* () {
           operation: "write-file",
           cause,
         }),
-    });
+      // When the client disconnects, the disk still writes. The next save has to wait for that.
+    }).pipe(Effect.uninterruptible);
     // Editor autosave overwrites existing files, which leaves the indexed paths unchanged, and
     // fff's watcher applies the new contents on its own. A forced rescan re-walks the whole
     // workspace, and the save would wait for it.

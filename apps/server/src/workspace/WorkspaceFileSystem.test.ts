@@ -1,8 +1,10 @@
+import * as NodeModule from "node:module";
 import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -15,6 +17,7 @@ import * as WorkspacePaths from "./WorkspacePaths.ts";
 import { fileContentRevision } from "@t3tools/shared/fileContentRevision";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
+import { vi } from "vite-plus/test";
 
 const whitespaceFilePaths =
   HostProcess.Platform.defaultValue() === "win32"
@@ -571,6 +574,24 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         yield* writeTextFile(cwd, "notes.md", large);
         yield* save(`${large}y`, large);
         expect(yield* fileSystem.readFileString(file)).toBe(`${large}y`);
+
+        // A client that disconnects during its save lets the next one in only when the disk is done.
+        // The service writes through node:fs/promises, whose ESM exports follow this object.
+        const fsPromises: { writeFile: (...args: Array<unknown>) => Promise<void> } =
+          NodeModule.createRequire(import.meta.url)("node:fs/promises");
+        const { writeFile } = fsPromises;
+        const started = Promise.withResolvers<void>();
+        let written = false;
+        using _write = vi.spyOn(fsPromises, "writeFile").mockImplementationOnce(async (...args) => {
+          started.resolve();
+          await writeFile(...args);
+          written = true;
+        });
+        NodeModule.syncBuiltinESMExports();
+        const leaving = yield* Effect.forkChild(save("four\n", `${large}y`));
+        yield* Effect.promise(() => started.promise);
+        yield* Fiber.interrupt(leaving);
+        expect(written).toBe(true);
 
         // A deleted file reads as empty, which is not the same as an empty file.
         yield* fileSystem.remove(file);
