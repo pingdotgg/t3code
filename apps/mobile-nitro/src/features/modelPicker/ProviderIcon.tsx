@@ -9,7 +9,7 @@ import { memo } from "react";
 import { Image, type ImageStyleProps, Text, View } from "nitro-ui-renderer";
 
 import { Icon } from "../../ui/Icon.tsx";
-import { imageLoaderFor } from "../../ui/RemoteImage.tsx";
+import { imageLoaderFor, svgImageLoaderFor } from "../../ui/RemoteImage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { providerIcons } from "./icons/index.ts";
 
@@ -26,6 +26,14 @@ function boxLayout(size: number) {
 const OPACITY_STYLE_06 = { opacity: 0.6 } as const;
 const OPACITY_STYLE_03 = { opacity: 0.3 } as const;
 const acpStyleCache = new Map<string, ImageStyleProps>();
+
+function isSvgIconUrl(url: string): boolean {
+  try {
+    return new URL(url).pathname.toLowerCase().endsWith(".svg");
+  } catch {
+    return false;
+  }
+}
 
 function acpImageStyle(tintColor: string, opacity?: number): ImageStyleProps {
   const key = opacity === undefined || opacity === 1 ? tintColor : `${tintColor}@${opacity}`;
@@ -61,9 +69,13 @@ export const ProviderIcon = memo(function ProviderIcon(props: {
   const acpIconUrl =
     props.driver === "acpRegistry" ? resolveOfficialAcpRegistryIconUrl(props.iconUrl) : null;
   if (acpIconUrl !== null) {
+    // Official ACP registry icons are SVGs; Android BitmapFactory and UIImage cannot decode raw SVG.
+    const loader = isSvgIconUrl(acpIconUrl)
+      ? svgImageLoaderFor(acpIconUrl, Math.max(48, Math.round(props.size * 3)))
+      : imageLoaderFor(acpIconUrl);
     return (
       <Image
-        image={imageLoaderFor(acpIconUrl)}
+        image={loader}
         resizeMode="contain"
         layout={sizeLayout}
         style={acpImageStyle(theme.foreground, props.opacity)}
