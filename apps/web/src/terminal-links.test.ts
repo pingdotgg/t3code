@@ -1788,6 +1788,29 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    [
+      "core.exception.ArrayIndexError@",
+      "app.d(3)",
+      ": index [3] is out of bounds for array of length 0",
+    ],
+    ["core.exception.AssertError@", "/home/dev/my app/source/app.d(2)", ": Assertion failure"],
+    ["object.Exception@", "source/app.d(2)", ": boom"],
+  ])("links the source of the uncaught D exception %s%s at its line", (name, text, rest) => {
+    expect(extractTerminalLinks(`${name}${text}${rest}`)).toEqual([
+      {
+        kind: "path",
+        text,
+        start: name.length,
+        end: name.length + text.length,
+        fallback: {
+          text: text.replace(/\((\d+)\)$/u, ":$1"),
+          end: name.length + text.length,
+        },
+      },
+    ]);
+  });
+
+  it.each([
     ['  File "/home/dev/app/x.py", line 12, in f', "/home/dev/app/x.py"],
     [
       "The error appears to be in '/home/dev/my play/site.yml': line 12, column 8, but may",
