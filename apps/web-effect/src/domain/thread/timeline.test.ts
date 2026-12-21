@@ -30,7 +30,14 @@ import {
   workEntryLabel,
   workEntryThreadRead,
 } from "./timeline.ts";
-import { at, attachmentMessage, item, message, projection, run } from "./timeline.test-fixtures.ts";
+import {
+  at,
+  attachmentMessage,
+  item,
+  message,
+  projection,
+  run,
+} from "../../../testkit/fixtures/Turns.ts";
 
 const noScope = { cwd: undefined, windowsDrivePaths: undefined };
 

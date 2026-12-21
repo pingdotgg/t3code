@@ -12,6 +12,7 @@ import {
 } from "@t3tools/contracts";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
+import { queuedRunCancellationEvents } from "@t3tools/shared/orchestrationV2QueuedRuns";
 import { isActivityRunForShell } from "@t3tools/shared/orchestrationV2ThreadShell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -234,6 +235,165 @@ export const install = (
             interactionMode: command.interactionMode,
             updatedAt: now,
           }));
+        case "queued-run.cancel": {
+          // apps/server Orchestrator.dispatchQueuedRunCancel.
+          const projection = threads.projection(command.threadId);
+          const run = projection?.runs.find((candidate) => candidate.id === command.runId);
+          if (projection === undefined || run?.status !== "queued") break;
+          return threads.emit(command.threadId, queuedRunCancellationEvents(projection, run, now));
+        }
+        case "queued-run.reorder": {
+          // apps/server Orchestrator.dispatchQueuedRunReorder: the queue renumbers around the move.
+          const projection = threads.projection(command.threadId);
+          const queued = (projection?.runs ?? [])
+            .filter((run) => run.status === "queued")
+            .slice()
+            .sort(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            );
+          const moving = queued.find((run) => run.id === command.runId);
+          if (moving === undefined) break;
+          const others = queued.filter((run) => run.id !== command.runId);
+          const before =
+            command.beforeRunId === null
+              ? others.length
+              : others.findIndex((run) => run.id === command.beforeRunId);
+          if (before === -1) break;
+          const reordered = [...others.slice(0, before), moving, ...others.slice(before)];
+          return threads.emit(
+            command.threadId,
+            reordered.flatMap((run, index) =>
+              run.queuePosition === index + 1
+                ? []
+                : [
+                    {
+                      type: "run.updated" as const,
+                      threadId: command.threadId,
+                      runId: run.id,
+                      providerInstanceId: run.providerInstanceId,
+                      occurredAt: now,
+                      payload: { ...run, queuePosition: index + 1 },
+                    },
+                  ],
+            ),
+          );
+        }
+        case "queued-run.edit": {
+          // apps/server Orchestrator.dispatchQueuedRunEdit: the queued message, and its prompt if it
+          // has one, take the new text, attachments and context.
+          const projection = threads.projection(command.threadId);
+          const run = projection?.runs.find((candidate) => candidate.id === command.runId);
+          const message = projection?.messages.find(
+            (candidate) => candidate.id === run?.userMessageId,
+          );
+          if (run?.status !== "queued" || message === undefined) break;
+          const edited = {
+            text: command.text,
+            ...(command.attachments === undefined ? {} : { attachments: command.attachments }),
+            ...(command.context === undefined ? {} : { context: command.context }),
+            updatedAt: now,
+          };
+          const prompt = projection?.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === message.id,
+          );
+          const base = {
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+          };
+          return threads.emit(command.threadId, [
+            { ...base, type: "message.updated", payload: { ...message, ...edited } },
+            ...(prompt?.type === "user_message"
+              ? [{ ...base, type: "turn-item.updated" as const, payload: { ...prompt, ...edited } }]
+              : []),
+          ]);
+        }
+        case "queue.resume":
+        case "queued-run.start": {
+          // apps/server Orchestrator's queued start: the run starts and its prompt joins the turn.
+          const projection = threads.projection(command.threadId);
+          const queued = (projection?.runs ?? [])
+            .filter((run) => run.status === "queued")
+            .slice()
+            .sort(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            );
+          const run =
+            command.type === "queued-run.start"
+              ? queued.find((candidate) => candidate.id === command.runId)
+              : queued[0];
+          const message = projection?.messages.find(
+            (candidate) => candidate.id === run?.userMessageId,
+          );
+          if (projection === undefined || run === undefined || message === undefined) break;
+          const { item } = Timeline.item(
+            command.threadId,
+            Math.max(-1, ...projection.turnItems.map((other) => other.ordinal)) + 1,
+            {
+              id: `user-${message.id}`,
+              type: "user_message",
+              runId: run.id,
+              messageId: message.id,
+              inputIntent: "queued_turn",
+              text: message.text,
+              attachments: message.attachments,
+              createdBy: message.createdBy,
+              creationSource: message.creationSource,
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+            },
+          );
+          const base = {
+            threadId: command.threadId,
+            runId: run.id,
+            providerInstanceId: run.providerInstanceId,
+            occurredAt: now,
+          };
+          return threads.emit(command.threadId, [
+            {
+              ...base,
+              type: "run.updated",
+              payload: { ...run, status: "starting", queuePosition: null },
+            },
+            { ...base, type: "turn-item.updated", payload: item },
+          ]);
+        }
+        case "checkpoint.rollback": {
+          // apps/server Orchestrator.dispatchCheckpointRollback: the request is recorded, and the
+          // provider's rollback, which this server never runs, would follow it.
+          const projection = threads.projection(command.threadId);
+          if (projection === undefined) break;
+          return threads.emit(command.threadId, [
+            {
+              type: "thread.metadata-updated",
+              threadId: command.threadId,
+              providerInstanceId: projection.thread.providerInstanceId,
+              occurredAt: now,
+              payload: {
+                ...projection.thread,
+                rollbackRequestId: command.commandId,
+                rollbackFailure: null,
+                rollbackUnrestored: null,
+                updatedAt: now,
+              },
+            },
+            {
+              type: "checkpoint.rollback-requested",
+              threadId: command.threadId,
+              providerInstanceId: projection.thread.modelSelection.instanceId,
+              occurredAt: now,
+              payload: {
+                scopeId: command.scopeId,
+                checkpointId: command.checkpointId,
+                requestedAt: now,
+              },
+            },
+          ]);
+        }
         case "thread.delete":
           return threads.removeThread(command.threadId);
       }

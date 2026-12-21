@@ -1,7 +1,7 @@
 import { ComposerContextId, type ComposerContextKind, ThreadId } from "@t3tools/contracts";
 import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 
-import * as Projection from "../../../testkit/fixtures/Timeline.ts";
+import * as Projection from "./Timeline.ts";
 
 // One finished turn (a user message, two commands and the answer) and one queued message.
 export const { at } = Projection;

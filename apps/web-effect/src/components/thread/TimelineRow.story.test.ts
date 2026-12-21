@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import { Story } from "effect/ui/testing";
 
 import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
-import { attachmentMessage, jfifFileMessage } from "../../domain/thread/timeline.test-fixtures.ts";
+import { attachmentMessage, jfifFileMessage } from "../../../testkit/fixtures/Turns.ts";
 import * as Toast from "../../ui/Toast.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { ChatMarkdownEvents } from "../../lib/wordsMarkdown.ts";

@@ -1,4 +1,4 @@
-import { WS_METHODS } from "@t3tools/contracts";
+import { type WorktreeSetupSnapshot, WS_METHODS } from "@t3tools/contracts";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { ServerContext } from "./Context.ts";
@@ -7,6 +7,8 @@ import type { ServerContext } from "./Context.ts";
 export interface WorkspaceOptions {
   /** The files by path from the workspace root; none unless set (see `WORKSPACE_FILES`). */
   readonly files?: Readonly<Record<string, string>>;
+  /** Each thread's worktree setup, by thread id; a thread without one has none running. */
+  readonly worktreeSetups?: Readonly<Record<string, WorktreeSetupSnapshot>>;
 }
 
 /**
@@ -36,7 +38,12 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
   // No worktree layout, so a worktree launch needs no approval.
   answer(ctx.host, WS_METHODS.workspaceLayoutCommands, () => ({ commands: [] }));
   subscription(ctx.host, WS_METHODS.subscribeProjectClones, () => [[]]);
-  return { searches, reads };
+  const worktreeSetups = subscription(
+    ctx.host,
+    WS_METHODS.subscribeWorktreeSetup,
+    ({ threadId }) => [options.worktreeSetups?.[threadId] ?? null],
+  );
+  return { searches, reads, worktreeSetups };
 };
 
 export type FakeWorkspace = ReturnType<typeof install>;

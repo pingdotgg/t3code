@@ -1,0 +1,284 @@
+import {
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
+  ChatAttachmentId,
+  CheckpointId,
+  RunId,
+} from "@t3tools/contracts";
+import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { ImageLightbox } from "../src/ui/ImageLightbox.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
+import { showWholeLists } from "../testkit/Viewport.ts";
+import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
+
+const THREAD = "thread-1";
+/** The PNG signature: enough for an image to read as one. */
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+/** The clamp turn, its first command holding the work the server deferred behind it. */
+const { thread: _clampThread, ...clampTurn } = Turns.projection;
+const deferredClampTurn = {
+  ...clampTurn,
+  visibleTurnItems: clampTurn.visibleTurnItems.map((row) =>
+    row.sourceItemId === "cmd-1"
+      ? {
+          ...row,
+          item: { ...row.item, deferredWork: { cursor: "work-1", itemCount: 1, lastOrdinal: 2 } },
+        }
+      : row,
+  ),
+};
+
+/** The whole app on the clamp thread, which runs in an isolated worktree. */
+const clampApp = Layer.merge(
+  makePlayApp({
+    url: `/local/${THREAD}`,
+    primary: {
+      shell: {
+        threads: [
+          thread({
+            id: THREAD,
+            projectId: "proj-1",
+            title: "Timeline thread",
+            worktreePath: "/repo/.t3/worktrees/clamp",
+          }),
+        ],
+      },
+      threads: {
+        timelines: {
+          [THREAD]: {
+            projection: deferredClampTurn,
+            work: {
+              "work-1": {
+                items: [
+                  Timeline.item(THREAD, 1, {
+                    id: "cmd-deferred",
+                    type: "command_execution",
+                    input: "npm test",
+                    output: "ok",
+                    exitCode: 0,
+                  }),
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  }),
+  ImageLightbox.layer,
+);
+
+it.effect(
+  "a finished turn opens its folded work, forks a response, rewinds with its files, and drops a queued message",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+      yield* play.expect(Locator.text("npm test")).toBeAbsent();
+
+      // The fold's work loads from the server when it opens, joining the turn's commands.
+      yield* play.click(HtmlLocator.role("button", { name: "Worked for 3s" }));
+      yield* play.expect(Locator.text("Ran 3 commands")).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Fork from this response" }));
+      const fork = server.commands.log.find((command) => command.type === "thread.fork");
+      assert.deepStrictEqual(fork?.type === "thread.fork" ? fork.sourcePoint : null, {
+        type: "run",
+        runId: RunId.make("run-1"),
+      });
+
+      // The fork opens; its source is a row away.
+      const router = yield* Router.Router;
+      assert.strictEqual(
+        router.location().url,
+        `/local/${fork?.type === "thread.fork" ? fork.targetThreadId : ""}`,
+      );
+      yield* router.navigate(`/local/${THREAD}`);
+      yield* play.expect(Locator.text("Added clamp to src/math.ts.")).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Edit from here" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Revert files too" }));
+      const rollback = server.commands.log.find(
+        (command) => command.type === "checkpoint.rollback",
+      );
+      assert.deepStrictEqual(
+        rollback?.type === "checkpoint.rollback"
+          ? [rollback.checkpointId, rollback.restoreFiles]
+          : null,
+        [CheckpointId.make("cp-start"), true],
+      );
+
+      yield* play.expect(HtmlLocator.role("region", { name: "1 queued message" })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Remove queued message" }));
+      yield* play.expect(HtmlLocator.role("region", { name: "1 queued message" })).toBeAbsent();
+      assert.strictEqual(
+        server.threads.projection(THREAD)?.runs.find((run) => run.id === "run-2")?.status,
+        "cancelled",
+      );
+    }).pipe(Effect.provide(clampApp)),
+);
+
+const queuedShot = {
+  type: "image" as const,
+  id: ChatAttachmentId.make("queued-shot"),
+  name: "shot.png",
+  mimeType: "image/png",
+  sizeBytes: 2_048,
+};
+const queuedNotes = {
+  type: "file" as const,
+  id: ChatAttachmentId.make("queued-notes"),
+  name: "notes.txt",
+  mimeType: "text/plain",
+  sizeBytes: 12,
+};
+
+/** The clamp turn with two messages queued behind it, the first holding a picture and notes. */
+const twoQueued = {
+  ...clampTurn,
+  runs: [
+    ...clampTurn.runs,
+    Timeline.run(THREAD, "run-3", 3, "queued", "msg-ship", { queuePosition: 2 }),
+  ],
+  messages: [
+    ...clampTurn.messages.map((message) =>
+      message.id === "msg-queued"
+        ? { ...message, attachments: [queuedShot, queuedNotes] }
+        : message,
+    ),
+    Timeline.userMessage(THREAD, "msg-ship", "run-3", "Then ship it"),
+  ],
+};
+
+const queueApp = (transport?: (host: FakeHost) => void) =>
+  Layer.merge(
+    makePlayApp({
+      url: `/local/${THREAD}`,
+      primary: {
+        ...(transport === undefined ? {} : { transport }),
+        threads: { timelines: { [THREAD]: { projection: twoQueued } } },
+        attachments: { held: { "queued-shot": PNG_BYTES, "queued-notes": "my notes" } },
+      },
+    }),
+    ImageLightbox.layer,
+  );
+
+const queuedRow = (position: number) =>
+  HtmlLocator.role("listitem", { name: `Queued message ${position} of 2, not sent` });
+
+it.effect(
+  "the queue reorders, edits a message's attachments, and Mod+Shift+Enter skips the one being edited [#49140, #50351]",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const queuedRuns = () =>
+        (server.threads.projection(THREAD)?.runs ?? [])
+          .filter((run) => run.status === "queued")
+          .map((run): [string, number | null | undefined] => [run.id, run.queuePosition]);
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play
+        .expect(Locator.inside(queuedRow(1), Locator.text("Then write the tests")))
+        .toExist();
+
+      // An operator moves a queued message down and back up; the server renumbers the queue.
+      yield* play.click(
+        Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Move down" })),
+      );
+      yield* play.expect(Locator.inside(queuedRow(1), Locator.text("Then ship it"))).toExist();
+      assert.deepStrictEqual(queuedRuns(), [
+        ["run-2", 2],
+        ["run-3", 1],
+      ]);
+      yield* play.click(
+        Locator.inside(queuedRow(2), HtmlLocator.role("button", { name: "Move up" })),
+      );
+      yield* play
+        .expect(Locator.inside(queuedRow(1), Locator.text("Then write the tests")))
+        .toExist();
+
+      // Editing keeps the picture, drops the notes and saves the message.
+      yield* play.click(
+        Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Edit queued message" })),
+      );
+      yield* play.expect(HtmlLocator.label("Queued message attachments")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Remove notes.txt" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Update queued message" }));
+      yield* play.expect(HtmlLocator.label("Queued message attachments")).toBeAbsent();
+      assert.deepStrictEqual(
+        server.threads
+          .projection(THREAD)
+          ?.messages.find((message) => message.id === "msg-queued")
+          ?.attachments.map((attachment) => attachment.name),
+        ["shot.png"],
+      );
+
+      // Send-first does nothing while a queued message is being edited.
+      const sendFirst = play.press("Enter", {
+        shift: true,
+        ...(isMacPlatform(globalThis.navigator?.platform ?? "") ? { meta: true } : { ctrl: true }),
+      });
+      const starts = () =>
+        server.commands.log.filter(
+          (command) => command.type === "queue.resume" || command.type === "queued-run.start",
+        ).length;
+      yield* play.click(
+        Locator.inside(queuedRow(1), HtmlLocator.role("button", { name: "Edit queued message" })),
+      );
+      yield* play.expect(Locator.text("Editing in the composer")).toExist();
+      yield* sendFirst;
+      assert.strictEqual(starts(), 0);
+      yield* play.click(
+        Locator.inside(
+          HtmlLocator.role("region", { name: "2 queued messages" }),
+          HtmlLocator.role("button", { name: "Cancel editing queued message" }),
+        ),
+      );
+      yield* sendFirst;
+      assert.strictEqual(starts(), 1);
+      yield* play.expect(Locator.text("Then write the tests")).toExist();
+      yield* showWholeLists;
+      yield* play.expect(HtmlLocator.role("region", { name: "1 queued message" })).toExist();
+      yield* play
+        .expect(
+          Locator.inside(
+            HtmlLocator.role("region", { name: "1 queued message" }),
+            Locator.text("Then ship it"),
+          ),
+        )
+        .toExist();
+      assert.deepStrictEqual(queuedRuns(), [["run-3", 2]]);
+    }).pipe(Effect.provide(queueApp())),
+);
+
+it.effect("a viewer who can't operate the thread gets no queue moves [#50351]", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play
+      .expect(Locator.inside(queuedRow(1), Locator.text("Then write the tests")))
+      .toExist();
+    yield* play.expect(HtmlLocator.role("button", { name: "Move up" })).toBeAbsent();
+    yield* play.expect(HtmlLocator.role("button", { name: "Move down" })).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      queueApp((host) =>
+        host.setGrantedScopes(
+          AuthStandardClientScopes.filter((scope) => scope !== AuthOrchestrationOperateScope),
+        ),
+      ),
+    ),
+  ),
+);

@@ -15,7 +15,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { projectThreadSnapshot } from "../../domain/thread/timeline.ts";
-import { fileMessage, projection, threadId } from "../../domain/thread/timeline.test-fixtures.ts";
+import { fileMessage, projection, threadId } from "../../../testkit/fixtures/Turns.ts";
 import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
 import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";

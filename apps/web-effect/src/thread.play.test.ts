@@ -42,7 +42,7 @@ import * as OnboardingApiFixtures from "./services/OnboardingApi.test-fixtures.t
 import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import * as ServerConfigFixtures from "./services/ServerConfig.test-fixtures.ts";
 import * as Projection from "../testkit/fixtures/Timeline.ts";
-import * as Timeline from "./domain/thread/timeline.test-fixtures.ts";
+import * as Timeline from "../testkit/fixtures/Turns.ts";
 import { TrackChatCanvas } from "./components/thread/mounts.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { Confirmations } from "./ui/Confirmations.ts";

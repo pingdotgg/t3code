@@ -26,7 +26,7 @@ import * as ComposerApiFixtures from "./services/ComposerApi.test-fixtures.ts";
 import { ThreadView, ThreadViewProps } from "./components/ThreadView.ts";
 import { projectThreadSnapshot } from "./domain/thread/timeline.ts";
 import { I18n } from "./i18n/I18n.ts";
-import * as Timeline from "./domain/thread/timeline.test-fixtures.ts";
+import * as Timeline from "../testkit/fixtures/Turns.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 import type * as ThreadApi from "./services/ThreadApi.ts";

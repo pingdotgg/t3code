@@ -15,7 +15,7 @@ import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 
 import { projectThreadSnapshot, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
-import { item, projection } from "../../domain/thread/timeline.test-fixtures.ts";
+import { item, projection } from "../../../testkit/fixtures/Turns.ts";
 import type { TurnItemFields } from "../../../testkit/fixtures/Timeline.ts";
 import { MountFileReadHighlight } from "../../lib/fileReadHighlight.ts";
 import { ReadAloudRoot } from "./ReadAloud.ts";

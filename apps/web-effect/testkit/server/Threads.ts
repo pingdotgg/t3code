@@ -21,7 +21,6 @@ import * as Schema from "effect/Schema";
 
 import type { ServerContext } from "./Context.ts";
 
-type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 import type { FakeShell } from "./Shell.ts";
 
 /** One page of older history, as the server returns it. */
@@ -40,6 +39,8 @@ export interface FakeTimeline {
   readonly projection?: Partial<Omit<OrchestrationV2ThreadProjection, "thread">>;
   /** Older history the page loads on request, newest page first; none unless set. */
   readonly earlier?: ReadonlyArray<FakeHistoryPage>;
+  /** Work the server deferred behind an item, by the item's `deferredWork.cursor`. */
+  readonly work?: Readonly<Record<string, FakeHistoryPage>>;
 }
 
 /** Thread detail: each thread's timeline, and the prompt the server suggests next. */
@@ -116,6 +117,18 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       Effect.sync(() => {
         const cursor = url.searchParams.get("cursor") ?? "";
         const earlier = timelines[threadId]?.earlier ?? [];
+        const work = timelines[threadId]?.work?.[cursor];
+        if (work !== undefined) {
+          return Response.json(
+            encodeHistoryPage({
+              snapshotSequence: sequenceOf(threadId),
+              items: work.items,
+              nextCursor: null,
+              hasMoreHistory: false,
+              ...(work.messages === undefined ? {} : { messages: work.messages }),
+            }),
+          );
+        }
         const index = earlier.findIndex((_, candidate) => pageCursor(candidate) === cursor);
         const page = earlier[index];
         if (page === undefined) {
@@ -186,10 +199,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
      * The server's events for a thread, as its decider emits them: each folds into the thread's
      * projection, streams to the thread's open subscriptions, and its row follows.
      */
-    emit: (
-      threadId: string,
-      events: ReadonlyArray<DistributiveOmit<OrchestrationV2DomainEvent, "id">>,
-    ) => {
+    emit: (threadId: string, events: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>) => {
       let projection = projectionOf(threadId);
       if (projection === undefined) {
         ctx.miss(`events for unknown thread ${threadId}`);

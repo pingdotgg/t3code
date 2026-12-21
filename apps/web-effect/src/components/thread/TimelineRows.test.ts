@@ -1,7 +1,7 @@
 import { assert, it } from "@effect/vitest";
 
 import { projectThreadSnapshot } from "../../domain/thread/timeline.ts";
-import { item, projection, run } from "../../domain/thread/timeline.test-fixtures.ts";
+import { item, projection, run } from "../../../testkit/fixtures/Turns.ts";
 import { minimapKeyTarget, minimapTurns } from "./TimelineRows.ts";
 
 it("the minimap preview keeps a turn's reply when a later wake answers blank, as apps/web (#51614)", () => {

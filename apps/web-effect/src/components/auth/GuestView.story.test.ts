@@ -6,7 +6,7 @@ import { Story } from "effect/ui/testing";
 
 import { EMPTY_EARLIER_HISTORY_CONTINUATION_BUDGET } from "@t3tools/client-runtime/state/thread-history-merge";
 
-import * as Timeline from "../../domain/thread/timeline.test-fixtures.ts";
+import * as Timeline from "../../../testkit/fixtures/Turns.ts";
 import { APP_NAME } from "../../lib/appName.ts";
 import { PersistStoredValue } from "../../lib/storage.ts";
 import {

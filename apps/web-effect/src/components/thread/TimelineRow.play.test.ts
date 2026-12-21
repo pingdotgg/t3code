@@ -12,7 +12,7 @@ import {
   filesWithWordsMessage,
   snapShotMessage,
   threadId,
-} from "../../domain/thread/timeline.test-fixtures.ts";
+} from "../../../testkit/fixtures/Turns.ts";
 import { I18n } from "../../i18n/I18n.ts";
 import * as ThreadApi from "../../services/ThreadApi.ts";
 import * as ThreadApiFixtures from "../../services/ThreadApi.test-fixtures.ts";
