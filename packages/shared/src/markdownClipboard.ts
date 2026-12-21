@@ -531,12 +531,64 @@ const startsLine = (node: Node) =>
     (node as Element).hasAttribute("data-language") ||
     (node as Element).classList.contains("chat-markdown-table-container"));
 
+const INLINE_MARKERS: Record<string, string> = {
+  B: "**",
+  STRONG: "**",
+  EM: "*",
+  I: "*",
+  DEL: "~~",
+  S: "~~",
+  CODE: "`",
+};
+const OWN_SERIALIZER_ATTRIBUTES = [
+  ALERT_ATTRIBUTE,
+  ALERT_LABEL,
+  "data-markdown-copy",
+  "data-markdown-details",
+];
+
+function inlineMarkerOf(node: Node | null, inTableCell: boolean): string | undefined {
+  if (node?.nodeType !== Node.ELEMENT_NODE) return undefined;
+  const element = node as Element;
+  const marker = INLINE_MARKERS[element.tagName];
+  if (!marker || isSkippedElement(element, inTableCell)) return undefined;
+  if (OWN_SERIALIZER_ATTRIBUTES.some((attribute) => element.hasAttribute(attribute))) {
+    return undefined;
+  }
+  if (marker === "`" && isBlockCodeElement(element, element.textContent ?? "")) return undefined;
+  return marker;
+}
+
+// Sibling spans of one kind with nothing between them share one pair of delimiters, written by
+// the first: CommonMark reads the touching delimiters of `**a****b**` and `` `a``b` `` as text.
+function inlineRun(element: Element, inTableCell: boolean): Element[] {
+  const run = [element];
+  const marker = inlineMarkerOf(element, inTableCell);
+  if (!marker) return run;
+  if (inlineMarkerOf(element.previousSibling, inTableCell) === marker) return [];
+  let next = element.nextSibling;
+  while (inlineMarkerOf(next, inTableCell) === marker) {
+    run.push(next as Element);
+    next = next!.nextSibling;
+  }
+  return run;
+}
+
+function wrapInlineRun(element: Element, inTableCell: boolean): string {
+  const nodes = inlineRun(element, inTableCell).flatMap((span) => [...span.childNodes]);
+  return wrapInlineMarker(serializeNodes(nodes, inTableCell), INLINE_MARKERS[element.tagName]!);
+}
+
 function serializeChildren(node: Node, inTableCell = false, following = ""): string {
+  return serializeNodes(node.childNodes, inTableCell, following);
+}
+
+function serializeNodes(nodes: ArrayLike<Node>, inTableCell: boolean, following = ""): string {
   // A bare URL can absorb the next link or emphasis marker. Serialize right to left
   // so Words sees the actual Markdown that follows, without reserializing siblings.
   const parts: string[] = [];
-  for (let i = node.childNodes.length - 1; i >= 0; i--) {
-    const child = node.childNodes[i]!;
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const child = nodes[i]!;
     const next = serializeNode(child, inTableCell, following);
     parts.push(next);
     if (!next) continue;
@@ -545,7 +597,8 @@ function serializeChildren(node: Node, inTableCell = false, following = ""): str
   }
 
   let out = "";
-  for (const child of node.childNodes) {
+  for (let i = 0; i < nodes.length; i++) {
+    const child = nodes[i]!;
     const next = parts.pop()!;
     if (next && out && !out.endsWith("\n") && startsLine(child)) out += "\n\n";
     // Text ending in an unescaped `!` would turn a following link into an image.
@@ -618,7 +671,9 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     case "PRE":
       return escapeTablePipes(serializeCodeBlock(element), inTableCell);
     case "CODE": {
-      const content = element.textContent ?? "";
+      const content = inlineRun(element, inTableCell)
+        .map((span) => span.textContent ?? "")
+        .join("");
       if (!content) return "";
       if (isBlockCodeElement(element, content)) {
         return protectVerbatim(escapeTablePipes(content, inTableCell));
@@ -640,13 +695,11 @@ function serializeNode(node: Node, inTableCell: boolean, following: string): str
     }
     case "STRONG":
     case "B":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "**");
     case "EM":
     case "I":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "*");
     case "DEL":
     case "S":
-      return wrapInlineMarker(serializeChildren(element, inTableCell), "~~");
+      return wrapInlineRun(element, inTableCell);
     case "A":
       return serializeAnchor(element, inTableCell, following);
     case "SPAN":
