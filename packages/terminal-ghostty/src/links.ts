@@ -46,6 +46,8 @@ const LINK_CHAR = /(?:[^\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])�
 const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
+// Windows PowerShell prints unquoted script locations as `At C:\My Repo\build.ps1:3 char:5`.
+const POWERSHELL_LOCATION_PATTERN = /^At ([A-Za-z]:[\\/][^:"<>|?*\r\n]+:\d+) char:(\d+)$/u;
 // Node prints unquoted locations as `at fn (path:line:col)` or `at path:line:col`. Only the
 // complete frame tells us that spaces, apostrophes and colons belong to the path. A colon before
 // a space ends a diagnostic's path and one before `//` belongs to a URL, so neither is in a path.
@@ -329,9 +331,10 @@ const DASH_SCRIPT_NAME_PATTERN = new RegExp(
 // The `: 3: ` of groovyc, read only when Groovy's own ` @ line 3, column 13.` repeats the line at the end.
 const GROOVY_ERROR = String.raw`: (\d+): .* @ line \1, column \d+\.\s*$`;
 const GROOVY_LINE_AFTER_PATH_PATTERN = new RegExp(`^${GROOVY_ERROR}`, "u");
-// groovyc names a script as given, e.g. `a.groovy: 3: unexpected token: = @ line 3, column 13.`.
+// groovyc names a script as given, e.g. `a.groovy: 3: unexpected token: = @ line 3, column 13.`; its path
+// may hold spaces.
 const GROOVY_FILE_PATTERN = new RegExp(
-  String.raw`^${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${GROOVY_ERROR})`,
+  String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=${GROOVY_ERROR})`,
   "u",
 );
 // The `(line)` that pdb follows with the function name, as in `/a.py(3)f()` or `/a.py(3)f()->None`;
@@ -822,6 +825,12 @@ export function extractTerminalLinks(
 ): TerminalLinkMatch[] {
   // No supported path, URL or diagnostic has only plain text and spaces.
   if (!/[.:/\\(]/u.test(line) && !(folder && /\s/u.test(folder))) return [];
+  const script = continues ? null : POWERSHELL_LOCATION_PATTERN.exec(line);
+  if (script?.[1]) {
+    return [
+      { kind: "path", text: `${script[1]}:${script[2]}`, start: 3, end: 3 + script[1].length },
+    ];
+  }
   const frame = continues ? undefined : NODE_FRAME_PATTERN.exec(line)?.indices;
   const location = frame?.[1] ?? frame?.[2];
   if (!location || line.startsWith("file:", location[0])) {
@@ -917,6 +926,7 @@ function extractUnframedLinks(
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
+  const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
   const spaced =
     TSC_SPACED_LOCATION_PATTERN.exec(line) ??
     (line.startsWith("Found ") || /^ *\d/u.test(line)
@@ -934,10 +944,11 @@ function extractUnframedLinks(
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
+    (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, SWIG, hadolint, checkbashisms or Raku path or a Go frame may instead separate a build prefix
-  // or other paths, so its bare paths stay fallbacks.
+  // roff, SWIG, hadolint, checkbashisms, Raku or groovyc path or a Go frame may instead separate a build
+  // prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -1010,7 +1021,6 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("--line ")
       ? null
       : BIBTEX_FILE_PATTERN.exec(separatedLine);
-  const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
   const gitConfigFile =
     continues ||
     !(
@@ -1049,7 +1059,7 @@ function extractUnframedLinks(
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile && swigFile !== spaced ? [swigFile] : []),
       ...(bibtexFile ? [bibtexFile] : []),
-      ...(groovyFile ? [groovyFile] : []),
+      ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
       ...folderPaths,
       ...separatedLine.matchAll(FILE_PATH_PATTERN),
