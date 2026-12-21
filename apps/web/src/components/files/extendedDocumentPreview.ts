@@ -1,5 +1,6 @@
 import { pipe } from "effect/Function";
 import { IMAGE_DIMENSIONS_HEADER_BYTES } from "@t3tools/shared/imageDimensions";
+import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import {
   notebookOutputGroups,
   notebookPlainText,
@@ -277,6 +278,7 @@ async function odfHtml(
       "svg:desc",
       "text:tracked-changes",
       "office:scripts",
+      "text:script",
       "draw:object",
       "draw:object-ole",
       "text:table-of-content-source",
@@ -873,6 +875,13 @@ const RTF_CHARACTERS = new Map([
   ["_", "\u2011"],
   ["-", "\u00ad"],
   ["tab", "\t"],
+  // Word's margin- and indent-relative position tabs.
+  ["pmartabql", "\t"],
+  ["pmartabqc", "\t"],
+  ["pmartabqr", "\t"],
+  ["pindtabql", "\t"],
+  ["pindtabqc", "\t"],
+  ["pindtabqr", "\t"],
   ["endash", "–"],
   // oxlint-disable-next-line t3code/no-em-dash-copy -- Preserve the RTF document's punctuation.
   ["emdash", "—"],
@@ -1169,6 +1178,8 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
   // A MACROBUTTON field's text follows this header; (?![ \r\n]) keeps a failed match linear.
   const macroButtonHeader =
     /^ *MACROBUTTON +[^\s\\{}]+ [ \r\n]*(?![ \r\n])(?=(?:[^\\{}]|\\[^])*\}\})/;
+  const dropDownChoice = rtfDropDownChoices(source);
+  let shownEntry: number | undefined;
   const unicodeBody = (start: number) => {
     let depth = 0;
     rtfToken.lastIndex = start;
@@ -1323,7 +1334,11 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
           decodeBytes();
           state.skip = false;
           i += button[0].length;
-        }
+        } else if (field && !hidden(field)) shownEntry = dropDownChoice(i);
+      } else if (word === "ffl" && i === shownEntry) {
+        // A drop-down form field with no cached result shows the entry its instruction picks.
+        decodeBytes();
+        state.skip = false;
       } else if (
         [
           "colortbl",
