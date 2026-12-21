@@ -666,7 +666,6 @@ function ThreadDetailBody(
       ? null
       : { environmentId: props.environmentId, threadId: props.selectedThread.id },
   ).tasks.length;
-  // The turn still names an archived child; the agents sheet leaves it out.
   const agentsSegment = hasSubagents ? resolveSubagentPillSegment(turnSubagents, messages) : null;
   const defaultComposerEditorRef = useRef<ComposerEditorHandle>(null);
   const composerEditorRef = props.draftMode?.editorRef ?? defaultComposerEditorRef;
