@@ -5115,6 +5115,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     return {
       isRepo: true,
+      ...(repositoryPaths?.gitCommonDir ? { repositoryId: repositoryPaths.gitCommonDir } : {}),
       hasOriginRemote: hasPrimaryRemote,
       isDefaultBranch,
       branch: refName,
@@ -5172,6 +5173,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetails(input.cwd).pipe(
       Effect.map((details) => ({
         isRepo: details.isRepo,
+        ...(details.repositoryId ? { repositoryId: details.repositoryId } : {}),
         hasPrimaryRemote: details.hasOriginRemote,
         isDefaultRef: details.isDefaultBranch,
         refName: details.branch,
@@ -9719,6 +9721,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...(repositoryPaths.isAtRepositoryRoot === undefined
           ? {}
           : { isAtRepositoryRoot: repositoryPaths.isAtRepositoryRoot }),
+        ...(repositoryPaths.gitCommonDir ? { repositoryId: repositoryPaths.gitCommonDir } : {}),
         refs: [...refs.refs],
         isRepo: true,
         hasPrimaryRemote: snapshot.hasPrimaryRemote,

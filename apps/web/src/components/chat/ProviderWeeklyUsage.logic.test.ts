@@ -1,5 +1,6 @@
 import {
   DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -14,7 +15,15 @@ import {
   applyProviderInstanceSettings,
   deriveProviderInstanceEntries,
 } from "../../providerInstances";
-import { collectProviderWeeklyUsage } from "./ProviderWeeklyUsage.logic";
+import {
+  COMPOSER_USAGE_CACHE_TTL_MS,
+  collectProviderWeeklyUsage,
+  forgetComposerUsage,
+  recallComposerUsage,
+  rememberComposerUsage,
+  resetComposerUsageCacheForTests,
+  resolveComposerContextUsage,
+} from "./ProviderWeeklyUsage.logic";
 
 const checkedAt = "2026-10-28T00:00:00.000Z";
 const weekly: ServerProviderUsageWindow = {
@@ -233,5 +242,74 @@ describe("provider weekly usage", () => {
         provider({ usageLimits: { checkedAt, windows: [{ ...weekly, usedPercent: 0 }] } }),
       )[0]?.remaining,
     ).toBe(100);
+  });
+});
+
+describe("composer context usage cache", () => {
+  it("remembers, recalls within TTL, expires, and forgets per-provider usage", () => {
+    resetComposerUsageCacheForTests();
+    const envId = EnvironmentId.make("env-1");
+    const instanceId = ProviderInstanceId.make("codex");
+    const baseTime = 1_700_000_000_000;
+
+    expect(recallComposerUsage(envId, instanceId, baseTime)).toBeNull();
+
+    rememberComposerUsage(envId, instanceId, { remaining: 79, quotaWindow: weekly }, baseTime);
+    expect(recallComposerUsage(envId, instanceId, baseTime + 1000)).toEqual({
+      remaining: 79,
+      quotaWindow: weekly,
+      savedAt: baseTime,
+    });
+
+    // Expires after TTL.
+    expect(
+      recallComposerUsage(envId, instanceId, baseTime + COMPOSER_USAGE_CACHE_TTL_MS + 1),
+    ).toBeNull();
+
+    // Explicit forget removes entry immediately.
+    rememberComposerUsage(envId, instanceId, { remaining: 64 }, baseTime);
+    forgetComposerUsage(envId, instanceId);
+    expect(recallComposerUsage(envId, instanceId, baseTime + 1)).toBeNull();
+    resetComposerUsageCacheForTests();
+  });
+
+  it("shows cached usage while config is not live or refresh is pending, and drops it once settled empty", () => {
+    const remembered = { remaining: 79, quotaWindow: weekly, savedAt: 1_700_000_000_000 };
+
+    expect(
+      resolveComposerContextUsage({
+        live: { remaining: 82, quotaWindow: weekly },
+        remembered,
+        configIsLive: true,
+        refreshPending: false,
+      }),
+    ).toEqual({ remaining: 82, quotaWindow: weekly, fromCache: false });
+
+    expect(
+      resolveComposerContextUsage({
+        live: null,
+        remembered,
+        configIsLive: false,
+        refreshPending: false,
+      }),
+    ).toEqual({ remaining: 79, quotaWindow: weekly, fromCache: true });
+
+    expect(
+      resolveComposerContextUsage({
+        live: null,
+        remembered,
+        configIsLive: true,
+        refreshPending: true,
+      }),
+    ).toEqual({ remaining: 79, quotaWindow: weekly, fromCache: true });
+
+    expect(
+      resolveComposerContextUsage({
+        live: null,
+        remembered,
+        configIsLive: true,
+        refreshPending: false,
+      }),
+    ).toBeNull();
   });
 });

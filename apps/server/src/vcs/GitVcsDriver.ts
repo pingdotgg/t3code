@@ -106,6 +106,7 @@ export class GitNothingToCommitError extends Schema.TaggedError<GitNothingToComm
 
 export interface GitStatusDetails {
   isRepo: boolean;
+  repositoryId?: string | undefined;
   sourceControlProvider?: VcsStatusResult["sourceControlProvider"];
   hasOriginRemote: boolean;
   isDefaultBranch: boolean;

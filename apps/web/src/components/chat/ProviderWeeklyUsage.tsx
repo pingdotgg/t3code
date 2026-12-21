@@ -3,8 +3,9 @@ import { refreshUsageLimits } from "@t3tools/client-runtime/state/usage";
 import type { EnvironmentId, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
 import { usageLimitDisplayPercent, usageWindowLabel } from "@t3tools/shared/usageLimits";
 import { limitsNotice } from "@t3tools/shared/usageLimitsCopy";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useGT, useMessages } from "gt-react";
-import { useContext, useEffect, useEffectEvent } from "react";
+import { useContext, useEffect, useEffectEvent, useState } from "react";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useUiLanguage, useUiTranslation } from "../../hooks/useUiTranslation";
 import { serverEnvironment } from "../../state/server";
@@ -15,8 +16,25 @@ import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ComposerControl } from "./ComposerControl";
 import { composerFloatingLayerProps } from "./composerEventScope";
-import { collectProviderWeeklyUsage, providerUsageSummary } from "./ProviderWeeklyUsage.logic";
+import {
+  collectProviderWeeklyUsage,
+  forgetComposerUsage,
+  providerUsageSummary,
+  recallComposerUsage,
+  rememberComposerUsage,
+  resolveComposerContextUsage,
+} from "./ProviderWeeklyUsage.logic";
 import { THREAD_DETAILS_PANEL_LABEL_CLASS } from "./threadDetailsPanelStyles";
+
+const configIsLiveAtom = Atom.family((environmentId: EnvironmentId | null) => {
+  if (environmentId === null) {
+    return Atom.make(false).pipe(Atom.withLabel("web:composer-usage:config-live:null"));
+  }
+  const projectionAtom = serverEnvironment.configProjection({ environmentId, input: {} });
+  return Atom.make(
+    (get) => AsyncResult.getOrElse(get(projectionAtom), () => null)?.source === "live",
+  ).pipe(Atom.withLabel(`web:composer-usage:config-live:${environmentId}`));
+});
 
 /** Unknown usage has only an empty track. */
 function UsageRing({
@@ -166,48 +184,96 @@ export function ComposerContextUsage({
     serverEnvironment.configValueAtom(environmentId),
     (config) => config?.usageLimitSources,
   );
-  const refreshLimitsInBackground = useEffectEvent(() => {
+  const configIsLive = useAtomValue(configIsLiveAtom(environmentId));
+  const providerInstanceId = provider?.instanceId ?? null;
+  const usageTargetKey =
+    environmentId !== null && providerInstanceId !== null
+      ? `${environmentId}\u0000${providerInstanceId}`
+      : null;
+  const [settledRefreshKey, setSettledRefreshKey] = useState<string | null>(null);
+  const refreshLimitsInBackground = useEffectEvent(async () => {
     if (environmentId === null) return;
     const config = registry.get(serverEnvironment.configValueAtom(environmentId));
     if (config?.environment.capabilities.usageLimitSources !== true) return;
-    void refreshUsageLimits(
+    await refreshUsageLimits(
       environmentId,
       () => refreshProviders({ environmentId, input: { limitsOnly: true } }),
       true,
     );
   });
-  const providerInstanceId = provider?.instanceId ?? null;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refreshes quota snapshots on a cooldown when the active environment or provider changes now that usage lives outside the model picker
   useEffect(() => {
-    if (environmentId !== null && providerInstanceId !== null) {
-      refreshLimitsInBackground();
-    }
-  }, [environmentId, providerInstanceId]);
+    if (usageTargetKey === null) return;
+    let cancelled = false;
+    void refreshLimitsInBackground().finally(() => {
+      if (!cancelled) setSettledRefreshKey(usageTargetKey);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [usageTargetKey]);
 
-  const item = provider
+  const liveItem = provider
     ? (collectProviderWeeklyUsage([provider], sources).find(
         (candidate) => candidate.remaining !== null,
       ) ?? null)
     : null;
-  if (!item || item.remaining === null) return null;
+  const remembered = recallComposerUsage(environmentId, providerInstanceId);
+  const refreshPending = usageTargetKey !== null && settledRefreshKey !== usageTargetKey;
+  const resolved = resolveComposerContextUsage({
+    live:
+      liveItem !== null && liveItem.remaining !== null
+        ? { remaining: liveItem.remaining, quotaWindow: liveItem.quotaWindow }
+        : null,
+    remembered,
+    configIsLive,
+    refreshPending,
+  });
+  const liveRemaining = liveItem?.remaining ?? null;
+  const liveQuotaWindow = liveItem?.quotaWindow;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- persists the latest known quota snapshot per provider so cold renders show usage immediately without layout jump
+  useEffect(() => {
+    if (environmentId === null || providerInstanceId === null) return;
+    if (liveRemaining !== null) {
+      rememberComposerUsage(environmentId, providerInstanceId, {
+        remaining: liveRemaining,
+        quotaWindow: liveQuotaWindow,
+      });
+      return;
+    }
+    if (configIsLive && !refreshPending) {
+      forgetComposerUsage(environmentId, providerInstanceId);
+    }
+  }, [
+    configIsLive,
+    environmentId,
+    liveQuotaWindow,
+    liveRemaining,
+    providerInstanceId,
+    refreshPending,
+  ]);
 
-  const displayed = usageLimitDisplayPercent(item.remaining, showUsed);
-  const quotaLabel = item.quotaWindow ? usageWindowLabel(item.quotaWindow, language) : undefined;
+  if (!provider || !resolved) return null;
+
+  const displayed = usageLimitDisplayPercent(resolved.remaining, showUsed);
+  const quotaLabel = resolved.quotaWindow
+    ? usageWindowLabel(resolved.quotaWindow, language)
+    : undefined;
   const label = showUsed
     ? quotaLabel
-      ? gt`${{ provider: item.displayName }}: ${{ quota: quotaLabel }}, ${{ percent: displayed }}% used`
-      : gt`${{ provider: item.displayName }}: ${{ percent: displayed }}% weekly used`
+      ? gt`${{ provider: provider.displayName }}: ${{ quota: quotaLabel }}, ${{ percent: displayed }}% used`
+      : gt`${{ provider: provider.displayName }}: ${{ percent: displayed }}% weekly used`
     : quotaLabel
       ? t("{provider}: {quota}, {percent}% remaining", {
-          provider: item.displayName,
+          provider: provider.displayName,
           quota: quotaLabel,
-          percent: item.remaining,
+          percent: resolved.remaining,
         })
       : t("{provider}: {percent}% weekly remaining", {
-          provider: item.displayName,
-          percent: item.remaining,
+          provider: provider.displayName,
+          percent: resolved.remaining,
         });
-  const tone = item.remaining <= 10 ? "error" : item.remaining <= 20 ? "warning" : null;
+  const tone = resolved.remaining <= 10 ? "error" : resolved.remaining <= 20 ? "warning" : null;
   const ringToneClass =
     tone === "error"
       ? "text-error-foreground"
@@ -265,7 +331,7 @@ export function ComposerContextUsage({
           data-composer-context-control
           className="min-w-0 shrink-0"
           onClick={() => {
-            if (!active) refreshLimitsInBackground();
+            if (!active) void refreshLimitsInBackground();
             onToggle();
           }}
         />
