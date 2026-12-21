@@ -227,16 +227,18 @@ it("locates a spoken word by markdown range and by its repeats in the block", ()
     start: speech.text.indexOf("saw"),
     end: speech.text.indexOf("saw") + 3,
   });
-  // Renderers break their text between cells and lines, so a word there repeats nothing before it.
-  for (const [reply, word] of [
-    ["| 1 | 2 | 12 |\n| - | - | - |", "12"],
-    ["Log\\\nin with your Login", "Login"],
+  // Occurrences follow the page: cells and lines apart, and bare addresses in full.
+  for (const [reply, word, occurrence] of [
+    ["| 1 | 2 | 12 |\n| - | - | - |", "12", 0],
+    ["Log\\\nin with your Login", "Login", 0],
+    ["| 1 | 2 | https://example.org/12/x | 12 |\n| - | - | - | - |", "12", 1],
+    ["See https://example.com/docs/setup then run setup", "setup", 1],
   ] as const) {
     const split = readAloudSpeech(reply, true);
     const at = split.text.lastIndexOf(word);
     expect(readAloudPosition(split, at, at + word.length)?.word.cue).toEqual({
       text: word,
-      occurrence: 0,
+      occurrence,
     });
   }
   const ar = "قال (هل فشل؟)نعم، كان مشغولا.";
