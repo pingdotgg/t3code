@@ -238,13 +238,29 @@ describe("IssuesPage targets", () => {
     };
     store.openIssue(ISSUES_PANEL_REF, { ...issue, key: "7" });
     store.openIssue(ISSUES_PANEL_REF, { ...issue, environmentId: "env-2", key: "8" });
+    store.openPullRequest(ISSUES_PANEL_REF, {
+      environmentId: "env-2",
+      projectId: "project-1",
+      repository: "owner/repo",
+      number: 10,
+    });
     store.openIssue(ISSUES_PANEL_REF, { ...issue, key: "9" });
     state.search = selectedIssue;
-    await using screen = await render(
+    const ui = () => (
       <RegistryContext value={setupState.registry}>
         <IssuesPage />
-      </RegistryContext>,
+      </RegistryContext>
     );
+    await using screen = await render(ui());
+    const remotePullRequest = screen.getByRole("button", { name: "Close #10" });
+    await expect.element(remotePullRequest).not.toBeInTheDocument();
+    state.remoteEnabled = true;
+    await screen.rerender(ui());
+    await expect.element(remotePullRequest).toBeVisible();
+    state.remoteEnabled = false;
+    await screen.rerender(ui());
+    await expect.element(remotePullRequest).not.toBeInTheDocument();
+
     const close = screen.getByRole("button", { name: "Close #7" });
     await act(() => (close.element() as HTMLButtonElement).click());
 
@@ -264,7 +280,7 @@ describe("IssuesPage targets", () => {
     expect(
       selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, ISSUES_PANEL_REF),
     ).toBeNull();
-    expect(panelSurfaces()).toHaveLength(1);
+    expect(panelSurfaces()).toHaveLength(2);
   });
 });
 
@@ -290,9 +306,10 @@ describe("IssuesPage selection", () => {
     setupState.registry.set(answers, [[environmentId, issuePage("7", "Selected issue", "next")]]);
     const listOnly = { who: "all", status: "open" };
     state.search = listOnly;
+    let pageKey = 0;
     const ui = () => (
       <RegistryContext value={setupState.registry}>
-        <IssuesPage />
+        <IssuesPage key={pageKey} />
       </RegistryContext>
     );
     await using screen = await render(ui());
@@ -319,6 +336,8 @@ describe("IssuesPage selection", () => {
     expect(panelOpen()).toBe(true);
 
     state.localEnabled = false;
+    await screen.rerender(ui());
+    pageKey += 1;
     await screen.rerender(ui());
     state.search = listOnly;
     await screen.rerender(ui());

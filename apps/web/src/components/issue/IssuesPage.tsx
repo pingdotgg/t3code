@@ -508,8 +508,8 @@ export function IssuesPage() {
       if (active?.kind === "issue") store.close(ISSUES_PANEL_REF);
       return;
     }
-    if (rightPanelRef === null) return;
     urlNamedIssueRef.current = true;
+    if (rightPanelRef === null) return;
     useRightPanelStore.getState().openIssue(rightPanelRef, {
       ...(search.selectedEnvironmentId === undefined
         ? {}
@@ -904,7 +904,9 @@ export function IssuesPage() {
             defaultWidth={typeof window === "undefined" ? 640 : Math.floor(window.innerWidth / 2)}
             surfaces={
               presence.value?.surfaces.filter(
-                (surface) => surface.kind !== "issue" || isPanelSurfaceEligible(surface),
+                (surface) =>
+                  (surface.kind !== "issue" && surface.kind !== "pull-request") ||
+                  isPanelSurfaceEligible(surface),
               ) ?? []
             }
             environmentId={panelEnvironmentId}
