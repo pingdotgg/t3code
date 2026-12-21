@@ -1882,25 +1882,75 @@ const CODEX_T3_MCP_SERVERS: ReadonlySet<string> = new Set([
 ]);
 const CODEX_DIRECT_ONLY_T3_TOOLS = ["t3_thread_wait", "delegate_task"];
 
-/** Names of the stdio MCP servers in a `config/read` config, the ones Codex starts per thread. */
-function codexStdioMcpServerNames(mcpServers: unknown): ReadonlyArray<string> {
-  if (mcpServers === null || typeof mcpServers !== "object") return [];
-  return Object.entries(mcpServers)
-    .filter(
-      ([name, server]) =>
-        // Codex splits config override keys on every dot.
-        !name.includes(".") &&
-        server !== null &&
-        typeof server === "object" &&
-        typeof Reflect.get(server, "command") === "string",
-    )
-    .map(([name]) => name);
+/**
+ * A command and its arguments, one per line, where a package runner starts the Playwright or Chrome
+ * DevTools MCP server itself: only flags without a value stand before the package. A gateway that
+ * gets the package as an argument, or as the value of an option, is another server.
+ */
+const BROWSER_MCP_START =
+  /^(?:.*[\\/])?(?:npx|bunx|(?:pnpm|yarn)\ndlx|npm\nexec)\n(?:(?:-y|--yes|-q|--quiet|--bun|--)\n)*(?:@playwright\/mcp|chrome-devtools-mcp)(?:@[\w.^~-]+)?(?:\n|$)/;
+/**
+ * Codex saves a server's tool list under its env and then starts it only when an agent calls it,
+ * but a thread's id in the env hides that list from every other thread. These two never read the
+ * id. All others keep it: servers made for AgentVela read it, and it ties a dev server that one of
+ * them starts to its thread.
+ */
+const isBrowserMcpServer = (server: { readonly command?: unknown; readonly args?: unknown }) =>
+  Array.isArray(server.args) &&
+  BROWSER_MCP_START.test(
+    [String(server.command).replace(/\.(?:cmd|exe)$/, ""), ...server.args].join("\n"),
+  );
+
+/** One number per thread. Entries are never removed, so no number is given twice. */
+const browserThreads = new Map<ThreadId, number>();
+/**
+ * Keeps a browser server private to its thread, as the id does for the others. Codex shares a
+ * server that speaks MCP 2026-07-28 between threads with equal settings for it. The start limit
+ * counts for that, but not for the saved list, so each thread adds its number in microseconds to
+ * the limit its config sets, or to Codex's 30 seconds.
+ */
+const ownStartLimit = (threadId: ThreadId, seconds = 30) => {
+  const number = browserThreads.get(threadId) ?? browserThreads.size + 1;
+  browserThreads.set(threadId, number);
+  return seconds + number / 1e6;
+};
+
+interface CodexStdioMcpServer {
+  readonly browser: boolean;
+  /** Seconds, when the config sets it. */
+  readonly startLimit: number | undefined;
+}
+type CodexStdioMcpServers = ReadonlyMap<string, CodexStdioMcpServer>;
+
+/** The stdio MCP servers in a `config/read` config, the ones Codex starts per thread. */
+function codexStdioMcpServers(mcpServers: unknown): CodexStdioMcpServers {
+  if (mcpServers === null || typeof mcpServers !== "object") return new Map();
+  return new Map(
+    Object.entries(mcpServers)
+      .filter(
+        ([name, server]) =>
+          // Codex splits config override keys on every dot.
+          !name.includes(".") &&
+          server !== null &&
+          typeof server === "object" &&
+          typeof Reflect.get(server, "command") === "string",
+      )
+      .map(([name, server]) => [
+        name,
+        {
+          browser: isBrowserMcpServer(server),
+          startLimit:
+            Reflect.get(server, "startup_timeout_sec") ??
+            (Reflect.get(server, "startup_timeout_ms") / 1000 || undefined),
+        },
+      ]),
+  );
 }
 
 function codexThreadRuntimeParams(input: {
   readonly threadId: ThreadId | null;
   readonly mcpSession: McpProviderSession.McpProviderSessionConfig | undefined;
-  readonly stdioMcpServers?: ReadonlyArray<string>;
+  readonly stdioMcpServers?: CodexStdioMcpServers;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterV2RuntimePolicy;
 }): {
@@ -1908,7 +1958,7 @@ function codexThreadRuntimeParams(input: {
   readonly model?: string;
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
-  const { mcpSession } = input;
+  const { mcpSession, threadId } = input;
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1923,10 +1973,10 @@ function codexThreadRuntimeParams(input: {
     config: {
       ...CODEX_THREAD_CONFIG,
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
-      ...(input.threadId === null
+      ...(threadId === null
         ? {}
         : {
-            [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
+            [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: threadId,
             // The workspace's own variables, such as the GitHub login for its repository. Protocol
             // logging redacts keys that end in a secret's name, as `GH_TOKEN` does.
             ...Object.fromEntries(
@@ -1936,8 +1986,10 @@ function codexThreadRuntimeParams(input: {
             ),
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
-              (input.stdioMcpServers ?? []).flatMap((name) => [
-                [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
+              [...(input.stdioMcpServers ?? [])].flatMap(([name, { browser, startLimit }]) => [
+                browser
+                  ? [`mcp_servers.${name}.startup_timeout_sec`, ownStartLimit(threadId, startLimit)]
+                  : [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, threadId],
                 // Codex gives each one a process group of its own; this tells its ports apart.
                 [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
               ]),
@@ -2573,10 +2625,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 includeLayers: false,
               }),
             ),
-            Effect.map((response) => codexStdioMcpServerNames(response.config.mcp_servers)),
+            Effect.map((response) => codexStdioMcpServers(response.config.mcp_servers)),
             Effect.catch(() =>
               Effect.logDebug("Codex config read failed.").pipe(
-                Effect.as<ReadonlyArray<string>>([]),
+                Effect.as<CodexStdioMcpServers>(new Map()),
               ),
             ),
             withAppServerDeadline("config/read"),
@@ -2673,10 +2725,10 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const threadsWithT3Mcp = new Set<string>();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
-        const pinStdioMcpServers = (nativeThreadId: string, names: ReadonlyArray<string>) => {
+        const pinStdioMcpServers = (nativeThreadId: string, servers: CodexStdioMcpServers) => {
           pinnedStdioMcpServers.set(
             nativeThreadId,
-            new Set([...(pinnedStdioMcpServers.get(nativeThreadId) ?? []), ...names]),
+            new Set([...(pinnedStdioMcpServers.get(nativeThreadId) ?? []), ...servers.keys()]),
           );
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
@@ -8854,7 +8906,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         // one it is still unloading after thread/unsubscribe until it emits thread/closed.
         const resumeNativeThread = Effect.fn("CodexAdapterV2.resumeNativeThread")(function* (
           threadId: string,
-          stdioMcpServers: ReadonlyArray<string>,
+          stdioMcpServers: CodexStdioMcpServers,
           params: Record<string, unknown>,
         ) {
           const resume = Effect.acquireUseRelease(
@@ -8993,12 +9045,12 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               );
             const configuredReasoningSummary = config?.model_reasoning_summary ?? undefined;
             const stdioMcpServers =
-              config === undefined ? undefined : codexStdioMcpServerNames(config.mcp_servers);
+              config === undefined ? undefined : codexStdioMcpServers(config.mcp_servers);
             const pinned = pinnedStdioMcpServers.get(threadId);
             if (
               stdioMcpServers !== undefined &&
               pinned !== undefined &&
-              [...pinned].some((name) => !stdioMcpServers.includes(name))
+              [...pinned].some((name) => !stdioMcpServers.has(name))
             ) {
               // Only a fresh load drops the removed server's override. Like withLoadedThread,
               // resume with the thread's saved model and cwd.

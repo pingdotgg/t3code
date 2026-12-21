@@ -3619,6 +3619,103 @@ describe("CodexAdapterV2 post-settle continuation", () => {
     ),
   );
 
+  // regression: #62394 Codex saves a server's tool list under its env
+  it.effect("keeps the thread id out of browser MCP servers but tells their threads apart", () =>
+    Effect.gen(function* () {
+      const startThread = Effect.fnUntraced(function* (scenario: string) {
+        const configs: Array<Record<string, unknown>> = [];
+        const preamble = codexReplayPreamble({
+          nativeThreadId: `native-${scenario}`,
+          nativeTurnId: "unused",
+          prompt: "unused",
+        });
+        yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario,
+            entries: [
+              ...preamble.slice(0, 3),
+              {
+                type: "expect_outbound",
+                label: "config/read",
+                frame: { id: 2, method: "config/read", params: { includeLayers: false } },
+              },
+              {
+                type: "emit_inbound",
+                label: "config/read",
+                frame: {
+                  id: 2,
+                  result: {
+                    config: {
+                      mcp_servers: {
+                        playwright: {
+                          command: "npx",
+                          args: ["-y", "@playwright/mcp@latest"],
+                          startup_timeout_sec: 60,
+                        },
+                        devtools: {
+                          command: "C:\\Program Files\\nodejs\\npx.cmd",
+                          args: ["chrome-devtools-mcp@latest"],
+                        },
+                        gateway: {
+                          command: "node",
+                          args: ["./gateway.mjs", "--package", "@playwright/mcp@latest"],
+                        },
+                        wrapped: { command: "npx", args: ["-p", "@playwright/mcp", "gateway"] },
+                      },
+                    },
+                    origins: {},
+                  },
+                },
+              },
+              ...preamble.slice(3, 5).map((entry) => withReplayRequestId(entry, 3)),
+            ],
+          }),
+          () => Effect.void,
+          (method, params) =>
+            Effect.sync(() => {
+              if (
+                method === "thread/start" &&
+                Predicate.hasProperty(params, "config") &&
+                Predicate.isObject(params.config)
+              )
+                configs.push({ ...params.config });
+            }),
+        );
+        return configs[0] ?? {};
+      }, Effect.scoped);
+
+      const first = yield* startThread("browser-mcp-first");
+      for (const name of ["playwright", "devtools"]) {
+        assert.notProperty(first, `mcp_servers.${name}.env.T3CODE_THREAD_ID`);
+        assert.equal(first[`mcp_servers.${name}.env.T3CODE_MCP_SERVER`], "1");
+      }
+      for (const name of ["gateway", "wrapped"]) {
+        assert.equal(first[`mcp_servers.${name}.env.T3CODE_THREAD_ID`], "thread-browser-mcp-first");
+        assert.notProperty(first, `mcp_servers.${name}.startup_timeout_sec`);
+      }
+      const limitOf = (config: Record<string, unknown>, name: string) =>
+        Number(config[`mcp_servers.${name}.startup_timeout_sec`]);
+      assert.isTrue(limitOf(first, "playwright") > 60 && limitOf(first, "playwright") < 61);
+      assert.isTrue(limitOf(first, "devtools") > 30 && limitOf(first, "devtools") < 31);
+
+      // Codex could share one browser between threads with the same limit.
+      const second = yield* startThread("browser-mcp-second");
+      assert.notEqual(limitOf(first, "playwright"), limitOf(second, "playwright"));
+      const firstAgain = yield* startThread("browser-mcp-first");
+      assert.equal(limitOf(first, "playwright"), limitOf(firstAgain, "playwright"));
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          McpProviderSessions.layer,
+          ServerSettings.layerTest().pipe(Layer.orDie),
+          NodeServices.layer,
+          NodeCrypto.layer,
+        ),
+      ),
+    ),
+  );
+
   // regression: #40756 removing a stdio MCP server from a loaded chat must not break its next turn
   it.effect("keeps a loaded thread usable after a stdio MCP server is removed", () =>
     Effect.gen(function* () {
