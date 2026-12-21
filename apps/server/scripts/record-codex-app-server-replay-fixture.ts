@@ -962,8 +962,12 @@ function scenarios(): ReadonlyArray<ReplayScenario> {
 }
 
 function recorderThreadConfigMetadata(scenario: ReplayScenario) {
-  const keys = [...new Set(scenario.runs.flatMap((run) => Object.keys(run.threadConfig ?? {})))];
-  return keys.length === 0 ? {} : { recorderThreadConfigKeys: keys };
+  const keys = new Set([
+    // T3 Code sends these by Codex version and user config. The recorder leaves them out.
+    ...Object.keys(CODEX_BACKGROUND_COMPACTION_CONFIG),
+    ...scenario.runs.flatMap((run) => Object.keys(run.threadConfig ?? {})),
+  ]);
+  return { recorderThreadConfigKeys: [...keys] };
 }
 
 const makeRecorder = Effect.fn("record-codex-app-server-replay-fixture.makeRecorder")(function* ({
@@ -1224,12 +1228,7 @@ const runReplaySession = Effect.fn("record-codex-app-server-replay-fixture.runRe
     const beforeApprovalResponse = () =>
       approvalGate ? Deferred.await(approvalGate) : Effect.void;
     const model = scenarioModel(scenario);
-    const threadRuntimeParams = {
-      cwd: process.cwd(),
-      model,
-      // What T3 Code sends to a Codex from 0.163.0 on.
-      config: { ...CODEX_THREAD_CONFIG, ...CODEX_BACKGROUND_COMPACTION_CONFIG },
-    };
+    const threadRuntimeParams = { cwd: process.cwd(), model, config: CODEX_THREAD_CONFIG };
     const turnIdsByThread = new Map<string, Array<string>>();
     const runningCommandProcessIds = new Map<string, Map<string, string>>();
 
