@@ -275,3 +275,45 @@ it("shows model mentions in a queued message as chips", async () => {
     .element(page.getByText("model:codex/gpt-6.1", { exact: false }))
     .not.toBeInTheDocument();
 });
+
+it("lets a queued voice message be played before it is sent", async () => {
+  setup();
+  const attachment = {
+    type: "file" as const,
+    id: "thread-recording-wav",
+    name: "Voice.wav",
+    mimeType: "audio/wav",
+    sizeBytes: 64_044,
+  };
+  state.workflow = {
+    activeRun: { id: "run:active" },
+    canPromoteToSteer: true,
+    queuedRuns: [
+      {
+        run: { id: RunId.make("run:voice"), userMessageId: "message:voice" },
+        text: "[Voice](t3-context://v1/file/file_voice)",
+        context: {
+          version: 1,
+          records: [
+            {
+              version: 1,
+              contextId: "file_voice",
+              label: "Voice.wav",
+              kind: "file",
+              attachmentId: attachment.id,
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              sizeBytes: attachment.sizeBytes,
+            },
+          ],
+        },
+        attachments: [attachment],
+        stopBlocksPromotion: false,
+      },
+    ],
+  };
+  await using _screen = await renderQueue();
+
+  await expect.element(page.getByRole("listitem", { name: /Queued message 1 of 1/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Play recording" })).toBeVisible();
+});
