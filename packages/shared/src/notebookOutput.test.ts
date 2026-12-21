@@ -92,6 +92,9 @@ it("strips ESC-opened control strings that span lines", () => {
   // The string cancels an unfinished CSI before it, so the text after it stays.
   expect(notebookStreamText("a\u001b[12;34\u001bPpay\nload\u001b\\PASS\n")).toBe("aPASS\n");
   expect(notebookPlainText("a\u001b[12;34\u001bPpay\nload\u001b\\PASS\n")).toBe("aPASS\n");
+  // Output cut off inside the payload hides the rest of it.
+  expect(notebookStreamText("a\u001bPfirst\nsecond")).toBe("a");
+  expect(notebookPlainText("a\u001bPfirst\nsecond")).toBe("a");
   // A CSI that interrupts the string and is itself canceled still goes through replay.
   expect(notebookStreamText("a\u001bPpay\nload\u001b[12;3\u001b[32mDone")).toBe("aDone");
 });

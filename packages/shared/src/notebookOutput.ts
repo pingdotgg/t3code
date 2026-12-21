@@ -6,7 +6,8 @@ import {
   terminalOutputReplayLineEdits,
 } from "./terminalOutput.ts";
 
-// Rewrites each DCS, SOS, PM or APC string that ESC opens and something ends, across lines.
+// Rewrites each DCS, SOS, PM or APC string that ESC opens, across lines. One that nothing
+// ends, as in output cut off inside an image, runs to the end of the text.
 // 8-bit openers are letters in latin-1 text ("ž" is 0x9E), so they never reach past their line.
 function replaceEscStrings(
   text: string,
@@ -19,9 +20,10 @@ function replaceEscStrings(
   for (let match = start.exec(text); match; match = start.exec(text)) {
     end.lastIndex = start.lastIndex;
     const terminator = end.exec(text);
-    if (!terminator) break;
     // A bare ESC ends the string and begins the next command.
-    const stop = terminator.index + (terminator[0] === "\u001b" ? 0 : terminator[0].length);
+    const stop = !terminator
+      ? text.length
+      : terminator.index + (terminator[0] === "\u001b" ? 0 : terminator[0].length);
     result += replace(text.slice(cursor, match.index), text.slice(match.index, stop));
     cursor = start.lastIndex = stop;
   }
