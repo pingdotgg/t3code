@@ -1329,7 +1329,6 @@ export function openRtf(bytes: ArrayBuffer): OfficeWorkerResult {
         } else if (field && !hidden(field)) shownEntry = dropDownChoice(i);
       } else if (word === "ffl" && i === shownEntry) {
         // A drop-down form field with no cached result shows the entry its instruction picks.
-        startParagraph();
         decodeBytes();
         state.skip = false;
       } else if (
