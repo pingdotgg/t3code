@@ -2238,8 +2238,15 @@ describe("extractTerminalLinks", () => {
   });
   it("links spaced BibTeX file paths at their line", () => {
     const line = "I was expecting a `,' or a `}'---line 3 of file my dir/refs.bib";
-    expect(extractTerminalLinks(line)).toEqual([
-      { kind: "path", text: "my dir/refs.bib:3", start: 48, end: 63 },
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/refs.bib:3",
+      start: 48,
+      end: 63,
+      inner: [{ kind: "path", text: "dir/refs.bib", start: 51, end: 63 }],
+    });
+    expect(extractTerminalLinks("---line 3 of file see docs/file.txt")[0]?.inner).toEqual([
+      { kind: "path", text: "docs/file.txt", start: 22, end: 35 },
     ]);
   });
 });

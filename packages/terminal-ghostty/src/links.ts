@@ -1005,6 +1005,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const bibtexFile =
+    continues || !separatedLine.includes("--line ")
+      ? null
+      : BIBTEX_FILE_PATTERN.exec(separatedLine.trimEnd());
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1042,6 +1046,7 @@ function extractUnframedLinks(
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (bibtexFile?.[0].includes(" ") ? bibtexFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
@@ -1127,10 +1132,6 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("Error: ")
       ? null
       : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
-  const bibtexFile =
-    continues || !separatedLine.includes("--line ")
-      ? null
-      : BIBTEX_FILE_PATTERN.exec(separatedLine.trimEnd());
   const gitConfigFile =
     continues ||
     !(
@@ -1172,7 +1173,7 @@ function extractUnframedLinks(
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile && swigFile !== spaced ? [swigFile] : []),
-      ...(bibtexFile ? [bibtexFile] : []),
+      ...(bibtexFile && !bibtexFile[0].includes(" ") ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
       ...folderPaths,
