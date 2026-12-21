@@ -61,30 +61,6 @@ const Preview = Html.component({ name: "Preview", model: Schema.Null, message: M
 // The relay reads host file access and mints asset URLs through the app's services.
 const testLayer = LayersFixtures.makeTestWith({ url: "/" }, TestGlobalEvents.layer);
 
-it.effect("opens a gallery, turns it with buttons and arrows, and closes", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(Preview, {});
-    const dialog = HtmlLocator.role("dialog", { name: "Expanded image preview" });
-
-    yield* play.expect(dialog).toBeAbsent();
-    yield* play.click(HtmlLocator.role("button", { name: "Preview" }));
-    yield* play.expect(dialog).toExist();
-    yield* play.expect(Locator.text("missing.png (1/2)")).toExist();
-    yield* play
-      .expect(Locator.text("Image unavailable. The file may have been moved or deleted."))
-      .toExist();
-
-    yield* play.click(HtmlLocator.role("button", { name: "Next media" }));
-    yield* play.expect(Locator.text("clip.mp4 (2/2)")).toExist();
-    yield* play.expect(HtmlLocator.role("dialog", { name: "Expanded video preview" })).toExist();
-
-    yield* play.keydown(HtmlLocator.role("dialog"), "ArrowLeft");
-    yield* play.expect(Locator.text("missing.png (1/2)")).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Close image preview" }));
-    yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
-  }).pipe(Effect.provide(testLayer)),
-);
-
 it.effect("disables Draw on image when an editable image fails to load, as apps/web (#53795)", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(Preview, {});

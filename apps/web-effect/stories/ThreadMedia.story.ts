@@ -1,0 +1,100 @@
+import { AssetAttachmentNotFoundError, WS_METHODS } from "@t3tools/contracts";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute } from "../src/routes.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
+import type { PlayAppOptions } from "../testkit/PlayApp.ts";
+import { threadApp } from "../testkit/ThreadHost.ts";
+
+const THREAD = "thread-1";
+/** The PNG signature: enough for an image to read as one. */
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const button = (name: string) => HtmlLocator.role("button", { name });
+
+/** Thread-1 holding `message`, whose attachments the server holds as `held`. */
+const appWith = (
+  message: typeof Turns.attachmentMessage,
+  held: Readonly<Record<string, Uint8Array<ArrayBuffer>>> = {},
+  answers: NonNullable<PlayAppOptions["primary"]>["answers"] = {},
+) => {
+  const { thread: _thread, ...projection } = message;
+  return threadApp({
+    url: `/local/${THREAD}`,
+    primary: {
+      shell: { threads: [thread({ id: THREAD, projectId: "proj-1", title: "Timeline thread" })] },
+      threads: { timelines: { [THREAD]: { projection } } },
+      attachments: { held },
+      answers,
+    },
+  });
+};
+
+it.effect(
+  "a sent message's images open in a gallery that turns by buttons and arrows, its name and Close in one row above [#54707]",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(button("Preview b.png"));
+      yield* play.expect(Locator.text("b.png (2/2)")).toExist();
+      const header = Locator.attr("data-lightbox-header", "");
+      yield* play.expect(Locator.inside(header, Locator.text("b.png (2/2)"))).toExist();
+      yield* play.expect(Locator.inside(header, button("Close image preview"))).toExist();
+
+      // The image the server could not hand out is unavailable; a shown image takes the arrows
+      // itself, so the gallery turns by them only from media like this.
+      yield* play.click(button("Previous media"));
+      yield* play.expect(Locator.text("a.png (1/2)")).toExist();
+      yield* play
+        .expect(Locator.text("Image unavailable. The file may have been moved or deleted."))
+        .toExist();
+      yield* play.keydown(HtmlLocator.role("dialog"), "ArrowRight");
+      yield* play.expect(Locator.text("b.png (2/2)")).toExist();
+      yield* play.click(button("Close image preview"));
+      yield* play.expect(HtmlLocator.role("dialog")).toBeAbsent();
+    }).pipe(
+      Effect.provide(
+        appWith(
+          Turns.attachmentMessage,
+          { b: PNG_BYTES },
+          {
+            [WS_METHODS.assetsCreateUrl]: ({ resource }) =>
+              resource._tag === "attachment" && resource.attachmentId === "a"
+                ? Effect.fail(new AssetAttachmentNotFoundError({ resource }))
+                : {
+                    relativeUrl: `/api/assets/token/${resource._tag === "attachment" ? resource.attachmentId : "asset"}`,
+                    expiresAt: Number.MAX_SAFE_INTEGER,
+                  },
+          },
+        ),
+      ),
+    ),
+);
+
+it.effect("a sent Snap Shot shows its app and window, and its accessibility data", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(Locator.text("Finder")).toExist();
+    yield* play.expect(Locator.text("Downloads")).toExist();
+    yield* play.click(button("View accessibility data"));
+    yield* play.expect(Locator.text("Downloads folder, 3 items")).toExist();
+    yield* play.expect(button("Copy snapshot")).toExist();
+  }).pipe(Effect.provide(appWith(Turns.snapShotMessage))),
+);
+
+it.effect("files sent with words sit above the bubble as cards, folded past four", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(button("Preview a.pdf")).toExist();
+    yield* play.expect(button("Preview c.pdf")).toExist();
+    yield* play.expect(button("Preview d.pdf")).toBeAbsent();
+    yield* play.click(button("Show 2 more"));
+    yield* play.expect(button("Preview e.pdf")).toExist();
+    yield* play.expect(button("Show less")).toExist();
+  }).pipe(Effect.provide(appWith(Turns.filesWithWordsMessage))),
+);
