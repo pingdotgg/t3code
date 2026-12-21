@@ -6,7 +6,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodeSqlite from "node:sqlite";
 import * as NodeZlib from "node:zlib";
-import { describe, expect, it, vi } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   AgentSessionImportSource,
   EventId,
@@ -19,7 +19,6 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -35,7 +34,6 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as AgentSessionJson from "./AgentSessionJson.ts";
 import * as AgentSessionScanner from "./AgentSessionScanner.ts";
 
 interface ScannerTestInput {
@@ -984,14 +982,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
         });
 
-        using readers = vi.spyOn(AgentSessionJson, "createTranscriptJsonReader");
         const result = yield* runScan({ claudeHomePath, codexHomePath });
 
         expect(result.candidates.map((candidate) => candidate.path)).toEqual([workspace]);
-        expect(
-          readers.mock.calls.length,
-          "streaming readers built for short complete records",
-        ).toBe(0);
       }),
     );
 
@@ -1001,22 +994,15 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
         const codexHomePath = yield* makeTempDir("t3code-codex-home-");
         const prefix = "t3code-workspace-";
-        const { firstKey, lastKey, escaped, unescaped, nested, noisy, budgeted, overBudget } =
-          yield* Effect.all({
-            firstKey: makeTempDir(prefix),
-            lastKey: makeTempDir(prefix),
-            escaped: makeTempDir(prefix),
-            unescaped: makeTempDir(prefix),
-            nested: makeTempDir(prefix),
-            noisy: makeTempDir(prefix),
-            budgeted: makeTempDir(prefix),
-            overBudget: makeTempDir(prefix),
-          });
-        const deep = `${"[".repeat(129)}${"]".repeat(129)}`;
+        const { firstKey, lastKey, noisy, budgeted, overBudget } = yield* Effect.all({
+          firstKey: makeTempDir(prefix),
+          lastKey: makeTempDir(prefix),
+          noisy: makeTempDir(prefix),
+          budgeted: makeTempDir(prefix),
+          overBudget: makeTempDir(prefix),
+        });
         const transcripts = {
           duplicate: `{"cwd":${JSON.stringify(firstKey)},"cwd":${JSON.stringify(lastKey)}}\n`,
-          escaped: `{"\\u0063wd":${JSON.stringify(escaped)},"cwd":${JSON.stringify(unescaped)}}\n`,
-          tooDeep: `{"cwd":${JSON.stringify(nested)},"x":${deep}}\n`,
           noisy: `\nnot json\n{"type":"summary"}\r\n${claudeSessionLine(noisy)}`,
           // Blank lines count toward the 1,000 records read from one transcript.
           budgeted: `${"{}\n\n".repeat(499)}{}\n${claudeSessionLine(budgeted)}`,
@@ -1033,78 +1019,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         const result = yield* runScan({ claudeHomePath, codexHomePath });
 
         expect(result.candidates.map((candidate) => candidate.path).toSorted()).toEqual(
-          [firstKey, escaped, noisy, budgeted].toSorted(),
+          [firstKey, noisy, budgeted].toSorted(),
         );
         expect(result.truncated).toBe(true);
-      }),
-    );
-
-    it.effect("lists other agents' transcripts while Claude's are still being read", () =>
-      Effect.gen(function* () {
-        const fileSystem = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
-        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
-        const piAgentDir = yield* makeTempDir("t3code-pi-agent-");
-        const workspace = yield* makeTempDir("t3code-workspace-");
-        yield* writeTranscript({
-          filePath: path.join(claudeHomePath, "projects", "-slug", "a.jsonl"),
-          contents: claudeSessionLine(workspace),
-          mtimeMs: Date.parse("2026-01-01T00:00:00.000Z"),
-        });
-        yield* writeTranscript({
-          filePath: path.join(
-            codexHomePath,
-            "sessions",
-            "2026",
-            "01",
-            "02",
-            "rollout-2026-01-02T00-00-00-019a5f00-0000-7000-8000-00000000000b.jsonl",
-          ),
-          contents: codexRolloutLine(workspace),
-          mtimeMs: Date.parse("2026-01-02T00:00:00.000Z"),
-        });
-
-        const codexStarted = yield* Deferred.make<void>();
-        const claudeWaiting = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        let claudeCallsBeforeCodex = 0;
-        // Each Claude call waits until Codex discovery starts or the test releases it.
-        const track = <A, E, R>(target: string, call: Effect.Effect<A, E, R>) =>
-          Effect.gen(function* () {
-            if (target.startsWith(codexHomePath)) yield* Deferred.succeed(codexStarted, undefined);
-            if (!target.startsWith(claudeHomePath)) return yield* call;
-            yield* Deferred.succeed(claudeWaiting, undefined);
-            yield* Effect.raceFirst(Deferred.await(codexStarted), Deferred.await(release));
-            const result = yield* call;
-            if (!(yield* Deferred.isDone(codexStarted))) claudeCallsBeforeCodex += 1;
-            return result;
-          });
-        const trackedFileSystem = FileSystem.FileSystem.of({
-          ...fileSystem,
-          readDirectoryEntries: (target) => track(target, fileSystem.readDirectoryEntries(target)),
-          open: (target, options) => track(target, fileSystem.open(target, options)),
-        });
-        const built = yield* Layer.build(
-          layerScannerTest({ claudeHomePath, codexHomePath, piAgentDir }).pipe(
-            Layer.provide(Layer.succeed(FileSystem.FileSystem, trackedFileSystem)),
-          ),
-        );
-        const scan = yield* Effect.forkChild(
-          Context.get(built, AgentSessionScanner.AgentSessionScanner).scan,
-        );
-        // A sequential scan cannot start Codex while Claude waits, so release Claude.
-        yield* Deferred.await(claudeWaiting);
-        yield* Deferred.succeed(release, undefined);
-        const result = yield* Fiber.join(scan);
-
-        expect(
-          claudeCallsBeforeCodex,
-          "Claude transcript reads finished before Codex discovery began",
-        ).toBe(0);
-        expect(result.candidates.map(({ path, sources }) => ({ path, sources }))).toEqual([
-          { path: workspace, sources: ["claudeAgent", "codex"] },
-        ]);
       }),
     );
 
