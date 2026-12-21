@@ -281,6 +281,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['  on my dir/main.tf line 3, in resource "foo" "bar":', "my dir/main.tf", ["dir/main.tf:3"]],
+    ["on error in src/foo.ts line 3:", "error in src/foo.ts", ["src/foo.ts:3"]],
+  ])(
+    "opens the spaced file of the Terraform error %j, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:3`, line.indexOf(path), inner]]);
+    },
+  );
+
+  it.each([
     ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
     ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
     ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
@@ -1131,6 +1147,12 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
+    ["error: parse error near line 3 of file /my dir/a.m", "/my dir/a.m", "3"],
+    [
+      String.raw`error: parse error near line 3 of file C:\my dir\a.m`,
+      String.raw`C:\my dir\a.m`,
+      "3",
+    ],
     ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
     ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
   ])("opens the file of the Octave or BibTeX error %j at its line", (line, path, row) => {
@@ -2369,6 +2391,24 @@ describe("extractTerminalLinks", () => {
         end: 23,
         fallback: { text: "./my dir/deploy.ksh:4", end: 23 },
       },
+    ]);
+  });
+  it("links spaced JSHint error file paths under a folder at their line", () => {
+    const line = "my dir/a.js: line 3, col 5, Missing semicolon.";
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: "my dir/a.js:3",
+        start: 0,
+        end: 11,
+        inner: [{ kind: "path", text: "dir/a.js:3", start: 3, end: 11 }],
+      },
+    ]);
+  });
+  it("keeps the bare path inner fallback for prefixed JSHint-like lines", () => {
+    const line = "worker - src/a.js: line 3, col 5, Missing semicolon.";
+    expect(extractTerminalLinks(line)[0]?.inner).toEqual([
+      { kind: "path", text: "src/a.js:3", start: 9, end: 17 },
     ]);
   });
   it("links spaced Prettier syntax error paths with line and column", () => {

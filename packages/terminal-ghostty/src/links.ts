@@ -46,8 +46,10 @@ const LINK_CHAR = /(?:[^\s"'`<>“”‘’«»„‟‹›]|(?<=[\p{L}\p{N}])�
 const URL_PATTERN = new RegExp(String.raw`https?://${LINK_CHAR}+`, "giu");
 // The default PowerShell prompt delimits its unquoted path with `PS ` and `>`.
 const POWERSHELL_PROMPT_PATH_PATTERN = /^PS ((?:[A-Za-z]:[\\/]|\\\\|\/)[^>\r\n]*)>/u;
-// Windows PowerShell prints unquoted script locations as `At C:\My Repo\build.ps1:3 char:5`.
-const POWERSHELL_LOCATION_PATTERN = /^At ([A-Za-z]:[\\/][^:"<>|?*\r\n]+:\d+) char:(\d+)$/u;
+// PowerShell prints unquoted script locations as `At C:\My Repo\build.ps1:3 char:5`, or with a
+// POSIX path on macOS and Linux.
+const POWERSHELL_LOCATION_PATTERN =
+  /^At ((?:[A-Za-z]:[\\/]|\/(?!\/))[^:"<>|?*\r\n]+:\d+) char:(\d+)$/u;
 // Node prints unquoted locations as `at fn (path:line:col)` or `at path:line:col`. Only the
 // complete frame tells us that spaces, apostrophes and colons belong to the path. A colon before
 // a space ends a diagnostic's path and one before `//` belongs to a URL, so neither is in a path.
@@ -227,6 +229,12 @@ const SHELLCHECK_FILE_PATTERN = new RegExp(
   String.raw`(?<=^In )(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:$)`,
   "u",
 );
+// Terraform names a file under a folder as given, e.g. `on my dir/main.tf line 3, in resource ...:`.
+// The path runs to the line, spaces included.
+const TERRAFORM_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^[│ ]*on )(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
+  "u",
+);
 // CMake names a listfile as given, e.g. `CMake Error at my dir/CMakeLists.txt:3 (project):`.
 // The path runs to the line, spaces included.
 const CMAKE_LOCATION_PATTERN = new RegExp(
@@ -237,6 +245,12 @@ const CMAKE_LOCATION_PATTERN = new RegExp(
 // The path runs to the line, spaces included.
 const KSH_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:[A-Za-z]:)?(?:${BARE_CHAR}|[\\/]|(?<!\\) )+\.\p{L}[\p{L}\p{N}]*\[\d+\](?=: )`,
+  "u",
+);
+// JSHint names a file as given, e.g. `my dir/a.js: line 3, col 5, Missing semicolon.`.
+// The path runs to the line, spaces included, and needs a folder.
+const JSHINT_FILE_PATTERN = new RegExp(
+  String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
   "u",
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
@@ -270,6 +284,12 @@ const IVERILOG_LOCATION_PATTERN = new RegExp(String.raw`^${BARE_CHAR}+\.s?vh?:\d
 // The path runs to the colon, spaces included.
 const GRAPHVIZ_FILE_PATTERN = new RegExp(
   String.raw`(?<=^Error: )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: syntax error in line \d+)`,
+  "u",
+);
+// Octave names a script after the line, e.g. `error: parse error near line 3 of file /w/a.m`.
+// The path runs to the end of the line, spaces included.
+const OCTAVE_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^error: parse error near line \d+ of file )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*$`,
   "u",
 );
 // BibTeX names a database as given, after the line, e.g. `I was expecting a `,' or a `}'---line 3 of file refs.bib`.
@@ -1063,6 +1083,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("]: ")
       ? null
       : KSH_SPACED_LOCATION_PATTERN.exec(separatedLine);
+  const jshintFile =
+    continues || !separatedLine.includes(": line ")
+      ? null
+      : JSHINT_FILE_PATTERN.exec(separatedLine);
   const prettierFile =
     continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
       ? null
@@ -1070,6 +1094,10 @@ function extractUnframedLinks(
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
+  const terraformFile =
+    continues || !separatedLine.includes(" line ")
+      ? null
+      : TERRAFORM_FILE_PATTERN.exec(separatedLine);
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
@@ -1113,15 +1141,18 @@ function extractUnframedLinks(
     (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
       ? kshSpacedFile
       : null) ??
+    (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
+    (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, Perl, groovyc, dash, pdb or webpack path
-  // or a Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
+  // pdb or webpack path or a Go frame may instead separate a build prefix or other paths, so its bare
+  // paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -1204,6 +1235,10 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("Error: ")
       ? null
       : GRAPHVIZ_FILE_PATTERN.exec(separatedLine);
+  const octaveFile =
+    continues || !separatedLine.startsWith("error: parse error near line ")
+      ? null
+      : OCTAVE_FILE_PATTERN.exec(separatedLine.trimEnd());
   const gitConfigFile =
     continues ||
     !(
@@ -1236,6 +1271,7 @@ function extractUnframedLinks(
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),
+      ...(terraformFile && terraformFile !== spaced ? [terraformFile] : []),
       ...(cmakeFile ? [cmakeFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
@@ -1247,6 +1283,7 @@ function extractUnframedLinks(
       ...(iverilogFile ? [iverilogFile] : []),
       ...(graphvizFile ? [graphvizFile] : []),
       ...(swigFile && swigFile !== spaced ? [swigFile] : []),
+      ...(octaveFile ? [octaveFile] : []),
       ...(bibtexFile && !bibtexFile[0].includes(" ") ? [bibtexFile] : []),
       ...(groovyFile && groovyFile !== spaced ? [groovyFile] : []),
       ...(gitConfigFile ? [gitConfigFile] : []),
