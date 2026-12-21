@@ -432,7 +432,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         desktop: { entry: { StartupWMClass: string } };
       };
       assert.equal(linuxConfig.executableName, "thehub");
-      assert.equal(linuxConfig.maintainer, "Truly Free, Inc. <it@trulyfreehome.com>");
+      assert.equal(linuxConfig.maintainer, "Truly Free, Inc. <developers@trulyfreehome.com>");
       assert.deepEqual(linuxConfig.protocols[0]?.schemes, schemes);
       assert.equal(linuxConfig.desktop.entry.StartupWMClass, "com.trulyfree.TheHub");
       assert.equal(

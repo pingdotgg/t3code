@@ -5,7 +5,7 @@ export const INSTALL_IDENTITY = {
   productName: "The Hub",
   /** Publisher on installers and executables (Windows Installed apps, file Company and Copyright). */
   publisherName: "Truly Free, Inc.",
-  publisherEmail: "it@trulyfreehome.com",
+  publisherEmail: "developers@trulyfreehome.com",
   /** Release file names, which must not contain spaces. */
   artifactBaseName: "TheHub",
   /** Upstream's remote-access service, as people see it. */
