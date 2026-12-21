@@ -309,6 +309,8 @@ export const TimelineRowProps = Schema.Struct({
   awaitingUser: Schema.optional(Schema.Boolean),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** Drawn in a thread pop-out, which has no side panel to open a linked thread in. */
+  inPopout: Schema.optional(Schema.Boolean),
   /** The owner shows this thread's Diff beside it, which a file link's menu can open. */
   opensDiff: Schema.optional(Schema.Boolean),
   /** The thread's host runs Windows, where bare commands run in cmd or PowerShell. */
@@ -5730,10 +5732,11 @@ export const TimelineRowCore = Html.component({
     RightClickedSubagent: ($, { target, x, y }) => {
       const viaEnvironmentId = $.props.environmentId;
       const panel =
-        target.remote === null ||
-        (viaEnvironmentId !== undefined &&
-          linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
-            .mode === "linked");
+        $.props.inPopout !== true &&
+        (target.remote === null ||
+          (viaEnvironmentId !== undefined &&
+            linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
+              .mode === "linked"));
       return $.run(
         ...nativeMenu(
           sideThreadMenuItems(messagesFor($.reads.i18n.locale), panel),

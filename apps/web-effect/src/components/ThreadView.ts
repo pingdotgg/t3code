@@ -4356,6 +4356,7 @@ const ThreadViewBase = Html.component({
             appearance: h.props.theme,
             childInputs: Option.getOrElse(AsyncResult.value(h.queries.childInputs), () => []),
             awaitingUser: threadAwaitsUser(snapshot),
+            ...(h.props.inPopout === true ? { inPopout: true } : {}),
           },
           onEmit: (event) =>
             event._tag === "FailedAction"
@@ -4809,6 +4810,9 @@ const ThreadViewBase = Html.component({
                                               theme: h.props.theme,
                                               // The preview panel opens files here, as apps/web's.
                                               canOpenInBrowser: true,
+                                              ...(h.props.inPopout === true
+                                                ? { inPopout: true }
+                                                : {}),
                                               // apps/web: the diff panel shows the route thread.
                                               opensDiff: true,
                                               busy: busy || isWorking,
