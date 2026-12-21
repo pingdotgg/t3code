@@ -12348,6 +12348,16 @@
       }
     ]
   ],
+  "9e2d3047d9f5a890": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob: ", ["formatted"], " byte]"],
+        "other": ["[blob: ", ["formatted"], " byte]"]
+      }
+    ]
+  ],
   "9d4119a99c21a0ed": "Förhandsvisningen är begränsad till den första 1 MB.",
   "ebd8fcabd21bedb9": "Skrivskyddad. Upp till 50 kolumner och 1 024 tecken per cell. Blob-innehåll utelämnas.",
   "8962eefd148dc310": "Namn",

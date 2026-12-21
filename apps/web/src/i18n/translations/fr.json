@@ -12482,6 +12482,16 @@
       }
     ]
   ],
+  "9e2d3047d9f5a890": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob : ", ["formatted"], " octet]"],
+        "other": ["[blob : ", ["formatted"], " octets]"]
+      }
+    ]
+  ],
   "9d4119a99c21a0ed": "Aperçu limité au premier Mo.",
   "ebd8fcabd21bedb9": "Lecture seule. Jusqu’à 50 colonnes et 1 024 caractères par cellule. Le contenu des blobs est omis.",
   "8962eefd148dc310": "Nom",

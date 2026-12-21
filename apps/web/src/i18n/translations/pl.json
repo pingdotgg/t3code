@@ -13481,6 +13481,18 @@
       }
     ]
   ],
+  "9e2d3047d9f5a890": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["[blob: ", ["formatted"], " bajt]"],
+        "few": ["[blob: ", ["formatted"], " bajty]"],
+        "many": ["[blob: ", ["formatted"], " bajtów]"],
+        "other": ["[blob: ", ["formatted"], " bajta]"]
+      }
+    ]
+  ],
   "9d4119a99c21a0ed": "Podgląd ograniczony do pierwszego 1 MB.",
   "ebd8fcabd21bedb9": "Tylko do odczytu. Do 50 kolumn i 1024 znaków na komórkę. Zawartość obiektów blob jest pomijana.",
   "8962eefd148dc310": "Nazwa",
