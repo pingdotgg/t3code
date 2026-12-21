@@ -1,0 +1,7 @@
+/* Name the change bars for screen readers without adding visible text. */
+[data-indicators="bars"] [data-line][data-line-type="change-deletion"]::before {
+  content: "" / var(--diff-removed-label);
+}
+[data-indicators="bars"] [data-line][data-line-type="change-addition"]::before {
+  content: "" / var(--diff-added-label);
+}
