@@ -407,8 +407,7 @@ export const ListThreadPullRequestsResult = Schema.Struct({
 export type ListThreadPullRequestsResult = typeof ListThreadPullRequestsResult.Type;
 
 const LinkPullRequestTool = Tool.make("link_pull_request", {
-  description:
-    "Link a PR to this thread. T3 shows its status. For several PRs, use `link_pull_requests`.",
+  description: "Link one PR to this thread for status.",
   parameters: PullRequestTargetInput,
   success: LinkPullRequestResult,
   failure: PullRequestToolError,
@@ -421,8 +420,7 @@ const LinkPullRequestTool = Tool.make("link_pull_request", {
   .annotate(Tool.OpenWorld, false);
 
 const LinkPullRequestsTool = Tool.make("link_pull_requests", {
-  description:
-    "Link several PRs to a thread. Use it instead of one `link_pull_request` per PR. URLs that are not PRs come back in `invalidUrls`.",
+  description: "Link multiple PRs at once. Returns invalidUrls.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
@@ -471,8 +469,7 @@ const UnlinkPullRequestsTool = Tool.make("unlink_pull_requests", {
   .annotate(Tool.OpenWorld, false);
 
 const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
-  description:
-    "List a thread's PRs, with last known state and stack order (bottom to top). Not an end-of-work check.",
+  description: "Linked PRs in stack order, bottom first. Skip at handback.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     threadId: Schema.optional(ThreadId.annotate({ description: "Thread. Default: this thread." })),
@@ -491,23 +488,27 @@ const ListThreadPullRequestsTool = Tool.make("list_thread_pull_requests", {
 
 const WatchPullRequestInput = Schema.Struct({
   ...PullRequestTargetInput.fields,
+  headSha: Schema.optional(
+    TrimmedNonEmptyString.annotate({
+      description: "For snooze, the last head you saw. Defaults to the current head.",
+    }),
+  ),
   delivery: Schema.optional(
     PullRequestWatchDelivery.annotate({
       description:
-        "snooze until next update or inbox through closure. Both notify the user without turns. Leave on at handback. Omit to keep delivery or start an agent watch.",
+        "snooze to next change from headSha (default current) or inbox to closure. Both stay on without turns. Omit to keep mode or start agent.",
     }),
   ),
   until: Schema.optional(
     PullRequestWatchUntil.annotate({
-      description:
-        "Hold Working through checks (default) or until merged or closed when you must act. Omit to keep.",
+      description: "Hold Working through checks (default) or closure. Omit to keep.",
     }),
   ),
 });
 
 const WatchPullRequestTool = Tool.make("watch_pull_request", {
   description:
-    "Watch and link an open PR. End your turn. Agent wakes on check results, new comments or reviews, conflicts and merge or close unless you did it. Handle old feedback first. Never rearm on wake. Verify before merging.",
+    "Link and watch an open PR, then end turn. Agent wakes on checks, feedback, conflicts or closure. Handle prior feedback first. Never rearm on wake. Verify before merging.",
   parameters: WatchPullRequestInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,
@@ -521,7 +522,7 @@ const WatchPullRequestTool = Tool.make("watch_pull_request", {
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromSubagents);
 
 const UnwatchPullRequestTool = Tool.make("unwatch_pull_request", {
-  description: "Stop watching a PR for this thread. It stays linked.",
+  description: "Stop watching. Keep PR linked.",
   parameters: PullRequestTargetInput,
   success: WatchPullRequestResult,
   failure: PullRequestToolError,

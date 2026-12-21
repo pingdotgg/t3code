@@ -564,6 +564,7 @@ const make = Effect.gen(function* () {
     input: PullRequestTargetInput & {
       readonly until?: PullRequestWatchUntil | undefined;
       readonly delivery?: PullRequestWatchDelivery | undefined;
+      readonly headSha?: string | undefined;
     },
     watching: boolean,
   ) {
@@ -579,6 +580,7 @@ const make = Effect.gen(function* () {
         watching,
         until: input.until,
         delivery: input.delivery,
+        headSha: input.headSha,
       })
       .pipe(
         Effect.map((result) =>

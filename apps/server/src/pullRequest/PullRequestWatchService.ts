@@ -66,6 +66,7 @@ export class PullRequestWatchService extends Context.Service<
       readonly watching: boolean;
       readonly until?: PullRequestWatchUntil | undefined;
       readonly delivery?: PullRequestWatchDelivery | undefined;
+      readonly headSha?: string | undefined;
     }) => Effect.Effect<
       ResolvedTarget & {
         readonly watching: boolean;
@@ -122,6 +123,7 @@ const make = Effect.gen(function* () {
     readonly target: PullRequestTarget;
     readonly watching: boolean;
     readonly delivery?: PullRequestWatchDelivery | undefined;
+    readonly headSha?: string | undefined;
     readonly until?: PullRequestWatchUntil | undefined;
   }) {
     const { watching } = input;
@@ -198,7 +200,8 @@ const make = Effect.gen(function* () {
           }),
         );
       if (read?.state === "merged" || read?.state === "closed") return alreadyEnded(read.state);
-      if (startingSnooze) headSha = read?.headSha ?? before?.watch?.headSha ?? undefined;
+      if (startingSnooze)
+        headSha = input.headSha ?? read?.headSha ?? before?.watch?.headSha ?? undefined;
       checksPendingAtStart =
         read === undefined ? before?.watch?.checksPending : read.checksState === "pending";
       checksStateAtStart = read?.checksState ?? undefined;

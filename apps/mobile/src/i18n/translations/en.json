@@ -14421,5 +14421,18 @@
   "69b9a667f6add019": ["Reference in ", ["source"]],
   "54676ef969357a68": "Until next update",
   "6556aefe46b82683": "Snooze until next update",
-  "2d1bde7b643dd1c6": "Watch with agent"
+  "2d1bde7b643dd1c6": "Watch with agent",
+  "7afd1d78bddb470c": "Follow-up delay (days)",
+  "45c326cb71f800ca": "Label status text",
+  "1b0aa26a79aa000a": "PR tracking",
+  "85b232f8123b3757": "Shared rules shown here come from this checkout. Tracking uses the PR’s base branch.",
+  "f5d5a0c347a378ee": "Track new pull requests automatically",
+  "84a9ff0426fb181c": "Add label rule",
+  "c0b74ecb012ee189": "Label name",
+  "3ea165023f75eb0b": "Save personal rules",
+  "69cbfb1272fdab0f": "Copy prompt",
+  "efc2eb36edee473b": "Inherit",
+  "805922f84025a949": "Bring back",
+  "2af2ce7ab039f688": "Show status",
+  "0ad4b4b2e27c9320": "Ignore"
 }

@@ -25,6 +25,7 @@ import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 
 const PreferenceFields = {
+  prTracking: ServerSettingsPatch.fields.prTracking,
   environmentName: ServerSettings.fields.environmentName,
   defaultThreadEnvMode: ServerSettings.fields.defaultThreadEnvMode,
   newWorktreesStartFromOrigin: ServerSettings.fields.newWorktreesStartFromOrigin,
@@ -69,8 +70,13 @@ const Machine = Schema.Struct({
 const EnvironmentReadTool = Tool.make("t3_environment_read", {
   ...shared,
   description:
-    "Read this server's identity, preferences and current machine load. To pick the least loaded machine, read each linked environment and compare `machine`. Providers and models: `orchestrator_capabilities`.",
-  parameters: Schema.Struct({ environmentId: OrchestratorMcpEnvironmentTarget }),
+    "Server identity, preferences and load. Compare machine across environments. projectId reads PR overrides. Models via orchestrator_capabilities.",
+  parameters: Schema.Struct({
+    environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optionalKey(
+      ProjectId.annotate({ description: "Read project PR tracking overrides." }),
+    ),
+  }),
   success: Schema.Struct({
     environmentId: ExecutionEnvironmentDescriptor.fields.environmentId,
     label: Schema.String,
@@ -85,10 +91,15 @@ const EnvironmentReadTool = Tool.make("t3_environment_read", {
   .annotate(Tool.Destructive, false);
 const EnvironmentPreferencesTool = Tool.make("t3_environment_preferences_update", {
   ...shared,
+  dependencies: [...shared.dependencies, Project.ProjectService],
   description:
-    "Update environment preferences. Live full-access or default caller only. Omitted fields stay; `''` clears.",
+    "Patch preferences. Live full-access or default only. prTracking replaces rules by host/owner/repo. projectId scopes PR rules only.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    projectId: Schema.optionalKey(
+      ProjectId.annotate({ description: "Only with prTracking. Sets project overrides." }),
+    ),
+    prTracking: ServerSettingsPatch.fields.prTracking,
     environmentName: ServerSettingsPatch.fields.environmentName,
     defaultThreadEnvMode: ServerSettingsPatch.fields.defaultThreadEnvMode,
     newWorktreesStartFromOrigin: ServerSettingsPatch.fields.newWorktreesStartFromOrigin,

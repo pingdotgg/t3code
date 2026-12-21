@@ -1,9 +1,13 @@
 import type {
+  EnvironmentId,
   ExecutionEnvironmentCapabilities,
+  PullRequestDetail,
+  ThreadPullRequestLink,
   ThreadId,
   ThreadPullRequestKey,
 } from "@t3tools/contracts";
 import type { EnvironmentThreadShell } from "./state/models.ts";
+import { sourceControlClients } from "./sourceControlClients.ts";
 import { msg, type M } from "gt-i18n";
 import {
   normalizeThreadPullRequestKey,
@@ -81,6 +85,93 @@ export function threadPrTrackingActions(
 }
 
 export type ThreadPrTrackingAction = ReturnType<typeof threadPrTrackingActions>[number];
+
+export function linkedPrWatchActions(
+  thread: EnvironmentThreadShell | null,
+  capabilities: ExecutionEnvironmentCapabilities | undefined,
+  link: ThreadPullRequestLink,
+  m: M,
+) {
+  if (
+    !thread ||
+    !capabilities?.threadPullRequestWatch ||
+    link.source === "stack-dismissed" ||
+    (link.snapshot && link.snapshot.state !== "open")
+  )
+    return [];
+  const { host, repository, number, watch } = link;
+  const key = threadPullRequestKeyOf(link);
+  const [tracking] = threadPrTrackingActions(thread, capabilities, m, {
+    key,
+    isDraft: link.snapshot?.isDraft ?? false,
+  });
+  const input = { threadId: thread.id, host, repository, number, watching: !watch };
+  const start = !watch && canStartThreadPullRequestWatch(thread);
+  return [
+    ...(start && capabilities.threadPullRequestSnooze
+      ? [
+          {
+            id: "snooze",
+            title: m(msg("Snooze until next update")),
+            icon: "clock",
+            input: { ...input, delivery: "snooze" as const },
+          },
+        ]
+      : []),
+    ...(tracking
+      ? [{ id: tracking.id, title: tracking.label, icon: "bell", input: tracking.input }]
+      : []),
+    ...((watch && !watch.inbox) || start
+      ? [
+          {
+            id: watch ? "unwatch" : "watch",
+            title: watch
+              ? m(msg("Stop watching"))
+              : capabilities.threadPullRequestInbox
+                ? m(msg("Watch with agent"))
+                : m(msg("Watch for changes")),
+            icon: watch ? "eye.slash" : "eye",
+            input,
+          },
+        ]
+      : []),
+  ];
+}
+
+export function pullRequestTrackingChoices(
+  threads: readonly EnvironmentThreadShell[],
+  environmentId: EnvironmentId,
+  capabilities: ExecutionEnvironmentCapabilities | undefined,
+  detail: PullRequestDetail | null,
+  m: M,
+) {
+  if (detail?.state !== "open" || !capabilities?.threadPullRequestInbox) return [];
+  const link = sourceControlClients.parseChangeRequestUrl(detail.url)?.link;
+  if (!link) return [];
+  const target = { key: threadPullRequestKeyOf(link), isDraft: detail.isDraft };
+  const matches = threads.flatMap((thread) => {
+    if (thread.environmentId !== environmentId || !thread.pullRequests.length) return [];
+    const [choice] = threadPrTrackingActions(thread, capabilities, m, target);
+    return choice ? [{ choice, thread }] : [];
+  });
+  return matches.map(({ choice, thread }) => ({
+    id: choice.id + ":" + thread.id,
+    title: matches.length === 1 ? choice.label : choice.label + " · " + thread.title,
+    choice,
+  }));
+}
+
+export function currentPrTrackingInput(
+  thread: EnvironmentThreadShell | null,
+  capabilities: ExecutionEnvironmentCapabilities | undefined,
+  action: ThreadPrTrackingAction,
+  m: M,
+) {
+  const live = threadPrTrackingActions(thread, capabilities, m, action.target).find(
+    (item) => item.id === action.id,
+  );
+  return live && live.link.watch?.startedAt === action.link.watch?.startedAt ? live.input : null;
+}
 
 export function planThreadPullRequestMutation({
   capabilities,

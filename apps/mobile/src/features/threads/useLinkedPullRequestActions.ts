@@ -13,7 +13,7 @@ import {
   type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  canStartThreadPullRequestWatch,
+  linkedPrWatchActions,
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
@@ -49,8 +49,8 @@ export function useLinkedPullRequestActions(input: {
     AuthOrchestrationOperateScope,
   );
   const canEdit = canOperate && capabilities !== undefined;
-  const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
-  const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
+  const choices = (link: ThreadPullRequestLink) =>
+    linkedPrWatchActions(thread, canOperate ? capabilities : undefined, link, m);
   const link = useAtomCommand(threadEnvironment.linkPullRequest, { reportFailure: false });
   const unlink = useAtomCommand(threadEnvironment.unlinkPullRequest, { reportFailure: false });
   const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: false });
@@ -181,49 +181,11 @@ export function useLinkedPullRequestActions(input: {
   };
 
   const menuActions = (link: ThreadPullRequestLink): MenuAction[] => {
-    const open = link.snapshot === null || link.snapshot.state === "open";
-    const watching = link.watch !== undefined;
     return [
       { id: "copy", title: gt`Copy link`, image: "link" },
       { id: "browser", title: gt`Open in browser`, image: "safari" },
       ...(link.inboxNotice?.url ? [{ id: "update", title: gt`Open update`, image: "safari" }] : []),
-      ...(!watching && canStartWatch && capabilities?.threadPullRequestSnooze === true && open
-        ? [{ id: "snooze", title: gt`Snooze until next update`, image: "clock" }]
-        : []),
-      ...(!link.watch?.inbox &&
-      canStartWatch &&
-      capabilities?.threadPullRequestInbox === true &&
-      open
-        ? [
-            {
-              id: "track",
-              title:
-                link.endedWatch?.inbox && !link.endedWatch.inbox.once
-                  ? gt`Resume tracking`
-                  : link.snapshot?.isDraft
-                    ? gt`Track when ready`
-                    : gt`Track & snooze`,
-              image: "bell",
-            },
-          ]
-        : []),
-      ...((watching ? canWatch : canStartWatch) && open
-        ? [
-            {
-              id: "watch",
-              title: link.watch?.inbox
-                ? link.watch.inbox.once
-                  ? gt`Wake thread`
-                  : gt`Stop tracking`
-                : watching
-                  ? gt`Stop watching`
-                  : capabilities?.threadPullRequestInbox
-                    ? gt`Watch with agent`
-                    : gt`Watch for changes`,
-              image: watching ? "eye.slash" : "eye",
-            },
-          ]
-        : []),
+      ...choices(link).map(({ id, title, icon }) => ({ id, title, image: icon })),
       ...(canEdit
         ? [
             {
@@ -273,26 +235,15 @@ export function useLinkedPullRequestActions(input: {
           );
         }
       });
-    else if ((action === "watch" || action === "track" || action === "snooze") && thread !== null)
-      void run(
-        gt`Couldn't change watching`,
-        watch({
-          environmentId: thread.environmentId,
-          input: {
-            threadId: thread.id,
-            host: link.host,
-            repository: link.repository,
-            number: link.number,
-            watching: action === "track" || link.watch === undefined,
-            ...(action === "track"
-              ? { delivery: "inbox" as const }
-              : action === "snooze"
-                ? { delivery: "snooze" as const }
-                : {}),
-          },
-        }),
-      );
     else if (action === "unlink") setLinked(link, false);
+    else if (thread) {
+      const choice = choices(link).find((item) => item.id === action);
+      if (choice)
+        void run(
+          gt`Couldn't change watching`,
+          watch({ environmentId: thread.environmentId, input: choice.input }),
+        );
+    }
   };
 
   return { canLink: canEdit, terminology, promptLink, menuActions, onMenuAction };

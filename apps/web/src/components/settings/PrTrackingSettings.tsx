@@ -3,7 +3,12 @@ import { useEnvironmentScope } from "../../state/session";
 import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useState } from "react";
 import { T, useGT } from "gt-react";
-import { resolvePrTracking } from "@t3tools/shared/projectSettings";
+import {
+  addTrackingLabel,
+  prTrackingEditor,
+  sharedPrTrackingPrompt,
+  updateTrackingLabel,
+} from "@t3tools/client-runtime/state/shared-settings";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -77,44 +82,23 @@ function PrTrackingEditor({
   const gt = useGT();
   const save = useAtomCommand(serverEnvironment.updateSettings, "PR tracking settings update");
   const { copyToClipboard, isCopied } = useCopyToClipboard();
-  const project = settings.projectSettingsOverrides[member.id];
+  const editor = prTrackingEditor(settings, member.id, repository, file);
   const managedPaths = [`prTracking.${repository}`];
   const lock = useSettingsControlLock({ managedPaths });
-  const local = project?.prTracking?.[repository];
-  const saved = local ?? settings.prTracking[repository];
   const [failed, setFailed] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [autoTrack, setAutoTrack] = useState(
-    saved?.autoTrack ?? settings.prTracking[repository]?.autoTrack ?? false,
-  );
-  const [days, setDays] = useState(saved?.followUpDays?.toString() ?? "");
-  const [labels, setLabels] = useState(saved?.labels ?? {});
+  const [autoTrack, setAutoTrack] = useState(editor.autoTrack);
+  const [days, setDays] = useState(editor.days);
+  const [labels, setLabels] = useState(editor.labels);
   const [newLabel, setNewLabel] = useState("");
-  const effective = resolvePrTracking(settings, member.id, file, repository);
+  const { effective } = editor;
   const names = [...new Set([...Object.keys(effective.labels), ...Object.keys(labels)])].sort();
-  const daysNumber = Number(days);
-  const validDays =
-    days === "" || (Number.isInteger(daysNumber) && daysNumber >= 1 && daysNumber <= 365);
+  const patch = editor.patch(autoTrack, days, labels);
   const saveRules = async () => {
+    if (!patch) return;
     setSaving(true);
     setFailed(false);
-    const rules = { autoTrack, ...(days === "" ? {} : { followUpDays: daysNumber }), labels };
-    const result = await save({
-      environmentId: member.environmentId,
-      input: {
-        patch:
-          local && project
-            ? {
-                projectSettingsOverrides: {
-                  [member.id]: {
-                    ...project,
-                    prTracking: { ...project.prTracking, [repository]: rules },
-                  },
-                },
-              }
-            : { prTracking: { [repository]: rules } },
-      },
-    });
+    const result = await save({ environmentId: member.environmentId, input: { patch } });
     setFailed(result._tag === "Failure");
     setSaving(false);
   };
@@ -152,11 +136,7 @@ function PrTrackingEditor({
           <Input
             aria-label={gt`Follow-up delay (days)`}
             type="number"
-            placeholder={String(
-              (local && settings.prTracking[repository]?.followUpDays) ??
-                file?.prTracking?.followUpDays ??
-                4,
-            )}
+            placeholder={String(editor.inheritedDays)}
             min={1}
             max={365}
             value={days}
@@ -184,15 +164,7 @@ function PrTrackingEditor({
                     value !== "ignore"
                   )
                     return;
-                  setLabels((previous) => {
-                    const next = { ...previous };
-                    if (value === "inherit") {
-                      const text = next[name]?.text;
-                      if (text === undefined) delete next[name];
-                      else next[name] = { text };
-                    } else next[name] = { ...next[name], action: value };
-                    return next;
-                  });
+                  setLabels((previous) => updateTrackingLabel(previous, name, { action: value }));
                 }}
               >
                 <SelectTrigger className="w-36" aria-label={name}>
@@ -235,17 +207,7 @@ function PrTrackingEditor({
               value={rule?.text ?? ""}
               onChange={(event) => {
                 const text = event.target.value;
-                setLabels((previous) => {
-                  const next = { ...previous };
-                  const action = next[name]?.action;
-                  if (!text && action === undefined) delete next[name];
-                  else
-                    next[name] = {
-                      ...(action === undefined ? {} : { action }),
-                      ...(text ? { text } : {}),
-                    };
-                  return next;
-                });
+                setLabels((previous) => updateTrackingLabel(previous, name, { text }));
               }}
             />
           </SettingsRow>
@@ -266,11 +228,7 @@ function PrTrackingEditor({
               variant="outline"
               disabled={!newLabel.trim()}
               onClick={() => {
-                const name = newLabel.trim();
-                setLabels((previous) => ({
-                  ...previous,
-                  [name]: previous[name] ?? { action: "status" },
-                }));
+                setLabels((previous) => addTrackingLabel(previous, newLabel));
                 setNewLabel("");
               }}
             >
@@ -290,7 +248,7 @@ function PrTrackingEditor({
           ) : undefined
         }
         control={
-          <Button size="sm" disabled={saving || !validDays} onClick={() => void saveRules()}>
+          <Button size="sm" disabled={saving || !patch} onClick={() => void saveRules()}>
             <T>Save</T>
           </Button>
         }
@@ -302,12 +260,7 @@ function PrTrackingEditor({
           <Button
             size="sm"
             variant="outline"
-            onClick={() =>
-              copyToClipboard(
-                "Read this repo’s contribution guide, workflows, and PR labels. Set up PR tracking in t3.json under prTracking. Use followUpDays (default 4) and a labels map with action (wake, status, ignore) and optional text. Preserve existing settings, keep my preferences local and show the diff with evidence.",
-                undefined,
-              )
-            }
+            onClick={() => copyToClipboard(sharedPrTrackingPrompt, undefined)}
           >
             {isCopied ? <T>Copied</T> : <T>Copy prompt</T>}
           </Button>

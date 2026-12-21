@@ -14709,5 +14709,18 @@
   "69b9a667f6add019": ["Référence dans ", ["source"]],
   "54676ef969357a68": "Jusqu’à la prochaine mise à jour",
   "6556aefe46b82683": "Reporter jusqu’à la prochaine mise à jour",
-  "2d1bde7b643dd1c6": "Suivre avec l’agent"
+  "2d1bde7b643dd1c6": "Suivre avec l’agent",
+  "7afd1d78bddb470c": "Délai de relance (jours)",
+  "45c326cb71f800ca": "Texte d’état du libellé",
+  "1b0aa26a79aa000a": "Suivi des PR",
+  "85b232f8123b3757": "Les règles affichées proviennent de cette copie locale. Le suivi utilise la branche de base de la PR.",
+  "f5d5a0c347a378ee": "Suivre automatiquement les nouvelles pull requests",
+  "84a9ff0426fb181c": "Ajouter une règle de libellé",
+  "c0b74ecb012ee189": "Nom du libellé",
+  "3ea165023f75eb0b": "Enregistrer mes règles",
+  "69cbfb1272fdab0f": "Copier la consigne",
+  "efc2eb36edee473b": "Hériter",
+  "805922f84025a949": "Réactiver",
+  "2af2ce7ab039f688": "Afficher le statut",
+  "0ad4b4b2e27c9320": "Ignorer"
 }

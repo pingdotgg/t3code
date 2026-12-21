@@ -14507,5 +14507,18 @@
   "69b9a667f6add019": ["Referens i ", ["source"]],
   "54676ef969357a68": "Till nästa uppdatering",
   "6556aefe46b82683": "Pausa till nästa uppdatering",
-  "2d1bde7b643dd1c6": "Bevaka med agent"
+  "2d1bde7b643dd1c6": "Bevaka med agent",
+  "7afd1d78bddb470c": "Påminn efter (dagar)",
+  "45c326cb71f800ca": "Statustext för etikett",
+  "1b0aa26a79aa000a": "PR-bevakning",
+  "85b232f8123b3757": "Reglerna visas från den lokala kopian. Bevakningen använder PR:ens basgren.",
+  "f5d5a0c347a378ee": "Bevaka nya pull requests automatiskt",
+  "84a9ff0426fb181c": "Lägg till etikettregel",
+  "c0b74ecb012ee189": "Etikettnamn",
+  "3ea165023f75eb0b": "Spara personliga regler",
+  "69cbfb1272fdab0f": "Kopiera prompt",
+  "efc2eb36edee473b": "Ärv",
+  "805922f84025a949": "Återaktivera",
+  "2af2ce7ab039f688": "Visa status",
+  "0ad4b4b2e27c9320": "Ignorera"
 }

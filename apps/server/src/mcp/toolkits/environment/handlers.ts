@@ -42,7 +42,7 @@ function cutInstructions(text: string, limit: number) {
   return { text, truncated: false };
 }
 
-export function preferences(settings: ServerSettings) {
+export function preferences(settings: ServerSettings, projectId?: ProjectId) {
   const {
     environmentName,
     defaultThreadEnvMode,
@@ -53,6 +53,10 @@ export function preferences(settings: ServerSettings) {
   } = settings;
   const instructions = cutInstructions(sourceControlWritingStyle.customInstructions, 4000);
   return {
+    prTracking:
+      projectId === undefined
+        ? settings.prTracking
+        : (settings.projectSettingsOverrides[projectId]?.prTracking ?? {}),
     environmentName,
     defaultThreadEnvMode,
     newWorktreesStartFromOrigin,
@@ -305,7 +309,7 @@ const access = Effect.gen(function* () {
   return { ...context, descriptor, settings: yield* Settings.ServerSettingsService };
 });
 export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
-  t3_environment_read: McpToolAccess.reads(() =>
+  t3_environment_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {
       const { descriptor, settings } = yield* access;
       const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
@@ -314,27 +318,48 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
         label: descriptor.label,
         serverVersion: descriptor.serverVersion,
         platform: descriptor.platform,
-        preferences: preferences(current),
+        preferences: preferences(current, projectId),
         machine: yield* machine,
       };
     }),
   ),
-  t3_environment_preferences_update: McpToolAccess.writesEnvironment((patch, check) =>
-    Effect.gen(function* () {
-      const scope = yield* McpInvocationContext.McpInvocationContext;
-      const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const update = Effect.gen(function* () {
-        // The turn may have ended, or the thread's modes changed, while this waited for the lock.
-        yield* check;
-        const { settings } = yield* access;
-        return preferences(
-          yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
-        );
-      });
-      return yield* scope.thread === undefined
-        ? update
-        : executor.withLock(scope.thread.threadId, update);
-    }),
+  t3_environment_preferences_update: McpToolAccess.writesEnvironment(
+    ({ projectId, ...patch }, check) =>
+      Effect.gen(function* () {
+        const scope = yield* McpInvocationContext.McpInvocationContext;
+        const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
+        const update = Effect.gen(function* () {
+          // The turn may have ended, or the thread's modes changed, while this waited for the lock.
+          yield* check;
+          const { settings } = yield* access;
+          if (projectId !== undefined) {
+            const { prTracking } = patch;
+            if (
+              !prTracking ||
+              Object.keys(patch).some((key) => key !== "prTracking" && key !== "environmentId")
+            )
+              return yield* invalid("Only prTracking accepts a projectId.");
+            yield* requireProject(projectId);
+            const saved = yield* settings
+              .updateProjectSettingsOverrides(
+                projectId,
+                (current) => ({
+                  ...current,
+                  prTracking: { ...current?.prTracking, ...prTracking },
+                }),
+                { prTracking },
+              )
+              .pipe(Effect.mapError(unavailable));
+            return preferences(saved, projectId);
+          }
+          return preferences(
+            yield* settings.updateSettings(patch).pipe(Effect.mapError(unavailable)),
+          );
+        });
+        return yield* scope.thread === undefined
+          ? update
+          : executor.withLock(scope.thread.threadId, update);
+      }),
   ),
   t3_mcp_servers_read: McpToolAccess.reads(({ projectId }) =>
     Effect.gen(function* () {

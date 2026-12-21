@@ -1,3 +1,14 @@
+import {
+  pullRequestTrackingChoices,
+  currentPrTrackingInput,
+} from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import {
+  serverEnvironment,
+  useEnvironmentScope,
+  readEnvironmentScope,
+} from "../../state/server.ts";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads.ts";
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
   DEFAULT_ACTIVITY_FILTER,
@@ -1211,7 +1222,43 @@ export function PullRequestScreen() {
       : null;
   const showsDeleteBranch = pr !== null && canPerformPullRequestAction(pr, "delete-branch");
   const definition = sourceControlClients.get(link?.provider);
+  const { environmentId } = params;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+
+  const tracking = pullRequestTrackingChoices(
+    shells,
+    environmentId,
+    connected && canOperate ? config?.environment.capabilities : undefined,
+    pr,
+    m,
+  );
   const menuItems: MenuItem[] = [
+    ...tracking.map(({ id, title, choice }) => ({
+      id,
+      title,
+      icon: "bell",
+      onPress: () => {
+        if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+        const current = appAtomRegistry.get(
+          environmentThreadShells.threadShellAtom({
+            environmentId,
+            threadId: choice.input.threadId,
+          }),
+        );
+        const capabilities = appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))
+          ?.environment.capabilities;
+        const input = currentPrTrackingInput(current, capabilities, choice, m);
+        if (input)
+          void runAtomCommand(
+            appAtomRegistry,
+            threadEnvironment.watchPullRequest,
+            { environmentId, input },
+            { reportFailure: true },
+          );
+      },
+    })),
     ...(permissions.verdicts.length > 0
       ? [
           {

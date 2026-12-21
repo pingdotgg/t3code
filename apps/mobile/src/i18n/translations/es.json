@@ -14664,5 +14664,18 @@
   "69b9a667f6add019": ["Referencia en ", ["source"]],
   "54676ef969357a68": "Hasta la próxima actualización",
   "6556aefe46b82683": "Posponer hasta la próxima actualización",
-  "2d1bde7b643dd1c6": "Supervisar con el agente"
+  "2d1bde7b643dd1c6": "Supervisar con el agente",
+  "7afd1d78bddb470c": "Recordar tras (días)",
+  "45c326cb71f800ca": "Texto de estado de la etiqueta",
+  "1b0aa26a79aa000a": "Seguimiento de PR",
+  "85b232f8123b3757": "Aquí se muestran las reglas de esta copia local. El seguimiento usa la rama base de la PR.",
+  "f5d5a0c347a378ee": "Seguir las nuevas solicitudes de incorporación automáticamente",
+  "84a9ff0426fb181c": "Añadir regla de etiqueta",
+  "c0b74ecb012ee189": "Nombre de etiqueta",
+  "3ea165023f75eb0b": "Guardar reglas personales",
+  "69cbfb1272fdab0f": "Copiar instrucción",
+  "efc2eb36edee473b": "Heredar",
+  "805922f84025a949": "Volver a mostrar",
+  "2af2ce7ab039f688": "Mostrar estado",
+  "0ad4b4b2e27c9320": "Ignorar"
 }

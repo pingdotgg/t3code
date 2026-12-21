@@ -12,7 +12,7 @@ import {
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import {
-  canStartThreadPullRequestWatch,
+  linkedPrWatchActions,
   planThreadPullRequestMutation,
 } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import {
@@ -173,8 +173,8 @@ export function ThreadPullRequestsScreen() {
   );
   const canOperate = useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope);
   const canEdit = canOperate && capabilities !== undefined;
-  const canWatch = canOperate && capabilities?.threadPullRequestWatch === true;
-  const canStartWatch = canWatch && thread !== null && canStartThreadPullRequestWatch(thread);
+  const choices = (link: ThreadPullRequestLink) =>
+    linkedPrWatchActions(thread, canOperate ? capabilities : undefined, link, m);
   const terminology = sourceControlClients.get(project?.repositoryIdentity?.provider).changeRequest;
   const term = changeRequestTermKind(terminology.singular);
 
@@ -259,53 +259,13 @@ export function ThreadPullRequestsScreen() {
   };
 
   const menu = (link: ThreadPullRequestLink): MenuEntry[] => {
-    const watching = link.watch !== undefined;
     return [
       { id: "copy", title: m(msg("Copy link")), systemImage: "link" },
       { id: "browser", title: m(msg("Open in browser")), systemImage: "safari" },
       ...(link.inboxNotice?.url
         ? [{ id: "update", title: m(msg("Open update")), systemImage: "safari" }]
         : []),
-      ...(!watching &&
-      canStartWatch &&
-      capabilities?.threadPullRequestSnooze === true &&
-      isOpenLink(link)
-        ? [{ id: "snooze", title: m(msg("Snooze until next update")), systemImage: "clock" }]
-        : []),
-      ...(!link.watch?.inbox &&
-      canStartWatch &&
-      capabilities?.threadPullRequestInbox === true &&
-      isOpenLink(link)
-        ? [
-            {
-              id: "track",
-              title:
-                link.endedWatch?.inbox && !link.endedWatch.inbox.once
-                  ? m(msg("Resume tracking"))
-                  : link.snapshot?.isDraft
-                    ? m(msg("Track when ready"))
-                    : m(msg("Track & snooze")),
-              systemImage: "bell",
-            },
-          ]
-        : []),
-      ...((watching ? canWatch : canStartWatch) && isOpenLink(link)
-        ? [
-            {
-              id: "watch",
-              title: link.watch?.inbox
-                ? link.watch.inbox.once
-                  ? m(msg("Wake thread"))
-                  : m(msg("Stop tracking"))
-                : watching
-                  ? m(msg("Stop watching"))
-                  : capabilities?.threadPullRequestInbox
-                    ? m(msg("Watch with agent"))
-                    : m(msg("Watch for changes")),
-              systemImage: watching ? "eye.slash" : "eye",
-            },
-          ]
-        : []),
+      ...choices(link).map(({ id, title, icon }) => ({ id, title, systemImage: icon })),
       ...(canEdit
         ? [
             {
@@ -327,30 +287,19 @@ export function ThreadPullRequestsScreen() {
     else if (id === "browser") openUrl(link.url);
     else if (id === "update" && link.inboxNotice?.url) openUrl(link.inboxNotice.url);
     else if (id === "unlink") setLinked(link, false);
-    else if ((id === "watch" || id === "track" || id === "snooze") && thread !== null)
+    else if (thread) {
+      const choice = choices(link).find((item) => item.id === id);
+      if (!choice) return;
       void report(
         mNow(msg("Couldn't change watching")),
         runAtomCommand(
           appAtomRegistry,
           threadEnvironment.watchPullRequest,
-          {
-            environmentId: thread.environmentId,
-            input: {
-              threadId: thread.id,
-              host: link.host,
-              repository: link.repository,
-              number: link.number,
-              watching: id === "track" || link.watch === undefined,
-              ...(id === "track"
-                ? { delivery: "inbox" as const }
-                : id === "snooze"
-                  ? { delivery: "snooze" as const }
-                  : {}),
-            },
-          },
+          { environmentId: thread.environmentId, input: choice.input },
           { reportFailure: false },
         ),
       );
+    }
   };
 
   const open = (link: ThreadPullRequestLink) => {

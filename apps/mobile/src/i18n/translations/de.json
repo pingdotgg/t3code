@@ -14697,5 +14697,18 @@
   "69b9a667f6add019": ["Referenz in ", ["source"]],
   "54676ef969357a68": "Bis zur nächsten Aktualisierung",
   "6556aefe46b82683": "Bis zur nächsten Aktualisierung zurückstellen",
-  "2d1bde7b643dd1c6": "Mit Agent beobachten"
+  "2d1bde7b643dd1c6": "Mit Agent beobachten",
+  "7afd1d78bddb470c": "Erinnerung nach (Tagen)",
+  "45c326cb71f800ca": "Statustext für Label",
+  "1b0aa26a79aa000a": "PR-Verfolgung",
+  "85b232f8123b3757": "Die angezeigten Regeln stammen aus diesem Checkout. Für die Verfolgung gilt der Zielbranch des PR.",
+  "f5d5a0c347a378ee": "Neue Pull Requests automatisch verfolgen",
+  "84a9ff0426fb181c": "Label-Regel hinzufügen",
+  "c0b74ecb012ee189": "Label-Name",
+  "3ea165023f75eb0b": "Persönliche Regeln speichern",
+  "69cbfb1272fdab0f": "Prompt kopieren",
+  "efc2eb36edee473b": "Übernehmen",
+  "805922f84025a949": "Zurückholen",
+  "2af2ce7ab039f688": "Status anzeigen",
+  "0ad4b4b2e27c9320": "Ignorieren"
 }

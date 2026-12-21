@@ -1,4 +1,13 @@
 import {
+  pullRequestTrackingChoices,
+  currentPrTrackingInput,
+} from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
+import { serverEnvironment } from "../../state/server";
+import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
+import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import {
   isFileDiffCollapsed,
   withFileDiffFold,
   type FileDiffFoldChoices,
@@ -817,6 +826,18 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     }
   };
   const verticalControls = usePullRequestVerticalControls();
+  const { environmentId } = target;
+  const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const shells = useAtomValue(environmentThreadShells.quietThreadShellsAtom);
+  const watch = useAtomCommand(threadEnvironment.watchPullRequest, { reportFailure: true });
+  const tracking = pullRequestTrackingChoices(
+    shells,
+    environmentId,
+    connected && canOperate ? config?.environment.capabilities : undefined,
+    pr,
+    messages,
+  );
   const pullRequestMenu: AppBarMenu = {
     title: gt`${select(
       { term: changeRequestTermKind(terminology) },
@@ -828,6 +849,24 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
     )} actions`,
     icon: "ellipsis",
     items: [
+      ...tracking.map(({ id, title, choice }) => ({
+        id,
+        title,
+        icon: "bell",
+        onPress: () => {
+          if (!readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)) return;
+          const current = registry.get(
+            environmentThreadShells.threadShellAtom({
+              environmentId,
+              threadId: choice.input.threadId,
+            }),
+          );
+          const capabilities = registry.get(serverEnvironment.configValueAtom(environmentId))
+            ?.environment.capabilities;
+          const input = currentPrTrackingInput(current, capabilities, choice, messages);
+          if (input) void watch({ environmentId, input });
+        },
+      })),
       ...(permissions.verdicts.length
         ? [
             {

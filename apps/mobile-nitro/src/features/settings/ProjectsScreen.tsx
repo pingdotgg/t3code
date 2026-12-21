@@ -1,3 +1,5 @@
+import { prTrackingTargets } from "@t3tools/client-runtime/state/shared-settings";
+import { PrTrackingSection } from "./PrTrackingSection.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -221,6 +223,16 @@ function ProjectOverview(props: { readonly group: ProjectGroup<EnvironmentProjec
           onPress={() => void update({ title: trimmed })}
         />
       </GroupedSection>
+      {prTrackingTargets(members, (id) => presentations.get(id)?.serverConfig?.settings).map(
+        (member) =>
+          connected(member) ? (
+            <PrTrackingSection
+              key={`${member.environmentId}:${member.id}:tracking`}
+              member={member}
+              label={labelOf(member) ?? m(msg("Environment"))}
+            />
+          ) : null,
+      )}
       <GroupedSection
         title={m(msg("Organize"))}
         {...(canOrganize

@@ -14648,5 +14648,18 @@
   "69b9a667f6add019": ["Referência em ", ["source"]],
   "54676ef969357a68": "Até a próxima atualização",
   "6556aefe46b82683": "Adiar até a próxima atualização",
-  "2d1bde7b643dd1c6": "Acompanhar com o agente"
+  "2d1bde7b643dd1c6": "Acompanhar com o agente",
+  "7afd1d78bddb470c": "Lembrete após (dias)",
+  "45c326cb71f800ca": "Texto de status da etiqueta",
+  "1b0aa26a79aa000a": "Acompanhamento de PRs",
+  "85b232f8123b3757": "As regras exibidas vêm desta cópia local. O acompanhamento usa a branch base do PR.",
+  "f5d5a0c347a378ee": "Acompanhar novos pull requests automaticamente",
+  "84a9ff0426fb181c": "Adicionar regra de etiqueta",
+  "c0b74ecb012ee189": "Nome da etiqueta",
+  "3ea165023f75eb0b": "Salvar regras pessoais",
+  "69cbfb1272fdab0f": "Copiar prompt",
+  "efc2eb36edee473b": "Herdar",
+  "805922f84025a949": "Reativar",
+  "2af2ce7ab039f688": "Mostrar status",
+  "0ad4b4b2e27c9320": "Ignorar"
 }

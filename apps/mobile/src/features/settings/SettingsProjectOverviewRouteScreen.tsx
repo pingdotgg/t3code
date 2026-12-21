@@ -1,3 +1,5 @@
+import { prTrackingTargets } from "@t3tools/client-runtime/state/shared-settings";
+import { PrTrackingSection } from "./PrTrackingSection";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useMessages, T, useGT, plural, part } from "gt-react-native";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -386,6 +388,22 @@ function ProjectOverviewContent(props: {
         </View>
       </SettingsSection>
 
+      {prTrackingTargets(
+        props.members,
+        (id) =>
+          props.connectedTargets.find((entry) => entry.environmentId === id)?.serverConfig.settings,
+      ).map((member) => {
+        const target = props.connectedTargets.find(
+          (entry) => entry.environmentId === member.environmentId,
+        );
+        return target ? (
+          <PrTrackingSection
+            key={`${member.environmentId}:${member.id}`}
+            member={member}
+            label={target.label}
+          />
+        ) : null;
+      })}
       {canOrganize ? (
         <SettingsSection title={gt`Organize`}>
           <SettingsSwitchRow

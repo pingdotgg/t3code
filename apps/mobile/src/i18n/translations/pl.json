@@ -15774,5 +15774,18 @@
   "69b9a667f6add019": ["Odwołanie w ", ["source"]],
   "54676ef969357a68": "Do następnej aktualizacji",
   "6556aefe46b82683": "Odłóż do następnej aktualizacji",
-  "2d1bde7b643dd1c6": "Obserwuj z agentem"
+  "2d1bde7b643dd1c6": "Obserwuj z agentem",
+  "7afd1d78bddb470c": "Przypomnij po (dni)",
+  "45c326cb71f800ca": "Tekst stanu etykiety",
+  "1b0aa26a79aa000a": "Śledzenie PR",
+  "85b232f8123b3757": "Widoczne reguły pochodzą z bieżącej kopii. Śledzenie używa gałęzi bazowej PR.",
+  "f5d5a0c347a378ee": "Automatycznie śledź nowe pull requesty",
+  "84a9ff0426fb181c": "Dodaj regułę etykiety",
+  "c0b74ecb012ee189": "Nazwa etykiety",
+  "3ea165023f75eb0b": "Zapisz własne reguły",
+  "69cbfb1272fdab0f": "Kopiuj polecenie",
+  "efc2eb36edee473b": "Dziedzicz",
+  "805922f84025a949": "Przywróć",
+  "2af2ce7ab039f688": "Pokaż stan",
+  "0ad4b4b2e27c9320": "Ignoruj"
 }
