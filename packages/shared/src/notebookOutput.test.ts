@@ -95,8 +95,22 @@ it("strips ESC-opened control strings that span lines", () => {
   // Output cut off inside the payload hides the rest of it.
   expect(notebookStreamText("a\u001bPfirst\nsecond")).toBe("a");
   expect(notebookPlainText("a\u001bPfirst\nsecond")).toBe("a");
+  // An unfinished 8-bit CSI before an ESC-opened control string is dropped as in plain text.
+  const canceled = "a\u009b12;34\u001bPpay\nload\u001b\\PASS\n";
+  expect(notebookStreamText(canceled)).toBe("aPASS\n");
+  expect(notebookPlainText(canceled)).toBe("aPASS\n");
+  expect(notebookStreamText("a\u009b12;34\u001bPfirst\nsecond")).toBe("a");
   // A CSI that interrupts the string and is itself canceled still goes through replay.
   expect(notebookStreamText("a\u001bPpay\nload\u001b[12;3\u001b[32mDone")).toBe("aDone");
+});
+
+it("drops unfinished CSI sequences canceled by ESC E in a notebook stream", () => {
+  expect(notebookStreamText("a\u001b[12;34\u001bEb\n")).toBe("a\nb\n");
+  expect(notebookStreamText("a\u009b12;34\u001b\0Eb\n")).toBe("a\nb\n");
+  expect(notebookStreamText("a\u001b[12;34\u001bEb\u001b[K\n")).toBe("a\nb\n");
+  // A finished control string before ESC E is left for replay to hide, terminator included.
+  expect(notebookStreamText("a\u001bPpay\u001b\\\u001bEb\n")).toBe("a\nb\n");
+  expect(notebookStreamText("a\u001b_Ga=T;foo\nbar\u001b\\\u001bEb\n")).toBe("a\nb\n");
 });
 
 it("keeps rows between 8-bit control string bytes, which are letters in latin-1 text", () => {
