@@ -376,7 +376,7 @@ const RUBOCOP_SPACED_LOCATION_PATTERN = new RegExp(
 // pylint does not quote them either, with its message id after the position, e.g.
 // `my dir/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)`.
 const PYLINT_SPACED_LOCATION_PATTERN =
-  /^(?=[^:]* )(?!\s)[^:"`<>]+\.py:\d+:\d+(?=: [CRWEFI]\d{4}: )/u;
+  /^(?:[A-Za-z]:(?=[\\/]))?(?=[^:]* )(?!\s)[^:"`<>]+\.py:\d+:\d+(?=: [CRWEFI]\d{4}: )/u;
 // tsc (pretty and plain) and pyright print unquoted paths with spaces in `path:line:col - error` rows, and
 // so do the C#, F#, VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal
 // logger indents.

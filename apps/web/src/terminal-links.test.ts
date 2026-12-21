@@ -746,6 +746,7 @@ describe("extractTerminalLinks", () => {
       "my dir/a.py:1:0",
     ],
     ["/tmp/my dir/a.py:1:0: W0611: Unused import os (unused-import)", "/tmp/my dir/a.py:1:0"],
+    ["C:\\my dir\\a.py:1:0: C0114: Missing module docstring", "C:\\my dir\\a.py:1:0"],
   ])("opens the spaced file of the pylint message %j at its position", (line, text) => {
     const [link] = extractTerminalLinks(line);
     expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
