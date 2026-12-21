@@ -99,21 +99,26 @@ export function collectFindRuns(
           element.querySelector("svg")?.getAttribute("aria-label") ??
           "")
         : (node.nodeValue ?? "");
-      if (value.length > 0 || !math) {
-        const start = text.length;
-        const canCollapse = collapseSpaces && !inPre;
-        const collapse =
-          canCollapse &&
-          (/[\t\r\f]|[ \n]{2}/.test(value) ||
-            (afterSpace && COLLAPSIBLE_SPACE.test(value[0] ?? ""))) &&
-          collapsesSpaces(node.parentElement);
-        const shown = inPre
-          ? { text: value, domOffsets: null }
-          : shownText(value, collapse, afterSpace);
-        // Checking the accumulated text would make V8 flatten the whole run for each token.
-        if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
-        text += shown.text;
-        nodes.push({ node, start, end: text.length, domOffsets: math ? null : shown.domOffsets });
+      const parts = math && value.includes("\u001e") ? value.split("\u001e") : [value];
+      for (let index = 0; index < parts.length; index++) {
+        if (index > 0) flush();
+        const part = parts[index]!;
+        if (part.length > 0 || !math) {
+          const start = text.length;
+          const canCollapse = collapseSpaces && !inPre;
+          const collapse =
+            canCollapse &&
+            (/[\t\r\f]|[ \n]{2}/.test(part) ||
+              (afterSpace && COLLAPSIBLE_SPACE.test(part[0] ?? ""))) &&
+            collapsesSpaces(node.parentElement);
+          const shown = inPre
+            ? { text: part, domOffsets: null }
+            : shownText(part, collapse, afterSpace);
+          // Checking the accumulated text would make V8 flatten the whole run for each token.
+          if (canCollapse && shown.text.length > 0) afterSpace = shown.text.endsWith(" ");
+          text += shown.text;
+          nodes.push({ node, start, end: text.length, domOffsets: math ? null : shown.domOffsets });
+        }
       }
       if (standaloneDisplay) flush();
       return;
