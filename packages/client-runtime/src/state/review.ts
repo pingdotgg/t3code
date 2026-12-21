@@ -4,6 +4,7 @@ import {
   type ReviewDiffPreviewInput,
   type ReviewDiffPreviewResult,
   type ReviewDiffPreviewSource,
+  type VcsStatusResult,
   VcsUnsupportedOperationError,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -71,6 +72,27 @@ export function reviewFilePatchQueries<Query>(
       },
     }));
   };
+}
+
+/** "idle": selectable, its preview not read until the section is shown. */
+export type ReviewGitSectionState = "loading" | "failed" | "idle" | null;
+
+/**
+ * A Git review section's state. Review reads only the shown section's preview, so the other
+ * stays selectable without a read, unless Git status confirms the folder is not a repository
+ * (the preview would answer no sources).
+ */
+export function reviewGitSectionState(input: {
+  readonly isAccessPending: boolean;
+  /** Whether a preview of the folder can be read at all. */
+  readonly canRead: boolean;
+  readonly status: Pick<VcsStatusResult, "isRepo"> | null | undefined;
+  /** The section's preview while it is read. */
+  readonly preview: { readonly isPending: boolean; readonly isFailed: boolean } | null;
+}): ReviewGitSectionState {
+  if (input.isAccessPending || input.preview?.isPending) return "loading";
+  if (input.preview?.isFailed) return "failed";
+  return input.canRead && input.status?.isRepo !== false ? "idle" : null;
 }
 
 interface PatchCheckState {

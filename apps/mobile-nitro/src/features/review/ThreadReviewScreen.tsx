@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
+import { reviewGitSectionState } from "@t3tools/client-runtime/state/review";
 import { reviewTurnDiffText } from "@t3tools/client-runtime/state/thread-repositories";
 import { buildCheckpointDiffTargets } from "@t3tools/client-runtime/state/threads";
 import {
@@ -60,8 +61,9 @@ import {
 import { type ReviewDiffHandle, ReviewDiffView } from "./ReviewDiffView.tsx";
 import {
   applyReviewDiffMetadata,
+  buildReviewGitSectionItems,
   buildReviewParsedDiff,
-  buildReviewSectionItems,
+  buildReviewTurnSectionItems,
   getReadyReviewCheckpoints,
   getReviewSectionIdForCheckpoint,
   type ReviewGitSectionKind,
@@ -80,6 +82,7 @@ function useGitPreview(
   cwd: string | null,
   sourceKind: ReviewGitSectionKind,
   status: VcsStatusResult | null,
+  metadataOnly = false,
 ) {
   const detail =
     sourceKind === "working-tree"
@@ -89,7 +92,10 @@ function useGitPreview(
     cwd === null
       ? null
       : revisionedQuery(
-          reviewEnvironment.diffPreview({ environmentId, input: { cwd, sourceKind } }),
+          reviewEnvironment.diffPreview({
+            environmentId,
+            input: { cwd, sourceKind, ...(metadataOnly ? { metadataOnly } : {}) },
+          }),
           null,
           detail === undefined ? {} : { detail },
         );
@@ -131,21 +137,19 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
     gitCwd === null ? null : vcsEnvironment.status({ environmentId, input: { cwd: gitCwd } }),
   );
   const status = statusResult === null ? null : AsyncResult.getOrElse(statusResult, () => null);
-  const workingTree = useGitPreview(environmentId, gitCwd, "working-tree", status);
-  const branch = useGitPreview(environmentId, gitCwd, "branch-range", status);
-  const previewFor = (kind: ReviewGitSectionKind) =>
-    kind === "working-tree" ? workingTree : branch;
-  const gitSections = [workingTree, branch].flatMap(
-    ({ result }) =>
-      AsyncResult.getOrElse(result ?? AsyncResult.initial(), () => null)?.sources ?? [],
-  );
-  const gitState = (kind: ReviewGitSectionKind) => {
-    if (access.isPending) return "loading" as const;
-    const { result } = previewFor(kind);
-    if (result === null) return null;
-    if (result._tag === "Failure") return "failed" as const;
-    return result._tag === "Initial" || result.waiting ? ("loading" as const) : null;
-  };
+  const gitState = (result: ReturnType<typeof useGitPreview>["result"]) =>
+    reviewGitSectionState({
+      isAccessPending: access.isPending,
+      canRead: gitCwd !== null,
+      status,
+      preview:
+        result === null
+          ? null
+          : {
+              isPending: result._tag === "Initial" || result.waiting,
+              isFailed: result._tag === "Failure",
+            },
+    });
 
   const checkpoints = useMemo(
     () =>
@@ -161,19 +165,51 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
       ? null
       : getReviewSectionIdForCheckpoint({ checkpointTurnCount: target.turnCount }),
   );
-  const baseSections = buildReviewSectionItems({
+  const turnSections = buildReviewTurnSectionItems({
     checkpoints,
-    gitSections,
     turnDiffById: {},
-    gitSectionStates: {
-      "working-tree": gitState("working-tree"),
-      "branch-range": gitState("branch-range"),
-    },
     rootName: projectName,
     resolve: m,
   });
+  type GitPreviewResult = ReturnType<typeof useGitPreview>["result"];
+  const gitSectionsWith = (workingTreeResult: GitPreviewResult, branchResult: GitPreviewResult) =>
+    buildReviewGitSectionItems({
+      gitSections: [workingTreeResult, branchResult].flatMap(
+        (result) =>
+          AsyncResult.getOrElse(result ?? AsyncResult.initial(), () => null)?.sources ?? [],
+      ),
+      gitSectionStates: {
+        "working-tree": gitState(workingTreeResult),
+        "branch-range": gitState(branchResult),
+      },
+      resolve: m,
+    });
   const defaultSection = useAtomValue(preferencesAtom, (p) => p.reviewDefaultSection);
-  const selectedId = resolveReviewSelectedSectionId(baseSections, storedSectionId, defaultSection);
+  // The selection resolves before any preview is read; a readable Git section is always listed.
+  const candidateSections = [...turnSections, ...gitSectionsWith(null, null)];
+  const selectedId = resolveReviewSelectedSectionId(
+    candidateSections,
+    storedSectionId,
+    defaultSection,
+  );
+  const selectedKind = candidateSections.find((item) => item.id === selectedId)?.kind;
+  const workingTree = useGitPreview(
+    environmentId,
+    selectedKind === "working-tree" ? gitCwd : null,
+    "working-tree",
+    status,
+  );
+  // Changes names the compared refs in the menu, so it is read without patches while hidden.
+  const branch = useGitPreview(
+    environmentId,
+    gitCwd,
+    "branch-range",
+    status,
+    selectedKind !== "branch-range",
+  );
+  const previewFor = (kind: ReviewGitSectionKind) =>
+    kind === "working-tree" ? workingTree : branch;
+  const baseSections = [...turnSections, ...gitSectionsWith(workingTree.result, branch.result)];
   const checkpoint =
     checkpoints.find((item) => getReviewSectionIdForCheckpoint(item) === selectedId) ?? null;
 
