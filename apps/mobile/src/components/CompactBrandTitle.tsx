@@ -1,5 +1,5 @@
 import { NATIVE_WORKSPACE_COLUMNS_SUPPORTED } from "../native/NativeWorkspaceColumns";
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 import Constants from "expo-constants";
 import { useGT } from "gt-react-native";
 import { useState } from "react";
@@ -13,7 +13,7 @@ import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
 // The phone app ships as TruHub: its mark, then its name.
-const WORDMARK_SUFFIX = INSTALL_IDENTITY.mobileProductName;
+const WORDMARK_SUFFIX = MOBILE_IDENTITY.productName;
 
 export function brandTitleOffset(): number {
   if (Platform.OS !== "ios") return 0;

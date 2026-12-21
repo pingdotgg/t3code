@@ -305,6 +305,8 @@ export interface DesktopUpdateState {
   trackMismatch?: { readonly buildChannel: DesktopUpdateChannel };
   /** A Work build's last check or download could not reach the Work channel, and why. */
   workFeedProblem?: WorkUpdateFeedProblem;
+  /** This app was renamed The Hub on new install ids; it updates only by installing The Hub. */
+  theHub?: { readonly version: string; readonly installing: boolean };
 }
 
 export interface DesktopUpdateReleaseNote {
@@ -351,6 +353,7 @@ export const DesktopUpdateStateSchema = Schema.Struct({
   channelBlockedByPolicy: Schema.optionalKey(Schema.Literal(true)),
   trackMismatch: Schema.optionalKey(Schema.Struct({ buildChannel: DesktopUpdateChannelSchema })),
   workFeedProblem: Schema.optionalKey(WorkUpdateFeedProblem),
+  theHub: Schema.optionalKey(Schema.Struct({ version: Schema.String, installing: Schema.Boolean })),
 });
 
 export const DesktopCliCommandStateSchema = Schema.Struct({

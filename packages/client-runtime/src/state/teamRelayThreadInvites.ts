@@ -19,7 +19,7 @@ export type ThreadInviteCardState =
   | { readonly kind: "owner" }
   /** Has access now. */
   | { readonly kind: "joined"; readonly groupId: string }
-  /** Asked to join; the owner's TruHub hasn't answered yet (it may be offline). */
+  /** Asked to join; the owner's copy of The Hub hasn't answered yet (it may be offline). */
   | { readonly kind: "pending" }
   | { readonly kind: "open" }
   | { readonly kind: "refused"; readonly reason: string | null }
@@ -101,7 +101,7 @@ export function threadInviteExpiryOptions(input: {
 }
 
 /**
- * Whether the thread's owner has TruHub running now: the newest host heartbeat seen live, else
+ * Whether the thread's owner has The Hub running now: the newest host heartbeat seen live, else
  * what the overview said.
  */
 export function threadHostOnline(input: {

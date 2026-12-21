@@ -29,7 +29,7 @@ export interface TeamRelayInviteHandlers {
   readonly onRevoke: (invite: TeamRelayThreadInvite) => void;
 }
 
-/** A TruHub thread invite, as the person looking may act on it. */
+/** An invite to a thread in The Hub, as the person looking may act on it. */
 export function TeamRelayInviteCard({
   message,
   invite,
@@ -77,7 +77,7 @@ export function TeamRelayInviteCard({
   return (
     <div
       role="group"
-      aria-label={gt`TruHub thread invite`}
+      aria-label={gt`The Hub thread invite`}
       data-invite-state={state.kind}
       className={cn(
         "mt-1 grid max-w-md gap-1.5 rounded-lg border bg-messaging-elevated p-3",
@@ -87,7 +87,7 @@ export function TeamRelayInviteCard({
       <div className="flex items-center gap-2">
         <MessagesSquareIcon aria-hidden className="size-4 shrink-0 text-messaging-muted" />
         <span className="min-w-0 flex-1 truncate font-medium text-sm">
-          {hidden || invite.title === undefined ? gt`TruHub thread` : invite.title}
+          {hidden || invite.title === undefined ? gt`The Hub thread` : invite.title}
         </span>
         {hidden ? null : (
           <Badge variant="outline" size="sm">
@@ -152,7 +152,7 @@ function InviteStatus({
     case "joined":
       return <T>You&apos;re in. It&apos;s under Messaging → Shared threads.</T>;
     case "pending":
-      return gt`Asked to join. ${{ owner }}'s TruHub lets you in when it's online.`;
+      return gt`Asked to join. ${{ owner }}'s The Hub lets you in when it's online.`;
     case "open":
       return expiry;
     case "refused":

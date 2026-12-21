@@ -54,6 +54,7 @@ import * as DesktopEnvironment from "./app/DesktopEnvironment.ts";
 import * as DesktopManagedPolicy from "./app/DesktopManagedPolicy.ts";
 import * as DesktopLifecycle from "./app/DesktopLifecycle.ts";
 import * as DesktopLinuxUrlHandler from "./app/DesktopLinuxUrlHandler.ts";
+import * as LegacyInstallMigration from "./app/LegacyInstallMigration.ts";
 import * as DesktopShutdown from "./app/DesktopShutdown.ts";
 import * as DesktopObservability from "./app/DesktopObservability.ts";
 import * as DesktopServerExposure from "./backend/DesktopServerExposure.ts";
@@ -71,6 +72,8 @@ import * as DesktopLegacyLocalStorage from "./app/DesktopLegacyLocalStorage.ts";
 import * as DesktopTelemetryPublisher from "./telemetry/DesktopTelemetryPublisher.ts";
 import * as DesktopRendererHistory from "./telemetry/DesktopRendererHistory.ts";
 import * as DesktopUpdatePolicy from "./updates/DesktopUpdatePolicy.ts";
+import * as DesktopTheHubBridge from "./updates/DesktopTheHubBridge.ts";
+import * as DesktopTheHubRelease from "./updates/DesktopTheHubRelease.ts";
 import * as DesktopUpdates from "./updates/DesktopUpdates.ts";
 import * as DesktopWorkUpdateFeed from "./updates/DesktopWorkUpdateFeed.ts";
 import * as BrowserImport from "./preview/BrowserImport/BrowserImport.ts";
@@ -93,6 +96,18 @@ if (process.argv.includes("--version")) {
     if (!(error instanceof Error) || !("code" in error) || error.code !== "EPIPE") throw error;
   }
   Electron.app.exit(0);
+}
+
+// Before anything resolves the home or profile, and synchronously, before Electron is ready.
+if (Electron.app.isPackaged && !process.env.T3CODE_HOME?.trim()) {
+  const migration = LegacyInstallMigration.migrateLegacyInstall(
+    LegacyInstallMigration.makeNodeMigrationHost({
+      homeDirectory: NodeOS.homedir(),
+      appDataDirectory: Electron.app.getPath("appData"),
+    }),
+    LegacyInstallMigration.parseMigrationArgs(process.argv),
+  );
+  if (migration.homeOverride !== undefined) process.env.T3CODE_HOME = migration.homeOverride;
 }
 
 const layerDesktopEnvironment = Layer.unwrap(
@@ -250,8 +265,10 @@ const layerDesktopApplication = Layer.mergeAll(
 ).pipe(
   Layer.provideMerge(DesktopCustomFrontend.layer),
   Layer.provideMerge(layerDesktopSnapShot),
+  Layer.provideMerge(DesktopTheHubBridge.layer),
   Layer.provideMerge(
     DesktopUpdates.layer.pipe(
+      Layer.provideMerge(DesktopTheHubRelease.layer),
       Layer.provide(DesktopUpdatePolicy.layer),
       Layer.provide(DesktopWorkUpdateFeed.layer),
       // The same layer as the foundation's, so the policy is still read once.

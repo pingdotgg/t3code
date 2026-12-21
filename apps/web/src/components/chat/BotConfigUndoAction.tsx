@@ -11,7 +11,7 @@ import { InlineButton } from "../ui/button";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 
-/** Undo on the notice a bot leaves when it changes TruHub for its owner. */
+/** Undo on the notice a bot leaves when it changes The Hub for its owner. */
 export function BotConfigUndoAction({
   environmentId,
   botId,
@@ -24,7 +24,7 @@ export function BotConfigUndoAction({
   const gt = useGT();
   const allowed = useAtomValue(botsEnvironment.undoConfigChange.permissionAtom(environmentId));
   const undo = useAtomCommand(botsEnvironment.undoConfigChange, {
-    label: "undo bot TruHub change",
+    label: "undo bot The Hub change",
     reportFailure: false,
   });
   const [state, setState] = useState<

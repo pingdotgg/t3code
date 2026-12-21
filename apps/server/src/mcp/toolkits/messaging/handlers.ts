@@ -38,19 +38,19 @@ const messagingFailure = (error: TeamRelayError) => {
     case "disabled":
     case "not-configured":
       return denied(
-        `TruHub Messaging is not set up on this server, so nothing was sent or read. Ask the user to sign in under Messaging in TruHub first. (${error.detail})`,
+        `The Hub Messaging is not set up on this server, so nothing was sent or read. Ask the user to sign in under Messaging in The Hub first. (${error.detail})`,
       );
     case "refused":
       return error.status === 401 || error.status === 403
         ? denied(
-            `This server is not signed in to TruHub Messaging, or its sign-in was refused. Ask the user to sign in under Messaging in TruHub. (${error.detail})`,
+            `This server is not signed in to The Hub Messaging, or its sign-in was refused. Ask the user to sign in under Messaging in The Hub. (${error.detail})`,
           )
-        : invalid(`TruHub Messaging refused this: ${error.detail}`);
+        : invalid(`The Hub Messaging refused this: ${error.detail}`);
     case "unreachable":
     case "failed":
       return new OrchestratorMcpFailure({
         code: "orchestration_error",
-        message: `TruHub Messaging could not be reached: ${error.detail}`,
+        message: `The Hub Messaging could not be reached: ${error.detail}`,
       });
   }
 };
@@ -75,7 +75,7 @@ const refuseBotThreads = Effect.fn("Messaging.refuseBotThreads")(function* (tool
           );
   if (scope.capabilities.has("bot") || bot !== undefined) {
     return yield* denied(
-      `${tool} acts as the user in TruHub Messaging, which bots cannot do. A bot messages people through its own Messaging identity.`,
+      `${tool} acts as the user in The Hub Messaging, which bots cannot do. A bot messages people through its own Messaging identity.`,
     );
   }
   return scope;
@@ -249,7 +249,7 @@ export const layer = McpToolAccess.toLayer(MessagingToolkit, {
         if (!("groupId" in opened)) {
           return yield* new OrchestratorMcpFailure({
             code: "orchestration_error",
-            message: "TruHub Messaging did not open a DM.",
+            message: "The Hub Messaging did not open a DM.",
           });
         }
         groupId = opened.groupId;

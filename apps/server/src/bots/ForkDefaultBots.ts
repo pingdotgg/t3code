@@ -1,4 +1,4 @@
-// TruHub ships a Chief of Staff bot that builds the rest of the fleet. It is created once, when
+// The Hub ships a Chief of Staff bot that builds the rest of the fleet. It is created once, when
 // bots are on and a Claude provider is ready and authenticated; the marker row keeps a deleted
 // Chief of Staff deleted.
 import {

@@ -4,16 +4,16 @@ Let your agents use your Mac like a person at the keyboard. They look at the scr
 
 ## Turn it on
 
-Tandem lets your agents see and use your Mac. It is in beta and works in the TruHub desktop app on a Mac.
+Tandem lets your agents see and use your Mac. It is in beta and works in The Hub desktop app on a Mac.
 
-1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for TruHub, then restart TruHub.
+1. In **System Settings → Privacy & Security**, allow **Screen & System Audio Recording** and **Accessibility** for The Hub, then restart The Hub.
 2. Check **Settings → Labs → Tandem**. It's on by default, and you can turn it off there at any time.
 
 Then ask an agent in one of your threads to do something on your Mac, such as "open TextEdit and write a shopping list", or "show me where the export button is".
 
 ## Ask from the pill
 
-Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of TruHub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
+Press **Option-Space** (or hold Control and press Shift twice), anywhere on your Mac, to open Tandem's pill, then type what you want and press Return (Shift-Return adds a line; Up and Down recall past prompts). You can also open it from the pointer button at the bottom of The Hub's sidebar, from the command palette ("Ask Tandem"), or from Tandem's icon in the menu bar.
 
 - **One conversation while it's open:** your first request starts a new thread with your default model, and every request after it goes to that same thread. Close the pill (its × or Escape) to finish; the next time you open it starts a new thread. Tandem's threads run in the background: they're kept in a Tandem group under Snoozed, so they don't notify you when the agent finishes.
 - **An agent is working:** your request goes to that agent straight away and stops what it was doing on screen, so you can steer it ("no, the blue one").

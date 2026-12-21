@@ -11,7 +11,7 @@ export const INVITE_LEVEL_LABELS = {
 export const INVITE_LEVEL_DETAILS = {
   view: msg`Read the thread and its agent's work.`,
   comment: msg`Read the thread and comment on it.`,
-  prompt: msg`Comment and send its agent prompts. The agent runs in your TruHub, on your plan.`,
+  prompt: msg`Comment and send its agent prompts. The agent runs in your copy of The Hub, on your plan.`,
 } as const satisfies Record<TeamRelayThreadInviteLevel, unknown>;
 
 /** Seconds as the expiry menu names them. */

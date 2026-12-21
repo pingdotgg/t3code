@@ -1,4 +1,4 @@
-import { INSTALL_IDENTITY } from "./installIdentity.ts";
+import { LEGACY_INSTALL_IDENTITY } from "./installIdentity.ts";
 import { isLoopbackHost } from "./preview.ts";
 
 export function providerAuthReturnUrl(value: string | undefined): string | undefined {
@@ -6,9 +6,11 @@ export function providerAuthReturnUrl(value: string | undefined): string | undef
   try {
     const url = new URL(value);
     const desktop =
-      [`${INSTALL_IDENTITY.urlScheme}:`, `${INSTALL_IDENTITY.devUrlScheme}:`].includes(
-        url.protocol,
-      ) && url.host === "app";
+      // The desktop page keeps its legacy origin.
+      [
+        `${LEGACY_INSTALL_IDENTITY.urlScheme}:`,
+        `${LEGACY_INSTALL_IDENTITY.devUrlScheme}:`,
+      ].includes(url.protocol) && url.host === "app";
     const web =
       ["http:", "https:"].includes(url.protocol) &&
       (isLoopbackHost(url.hostname) || url.origin === "https://app.t3.codes");

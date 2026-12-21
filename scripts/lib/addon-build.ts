@@ -35,7 +35,7 @@ const HOST_NAMESPACE = "truhub-addon-host";
 
 /**
  * Packages only the host may provide. An add-on that imports one outside the allowlist would load
- * a second copy, so the build fails instead (the allowlist needs a TruHub release to grow).
+ * a second copy, so the build fails instead (the allowlist needs a release of The Hub to grow).
  */
 const HOST_ONLY_PACKAGE = /^(?:effect|react|react-dom|scheduler|@t3tools\/[^/]+)(?:\/|$)/u;
 
@@ -75,7 +75,7 @@ const hostModulesPlugin = (surface: AddonSurface) => {
             errors: [
               {
                 text:
-                  `"${args.path}" is provided by TruHub only through the add-on allowlist ` +
+                  `"${args.path}" is provided by The Hub only through the add-on allowlist ` +
                   "(ADDON_HOST_MODULES), and it is not on it.",
               },
             ],
@@ -89,7 +89,7 @@ const hostModulesPlugin = (surface: AddonSurface) => {
           `const modules = globalThis[Symbol.for(${JSON.stringify(ADDON_HOST_MODULES_KEY)})];`,
           `const module_ = modules && modules.get(${JSON.stringify(args.path)});`,
           `if (module_ === undefined) throw new Error(${JSON.stringify(
-            `TruHub does not provide ${args.path} to add-ons.`,
+            `The Hub does not provide ${args.path} to add-ons.`,
           )});`,
           "module.exports = module_;",
         ].join("\n"),
@@ -198,9 +198,9 @@ export interface BuildAddonOptions {
   readonly outDir: string;
   /** The extension's id, as its contracts declare it. */
   readonly id: string;
-  /** The TruHub version this add-on is built for; it loads into that version only. */
+  /** The Hub version this add-on is built for; it loads into that version only. */
   readonly truhubVersion: string;
-  /** This build of the add-on; defaults to the TruHub version. */
+  /** This build of the add-on; defaults to The Hub version. */
   readonly addonVersion?: string;
 }
 

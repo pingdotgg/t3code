@@ -1,7 +1,7 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
-// What each change a bot made to TruHub replaced, so its owner can undo it. Values are stored as
+// What each change a bot made to The Hub replaced, so its owner can undo it. Values are stored as
 // clients see them: secrets only as set or unset.
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;

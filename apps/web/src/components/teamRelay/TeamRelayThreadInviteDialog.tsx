@@ -52,7 +52,7 @@ import { threadPickerSections, type PickerProject } from "./teamRelayThreadPicke
 const NOTE_MAX = 500;
 
 /**
- * Invites people to one of this person's TruHub threads: pick the thread (from Messaging) or the
+ * Invites people to one of this person's threads in The Hub: pick the thread (from Messaging) or the
  * conversation (from Code), then who, what they may do and for how long. Sending posts the invite
  * in the conversation; each invitee joins from its card.
  */
@@ -117,7 +117,7 @@ export function TeamRelayThreadInviteDialog({
       <DialogPopup className="max-w-lg">
         <DialogHeader>
           <DialogTitle>
-            {step === "conversation" ? <T>Share to Messaging</T> : <T>Invite to TruHub thread</T>}
+            {step === "conversation" ? <T>Share to Messaging</T> : <T>Invite to The Hub thread</T>}
           </DialogTitle>
           <DialogDescription>
             {step === "thread"

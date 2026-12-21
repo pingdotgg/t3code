@@ -1506,7 +1506,7 @@ const make = Effect.gen(function* () {
       case "restoreChannel":
       case "pin":
       case "fetchAround":
-        return yield* refused("This server can't do that yet. Update TruHub and try again.");
+        return yield* refused("This server can't do that yet. Update The Hub and try again.");
     }
   });
 

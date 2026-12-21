@@ -2396,7 +2396,7 @@ it.layer(SqlitePersistence.layerMemory)("BotService", (it) => {
   );
 
   it.effect(
-    "gives a new bot the ability to configure TruHub, and offers it once to older bots",
+    "gives a new bot the ability to configure The Hub, and offers it once to older bots",
     () =>
       Effect.gen(function* () {
         const world = yield* makeWorld;

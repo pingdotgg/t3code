@@ -26,7 +26,7 @@ const failure = Schema.Union([DesktopControlError, OrchestratorMcpFailure]);
 
 export const DesktopObserveTool = Tool.make("desktop_observe", {
   description:
-    "Screenshot one display of the user's Mac (the machine TruHub's server runs on), with the front app, the pointer, every display's size and every ink mark still on screen. The screenshot shows your own cursor and ink too. Call before desktop_act and again after it to check the result. Coordinates for desktop_act are this screenshot's pixels.",
+    "Screenshot one display of the user's Mac (the machine The Hub's server runs on), with the front app, the pointer, every display's size and every ink mark still on screen. The screenshot shows your own cursor and ink too. Call before desktop_act and again after it to check the result. Coordinates for desktop_act are this screenshot's pixels.",
   parameters: DesktopObserveInput,
   success: DesktopObserveResult,
   failure,

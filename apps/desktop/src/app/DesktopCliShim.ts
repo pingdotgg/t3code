@@ -2,7 +2,7 @@ import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
-import { INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
+import { INSTALL_IDENTITY, LEGACY_INSTALL_IDENTITY } from "@t3tools/shared/installIdentity";
 import * as Random from "effect/Random";
 
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
@@ -12,6 +12,8 @@ import { makeComponentLogger } from "./DesktopObservability.ts";
 const { logInfo, logWarning } = makeComponentLogger("desktop-cli-shim");
 
 export const MARKER = `Written by ${INSTALL_IDENTITY.productName}: runs the desktop app's bundled ${INSTALL_IDENTITY.cliBinName} CLI.`;
+// In every launcher a desktop app wrote, under any of this fork's names.
+const LEGACY_MARKER = "runs the desktop app's bundled";
 
 const SERVER_ENTRY = "apps/server/dist/bin.mjs";
 
@@ -203,6 +205,25 @@ export const install = Effect.gen(function* () {
       yield* fs.writeFileString(staging, content, { mode: 0o755 });
       yield* fs.rename(staging, shimPath);
       yield* logInfo("installed t3 launcher", { shimPath });
+    }
+    // The old app's own trucode launcher runs this app instead for one release cycle.
+    const legacyShimPath = path.join(
+      path.dirname(shimPath),
+      windows ? `${LEGACY_INSTALL_IDENTITY.cliBinName}.cmd` : LEGACY_INSTALL_IDENTITY.cliBinName,
+    );
+    const legacy = yield* fs.readFileString(legacyShimPath).pipe(Effect.option);
+    if (Option.isSome(legacy) && legacy.value.includes(LEGACY_MARKER)) {
+      const legacyContent = renderCliShim({
+        target,
+        shimPath: legacyShimPath,
+        t3Home: environment.baseDir,
+      });
+      if (legacy.value !== legacyContent) {
+        const staging = `${legacyShimPath}.${process.pid}.${yield* Random.nextIntBetween(0, 0xffffff)}.tmp`;
+        yield* fs.writeFileString(staging, legacyContent, { mode: 0o755 });
+        yield* fs.rename(staging, legacyShimPath);
+        yield* logInfo("updated legacy t3 launcher", { shimPath: legacyShimPath });
+      }
     }
     return Option.some(shimPath);
   }).pipe(

@@ -19,7 +19,7 @@ const { CancellationToken } = NodeModule.createRequire(
 
 const FEED = "https://trusphere.example.test/api/v1/trucode/updates/work/";
 const SIGNED =
-  "https://storage.googleapis.com/work-bucket/work/0.3.3/TruHub.zip?X-Goog-Signature=x";
+  "https://storage.googleapis.com/work-bucket/work/0.3.3/TheHub.zip?X-Goog-Signature=x";
 const RELEASE = "release bytes";
 const AUTHORIZATION = "Bearer feed-token";
 
@@ -88,7 +88,7 @@ describe("electron-updater on the Work channel's redirect", () => {
     try {
       const { executor, sent, next } = recordingExecutor();
       const first = next();
-      const result = executor.download(new URL(`${FEED}TruHub.zip`), NodePath.join(dir, "u.zip"), {
+      const result = executor.download(new URL(`${FEED}TheHub.zip`), NodePath.join(dir, "u.zip"), {
         headers: { Authorization: AUTHORIZATION },
         cancellationToken: new CancellationToken(),
         sha512: NodeCrypto.createHash("sha512").update(RELEASE).digest("base64"),
@@ -115,7 +115,7 @@ describe("electron-updater on the Work channel's redirect", () => {
   });
 
   it("keeps the token on a redirect within the feed's own origin", async () => {
-    const sent = await download(`${FEED}0.3.3/TruHub.zip`);
+    const sent = await download(`${FEED}0.3.3/TheHub.zip`);
     expect(authorizationOf(sent[1]!.headers)).toBe(AUTHORIZATION);
   });
 

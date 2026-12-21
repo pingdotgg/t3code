@@ -2048,7 +2048,7 @@ const OrchestrationV2McpSignIn = Schema.Struct({
   requested: Schema.optionalKey(Schema.Literal(true)),
 });
 
-/** A change a bot made in TruHub for its owner, which the owner can undo from the notice. */
+/** A change a bot made in The Hub for its owner, which the owner can undo from the notice. */
 const OrchestrationV2BotConfigChange = Schema.Struct({
   botId: Schema.String,
   changeId: Schema.String,

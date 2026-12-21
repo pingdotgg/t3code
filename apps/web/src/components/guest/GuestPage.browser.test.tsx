@@ -202,7 +202,7 @@ function visit(path: string): Disposable {
   };
 }
 
-/** The test opens a successful command, which TruHub's default settings hide. */
+/** The test opens a successful command, which The Hub's default settings hide. */
 function showEveryToolCall(): Disposable {
   __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, toolCallVisibility: "showAll" });
   return { [Symbol.dispose]: () => __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS) };

@@ -54,7 +54,7 @@ export const NEVER_FOR_BOTS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * What a Personal bot with `configureTruHub` may use to change TruHub for its owner, and only on
+ * What a Personal bot with `configureTruHub` may use to change The Hub for its owner, and only on
  * the owner's own turns and routines: another person's turn drops the ability
  * (`botTurnToolPolicy`), and each handler and the MCP fence check the owner's turn again.
  */
@@ -270,7 +270,7 @@ function turnPolicyFor(
   input: { readonly ownerTurn: boolean; readonly operator?: boolean },
 ): BotToolPolicy {
   if (input.ownerTurn) return policy;
-  // Configuring TruHub is for the owner alone, whatever the bot's allow list says.
+  // Configuring The Hub is for the owner alone, whatever the bot's allow list says.
   const { configureTruHub: _ownerOnly, ...rest } = policy;
   const shared = policy.configureTruHub === undefined ? policy : rest;
   if (!policy.allow.includes(BOT_FULL_ACCESS_GLOB)) return shared;

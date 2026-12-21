@@ -244,6 +244,12 @@ function AboutVersionSection() {
     const bridge = window.desktopBridge;
     if (!bridge) return;
 
+    // The desktop asks to install The Hub when it sees this check.
+    if (updateState?.theHub) {
+      void bridge.checkForUpdate();
+      return;
+    }
+
     const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
 
     if (action === "download") {
@@ -292,17 +298,19 @@ function AboutVersionSection() {
       });
   };
 
+  const theHub = updateState?.theHub;
   const action = updateState ? resolveDesktopUpdateButtonAction(updateState) : "none";
   const disabledReason = getDesktopUpdateDisabledReason(updateState, updatesDenial, messages);
   const workUpdatesDescription = useWorkUpdatesDescription(updateState);
   const buttonTooltip =
-    action === "none" && disabledReason !== null
+    theHub || (action === "none" && disabledReason !== null)
       ? null
       : updateState
         ? getDesktopUpdateButtonTooltip(updateState, messages)
         : null;
-  const buttonDisabled =
-    action === "none"
+  const buttonDisabled = theHub
+    ? theHub.installing
+    : action === "none"
       ? !canCheckForUpdate(updateState)
       : isDesktopUpdateButtonDisabled(updateState);
 
@@ -313,30 +321,34 @@ function AboutVersionSection() {
     // Off its track, "up to date" only means no switch is pending; Review moves it.
     ...(appOffTrack ? {} : { "up-to-date": gt`Up to Date` }),
   };
-  const buttonLabel =
-    actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`;
-  const description =
-    updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
-      <>
-        {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
-        {messages(manualUpdateGuidance)}{" "}
-        <Button
-          size="xs"
-          variant="link"
-          onClick={() =>
-            void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
-          }
-        >
-          <T>Open downloads</T>
-        </Button>
-      </>
-    ) : updateState?.enabled === false && disabledReason === null ? (
-      messages(manualUpdateGuidance)
-    ) : action === "download" || action === "install" ? (
-      gt`Update available.`
-    ) : (
-      (disabledReason ?? workUpdatesDescription ?? gt`Current version of the application.`)
-    );
+  const buttonLabel = theHub
+    ? theHub.installing
+      ? gt`Installing…`
+      : gt`Install The Hub`
+    : (actionLabel[action] ?? statusLabel[updateState?.status ?? ""] ?? gt`Check for Updates`);
+  const description = theHub ? (
+    gt`TruHub is now The Hub. Install it to keep getting updates; your threads, settings and sign-ins move over.`
+  ) : updateState?.status === "manual" && updateState.availableVersion && !updatesDenial ? (
+    <>
+      {gt`Update ${{ version: updateState.availableVersion }} available`}.{" "}
+      {messages(manualUpdateGuidance)}{" "}
+      <Button
+        size="xs"
+        variant="link"
+        onClick={() =>
+          void ensureLocalApi().shell.openExternal(desktopDownloadPage(updateState.channel))
+        }
+      >
+        <T>Open downloads</T>
+      </Button>
+    </>
+  ) : updateState?.enabled === false && disabledReason === null ? (
+    messages(manualUpdateGuidance)
+  ) : action === "download" || action === "install" ? (
+    gt`Update available.`
+  ) : (
+    (disabledReason ?? workUpdatesDescription ?? gt`Current version of the application.`)
+  );
 
   return (
     <>

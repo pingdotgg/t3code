@@ -44,6 +44,7 @@ import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
+import * as DesktopTheHubRelease from "./DesktopTheHubRelease.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import * as DesktopWorkUpdateFeed from "./DesktopWorkUpdateFeed.ts";
 import {
@@ -249,6 +250,7 @@ export class DesktopUpdates extends Context.Service<
     readonly installPrepared: (
       expectedVersion: string,
     ) => Effect.Effect<DesktopPreparedUpdateInstallResult>;
+    readonly setTheHubInstalling: (installing: boolean) => Effect.Effect<void>;
   }
 >()("@t3tools/desktop/updates/DesktopUpdates") {}
 
@@ -434,6 +436,7 @@ export const make = Effect.gen(function* () {
   const desktopSettings = yield* DesktopAppSettings.DesktopAppSettings;
   const policy = yield* DesktopUpdatePolicy.DesktopUpdatePolicy;
   const workFeed = yield* DesktopWorkUpdateFeed.DesktopWorkUpdateFeed;
+  const theHubRelease = yield* DesktopTheHubRelease.DesktopTheHubRelease;
   // Any user can set the mock flag, so it never replaces an administrator's update source.
   const mockUpdates = config.mockUpdates && policy.message === null;
   // A Work build never reads app-update.yml's feed or an administrator's mirror: both serve
@@ -747,6 +750,21 @@ export const make = Effect.gen(function* () {
     }
 
     const check = Effect.gen(function* () {
+      // The Hub's builds can't install over this app, so DesktopTheHubBridge offers it instead.
+      const theHub = yield* theHubRelease.latest;
+      if (Option.isSome(theHub)) {
+        const checkedAt = yield* currentIsoTimestamp;
+        yield* Ref.set(lastCheckFailedRef, false);
+        yield* updateState((current) => ({
+          ...reduceDesktopUpdateStateOnNoUpdate(current, checkedAt),
+          theHub: {
+            version: theHub.value.version,
+            installing: current.theHub?.installing ?? false,
+          },
+        }));
+        yield* logUpdaterInfo("skipping update check: The Hub is released", { reason });
+        return true;
+      }
       // An offer stays on screen while re-checking, so finding it again changes nothing.
       if (!isOffered(state)) {
         yield* setState(reduceDesktopUpdateStateOnCheckStart(state, yield* currentIsoTimestamp));
@@ -1888,6 +1906,11 @@ export const make = Effect.gen(function* () {
     ),
     installPrepared: Effect.fn("DesktopUpdates.installPrepared")(function (expectedVersion) {
       return installWithExpectedVersion(expectedVersion);
+    }),
+    setTheHubInstalling: Effect.fn("DesktopUpdates.setTheHubInstalling")(function* (installing) {
+      yield* updateState((state) =>
+        state.theHub === undefined ? state : { ...state, theHub: { ...state.theHub, installing } },
+      );
     }),
   });
 });

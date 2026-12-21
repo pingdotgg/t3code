@@ -81,7 +81,7 @@ export async function verifyWebAddon(
 ): Promise<AddonManifest> {
   if (publicKey === "") throw new Error("This build has no add-on key.");
   if (advertised.truhubVersion !== appVersion) {
-    throw new Error(`The add-on is for TruHub ${advertised.truhubVersion}, not ${appVersion}.`);
+    throw new Error(`The add-on is for The Hub ${advertised.truhubVersion}, not ${appVersion}.`);
   }
   const checked = await verifyAddonWebFiles({
     manifestSha256: advertised.manifestSha256,

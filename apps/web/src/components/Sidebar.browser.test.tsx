@@ -63,7 +63,7 @@ import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
 import { SidebarProvider } from "./ui/sidebar";
 
-// These tests are about the classic sidebar, which TruHub's defaults replace with the boring one.
+// These tests are about the classic sidebar, which The Hub's defaults replace with the boring one.
 const CLASSIC_SIDEBAR_SETTINGS = { ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: false };
 vi.mock(import("../state/olderSettledShelf"), async (original) => {
   const actual = await original();
