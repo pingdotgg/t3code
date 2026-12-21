@@ -1,5 +1,5 @@
 import {
-  matchesEnvironment,
+  selectedIds,
   type EnvironmentFilter,
 } from "@t3tools/client-runtime/state/thread-list-environments";
 import { orderPinnedEnvironmentsFirst } from "@t3tools/client-runtime/state/presentation";
@@ -85,9 +85,7 @@ export function buildHomeListFilterMenuItems(
           id: `environment:${environment.environmentId}`,
           title: environment.label,
           icon: environment.icon,
-          selected:
-            props.selectedEnvironmentId !== null &&
-            matchesEnvironment(props.selectedEnvironmentId, environment.environmentId),
+          selected: selectedIds(props.selectedEnvironmentId).includes(environment.environmentId),
           onPress: () => props.onEnvironmentChange(environment.environmentId),
         })),
       ],

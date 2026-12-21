@@ -11,11 +11,30 @@ import { Atom } from "effect/reactivity";
 export type EnvironmentFilter = EnvironmentId | readonly EnvironmentId[] | null;
 
 export function matchesEnvironment(filter: EnvironmentFilter, id: EnvironmentId) {
-  return filter === null || (typeof filter === "string" ? filter === id : filter.includes(id));
+  return (
+    filter === null ||
+    filter.length === 0 ||
+    (typeof filter === "string" ? filter === id : filter.includes(id))
+  );
 }
 
 export function selectedIds(filter: EnvironmentFilter) {
-  return typeof filter === "string" ? [filter] : filter;
+  return typeof filter === "string" ? [filter] : (filter ?? []);
+}
+
+export function connectedMatchingEnvironmentIds(
+  environments: readonly {
+    readonly environmentId: EnvironmentId;
+    readonly connectionState: string;
+  }[],
+  filter: EnvironmentFilter,
+) {
+  return environments
+    .filter(
+      (item) =>
+        item.connectionState === "connected" && matchesEnvironment(filter, item.environmentId),
+    )
+    .map((item) => item.environmentId);
 }
 
 function selection(ids: readonly EnvironmentId[]): EnvironmentFilter {
@@ -27,7 +46,7 @@ export function availableEnvironmentFilter(
   available: ReadonlySet<EnvironmentId>,
 ) {
   const ids = selectedIds(filter);
-  return ids === null || ids.every((id) => available.has(id))
+  return ids.length > 0 && ids.every((id) => available.has(id))
     ? filter
     : selection(ids.filter((id) => available.has(id)));
 }
@@ -37,7 +56,7 @@ export function toggleEnvironment(
   id: EnvironmentId | null,
 ): EnvironmentFilter {
   if (id === null) return null;
-  const ids = selectedIds(filter) ?? [];
+  const ids = selectedIds(filter);
   return selection(ids.includes(id) ? ids.filter((item) => item !== id) : [...ids, id]);
 }
 

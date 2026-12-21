@@ -1,5 +1,5 @@
 import {
-  matchesEnvironment,
+  selectedIds,
   type EnvironmentFilter,
 } from "@t3tools/client-runtime/state/thread-list-environments";
 import { useGT } from "gt-react-native";
@@ -28,10 +28,8 @@ export function ThreadListFilters(props: {
 }) {
   const gt = useGT();
   const { themeAppearance } = useAppearancePreferences();
-  const selectedEnvironments = props.environments.filter(
-    (environment) =>
-      props.selectedEnvironmentId !== null &&
-      matchesEnvironment(props.selectedEnvironmentId, environment.environmentId),
+  const selectedEnvironments = props.environments.filter((environment) =>
+    selectedIds(props.selectedEnvironmentId).includes(environment.environmentId),
   );
   const selectedProject = props.projects.find(
     (project) => project.key === props.selectedProjectKey,
@@ -45,7 +43,9 @@ export function ThreadListFilters(props: {
     >
       <ListFilterMenu
         label={selectedEnvironments.map((item) => item.label).join(", ") || gt`All environments`}
-        selectionIcon={selectedEnvironments[0]?.icon}
+        selectionIcon={
+          selectedEnvironments.length === 1 ? selectedEnvironments[0]?.icon : undefined
+        }
         accessibilityLabel={gt`Filter threads by environment`}
         active={selectedEnvironments.length > 0}
         actions={[
@@ -58,6 +58,7 @@ export function ThreadListFilters(props: {
             id: JSON.stringify(environment.environmentId),
             title: environment.label,
             image: environment.icon,
+            attributes: { keepsMenuPresented: true },
             state: selectedEnvironments.includes(environment) ? ("on" as const) : ("off" as const),
           })),
         ]}

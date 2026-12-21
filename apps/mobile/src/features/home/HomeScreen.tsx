@@ -1,5 +1,5 @@
 import {
-  matchesEnvironment,
+  connectedMatchingEnvironmentIds,
   selectedIds,
   type EnvironmentFilter,
 } from "@t3tools/client-runtime/state/thread-list-environments";
@@ -312,13 +312,10 @@ export function HomeScreen(props: HomeScreenProps) {
     24,
     workspace?.bottomClearance ?? 0,
   );
-  const searchEnvironmentIds = props.environments
-    .filter(
-      (environment) =>
-        environment.connectionState === "connected" &&
-        matchesEnvironment(props.selectedEnvironmentId, environment.environmentId),
-    )
-    .map((environment) => environment.environmentId);
+  const searchEnvironmentIds = connectedMatchingEnvironmentIds(
+    props.environments,
+    props.selectedEnvironmentId,
+  );
   const handleSwipeableWillOpen = (methods: SwipeableMethods) => {
     if (openSwipeableRef.current !== methods) {
       openSwipeableRef.current?.close();
@@ -917,12 +914,9 @@ export function HomeScreen(props: HomeScreenProps) {
   useLayoutEffect(() => {
     return holdsLaunchSplash ? holdLaunchSplashForHomeRows() : undefined;
   }, [holdsLaunchSplash]);
-  const selectedEnvironmentLabel =
-    props.selectedEnvironmentId === null
-      ? null
-      : selectedIds(props.selectedEnvironmentId)
-          ?.map((id) => environmentLabelsById.get(id) ?? "this environment")
-          .join(", ");
+  const selectedEnvironmentLabel = selectedIds(props.selectedEnvironmentId)
+    .map((id) => environmentLabelsById.get(id) ?? "this environment")
+    .join(", ");
   const discovering = useAtomValue(
     relayEnvironmentDiscovery.stateValueAtom,
     (state) => !props.catalogState.hasConnections && state.refreshing,

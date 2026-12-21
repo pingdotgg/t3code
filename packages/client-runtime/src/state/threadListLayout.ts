@@ -1,4 +1,3 @@
-import { type EnvironmentFilter } from "./threadListEnvironments.ts";
 // oxlint-disable effecttsgo/global-date -- list rows read the wall clock for labels and snooze menus.
 import {
   threadGroupRows,
@@ -1248,7 +1247,7 @@ const NO_CONTENT_ONLY_KEYS: ReadonlySet<string> = new Set();
 export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly environmentId: EnvironmentFilter;
+  readonly environmentId: EnvironmentId | null;
   readonly projectRefs?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;

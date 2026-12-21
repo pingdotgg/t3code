@@ -35,9 +35,11 @@ function defaultHomeListOptions(filters?: ThreadListFilters): HomeListOptions {
   };
 }
 
+type Update = (current: HomeListOptions) => Partial<HomeListOptions>;
+
 interface HomeListOptionsContextValue {
   readonly options: HomeListOptions;
-  readonly updateOptions: (patch: Partial<HomeListOptions>) => void;
+  readonly updateOptions: (patch: Update) => void;
   readonly projectGroupingMode: SidebarProjectGroupingMode;
 }
 
@@ -57,9 +59,9 @@ export function HomeListOptionsProvider({
   const savePreferences = useAtomCommand(saveMobilePreferences);
   // Only the scope persists; the sort order is per session. Updates read the
   // registry, so several in one event each build on the last and save it.
-  const updateOptions = (patch: Partial<HomeListOptions>) => {
+  const updateOptions = (patch: Update) => {
     const current = registry.get(optionsAtom);
-    const next = { ...current, ...patch };
+    const next = { ...current, ...patch(current) };
     registry.set(optionsAtom, next);
     if (
       next.selectedEnvironmentId !== current.selectedEnvironmentId ||
@@ -83,7 +85,7 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   const options = shared?.options ?? localOptions;
   const updateOptions =
     shared?.updateOptions ??
-    ((patch: Partial<HomeListOptions>) => setLocalOptions((current) => ({ ...current, ...patch })));
+    ((patch: Update) => setLocalOptions((current) => ({ ...current, ...patch(current) })));
   const selectedEnvironmentId = availableEnvironmentFilter(
     options.selectedEnvironmentId,
     availableEnvironmentIds,
@@ -98,13 +100,18 @@ export function useHomeListOptions(availableEnvironmentIds: ReadonlySet<Environm
   };
 
   const setSelectedEnvironmentId = (value: EnvironmentId | null) => {
-    updateOptions({ selectedEnvironmentId: toggleEnvironment(selectedEnvironmentId, value) });
+    updateOptions((current) => ({
+      selectedEnvironmentId: toggleEnvironment(
+        availableEnvironmentFilter(current.selectedEnvironmentId, availableEnvironmentIds),
+        value,
+      ),
+    }));
   };
   const setSelectedProjectKey = (value: string | null) => {
-    updateOptions({ selectedProjectKey: value });
+    updateOptions(() => ({ selectedProjectKey: value }));
   };
   const setProjectSortOrder = (value: HomeProjectSortOrder) => {
-    updateOptions({ projectSortOrder: value });
+    updateOptions(() => ({ projectSortOrder: value }));
   };
   return {
     options: resolvedOptions,

@@ -1,4 +1,3 @@
-import { type EnvironmentFilter } from "@t3tools/client-runtime/state/thread-list-environments";
 import {
   adjacentGroupMembers,
   threadGroupIcons,
@@ -662,7 +661,7 @@ const sortSettledThreadsReusingLast = createMemoizedSettledThreadSorter<Environm
 export function buildThreadListItems(input: {
   readonly pendingOrder?: PendingThreadOrder | null;
   readonly threads: ReadonlyArray<EnvironmentThreadShell>;
-  readonly environmentId: EnvironmentFilter;
+  readonly environmentId: EnvironmentId | null;
   readonly projectRefs?: ReadonlyArray<{
     readonly environmentId: EnvironmentId;
     readonly projectId: ProjectId;

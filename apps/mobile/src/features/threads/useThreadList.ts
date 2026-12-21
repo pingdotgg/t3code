@@ -278,7 +278,10 @@ export function useThreadList(input: {
   const scopes = useMemo(
     () =>
       resolveOlderSettledScopes({
-        environmentIds: selectedIds(input.environmentId) ?? [...input.settlementEnvironmentIds],
+        environmentIds:
+          input.environmentId === null
+            ? [...input.settlementEnvironmentIds]
+            : selectedIds(input.environmentId),
         projectRefs: input.projectRefs,
       }),
     [input.environmentId, input.projectRefs, input.settlementEnvironmentIds],
@@ -294,8 +297,12 @@ export function useThreadList(input: {
     () =>
       buildThreadListItems({
         pendingOrder: input.pendingOrder,
-        threads: threads.filter((thread) => thread.archivedAt === null),
-        environmentId: input.environmentId,
+        threads: threads.filter(
+          (thread) =>
+            thread.archivedAt === null &&
+            matchesEnvironment(input.environmentId, thread.environmentId),
+        ),
+        environmentId: null,
         projectRefs: input.projectRefs,
         searchQuery: input.searchQuery,
         matchedThreadKeys: new Set(input.searchMatches.keys()),

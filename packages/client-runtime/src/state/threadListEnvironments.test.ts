@@ -3,7 +3,26 @@ import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 import { Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "vite-plus/test";
 
-import { createThreadListEnvironmentsAtom } from "./threadListEnvironments.ts";
+import {
+  createThreadListEnvironmentsAtom,
+  toggleEnvironment,
+  availableEnvironmentFilter,
+  matchesEnvironment,
+} from "./threadListEnvironments.ts";
+
+it("shows two selected machines and restores all when the last one is cleared", () => {
+  const a = EnvironmentId.make("a");
+  const b = EnvironmentId.make("b");
+  const c = EnvironmentId.make("c");
+  const filter = toggleEnvironment(a, b);
+  expect([a, b, c].filter((id) => matchesEnvironment(filter, id))).toEqual([a, b]);
+  expect(availableEnvironmentFilter(filter, new Set([b, c]))).toBe(b);
+  expect(availableEnvironmentFilter([], new Set([a]))).toBeNull();
+  expect(availableEnvironmentFilter(filter, new Set([c]))).toBeNull();
+  expect(toggleEnvironment(filter, null)).toBeNull();
+  expect(toggleEnvironment(filter, a)).toBe(b);
+  expect(toggleEnvironment(b, b)).toBeNull();
+});
 
 function makeConfig(
   options: {

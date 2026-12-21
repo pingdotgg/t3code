@@ -1,5 +1,6 @@
 import {
   availableEnvironmentFilter,
+  connectedMatchingEnvironmentIds,
   matchesEnvironment,
   selectedIds,
   toggleEnvironment,
@@ -656,9 +657,6 @@ function ChatsContent() {
   const [searchOpen, setSearchOpen] = useState(false);
 
   // apps/mobile's list chips: selected machines or all, one project group or all, saved across launches.
-  const connectedEnvironments = environments.filter(
-    (environment) => environment.connectionState === "connected",
-  );
   const filterEnvironments = useMemo(
     () =>
       environments
@@ -734,7 +732,10 @@ function ChatsContent() {
         environmentFilter ?? "all",
         (value) =>
           saveFilters({
-            environmentId: toggleEnvironment(environmentFilter, value === "all" ? null : value),
+            environmentId: toggleEnvironment(
+              readPreferences().threadListFilters.environmentId,
+              value === "all" ? null : value,
+            ),
           }),
       ),
       filterGroup(
@@ -759,9 +760,7 @@ function ChatsContent() {
   ]);
   const listChips: ReadonlyArray<FilterGroup | ChipButton> = chipGroups;
 
-  const searchEnvironmentIds = connectedEnvironments
-    .filter((item) => matchesEnvironment(environmentFilter, item.environmentId))
-    .map((item) => item.environmentId);
+  const searchEnvironmentIds = connectedMatchingEnvironmentIds(environments, environmentFilter);
   const labelByEnvironmentId = useMemo(
     () => new Map(environments.map((entry) => [entry.environmentId, entry.environmentLabel])),
     [environments],
@@ -895,7 +894,10 @@ function ChatsContent() {
   const olderSettledScopes = useMemo(
     () =>
       resolveOlderSettledScopes({
-        environmentIds: selectedIds(environmentFilter) ?? [...settlementEnvironmentIds],
+        environmentIds:
+          environmentFilter === null
+            ? [...settlementEnvironmentIds]
+            : selectedIds(environmentFilter),
         projectRefs,
       }),
     [environmentFilter, projectRefs, settlementEnvironmentIds],
@@ -926,8 +928,13 @@ function ChatsContent() {
     () =>
       buildThreadListItems({
         pendingOrder,
-        threads,
-        environmentId: environmentFilter,
+        threads:
+          environmentFilter === null
+            ? threads
+            : threads.filter((thread) =>
+                matchesEnvironment(environmentFilter, thread.environmentId),
+              ),
+        environmentId: null,
         projectRefs,
         searchQuery: query,
         matchedThreadKeys: new Set(searchMatches.keys()),
@@ -1292,7 +1299,7 @@ function ChatsContent() {
 
   const selectedEnvironmentLabel =
     selectedIds(environmentFilter)
-      ?.map((id) => labelByEnvironmentId.get(id))
+      .map((id) => labelByEnvironmentId.get(id))
       .join(", ") || null;
   const listEmpty =
     searchQuery !== "" && threadSearch.isPending
@@ -1630,10 +1637,7 @@ function ChatsContent() {
   });
 
   useHardwareKeyboardCommand("cycleHost", () => {
-    const next = nextEnvironmentId(
-      filterEnvironments,
-      typeof environmentFilter === "string" ? environmentFilter : null,
-    );
+    const next = nextEnvironmentId(filterEnvironments, selectedIds(environmentFilter)[0] ?? null);
     if (next === null) return false;
     saveFilters({ environmentId: next, projectKey: null });
     return true;
