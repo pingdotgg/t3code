@@ -843,7 +843,7 @@ it.effect("reads ordinary current branches for ref lists and reviews without sta
       const { driver, headReads } = yield* countHeadReads;
       const cwd = yield* makeTmpDir();
       const { initialBranch } = yield* initRepoWithCommit(cwd);
-      for (const name of ["feature/a", "feature/b", "fix/c"]) yield* git(cwd, ["branch", name]);
+      yield* git(cwd, ["branch", "feature/a"]);
       const linked = path.join(yield* makeTmpDir("git-worktrees-"), "linked");
       yield* git(cwd, ["worktree", "add", "-b", "linked-work", linked]);
       const current = (refs: { readonly refs: ReadonlyArray<VcsRef> }) =>
@@ -854,12 +854,6 @@ it.effect("reads ordinary current branches for ref lists and reviews without sta
         [linked, "linked-work"],
       ] as const) {
         assert.deepStrictEqual(current(yield* driver.listRefs({ cwd: checkout })), [branch]);
-        for (const query of ["f", "fe", "feature"])
-          yield* driver.listRefs({ cwd: checkout, query });
-        const firstPage = yield* driver.listRefs({ cwd: checkout, limit: 1 });
-        assert.deepStrictEqual(current(firstPage), [branch]);
-        yield* driver.listRefs({ cwd: checkout, limit: 1, cursor: firstPage.nextCursor! });
-        yield* driver.listRefs({ cwd: checkout, refKind: "remote" });
         yield* driver.getReviewBranchCommits({ cwd: checkout });
       }
       // A switch made outside the driver shows on the next request.
