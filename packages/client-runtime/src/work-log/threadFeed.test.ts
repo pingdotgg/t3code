@@ -3979,15 +3979,17 @@ it.each([
   [`/bin/bash -lc 'rg -n "absent_pattern" src'`, 1, "success", "completed"],
   [`/bin/bash -lc 'grep foo README.md > /dev/null/out'`, 1, "failure", "failed"],
   [`rg -n "absent_pattern" src`, 2, "failure", "failed"],
+  [`/bin/zsh -lc 'rg foo *.absent'`, 1, "failure", "failed", "zsh:1: no matches found: *.absent"],
+  [`bash -O failglob -c 'grep foo *.notfound'`, 1, "failure", "failed", { omitted: true }],
 ] as const)(
   "reports %s exiting %i as a %s activity",
-  (input, exitCode, status, lifecycleStatus) => {
+  (input, exitCode, status, lifecycleStatus, output: string | { omitted: true } = "") => {
     const item: OrchestrationV2TurnItem = {
       ...base("search", "2026-06-20T00:00:02.000Z", 1),
       type: "command_execution",
       status: "failed",
       input,
-      output: "",
+      ...(typeof output === "string" ? { output } : { outputOmitted: true }),
       exitCode,
     };
     const activities = buildThreadFeed([projected(userMessage(), 0), projected(item, 1)]).flatMap(

@@ -375,9 +375,15 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
 }
 
 // Codex marks any non-zero exit as failed, including a search that matched nothing.
+// A shell that fails before the search runs (an unmatched glob) also exits 1, but
+// prints a diagnostic; the wire drops output and sets outputOmitted when non-empty.
 export function commandItemFoundNoMatches(item: OrchestrationV2TurnItem | undefined): boolean {
   return (
-    item?.type === "command_execution" && item.exitCode === 1 && commandIsLoneSearch(item.input)
+    item?.type === "command_execution" &&
+    item.exitCode === 1 &&
+    item.outputOmitted !== true &&
+    !item.output?.trim() &&
+    commandIsLoneSearch(item.input)
   );
 }
 
