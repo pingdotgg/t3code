@@ -266,9 +266,22 @@ function buildMessageSearch(
 const SNIPPET_LEAD = 24;
 const SNIPPET_MARKS =
   /`+|\*\*|\n[^\S\n]*\n|<!--|<\/([A-Za-z][A-Za-z0-9-]*)\s*>|<([A-Za-z][A-Za-z0-9-]*)(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/g;
+const SNIPPET_BACKTICKS = /`+|\n[^\S\n]*\n/g;
+const SNIPPET_SCRIPT_TAIL = /([+−-]?\d+)<\/(sup|sub)\s*>/iuy;
 const SNIPPET_HTML_TAGS = new Set(CHAT_MARKDOWN_SANITIZE_SCHEMA.tagNames ?? []);
 const SNIPPET_BREAK_TAG =
   /^(?:blockquote|br|dd|details|div|dl|dt|h[1-6]|hr|li|ol|p|pre|section|summary|t(?:able|body|d|foot|h|head|r)|ul)$/;
+
+function fenceAt(text: string, lineStart: number, lineEnd: number) {
+  let start = lineStart;
+  while (start < lineEnd && start - lineStart < 3 && text.charCodeAt(start) === 32) start++;
+  if (start >= lineEnd) return null;
+  const char = text.charCodeAt(start);
+  if (char !== 96 && char !== 126) return null;
+  let end = start;
+  while (end < lineEnd && text.charCodeAt(end) === char) end++;
+  return end - start >= 3 ? { char, start, end } : null;
+}
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -293,7 +306,7 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const excerpt = text.slice(start, end);
   // A missed blank line only widens the context; the scan below finds every paragraph break.
   const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
-  if (!/[*`<>]/.test(excerpt)) {
+  if (!/[*`<>~]/.test(excerpt)) {
     const commentOpen = text.slice(from, Math.min(end, start + 3)).lastIndexOf("<!--");
     if (commentOpen === -1) return excerpt;
     const commentClose = text.indexOf("-->", from + commentOpen + 4);
@@ -302,109 +315,154 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
   const to = Math.max(end, Math.min(text.length, ...breaks.filter((index) => index !== -1)));
   const context = text.slice(from, to);
-  const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
-    at: found.index,
-    mark: found[0],
-    closingTag: found[1]?.toLowerCase(),
-    openingTag: found[2]?.toLowerCase(),
-  }));
-  const codeClosers = new Map<number, number>();
-  const laterRuns = new Map<string, number>();
-  for (let index = marks.length - 1; index >= 0; index--) {
-    const mark = marks[index]!.mark;
-    if (mark.startsWith("\n")) {
-      laterRuns.clear();
-    } else if (mark.startsWith("`")) {
-      const closer = laterRuns.get(mark);
-      if (closer !== undefined) codeClosers.set(index, closer);
-      laterRuns.set(mark, index);
+  const edits: Array<{ at: number; stop: number; inner?: number; replacement?: string }> = [];
+  const segments: Array<[number, number]> = [];
+  if (context.includes("```") || context.includes("~~~")) {
+    let segStart = 0;
+    for (let lineStart = 0; lineStart < context.length;) {
+      const nl = context.indexOf("\n", lineStart);
+      const lineEnd = nl === -1 ? context.length : nl;
+      const open = fenceAt(context, lineStart, lineEnd);
+      const nextTick = open?.char === 96 ? context.indexOf("`", open.end) : -1;
+      let cur = lineEnd < context.length ? lineEnd + 1 : context.length;
+      if (open !== null && (nextTick === -1 || nextTick >= lineEnd)) {
+        if (segStart < lineStart) segments.push([segStart, lineStart]);
+        edits.push({ at: open.start, stop: open.end });
+        while (cur < context.length) {
+          const cnl = context.indexOf("\n", cur);
+          const cend = cnl === -1 ? context.length : cnl;
+          const close = fenceAt(context, cur, cend);
+          cur = cend < context.length ? cend + 1 : context.length;
+          if (
+            close !== null &&
+            close.char === open.char &&
+            close.end - close.start >= open.end - open.start &&
+            !/[^\t\r ]/.test(context.slice(close.end, cend))
+          ) {
+            edits.push({ at: close.start, stop: close.end });
+            break;
+          }
+        }
+        segStart = cur;
+      }
+      lineStart = cur;
     }
+    if (segStart < context.length) segments.push([segStart, context.length]);
+  } else {
+    segments.push([0, context.length]);
   }
-  const hidden = new Set<number>();
-  const hiddenEnds = new Map<number, number>();
-  const replacements = new Map<number, string>();
-  const pendingSingle = new Map<string, number[]>();
-  const hideTag = (i: number, tag: string) =>
-    SNIPPET_BREAK_TAG.test(tag) ? (hidden.add(i), replacements.set(i, " ")) : hidden.add(i);
   const isEscaped = (at: number) => {
     let slashes = 0;
     while (at - 1 - slashes >= 0 && context.charCodeAt(at - 1 - slashes) === 92) slashes++;
     return (slashes & 1) === 1;
   };
-  let nextCommentClose = -2;
-  let opener: number | undefined;
-  for (let index = 0; index < marks.length; index++) {
-    const { at, mark, closingTag, openingTag } = marks[index]!;
-    if (mark.startsWith("\n")) {
-      opener = undefined;
-      pendingSingle.clear();
-    } else if (mark.startsWith("`")) {
-      const closer = codeClosers.get(index);
-      if (closer !== undefined) {
-        hidden.add(index).add(closer);
-        index = closer;
-      } else if (
-        mark.length >= 3 &&
-        /(?:^|\n) {0,3}$/.test(context.slice(Math.max(0, at - 4), at))
-      ) {
-        // A fence may run to the end of a block; an unmatched inline mark is literal text.
-        hidden.add(index);
-        while (index + 1 < marks.length && !marks[index + 1]!.mark.startsWith("\n")) index++;
-      }
-    } else if (mark.startsWith("<")) {
-      if (isEscaped(at)) continue;
-      if (mark === "<!--") {
-        if (nextCommentClose !== -1 && nextCommentClose < at + 4) {
-          nextCommentClose = context.indexOf("-->", at + 4);
+  const hideTag = (at: number, stop: number, tag: string) =>
+    edits.push(SNIPPET_BREAK_TAG.test(tag) ? { at, stop, replacement: " " } : { at, stop });
+  const scriptTailRe = new RegExp(SNIPPET_SCRIPT_TAIL.source, "iuy");
+  for (const [segStart, segEnd] of segments) {
+    const seg =
+      segStart === 0 && segEnd === context.length ? context : context.slice(segStart, segEnd);
+    const codeClosers = new Map<number, number>();
+    if (seg.includes("`")) {
+      const laterRuns = new Map<number, number>();
+      const runs = Array.from(seg.matchAll(SNIPPET_BACKTICKS));
+      for (let i = runs.length - 1; i >= 0; i--) {
+        const found = runs[i]!;
+        if (found[0].startsWith("\n")) laterRuns.clear();
+        else {
+          const closer = laterRuns.get(found[0].length);
+          if (closer !== undefined) codeClosers.set(found.index, closer);
+          laterRuns.set(found[0].length, found.index);
         }
-        if (nextCommentClose !== -1) {
-          const stop = nextCommentClose + 3;
-          hidden.add(index);
-          hiddenEnds.set(index, stop);
-          while (index + 1 < marks.length && marks[index + 1]!.at < stop) {
-            index++;
-            if (marks[index]!.mark.startsWith("\n")) {
+      }
+    }
+    const pendingSingle = new Map<string, Array<{ at: number; stop: number }>>();
+    let nextCommentClose = -2;
+    let opener: number | undefined;
+    const marksRe = new RegExp(SNIPPET_MARKS.source, "g");
+    for (let found = marksRe.exec(seg); found !== null; found = marksRe.exec(seg)) {
+      const at = found.index;
+      const mark = found[0];
+      const absAt = segStart + at;
+      const absStop = absAt + mark.length;
+      if (mark.startsWith("\n")) {
+        opener = undefined;
+        pendingSingle.clear();
+      } else if (mark.startsWith("`")) {
+        const closer = codeClosers.get(at);
+        if (closer !== undefined) {
+          edits.push(
+            { at: absAt, stop: absStop },
+            { at: segStart + closer, stop: segStart + closer + mark.length },
+          );
+          marksRe.lastIndex = closer + mark.length;
+        }
+      } else if (mark.startsWith("<")) {
+        if (isEscaped(absAt)) {
+          marksRe.lastIndex = at + 1;
+          continue;
+        }
+        const closingTag = found[1]?.toLowerCase();
+        const openingTag = found[2]?.toLowerCase();
+        if (mark === "<!--") {
+          if (nextCommentClose !== -1 && nextCommentClose < at + 4) {
+            nextCommentClose = seg.indexOf("-->", at + 4);
+          }
+          if (nextCommentClose !== -1) {
+            const stop = nextCommentClose + 3;
+            edits.push({ at: absAt, stop: segStart + stop });
+            if (/\n[^\S\n]*\n/.test(seg.slice(at + 4, stop))) {
               opener = undefined;
               pendingSingle.clear();
             }
+            marksRe.lastIndex = stop;
           }
+        } else if (closingTag && SNIPPET_HTML_TAGS.has(closingTag)) {
+          const open = closingTag.length === 1 ? pendingSingle.get(closingTag)?.pop() : undefined;
+          if (open !== undefined) hideTag(open.at, open.stop, closingTag);
+          hideTag(absAt, absStop, closingTag);
+        } else if (openingTag && SNIPPET_HTML_TAGS.has(openingTag)) {
+          if (openingTag.length === 1 && !mark.endsWith("/>") && !/\s+[A-Za-z_:]/.test(mark)) {
+            const stack = pendingSingle.get(openingTag) ?? [];
+            if (stack.push({ at: absAt, stop: absStop }) === 1)
+              pendingSingle.set(openingTag, stack);
+            continue;
+          }
+          scriptTailRe.lastIndex = at + mark.length;
+          const tail =
+            (openingTag === "sup" || openingTag === "sub") && !mark.endsWith("/>")
+              ? scriptTailRe.exec(seg)
+              : null;
+          const script =
+            tail && tail[2]!.toLowerCase() === openingTag
+              ? scriptNumber(openingTag, tail[1]!)
+              : null;
+          if (script !== null && tail) {
+            const closeAt = at + mark.length + tail[1]!.length;
+            const closeEnd = at + mark.length + tail[0].length;
+            edits.push(
+              { at: absAt, stop: segStart + closeAt, inner: absStop, replacement: script },
+              { at: segStart + closeAt, stop: segStart + closeEnd },
+            );
+            marksRe.lastIndex = closeEnd;
+          } else hideTag(absAt, absStop, openingTag);
         }
-      } else if (closingTag && SNIPPET_HTML_TAGS.has(closingTag)) {
-        const open = closingTag.length === 1 ? pendingSingle.get(closingTag)?.pop() : undefined;
-        if (open !== undefined) hideTag(open, closingTag);
-        hideTag(index, closingTag);
-      } else if (openingTag && SNIPPET_HTML_TAGS.has(openingTag)) {
-        if (openingTag.length === 1 && !mark.endsWith("/>") && !/\s+[A-Za-z_:]/.test(mark)) {
-          const stack = pendingSingle.get(openingTag) ?? [];
-          if (stack.push(index) === 1) pendingSingle.set(openingTag, stack);
-          continue;
-        }
-        const next = marks[index + 1];
-        const script =
-          !mark.endsWith("/>") && next?.closingTag === openingTag && !isEscaped(next.at)
-            ? scriptNumber(openingTag, context.slice(at + mark.length, next.at))
-            : null;
-        if (script !== null) {
-          replacements.set(index, script);
-          hidden.add(index).add(++index);
-        } else hideTag(index, openingTag);
+      } else if (opener !== undefined && /\S/.test(seg[at - 1] ?? " ")) {
+        edits.push(
+          { at: segStart + opener, stop: segStart + opener + 2 },
+          { at: absAt, stop: absStop },
+        );
+        opener = undefined;
+      } else if (/\S/.test(seg[at + 2] ?? " ")) {
+        opener = at;
       }
-    } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
-      hidden.add(opener).add(index);
-      opener = undefined;
-    } else if (/\S/.test(context[at + 2] ?? " ")) {
-      opener = index;
     }
   }
   const last = end - from;
   let cursor = start - from;
   let shown = "";
-  for (const index of Array.from(hidden).sort((a, b) => a - b)) {
-    const { at, mark } = marks[index]!;
-    const replacement = replacements.get(index);
-    const inner = at + mark.length;
-    const stop =
-      hiddenEnds.get(index) ?? (replacement && replacement !== " " ? marks[index + 1]!.at : inner);
+  edits.sort((a, b) => a.at - b.at);
+  for (const { at, stop, inner, replacement } of edits) {
     if (at >= last) break;
     if (stop <= cursor) continue;
     shown += context.slice(cursor, Math.max(cursor, at));
@@ -413,8 +471,8 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
         replacement === " "
           ? " "
           : replacement.slice(
-              Math.max(0, cursor - inner),
-              Math.max(0, Math.min(stop, last) - inner),
+              Math.max(0, cursor - (inner ?? at)),
+              Math.max(0, Math.min(stop, last) - (inner ?? at)),
             );
     cursor = stop;
   }
