@@ -1393,6 +1393,14 @@ function ProviderInstanceRow({
       }
     : undefined;
   const codexSetupMode = driver === "codex" ? readCodexSetupMode(instance.config) : null;
+  const showAccountAtStatus =
+    mode === "editor" &&
+    driver === "antigravity" &&
+    !readOnly &&
+    liveProvider?.installed &&
+    liveProvider.enabled &&
+    liveProvider.setup?.canAuthenticate &&
+    liveProvider.auth.status !== "authenticated";
   const recommendedVersion = liveProvider?.compatibilityAdvisory?.recommendedVersion;
   const canInstallRecommended =
     !readOnly &&
@@ -1428,6 +1436,17 @@ function ProviderInstanceRow({
         ) : undefined
       }
       canWriteSettings={canWriteSettings}
+      account={
+        showAccountAtStatus ? (
+          <ProviderAuthenticationSection
+            environmentId={environmentId}
+            environmentLabel={environmentLabel}
+            instanceId={instanceId}
+            provider={liveProvider}
+            readOnly={readOnly}
+          />
+        ) : undefined
+      }
       setup={
         mode === "editor" && driver === "antigravity" ? (
           <ProviderSetupSection
@@ -1441,6 +1460,7 @@ function ProviderInstanceRow({
             readOnly={readOnly}
             onEnable={() => actions.enableInstance(instanceId, { ...instance, enabled: true })}
             displayName={driverOption?.label ?? "Antigravity"}
+            accountAtStatus={Boolean(showAccountAtStatus)}
             managedRuntime
           />
         ) : mode === "editor" && codexSetupMode === "managed" ? (

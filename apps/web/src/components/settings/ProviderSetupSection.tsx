@@ -41,6 +41,7 @@ interface ProviderSetupSectionProps {
   // The name the user sees, such as "Antigravity" or "Claude Code".
   readonly displayName: string;
   // Antigravity can also download a runtime T3 Code manages, next to a CLI on PATH.
+  readonly accountAtStatus?: boolean;
   readonly managedRuntime?: boolean;
 }
 
@@ -101,6 +102,7 @@ export function ProviderSetupSection(props: ProviderSetupSectionProps) {
           authMethod={props.authMethod ?? "oauth-personal"}
           enabled={props.enabled}
           name={name}
+          accountAtStatus={props.accountAtStatus ?? false}
           managedRuntime={props.managedRuntime ?? false}
         />
       )}
@@ -116,6 +118,7 @@ function ProviderSetupActions({
   enabled,
   binaryPath,
   name,
+  accountAtStatus,
   managedRuntime,
 }: Pick<
   ProviderSetupSectionProps,
@@ -124,6 +127,7 @@ function ProviderSetupActions({
   readonly provider: ServerProvider;
   readonly authMethod: AntigravityAuthMethod;
   readonly name: string;
+  readonly accountAtStatus: boolean;
   readonly managedRuntime: boolean;
 }) {
   const m = useMessages();
@@ -350,13 +354,15 @@ function ProviderSetupActions({
         }
       />
 
-      <ProviderAuthenticationSection
-        environmentId={environmentId}
-        environmentLabel={environmentLabel}
-        instanceId={instanceId}
-        provider={provider}
-        readOnly={false}
-      />
+      {!accountAtStatus && (
+        <ProviderAuthenticationSection
+          environmentId={environmentId}
+          environmentLabel={environmentLabel}
+          instanceId={instanceId}
+          provider={provider}
+          readOnly={false}
+        />
+      )}
 
       {error || queryError ? (
         <div className="grid gap-2 px-3 py-3 sm:px-4">

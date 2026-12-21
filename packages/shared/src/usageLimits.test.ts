@@ -25,6 +25,8 @@ import {
   unshownFailedHubAccounts,
 } from "./usageLimits.ts";
 
+import { collectLimitNotices } from "./usageLimitsCopy.ts";
+
 const now = Date.parse("2026-09-03T12:00:00.000Z");
 
 const window = {
@@ -255,6 +257,31 @@ describe("pools", () => {
     checkedAt,
   };
   const laptop = { entry: { target: { label: "Laptop" } } };
+
+  it("keeps separate sign-in targets for same-named Antigravity instances", () => {
+    const environmentId = EnvironmentId.make("laptop");
+    const providers = ["personal", "work"].map((id) =>
+      provider({
+        driver: ProviderDriverKind.make("antigravity"),
+        instanceId: ProviderInstanceId.make(id),
+        displayName: "Antigravity",
+        auth: { status: "unknown" },
+        setup: { canAuthenticate: true, canInstall: true },
+        usageLimits: {
+          checkedAt,
+          windows: [],
+          needsSignIn: true,
+          unavailable: { reason: "unsupported", message: "Sign in with Google." },
+        },
+      }),
+    );
+    const notices = collectLimitNotices(
+      new Map([[environmentId, { ...laptop, serverConfig: { providers } }]]),
+    );
+    expect(notices.map((notice) => notice.signIn)).toEqual(
+      providers.map(({ instanceId }) => ({ environmentId, instanceId })),
+    );
+  });
 
   it("merges one account reported natively on two environments and by a hub into one entry", () => {
     const native = provider({
