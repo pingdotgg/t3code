@@ -2,6 +2,7 @@ import {
   ORCHESTRATION_THREAD_CACHE_SCHEMA_VERSION,
   COMPACT_THREAD_CACHE_SCHEMA_VERSION,
   type ConnectionPersistenceError,
+  makeCacheWriteOrder,
   StoredOrchestrationThreadSnapshot,
 } from "@t3tools/client-runtime/platform";
 import {
@@ -248,7 +249,9 @@ function makeDatabase() {
   const values = new Map<string, MobileDatabase.ClientCachePayload>();
   const schemaVersions = new Map<string, number>();
   const removed: Array<string> = [];
+  const cacheWrites = makeCacheWriteOrder();
   const database = MobileDatabase.MobileDatabase.of({
+    cacheWrites,
     loadCache: (environmentId, kind, cacheKey) => {
       const stored = values.get(cacheId(environmentId, kind, cacheKey));
       return Effect.succeed(typeof stored === "string" ? Option.some(stored) : Option.none());
@@ -284,11 +287,15 @@ function makeDatabase() {
       }),
     clearEnvironmentCache: (environmentId) =>
       Effect.sync(() => {
+        cacheWrites.clearEnvironment(environmentId);
         for (const key of values.keys()) {
           if (key.startsWith(`${environmentId}:`)) values.delete(key);
         }
       }),
-    clearAllCaches: Effect.sync(() => values.clear()),
+    clearAllCaches: Effect.sync(() => {
+      cacheWrites.clearAll();
+      values.clear();
+    }),
     inspectCaches: Effect.succeed([]),
     loadPreferencesJson: Effect.succeedNone,
     savePreferencesJson: () => Effect.void,

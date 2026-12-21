@@ -1,3 +1,4 @@
+import { makeCacheWriteOrder } from "@t3tools/client-runtime/platform";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -79,6 +80,7 @@ function databaseError(operation: typeof MobileDatabaseOperation.Type) {
 export class MobileDatabase extends Context.Service<
   MobileDatabase,
   {
+    readonly cacheWrites: ReturnType<typeof makeCacheWriteOrder>;
     readonly loadCache: (
       environmentId: EnvironmentId,
       kind: ClientCacheKind,
@@ -220,6 +222,8 @@ const makeLazy = Effect.gen(function* () {
       ),
     );
 
+  // Settings clears the database directly, bypassing the environment cache store.
+  const cacheWrites = makeCacheWriteOrder();
   const loadCachePayload = Effect.fn("MobileDatabase.loadCachePayload")(function* (
     environmentId: EnvironmentId,
     kind: ClientCacheKind,
@@ -243,6 +247,7 @@ const makeLazy = Effect.gen(function* () {
   return {
     readyPromise,
     service: MobileDatabase.of({
+      cacheWrites,
       loadCache: Effect.fn("MobileDatabase.loadCache")((environmentId, kind, cacheKey) =>
         loadCachePayload(environmentId, kind, cacheKey).pipe(
           Effect.map(Option.filter((payload): payload is string => typeof payload === "string")),
@@ -325,14 +330,20 @@ const makeLazy = Effect.gen(function* () {
           ),
         ).pipe(Effect.asVoid),
       ),
-      clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")((environmentId) =>
-        withDatabase("clear-environment-cache", (database) =>
-          database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
-        ).pipe(Effect.asVoid),
+      clearEnvironmentCache: Effect.fn("MobileDatabase.clearEnvironmentCache")(
+        function* (environmentId) {
+          cacheWrites.clearEnvironment(environmentId);
+          yield* withDatabase("clear-environment-cache", (database) =>
+            database.runAsync("DELETE FROM client_cache WHERE environment_id = ?", environmentId),
+          );
+        },
       ),
-      clearAllCaches: withDatabase("clear-all-caches", (database) =>
-        database.runAsync("DELETE FROM client_cache"),
-      ).pipe(Effect.asVoid),
+      clearAllCaches: Effect.suspend(() => {
+        cacheWrites.clearAll();
+        return withDatabase("clear-all-caches", (database) =>
+          database.runAsync("DELETE FROM client_cache"),
+        ).pipe(Effect.asVoid);
+      }),
       inspectCaches: withDatabase("inspect-caches", (database) =>
         database.getAllAsync<unknown>(`
               SELECT

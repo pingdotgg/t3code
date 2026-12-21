@@ -151,48 +151,49 @@ export function storedThreadIsOlderThan(raw: unknown, sequence: number): boolean
   return stored !== null && Number(stored[1]) < sequence;
 }
 
-/**
- * Thread saves yield while encoding, so they can finish after a later save, a
- * removal, or an environment clear. Those supersede any save still in flight
- * for the thread or environment; only in-flight saves are tracked.
- */
-export function makeThreadCacheWriteOrder() {
-  const inFlight = new Map<string, { readonly environmentId: string; current: boolean }>();
-  const threadKey = (environmentId: string, threadId: string) =>
-    `${environmentId}\u0000${threadId}`;
-  const supersede = (key: string) => {
-    const save = inFlight.get(key);
-    if (save === undefined) return;
-    save.current = false;
-    inFlight.delete(key);
+// Saves can yield for idle time, encoding or I/O. Clearing an environment detaches its
+// pending writes, even when the same environment starts saving again before they resume.
+export function makeCacheWriteOrder() {
+  const environments = new Map<string, Map<string, symbol>>();
+  const pendingThreads = (environmentId: string) => {
+    let pending = environments.get(environmentId);
+    if (!pending) {
+      pending = new Map();
+      environments.set(environmentId, pending);
+    }
+    return pending;
   };
   return {
-    save: <A, E, R>(
+    untilCleared: (environmentId: string, wanted?: () => boolean) => {
+      const pending = pendingThreads(environmentId);
+      return () => environments.get(environmentId) === pending && (wanted?.() ?? true);
+    },
+    saveThread: <A, E, R>(
       environmentId: string,
       threadId: string,
       run: (isLatest: () => boolean) => Effect.Effect<A, E, R>,
     ) =>
       Effect.suspend(() => {
-        const key = threadKey(environmentId, threadId);
-        supersede(key);
-        const save = { environmentId, current: true };
-        inFlight.set(key, save);
-        return run(() => save.current).pipe(
+        const pending = pendingThreads(environmentId);
+        const save = Symbol();
+        pending.set(threadId, save);
+        return run(
+          () => environments.get(environmentId) === pending && pending.get(threadId) === save,
+        ).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (inFlight.get(key) === save) inFlight.delete(key);
+              if (pending.get(threadId) === save) pending.delete(threadId);
             }),
           ),
         );
       }),
     removeThread: (environmentId: string, threadId: string) => {
-      supersede(threadKey(environmentId, threadId));
+      environments.get(environmentId)?.delete(threadId);
     },
     clearEnvironment: (environmentId: string) => {
-      for (const [key, save] of inFlight) {
-        if (save.environmentId === environmentId) supersede(key);
-      }
+      environments.delete(environmentId);
     },
+    clearAll: () => environments.clear(),
   };
 }
 

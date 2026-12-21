@@ -25,7 +25,7 @@ import {
 import {
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
+  makeCacheWriteOrder,
   storedThreadIsOlderThan,
 } from "./threadCacheEncoding.ts";
 
@@ -128,12 +128,12 @@ describe("cooperative thread cache encoding", () => {
 
   it.effect("a cleared save no longer writes and does not drop the save that replaced it", () =>
     Effect.gen(function* () {
-      const order = makeThreadCacheWriteOrder();
+      const order = makeCacheWriteOrder();
       const startSave = Effect.fn(function* (environment: string) {
         const started = yield* Deferred.make<() => boolean>();
         const finish = yield* Deferred.make<void>();
         const fiber = yield* order
-          .save(environment, v2ThreadId, (isLatest) =>
+          .saveThread(environment, v2ThreadId, (isLatest) =>
             Deferred.succeed(started, isLatest).pipe(Effect.andThen(Deferred.await(finish))),
           )
           .pipe(Effect.forkChild);
@@ -145,14 +145,21 @@ describe("cooperative thread cache encoding", () => {
       });
       const other = yield* startSave("other");
       const old = yield* startSave(environmentId);
+      const pending = order.untilCleared(environmentId);
+      const unaffected = order.untilCleared("other");
       order.clearEnvironment(environmentId);
       expect(old.isLatest()).toBe(false);
       const current = yield* startSave(environmentId);
       yield* old.end;
+      expect(pending()).toBe(false);
+      expect(unaffected()).toBe(true);
       expect(current.isLatest()).toBe(true);
       order.removeThread(environmentId, v2ThreadId);
       expect(current.isLatest()).toBe(false);
       expect(other.isLatest()).toBe(true);
+      order.clearAll();
+      expect(unaffected()).toBe(false);
+      expect(other.isLatest()).toBe(false);
       yield* current.end;
       yield* other.end;
     }),

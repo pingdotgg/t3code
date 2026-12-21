@@ -5,7 +5,7 @@ import {
   decodeStoredThreadSnapshot,
   makeStoredShellSnapshotEncoder,
   makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
+  makeCacheWriteOrder,
   storedThreadIsOlderThan,
   yieldToHostTimer,
 } from "@t3tools/client-runtime/platform";
@@ -281,9 +281,14 @@ export function makeNitroEnvironmentCacheStore(options: {
       try: () => getBackend().readCacheFile(path),
       catch: persistenceError(operation),
     });
-  const writeFile = (path: string, contents: string, operation: Operation) =>
+  const writeFile = (
+    path: string,
+    contents: string,
+    operation: Operation,
+    isCurrent: () => boolean,
+  ) =>
     Effect.tryPromise({
-      try: () => getBackend().writeCacheFile(path, contents),
+      try: () => (isCurrent() ? getBackend().writeCacheFile(path, contents) : Promise.resolve()),
       catch: persistenceError(operation),
     }).pipe(Effect.uninterruptible, cacheIO);
   const removeFile = (path: string, operation: Operation) =>
@@ -324,7 +329,7 @@ export function makeNitroEnvironmentCacheStore(options: {
     format: "compact",
     yieldToHost: yieldToIdle,
   });
-  const threadWriteOrder = makeThreadCacheWriteOrder();
+  const cacheWrites = makeCacheWriteOrder();
 
   return Persistence.EnvironmentCacheStore.of({
     loadShell: Effect.fn("NitroCache.loadShell")((environmentId) =>
@@ -351,6 +356,7 @@ export function makeNitroEnvironmentCacheStore(options: {
       ),
     ),
     saveShell: Effect.fn("NitroCache.saveShell")(function* (environmentId, snapshot, origin) {
+      const isCurrent = cacheWrites.untilCleared(environmentId);
       yield* waitForLaunch;
       yield* waitUntilIdle;
       const encoded = yield* encodeShell({
@@ -359,7 +365,7 @@ export function makeNitroEnvironmentCacheStore(options: {
         snapshot,
         ...(origin === undefined ? {} : { origin }),
       }).pipe(Effect.mapError(persistenceError("save-shell")));
-      yield* writeFile(cachePaths.shell(environmentId), encoded, "save-shell");
+      yield* writeFile(cachePaths.shell(environmentId), encoded, "save-shell", isCurrent);
     }),
     loadThread: Effect.fn("NitroCache.loadThread")(function* (environmentId, threadId) {
       const path = cachePaths.thread(environmentId, threadId);
@@ -378,7 +384,7 @@ export function makeNitroEnvironmentCacheStore(options: {
     }, cacheIO),
     saveThread: Effect.fn("NitroCache.saveThread")(function* (environmentId, snapshot) {
       const threadId = snapshot.projection.thread.id;
-      yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+      yield* cacheWrites.saveThread(environmentId, threadId, (isLatest) =>
         Effect.gen(function* () {
           // Let thread open and live delta bursts settle before Schema-encoding large projections.
           if (threadSaveDelayMs > 0) yield* Effect.sleep(`${threadSaveDelayMs} millis`);
@@ -400,7 +406,8 @@ export function makeNitroEnvironmentCacheStore(options: {
       );
     }),
     saveThreadIfNewer: Effect.fn("NitroCache.saveThreadIfNewer")(
-      function* (environmentId, snapshot, wanted) {
+      function* (environmentId, snapshot, stillWanted) {
+        const wanted = cacheWrites.untilCleared(environmentId, stillWanted);
         const threadId = snapshot.projection.thread.id;
         yield* waitUntilIdle;
         if (!wanted()) return false;
@@ -419,7 +426,7 @@ export function makeNitroEnvironmentCacheStore(options: {
       },
     ),
     removeThread: Effect.fn("NitroCache.removeThread")((environmentId, threadId) => {
-      threadWriteOrder.removeThread(environmentId, threadId);
+      cacheWrites.removeThread(environmentId, threadId);
       return removeFile(cachePaths.thread(environmentId, threadId), "remove-thread").pipe(
         Effect.uninterruptible,
         cacheIO,
@@ -443,6 +450,7 @@ export function makeNitroEnvironmentCacheStore(options: {
       ),
     ),
     saveServerConfig: Effect.fn("NitroCache.saveServerConfig")(function* (environmentId, config) {
+      const isCurrent = cacheWrites.untilCleared(environmentId);
       yield* waitForLaunch;
       yield* waitUntilIdle;
       const encoded = yield* encodeStoredServerConfig({
@@ -450,7 +458,12 @@ export function makeNitroEnvironmentCacheStore(options: {
         environmentId,
         config,
       }).pipe(Effect.mapError(persistenceError("save-server-config")));
-      yield* writeFile(cachePaths.serverConfig(environmentId), encoded, "save-server-config");
+      yield* writeFile(
+        cachePaths.serverConfig(environmentId),
+        encoded,
+        "save-server-config",
+        isCurrent,
+      );
     }),
     // The trial has no git UI, so refs are never cached.
     loadVcsRefs: Effect.fn("NitroCache.loadVcsRefs")(() => Effect.succeedNone),
@@ -458,7 +471,7 @@ export function makeNitroEnvironmentCacheStore(options: {
     removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
     clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
-      threadWriteOrder.clearEnvironment(environmentId);
+      cacheWrites.clearEnvironment(environmentId);
       if (onClearEnvironment) yield* Effect.promise(() => onClearEnvironment(environmentId));
       yield* removeFile(cachePaths.environment(environmentId), "clear-environment").pipe(
         Effect.uninterruptible,

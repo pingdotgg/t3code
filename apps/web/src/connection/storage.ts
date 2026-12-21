@@ -21,7 +21,7 @@ import {
   makeStoredShellSnapshotEncoder,
   decodeStoredThreadSnapshot,
   makeStoredThreadSnapshotEncoder,
-  makeThreadCacheWriteOrder,
+  makeCacheWriteOrder,
   storedThreadIsOlderThan,
 } from "@t3tools/client-runtime/platform";
 import { TokenStore } from "@t3tools/client-runtime/authorization";
@@ -497,9 +497,12 @@ function writeDatabaseValue(
   storeName: string,
   key: IDBValidKey,
   value: unknown,
+  isCurrent?: () => boolean,
 ) {
   return withDatabase(database, (opened) =>
-    writeDatabaseValueOnConnection(opened, storeName, key, value),
+    isCurrent && !isCurrent()
+      ? Effect.void
+      : writeDatabaseValueOnConnection(opened, storeName, key, value),
   );
 }
 
@@ -834,7 +837,7 @@ export const layer = Layer.effectContext(
       format: "full",
       yieldToHost: yieldToBrowserTask,
     });
-    const threadWriteOrder = makeThreadCacheWriteOrder();
+    const cacheWrites = makeCacheWriteOrder();
 
     const targetStore = Persistence.ConnectionTargetStore.of({
       list: catalog.read.pipe(
@@ -1008,13 +1011,14 @@ export const layer = Layer.effectContext(
       }),
       saveShell: Effect.fn("storage.saveShell")(
         function* (environmentId, snapshot, origin) {
+          const isCurrent = cacheWrites.untilCleared(environmentId);
           const encoded = yield* encodeStoredShellSnapshot({
             schemaVersion: ORCHESTRATION_CACHE_SCHEMA_VERSION,
             environmentId,
             snapshot,
             ...(origin === undefined ? {} : { origin }),
           }).pipe(Effect.mapError((cause) => persistenceError("save-shell", cause)));
-          yield* writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded);
+          yield* writeDatabaseValue(database, SHELL_STORE_NAME, environmentId, encoded, isCurrent);
         },
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
@@ -1048,12 +1052,19 @@ export const layer = Layer.effectContext(
       ),
       saveServerConfig: Effect.fn("storage.saveServerConfig")(
         function* (environmentId, config) {
+          const isCurrent = cacheWrites.untilCleared(environmentId);
           const encoded = yield* encodeStoredServerConfig({
             schemaVersion: 1,
             environmentId,
             config,
           }).pipe(Effect.mapError((cause) => persistenceError("save-server-config", cause)));
-          yield* writeDatabaseValue(database, SERVER_CONFIG_STORE_NAME, environmentId, encoded);
+          yield* writeDatabaseValue(
+            database,
+            SERVER_CONFIG_STORE_NAME,
+            environmentId,
+            encoded,
+            isCurrent,
+          );
         },
         Effect.mapError((cause) =>
           cause._tag === "ConnectionPersistenceError"
@@ -1108,7 +1119,7 @@ export const layer = Layer.effectContext(
         function* (environmentId, snapshot) {
           const threadId = snapshot.projection.thread.id;
           const key = threadCacheKey(environmentId, threadId);
-          yield* threadWriteOrder.save(environmentId, threadId, (isLatest) =>
+          yield* cacheWrites.saveThread(environmentId, threadId, (isLatest) =>
             Effect.gen(function* () {
               const encoded = yield* encodeStoredThreadSnapshot({
                 environmentId,
@@ -1123,7 +1134,7 @@ export const layer = Layer.effectContext(
               }
               const stored = yield* packThread(encoded.value);
               if (!isLatest()) return;
-              yield* writeDatabaseValue(database, THREAD_STORE_NAME, key, stored);
+              yield* writeDatabaseValue(database, THREAD_STORE_NAME, key, stored, isLatest);
             }),
           );
         },
@@ -1134,7 +1145,8 @@ export const layer = Layer.effectContext(
         ),
       ),
       saveThreadIfNewer: Effect.fn("storage.saveThreadIfNewer")(
-        function* (environmentId, snapshot, wanted) {
+        function* (environmentId, snapshot, stillWanted) {
+          const wanted = cacheWrites.untilCleared(environmentId, stillWanted);
           if (!wanted()) return false;
           const threadId = snapshot.projection.thread.id;
           const encoded = yield* encodeStoredThreadSnapshot({
@@ -1244,7 +1256,7 @@ export const layer = Layer.effectContext(
       ),
       removeThread: Effect.fn("Persistence.EnvironmentCacheStore.removeThread")(
         function (environmentId, threadId) {
-          threadWriteOrder.removeThread(environmentId, threadId);
+          cacheWrites.removeThread(environmentId, threadId);
           return removeDatabaseValue(
             database,
             THREAD_STORE_NAME,
@@ -1253,7 +1265,7 @@ export const layer = Layer.effectContext(
         },
       ),
       clear: Effect.fn("Persistence.EnvironmentCacheStore.clear")(function (environmentId) {
-        threadWriteOrder.clearEnvironment(environmentId);
+        cacheWrites.clearEnvironment(environmentId);
         return Effect.all(
           [
             Effect.promise(() => projectFaviconCache.clearEnvironment(environmentId)),
