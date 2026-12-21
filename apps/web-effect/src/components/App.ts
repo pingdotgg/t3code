@@ -51,6 +51,7 @@ import {
 import { startWithoutProject } from "./sidebar/sidebarNavigation.ts";
 import { AppRoute, threadRoute } from "../routes.ts";
 import * as ComposerApi from "../services/ComposerApi.ts";
+import { draftSessionProject } from "./sidebar/draftSessions.ts";
 import * as Environments from "../services/Environments.ts";
 import * as OnboardingApi from "../services/OnboardingApi.ts";
 import * as SettingsCoreApi from "../services/SettingsCoreApi.ts";
@@ -1973,6 +1974,27 @@ export const AppNoDeps = Html.component({
         $.model.request?.seq === seq ? $.evolve({ request: null }) : $,
       PressedStartWithoutProject: ($) =>
         $.run(startWithoutProject(stateOf($.model, $.queries).scratchEnvironmentId)),
+      // apps/web's brand links to `/`, which then replaces itself with the draft, so Back
+      // returns to the page left. On the draft home would open, it does nothing.
+      PressedBrandHome: ($) => {
+        const route = $.model.route;
+        const landing = mostRecentProject(stateOf($.model, $.queries));
+        const draftProject =
+          route._tag === "Draft"
+            ? draftSessionProject(route.params.draftId)
+            : route._tag === "NewThread"
+              ? { environmentId: route.search.env, projectId: route.search.project }
+              : null;
+        if (
+          route._tag === "Home" ||
+          (landing !== null &&
+            draftProject?.environmentId === landing.environmentId &&
+            draftProject.projectId === landing.id)
+        ) {
+          return $;
+        }
+        return $.run(Router.push(AppRoute, AppRoute.Home()).pipe(Command.asNoop));
+      },
       // apps/web's "Go home" replaces, so Back does not return to the page that failed.
       RequestedGoHome: ($) =>
         $.run(
