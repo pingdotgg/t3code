@@ -108,3 +108,8 @@ export const reorderActive =
 export const setModelSelection =
   (input: Required<Pick<UpdateThreadMetadataInput, "modelSelection">>): ThreadShellUpdate =>
   (thread) => ({ ...thread, modelSelection: input.modelSelection });
+
+export const rename =
+  (input: Pick<UpdateThreadMetadataInput, "title">): ThreadShellUpdate =>
+  (thread) =>
+    input.title === undefined ? thread : { ...thread, title: input.title };

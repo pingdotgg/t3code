@@ -267,6 +267,7 @@ const Preferences = Schema.Struct({
   pullRequestMergeMethod: Schema.NullOr(PullRequestMergeMethod),
   pullRequestSavedViews: Schema.Array(PullRequestSavedView),
   issueSavedViews: Schema.Array(IssueSavedView),
+  sidebarThreadGroupTint: Schema.Boolean,
   workingShelfEnabled: Schema.Boolean,
   boringSidebarEnabled: Schema.Boolean,
   /** Set once the Labs page's unstable-features warning is accepted. */
@@ -336,6 +337,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   pullRequestMergeMethod: null,
   pullRequestSavedViews: [],
   issueSavedViews: [],
+  sidebarThreadGroupTint: false,
   workingShelfEnabled: true,
   boringSidebarEnabled: false,
   labsWarningAccepted: false,
@@ -506,6 +508,10 @@ export function decodePreferences(raw: string | undefined): Preferences {
       Array.isArray(record.issueSavedViews) && record.issueSavedViews.length > 0
         ? record.issueSavedViews.filter(cachedSchemaIs(IssueSavedView))
         : DEFAULT_PREFERENCES.issueSavedViews,
+    sidebarThreadGroupTint: boolOr(
+      record.sidebarThreadGroupTint,
+      DEFAULT_PREFERENCES.sidebarThreadGroupTint,
+    ),
     workingShelfEnabled: boolOr(
       record.workingShelfEnabled,
       DEFAULT_PREFERENCES.workingShelfEnabled,

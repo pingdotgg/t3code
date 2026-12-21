@@ -1,11 +1,9 @@
 import type { EditorId } from "@t3tools/contracts";
-import { useAtomValue } from "@effect/atom-react";
-import { Atom } from "effect/reactivity";
+import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import { editorIconOptions } from "./components/editorIcons";
-import { useTheme } from "./hooks/useTheme";
 
 const ICON_PIXELS = 32;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -66,30 +64,103 @@ async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
   }
 }
 
-// Keyed by theme and editor list; both change rarely, and each key rasterizes once.
-const editorMenuIconsAtom = Atom.family((key: string) =>
-  Atom.make((get): ReadonlyMap<EditorId, string> => {
-    const editors = key
-      .slice(key.indexOf("|") + 1)
-      .split(",")
-      .filter(Boolean) as EditorId[];
-    // Render outside the reading component's render pass.
-    void Promise.resolve().then(async () => {
-      const icons = new Map<EditorId, string>();
-      for (const editor of editors) {
-        const icon = await rasterizeEditorIcon(editor);
-        if (icon !== null) icons.set(editor, icon);
-      }
-      if (icons.size > 0) get.setSelf(icons);
+const MAX_CACHED_ICON_SETS = 8;
+const iconCache = new Map<string, ReadonlyMap<EditorId, string>>();
+const listeners = new Set<() => void>();
+let observedInk: string | undefined;
+let rootObserver: MutationObserver | undefined;
+
+// Theme previews, palettes and contrast all paint through the root's class, style and
+// data-theme-id, so the rendered ink (not the saved light/dark mode) keys the cache.
+function readInk(): string {
+  if (typeof document === "undefined") return "light";
+  const root = document.documentElement;
+  const style = getComputedStyle(root);
+  return [
+    root.classList.contains("dark") ? "dark" : "light",
+    ...[
+      "--foreground",
+      "--muted-foreground",
+      "--background",
+      "--appearance-contrast-base",
+      "--appearance-contrast-boost",
+    ].map((variable) => style.getPropertyValue(variable)),
+  ].join("|");
+}
+
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+function syncInk() {
+  const ink = readInk();
+  if (ink === observedInk) return;
+  observedInk = ink;
+  notify();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  if (rootObserver === undefined && typeof document !== "undefined") {
+    rootObserver = new MutationObserver(syncInk);
+    rootObserver.observe(document.documentElement, {
+      attributeFilter: ["class", "style", "data-theme-id"],
     });
-    return NO_ICONS;
-  }).pipe(Atom.keepAlive, Atom.withLabel(`editor-menu-icons:${key}`)),
-);
+    observedInk = readInk();
+  }
+  return () => {
+    listeners.delete(listener);
+    if (listeners.size > 0) return;
+    rootObserver?.disconnect();
+    rootObserver = undefined;
+    observedInk = undefined;
+  };
+}
+
+function cacheIcons(key: string, icons: ReadonlyMap<EditorId, string>) {
+  iconCache.delete(key);
+  iconCache.set(key, icons);
+  for (const oldest of iconCache.keys()) {
+    if (iconCache.size <= MAX_CACHED_ICON_SETS) break;
+    iconCache.delete(oldest);
+  }
+  return icons;
+}
+
+function getIcons(editorsKey: string): ReadonlyMap<EditorId, string> {
+  if (editorsKey === "") return NO_ICONS;
+  const ink = observedInk ?? readInk();
+  const key = `${ink}|${editorsKey}`;
+  const cached = iconCache.get(key);
+  if (cached !== undefined) return cacheIcons(key, cached);
+  cacheIcons(key, NO_ICONS);
+  // Render outside the reading component's render pass.
+  void Promise.resolve().then(async () => {
+    const icons = new Map<EditorId, string>();
+    for (const editor of editorsKey.split(",") as EditorId[]) {
+      // A theme switch mid-render would mix inks; the new key renders its own set.
+      if (readInk() !== ink) break;
+      const icon = await rasterizeEditorIcon(editor);
+      if (icon !== null) icons.set(editor, icon);
+    }
+    if (readInk() !== ink) {
+      if (iconCache.get(key) === NO_ICONS) iconCache.delete(key);
+      return;
+    }
+    cacheIcons(key, icons.size > 0 ? icons : NO_ICONS);
+    if (icons.size > 0) notify();
+  });
+  return NO_ICONS;
+}
 
 /** PNG data URLs of editor logos for context menus; empty until rendered. */
 export function useEditorMenuIcons(
   editors: ReadonlyArray<EditorId>,
 ): ReadonlyMap<EditorId, string> {
-  const { resolvedTheme } = useTheme();
-  return useAtomValue(editorMenuIconsAtom(`${resolvedTheme}|${editors.join(",")}`));
+  const editorsKey = editors.join(",");
+  return useSyncExternalStore(
+    subscribe,
+    () => getIcons(editorsKey),
+    () => NO_ICONS,
+  );
 }

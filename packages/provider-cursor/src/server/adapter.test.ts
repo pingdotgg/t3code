@@ -32,6 +32,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as ChildProcess from "effect/process/ChildProcess";
+import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import { cursorMcpServers, cursorRuntimeAgentPolicy, makeCursorAgentOptions } from "./adapter.ts";
@@ -1206,6 +1207,100 @@ describe("CursorAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
+  it.effect("coalesces streamed Cursor text and reasoning chunks between flushes", () =>
+    Effect.gen(function* () {
+      const chunks = (prefix: string, count: number) =>
+        Array.from({ length: count }, (_, index) => `${prefix}${index} `);
+      const rootReasoning = chunks("r", 40);
+      const rootText = chunks("t", 80);
+      const childText = chunks("c", 40);
+      const { events, childThreadId } = yield* runCursorTaskTurn(
+        [
+          ...childText.map((text) => ({ type: "text-delta", text }) as const),
+          { type: "step-completed", stepId: 1, stepDurationMs: 1 },
+        ],
+        [{ assistantMessage: { text: childText.join("") } }],
+        [
+          ...rootReasoning.map((text) => ({ type: "thinking-delta", text }) as const),
+          ...rootText.map((text) => ({ type: "text-delta", text }) as const),
+        ],
+      );
+      const textEvents = events.filter(
+        (event) =>
+          (event.type === "message.updated" && event.message.role === "assistant") ||
+          (event.type === "node.updated" &&
+            (event.node.kind === "assistant_message" || event.node.kind === "reasoning")) ||
+          (event.type === "turn_item.updated" &&
+            (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")),
+      );
+      // One opening and one completed snapshot per segment: root reasoning (node + item),
+      // root answer and child answer (node + message + item).
+      assert.equal(textEvents.length, 2 * 2 + 2 * 3 + 2 * 3, "text snapshots per streamed chunk");
+      assert.deepEqual(
+        events.flatMap((event) =>
+          event.type === "turn_item.updated" &&
+          event.turnItem.status === "completed" &&
+          (event.turnItem.type === "assistant_message" || event.turnItem.type === "reasoning")
+            ? [{ child: event.turnItem.threadId === childThreadId, text: event.turnItem.text }]
+            : [],
+        ),
+        [
+          { child: true, text: childText.join("") },
+          { child: false, text: rootReasoning.join("") },
+          { child: false, text: rootText.join("") },
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("flushes pending Cursor text on its timer and completes it before the next tool", () =>
+    Effect.gen(function* () {
+      const text = (value: string): InteractionUpdate => ({ type: "text-delta", text: value });
+      const { harness, thread } = yield* openCursorHarness({
+        agentId: "native-cursor-flush",
+        onSend: ({ emitDelta, agentId }) =>
+          Effect.succeed({
+            agentId,
+            runId: "native-cursor-run",
+            wait: Effect.gen(function* () {
+              for (const value of ["a", "b", "c"]) yield* emitDelta(text(value));
+              yield* TestClock.adjust("50 millis");
+              yield* emitDelta(text("d"));
+              yield* emitDelta(toolDelta("tool-call-started", "read-1", readTool("a.txt")));
+              yield* TestClock.adjust("50 millis");
+              yield* emitDelta(
+                toolDelta("tool-call-completed", "read-1", readTool("a.txt", "ok\n")),
+              );
+              return cursorRunResult("finished");
+            }),
+            cancel: Effect.void,
+          }),
+      });
+      const { terminal } = yield* thread.turn("hi");
+      assert.equal(terminal.status, "completed");
+      assert.deepEqual(
+        harness
+          .events()
+          .flatMap((event) =>
+            event.type === "message.updated"
+              ? [`${event.message.text}:${event.message.streaming ? "live" : "done"}`]
+              : event.type === "node.updated"
+                ? [`${event.node.kind}:${event.node.status}`]
+                : [],
+          ),
+        [
+          "assistant_message:running",
+          "a:live",
+          "abc:live",
+          "assistant_message:completed",
+          "abcd:done",
+          "tool_call:running",
+          "tool_call:completed",
+        ],
+      );
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
   it.effect("fills a Cursor Task child from its saved steps where live updates fell short", () =>
     Effect.gen(function* () {
       const { events, childThreadId } = yield* runCursorTaskTurn(
@@ -1253,6 +1348,41 @@ describe("CursorAdapter", () => {
         "Read saved.json": "completed",
         "Saved answer.": "completed",
       });
+    }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
+  );
+
+  it.effect("keeps saved Cursor Task steps without call IDs as separate child items", () =>
+    Effect.gen(function* () {
+      const { events, childThreadId } = yield* runCursorTaskTurn(
+        [],
+        [
+          { toolCall: { readToolCall: { args: { path: "one.json" }, result: { success: {} } } } },
+          { toolCall: { readToolCall: { args: { path: "two.json" }, result: { success: {} } } } },
+          { type: "toolCall", message: readTool("three.json", "{}") },
+          { type: "toolCall", message: readTool("four.json", "{}") },
+          {
+            toolCall: {
+              toolCallId: "1",
+              readToolCall: { args: { path: "five.json" }, result: { success: {} } },
+            },
+          },
+        ],
+      );
+      const itemIdsByTitle = new Map<string, string>();
+      for (const e of events) {
+        if (e.type === "turn_item.updated" && e.turnItem.threadId === childThreadId) {
+          if (e.turnItem.type === "dynamic_tool")
+            itemIdsByTitle.set(e.turnItem.title ?? "", e.turnItem.id);
+        }
+      }
+      assert.deepEqual([...itemIdsByTitle.keys()].toSorted(), [
+        "Read five.json",
+        "Read four.json",
+        "Read one.json",
+        "Read three.json",
+        "Read two.json",
+      ]);
+      assert.equal(new Set(itemIdsByTitle.values()).size, 5);
     }).pipe(Effect.scoped, Effect.provide(CURSOR_TEST_LAYER)),
   );
 
@@ -1977,6 +2107,7 @@ const liveCursorEnv = Effect.fn("CursorTest.liveEnv")(function* (prefix: string)
 const runCursorTaskTurn = Effect.fn("CursorTest.runTaskTurn")(function* (
   taskUpdates: ReadonlyArray<CursorTaskUpdate>,
   conversationSteps: ReadonlyArray<unknown>,
+  afterTask: ReadonlyArray<InteractionUpdate> = [],
 ) {
   const args = {
     description: "Explore",
@@ -2006,6 +2137,7 @@ const runCursorTaskTurn = Effect.fn("CursorTest.runTaskTurn")(function* (
           backgroundReason: "unspecified",
         }),
       );
+      for (const update of afterTask) yield* emitDelta(update);
       return {
         agentId,
         runId: "native-cursor-run",

@@ -33,6 +33,8 @@ export interface TaskFoldersTestState {
   thread: { worktreePath: string | null; branch: string | null } | null;
   /** Runs after each read of an approval, in the fiber that asked. */
   onApprovalRead?: Effect.Effect<void>;
+  /** Runs once the thread worktree query has returned its snapshot. */
+  onWorktreePathsRead?: Effect.Effect<void>;
   /** Runs after each listing of a repository's branches, in the fiber that asked. */
   onBranchListing?: Effect.Effect<void>;
   /** Runs before each worktree checkout reaches Git, in the fiber that asked. */
@@ -118,12 +120,17 @@ export const layerTaskFoldersWithGit = (
     Effect.map(ProjectionStore.ProjectionStoreV2, (store) =>
       ProjectionStore.ProjectionStoreV2.of({
         ...store,
+        getThreadWorktreePaths: (options) =>
+          store
+            .getThreadWorktreePaths(options)
+            .pipe(Effect.tap(() => state.onWorktreePathsRead ?? Effect.void)),
         getThreadShell: () =>
           Effect.succeed(
             state.thread === null
               ? null
               : ({
                   projectId: taskFoldersTestProjectId,
+                  deletedAt: null,
                   ...state.thread,
                 } as OrchestrationV2ThreadShell),
           ),
