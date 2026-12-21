@@ -4,7 +4,6 @@ import {
   type ComposerModelMentionOccurrence,
 } from "@t3tools/client-runtime/composer-model-mentions";
 import {
-  composerSkillTriggerOpens,
   isProviderSkillUserInvocable,
   providerSkillInstructions,
   resolveProviderSkillsForCwd,
@@ -679,19 +678,15 @@ export const Composer = memo(function Composer(props: {
   const picks = useThreadPicks(props.threadRef);
   const local = useComposerLocalCommands(props.threadRef, props.run !== undefined, picks);
   const { project, cwd } = useComposerWorkspace(props.threadRef, props.run !== undefined, picks);
-  const skills = useMemo(
-    () => (local.provider ? resolveProviderSkillsForCwd(local.provider, cwd) : []),
-    [local.provider, cwd],
-  );
   // What the draft's `$skill` and `model:` mentions chip as.
   const skillLabels = useMemo(
     () =>
       new Map(
-        skills
+        (local.provider ? resolveProviderSkillsForCwd(local.provider, cwd) : [])
           .filter(isProviderSkillUserInvocable)
           .map((skill) => [skill.name, skill.displayName?.trim() || skill.name] as const),
       ),
-    [skills],
+    [local.provider, cwd],
   );
   const modelLabels = useMemo(
     () =>
@@ -1811,11 +1806,7 @@ export const Composer = memo(function Composer(props: {
       <ComposerCommandMenu
         threadRef={props.threadRef}
         draftKey={draftKey}
-        trigger={
-          editable && trigger !== null && composerSkillTriggerOpens(trigger, skills)
-            ? trigger
-            : null
-        }
+        trigger={editable ? trigger : null}
         atPromptStart={trigger !== null && isTriggerAtPromptStart(draft, trigger)}
         expandsSkillText={trigger?.kind === "skill" && draft[trigger.rangeStart] === ":"}
         hasThread={props.run !== undefined}

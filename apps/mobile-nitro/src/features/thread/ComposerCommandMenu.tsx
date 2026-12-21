@@ -19,6 +19,7 @@ import {
   getProviderSkillsForSlashMenu,
   getProviderSlashCommandsForSlashMenu,
   isProviderSkillUserInvocable,
+  composerSkillTriggerOpens,
   providerSkillHasFile,
   providerSkillSearchText,
   type ProviderSkillSourceKind,
@@ -1088,7 +1089,15 @@ export const ComposerCommandMenu = memo(
         unmount?.();
       };
     }, [environmentId, instanceId, cwd, open]);
-    if (props.trigger === null) return null;
+    // The refresh above follows the raw trigger, so a skill installed since the last scan still opens `:x`.
+    if (
+      props.trigger === null ||
+      !composerSkillTriggerOpens(
+        props.trigger,
+        provider ? resolveProviderSkillsForCwd(provider, cwd) : [],
+      )
+    )
+      return null;
     return (
       <MenuPopover
         threadRef={props.threadRef}
