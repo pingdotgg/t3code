@@ -1605,6 +1605,7 @@ function ThreadDetailBody(
     const messageId = await props.onSendMessage(followUp, declineBeforeDispatch, () => {
       if (
         scope.aborted ||
+        isSplitLayout ||
         Platform.OS !== "ios" ||
         !hasUserMessage ||
         !isAtEnd ||
@@ -1629,7 +1630,8 @@ function ThreadDetailBody(
       deliveryDeferred: props.connectionStateLabel !== "connected",
     });
     setAnchorMessageId(nextAnchorMessageId);
-    if (!dismissingKeyboard) composerEditorRef.current?.blur();
+    // Only the phone layout dismisses the keyboard; tablets keep typing like desktop.
+    if (!dismissingKeyboard && !isSplitLayout) composerEditorRef.current?.blur();
     const followSubmission =
       contentPresentationKind === "ready" &&
       (dismissingKeyboard || nextAnchorMessageId === messageId);
@@ -1638,7 +1640,7 @@ function ThreadDetailBody(
       requestAnimationFrame(() => {
         if (scope.aborted) return;
         // Scrolling freezes the keyboard inset, so wait until dismissal has removed it.
-        void KeyboardController.dismiss()
+        void (isSplitLayout ? Promise.resolve() : KeyboardController.dismiss())
           .then(() => {
             if (!followSubmission || scope.aborted) return;
             return scrollMessageToEnd({ animated: !reduceMotion, closeKeyboard: false });

@@ -1326,7 +1326,8 @@ export const Composer = memo(function Composer(props: {
     }
     // A composer reopened during the upload, or text shared to this thread, may have saved a newer draft.
     if (readComposerDraft(draftKey).text === typed) clearDraft();
-    editor.current?.blur();
+    // Only the phone layout dismisses the keyboard; tablets keep typing like desktop.
+    if (!splitExpanded) editor.current?.blur();
     if (sideChat) {
       const reviewComments = takeReviewComments(
         props.threadRef,
