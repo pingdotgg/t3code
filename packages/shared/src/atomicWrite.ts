@@ -1,10 +1,12 @@
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Effect's FileSystem has no non-recursive rmdir.
+import * as NodeFSP from "node:fs/promises";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import type * as PlatformError from "effect/PlatformError";
+import * as PlatformError from "effect/PlatformError";
 import * as Result from "effect/Result";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
@@ -21,7 +23,13 @@ const LOCKED_RENAME_RETRY_DELAY = "100 millis";
 const CHUNK_WRITE_LENGTH = 1 << 20;
 
 export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
+const ATOMIC_WRITE_TEMP_FILE = "contents.tmp";
 const STALE_ATOMIC_WRITE_DIRECTORY_MS = 60 * 60 * 1000;
+const activeTempDirectories = new Set<string>();
+const activeSweepDirectories = new Set<string>();
+
+const canonicalizeDirectory = (fs: FileSystem.FileSystem, path: Path.Path, directory: string) =>
+  fs.realPath(directory).pipe(Effect.orElseSucceed(() => path.resolve(directory)));
 
 // Removes abandoned atomic-write temp folders idle past the threshold so active writes survive.
 export const sweepStaleAtomicWriteDirectories = Effect.fn(
@@ -29,23 +37,75 @@ export const sweepStaleAtomicWriteDirectories = Effect.fn(
 )(function* (directory: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_ATOMIC_WRITE_DIRECTORY_MS;
-  let deleted = 0;
-  for (const name of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
-    if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX)) continue;
-    const tempPath = path.join(directory, name);
-    const removed = yield* fs.lstat(tempPath).pipe(
-      Effect.flatMap((info) => {
-        const mtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
-        return info.type === "Directory" && mtimeMs !== undefined && mtimeMs <= staleBeforeMs
-          ? fs.remove(tempPath, { recursive: true }).pipe(Effect.as(true))
-          : Effect.succeed(false);
-      }),
-      Effect.orElseSucceed(() => false),
-    );
-    if (removed) deleted += 1;
-  }
-  return { deleted };
+  const activeRoot = yield* canonicalizeDirectory(fs, path, directory);
+  return yield* Effect.scoped(
+    Effect.gen(function* () {
+      const acquired = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          if (activeSweepDirectories.has(activeRoot)) return false;
+          activeSweepDirectories.add(activeRoot);
+          return true;
+        }),
+        (held) =>
+          Effect.sync(() => {
+            if (held) activeSweepDirectories.delete(activeRoot);
+          }),
+      );
+      if (!acquired) return { deleted: 0 };
+
+      const staleBeforeMs = (yield* Clock.currentTimeMillis) - STALE_ATOMIC_WRITE_DIRECTORY_MS;
+      let deleted = 0;
+      for (const name of yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []))) {
+        if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX)) continue;
+        const tempPath = path.join(directory, name);
+        const activeKey = path.join(activeRoot, name);
+        if (activeTempDirectories.has(activeKey)) continue;
+        const removed = yield* Effect.gen(function* () {
+          const info = yield* fs.lstat(tempPath);
+          const dirMtimeMs = Option.getOrUndefined(info.mtime)?.getTime();
+          if (info.type !== "Directory" || dirMtimeMs === undefined || dirMtimeMs > staleBeforeMs) {
+            return false;
+          }
+          const entries = yield* fs.readDirectory(tempPath);
+          if (
+            entries.length > 1 ||
+            (entries.length === 1 && entries[0] !== ATOMIC_WRITE_TEMP_FILE)
+          ) {
+            return false;
+          }
+          if (entries.length === 1) {
+            const payloadPath = path.join(tempPath, ATOMIC_WRITE_TEMP_FILE);
+            const payloadInfo = yield* fs.lstat(payloadPath);
+            const payloadMtimeMs = Option.getOrUndefined(payloadInfo.mtime)?.getTime();
+            if (
+              payloadInfo.type !== "File" ||
+              payloadMtimeMs === undefined ||
+              payloadMtimeMs > staleBeforeMs
+            ) {
+              return false;
+            }
+            if (activeTempDirectories.has(activeKey)) return false;
+            yield* fs.remove(payloadPath);
+          }
+          if (activeTempDirectories.has(activeKey)) return false;
+          yield* Effect.tryPromise({
+            try: () => NodeFSP.rmdir(tempPath),
+            catch: (cause) =>
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "FileSystem",
+                method: "remove",
+                pathOrDescriptor: tempPath,
+                cause,
+              }),
+          });
+          return true;
+        }).pipe(Effect.orElseSucceed(() => false));
+        if (removed) deleted += 1;
+      }
+      return { deleted };
+    }),
+  );
 });
 
 // Saves keep the replaced file's mode and create new files owner-only; chmod, since the umask narrows an open mode.
@@ -68,25 +128,46 @@ export const writeFileStringAtomically = (input: {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const platform = yield* HostProcess.Platform;
-      const targetPath = yield* resolveSymlinkTarget(input.filePath);
+      const inputPath = path.resolve(input.filePath);
+      const targetPath = yield* resolveSymlinkTarget(inputPath);
       const targetDirectory = path.dirname(targetPath);
 
       yield* fs.makeDirectory(targetDirectory, { recursive: true });
-      // Registered before acquireRelease so LIFO runs this sweep after our temp folder is gone.
-      yield* Effect.addFinalizer((exit) =>
-        Exit.isSuccess(exit)
-          ? sweepStaleAtomicWriteDirectories(targetDirectory).pipe(Effect.asVoid)
-          : Effect.void,
-      );
+      const activeRoot = yield* canonicalizeDirectory(fs, path, targetDirectory);
+      // Only sweep input.filePath's own directory so symlink destinations outside managed storage stay untouched.
+      if (targetDirectory === path.dirname(inputPath)) {
+        // Registered before acquireRelease so LIFO runs this sweep after our temp folder is gone.
+        yield* Effect.addFinalizer((exit) =>
+          Exit.isSuccess(exit)
+            ? sweepStaleAtomicWriteDirectories(targetDirectory).pipe(Effect.asVoid)
+            : Effect.void,
+        );
+      }
       // Cleanup failure must not fail a write that already landed.
       const tempDirectory = yield* Effect.acquireRelease(
-        fs.makeTempDirectory({
-          directory: targetDirectory,
-          prefix: ATOMIC_WRITE_TEMP_PREFIX,
-        }),
-        (directory) => fs.remove(directory, { recursive: true }).pipe(Effect.ignore({ log: true })),
+        fs
+          .makeTempDirectory({
+            directory: targetDirectory,
+            prefix: ATOMIC_WRITE_TEMP_PREFIX,
+          })
+          .pipe(
+            Effect.tap((directory) =>
+              Effect.sync(() => {
+                activeTempDirectories.add(path.join(activeRoot, path.basename(directory)));
+              }),
+            ),
+          ),
+        (directory) =>
+          fs.remove(directory, { recursive: true }).pipe(
+            Effect.ignore({ log: true }),
+            Effect.ensuring(
+              Effect.sync(() => {
+                activeTempDirectories.delete(path.join(activeRoot, path.basename(directory)));
+              }),
+            ),
+          ),
       );
-      const tempPath = path.join(tempDirectory, "contents.tmp");
+      const tempPath = path.join(tempDirectory, ATOMIC_WRITE_TEMP_FILE);
 
       // One write-only handle: a reopen fails when the umask or the chmod drops access.
       // Without the sync, a crash soon after the rename can leave the target empty.
