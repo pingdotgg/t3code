@@ -1,10 +1,9 @@
-import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
 import { beforeEach, expect, it } from "vite-plus/test";
 
 import { selectThreadRightPanelState, useRightPanelStore } from "../rightPanelStore";
 import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../terminalUiStateStore";
-import { type ThreadPopout, useThreadPopoutStore } from "../threadPopoutStore";
 import { revealThreadTerminal } from "./revealThreadTerminal";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("local"), ThreadId.make("settled-thread"));
@@ -15,7 +14,6 @@ beforeEach(() => {
     suppressedTerminalIdsByThreadKey: {},
   });
   useRightPanelStore.setState({ byThreadKey: {} });
-  useThreadPopoutStore.setState({ popouts: [] });
 });
 
 const panelState = () =>
@@ -87,19 +85,5 @@ it("closes a sheet panel that covers the drawer terminal it reveals", () => {
   revealThreadTerminal(threadRef, "drawer-terminal", { sheetLayout: true });
 
   expect(panelState().isOpen).toBe(false);
-  expect(drawerState()).toMatchObject({ terminalOpen: true, activeTerminalId: "drawer-terminal" });
-});
-
-it("leaves alone a panel that the thread's own window does not draw", () => {
-  const panels = useRightPanelStore.getState();
-  panels.openThread(threadRef, ThreadId.make("side-chat"));
-  panels.setMaximized(threadRef, true);
-  const stored = panelState();
-  const popout = { key: scopedThreadKey(threadRef), threadRef, window: {} } as ThreadPopout;
-  useThreadPopoutStore.setState({ popouts: [popout] });
-
-  revealThreadTerminal(threadRef, "drawer-terminal", { sheetLayout: true });
-
-  expect(panelState()).toBe(stored);
   expect(drawerState()).toMatchObject({ terminalOpen: true, activeTerminalId: "drawer-terminal" });
 });
