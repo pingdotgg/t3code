@@ -10,6 +10,7 @@ import * as Layer from "effect/Layer";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread, WORKSPACE_FILES } from "../testkit/FakeServer.ts";
+import { storedLocally } from "../testkit/FakeBrowser.ts";
 import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
 import { defaultWorkflowsState } from "../testkit/fixtures/Workflows.ts";
@@ -52,6 +53,38 @@ it.effect(
       yield* play.press("t", reopen);
       yield* play.expect(readme).toHaveCount(1);
     }).pipe(Effect.provide(reopenApp)),
+);
+
+const APPS_WEB_CLOSED_VIEWS = `{"state":{"entries":[{"id":"closed-readme","kind":"panel-tab","threadRef":{"environmentId":"local","threadId":"thread-1"},"surface":{"id":"file:README.md","kind":"file","relativePath":"README.md","revealLine":null,"revealRequestId":1}}]},"version":3}`;
+
+it.effect("Reopen Closed Tab brings back a tab closed in apps/web, keeping apps/web's list", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    yield* router.push(AppRoute.Usage());
+    yield* play.press("t", reopen);
+    yield* play.expect(readme).toExist();
+    assert.strictEqual(router.location().url, "/local/thread-1");
+    // apps/web's own list stays for a user who goes back to it.
+    const { local = {} } = yield* storedLocally;
+    assert.strictEqual(local["t3code:closed-views:v2"], APPS_WEB_CLOSED_VIEWS);
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/",
+          storage: { local: { "t3code:closed-views:v2": APPS_WEB_CLOSED_VIEWS } },
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            workspace: { files: WORKSPACE_FILES },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
 );
 
 it.effect("Reopen Closed Tab brings back the pull request the page had open", () =>

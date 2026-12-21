@@ -125,8 +125,14 @@ const readSaved = (): ReadonlyArray<ClosedView> =>
     },
   });
 
-/** apps/web's closed-view store, for this app: every right panel's closed tabs, newest first. */
-export const closedViewsAtom = Atom.make(readSaved()).pipe(Atom.keepAlive);
+/**
+ * apps/web's closed-view store, for this app: every right panel's closed tabs, newest first. Read
+ * from storage when a registry first reads it, so each page reads its own.
+ */
+export const closedViewsAtom = Atom.writable(
+  (): ReadonlyArray<ClosedView> => readSaved(),
+  (ctx, next: ReadonlyArray<ClosedView>) => ctx.setSelf(next),
+).pipe(Atom.keepAlive);
 
 /** Sets the list, saving what outlives the page. */
 export const writeClosedViews = (

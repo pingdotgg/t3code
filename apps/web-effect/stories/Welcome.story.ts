@@ -77,10 +77,36 @@ it.effect("welcome reads no agent history until asked, then lists the projects i
   }).pipe(Effect.provide(welcomeApp("/welcome", [readyClaude]))),
 );
 
-it.effect("Settings' import link opens welcome reviewing this computer's projects", () =>
+it.effect(
+  "Settings' import link reviews this computer's projects, imports the picked one, and lands in a new thread there, as apps/web",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      const server = (yield* PlayServers).primary;
+      yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+      yield* play.click(HtmlLocator.role("checkbox", { name: /t3code/ }));
+      yield* play.click(HtmlLocator.role("button", { name: "Start without an agent" }));
+      yield* play.expect(Locator.text("Imported 12 threads")).toExist();
+      const imported = server.shell
+        .current()
+        .projects.find((row) => row.workspaceRoot === "/Users/memory/code/t3code");
+      assert.isDefined(imported);
+      // A new thread in the imported project, not the home page's last thread.
+      const route = router.location().route;
+      assert.strictEqual(route._tag, "Draft");
+    }).pipe(Effect.provide(welcomeApp("/welcome#projects:local", []))),
+);
+
+it.effect("the importer Settings opened goes back to Settings with Back, as apps/web", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
     yield* play.expect(Locator.text("/Users/memory/code/t3code")).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Back" }));
+    const route = router.location().route;
+    assert.strictEqual(route._tag, "SettingsSection");
+    assert.deepStrictEqual("params" in route ? route.params : null, { section: "projects" });
   }).pipe(Effect.provide(welcomeApp("/welcome#projects:local", [readyClaude]))),
 );
 

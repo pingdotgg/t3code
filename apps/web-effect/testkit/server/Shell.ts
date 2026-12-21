@@ -103,13 +103,13 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
         { kind: "thread.updated", sequence: next(), location: "active", thread: changed },
       ]);
     },
-    /** Replaces a project where it is and streams the change. */
+    /** Replaces a project where it is, or adds a new one, and streams the change. */
     setProject: (changed: OrchestrationProjectShell) => {
       snapshot = {
         ...snapshot,
-        projects: snapshot.projects.map((existing) =>
-          existing.id === changed.id ? changed : existing,
-        ),
+        projects: snapshot.projects.some((existing) => existing.id === changed.id)
+          ? snapshot.projects.map((existing) => (existing.id === changed.id ? changed : existing))
+          : [...snapshot.projects, changed],
       };
       stream.push([{ kind: "project.updated", sequence: next(), project: changed }]);
     },

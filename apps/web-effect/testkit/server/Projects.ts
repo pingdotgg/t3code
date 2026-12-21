@@ -10,6 +10,7 @@ import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { ServerContext } from "./Context.ts";
+import { project } from "../fixtures/ServerData.ts";
 import type { FakeShell } from "./Shell.ts";
 
 // What the server stamps a project change with, after every fixture project.
@@ -41,6 +42,17 @@ export interface ProjectsOptions {
 
 export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsOptions = {}) => {
   const mutations = answer(ctx.host, WS_METHODS.projectsMutate, (mutation) => {
+    if (mutation.type === "project.create") {
+      const created = project({
+        id: mutation.projectId,
+        title: mutation.title,
+        workspaceRoot: mutation.workspaceRoot,
+        createdAt: NOW,
+        updatedAt: NOW,
+      });
+      shell.setProject(created);
+      return Effect.succeed(projectOf(created));
+    }
     const row = shell.current().projects.find((project) => project.id === mutation.projectId);
     const refuse = (message: string) =>
       Effect.fail(new ProjectMutationError({ commandId: mutation.commandId, message }));
@@ -72,9 +84,6 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
         shell.removeProject(row.id);
         return Effect.succeed(projectOf(row));
       }
-      case "project.create":
-        ctx.miss("project.create, which no story has needed yet");
-        return refuse("Not supported.");
     }
   });
   // A folder with no repository and nothing beside it to add.
@@ -109,7 +118,14 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsO
     })),
     scannedAt: NOW,
   }));
-  return { mutations, approvals, agentSessionScans };
+  // An import brings every session the scan counted for the project's folder.
+  const agentSessionImports = answer(ctx.host, WS_METHODS.agentSessionsImport, (input) => ({
+    importedCount:
+      options.agentSessions?.find((candidate) => candidate.path === input.expectedWorkspaceRoot)
+        ?.threadCount ?? 0,
+    skippedCount: 0,
+  }));
+  return { mutations, approvals, agentSessionScans, agentSessionImports };
 };
 
 export type FakeProjects = ReturnType<typeof install>;
