@@ -87,6 +87,24 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     if (AsyncResult.isSuccess(result) && result.value && navigation.isFocused())
       navigation.goBack();
   };
+  const remove = () => {
+    if (saved === undefined || pending.current) return;
+    Dialog.alert(gt`Delete this draft?`, gt`Your other review comments will be kept.`, [
+      { text: gt`Cancel`, style: "cancel" },
+      {
+        text: gt`Delete`,
+        style: "destructive",
+        onPress: () => {
+          if (pending.current || !navigation.isFocused()) return;
+          store.update((draft) => ({
+            ...draft,
+            comments: draft.comments.filter((comment) => comment.id !== saved.id),
+          }));
+          navigation.goBack();
+        },
+      },
+    ]);
+  };
   return (
     <PullRequestSheetContent
       busy={busy}
@@ -144,27 +162,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
       {store.error || detail.error ? (
         <Text className="text-sm text-danger-foreground">{store.error ?? detail.error}</Text>
       ) : null}
-      {saved ? (
-        <Button
-          label={gt`Delete draft`}
-          onPress={() =>
-            Dialog.alert(gt`Delete this draft?`, gt`Your other review comments will be kept.`, [
-              { text: gt`Cancel`, style: "cancel" },
-              {
-                text: gt`Delete`,
-                style: "destructive",
-                onPress: () => {
-                  store.update((draft) => ({
-                    ...draft,
-                    comments: draft.comments.filter((comment) => comment.id !== saved.id),
-                  }));
-                  navigation.goBack();
-                },
-              },
-            ])
-          }
-        />
-      ) : null}
+      {saved ? <Button label={gt`Delete draft`} onPress={remove} /> : null}
     </PullRequestSheetContent>
   );
 }

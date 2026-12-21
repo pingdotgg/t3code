@@ -139,7 +139,7 @@ export function PullRequestReviewScreen() {
       void store.flush();
       appAtomRegistry.refresh(pullRequests.detail(target));
       appAtomRegistry.refresh(pullRequests.activity(target));
-      navigation.goBack();
+      if (navigation.isFocused()) navigation.goBack();
     });
   };
 
