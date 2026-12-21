@@ -19,7 +19,6 @@ import {
 import { useSearchableSetting } from "./settingsSearch";
 import { WorktreeCleanupSection, WorktreesDirectoryRow } from "./StorageSettings";
 import {
-  useClearScopedSettings,
   useScopedSettings,
   useScopedSettingsMixed,
   useUpdateScopedSettings,
@@ -32,7 +31,6 @@ function DefaultBaseBranchRow() {
   const { scope, target } = useSettingsScope();
   const mixed = useScopedSettingsMixed(["defaultWorktreeBaseBranch"]);
   const updateSettings = useUpdateScopedSettings();
-  const clearSettings = useClearScopedSettings();
   if (scope.kind !== "project" && scope.kind !== "checkout") {
     return (
       <SettingsRow
@@ -66,7 +64,7 @@ function DefaultBaseBranchRow() {
               projectDefault={{
                 ariaLabel: setting.title,
                 mixed,
-                onAutomatic: () => clearSettings(["defaultWorktreeBaseBranch"]),
+                onAutomatic: () => updateSettings({ defaultWorktreeBaseBranch: null }),
               }}
             />
           </div>
