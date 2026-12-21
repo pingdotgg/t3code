@@ -490,7 +490,7 @@ export const SecretRequestCard = Html.component({
       PastedValue: ($, { value }) => {
         const index = $.props.inputs.findIndex(
           (input) =>
-            input.secret && Redacted.value($.model.values[input.key] ?? emptySecret) === "",
+            input.secret && Redacted.value($.model.values[input.key] ?? emptySecret).trim() === "",
         );
         const input = $.props.inputs[index];
         if (input === undefined) return $.model;
@@ -699,7 +699,7 @@ export const SecretRequestCard = Html.component({
                     accepts:
                       !busy &&
                       source === undefined &&
-                      row.inputs.some((input) => input.secret && valueOf(input.key) === ""),
+                      row.inputs.some((input) => input.secret && valueOf(input.key).trim() === ""),
                   }).pipe(Mount.map((value) => SecretCardMessage.PastedValue({ value }))),
                 ),
             LucideIcon(h, KeyRound)

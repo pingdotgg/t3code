@@ -32,6 +32,7 @@ import {
   UploadedAttachment,
 } from "../../model.ts";
 import { HeldSendFailure } from "./heldSends.ts";
+import { AddedSecret } from "./AddSecretDialog.ts";
 import { PendingKey } from "./pendingKeys.ts";
 import { QuestionDraft } from "../../domain/composer/pendingQuestion.ts";
 import { ReviewCommentContext } from "../panel/reviewCommentContext.ts";
@@ -52,6 +53,7 @@ import {
   PickerTab,
   ProjectMention,
   RuntimeModeValue,
+  SideChatAttempt,
   StashEntry,
   StoredDraft,
   StoredDraftFile,
@@ -544,6 +546,13 @@ export const SetAsideAnswer = Schema.Struct({
 });
 export type SetAsideAnswer = typeof SetAsideAnswer.Type;
 
+/**
+ * Where saved keys' references go: `at` in `prompt`, while the draft still reads `prompt`; else
+ * at its end.
+ */
+export const KeysInsertAt = Schema.Struct({ prompt: Schema.String, at: Schema.Number });
+export type KeysInsertAt = typeof KeysInsertAt.Type;
+
 export const ComposerModel = Schema.Struct({
   draft: Schema.String,
   cursor: Schema.NullOr(Schema.Number),
@@ -747,6 +756,19 @@ export const ComposerModel = Schema.Struct({
   stashPulse: Schema.Number,
   /** Secure key / Secure all is storing the draft's pending keys. */
   securingKeys: Schema.Boolean,
+  /** A key added while another save ran, saved right after it; `insertAt` as `StorePendingKeys`'. */
+  secureQueued: Schema.NullOr(Schema.Struct({ insertAt: Schema.NullOr(KeysInsertAt) })),
+  /**
+   * apps/web's Add a secret dialog, open for the draft `owner`: the names its keys already use,
+   * and where the key goes, the caret or where `/secret` was typed.
+   */
+  addingSecret: Schema.NullOr(
+    Schema.Struct({
+      owner: Schema.String,
+      takenNames: Schema.Array(Schema.String),
+      insertAt: KeysInsertAt,
+    }),
+  ),
   dragActive: Schema.Boolean,
   historyIndex: Schema.NullOr(Schema.Number),
   /** The older page recall asked for, and how many prompts it had already gone back past. */
@@ -1044,7 +1066,14 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     owner: Schema.String,
     saved: Schema.Array(Schema.Struct({ key: PendingKey, file: Schema.String })),
     failed: Schema.Boolean,
+    /** Why a key read through a secret provider was not kept, which the user may fix. */
+    detail: Schema.NullOr(Schema.String),
+    insertAt: Schema.NullOr(KeysInsertAt),
   },
+  /** The attach menu's Secret…: the dialog opens with the key going at the caret. */
+  PressedAddSecret: {},
+  AddedSecret: { name: Schema.String, secret: AddedSecret },
+  ClosedAddSecret: {},
   /** Text a T3 copy made, with the records its chips name, pasted in place of `selection`. */
   PastedContext: {
     text: Schema.String,
@@ -1225,6 +1254,17 @@ export const ComposerMessage = UiSchema.TaggedEnum({
     previews: Schema.Record(Schema.String, Schema.String),
   },
   SucceededStartSideChat: { threadId: ThreadId },
+  /**
+   * apps/web's useSideChat: a side chat message sent before may have landed, so it was not sent
+   * again. The draft comes back, and `warning` asks whether to forget that attempt.
+   */
+  UnconfirmedSideChat: {
+    attempt: SideChatAttempt,
+    warning: Schema.String,
+    text: Schema.String,
+    attachments: Schema.Array(UploadedAttachment),
+    previews: Schema.Record(Schema.String, Schema.String),
+  },
   /** A send that waited on uploads failed; its draft takes it back from `HeldSendFailures`. */
   ReceivedHeldSendFailures: {},
   /** The files a failed held send waited for, back from the page's queue as tiles. */

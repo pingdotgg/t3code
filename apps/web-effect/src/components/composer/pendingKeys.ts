@@ -1,3 +1,4 @@
+import { SecretReference } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
@@ -11,6 +12,8 @@ export const PendingKey = Schema.Struct({
   value: Schema.Redacted(Schema.String),
   /** The line as pasted, which Paste as is puts in the draft. */
   text: Schema.Redacted(Schema.String),
+  /** Saved by reading this through a secret provider; `value` then holds the reference text. */
+  reference: Schema.optional(SecretReference),
 });
 export type PendingKey = typeof PendingKey.Type;
 export const PendingKeys = Schema.Array(PendingKey);
@@ -21,6 +24,7 @@ export interface DetectedKey {
   readonly name: string;
   readonly value: Redacted.Redacted<string>;
   readonly text: Redacted.Redacted<string>;
+  readonly reference?: SecretReference | undefined;
 }
 
 const NONE: PendingKeys = [];

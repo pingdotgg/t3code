@@ -115,6 +115,7 @@ import {
   type PromptEditorSkill,
 } from "./chips.ts";
 import "./promptEditor.css";
+import { wslImagePasteReader, wslPastedImage } from "../../../lib/wslImagePaste.ts";
 
 installMarkdownMathRanges(markdownMathRanges);
 
@@ -884,6 +885,7 @@ export function createPromptEditor(
   // Rich text changes the schema, so the view mounts a new editor when it changes.
   const richText = initial.richText;
   let pasteAsTextUntil = 0;
+  let destroyed = false;
 
   let lastReportedTransaction: Transaction | null = null;
 
@@ -1128,6 +1130,11 @@ export function createPromptEditor(
           if (chord !== null && state.appFormattingChords.includes(chord)) return true;
           // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
           if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+            // Some browsers drop isComposing mid-composition; keep that Escape from app commands.
+            if (view.composing) {
+              event.stopPropagation();
+              return true;
+            }
             if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
               event.preventDefault();
             }
@@ -1200,6 +1207,25 @@ export function createPromptEditor(
         }
         const asText = Date.now() <= pasteAsTextUntil;
         pasteAsTextUntil = 0;
+        const takeImage = asText ? undefined : wslImagePasteReader(data, event.isTrusted);
+        if (takeImage) {
+          event.preventDefault();
+          const map = serializeEditorDoc(view.state.doc);
+          const selection = {
+            start: flatToMarkdown(map, pmToFlat(map, view.state.selection.from)),
+            end: flatToMarkdown(map, pmToFlat(map, view.state.selection.to)),
+          };
+          // An empty clipboard is a no-op.
+          void takeImage().then(
+            (png) => {
+              if (png !== null && !destroyed) {
+                emit({ _tag: "PastedFiles", files: [wslPastedImage(png)], selection });
+              }
+            },
+            () => undefined,
+          );
+          return true;
+        }
         if (clipboardImageNotReady({ types: data.types, files, folders, unreadyImages })) {
           event.preventDefault();
           emit({ _tag: "PastedUnreadyImage" });
@@ -1647,6 +1673,7 @@ export function createPromptEditor(
       editor.view.dispatch(editor.state.tr.scrollIntoView());
     },
     destroy: () => {
+      destroyed = true;
       host.removeEventListener(DESKTOP_PASTE_AS_TEXT_EVENT, onDesktopPasteAsText);
       saveHistory();
       editor.destroy();

@@ -1630,6 +1630,34 @@ it.effect("a saved draft's image comes back with its thumbnail", () =>
   }).pipe(Effect.provide(composerLayers({}))),
 );
 
+it.effect("an edited copy of a file restored without its bytes attaches next to it", () =>
+  Effect.gen(function* () {
+    const api = yield* ComposerApi.ComposerApi;
+    const key = threadKey({
+      environmentId: memoryEnvironmentId,
+      threadId: ThreadId.make("thread-1"),
+    });
+    // A reload restores the uploaded file, but not the bytes a repeat is compared with.
+    yield* api.saveDraft(key, {
+      text: "",
+      attachments: [
+        {
+          type: "file",
+          id: ChatAttachmentId.make("att-notes"),
+          name: "notes.txt",
+          mimeType: "text/plain",
+          sizeBytes: 4,
+        },
+      ],
+    });
+    const play = yield* HtmlPlay.make(HostedComposer, threadComposerProps);
+    yield* play.drop(Locator.attr("data-chat-composer-surface", "true"), {
+      files: [new File(["gold"], "notes.txt", { type: "text/plain" })],
+    });
+    yield* play.expect(Locator.text("[notes.txt](t3-context:")).toExist();
+  }).pipe(Effect.provide(composerLayers({}))),
+);
+
 it.effect("editing a queued message leaves the thread's saved draft alone", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(HostedComposer, {
@@ -3156,6 +3184,57 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "/secret adds a key from a dialog where it was typed, saved out of chat, as apps/web (#60929)",
+  () => {
+    const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
+    return Effect.gen(function* () {
+      const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(HostedComposer, {
+          ...threadComposerProps,
+          previewFiles: {
+            threadId: ThreadId.make("thread-1"),
+            offered: false,
+            operate: true,
+            ready: true,
+          },
+          storesPastedSecrets: true,
+        });
+        // Not only at the start: the key goes where `/secret` was typed.
+        yield* play.mounted(MountPromptEditor, edited("Use /sec"));
+        yield* play.click(HtmlLocator.role("option", { name: /\/secret/ }));
+        yield* play.expect(HtmlLocator.role("dialog", { name: "Add a secret" })).toExist();
+        yield* expectDraft(play, "Use ");
+        const add = HtmlLocator.role("button", { name: "Add to message" });
+        yield* play.expect(add).toBeDisabled();
+        // A pasted `NAME=value` line names the key, and saves only the value.
+        yield* play.type(HtmlLocator.label("Value"), `OPENROUTER_API_KEY=${key}`);
+        yield* play.expect(HtmlLocator.label("Name")).toHaveValue("OPENROUTER_API_KEY");
+        yield* play.click(add);
+        yield* play.expect(HtmlLocator.role("dialog", { name: "Add a secret" })).toBeAbsent();
+        yield* expectDraft(
+          play,
+          `Use OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it) `,
+        );
+        assert.deepStrictEqual(yield* Ref.get(calls), [
+          { _tag: "storePastedSecret", threadId: ThreadId.make("thread-1") },
+        ]);
+      }).pipe(
+        Effect.provide(
+          LayersFixtures.makeTestWith(
+            { url: "/threads/thread-1" },
+            Layer.mergeAll(
+              ComposerApiFixtures.makeMemory({}),
+              ThreadApiFixtures.makeMemory({ calls }),
+            ),
+          ),
+        ),
+      );
+    });
+  },
 );
 
 it.effect(

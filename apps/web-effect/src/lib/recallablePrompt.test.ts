@@ -46,6 +46,14 @@ describe("recallableComposerPrompt", () => {
     expect(
       recallableComposerPrompt(`See https://x.dev/?q=@shell:4&x=1 and @shell:4\n\n${terminal(4)}`),
     ).toBe("See https://x.dev/?q=@shell:4&x=1 and");
+    for (const [sent, expected] of [
+      ["version @shell:4.5", "version @shell:4.5"],
+      ["请看@shell:4", "请看@shell:4"],
+      ["see @shell:4px and @shell:4", "see @shell:4px and"],
+      ["Check @shell:4.", "Check."],
+    ]) {
+      expect(recallableComposerPrompt(`${sent}\n\n${terminal(4)}`)).toBe(expected);
+    }
     const inline = "Write <preview_annotation>\na\n</preview_annotation> or <preview_annotation>";
     expect(recallableComposerPrompt(`${inline}\nb\n</preview_annotation>`)).toBe(
       `${inline}\nb\n</preview_annotation>`,
