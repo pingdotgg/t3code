@@ -13,6 +13,7 @@ import { Atom } from "effect/reactivity";
 
 import type { FoundationHotModule } from "../lib/foundation-fast-refresh";
 import { hotSwappableAtomRuntime } from "../lib/hot-swappable-atom-runtime";
+import { supportsHeaders } from "../native/nativeWebSocket";
 import * as Runtime from "../lib/runtime";
 import { appAtomRegistry } from "../state/atom-registry";
 import * as BackgroundActivity from "./background-activity";
@@ -58,6 +59,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
   Layer.provideMerge(layerSnapshotLoader),
   Layer.provideMerge(
     Connection.layerWithOptions({
+      dpopWebSocketHeaders: supportsHeaders,
       routeOrder: Platform.OS === "android" ? "saved" : "responsive",
       ...serverConfigOptions,
       // Halves idle pings. The timeout is checked on ping ticks, after an unanswered ping

@@ -249,7 +249,7 @@ interface EarlyShellLoad {
   readonly identity: ShellOriginIdentity;
   readonly fiber: Fiber.Fiber<HttpShellOutcome>;
   // One subscription uses a load; a later one on the same connection decides again.
-  readonly session: Ref.Ref<RpcSession | undefined>;
+  readonly session: SubscriptionRef.SubscriptionRef<RpcSession | undefined>;
 }
 
 interface LiveShell {
@@ -919,7 +919,19 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
     });
     if (Option.isNone(answer)) return { kind: "failed" } satisfies HttpShellOutcome;
     if ("resumable" in answer.value) return { kind: "resumable" } satisfies HttpShellOutcome;
-    yield* applyHttpSnapshot(answer.value, identity, yield* session);
+    const claimed = yield* session;
+    if (prepared.socketHeaders?.dpop) {
+      const config = claimed && (yield* claimed.initialConfig.pipe(Effect.option));
+      if (
+        !config ||
+        Option.isNone(config) ||
+        !identity ||
+        !sameShellIdentity(identity, shellIdentity(config.value.environment, config.value))
+      ) {
+        return { kind: "failed" } satisfies HttpShellOutcome;
+      }
+    }
+    yield* applyHttpSnapshot(answer.value, identity, claimed);
     return {
       kind: "snapshot",
       projectIdentities: answer.value.projectIdentities,
@@ -942,8 +954,8 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
       Effect.fnUntraced(function* (current) {
         // A rotated credential replaces the prepared connection of a session that stays up.
         if (current !== null && prepared !== null && sameConnection(current.prepared, prepared)) {
-          const claimed = yield* Ref.get(current.session);
-          if (claim !== undefined) yield* Ref.set(current.session, claim);
+          const claimed = yield* SubscriptionRef.get(current.session);
+          if (claim !== undefined) yield* SubscriptionRef.set(current.session, claim);
           const next = { ...current, prepared };
           // A claimed load that still runs is handed out again. A second request could
           // answer first, and this one would then replace its rows under a passed cursor.
@@ -961,8 +973,17 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         if (activeSub !== null && !(yield* isCurrentSession(activeSub.session))) {
           yield* replaceActiveSubscription(null);
         }
-        const session = yield* Ref.make(claim);
-        const fiber = yield* loadOverHttp(prepared, identity, Ref.get(session)).pipe(
+        const session = yield* SubscriptionRef.make(claim);
+        // A cached descriptor lets the HTTP read start early, but only the
+        // session that claims this load can confirm its environment.
+        const confirmed = prepared.socketHeaders?.dpop
+          ? SubscriptionRef.changes(session).pipe(
+              Stream.filter((value) => value !== undefined),
+              Stream.runHead,
+              Effect.map(Option.getOrUndefined),
+            )
+          : SubscriptionRef.get(session);
+        const fiber = yield* loadOverHttp(prepared, identity, confirmed).pipe(
           Effect.forkIn(stateScope),
         );
         const next: EarlyShellLoad = { prepared, identity, fiber, session };

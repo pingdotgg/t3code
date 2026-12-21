@@ -32,24 +32,17 @@ public final class T3WebSocketModule: Module {
     Events("open", "message", "close", "error")
 
     Function("connect") { (url: URL, protocols: [String]) -> Int in
-      let connection = self.withLock { () -> Connection in
-        let connection = Connection(id: self.nextId)
-        self.nextId += 1
-        self.connections[connection.id] = connection
-        return connection
+      self.connect { session in
+        protocols.isEmpty ? session.webSocketTask(with: url) : session.webSocketTask(with: url, protocols: protocols)
       }
-      let session = self.session ?? self.makeSession()
-      self.session = session
-      let task = protocols.isEmpty
-        ? session.webSocketTask(with: url)
-        : session.webSocketTask(with: url, protocols: protocols)
-      // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
-      // messages, so stay well above URLSession's 1 MiB default.
-      task.maximumMessageSize = 128 * 1024 * 1024
-      self.withLock { connection.task = task }
-      task.resume()
-      self.receive(on: connection, task: task)
-      return connection.id
+    }
+
+    Function("connectWithHeaders") { (url: URL, headers: [String: String]) -> Int in
+      self.connect { session in
+        var request = URLRequest(url: url)
+        request.allHTTPHeaderFields = headers
+        return session.webSocketTask(with: request)
+      }
     }
 
     Function("sendText") { (id: Int, text: String) in
@@ -81,6 +74,25 @@ public final class T3WebSocketModule: Module {
     OnDestroy {
       self.session?.invalidateAndCancel()
     }
+  }
+
+  private func connect(_ makeTask: (URLSession) -> URLSessionWebSocketTask) -> Int {
+    let connection = self.withLock { () -> Connection in
+      let connection = Connection(id: self.nextId)
+      self.nextId += 1
+      self.connections[connection.id] = connection
+      return connection
+    }
+    let session = self.session ?? self.makeSession()
+    self.session = session
+    let task = makeTask(session)
+    // The app splits frames at 48 KiB, but older servers and the outdated-host probe send whole
+    // messages, so stay well above URLSession's 1 MiB default.
+    task.maximumMessageSize = 128 * 1024 * 1024
+    self.withLock { connection.task = task }
+    task.resume()
+    self.receive(on: connection, task: task)
+    return connection.id
   }
 
   private func makeSession() -> URLSession {
@@ -172,6 +184,12 @@ private final class SessionDelegate: NSObject, URLSessionWebSocketDelegate {
 
   init(module: T3WebSocketModule) {
     self.module = module
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask,
+                  willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                  completionHandler: @escaping (URLRequest?) -> Void) {
+    completionHandler(task.originalRequest?.value(forHTTPHeaderField: "DPoP") == nil ? request : nil)
   }
 
   func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {

@@ -443,27 +443,47 @@ export const make = Effect.gen(function* () {
       (route) => checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
         yield* reportProgress({ stage: "preparing" });
-        const prepared = yield* resolver.prepare(routeEntry(entry, route));
-        const directBearerToken =
-          prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
-            ? prepared.httpAuthorization.token
-            : undefined;
-        const session = yield* Effect.gen(function* () {
-          yield* reportProgress({ stage: "opening", prepared });
-          const opened = yield* sessions.connect(prepared);
-          yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
-          yield* opened.ready;
-          return opened;
-        }).pipe(
-          Effect.catchIf(
-            (error) =>
-              directBearerToken !== undefined &&
-              error._tag === "ConnectionTransientError" &&
-              error.reason === "transport",
-            (transportError) =>
-              probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
-          ),
-        );
+        const catalog = routeEntry(entry, route);
+        const open = Effect.fnUntraced(function* (prepared: PreparedConnection) {
+          const directBearerToken =
+            prepared.socketHeaders !== undefined && prepared.httpAuthorization?._tag === "Bearer"
+              ? prepared.httpAuthorization.token
+              : undefined;
+          const session = yield* Effect.gen(function* () {
+            yield* reportProgress({ stage: "opening", prepared });
+            const opened = yield* sessions.connect(prepared);
+            yield* reportProgress({ stage: "synchronizing", prepared, session: opened });
+            yield* opened.ready;
+            return opened;
+          }).pipe(
+            Effect.catchIf(
+              (error) =>
+                directBearerToken !== undefined &&
+                error._tag === "ConnectionTransientError" &&
+                error.reason === "transport",
+              (transportError) =>
+                probeDirectBearerHandshakeFailure(prepared, directBearerToken!, transportError),
+            ),
+          );
+          return { prepared, session };
+        });
+        const candidate = yield* resolver.prepare(catalog, !options?.silentRouteOffset);
+        const connectSocket = Effect.gen(function* () {
+          if (!candidate.socketHeaders?.dpop) return yield* open(candidate);
+          // Native sockets hide the HTTP status. Close this attempt before the normal
+          // descriptor and ticket flow diagnoses a rejection or finds a moved tunnel.
+          const scope = yield* Scope.fork(yield* Scope.Scope);
+          const result = yield* open(candidate).pipe(
+            Scope.provide(scope),
+            Effect.timeout("3 seconds"),
+            Effect.onError((cause) => Scope.close(scope, Exit.failCause(cause))),
+            Effect.result,
+          );
+          if (result._tag === "Success") return result.success;
+          yield* reportProgress({ stage: "preparing" });
+          return yield* open(yield* resolver.prepare(catalog));
+        });
+        const { prepared, session } = yield* connectSocket;
         // The server closes a socket when its session expires, unless the same key renewed it.
         if (prepared.httpAuthorization?._tag === "Dpop") {
           yield* remote

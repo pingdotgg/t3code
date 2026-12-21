@@ -65,6 +65,7 @@ import {
   withoutEnvironmentThemes,
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
+import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
 import { recordServerClock } from "../clock.ts";
 import * as Persistence from "../platform/persistence.ts";
 
@@ -518,6 +519,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
 
   const connect = Effect.fnUntraced(function* (connection: PreparedConnection) {
     const serverConfigInput = serverConfigInputFor(connection.target);
+    const headerUpgrade = connection.socketHeaders?.dpop !== undefined;
     const sessionWireSubscriptionInput = normalizedSubscriptionInput(serverConfigInput);
     const cachedConfigFiber = Option.isSome(cacheStore)
       ? yield* cacheStore.value.loadServerConfig(connection.environmentId).pipe(
@@ -754,7 +756,11 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             ).pipe(
               Stream.map((wireEvent): ServerConfigStreamEvent | null => {
                 if (wireEvent.type === "snapshotUnchanged") {
-                  if (unchangedBaseline === undefined) {
+                  // An older server cannot confirm the environment in a digest reply.
+                  if (
+                    unchangedBaseline === undefined ||
+                    (headerUpgrade && wireEvent.environmentId !== connection.environmentId)
+                  ) {
                     if (canFallbackToFull) {
                       needsFullFallback = true;
                       return null;
@@ -889,6 +895,19 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.gen(function* () {
           const isInitialConfig =
             event.type === "snapshot" && !Deferred.isDoneUnsafe(initialConfigDeferred);
+          if (event.type === "snapshot") {
+            const descriptor = event.config.environment;
+            if (descriptor.environmentId !== connection.environmentId) {
+              return yield* environmentMismatchError({
+                expected: connection.environmentId,
+                actual: descriptor.environmentId,
+              });
+            }
+            if (headerUpgrade) {
+              const incompatible = orchestrationProtocolCompatibilityError(descriptor);
+              if (incompatible) return yield* incompatible;
+            }
+          }
           if (isInitialConfig) {
             effectiveAckWindow = resolveAckWindow(
               event.config.environment.capabilities.wsAckWindow,
@@ -1012,17 +1031,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
         Effect.mapError(mapRpcError),
         Effect.flatMap(() => Effect.fail(configSubscriptionEndedError)),
       ),
-    ).pipe(
-      Effect.filterOrElse(
-        (config) => config.environment.environmentId === connection.environmentId,
-        (config) =>
-          environmentMismatchError({
-            expected: connection.environmentId,
-            actual: config.environment.environmentId,
-          }),
-      ),
-      Effect.withSpan("environment.initialSync"),
-    );
+    ).pipe(Effect.withSpan("environment.initialSync"));
     const serverConfigEvents = Stream.unwrap(
       Effect.gen(function* () {
         const subscription = yield* PubSub.subscribe(serverConfigUpdates);

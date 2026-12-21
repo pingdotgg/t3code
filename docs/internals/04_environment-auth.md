@@ -26,7 +26,10 @@ model.
   stay stable; T3 Connect, CLI, and desktop sessions never self-renew so revoking/unlinking cuts
   them off.
 - **WebSocket tickets and per-RPC authorization.** Bearer and DPoP clients mint short-lived tickets
-  over authenticated HTTP so long-lived tokens never appear in socket URLs. DPoP RPC tickets stay
+  over authenticated HTTP. A native client with header support can instead send a saved DPoP token
+  and fresh proof on the upgrade to its verified HTTPS origin. Keep credentials out of socket URLs
+  and redact both headers at proxies. Check the live environment identity before using a cached
+  config, including when the server confirms a digest. DPoP RPC tickets stay
   proof-key bound at upgrade. A successful handshake grants no extra authority: every RPC declares
   and checks its required scope in [`RpcAuthorization.ts`](../../apps/server/src/auth/RpcAuthorization.ts).
 - **Secret references need `providers:manage`.** A request that names a secret for the server to
