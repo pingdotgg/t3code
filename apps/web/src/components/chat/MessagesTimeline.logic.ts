@@ -1,8 +1,10 @@
 import * as DateTime from "effect/DateTime";
 import { type M, mSource, msg, plural, part } from "gt-react";
 import {
+  selectRetainedSupersededAttemptAssistantIds,
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
+  type SupersededAttemptOutputEntry,
   type TurnFoldReplyEntry,
 } from "@t3tools/client-runtime/turn-fold-replies";
 import {
@@ -869,60 +871,55 @@ interface SupersededAttemptFold {
   readonly hiddenEntryIds: ReadonlySet<string>;
 }
 
-// Only an explicit final phase proves a reply cut short by steering was an answer.
+// Only an explicit final phase or the attempt's last pre-steer output proves a reply was an answer.
 function retainedAssistantReplyEntryIds(
   timelineEntries: ReadonlyArray<TimelineEntry>,
 ): ReadonlySet<string> {
-  const replyEntryIds = new Set<string>();
-  const lastOutputByAttemptId = new Map<RunAttemptId, TimelineEntry>();
+  const outputEntries: SupersededAttemptOutputEntry<string>[] = [];
   for (const entry of timelineEntries) {
-    if (
-      entry.kind === "message" &&
-      entry.projectedItem?.item.type === "assistant_message" &&
-      entry.projectedItem.item.phase === "final_answer"
-    )
-      replyEntryIds.add(entry.id);
-
-    if (
-      entry.attempt?.status !== "superseded" ||
-      (entry.kind === "message" && entry.message.role === "user") ||
-      (entry.kind === "work" &&
-        (entry.entry.itemType === "system_notice" || entry.entry.itemType === "notification")) ||
-      (entry.kind !== "message" && entry.kind !== "work")
-    ) {
-      continue;
-    }
-    const previous = lastOutputByAttemptId.get(entry.attempt.id);
-    const deferredEnd =
-      previous?.kind === "work"
-        ? previous.entry.projectedItem?.item.deferredWork?.lastOrdinal
-        : undefined;
-    const ordinal =
-      entry.kind === "work"
-        ? entry.entry.projectedItem?.item.ordinal
-        : entry.kind === "message"
-          ? entry.projectedItem?.item.ordinal
+    if (entry.kind === "message") {
+      if (entry.message.role !== "assistant") continue;
+      const item =
+        entry.projectedItem?.item.type === "assistant_message"
+          ? entry.projectedItem.item
           : undefined;
-    if (deferredEnd !== undefined && ordinal !== undefined && deferredEnd > ordinal) continue;
-    lastOutputByAttemptId.set(entry.attempt.id, entry);
-  }
-  for (const entry of lastOutputByAttemptId.values()) {
-    const item = entry.kind === "message" ? entry.projectedItem?.item : undefined;
-    const supersededAt = entry.attempt?.completedAt ?? null;
-    if (
-      entry.kind === "message" &&
-      !entry.message.streaming &&
-      item?.type === "assistant_message" &&
-      item.phase === undefined &&
-      item.status === "completed" &&
-      item.completedAt !== null &&
-      supersededAt !== null &&
-      DateTime.isLessThan(item.completedAt, supersededAt)
+      outputEntries.push({
+        kind: "assistant",
+        id: entry.id,
+        ...(entry.attempt
+          ? {
+              attemptId: entry.attempt.id,
+              attemptStatus: entry.attempt.status,
+              attemptCompletedAt: entry.attempt.completedAt,
+            }
+          : {}),
+        phase: item?.phase,
+        status: item?.status,
+        streaming: entry.message.streaming,
+        completedAt: item?.completedAt ?? null,
+        ordinal: item?.ordinal,
+      });
+    } else if (
+      entry.kind === "work" &&
+      entry.attempt?.status === "superseded" &&
+      entry.entry.itemType !== "system_notice" &&
+      entry.entry.itemType !== "notification"
     ) {
-      replyEntryIds.add(entry.id);
+      const item = entry.entry.projectedItem?.item;
+      outputEntries.push({
+        kind: "work",
+        attemptId: entry.attempt.id,
+        attemptStatus: entry.attempt.status,
+        attemptCompletedAt: entry.attempt.completedAt,
+        startedAt: item?.startedAt,
+        createdAt: entry.createdAt,
+        ordinal: item?.ordinal,
+        hasDeferredWork: item?.deferredWork !== undefined,
+        deferredWorkLastOrdinal: item?.deferredWork?.lastOrdinal,
+      });
     }
   }
-  return replyEntryIds;
+  return selectRetainedSupersededAttemptAssistantIds(outputEntries);
 }
 
 function deriveSupersededAttemptFolds(
@@ -941,7 +938,7 @@ function deriveSupersededAttemptFolds(
   for (const entry of timelineEntries) {
     if (
       entry.attempt?.status !== "superseded" ||
-      retainedAttemptIds.has(entry.attempt.id) ||
+      retainedReplyEntryIds.has(entry.id) ||
       unfoldedRunIds.has(entry.attempt.runId) ||
       (entry.kind === "message" && entry.message.role === "user") ||
       (entry.kind === "event" && entry.projectedItem.item.type === "handoff") ||
@@ -951,7 +948,10 @@ function deriveSupersededAttemptFolds(
       entry.kind === "sent-message" ||
       timelineEntryIsPersistentResourceCard(entry) ||
       liveSubagentEntryIds.has(entry.id) ||
-      (entry.kind === "work" && entry.entry.itemType === "system_notice")
+      (entry.kind === "work" &&
+        (entry.entry.itemType === "system_notice" ||
+          // An answered question stays next to the reply it led to.
+          (entry.entry.questionAnswer !== undefined && retainedAttemptIds.has(entry.attempt.id))))
     ) {
       continue;
     }
@@ -1934,7 +1934,7 @@ function deriveTimelineTurnFolds(
     runlessWorkActive: input.isWorking && input.runlessWorkActive === true,
     liveSubagentEntryIds: liveSubagentCardEntryIds(timelineEntries),
     retainedAssistantReplyEntryIds: new Set([
-      ...retainedAssistantReplyEntryIds(timelineEntries),
+      ...retainedAssistantReplyEntryIds(withoutSupersededBlankReplies(input.timelineEntries)),
       ...deriveFoldRetainedAssistantEntryIds(
         input.timelineEntries,
         separateSubagentWakeRunIds(input.latestRun ?? null, activeVisualResponseRunIds),
@@ -2015,7 +2015,9 @@ export function deriveMessagesTimelineRows(
   const terminalAssistantMessageIds = deriveTerminalAssistantMessageIds(timelineEntries);
   const failedRunIds = failedTimelineRunIds(timelineEntries, input.latestRun ?? null);
   const liveSubagentEntryIds = liveSubagentCardEntryIds(timelineEntries);
-  const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(timelineEntries);
+  const retainedAssistantReplyIds = retainedAssistantReplyEntryIds(
+    withoutSupersededBlankReplies(input.timelineEntries),
+  );
   const supersededFoldsByAnchorEntryId = deriveSupersededAttemptFolds(
     timelineEntries,
     failedRunIds,

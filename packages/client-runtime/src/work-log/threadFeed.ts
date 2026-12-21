@@ -3,8 +3,10 @@ import { getProjectionArrayReplacementIndex } from "../state/orchestrationV2Proj
 import type { ThreadHistoryRow } from "../state/threadHistoryMerge.ts";
 import { linkRequestTargetName } from "../linkRequest.ts";
 import {
+  selectRetainedSupersededAttemptAssistantIds,
   selectRetainedTurnFoldAssistantIds,
   turnItemFoldReplyEntry,
+  type SupersededAttemptOutputEntry,
   type TurnFoldReplyEntry,
 } from "../turnFoldReplies.ts";
 import {
@@ -110,6 +112,7 @@ export interface ThreadFeedActivity {
   readonly createdAt: string;
   readonly runId: RunId | null;
   readonly attemptId: RunAttemptId | null;
+  readonly attempt?: OrchestrationV2RunAttempt;
   readonly summary: string;
   readonly detail: string | null;
   readonly canExpand: boolean;
@@ -168,6 +171,7 @@ export interface ThreadFeedMessage {
   readonly sourceThreadId: ThreadId;
   readonly createdAt: string;
   readonly updatedAt: string;
+  readonly attempt?: OrchestrationV2RunAttempt;
   readonly projectedItem?: OrchestrationV2ProjectedTurnItem;
 }
 
@@ -419,7 +423,7 @@ type ThreadFeedActivityGroup = Extract<ThreadFeedEntry, { readonly type: "activi
 const projectedEntriesCache = new WeakMap<
   OrchestrationV2ProjectedTurnItem,
   {
-    readonly attemptId: RunAttemptId | null;
+    readonly attempt: OrchestrationV2RunAttempt | null;
     readonly locale: string | undefined;
     readonly entries: ReadonlyArray<RawThreadFeedEntry>;
   }
@@ -1158,7 +1162,7 @@ export function createWorkRowCopyCoordinator(
 
 function toFeedActivity(
   row: OrchestrationV2ProjectedTurnItem,
-  attemptId: RunAttemptId | null,
+  attempt: OrchestrationV2RunAttempt | null,
   resolve: M,
   locale: string | undefined,
 ): ThreadFeedActivity {
@@ -1195,7 +1199,8 @@ function toFeedActivity(
     id: `${row.visibility}:${row.sourceThreadId}:${row.sourceItemId}`,
     createdAt,
     runId: item.runId,
-    attemptId,
+    attemptId: attempt?.id ?? null,
+    ...(attempt ? { attempt } : {}),
     summary,
     detail,
     canExpand:
@@ -1530,19 +1535,59 @@ function feedEntryFoldRunId(entry: ThreadFeedEntry, runlessKey: RunId | null): R
     : null;
 }
 
-function finalAnswerIds(feed: ReadonlyArray<ThreadFeedEntry>): ReadonlySet<MessageId> {
-  const ids = new Set<MessageId>();
+function retainedFeedAssistantReplyIds(
+  feed: ReadonlyArray<ThreadFeedEntry>,
+): ReadonlySet<MessageId> {
+  const outputEntries: SupersededAttemptOutputEntry<MessageId>[] = [];
   for (const entry of feed) {
-    if (
-      entry.type === "message" &&
-      entry.message.role === "assistant" &&
-      entry.message.projectedItem?.item.type === "assistant_message" &&
-      entry.message.projectedItem.item.phase === "final_answer"
-    ) {
-      ids.add(entry.message.id);
+    if (entry.type === "message") {
+      if (entry.message.role !== "assistant") continue;
+      const item =
+        entry.message.projectedItem?.item.type === "assistant_message"
+          ? entry.message.projectedItem.item
+          : undefined;
+      outputEntries.push({
+        kind: "assistant",
+        id: entry.message.id,
+        ...(entry.message.attempt
+          ? {
+              attemptId: entry.message.attempt.id,
+              attemptStatus: entry.message.attempt.status,
+              attemptCompletedAt: entry.message.attempt.completedAt,
+            }
+          : {}),
+        phase: item?.phase,
+        status: item?.status,
+        streaming: entry.message.streaming,
+        completedAt: item?.completedAt ?? null,
+        ordinal: item?.ordinal,
+      });
+    } else if (entry.type === "activity-group") {
+      for (const activity of entry.activities) {
+        const attempt = activity.attempt;
+        if (
+          attempt?.status !== "superseded" ||
+          activity.workEntry.itemType === "system_notice" ||
+          activity.workEntry.itemType === "notification"
+        ) {
+          continue;
+        }
+        const item = activity.projectedItem.item;
+        outputEntries.push({
+          kind: "work",
+          attemptId: attempt.id,
+          attemptStatus: attempt.status,
+          attemptCompletedAt: attempt.completedAt,
+          startedAt: item.startedAt,
+          createdAt: activity.createdAt,
+          ordinal: item.ordinal,
+          hasDeferredWork: item.deferredWork !== undefined,
+          deferredWorkLastOrdinal: item.deferredWork?.lastOrdinal,
+        });
+      }
     }
   }
-  return ids;
+  return selectRetainedSupersededAttemptAssistantIds(outputEntries);
 }
 
 function feedEntryToTurnFoldReplyEntries(entry: ThreadFeedEntry): TurnFoldReplyEntry[] {
@@ -2180,11 +2225,12 @@ function zenAnswerMessageIds(
   start: number,
   answering: boolean,
   answeringRunId: RunId | null,
+  retainedAssistantIds: ReadonlySet<MessageId>,
   foldRetainedAssistantIds: ReadonlySet<string>,
 ): ReadonlySet<MessageId> {
   const replies: Array<{ readonly message: ThreadFeedMessage; readonly index: number }> = [];
   const lastReplyByResponse = new Map<string, MessageId>();
-  const keptAnswers = new Set(finalAnswerIds(feed));
+  const keptAnswers = new Set(retainedAssistantIds);
   let userMessages = 0;
   let awaitingReply = false;
   let candidate: MessageId | null = null;
@@ -2423,10 +2469,12 @@ export function deriveThreadFeedPresentation(
   const failedRunIds = failedFeedRunIds(feed, latestRun);
   const zen = toolCallVisibility === "zen";
   const answering = isWorking && latestRun?.turnEnded !== true;
+  const feedSlice = start === 0 ? feed : feed.slice(start);
   const { groupsByRunId, runlessKey } = groupFeedEntriesByRun(
-    start === 0 ? feed : feed.slice(start),
+    feedSlice,
     separateSubagentWakeRunIds(latestRun),
   );
+  const retainedAssistantIds = retainedFeedAssistantReplyIds(feedSlice);
   const foldRetainedAssistantIds = deriveFeedFoldRetainedAssistantIds(groupsByRunId);
   const zenAnswerIds = zen
     ? zenAnswerMessageIds(
@@ -2434,6 +2482,7 @@ export function deriveThreadFeedPresentation(
         start,
         answering,
         answering ? activeRunId : null,
+        retainedAssistantIds,
         foldRetainedAssistantIds,
       )
     : null;
@@ -2537,7 +2586,7 @@ export function deriveThreadFeedPresentation(
         latestRun,
         isWorking && runlessWorkActive,
         resolve,
-        new Set([...finalAnswerIds(sourceFeed), ...foldRetainedAssistantIds]),
+        new Set([...retainedAssistantIds, ...foldRetainedAssistantIds]),
         display.hasSubagents === true,
       );
   const collapsedEntryIds = new Set<string>();
@@ -3410,7 +3459,7 @@ export function buildThreadFeed(
     | Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2RunAttempt>
     | undefined;
   let nodeById: Map<OrchestrationV2ExecutionNode["id"], OrchestrationV2ExecutionNode> | undefined;
-  const resolveAttemptId = (item: OrchestrationV2TurnItem): RunAttemptId | null => {
+  const resolveAttempt = (item: OrchestrationV2TurnItem): OrchestrationV2RunAttempt | null => {
     if (!hasAttempts || item.nodeId === null || item.runId === null) return null;
     if (attemptByRootNodeId === undefined) {
       attemptByRootNodeId = new Map();
@@ -3423,22 +3472,22 @@ export function buildThreadFeed(
       }
     }
     const firstAttempt = attemptByRootNodeId.get(item.nodeId);
-    if (firstAttempt?.runId === item.runId) return firstAttempt.id;
+    if (firstAttempt?.runId === item.runId) return firstAttempt;
     let node = nodeById!.get(item.nodeId);
     if (node === undefined) return null;
     const firstRootAttempt = attemptByRootNodeId.get(node.rootNodeId);
-    if (firstRootAttempt?.runId === item.runId) return firstRootAttempt.id;
+    if (firstRootAttempt?.runId === item.runId) return firstRootAttempt;
     let nodeId = node.parentNodeId;
     if (nodeId === null) return null;
     const visited = new Set<OrchestrationV2ExecutionNode["id"]>([item.nodeId]);
     while (nodeId !== null && !visited.has(nodeId)) {
       visited.add(nodeId);
       const directAttempt = attemptByRootNodeId.get(nodeId);
-      if (directAttempt?.runId === item.runId) return directAttempt.id;
+      if (directAttempt?.runId === item.runId) return directAttempt;
       node = nodeById!.get(nodeId);
       if (node === undefined) return null;
       const rootAttempt = attemptByRootNodeId.get(node.rootNodeId);
-      if (rootAttempt?.runId === item.runId) return rootAttempt.id;
+      if (rootAttempt?.runId === item.runId) return rootAttempt;
       nodeId = node.parentNodeId;
     }
     return null;
@@ -3524,9 +3573,9 @@ export function buildThreadFeed(
     ) {
       continue;
     }
-    const attemptId = resolveAttemptId(item);
+    const attempt = resolveAttempt(item);
     const cached = projectedEntriesCache.get(row);
-    if (cached?.attemptId === attemptId && cached.locale === locale) {
+    if (cached?.attempt === attempt && cached.locale === locale) {
       for (const entry of cached.entries) {
         entries.push(entry);
         entryRows.push(index);
@@ -3547,7 +3596,7 @@ export function buildThreadFeed(
         runId: item.runId,
         render,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attempt, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3565,7 +3614,7 @@ export function buildThreadFeed(
         runId: item.runId,
         widgetId: homeWidgetId,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attempt, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3584,7 +3633,7 @@ export function buildThreadFeed(
         itemId: item.id,
         text: sentMessage,
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attempt, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
@@ -3621,15 +3670,16 @@ export function buildThreadFeed(
           sourceThreadId: row.sourceThreadId,
           createdAt,
           updatedAt,
+          ...(attempt ? { attempt } : {}),
           projectedItem: row,
         },
       };
-      projectedEntriesCache.set(row, { attemptId, locale, entries: [entry] });
+      projectedEntriesCache.set(row, { attempt, locale, entries: [entry] });
       entries.push(entry);
       entryRows.push(index);
       continue;
     }
-    const activity = toFeedActivity(row, attemptId, resolve, locale);
+    const activity = toFeedActivity(row, attempt, resolve, locale);
     const rowEntries: RawThreadFeedEntry[] = [
       { type: "activity", id: activity.id, createdAt, runId: item.runId, activity },
     ];
@@ -3648,7 +3698,7 @@ export function buildThreadFeed(
         app,
       });
     }
-    projectedEntriesCache.set(row, { attemptId, locale, entries: rowEntries });
+    projectedEntriesCache.set(row, { attempt, locale, entries: rowEntries });
     for (const entry of rowEntries) {
       entries.push(entry);
       entryRows.push(index);
