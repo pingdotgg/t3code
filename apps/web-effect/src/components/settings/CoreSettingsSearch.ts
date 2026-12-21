@@ -131,6 +131,8 @@ export interface SettingsAvailability {
   readonly managedTunnel?: boolean | undefined;
   /** The desktop reports WSL (or failed to read it), as apps/web's isWslSettingsRowVisible. */
   readonly wsl?: boolean | undefined;
+  /** This window is the desktop app; this build's own window unless set. */
+  readonly desktop?: boolean | undefined;
   readonly agentFeedback: boolean;
   readonly fastWorktreeCheckout: boolean;
   readonly textGenerators: boolean;
@@ -177,10 +179,10 @@ function requirementHolds(requirement: SettingsRequirement, availability: Settin
       return availability.managedTunnel === true;
     case "releaseChannelOnly":
       // The hosted app (app.t3.codes) has an update track too, not only desktop.
-      return isElectron || hostedAppChannel() !== null;
+      return (availability.desktop ?? isElectron) || hostedAppChannel() !== null;
     case "localBackendManagementOnly":
     case "desktopOnly":
-      return isElectron;
+      return availability.desktop ?? isElectron;
     case "wslAvailableOnly":
       return availability.wsl === true;
     case "peerLinksOnly":

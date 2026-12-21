@@ -11,7 +11,7 @@ import * as SettingsCoreApi from "../../services/SettingsCoreApi.ts";
 import { UnavailableGroup } from "./AgentsSettingsUi.ts";
 import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { Settings, Switch } from "../../ui/index.ts";
-import { isElectron } from "../../lib/desktop.ts";
+import { DesktopWindow } from "../../lib/desktop.ts";
 import { SnapShotDesktopSettings } from "../desktop/snapshot/SnapShotDesktopSettings.ts";
 
 const SnapShotSettingsMessage = UiSchema.TaggedEnum({
@@ -25,7 +25,7 @@ export const SnapShotSettings = Html.component({
   props: SettingsSectionProps,
   model: Schema.Struct({ enabled: Schema.Boolean }),
   message: SnapShotSettingsMessage,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, desktop: DesktopWindow },
 }).make({
   init: () => ({ enabled: false }),
   update: {
@@ -46,7 +46,7 @@ export const SnapShotSettings = Html.component({
     ),
   ],
   view: (h, model) => {
-    if (isElectron) return SnapShotDesktopSettings(h, { props: {} });
+    if (h.reads.desktop) return SnapShotDesktopSettings(h, { props: {} });
     const m = messagesFor(h.reads.i18n.locale);
     return Settings.Page(h).children(
       Settings.Section(h, {

@@ -16,7 +16,6 @@ import { hostedAppChannel } from "../../lib/hostedApp.ts";
 import { AboutVersionTitle } from "./AboutVersionTitle.ts";
 import { DesktopCliCommandRow } from "./DesktopCliCommandRow.ts";
 import { DesktopUpdateSettingsRows } from "../desktop/updates/DesktopUpdateSettingsRows.ts";
-import { isElectron } from "../../lib/desktop.ts";
 import { Button, LinkButton, Popover, QrCode, Settings } from "../../ui/index.ts";
 
 /** Not a settings page: the shell leaves settings for the /welcome route. */
@@ -133,7 +132,7 @@ function StoreButton(
   });
 }
 
-function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) {
+function AboutSettingsView(h: CoreFormH, { m, model, server, desktop }: CoreFormContext) {
   const hostedChannel = hostedAppChannel();
   return [
     Settings.Section(h, {
@@ -155,7 +154,7 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
                 : null,
             })
           : null,
-        isElectron
+        desktop
           ? DesktopUpdateSettingsRows(h, {
               props: { fallbackVersion: server?.serverVersion ?? null },
             })
@@ -172,7 +171,7 @@ function AboutSettingsView(h: CoreFormH, { m, model, server }: CoreFormContext) 
                     .class("mt-1 text-xs text-muted-foreground")
                     .children(m(msg("Current version of the application."))),
                 ),
-        isElectron ? DesktopCliCommandRow(h, {}) : null,
+        desktop ? DesktopCliCommandRow(h, {}) : null,
         Settings.Row(h, {
           id: "mobile-app",
           title: settingTitle("mobile-app", m),

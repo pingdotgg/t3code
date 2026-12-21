@@ -37,7 +37,7 @@ import { TestHost } from "effect/ui/testing";
 import * as TestClock from "effect/testing/TestClock";
 
 import { ReviewCommentInbox } from "../src/components/composer/reviewComments.ts";
-import { DesktopBridgeRef } from "../src/lib/desktop.ts";
+import { DesktopBridgeRef, desktopWindowAtom } from "../src/lib/desktop.ts";
 import { fakeDesktopBridge } from "./FakeDesktop.ts";
 import { VoiceOwners } from "../src/components/composer/voiceOwners.ts";
 import { PreviewComposerInbox } from "../src/components/preview/PreviewComposerInbox.ts";
@@ -92,7 +92,7 @@ export interface PlayHost extends FakeServerOptions {
   /**
    * Replaces the default capabilities: uploads, fresh context, worktree bootstrap, voice, peer links,
    * side chats, command output, force stop, workspace moves, the server browser, issues and
-   * scheduled-task thread modes, send modes and gate scripts.
+   * scheduled-task thread modes, send modes and gate scripts, and npm release lookups.
    */
   readonly capabilities?: FakeHostOptions["capabilities"];
   /**
@@ -138,6 +138,7 @@ export const DEFAULT_CAPABILITIES = {
   scheduledTaskThreadModes: true,
   scheduledTaskSendMode: true,
   scheduledTaskGateScripts: true,
+  npmReleaseLookup: true,
 } satisfies FakeHostOptions["capabilities"];
 
 export interface PlayAppOptions {
@@ -336,7 +337,11 @@ export const makePlayApp = (options: PlayAppOptions = {}) =>
         ...(options.history === undefined ? {} : { history: options.history }),
       }),
     ),
-    Layer.provideMerge(AtomRegistry.layer),
+    Layer.provideMerge(
+      AtomRegistry.layerOptions({
+        initialValues: [[desktopWindowAtom, options.desktop !== undefined]],
+      }),
+    ),
     Layer.provideMerge(
       Layer.mergeAll(
         testHost,

@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { I18n } from "../../i18n/I18n.ts";
+import { DesktopWindow } from "../../lib/desktop.ts";
 import { asText, messagesFor } from "../../i18n/messages.ts";
 import { ThemePaletteId } from "../../lib/theme.ts";
 import * as ServerSettingsApi from "../../services/ServerSettingsApi.ts";
@@ -743,6 +744,8 @@ export interface CoreFormContext {
   readonly theme: CoreThemeState | null;
   /** T3 Connect's sign-in state, on pages that follow it; null until known. */
   readonly cloudAuthStatus: CloudAuth.CloudAuthState["status"] | null;
+  /** This window is the desktop app. */
+  readonly desktop: boolean;
   /**
    * apps/web's destination `prepared`: the environment this device transcribes on locally, when
    * it is connected, can transcribe, and lets this session dictate. Null otherwise.
@@ -846,7 +849,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
     message: CoreFormMessage,
     events: CoreFormEvents,
     // Optional so a page renders English when mounted without App, as in its tests.
-    reads: { i18n: I18n },
+    reads: { i18n: I18n, desktop: DesktopWindow },
     queries: {
       client: { query: LiveClientSettings, args: () => ({}) },
       device: { query: LiveDevicePreferences, args: () => ({}) },
@@ -1443,6 +1446,7 @@ export function makeCoreSettingsForm<C extends View.Children<CoreFormMessage>>(o
             server: model.server,
             theme: loaded(h.queries.theme),
             cloudAuthStatus: loaded(h.queries.cloudAuth)?.status ?? null,
+            desktop: h.reads.desktop,
             speechEnvironmentId: speechEnvironmentOf(
               loaded(h.queries.device),
               loaded(h.queries.voiceEnvironments),

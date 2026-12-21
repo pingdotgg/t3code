@@ -19,11 +19,10 @@ export interface ConnectionsOptions {
 }
 
 /**
- * The page's other live state, held open with nothing to report (server lifecycle, terminals),
+ * The page's other live state, held open with nothing to report (terminals),
  * terminal closes, and the server's peer links.
  */
 export const install = (ctx: ServerContext, options: ConnectionsOptions = {}) => {
-  subscription(ctx.host, WS_METHODS.subscribeServerLifecycle);
   subscription(ctx.host, WS_METHODS.subscribeTerminalMetadata);
   const terminalCloses = answer(ctx.host, WS_METHODS.terminalClose, () => undefined);
   const peerLinkNameReads = answer(ctx.host, WS_METHODS.peerLinksNames, () => ({

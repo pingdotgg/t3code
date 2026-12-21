@@ -38,7 +38,7 @@ import * as SubscriptionRef from "effect/SubscriptionRef";
 import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
-import { isElectron } from "../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../lib/desktop.ts";
 import * as Environments from "../Environments.ts";
 import {
   oneClickProviderUpdates,
@@ -149,6 +149,7 @@ const make = Effect.gen(function* () {
     new Map(),
   );
   const pending = new Set<EnvironmentId>();
+  const isElectron = (yield* DesktopBridgeRef) !== undefined;
   // What reaching an outdated host takes; HttpClient is the page's fetch.
   const outdatedContext = yield* Effect.context<OutdatedHostServices>();
 

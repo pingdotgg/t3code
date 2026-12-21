@@ -22,7 +22,7 @@ import * as Stream from "effect/Stream";
 import type { M } from "gt-i18n";
 
 import { hasCloudPublicConfig } from "../cloud/publicConfig.ts";
-import { isElectron } from "../lib/desktop.ts";
+import { DesktopWindow, isElectron } from "../lib/desktop.ts";
 import * as DesktopHost from "../services/DesktopHost.ts";
 import { I18n } from "../i18n/I18n.ts";
 import { messagesFor } from "../i18n/messages.ts";
@@ -736,7 +736,7 @@ const SettingsDef = Html.component({
   message: SettingsMessage,
   events: SettingsContentEvents,
   // Optional so a page renders English when mounted without App, as in its tests.
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, desktop: DesktopWindow },
   queries: {
     client: { query: LiveClientSettings, args: () => ({}) },
     theme: { query: LiveTheme, args: () => ({}) },
@@ -1547,7 +1547,7 @@ const SettingsViewBase = SettingsDef.make({
   ],
   view: (h, model) => {
     const m = messagesFor(h.reads.i18n.locale);
-    const availability = availabilityOf(model, h.queries);
+    const availability = { ...availabilityOf(model, h.queries), desktop: h.reads.desktop };
     const activeSection = resolveActiveSection(h.props.section);
     const navSection =
       SETTINGS_DETAIL_PAGE_PARENTS[activeSection] ??

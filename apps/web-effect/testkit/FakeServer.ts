@@ -28,6 +28,7 @@ import * as Previews from "./server/Previews.ts";
 import * as PullRequests from "./server/PullRequests.ts";
 import * as Review from "./server/Review.ts";
 import * as ScheduledTasks from "./server/ScheduledTasks.ts";
+import * as ServerUpdates from "./server/ServerUpdates.ts";
 import * as Secrets from "./server/Secrets.ts";
 import * as Settings from "./server/Settings.ts";
 import * as Shell from "./server/Shell.ts";
@@ -89,6 +90,7 @@ export interface FakeServerOptions {
   readonly previews?: Previews.PreviewsOptions;
   readonly usage?: Usage.UsageOptions;
   readonly scheduledTasks?: ScheduledTasks.ScheduledTasksOptions;
+  readonly serverUpdates?: ServerUpdates.ServerUpdatesOptions;
   readonly answers?: FakeAnswers;
   readonly httpAnswers?: FakeHttpAnswers;
 }
@@ -229,6 +231,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     previews: Previews.install(ctx, options.previews),
     usage: Usage.install(ctx, options.usage),
     scheduledTasks: ScheduledTasks.install(ctx, options.scheduledTasks),
+    serverUpdates: ServerUpdates.install(ctx, options.serverUpdates),
     guests: Guests.install(ctx, shell, threads),
   };
   router.addAnswered();

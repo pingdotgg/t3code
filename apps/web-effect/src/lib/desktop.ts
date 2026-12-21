@@ -1,5 +1,8 @@
 import type { DesktopBridge } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import { Atom } from "effect/reactivity";
+import * as Schema from "effect/Schema";
+import { UiAtom } from "effect/ui";
 
 declare global {
   interface Window {
@@ -18,6 +21,14 @@ export class DesktopBridgeRef extends Context.Reference<DesktopBridge | undefine
   "@t3tools/web-effect/lib/DesktopBridge",
   { defaultValue: () => desktopBridge },
 ) {}
+
+/** Whether this window is the desktop app, for views; a Play's registry seeds its own value. */
+export const desktopWindowAtom = Atom.make(desktopBridge !== undefined).pipe(Atom.keepAlive);
+
+export const DesktopWindow = UiAtom.share(desktopWindowAtom, {
+  name: "DesktopWindow",
+  schema: Schema.Boolean,
+});
 
 /**
  * apps/web's custom frontend switch: a desktop that offers it, and whether this window runs a

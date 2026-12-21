@@ -101,7 +101,7 @@ import { SettingsSectionProps } from "./SettingsSectionProps.ts";
 import { T3ConnectAccessRows } from "./T3ConnectAccessRows.ts";
 import { DesktopNetworkAccessRows } from "./DesktopNetworkAccessRows.ts";
 import { DesktopWslRows } from "./DesktopWslRows.ts";
-import { isElectron } from "../../lib/desktop.ts";
+import { DesktopWindow } from "../../lib/desktop.ts";
 import {
   Button,
   Checkbox,
@@ -585,6 +585,7 @@ const EnvironmentSection = (
   machineMenu: MachineMenu,
   linkState: EnvironmentCloudLinkStateResult | null,
   update: ServerUpdateView | null,
+  desktop: boolean,
   m: Messages,
 ) => {
   const address = environment.address ?? pageOrigin();
@@ -638,7 +639,7 @@ const EnvironmentSection = (
       // The desktop app controls the exposure of the backend it hosts, the page's own.
       !environment.primary
         ? null
-        : isElectron
+        : desktop
           ? DesktopNetworkAccessRows(h, {})
           : Settings.Row(h, {
               title: m(msg("Network access")),
@@ -665,7 +666,7 @@ const EnvironmentSection = (
                       )
                   : undefined,
             }),
-      isElectron && environment.primary ? DesktopWslRows(h, {}) : null,
+      desktop && environment.primary ? DesktopWslRows(h, {}) : null,
       hasCloudPublicConfig()
         ? T3ConnectAccessRows(h, {
             props: {
@@ -1801,7 +1802,7 @@ export const AccessSettings = Html.component({
   props: SettingsSectionProps,
   model: AccessSettingsModel,
   message: AccessSettingsMessage,
-  reads: { i18n: I18n },
+  reads: { i18n: I18n, desktop: DesktopWindow },
   queries: {
     access: {
       query: GetAgentsAccess,
@@ -1817,7 +1818,7 @@ export const AccessSettings = Html.component({
     network: {
       query: GetDesktopNetworkAccess,
       // Only the desktop app's own backend advertises endpoints to pair through.
-      args: ({ model }) => (isElectron && model.environment?.primary === true ? {} : undefined),
+      args: ({ model }) => (model.environment?.primary === true ? {} : undefined),
     },
     grants: {
       query: GetSessionGrants,
@@ -2247,6 +2248,7 @@ export const AccessSettings = Html.component({
               model.machineMenu,
               Option.getOrNull(AsyncResult.value(h.queries.linkState)),
               Option.getOrNull(AsyncResult.value(h.queries.serverUpdate)),
+              h.reads.desktop,
               m,
             )
           : null,
