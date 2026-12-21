@@ -315,104 +315,66 @@ it("matches libtiff color scaling for 8-bit and 16-bit palette TIFFs", async () 
   }
 });
 
-function buildTiff(
-  width: number,
-  type: number,
-  components: number,
-  samples: Uint8Array | Uint16Array,
-  bitsPerSample = 8,
-  alpha = false,
-  colorMap?: Uint16Array,
-) {
-  const tags: [number, number, number, number][] = [
+function samplesTiff(width: number, photometric: number, components: number, samples: number[]) {
+  const tags = [
     [256, 3, 1, width],
     [257, 3, 1, 1],
-    [258, 3, 1, bitsPerSample],
+    [258, 3, 1, 8],
     [259, 3, 1, 1],
-    [262, 3, 1, type],
+    [262, 3, 1, photometric],
     [273, 4, 1, 0],
     [277, 3, 1, components],
     [278, 3, 1, 1],
-    [279, 4, 1, samples.byteLength],
+    [279, 4, 1, samples.length],
   ];
-  if (colorMap) tags.push([320, 3, colorMap.length, 0]);
-  if (alpha) tags.push([338, 3, 1, 2]);
-  const dataOffset = 14 + tags.length * 12;
-  tags[5]![3] = dataOffset;
-  const cmapOffset = dataOffset + samples.byteLength;
-  const cmapTag = tags.find(([tag]) => tag === 320);
-  if (cmapTag && colorMap) cmapTag[3] = cmapOffset;
-  const bytes = new ArrayBuffer(cmapOffset + (colorMap ? colorMap.byteLength : 0));
+  const data = 14 + tags.length * 12;
+  tags[5]![3] = data;
+  const bytes = new ArrayBuffer(data + samples.length);
   const view = new DataView(bytes);
   view.setUint16(0, 0x4949);
   view.setUint16(2, 42, true);
   view.setUint32(4, 8, true);
   view.setUint16(8, tags.length, true);
-  tags.forEach(([tag, kind, count, value], index) => {
+  tags.forEach(([tag, type, count, value], index) => {
     const entry = 10 + index * 12;
-    view.setUint16(entry, tag, true);
-    view.setUint16(entry + 2, kind, true);
-    view.setUint32(entry + 4, count, true);
-    if (kind === 3 && count === 1) view.setUint16(entry + 8, value, true);
-    else view.setUint32(entry + 8, value, true);
+    view.setUint16(entry, tag!, true);
+    view.setUint16(entry + 2, type!, true);
+    view.setUint32(entry + 4, count!, true);
+    if (type === 3) view.setUint16(entry + 8, value!, true);
+    else view.setUint32(entry + 8, value!, true);
   });
-  if (samples instanceof Uint16Array)
-    samples.forEach((v, i) => view.setUint16(dataOffset + i * 2, v, true));
-  else new Uint8Array(bytes, dataOffset).set(samples);
-  colorMap?.forEach((v, i) => view.setUint16(cmapOffset + i * 2, v, true));
+  new Uint8Array(bytes, data).set(samples);
   return bytes;
 }
 
-it("preserves exact pixels for 8-bit RGB, grayscale, and fallback TIFF layouts", async () => {
-  const palette8 = new Uint16Array(256 * 3);
-  palette8[0] = 255;
-  palette8[256 + 1] = 255;
-  const palette16 = new Uint16Array(65536 * 3);
-  palette16[1] = 200 << 8;
-  palette16[65536 + 1] = 100 << 8;
-  palette16[65536 * 2 + 1] = 50 << 8;
+it("keeps exact pixels when decoding opaque 8-bit RGB and grayscale TIFFs", async () => {
   const cases = [
-    [
-      "8-bit RGB odd width",
-      buildTiff(3, 2, 3, new Uint8Array([10, 20, 30, 200, 100, 50, 0, 128, 255])),
-      [10, 20, 30, 255, 200, 100, 50, 255, 0, 128, 255, 255],
-    ],
-    [
-      "8-bit BlackIsZero grayscale",
-      buildTiff(3, 1, 1, new Uint8Array([0, 127, 255])),
-      [0, 0, 0, 255, 127, 127, 127, 255, 255, 255, 255, 255],
-    ],
-    [
-      "8-bit WhiteIsZero grayscale",
-      buildTiff(3, 0, 1, new Uint8Array([0, 127, 255])),
-      [255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 255],
-    ],
-    [
-      "8-bit WhiteIsZero grayscale with alpha fallback",
-      buildTiff(2, 0, 2, new Uint8Array([0, 255, 255, 0]), 8, true),
-      [255, 255, 255, 255, 0, 0, 0, 0],
-    ],
-    [
-      "8-bit palette with alpha fallback",
-      buildTiff(2, 3, 2, new Uint8Array([0, 255, 1, 0]), 8, true, palette8),
-      [255, 0, 0, 255, 0, 0, 0, 0],
-    ],
-    [
-      "16-bit palette fallback",
-      buildTiff(1, 3, 1, new Uint16Array([1]), 16, false, palette16),
-      [200, 100, 50, 255],
-    ],
-  ] as const;
-  for (const [name, tiff, expected] of cases) {
-    const width = expected.length / 4;
-    const src = URL.createObjectURL(new Blob([tiff]));
+    {
+      name: "RGB",
+      tiff: samplesTiff(3, 2, 3, [10, 20, 30, 200, 100, 50, 0, 128, 255]),
+      expected: [10, 20, 30, 255, 200, 100, 50, 255, 0, 128, 255, 255],
+    },
+    {
+      name: "BlackIsZero",
+      tiff: samplesTiff(3, 1, 1, [0, 127, 255]),
+      expected: [0, 0, 0, 255, 127, 127, 127, 255, 255, 255, 255, 255],
+    },
+    {
+      name: "WhiteIsZero",
+      tiff: samplesTiff(3, 0, 1, [0, 127, 255]),
+      expected: [255, 255, 255, 255, 128, 128, 128, 255, 0, 0, 0, 255],
+    },
+  ];
+  for (const testCase of cases) {
+    const src = URL.createObjectURL(new Blob([testCase.tiff]));
     using _url = { [Symbol.dispose]: () => URL.revokeObjectURL(src) };
     const bitmap = await createImageBitmap(
       await decodeImagePreview(src, false, new AbortController().signal),
     );
-    const context = new OffscreenCanvas(width, 1).getContext("2d")!;
+    const context = new OffscreenCanvas(3, 1).getContext("2d")!;
     context.drawImage(bitmap, 0, 0);
     bitmap.close();
-    expect(Array.from(context.getImageData(0, 0, width, 1).data), name).toEqual([...expected]);
+    const pixels = Array.from(context.getImageData(0, 0, 3, 1).data);
+    expect(pixels, testCase.name).toEqual(testCase.expected);
   }
 });

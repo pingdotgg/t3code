@@ -2,7 +2,6 @@ import { loadHeicDecoder } from "../../lib/heicDecoder";
 import { PreviewError, previewFailure } from "./previewFailure";
 
 const MAX_PIXELS = 32_000_000;
-const IS_LITTLE_ENDIAN = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
 const GRAY8_LUT = (() => {
   const lut = new Uint32Array(256);
   const bytes = new Uint8Array(lut.buffer);
@@ -224,17 +223,11 @@ async function decode(bytes: ArrayBuffer, heif: boolean) {
     components === 3 &&
     data.length >= pixels * 3
   ) {
-    if (IS_LITTLE_ENDIAN) {
-      const out32 = new Uint32Array(rgba.buffer);
-      for (let pixel = 0, src = 0; pixel < pixels; pixel++, src += 3)
-        out32[pixel] = 0xff000000 | (data[src + 2]! << 16) | (data[src + 1]! << 8) | data[src]!;
-    } else {
-      for (let src = 0, dst = 0, end = pixels * 4; dst < end; src += 3, dst += 4) {
-        rgba[dst] = data[src]!;
-        rgba[dst + 1] = data[src + 1]!;
-        rgba[dst + 2] = data[src + 2]!;
-        rgba[dst + 3] = 255;
-      }
+    for (let src = 0, dst = 0, end = pixels * 4; dst < end; src += 3, dst += 4) {
+      rgba[dst] = data[src]!;
+      rgba[dst + 1] = data[src + 1]!;
+      rgba[dst + 2] = data[src + 2]!;
+      rgba[dst + 3] = 255;
     }
   } else if (
     !palette &&
