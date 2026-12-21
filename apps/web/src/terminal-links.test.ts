@@ -308,11 +308,26 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
+    ["  in sub at at t.raku line 1", "t.raku", "t.raku:1"],
   ])("opens the script of the Raku stack frame %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
+  });
+
+  it.each([
+    ["  in block <unit> at my dir/t.raku line 2", "my dir/t.raku"],
+    ["  in sub f at /home/dev/my app/t.raku line 1", "/home/dev/my app/t.raku"],
+  ])("opens the spaced script of the Raku stack frame %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    const row = line.slice(-1);
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: `${path}:${row}`,
+      start,
+      end: start + path.length,
+    });
   });
 
   it.each([
