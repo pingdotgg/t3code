@@ -11,11 +11,13 @@ function offerSelectMenu(labelLimit, optionLimit) {
   const view = select.ownerDocument.defaultView;
   const { visibility } = view.getComputedStyle(select);
   if (visibility === "hidden" || visibility === "collapse") return null;
-  const shown = (element) => !element.hidden && view.getComputedStyle(element).display !== "none";
-  this.offered = Array.from(select.options).filter(
-    (option) =>
-      shown(option) && (option.parentElement.tagName !== "OPTGROUP" || shown(option.parentElement)),
-  );
+  const shown = (option) => {
+    for (let node = option; node && node !== select; node = node.parentElement) {
+      if (node.hidden || view.getComputedStyle(node).display === "none") return false;
+    }
+    return true;
+  };
+  this.offered = Array.from(select.options).filter(shown);
   if (this.offered.length === 0) return null;
   return {
     options: this.offered.map((option) => ({
