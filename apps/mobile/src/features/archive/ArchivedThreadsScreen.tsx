@@ -231,6 +231,9 @@ function ArchivedThreadRow(props: {
         </View>
         {props.messageMatch ? (
           <Text className="min-w-0 text-xs text-foreground-muted" numberOfLines={2}>
+            {props.messageMatch.subagentThreadId === undefined
+              ? null
+              : `${gt({ context: "label before a search snippet a subagent wrote" })`Subagent:`} `}
             {props.messageMatch.snippet}
           </Text>
         ) : null}
