@@ -153,19 +153,13 @@ export function evaluatePullRequestWatch(
     const gateFailed = gate.some(isFailedCheck);
     // Checks can start and finish between sweeps; a new name in the gate is news.
     const gateGrew = gateNames.some((name) => !told.includes(name));
-    // Other checks still pending when required ones passed are owed one wake when all settle.
-    // Only those are owed, so later advisory churn never wakes. One turned required is gate news.
-    const owed =
-      !gateFailed && told.length > 0
-        ? checks
-            .filter((check) => check.required !== true && owedChecks.includes(check.name))
-            .map((check) => check.name)
-        : [];
+    // GitHub can replace a pending workflow with differently named jobs. Keep the one
+    // completion owed after an early pass until all checks settle or the gate changes.
+    if (gateFailed || told.length === 0) owedChecks = [];
     const settled =
       failed.length === 0 &&
       awaitingApproval.length === 0 &&
       checks.every((check) => check.status !== "pending");
-    owedChecks = owed;
     if (passedNow && (told.length === 0 || gateGrew)) {
       // CI running at the start that has since settled green is news. The start rollup can be
       // pending only on optional checks, so a passed gate alone is not.
@@ -178,7 +172,7 @@ export function evaluatePullRequestWatch(
               .filter((check) => check.required !== true && check.status === "pending")
               .map((check) => check.name)
           : [];
-    } else if (settled && owed.length > 0) {
+    } else if (settled && owedChecks.length > 0) {
       changes.push({ kind: "checks-passed", count: checks.length, required: false });
       owedChecks = [];
     } else if (gateFailed) {
