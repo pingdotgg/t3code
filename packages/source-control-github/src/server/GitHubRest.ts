@@ -61,25 +61,14 @@ const decodeRestErrors = Schema.decodeUnknownOption(
   Schema.fromJsonString(
     Schema.Struct({
       message: Schema.optional(Schema.String),
-      errors: Schema.optional(
-        Schema.Array(
-          Schema.Union([
-            Schema.String,
-            Schema.Struct({
-              message: Schema.optional(Schema.String),
-              field: Schema.optional(Schema.String),
-              code: Schema.optional(Schema.String),
-            }),
-          ]),
-        ),
-      ),
+      errors: Schema.optional(Schema.Array(GitHubRequestPolicy.GitHubValidationError)),
     }),
   ),
 );
 
-function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
+function restErrors(body: string, status: number) {
   return Option.match(decodeRestErrors(body), {
-    onNone: () => undefined,
+    onNone: () => ({}),
     onSome: (decoded) => {
       const details = (decoded.errors ?? []).flatMap((error) =>
         typeof error === "string"
@@ -91,7 +80,10 @@ function restErrorMessages(body: string): ReadonlyArray<string> | undefined {
               : [],
       );
       const messages = [...(decoded.message === undefined ? [] : [decoded.message]), ...details];
-      return messages.length > 0 ? messages : undefined;
+      return {
+        messages: messages.length > 0 ? messages : undefined,
+        ...(status === 422 && decoded.errors?.length ? { validationErrors: decoded.errors } : {}),
+      };
     },
   });
 }
@@ -110,7 +102,7 @@ function classify(input: {
   if ((status >= 200 && status < 300) || (status === 304 && input.acceptNotModified)) {
     return { _tag: "Ok", value: input.answer, ...meta };
   }
-  return { _tag: "Failed", messages: restErrorMessages(body), ...meta };
+  return { _tag: "Failed", ...restErrors(body, status), ...meta };
 }
 
 /** @public */
