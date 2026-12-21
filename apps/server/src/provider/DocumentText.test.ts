@@ -694,6 +694,11 @@ describe("DocumentText", () => {
           "Stock\nItem\tQty\t\nGranny Smith apples\t3\t\nTotal\t3",
         ],
         [
+          "encoded-cell-breaks",
+          String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\pard\intbl A\u10?B\cell C\'0dD\cell\row\pard E\u10?F}`,
+          "A B\tC D\t\nE\nF",
+        ],
+        [
           "leading-empty-cell",
           String.raw`{\rtf1\ansi\trowd\cellx2000\cellx4000\cellx6000\pard\intbl\cell Q1\cell Q2\cell\row\trowd\cellx2000\cellx4000\cellx6000\pard\intbl Revenue\cell 100\cell 200\cell\row}`,
           "\tQ1\tQ2\t\nRevenue\t100\t200",
@@ -773,6 +778,11 @@ describe("DocumentText", () => {
         }
         if (name === "position-tabs")
           NodeFS.writeFileSync(path + "-v12.txt", "ABCDEFG, H₂₄O, H₂₄O, H₂₄O");
+        if (name === "encoded-cell-breaks") {
+          const stale = path + "-v16.txt";
+          NodeFS.writeFileSync(stale, "A\nB\tC\rD\t\nE\nF");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
         if (name === "dos-us") NodeFS.writeFileSync(path + "-v9.txt", "R‚sum‚ 10›");
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
@@ -1347,13 +1357,15 @@ describe("DocumentText", () => {
               '<row><c t="s"><v>3</v></c><c t="inlineStr"><is><r><rPr><rFont val="Symbol"/></rPr><t>\uf0b3</t></r><r><t> 1</t></r></is></c></row></worksheet>',
             "xl/worksheets/b.xml":
               '<worksheet><row><c r="A1" t="b"><v>1</v></c><c r="B1" t="b"><v>0</v></c></row>' +
-              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row></worksheet>',
+              '<row><c s="1"><v>46023.5</v></c><c><v>3</v></c></row>' +
+              '<row><c r="A3"><v>41</v></c><c r="c3"><v>73</v></c><c><v>86</v></c></row></worksheet>',
           },
           expected: [
             "## Sheet: Inventory West 9\nLantern\t33\nCells (×10⁶) vs 106\tH₂O, 1st, Fe³ ⁺, SO₄² ⁻\nAngle \u03b1 = 5\u00b12 \uf061\uf0e0\t\u2265 1",
             "## Sheet: Flags",
             "true\tfalse",
             "46023.5 [Excel numFmtId=164; format=yyyy-mm-dd hh:mm; date system 1900]\t3",
+            "41\t\t73\t86",
           ],
         },
         {
@@ -1684,6 +1696,7 @@ describe("DocumentText", () => {
           if (item.ext === "xlsx" || item.ext === "ods")
             NodeFS.writeFileSync(path + ".txt", "Stale text");
           if (item.ext === "xlsx") {
+            NodeFS.writeFileSync(path + "-v7.txt", "41\t73\t86");
             NodeFS.writeFileSync(path + "-v2.txt", "## Sheet: Inventory\nWest\t9");
             NodeFS.writeFileSync(path + "-v3.txt", "Cells (×106) vs 106\tH2O, 1st");
             NodeFS.writeFileSync(path + "-v5.txt", "Angle \uf061 = 5\uf0b12");
@@ -1747,7 +1760,7 @@ describe("DocumentText", () => {
                 : item.ext === "ods"
                   ? path + "-v7.txt"
                   : item.ext === "xlsx"
-                    ? path + "-v7.txt"
+                    ? path + "-v8.txt"
                     : item.ext === "docx"
                       ? path + "-v34.txt"
                       : item.ext === "pptx"
@@ -1760,7 +1773,7 @@ describe("DocumentText", () => {
           if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v19.txt");
           if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v10.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
-          if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
+          if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v7.txt");
           if (item.ext === "docx")
             expect(attachmentStoragePaths(path)).toContain(path + "-v33.txt");
           if (item.ext === "pptx")
