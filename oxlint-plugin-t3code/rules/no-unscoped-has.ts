@@ -13,6 +13,11 @@ const ANCESTOR_PREFIX_PATTERN = /(?:^|:)in-$/u;
 const ATTRIBUTE_PREFIX_PATTERN = /(?:^|:)(?:data|aria)-$/u;
 const QUOTED_PATTERN = /(["'])(?:\\.|(?!\1).)*\1/gu;
 
+// These style another element than the one with the :has(), e.g. [.x:has(...)~&].
+const GROUP_HAS_PREFIX_PATTERN = /(?:^|:)(?:group|peer)-has-$/u;
+const HAS_SIBLING_PATTERN = /:has\((.*)\)_*[~+]_*&/u;
+const NEGATED_POSITION_PATTERN = /:not\([^()]*:(?:empty|(?:first|last|only|nth)-)/u;
+
 const VARIANT_END_PATTERN = /^(?:\/[\w-]+)?:/u;
 
 function variantGroups(token: string): { prefix: string; group: string }[] {
@@ -140,27 +145,48 @@ function findUnscopedHasVariants(text: string): string[] {
   return offenders;
 }
 
+function findNegatedPositionVariants(text: string): string[] {
+  if (!NEGATED_POSITION_PATTERN.test(text)) return [];
+  return text
+    .split(/\s+/u)
+    .flatMap((token) => variantGroups(token))
+    .filter(({ prefix, group }) =>
+      NEGATED_POSITION_PATTERN.test(
+        GROUP_HAS_PREFIX_PATTERN.test(prefix)
+          ? group
+          : (HAS_SIBLING_PATTERN.exec(group)?.[1] ?? ""),
+      ),
+    )
+    .map(({ prefix, group }) => `${prefix}[${group}]`);
+}
+
 export default defineRule({
   meta: {
     type: "problem",
     docs: {
       description:
-        "Disallow Tailwind arbitrary variants with a :has() that is not anchored to a class, attribute, id, or tag.",
+        "Disallow Tailwind variants with a :has() that makes a browser restyle the whole page for unrelated changes.",
     },
   },
   create(context) {
-    const message = (variant: string) =>
-      `Anchor the :has() in ${variant} to a class, attribute, or tag below the document root, e.g. [&+[data-x]_…] or a has-* variant. Chrome evaluates an unanchored :has() on every ancestor, so any DOM change then restyles the whole page.`;
+    const messages = (text: string) => [
+      ...findUnscopedHasVariants(text).map(
+        (variant) =>
+          `Anchor the :has() in ${variant} to a class, attribute, or tag below the document root, e.g. [&+[data-x]_…] or a has-* variant. Chrome evaluates an unanchored :has() on every ancestor, so any DOM change then restyles the whole page.`,
+      ),
+      ...findNegatedPositionVariants(text).map(
+        (variant) =>
+          `Say what ${variant} looks for without the :not(), e.g. [data-x]>* for [data-x]:not(:empty). With a negated :empty, :first-child or similar here, Safari restyles the whole page each time an icon is added or removed.`,
+      ),
+    ];
     return {
       Literal(node) {
         if (typeof node.value !== "string") return;
-        for (const variant of findUnscopedHasVariants(node.value)) {
-          context.report({ node, message: message(variant) });
-        }
+        for (const message of messages(node.value)) context.report({ node, message });
       },
       TemplateElement(node) {
-        for (const variant of findUnscopedHasVariants(node.value.cooked ?? node.value.raw)) {
-          context.report({ node, message: message(variant) });
+        for (const message of messages(node.value.cooked ?? node.value.raw)) {
+          context.report({ node, message });
         }
       },
     };
