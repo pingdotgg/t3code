@@ -6416,6 +6416,33 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("a credits-only model rejection cools down that model, not the account", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      const now = yield* DateTime.now;
+      const resetsAt = Math.floor(DateTime.toEpochMillis(now) / 1000) + 3_600;
+      const reset = DateTime.formatIso(DateTime.makeUnsafe(resetsAt * 1000));
+      yield* h.startTurn("Continue.");
+      const text = "API Error: Fable 5.2 requires usage credits.";
+      yield* h.claude.emitAll([
+        F.rateLimit({ status: "rejected", errorCode: "credits_required", resetsAt }),
+        Object.assign(F.assistantError("rate_limit", { text }), {
+          api_error_status: 429,
+          api_error: "model_requires_usage_credits",
+          api_error_code: "credits_required",
+          api_error_params: { limit_kind: "credits_only_model", limit_model: "Fable 5.2" },
+        }),
+        F.result({ result: text, terminalReason: "api_error", isError: true, apiErrorStatus: 429 }),
+      ]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.class, "usage_limit");
+      assert.equal(terminal.modelCooldown?.resetAt, reset);
+      assert.isNotOk(terminal.modelCooldown?.accountResetAt);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect.each(["reopened", "new runtime", "no anchor", "fresh", "per-process"] as const)(
     "a resumed process's first result charges only its own growth (%s)",
     (scenario) =>
