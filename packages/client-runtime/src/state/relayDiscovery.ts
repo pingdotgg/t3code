@@ -77,10 +77,15 @@ export function resolveEmptyCatalogCloudDiscoveryState(
   auth: ManagedRelayAuthBootstrapState | "signed-in",
   sessionAccountId: string | null,
   adoption: Connection.CloudAdoptionState,
+  sessionId?: number | null,
 ): EmptyCatalogCloudDiscoveryState {
   if (auth === "unavailable") return "unavailable";
   if (auth === "signed-in") {
-    if (sessionAccountId === null || adoption.accountId !== sessionAccountId) {
+    if (
+      sessionAccountId === null ||
+      adoption.accountId !== sessionAccountId ||
+      (sessionId !== undefined && (adoption.sessionId ?? null) !== sessionId)
+    ) {
       return "pending";
     }
     if (adoption.status === "settled") return "settled";
@@ -120,6 +125,7 @@ export function createEmptyCatalogCloudDiscoveryAtom(
       auth,
       session?.accountId ?? null,
       get(adoptionAtom),
+      session?.sessionId ?? null,
     );
   }).pipe(Atom.withLabel(options.label));
 }

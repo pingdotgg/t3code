@@ -5,14 +5,23 @@ import { reportAtomCommandResult, settlePromise } from "../state/runtime.ts";
  * every resource change (token refreshes, profile edits), so the service
  * dedupes emissions down to account changes.
  */
+export type CloudAccountSourceStatus = "loading" | "ready" | "degraded" | "error";
+
 export interface CloudAccountSource {
   readonly loaded?: boolean;
+  readonly status?: CloudAccountSourceStatus;
   readonly addListener: (
     listener: (resources: {
       readonly client?: { readonly id?: string | null | undefined } | null | undefined;
       readonly user?: { readonly id: string } | null | undefined;
     }) => void,
   ) => () => void;
+  readonly on?: (
+    event: "status",
+    handler: (status: CloudAccountSourceStatus) => void,
+    options?: { notify: boolean },
+  ) => void;
+  readonly off?: (event: "status", handler: (status: CloudAccountSourceStatus) => void) => void;
 }
 
 /**
@@ -216,27 +225,45 @@ export function createCloudAccountService<S extends CloudAccountSource>(
   return {
     attach(source) {
       detach();
+      let active = true;
+      const handleStatus = (status: CloudAccountSourceStatus) => {
+        if (!active || state._tag !== "Unobserved") return;
+        if (status === "degraded" || status === "error") {
+          handlers.onLaunchUnavailable?.();
+        }
+      };
+      const unsubscribeListener = source.addListener((resources) => {
+        if (!active) return;
+        // Clerk reports `user: undefined` until it loads; pending sessions
+        // still carry a user and count as signed in.
+        if (resources.user === undefined) return;
+        const next = resources.user?.id ?? null;
+        // An unreachable Clerk API at launch looks signed out; stay unobserved
+        // until Clerk confirms it, so saved environments survive offline starts.
+        if (
+          next === null &&
+          state._tag === "Unobserved" &&
+          !isClientFromClerkApi(resources.client)
+        ) {
+          if (resources.client?.id !== "client_DUMMY_ID" || source.loaded === true) {
+            handlers.onLaunchUnavailable?.();
+          }
+          return;
+        }
+        observe(source, next);
+      });
+      if (source.on) {
+        source.on("status", handleStatus, { notify: true });
+      } else if (source.status !== undefined) {
+        handleStatus(source.status);
+      }
       const current = {
         source,
-        unsubscribe: source.addListener((resources) => {
-          // Clerk reports `user: undefined` until it loads; pending sessions
-          // still carry a user and count as signed in.
-          if (resources.user === undefined) return;
-          const next = resources.user?.id ?? null;
-          // An unreachable Clerk API at launch looks signed out; stay unobserved
-          // until Clerk confirms it, so saved environments survive offline starts.
-          if (
-            next === null &&
-            state._tag === "Unobserved" &&
-            !isClientFromClerkApi(resources.client)
-          ) {
-            if (resources.client?.id !== "client_DUMMY_ID" || source.loaded === true) {
-              handlers.onLaunchUnavailable?.();
-            }
-            return;
-          }
-          observe(source, next);
-        }),
+        unsubscribe: () => {
+          active = false;
+          unsubscribeListener();
+          source.off?.("status", handleStatus);
+        },
       };
       attached = current;
       return () => {

@@ -25,6 +25,7 @@ export interface ProvisionedSshEnvironment extends PreparedSshEnvironment {
 /** Stable for one signed-in session, including same-account token refreshes. */
 export interface CloudSessionIdentity {
   readonly accountId: string;
+  readonly sessionId?: number;
 }
 
 export class CloudSession extends Context.Service<

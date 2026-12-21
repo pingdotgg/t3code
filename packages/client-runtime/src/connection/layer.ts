@@ -130,11 +130,13 @@ export type CloudAdoptionStatus = "pending" | "unauthenticated" | "settled" | "u
 export interface CloudAdoptionState {
   readonly status: CloudAdoptionStatus;
   readonly accountId: string | null;
+  readonly sessionId?: number | null;
 }
 
 export const INITIAL_CLOUD_ADOPTION_STATE: CloudAdoptionState = {
   status: "pending",
   accountId: null,
+  sessionId: null,
 };
 
 export class CloudEnvironmentAdoption extends Context.Service<
@@ -164,13 +166,14 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
           return;
         }
         const accountId = current.accountId ?? null;
+        const sessionId = current.sessionId ?? null;
         const generation = current.relayGeneration;
         if (current.refreshing && !current.listed) {
-          yield* setAdoption({ status: "pending", accountId });
+          yield* setAdoption({ status: "pending", accountId, sessionId });
           return;
         }
         if (current.unauthenticated) {
-          yield* setAdoption({ status: "unauthenticated", accountId });
+          yield* setAdoption({ status: "unauthenticated", accountId, sessionId });
           return;
         }
         if (current.offline || Option.isSome(current.error)) {
@@ -179,12 +182,12 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
             generation === undefined ||
             (yield* registry.relayGeneration) === generation
           ) {
-            yield* setAdoption({ status: "unavailable", accountId });
+            yield* setAdoption({ status: "unavailable", accountId, sessionId });
           }
           return;
         }
         if (!current.listed || generation === undefined) {
-          yield* setAdoption({ status: "pending", accountId });
+          yield* setAdoption({ status: "pending", accountId, sessionId });
           return;
         }
         if ((yield* registry.relayGeneration) !== generation) {
@@ -239,6 +242,7 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
                 ? "unavailable"
                 : "settled",
           accountId,
+          sessionId,
         });
       }),
     ),

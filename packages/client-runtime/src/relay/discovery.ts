@@ -47,6 +47,7 @@ export interface RelayEnvironmentDiscoveryState {
   // Captured when the refresh starts, before reading credentials or listing.
   readonly relayGeneration?: number;
   readonly accountId?: string | null;
+  readonly sessionId?: number | null;
 }
 
 export class RelayEnvironmentDiscovery extends Context.Service<
@@ -269,12 +270,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
       const listingAccountId = Option.isSome(sessionIdentity)
         ? sessionIdentity.value.accountId
         : null;
+      const listingSessionId = Option.isSome(sessionIdentity)
+        ? (sessionIdentity.value.sessionId ?? null)
+        : null;
       if ((yield* connectivity.status) === "offline") {
         yield* SubscriptionRef.update(state, (current) => ({
           ...current,
           refreshing: false,
           offline: true,
           accountId: listingAccountId,
+          sessionId: listingSessionId,
         }));
         return;
       }
@@ -291,6 +296,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         unauthenticated: false,
         error: Option.none(),
         accountId: listingAccountId,
+        sessionId: listingSessionId,
         ...(listingRelayGeneration === undefined
           ? {}
           : { relayGeneration: listingRelayGeneration }),
@@ -313,6 +319,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
               refreshing: false,
               unauthenticated: true,
               accountId: null,
+              sessionId: null,
             }));
             return;
           }
@@ -355,6 +362,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         environments: next,
         listed: true,
         accountId: listingAccountId ?? Option.getOrNull(accountId),
+        sessionId: listingSessionId,
       }));
 
       yield* Effect.forEach(

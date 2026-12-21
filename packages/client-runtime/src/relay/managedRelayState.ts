@@ -31,6 +31,7 @@ const isManagedRelayRequestFailedError = Schema.is(ManagedRelay.ManagedRelayRequ
 
 export interface ManagedRelaySession {
   readonly accountId: string;
+  readonly sessionId?: number;
   readonly readClerkToken: () => Effect.Effect<string | null, ManagedRelaySessionError>;
 }
 
@@ -94,6 +95,7 @@ export function setManagedRelayAuthBootstrap(
 }
 
 const managedRelaySessionControls = new WeakMap<ManagedRelaySession, ManagedRelaySessionControl>();
+let nextManagedRelaySessionId = 0;
 
 export function createManagedRelaySession(input: ManagedRelaySessionInput): ManagedRelaySession {
   let cachedToken: { readonly token: string; readonly expiresAtMillis: number } | null = null;
@@ -146,8 +148,10 @@ export function createManagedRelaySession(input: ManagedRelaySessionInput): Mana
     }
   };
 
+  const sessionId = (nextManagedRelaySessionId += 1);
   const session: ManagedRelaySession = {
     accountId: input.accountId,
+    sessionId,
     readClerkToken: Effect.fn("clientRuntime.managedRelaySession.readClerkToken")(function* () {
       for (let attempt = 0; attempt < CLERK_TOKEN_READ_ATTEMPTS; attempt += 1) {
         const nowMillis = yield* Clock.currentTimeMillis;
@@ -203,9 +207,9 @@ export function managedRelayAccountChanges(
   registry: AtomRegistry.AtomRegistry,
 ): Stream.Stream<string | null> {
   return AtomRegistry.toStream(registry, managedRelaySessionAtom).pipe(
-    Stream.map((session) => session?.accountId ?? null),
     Stream.changes,
     Stream.drop(1),
+    Stream.map((session) => session?.accountId ?? null),
   );
 }
 
