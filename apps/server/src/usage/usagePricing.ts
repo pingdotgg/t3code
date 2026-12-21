@@ -198,42 +198,55 @@ export function parseRateTable(document: unknown): RateTable {
       contextTiers: readContextTiers(entry, standard),
     });
   }
-  const resellerBareNames = addBareNames(table);
+  const resellerBareNames = new Set<string>();
+  addBareNames(table, resellerBareNames);
 
-  // Aliases come after priced entries so they cannot void or replace an explicit bare name or
-  // direct first-party rate; a first-party alias_of still beats a reseller-derived bare name.
+  // Aliases come after priced entries so they cannot void or replace an explicit bare name or direct
+  // first-party rate. Aliases ending at a reseller's bare name wait until first-party aliases have replaced it.
+  const waiting = resolveAliases(table, aliasTargets, aliasTargets.keys(), resellerBareNames);
+  addBareNames(table, resellerBareNames);
+  resolveAliases(table, aliasTargets, waiting, null);
+  addBareNames(table, resellerBareNames);
+
+  return table;
+}
+
+/** Returns the keys whose chain ends at a name in `deferAt`, left unresolved. */
+function resolveAliases(
+  table: Map<string, ModelRate>,
+  aliasTargets: ReadonlyMap<string, string>,
+  keys: Iterable<string>,
+  deferAt: ReadonlySet<string> | null,
+): string[] {
   const aliases = new Map<string, ModelRate>();
-  for (const [key, target] of aliasTargets) {
+  const deferred: string[] = [];
+  for (const key of keys) {
     if (table.has(key)) continue;
-    let next: string | undefined = target;
+    let next = aliasTargets.get(key);
     // Bounded so a cyclic alias_of chain cannot loop forever.
     for (let hops = 0; next !== undefined && hops <= aliasTargets.size; hops++) {
       const rate = table.get(next);
       if (rate !== undefined) {
-        aliases.set(key, rate);
+        if (deferAt?.has(next)) deferred.push(key);
+        else aliases.set(key, rate);
         break;
       }
       next = aliasTargets.get(next);
     }
   }
   for (const [key, rate] of aliases) table.set(key, rate);
-  addBareNames(table, resellerBareNames);
-
-  return table;
+  return deferred;
 }
 
-function addBareNames(
-  table: Map<string, ModelRate>,
-  replaceable?: ReadonlySet<string>,
-): Set<string> {
-  const addedResellerNames = new Set<string>();
+// Records reseller-derived bare names in `resellerNames` so a later first-party alias can still replace them.
+function addBareNames(table: Map<string, ModelRate>, resellerNames: Set<string>) {
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
     const alias = slash === -1 ? bedrockBaseModelName(key) : bareModelName(key);
     if (alias.length === 0 || alias === key) continue;
     const firstParty = slash !== -1 && FIRST_PARTY_PROVIDERS.has(key.slice(0, slash));
-    if (table.has(alias) && !(firstParty && replaceable?.has(alias))) continue;
+    if (table.has(alias) && !(firstParty && resellerNames.has(alias))) continue;
     const held = aliasCandidates.get(alias);
     if (held === undefined || (firstParty && !held.firstParty)) {
       aliasCandidates.set(alias, { rate, firstParty });
@@ -244,9 +257,9 @@ function addBareNames(
   for (const [alias, { rate, firstParty }] of aliasCandidates) {
     if (rate === null) continue;
     table.set(alias, rate);
-    if (!firstParty) addedResellerNames.add(alias);
+    if (firstParty) resellerNames.delete(alias);
+    else resellerNames.add(alias);
   }
-  return addedResellerNames;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {
