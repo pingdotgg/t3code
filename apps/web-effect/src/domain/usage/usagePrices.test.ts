@@ -1,6 +1,13 @@
 import { expect, it } from "@effect/vitest";
 
-import { emptyPriceRow, parseUsagePrice } from "./usagePrices.ts";
+import { mSource } from "gt-i18n";
+
+import {
+  emptyPriceRow,
+  mergedPriceRows,
+  parseUsagePrice,
+  usagePriceRowErrors,
+} from "./usagePrices.ts";
 
 it("rejects positive prices too small to represent instead of saving them as free", () => {
   const row = {
@@ -20,4 +27,32 @@ it("rejects positive prices too small to represent instead of saving them as fre
         ?.cacheReadCostPerMillionTokens,
     ).toBe(value);
   }
+});
+
+it("clearing a rate on a shared row passes mapped environments, and typing one does not, as apps/web (#61376)", () => {
+  const price = { inputCostPerMillionTokens: 2, outputCostPerMillionTokens: 4 };
+  const targets = [
+    {
+      label: "a",
+      unavailable: null,
+      prices: { example: { ...price, cacheReadCostPerMillionTokens: 1 } },
+      aliases: {},
+    },
+    { label: "b", unavailable: null, prices: {}, aliases: {} },
+    { label: "c", unavailable: null, prices: {}, aliases: { example: "other-model" } },
+  ];
+  const [row] = mergedPriceRows(targets);
+  if (row === undefined) throw new Error("missing row");
+  const edit = (value: string, base = row) => ({
+    ...base,
+    cacheReadCostPerMillionTokens: value,
+    mixed: base.mixed.filter((key) => key !== "cacheReadCostPerMillionTokens"),
+  });
+  expect(usagePriceRowErrors([edit("")], targets, mSource).errors).toEqual(new Map());
+  const pricedAndMapped = [targets[0]!, targets[2]!];
+  const [shared] = mergedPriceRows(pricedAndMapped);
+  if (shared === undefined) throw new Error("missing row");
+  expect(
+    usagePriceRowErrors([edit("1", shared)], pricedAndMapped, mSource).errors.get(shared.id),
+  ).toBe('c maps this model. Remove it from "Apply to" or clear its mapping first.');
 });

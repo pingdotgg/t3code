@@ -480,6 +480,7 @@ export const ProjectsSettings = Html.component({
       PressedResetModel: ($) => updateProjectSettings($, { defaultModelSelection: null }),
       PressedResetWorkspace: ($) => updateProjectSettings($, { defaultThreadEnvMode: null }),
       UpdatedNameDraft: ($, { value }) => $.evolve({ nameDraft: value }),
+      CancelledNameDraft: ($) => $.evolve({ nameDraft: null }),
       CommittedName: ($, { value }) => {
         const group = selectedGroup($.model, $.props);
         const title = value.trim();

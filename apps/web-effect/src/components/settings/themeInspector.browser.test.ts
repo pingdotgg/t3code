@@ -1,3 +1,9 @@
+import { getStandardThemeColors } from "@t3tools/shared/themeColors";
+import {
+  APP_THEME_VARIABLES,
+  THEME_COLOR_ROLES,
+  type ThemeColorRole,
+} from "@t3tools/shared/themePalettes";
 import { afterEach, expect, it } from "vite-plus/test";
 
 import {
@@ -101,4 +107,74 @@ it("Inspect still reads theme roles past fixed colors, as apps/web (#58477)", ()
   const target = root.querySelector("#target");
   if (target === null) throw new Error("missing fixture");
   expect(inspectThemeRoleFromUtilitiesAtElement(target)?.role).toBe("sidebar");
+});
+
+const withRootThemeVariables = (vars: Partial<Record<ThemeColorRole, string>>) => {
+  const root = document.documentElement;
+  const previousThemeId = root.dataset.themeId;
+  root.dataset.themeId = "inspector-test";
+  const colors = { ...getStandardThemeColors("light"), ...vars };
+  for (const role of THEME_COLOR_ROLES) {
+    root.style.setProperty(APP_THEME_VARIABLES[role], colors[role]);
+  }
+  return {
+    cssText: root.style.cssText,
+    [Symbol.dispose]() {
+      for (const role of THEME_COLOR_ROLES) root.style.removeProperty(APP_THEME_VARIABLES[role]);
+      if (previousThemeId === undefined) delete root.dataset.themeId;
+      else root.dataset.themeId = previousThemeId;
+    },
+  };
+};
+
+const mountTarget = (html: string) => {
+  const target = mount(html).querySelector("#target");
+  if (target === null) throw new Error("missing fixture");
+  return target;
+};
+
+it("Inspect resolves late roles, misses, and restores probed variables, as apps/web (#60858)", () => {
+  using vars = withRootThemeVariables({ terminalScrollbarHover: "rgb(12, 34, 56)" });
+  const hit = mountTarget(
+    `<div id="target" style="width: 8px; height: 8px; background-color: var(${APP_THEME_VARIABLES.terminalScrollbarHover})"></div>`,
+  );
+  expect(inspectThemeRoleAtElement(hit)).toEqual({ element: hit, role: "terminalScrollbarHover" });
+  expect(document.documentElement.style.cssText).toBe(vars.cssText);
+
+  document.body.replaceChildren();
+  // Body text and background follow the theme here, so a miss needs ancestors with fixed colors.
+  const bodyStyle = document.body.getAttribute("style");
+  document.body.setAttribute("style", "color: rgb(0, 0, 0); background: none");
+  try {
+    const miss = mountTarget(
+      '<div id="target" style="width: 8px; height: 8px; background-color: rgb(90, 90, 90)"></div>',
+    );
+    expect(inspectThemeRoleAtElement(miss)).toBeNull();
+    expect(document.documentElement.style.cssText).toBe(vars.cssText);
+  } finally {
+    if (bodyStyle === null) document.body.removeAttribute("style");
+    else document.body.setAttribute("style", bodyStyle);
+  }
+});
+
+it("Inspect keeps the earliest role and paint kind when several roles match, as apps/web (#60858)", () => {
+  using vars = withRootThemeVariables({
+    accent: "#01fea7",
+    sidebarBorder: "rgb(10, 20, 30)",
+    terminalBackground: "rgb(40, 50, 60)",
+  });
+  const target = mountTarget(
+    `<div id="target" style="border-top: 2px solid var(${APP_THEME_VARIABLES.terminalBackground}); border-bottom: 2px solid var(${APP_THEME_VARIABLES.accent}); color: var(${APP_THEME_VARIABLES.sidebarBorder})"></div>`,
+  );
+  expect(inspectThemeRoleAtElement(target)).toEqual({ element: target, role: "accent" });
+  expect(document.documentElement.style.cssText).toBe(vars.cssText);
+});
+
+it("Inspect finds a color-mix only the alternate probe color changes, as apps/web (#60858)", () => {
+  using vars = withRootThemeVariables({ canvas: "#00fda6", chrome: "#02ffa8" });
+  const target = mountTarget(
+    `<div id="target" style="width: 8px; height: 8px; background-color: color-mix(in srgb, var(${APP_THEME_VARIABLES.canvas}) 50%, var(${APP_THEME_VARIABLES.chrome}))"></div>`,
+  );
+  expect(inspectThemeRoleAtElement(target)).toEqual({ element: target, role: "canvas" });
+  expect(document.documentElement.style.cssText).toBe(vars.cssText);
 });

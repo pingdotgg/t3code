@@ -1,4 +1,8 @@
 import {
+  SCHEDULED_TASK_TEMPLATES,
+  type ScheduledTaskTemplate,
+} from "@t3tools/client-runtime/scheduled-task-templates";
+import {
   POP_DIRECTIONAL_ISOLATE,
   markdownProseDirection,
   textDirection,
@@ -89,6 +93,7 @@ import {
   type DraftProblem,
   draftToUpsert,
   newFilterDraft,
+  draftModelFor,
   newTaskDraft,
   RUN_STATUS_LABELS,
   RUN_STATUS_VARIANTS,
@@ -161,6 +166,7 @@ export const ScheduledTasksSettingsModel = Schema.Struct({
   actionsMenuId: Schema.NullOr(ScheduledTaskId),
   deliveries: Schema.NullOr(Deliveries),
   models: Schema.Array(SettingsDataApi.DataModelOption),
+  modelSource: Schema.NullOr(SettingsDataApi.DataScheduledTaskModelSource),
   /** apps/web's destination combobox: whether its list shows, and what it searches. */
   destinationOpen: Schema.Boolean,
   threadQuery: Schema.String,
@@ -235,7 +241,10 @@ export const ScheduledTasksSettingsMessage = UiSchema.TaggedEnum({
   PressedShowDelivery: { deliveryId: ScheduledTaskWebhookDeliveryId },
   PressedBackToDeliveries: {},
   SucceededFetchDelivery: { detail: SettingsDataApi.DataWebhookDeliveryDetail },
-  SucceededFetchProviderModels: { models: Schema.Array(SettingsDataApi.DataModelOption) },
+  SucceededFetchProviderModels: {
+    models: Schema.Array(SettingsDataApi.DataModelOption),
+    modelSource: Schema.NullOr(SettingsDataApi.DataScheduledTaskModelSource),
+  },
   FailedFetchProviderModels: {},
 });
 export type ScheduledTasksSettingsMessage = typeof ScheduledTasksSettingsMessage.Type;
@@ -399,10 +408,10 @@ class FetchProviderModels extends Command.Service<FetchProviderModels>()(
     Effect.gen(function* () {
       const api = yield* SettingsDataApi.SettingsDataApi;
       return () =>
-        api.providerModels.pipe(
+        Effect.all([api.providerModels, api.scheduledTaskModelSource]).pipe(
           Effect.match({
-            onSuccess: (models) =>
-              ScheduledTasksSettingsMessage.SucceededFetchProviderModels({ models }),
+            onSuccess: ([models, modelSource]) =>
+              ScheduledTasksSettingsMessage.SucceededFetchProviderModels({ models, modelSource }),
             onFailure: () => ScheduledTasksSettingsMessage.FailedFetchProviderModels(),
           }),
         );
@@ -529,36 +538,20 @@ const updateDraft = (
 ): ScheduledTasksSettingsModel =>
   model.draft === null ? model : { ...model, draft: f(model.draft), draftError: null };
 
-// apps/web's TASK_TEMPLATES: examples an empty page offers to start from.
-const TASK_TEMPLATES: ReadonlyArray<{
-  readonly icon: LucideIconNode;
-  readonly badge: string;
-  readonly title: string;
-  readonly description: string;
-  readonly draft: Partial<TaskDraft>;
-}> = [
-  {
-    icon: Package,
-    badge: msg("Daily at 02:00"),
-    title: msg("Nightly dependency check"),
-    description: msg("Update outdated dependencies and open a PR if tests pass."),
-    draft: { timeOfDay: "02:00", weekdays: [0, 1, 2, 3, 4, 5, 6] },
-  },
-  {
-    icon: Inbox,
-    badge: msg("Weekdays at 09:30"),
-    title: msg("Triage new issues"),
-    description: msg("Label and summarize issues opened since yesterday."),
-    draft: { timeOfDay: "09:30" },
-  },
-  {
-    icon: FlaskConical,
-    badge: msg("Every 6 hours"),
-    title: msg("Watch flaky tests"),
-    description: msg("Rerun the flaky suite and report tests that failed twice."),
-    draft: { scheduleMode: "interval", intervalMinutes: "360" },
-  },
-];
+const TASK_TEMPLATE_ICONS: Record<ScheduledTaskTemplate["id"], LucideIconNode> = {
+  "dependency-check": Package,
+  "triage-issues": Inbox,
+  "flaky-tests": FlaskConical,
+};
+
+const templateDraft = (template: ScheduledTaskTemplate): Partial<TaskDraft> =>
+  template.schedule.type === "interval"
+    ? { scheduleMode: "interval", intervalMinutes: String(template.schedule.everyMs / 60_000) }
+    : {
+        scheduleMode: "fixed",
+        timeOfDay: template.schedule.timeOfDay,
+        weekdays: template.schedule.weekdays ?? [],
+      };
 
 const editorFor = (model: ScheduledTasksSettingsModel, draft: TaskDraft) => ({
   ...model,
@@ -621,6 +614,7 @@ export const ScheduledTasksSettings = Html.component({
         actionsMenuId: null,
         deliveries: null,
         models: [],
+        modelSource: null,
         destinationOpen: false,
         threadQuery: "",
         threadHits: [],
@@ -628,7 +622,8 @@ export const ScheduledTasksSettings = Html.component({
         confirming: null,
       }).run(FetchProviderModels.make({}), ReadTaskDeepLink.make({})),
     update: {
-      SucceededFetchProviderModels: ($, { models }) => $.evolve({ models }),
+      SucceededFetchProviderModels: ($, { models, modelSource }) =>
+        $.evolve({ models, modelSource }),
       FailedFetchProviderModels: ($) => $.model,
       CompletedReadDeepLink: ($, { taskId }) => {
         const task = taskId ? $.model.tasks?.tasks.find((entry) => entry.id === taskId) : undefined;
@@ -647,18 +642,19 @@ export const ScheduledTasksSettings = Html.component({
       FailedTasks: ($, { message }) =>
         $.evolve({ error: messagesFor($.reads.i18n.locale)(message) }),
       ReceivedTimestampFormat: ($, { timestampFormat }) => $.evolve({ timestampFormat }),
-      PressedNewTask: ($) => $.set(editorFor($.model, newTaskDraft($.props.projects[0]))),
+      PressedNewTask: ($) =>
+        $.set(editorFor($.model, newTaskDraft($.props.projects[0], $.model.modelSource))),
       PressedUseTemplate: ($, { index }) => {
-        const template = TASK_TEMPLATES[index];
+        const template = SCHEDULED_TASK_TEMPLATES[index];
         const project = $.props.projects[0];
         if (template === undefined || project === undefined) return $.model;
         const m = messagesFor($.reads.i18n.locale);
         return $.set(
           editorFor($.model, {
-            ...newTaskDraft(project),
-            ...template.draft,
+            ...newTaskDraft(project, $.model.modelSource),
+            ...templateDraft(template),
             title: m(template.title),
-            prompt: m(template.description),
+            prompt: template.description,
           }),
         );
       },
@@ -691,10 +687,7 @@ export const ScheduledTasksSettings = Html.component({
             threadId: restored,
             threadTitle: restored === null ? "" : draft.threadTitle,
             ...(draft.editingId === null && project
-              ? {
-                  modelInstanceId: project.defaultProvider,
-                  model: project.defaultModel ?? "",
-                }
+              ? draftModelFor(project, $.model.modelSource)
               : {}),
           })),
         );
@@ -712,9 +705,7 @@ export const ScheduledTasksSettings = Html.component({
             threadId: null,
             threadTitle: "",
             threadMode: "new_thread",
-            modelInstanceId: project.defaultProvider,
-            model: project.defaultModel ?? "",
-            modelOptions: [],
+            ...draftModelFor(project, $.model.modelSource),
             baseRef: "",
             startFromOrigin: true,
             existingWorktreePath: "",
@@ -2251,14 +2242,14 @@ export const ScheduledTasksSettings = Html.component({
         tasks !== null && tasks.tasks.length === 0 && projects.length > 0
           ? PageEmptyTiles(
               h,
-              TASK_TEMPLATES.map((template, index) =>
+              SCHEDULED_TASK_TEMPLATES.map((template, index) =>
                 h.div
-                  .key(template.title)
+                  .key(template.id)
                   .attr("data-task-template", String(index))
                   .class("contents")
                   .children(
                     PageEmptyTile(h, {
-                      icon: LucideIcon(h, template.icon, { size: 14 }),
+                      icon: LucideIcon(h, TASK_TEMPLATE_ICONS[template.id], { size: 14 }),
                       title: m(template.title),
                       description: m(template.description),
                       aside: Badge(h, { variant: "secondary" }).children(m(template.badge)),

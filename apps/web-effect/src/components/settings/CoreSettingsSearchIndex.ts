@@ -594,6 +594,12 @@ export const CORE_SETTINGS_SEARCH_INDEX: ReadonlyArray<CoreSettingsSearchEntry> 
     searchTerms: [msg("notification sound alert completion input approval desktop")],
   },
   {
+    id: "notifications-only-when-needed",
+    title: msg("Only when a thread needs you"),
+    to: "general",
+    searchTerms: [msg("notification sound quiet completion finished approval input failure")],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "general",

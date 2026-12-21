@@ -222,6 +222,7 @@ it.effect(
       yield* play.expect(icon).toHaveAttribute("class", /text-emerald-600/);
       // A right-to-left title keeps its opening words, truncating at its own end.
       yield* play.fire(icon, "pointerenter");
+      yield* play.fire(icon, "pointermove");
       yield* TestClock.adjust("1 second");
       yield* play.expect(Locator.attr("dir", "rtl")).toHaveText("תיקון כותרת");
     }).pipe(

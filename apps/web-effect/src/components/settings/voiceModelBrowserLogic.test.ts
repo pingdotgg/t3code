@@ -84,6 +84,7 @@ describe("Voice model browser, as apps/web's", () => {
         sort,
         accuracyLanguage,
         benchmarkTier: "accelerated",
+        locale: "en",
       });
       assert.deepStrictEqual(ids(sorted), [...expected], `${sort} in ${accuracyLanguage}`);
     }
@@ -97,6 +98,7 @@ describe("Voice model browser, as apps/web's", () => {
       sort: "size",
       accuracyLanguage: "en",
       benchmarkTier: "accelerated",
+      locale: "en",
     } as const;
     assert.deepStrictEqual(ids(filterSpeechModels(models, options)), ["fast", "active"]);
     assert.deepStrictEqual(ids(filterSpeechModels(models, { ...options, search: "small" })), []);
@@ -110,10 +112,35 @@ describe("Voice model browser, as apps/web's", () => {
       sort: "size",
       accuracyLanguage: "en",
       benchmarkTier: "accelerated",
+      locale: "en",
     } as const;
     for (const search of ["ITALIAN", "İtalian"]) {
       assert.deepStrictEqual(ids(filterSpeechModels(italian, { ...options, search })), ["active"]);
     }
+  });
+
+  it("matches a supported language by its name in the UI locale (#61221)", () => {
+    const options = {
+      languages: [],
+      downloadedOnly: false,
+      sort: "size",
+      accuracyLanguage: "en",
+      benchmarkTier: "accelerated",
+    } as const;
+    const french = models.filter((entry) => entry.languages.includes("fr"));
+    const english = [{ ...model, languages: ["en"] }];
+    assert.lengthOf(
+      filterSpeechModels(models, { ...options, search: "French", locale: "en" }),
+      french.length,
+    );
+    assert.lengthOf(
+      filterSpeechModels(models, { ...options, search: "français", locale: "fr" }),
+      french.length,
+    );
+    assert.deepStrictEqual(
+      filterSpeechModels(english, { ...options, search: "French", locale: "en" }),
+      [],
+    );
   });
 
   it("orders languages by preference, then common, then name in the UI locale", () => {

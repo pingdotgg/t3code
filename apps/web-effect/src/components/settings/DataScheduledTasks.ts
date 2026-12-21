@@ -10,6 +10,7 @@ import {
   webhookDedupeDraftChanged,
   webhookFilterDraftsChanged,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
+import { scheduledTaskDefaultModel } from "@t3tools/client-runtime/scheduled-task-model";
 import { scheduleTimeZoneLabel } from "@t3tools/client-runtime/scheduled-task-time-zone";
 import { scheduledTaskWorktreeBaseRef } from "@t3tools/client-runtime/scheduled-task-worktree";
 import {
@@ -38,6 +39,7 @@ import * as Schema from "effect/Schema";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 
 import type { ProjectItem } from "../../model.ts";
+import type * as SettingsDataApi from "../../services/SettingsDataApi.ts";
 import { DataModelOptionValue } from "./DataModelPicker.ts";
 import { formatDateTimeTimestamp, formatTimeOfDay } from "../../lib/time.ts";
 import { mSource, msg } from "gt-i18n";
@@ -142,7 +144,48 @@ export function toDateTimeLocalValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function newTaskDraft(project: ProjectItem | undefined): TaskDraft {
+/**
+ * The model a new task starts on, as every client picks it: the project's default, then the
+ * environment's, then the first model the picker lists. Without that environment's settings
+ * yet, the project's own default.
+ */
+export function draftModelFor(
+  project: ProjectItem | undefined,
+  source: SettingsDataApi.DataScheduledTaskModelSource | null,
+): Pick<TaskDraft, "modelInstanceId" | "model" | "modelOptions"> {
+  if (
+    source !== null &&
+    (project === undefined || project.environmentId === source.environmentId)
+  ) {
+    const selection = scheduledTaskDefaultModel(
+      source,
+      project === undefined
+        ? null
+        : {
+            id: project.id,
+            defaultModelSelection:
+              project.defaultProvider === null || project.defaultModel === null
+                ? null
+                : { instanceId: project.defaultProvider, model: project.defaultModel },
+          },
+    );
+    return {
+      modelInstanceId: selection?.instanceId ?? null,
+      model: selection?.model ?? "",
+      modelOptions: selection?.options ?? [],
+    };
+  }
+  return {
+    modelInstanceId: project?.defaultProvider ?? null,
+    model: project?.defaultModel ?? "",
+    modelOptions: [],
+  };
+}
+
+export function newTaskDraft(
+  project: ProjectItem | undefined,
+  source: SettingsDataApi.DataScheduledTaskModelSource | null = null,
+): TaskDraft {
   return {
     editingId: null,
     title: "",
@@ -166,9 +209,7 @@ export function newTaskDraft(project: ProjectItem | undefined): TaskDraft {
     threadMode: "new_thread",
     sendMode: "queue",
     savedSendMode: "queue",
-    modelInstanceId: project?.defaultProvider ?? null,
-    model: project?.defaultModel ?? "",
-    modelOptions: [],
+    ...draftModelFor(project, source),
     runtimeMode: "full-access",
     interactionMode: "default",
     signatureEnabled: false,
@@ -401,8 +442,17 @@ export function draftToUpsert(
       resolve(msg("Add a title, prompt, project, and model.")),
     );
   }
-  const parsed = parseWebhookFilterDrafts(draft.filters, resolve);
-  if (draft.scheduleMode === "webhook" && "error" in parsed)
+  const sendWebhookSettings = cannotInheritWebhookSettings(
+    draft.savedScheduleType,
+    liveScheduleType,
+  );
+  // Untouched saved filters stay as stored, even ones the server would now reject.
+  const parsed =
+    draft.scheduleMode === "webhook" &&
+    (sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters))
+      ? parseWebhookFilterDrafts(draft.filters, resolve)
+      : null;
+  if (parsed !== null && "error" in parsed)
     return problem(resolve(msg("Invalid filter")), parsed.error);
   const problems = scheduleProblems(draft, resolve);
   if (problems.length > 0) return { problems };
@@ -431,8 +481,8 @@ export function draftToUpsert(
   }
   const schedule = scheduleFromDraft(
     draft,
-    "error" in parsed ? [] : parsed.filters,
-    cannotInheritWebhookSettings(draft.savedScheduleType, liveScheduleType),
+    parsed === null || "error" in parsed ? [] : parsed.filters,
+    sendWebhookSettings,
   );
   const modelSelection: ModelSelection = {
     instanceId: draft.modelInstanceId,

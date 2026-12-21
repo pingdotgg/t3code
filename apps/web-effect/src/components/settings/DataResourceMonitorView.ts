@@ -49,6 +49,7 @@ import {
   formatDurationMicros,
   formatDurationSeconds,
   formatFixed,
+  formatSamplingStatus,
   formatHistoryWindowLabel,
   formatRate,
 } from "./DataFormat.ts";
@@ -79,18 +80,6 @@ export const TIMELINE_WINDOWS = [
   { windowMs: 30 * 60_000, bucketMs: 60_000 },
   { windowMs: 60 * 60_000, bucketMs: 2 * 60_000 },
 ] as const;
-
-function formatSamplingStatus(intervalMs: number, m: Messages): string {
-  // The server reports 0 while the native monitor is idle and samples only on request.
-  if (intervalMs <= 0) return m(msg("Sampling on demand"));
-  if (intervalMs < 1_000) {
-    return m(msg`Sampling every ${{ ms: Math.round(intervalMs) }} ms`);
-  }
-  const seconds = intervalMs / 1_000;
-  return m(
-    msg`${plural({ count: seconds }, { one: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} second`, other: part`Sampling every ${{ seconds: seconds.toLocaleString(undefined, { maximumFractionDigits: 1 }) }} seconds` })}`,
-  );
-}
 
 export function processIdentityKey(process: Pick<ResourceTelemetryProcess, "identity">): string {
   return `${process.identity.pid}:${process.identity.startTimeMs}`;
@@ -814,7 +803,7 @@ export const ResourceMonitorSections = <M>(
           ),
         h.div
           .class(
-            "grid grid-cols-1 divide-x divide-y divide-border/55 sm:grid-cols-2 lg:grid-cols-3",
+            "grid grid-cols-1 *:border-border/55 *:not-first:border-t sm:grid-cols-2 sm:*:nth-[-n+2]:border-t-0 sm:*:even:border-s lg:grid-cols-3 lg:*:nth-[-n+3]:border-t-0 lg:*:border-s lg:*:nth-[3n+1]:border-s-0",
           )
           .children(
             IconStat(h, {

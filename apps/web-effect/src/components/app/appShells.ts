@@ -59,6 +59,8 @@ export interface AppSettings {
   readonly inAppNotifications: boolean;
   /** The `notificationMode` client setting: sounds and browser notifications. */
   readonly notificationMode: ClientSettings["notificationMode"];
+  /** The `notificationsOnlyWhenNeeded` client setting: finished turns stay quiet. */
+  readonly notificationsOnlyWhenNeeded: boolean;
   /** The `screenReaderWindowTitle` client setting: the title leads with the thread's status. */
   readonly screenReaderWindowTitle: boolean;
   /** The Labs folder sidebar, whose New always opens the picker. */
@@ -76,6 +78,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   projectSortOrder: DEFAULT_CLIENT_SETTINGS.sidebarProjectSortOrder,
   inAppNotifications: false,
   notificationMode: "off",
+  notificationsOnlyWhenNeeded: false,
   screenReaderWindowTitle: false,
   folderSidebar: false,
   labsAccepted: false,
@@ -99,6 +102,7 @@ export function settingsOf(result: AsyncResult.AsyncResult<ClientSettings, unkno
     projectSortOrder: settings.sidebarProjectSortOrder,
     inAppNotifications: settings.inAppNotificationsEnabled,
     notificationMode: settings.notificationMode,
+    notificationsOnlyWhenNeeded: settings.notificationsOnlyWhenNeeded,
     screenReaderWindowTitle: settings.screenReaderWindowTitle,
     folderSidebar: settings.boringSidebarEnabled,
     labsAccepted: settings.labsWarningAccepted,
