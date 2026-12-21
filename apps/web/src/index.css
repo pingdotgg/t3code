@@ -456,6 +456,35 @@ html[data-mobile-composer-route-transition="true"]::view-transition-old(t3-mobil
   }
 }
 
+/* Glass reads as opaque and unblurred under Reduce Transparency, and when the desktop app
+   composites in software, where every blurred layer is redrawn on the CPU each frame. */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-opacity: 100% !important;
+  }
+
+  *,
+  ::before,
+  ::after,
+  ::backdrop {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
+:root[data-software-compositing] {
+  --glass-opacity: 100% !important;
+
+  &,
+  & *,
+  & ::before,
+  & ::after,
+  & ::backdrop {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+  }
+}
+
 @utility glass-backdrop {
   -webkit-backdrop-filter: var(
     --glass-backdrop-filter,
