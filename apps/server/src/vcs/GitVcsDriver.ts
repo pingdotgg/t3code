@@ -48,6 +48,7 @@ import { quoteGitPatchPath, unquoteGitPatchPath } from "@t3tools/shared/gitPatch
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
 import {
   makeGitVcsDriverCore,
+  withSharedConfigReadLock,
   PATCH_RENDER_PREFIX_ARGS,
   splitNullSeparatedGitStdoutPaths,
 } from "./GitVcsDriverCore.ts";
@@ -965,17 +966,21 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   const listRemotes: VcsDriver.VcsDriver["Service"]["listRemotes"] = Effect.fn("listRemotes")(
     function* (cwd) {
-      const result = yield* gitCommand(
-        vcsProcess,
-        "GitVcsDriver.listRemotes",
-        cwd,
-        ["remote", "-v"],
-        {
-          allowNonZeroExit: true,
-          timeoutMs: 5_000,
-          maxOutputBytes: 64 * 1024,
-        },
+      const list = gitCommand(vcsProcess, "GitVcsDriver.listRemotes", cwd, ["remote", "-v"], {
+        allowNonZeroExit: true,
+        timeoutMs: 5_000,
+        maxOutputBytes: 64 * 1024,
+      });
+      // Git lists no remotes, and exits 0, when it reads the config while a write replaces it.
+      const gitCommonDir = yield* resolveGitCommonDir(cwd).pipe(
+        Effect.flatMap((dir) =>
+          fileSystem.realPath(dir).pipe(Effect.orElseSucceed(() => path.normalize(dir))),
+        ),
+        Effect.orElseSucceed(() => null),
       );
+      const result = yield* gitCommonDir === null
+        ? list
+        : withSharedConfigReadLock(gitCommonDir, list);
 
       if (result.exitCode !== 0) {
         return yield* new VcsProcessExitError({

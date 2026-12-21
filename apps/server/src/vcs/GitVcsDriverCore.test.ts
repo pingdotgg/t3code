@@ -53,6 +53,7 @@ import {
 } from "./GitVcsDriverCore.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
+import * as VcsProcess from "./VcsProcess.ts";
 import { unsetInheritedRepositoryEnv } from "./VcsProcess.ts";
 
 const encodeGitCommandError = Schema.encodeEffect(Schema.fromJsonString(GitCommandError));
@@ -150,18 +151,22 @@ const makeDriverReleasingLock = (
     return { driver, failures };
   });
 
-it.effect("holds a Git command back while another replaces the repository's config", () =>
+it.effect("holds Git reads back while another command replaces the repository's config", () =>
   Effect.gen(function* () {
     const releaseWrite = yield* Deferred.make<void>();
     const starts = yield* Queue.unbounded<string>();
+    // `/worktree` shares the repository of `/repo`; `/elsewhere` is another one.
+    const commonDir = (cwd: string) => (cwd === "/elsewhere" ? "/elsewhere/.git" : "/repo/.git");
     const spawner = ChildProcessSpawner.make((command) =>
       Effect.gen(function* () {
-        const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+        if (!ChildProcess.isStandardCommand(command)) return makeSuccessfulHandle("");
+        const args = command.args.map(String);
+        const cwd = String(command.options.cwd);
         if (args.includes("--show-toplevel")) {
-          return makeSuccessfulHandle(`.git\n${process.cwd()}\n`);
+          return makeSuccessfulHandle(`${commonDir(cwd)}\n${cwd}\n`);
         }
-        yield* Queue.offer(starts, args.join(" "));
-        return args[0] === "config"
+        yield* Queue.offer(starts, `${cwd}: ${args.join(" ")}`);
+        return args[0] === "config" && args[1] !== "--get"
           ? ChildProcessSpawner.makeHandle({
               ...makeSuccessfulHandle(""),
               exitCode: Deferred.await(releaseWrite).pipe(
@@ -171,25 +176,58 @@ it.effect("holds a Git command back while another replaces the repository's conf
           : makeSuccessfulHandle("");
       }),
     );
-    const driver = yield* makeGitVcsDriverCore().pipe(
+    const core = yield* makeGitVcsDriverCore().pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
       Effect.provide(layerServerConfig),
     );
-    const run = (cwd: string, args: ReadonlyArray<string>, writesSharedConfig = false) =>
-      driver.execute({ operation: "test.sharedConfig", cwd, args: [...args], writesSharedConfig });
-
-    const write = yield* run("/repo", ["config", "t3.test", "written"], true).pipe(
-      Effect.forkChild,
+    // Provider detection lists remotes through this driver, which runs Git by itself.
+    const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
+      Effect.provideService(VcsProcess.VcsProcess, {
+        run: (input) =>
+          Effect.gen(function* () {
+            const probe = input.args.includes("--git-common-dir");
+            if (!probe) yield* Queue.offer(starts, `${input.cwd}: listRemotes`);
+            return {
+              exitCode: ChildProcessSpawner.ExitCode(0),
+              stdout: probe ? `${commonDir(input.cwd)}\n` : "",
+              stderr: "",
+              stdoutTruncated: false,
+              stderrTruncated: false,
+              stdoutInvalidUtf8: false,
+              stderrInvalidUtf8: false,
+            };
+          }),
+      }),
     );
-    assert.equal(yield* Queue.take(starts), "config t3.test written");
-    const read = yield* run("/repo", ["remote", "-v"]).pipe(Effect.forkChild);
-    // Started after the read and through the same steps, so it can only come first if the read waits.
-    const elsewhere = yield* run("/elsewhere", ["status"]).pipe(Effect.forkChild);
-    assert.equal(yield* Queue.take(starts), "status");
+    const readBoth = (cwd: string, listsFrom: string) =>
+      Effect.all([core.readConfigValue(cwd, "branch.main.remote"), driver.listRemotes(listsFrom)], {
+        concurrency: "unbounded",
+      }).pipe(Effect.forkChild);
+
+    const write = yield* core
+      .execute({
+        operation: "test.sharedConfig",
+        cwd: "/repo",
+        args: ["config", "t3.test", "written"],
+        writesSharedConfig: true,
+      })
+      .pipe(Effect.forkChild);
+    assert.equal(yield* Queue.take(starts), "/repo: config t3.test written");
+    // The config read comes from a sibling worktree whose repository has not been looked up yet.
+    const reads = yield* readBoth("/worktree", "/repo");
+    // Started after the reads and through the same steps, so these only come first if the reads wait.
+    const elsewhere = yield* readBoth("/elsewhere", "/elsewhere");
+    assert.deepEqual((yield* Queue.takeN(starts, 2)).toSorted(), [
+      "/elsewhere: config --get branch.main.remote",
+      "/elsewhere: listRemotes",
+    ]);
 
     yield* Deferred.succeed(releaseWrite, undefined);
-    assert.equal(yield* Queue.take(starts), "remote -v");
-    yield* Fiber.joinAll([write, read, elsewhere]);
+    assert.deepEqual((yield* Queue.takeN(starts, 2)).toSorted(), [
+      "/repo: listRemotes",
+      "/worktree: config --get branch.main.remote",
+    ]);
+    yield* Fiber.joinAll([write, reads, elsewhere]);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 

@@ -131,6 +131,33 @@ const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork",
 const HoldsSharedConfigLock = Context.Reference<boolean>("t3/vcs/HoldsSharedConfigLock", {
   defaultValue: () => false,
 });
+// A Git process that reads .git/config while another replaces it dies, or on Windows can read
+// none of it and answer as if nothing were configured. Keyed by the common directory, which
+// worktrees share, and kept here so every Git runner in the server waits on the same lock.
+// Writers queue at `writer`, so readers arriving behind one wait for it instead of starving it.
+const sharedConfigLocks = new Map<
+  string,
+  { readonly writer: Semaphore.Semaphore; readonly readers: Semaphore.Semaphore }
+>();
+const sharedConfigLock = (gitCommonDir: string) => {
+  let lock = sharedConfigLocks.get(gitCommonDir);
+  if (lock === undefined) {
+    lock = {
+      writer: Semaphore.makeUnsafe(1),
+      readers: Semaphore.makeUnsafe(Number.MAX_SAFE_INTEGER),
+    };
+    sharedConfigLocks.set(gitCommonDir, lock);
+  }
+  return lock;
+};
+/** Runs a Git command that reads the repository's config while no T3 command replaces it. */
+export const withSharedConfigReadLock = <A, E, R>(
+  gitCommonDir: string,
+  effect: Effect.Effect<A, E, R>,
+) => {
+  const lock = sharedConfigLock(gitCommonDir);
+  return lock.writer.withPermit(Effect.void).pipe(Effect.andThen(lock.readers.withPermit(effect)));
+};
 const backgroundGitProcesses = Semaphore.makeUnsafe(2);
 // The fetch before `git worktree add` downloads everything the remote gained since
 // the last fetch; on busy repositories that alone outlasts the 30s default.
@@ -2018,24 +2045,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
   };
-  // A Git process that reads .git/config while another replaces it dies, or on Windows can read
-  // none of it and answer as if nothing were configured. Writers queue at `writer`, so readers
-  // arriving behind one wait for it instead of starving it.
-  const sharedConfigLocks = new Map<
-    string,
-    { readonly writer: Semaphore.Semaphore; readonly readers: Semaphore.Semaphore }
-  >();
-  const sharedConfigLock = (gitCommonDir: string) => {
-    let lock = sharedConfigLocks.get(gitCommonDir);
-    if (lock === undefined) {
-      lock = {
-        writer: Semaphore.makeUnsafe(1),
-        readers: Semaphore.makeUnsafe(Number.MAX_SAFE_INTEGER),
-      };
-      sharedConfigLocks.set(gitCommonDir, lock);
-    }
-    return lock;
-  };
   const withSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
     resolveRepositoryPaths(cwd).pipe(
       Effect.orElseSucceed(() => null),
@@ -2051,15 +2060,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     );
   // Only where the repository is already known: resolving it would cost every command a second
   // Git process. A command in a folder not seen yet relies on the config-load retry.
-  const withSharedConfigReadLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+  const withKnownSharedConfigReadLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
     Cache.getSuccess(repositoryPathsCache, normalizeRepositoryPathsCacheKey(cwd)).pipe(
       Effect.flatMap((cached) => {
         const repositoryPaths = Option.getOrNull(cached);
-        if (repositoryPaths === null) return effect;
-        const lock = sharedConfigLock(repositoryPaths.gitCommonDir);
-        return lock.writer
-          .withPermit(Effect.void)
-          .pipe(Effect.andThen(lock.readers.withPermit(effect)));
+        return repositoryPaths === null
+          ? effect
+          : withSharedConfigReadLock(repositoryPaths.gitCommonDir, effect);
       }),
     );
   // Concurrent creations for one branch would both pass Git's check that no worktree has it,
@@ -2109,7 +2116,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Effect.gen(function* () {
           if (yield* HoldsSharedConfigLock) return yield* execution;
           if (input.writesSharedConfig) return yield* withSharedConfigLock(input.cwd, execution);
-          return yield* longRunning ? execution : withSharedConfigReadLock(input.cwd, execution);
+          return yield* longRunning
+            ? execution
+            : withKnownSharedConfigReadLock(input.cwd, execution);
         }),
     );
   };
@@ -9476,10 +9485,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return { oldContents, newContents };
   });
 
-  const readConfigValue: GitVcsDriver.GitVcsDriver["Service"]["readConfigValue"] = (cwd, key) =>
+  const readConfigValueWhereKnown = (cwd: string, key: string) =>
     runGitStdout("GitVcsDriver.readConfigValue", cwd, ["config", "--get", key], true).pipe(
       Effect.map(trimAsciiWhitespace),
       Effect.map((trimmed) => (trimmed.length > 0 ? trimmed : null)),
+    );
+  // Git answers "unset" from a config it reads mid-replacement, so a folder not seen yet finds
+  // its repository first: a sibling worktree may be writing the config they share.
+  const readConfigValue: GitVcsDriver.GitVcsDriver["Service"]["readConfigValue"] = (cwd, key) =>
+    resolveRepositoryPaths(cwd).pipe(
+      Effect.ignore,
+      Effect.andThen(readConfigValueWhereKnown(cwd, key)),
     );
 
   // Git never waits for .git/config.lock, and git run outside T3, such as an agent's, can hold it.
@@ -10544,7 +10560,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Both reads leave the repository alone, so they share one round trip before the checkout.
     const [configuredCheckoutWorkers, base] = yield* Effect.all(
       [
-        readConfigValue(input.cwd, "checkout.workers"),
+        // A tuning knob: misreading it costs less than a second Git process per new worktree.
+        readConfigValueWhereKnown(input.cwd, "checkout.workers"),
         input.newRefName && input.baseRefName
           ? resolveBranchBase(input.cwd, input.baseRefName)
           : Effect.succeed(null),
