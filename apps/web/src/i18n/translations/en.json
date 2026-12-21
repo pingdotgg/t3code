@@ -10292,6 +10292,14 @@
     },
     " failed"
   ],
+  "02cc002e8c58e593": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " ready"
+  ],
+  "a697d09d9d25dd04": "Ready",
   "df5fdc7a4d8c2be3": [
     "on ",
     {
@@ -25096,7 +25104,6 @@
     " Studio thread needs you"
   ],
   "178e0f62e7514791": "View all",
-  "84f46bbfb6d142e3": "Input",
   "5db050c3558b09d4": "No Studios match your search.",
   "1aa84bf857e51778": [
     "Archived · ",
@@ -25134,12 +25141,13 @@
   "40d67fc6c13cb392": "No recurring tasks yet.",
   "a38f2f1647c48335": "Open Studio threads",
   "0b14253833dffd58": "Studio main chat",
-  "b8eda28bdcb0dfd6": [
+  "2b30ba4ea3e1a543": [
     {
       "i": 1,
       "v": "v"
     },
-    " active · ",
+    " live ·",
+    " ",
     {
       "i": 2,
       "v": "v"
@@ -25153,13 +25161,32 @@
     },
     " needs you"
   ],
-  "0d7c368663b8725b": [
+  "638055645ad4966b": [
+    "Live · ",
     {
       "i": 1,
       "v": "v"
     },
     " active"
   ],
+  "9a06fd459ce858b9": "Live",
+  "2703194ed66da580": [
+    "Waiting · ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " live"
+  ],
+  "ee2e4562ff3c6874": "Waiting",
+  "f6c66295449b0cdc": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " live"
+  ],
+  "1168d0b54232a485": "Failed",
   "d8ca360cfa5e87ad": "Studio",
   "7de6cc7b1fe0d9e6": "Threads",
   "e398ffac9e373fe3": "Context",
@@ -25585,7 +25612,6 @@
   "e0d4e7346479df3b": "Active and archived",
   "a400c4040bb2a105": "Approval",
   "40f9d6c3ac8b2998": "Finalizing",
-  "0f8bf9c96f5dc5c4": [["count"], " active"],
   "3bd287660a45c4b5": ["Collapse threads in ", ["studio"]],
   "7944648e496664bd": ["Expand threads in ", ["studio"]],
   "894c3e034ac5b5a0": ["New thread in ", ["studio"]],

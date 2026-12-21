@@ -9,14 +9,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import {
-  threadRuntimeIsActive,
-  type EnvironmentThreadShell,
-} from "@t3tools/client-runtime/state/shell";
-import {
-  hasUnseenCompletion,
-  resolveThreadListRowStatus,
-} from "@t3tools/client-runtime/state/thread-status";
+import { type EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   isStudioProject,
   type EnvironmentId,
@@ -26,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { useRouter, useRouterState } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import {
   ArchiveIcon,
   ChevronDownIcon,
@@ -54,10 +47,6 @@ import {
 import { SidebarCompactTooltip } from "~/adaptiveSidebar/adaptiveSidebar";
 import { ProjectFavicon } from "~/components/ProjectFavicon";
 import { resolveThreadLastVisitedAt } from "~/components/Sidebar.logic";
-import {
-  resolveThreadStatusPresentation,
-  TopStatusIcon,
-} from "~/components/sidebar/SidebarThreadRow";
 import { Collapsible, CollapsiblePanel } from "~/components/ui/collapsible";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 import {
@@ -95,12 +84,14 @@ import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { useUiStateStore } from "~/uiStateStore";
+import { StudioIconHalo, StudioSignalPill, StudioStatusGlyph } from "./StudioStatusIndicator";
 import {
   collectClaimedStudioThreadKeys,
   isStudioChildThread,
+  resolveStudioSummaryStatus,
+  resolveStudioThreadStatusLabel,
   selectVisibleStudioSidebarThreads,
   sortStudioSidebarThreads,
-  studioThreadBucket,
 } from "./studioThreads";
 
 const ProjectIconPickerDialog = lazy(() =>
@@ -135,29 +126,22 @@ function SidebarStudioChildRow({
   readonly onArchive: () => void;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const [menuOpen, setMenuOpen] = useState(false);
 
-  const rowWithVisit = { ...thread, lastVisitedAt };
-  const rowStatus = resolveThreadListRowStatus(rowWithVisit);
-  const unread = rowStatus === "ready" && hasUnseenCompletion(rowWithVisit);
-  const statusPresentation = resolveThreadStatusPresentation(gt, {
-    status: rowStatus,
-    goal: thread.goal?.status === "active",
-    woke: false,
-    unread,
-  });
-  const bucket = studioThreadBucket(thread);
+  const statusLabel = resolveStudioThreadStatusLabel(thread, lastVisitedAt);
   const isSettled = thread.settledAt !== null;
-  const isEmphasized = isActive || bucket === "needs-you" || bucket === "active" || unread;
+  const isEmphasized = isActive || statusLabel !== null;
 
   const isRowEvent = (event: ReactMouseEvent | ReactKeyboardEvent) => {
     const target = event.target as Element;
     return event.currentTarget.contains(target) && target.closest("button") === null;
   };
 
+  const statusText = statusLabel ? m(statusLabel.label) : undefined;
   const tooltipLines = [
     thread.title,
-    [linkedProjectTitle, statusPresentation?.label].filter(Boolean).join(" · "),
+    [linkedProjectTitle, statusText].filter(Boolean).join(" · "),
   ].filter((line) => line.length > 0);
 
   return (
@@ -197,11 +181,8 @@ function SidebarStudioChildRow({
           }
         >
           <span className="flex size-3.5 shrink-0 items-center justify-center">
-            {statusPresentation !== null ? (
-              <TopStatusIcon
-                icon={statusPresentation.icon}
-                className={statusPresentation.className}
-              />
+            {statusLabel !== null ? (
+              <StudioStatusGlyph kind={statusLabel.kind} />
             ) : isSettled ? (
               <CircleCheckIcon
                 aria-hidden
@@ -284,6 +265,7 @@ function SidebarStudioChildRow({
 
 export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) {
   const gt = useGT();
+  const m = useMessages();
   const router = useRouter();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
   const { isMobile, setOpenMobile, state: sidebarState } = useSidebar();
@@ -512,6 +494,13 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                 const mainThreadId = studio.studioMainThreadId;
                 if (mainThreadId == null) return null;
                 const studioKey = `${studio.environmentId}:${studio.id}`;
+                const resolveVisitedAt = (thread: EnvironmentThreadShell) =>
+                  resolveThreadLastVisitedAt(
+                    thread.lastVisitedAt,
+                    localLastVisitedAtById[
+                      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+                    ],
+                  );
                 const mainThread = threads.find(
                   (thread) =>
                     thread.environmentId === studio.environmentId && thread.id === mainThreadId,
@@ -524,19 +513,16 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                       mainThreadId,
                     }),
                   ),
+                  resolveVisitedAt,
                 );
                 const allStudioThreads = mainThread ? [mainThread, ...childThreads] : childThreads;
-                const activeCount = allStudioThreads.filter((thread) =>
-                  threadRuntimeIsActive(thread.runtime),
-                ).length;
-                const needsInputCount = allStudioThreads.filter(
-                  (thread) => thread.hasPendingApprovals || thread.hasPendingUserInput,
-                ).length;
-                const mainNeedsInput =
-                  mainThread !== undefined &&
-                  (mainThread.hasPendingApprovals || mainThread.hasPendingUserInput);
-                const mainIsActiveRuntime =
-                  mainThread !== undefined && threadRuntimeIsActive(mainThread.runtime);
+                const studioSummary = resolveStudioSummaryStatus(
+                  allStudioThreads,
+                  resolveVisitedAt,
+                );
+                const mainStatus = mainThread
+                  ? resolveStudioThreadStatusLabel(mainThread, resolveVisitedAt(mainThread))
+                  : null;
 
                 const isOnMainChat = pathname === `/${studio.environmentId}/${mainThreadId}`;
                 const isOnChildThread = childThreads.some(
@@ -547,43 +533,31 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                 const isParentActive =
                   isOnMainChat || (isOnChildThread && (!isExpanded || isCompactRail));
 
-                const showSummaryDot =
+                const rowStatus =
+                  !isExpanded || isCompactRail ? studioSummary.topStatus : mainStatus;
+                const rowStatusCount =
                   !isExpanded || isCompactRail
-                    ? needsInputCount > 0 || activeCount > 0
-                    : mainNeedsInput || mainIsActiveRuntime;
-                const dotIsWarning =
-                  !isExpanded || isCompactRail ? needsInputCount > 0 : mainNeedsInput;
-
-                const badge = showSummaryDot ? (
-                  dotIsWarning ? (
-                    <span
-                      aria-label={gt`${{ count: needsInputCount || 1 }} waiting on you`}
-                      className="size-1.5 shrink-0 rounded-full bg-warning"
-                    />
-                  ) : (
-                    <span
-                      aria-label={gt`${{ count: activeCount || 1 }} active`}
-                      className="size-1.5 shrink-0 rounded-full bg-info"
-                    />
-                  )
-                ) : null;
+                    ? rowStatus?.kind === "done"
+                      ? studioSummary.completedCount
+                      : rowStatus?.kind === "failed" || rowStatus?.kind === "limited"
+                        ? studioSummary.failedCount
+                        : rowStatus?.kind === "working" ||
+                            rowStatus?.kind === "preparing" ||
+                            rowStatus?.kind === "waiting"
+                          ? studioSummary.activeCount
+                          : rowStatus !== null
+                            ? studioSummary.needsYouCount
+                            : undefined
+                    : undefined;
 
                 const icon = (
-                  <span
-                    className={cn(
-                      "relative flex shrink-0 items-center justify-center",
-                      SIDEBAR_ICON_SIZE,
-                    )}
-                  >
+                  <StudioIconHalo status={rowStatus} className={SIDEBAR_ICON_SIZE}>
                     {studio.projectIcon || studio.faviconPath ? (
                       <ProjectFavicon project={studio} className={SIDEBAR_ICON_SIZE} />
                     ) : (
                       <LayersIcon className="size-4 text-muted-foreground" />
                     )}
-                    {badge ? (
-                      <span className="absolute -top-0.5 -right-0.5 flex">{badge}</span>
-                    ) : null}
-                  </span>
+                  </StudioIconHalo>
                 );
 
                 const disclosure = hasChildren ? (
@@ -617,6 +591,7 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                     expandedAll,
                     activeThreadKey,
                     defaultLimit: DEFAULT_VISIBLE_STUDIO_THREADS,
+                    resolveLastVisitedAt: resolveVisitedAt,
                   },
                 );
 
@@ -624,8 +599,16 @@ export function SidebarStudiosSection({ loaded }: { readonly loaded: boolean }) 
                   <SidebarMenuItem key={studioKey}>
                     <SidebarProjectRow
                       label={studio.title}
+                      tooltipLabel={
+                        rowStatus ? `${studio.title} · ${m(rowStatus.label)}` : studio.title
+                      }
                       icon={icon}
                       isActive={isParentActive}
+                      status={
+                        rowStatus ? (
+                          <StudioSignalPill status={rowStatus} count={rowStatusCount} />
+                        ) : undefined
+                      }
                       newChatLabel={gt`New thread in ${{ studio: studio.title }}`}
                       onSelect={() => openStudio(studio.environmentId, mainThreadId)}
                       onNewChat={() => {

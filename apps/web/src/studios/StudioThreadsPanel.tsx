@@ -22,6 +22,7 @@ import {
 import { useState } from "react";
 
 import { RelativeTime } from "~/components/RelativeTime";
+import { resolveThreadLastVisitedAt } from "~/components/Sidebar.logic";
 import { Menu, MenuPopup, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "~/components/ui/menu";
 import { ScrollArea } from "~/components/ui/scroll-area";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "~/components/ui/tooltip";
@@ -32,7 +33,14 @@ import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { threadEnvironment } from "~/state/threads";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
-import { isStudioChildThread, studioThreadBucket } from "./studioThreads";
+import { useUiStateStore } from "~/uiStateStore";
+import { StudioSignalPill, StudioStatusGlyph } from "./StudioStatusIndicator";
+import {
+  isStudioChildThread,
+  resolveStudioThreadStatusLabel,
+  sortStudioSidebarThreads,
+  studioThreadBucket,
+} from "./studioThreads";
 
 type StudioThreadFilter = "all" | "needs-you" | "active" | "resolved";
 
@@ -104,13 +112,19 @@ export function StudioThreadsPanel({
 
   const allThreads = useVisibleThreadShells();
   const allProjects = useProjects();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const resolveVisitedAt = (thread: EnvironmentThreadShell) =>
+    resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+    );
   const projectTitlesById = new Map(
     allProjects
       .filter((project) => project.environmentId === environmentId)
       .map((project) => [project.id, project.title] as const),
   );
-  const studioThreads = allThreads
-    .filter(
+  const studioThreads = sortStudioSidebarThreads(
+    allThreads.filter(
       (thread) =>
         projectId !== null &&
         isStudioChildThread(thread, {
@@ -118,8 +132,9 @@ export function StudioThreadsPanel({
           projectId,
           mainThreadId: threadRef.threadId,
         }),
-    )
-    .toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    ),
+    resolveVisitedAt,
+  );
 
   const normalizedQuery = query.trim().toLowerCase();
   const searched = normalizedQuery
@@ -163,11 +178,8 @@ export function StudioThreadsPanel({
   const renderRow = (thread: EnvironmentThreadShell) => {
     const bucket = studioThreadBucket(thread);
     const isOpenInPane = openSideThreadIds.has(thread.id);
-    const attention = thread.hasPendingApprovals
-      ? gt`Approval`
-      : thread.hasPendingUserInput
-        ? gt`Input`
-        : null;
+    const lastVisitedAt = resolveVisitedAt(thread);
+    const statusLabel = resolveStudioThreadStatusLabel(thread, lastVisitedAt);
     const linkedProjectTitle =
       projectId !== null && thread.projectId !== projectId
         ? projectTitlesById.get(thread.projectId)
@@ -186,10 +198,8 @@ export function StudioThreadsPanel({
           className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 text-left"
         >
           <span className="flex size-4 shrink-0 items-center justify-center">
-            {bucket === "needs-you" ? (
-              <span className="size-2 rounded-full bg-warning" />
-            ) : bucket === "active" ? (
-              <span className="size-2 rounded-full bg-info" />
+            {statusLabel !== null ? (
+              <StudioStatusGlyph kind={statusLabel.kind} />
             ) : bucket === "resolved" ? (
               <CheckCircle2Icon className="size-3.5 text-muted-foreground" />
             ) : (
@@ -202,11 +212,7 @@ export function StudioThreadsPanel({
               {linkedProjectTitle}
             </span>
           ) : null}
-          {attention ? (
-            <span className="shrink-0 rounded-full bg-warning/15 px-1.5 py-0.5 text-3xs font-medium text-warning">
-              {attention}
-            </span>
-          ) : null}
+          {statusLabel ? <StudioSignalPill status={statusLabel} /> : null}
         </button>
 
         <span className="shrink-0 text-xs text-muted-foreground tabular-nums group-hover:hidden">

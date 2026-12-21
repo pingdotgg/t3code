@@ -23,6 +23,7 @@ import { SIDEBAR_ACTION_BUTTON } from "../sidebarMetrics/sidebarMetrics";
  */
 export function SidebarProjectRow(props: {
   readonly label: string;
+  readonly tooltipLabel?: string;
   readonly icon: ReactNode;
   readonly isActive: boolean;
   /** Accessible name and tooltip of the new chat button. */
@@ -33,11 +34,14 @@ export function SidebarProjectRow(props: {
   readonly menuLabel?: string;
   /** `MenuItem`s of the "…" menu; without them the row has no menu. */
   readonly menuItems?: ReactNode;
+  /** Optional status indicator shown at rest and swapped out while hover actions are revealed. */
+  readonly status?: ReactNode;
   /** Optional disclosure toggle kept anchored at the trailing edge of the row. */
   readonly disclosure?: ReactNode;
 }) {
   const {
     label,
+    tooltipLabel,
     icon,
     isActive,
     newChatLabel,
@@ -45,6 +49,7 @@ export function SidebarProjectRow(props: {
     onNewChat,
     menuLabel,
     menuItems,
+    status,
     disclosure,
   } = props;
   const [menuOpen, setMenuOpen] = useState(false);
@@ -57,7 +62,7 @@ export function SidebarProjectRow(props: {
   };
 
   return (
-    <SidebarCompactTooltip label={label}>
+    <SidebarCompactTooltip label={tooltipLabel ?? label}>
       <SidebarMenuButton
         isActive={isActive}
         render={
@@ -83,7 +88,19 @@ export function SidebarProjectRow(props: {
         }}
       >
         {icon}
-        <span className="flex-1 truncate">{label}</span>
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        {status ? (
+          <span
+            className={cn(
+              "shrink-0 text-xs font-medium",
+              menuOpen
+                ? "hidden"
+                : "inline-flex items-center group-focus-within/sidebar-row:hidden group-any-hover/sidebar-row:hidden",
+            )}
+          >
+            {status}
+          </span>
+        ) : null}
         <span
           data-testid="sidebar-project-row-actions"
           className={cn(

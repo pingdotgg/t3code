@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentId, ProjectId, ScopedThreadRef } from "@t3tools/contracts";
 import { useRouter } from "@tanstack/react-router";
 import { AsyncResult } from "effect/reactivity";
@@ -21,11 +25,18 @@ import {
 } from "lucide-react";
 
 import { ProjectFavicon } from "~/components/ProjectFavicon";
+import { resolveThreadLastVisitedAt } from "~/components/Sidebar.logic";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProject, useVisibleThreadShells } from "~/state/entities";
 import { projectEnvironment } from "~/state/projects";
 import { serverEnvironment } from "~/state/server";
-import { isStudioChildThread } from "./studioThreads";
+import { useUiStateStore } from "~/uiStateStore";
+import { StudioSignalPill, StudioStatusGlyph } from "./StudioStatusIndicator";
+import {
+  isStudioChildThread,
+  resolveStudioThreadStatusLabel,
+  sortStudioSidebarThreads,
+} from "./studioThreads";
 
 const STUDIO_INSTRUCTIONS_PATH = "INSTRUCTIONS.md";
 const STUDIO_FILES_DIR = "files";
@@ -44,6 +55,12 @@ export function StudioMainChatWelcome({
   const router = useRouter();
   const studio = useProject(scopeProjectRef(environmentId, projectId));
   const allThreads = useVisibleThreadShells();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
+  const resolveVisitedAt = (thread: EnvironmentThreadShell) =>
+    resolveThreadLastVisitedAt(
+      thread.lastVisitedAt,
+      localLastVisitedAtById[scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))],
+    );
 
   const instructionsResult = useAtomValue(
     projectEnvironment.readFile({
@@ -104,30 +121,16 @@ export function StudioMainChatWelcome({
     onSuccess: ({ value }) => value.tasks.filter((task) => task.projectId === projectId).length,
   });
 
-  const childThreads = allThreads
-    .filter((thread) =>
+  const childThreads = sortStudioSidebarThreads(
+    allThreads.filter((thread) =>
       isStudioChildThread(thread, {
         environmentId,
         projectId,
         mainThreadId: threadRef.threadId,
       }),
-    )
-    .toSorted((left, right) => {
-      const leftRank =
-        left.hasPendingApprovals || left.hasPendingUserInput
-          ? 2
-          : threadRuntimeIsActive(left.runtime)
-            ? 1
-            : 0;
-      const rightRank =
-        right.hasPendingApprovals || right.hasPendingUserInput
-          ? 2
-          : threadRuntimeIsActive(right.runtime)
-            ? 1
-            : 0;
-      if (leftRank !== rightRank) return rightRank - leftRank;
-      return right.updatedAt.localeCompare(left.updatedAt);
-    });
+    ),
+    resolveVisitedAt,
+  );
 
   const recentThreads = childThreads.slice(0, 3);
   const linkedCount =
@@ -342,8 +345,7 @@ export function StudioMainChatWelcome({
             </span>
           </div>
           {recentThreads.map((thread) => {
-            const needsYou = thread.hasPendingApprovals || thread.hasPendingUserInput;
-            const running = threadRuntimeIsActive(thread.runtime);
+            const statusLabel = resolveStudioThreadStatusLabel(thread, resolveVisitedAt(thread));
             const resolved = thread.settledAt !== null;
             return (
               <button
@@ -354,10 +356,8 @@ export function StudioMainChatWelcome({
                 className="flex cursor-pointer items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-muted/50"
               >
                 <span className="inline-flex min-w-0 items-center gap-2.5">
-                  {needsYou ? (
-                    <span className="size-2 shrink-0 rounded-full bg-warning" />
-                  ) : running ? (
-                    <span className="size-2 shrink-0 rounded-full bg-info" />
+                  {statusLabel !== null ? (
+                    <StudioStatusGlyph kind={statusLabel.kind} />
                   ) : resolved ? (
                     <CheckCircle2Icon className="size-4 shrink-0 text-success" />
                   ) : (
@@ -366,11 +366,7 @@ export function StudioMainChatWelcome({
                   <span className="truncate text-sm font-medium text-foreground">
                     {thread.title}
                   </span>
-                  {needsYou ? (
-                    <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-3xs font-medium text-warning">
-                      <T>Needs you</T>
-                    </span>
-                  ) : null}
+                  {statusLabel !== null ? <StudioSignalPill status={statusLabel} /> : null}
                 </span>
                 <CornerDownLeftIcon className="size-3.5 shrink-0 text-muted-foreground" />
               </button>

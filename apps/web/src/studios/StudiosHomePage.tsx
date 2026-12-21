@@ -1,4 +1,4 @@
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { plainErrorSentence } from "@t3tools/client-runtime/errors";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import {
@@ -6,7 +6,7 @@ import {
   settlePromise,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/shell";
+import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
   DEFAULT_SERVER_SETTINGS,
   isStudioProject,
@@ -41,6 +41,7 @@ import { lazy, Suspense, useRef, useState } from "react";
 
 import { ProjectFavicon } from "~/components/ProjectFavicon";
 import { RelativeTime } from "~/components/RelativeTime";
+import { resolveThreadLastVisitedAt } from "~/components/Sidebar.logic";
 import {
   WorkspaceBreadcrumb,
   WorkspaceBreadcrumbItem,
@@ -70,6 +71,9 @@ import {
 import { projectEnvironment } from "~/state/projects";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { buildThreadRouteParams } from "~/threadRoutes";
+import { useUiStateStore } from "~/uiStateStore";
+import { StudioIconHalo, StudioStatusGlyph } from "./StudioStatusIndicator";
+import { isStudioChildThread, resolveStudioSummaryStatus } from "./studioThreads";
 
 const ProjectIconPickerDialog = lazy(() =>
   import("~/components/settings/ProjectIconPickerDialog").then((module) => ({
@@ -96,6 +100,7 @@ export function StudiosHomePage() {
 
   const projects = useProjects();
   const threads = useVisibleThreadShells();
+  const localLastVisitedAtById = useUiStateStore((store) => store.threadLastVisitedAtById);
   const providersByEnvironment = useEnvironmentProviders();
   const serverConfigs = useServerConfigs();
   const createStudio = useAtomCommand(projectEnvironment.createStudio, { reportFailure: false });
@@ -872,20 +877,29 @@ export function StudiosHomePage() {
                 {visibleStudios.map((studio) => {
                   const mainThreadId = studio.studioMainThreadId;
                   if (mainThreadId == null) return null;
-                  const studioThreads = threads.filter(
+                  const resolveVisitedAt = (thread: EnvironmentThreadShell) =>
+                    resolveThreadLastVisitedAt(
+                      thread.lastVisitedAt,
+                      localLastVisitedAtById[
+                        scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id))
+                      ],
+                    );
+                  const mainThread = threads.find(
                     (thread) =>
-                      thread.environmentId === studio.environmentId &&
-                      thread.projectId === studio.id,
+                      thread.environmentId === studio.environmentId && thread.id === mainThreadId,
                   );
-                  const childCount = studioThreads.filter(
-                    (thread) => thread.id !== mainThreadId,
-                  ).length;
-                  const activeCount = studioThreads.filter((thread) =>
-                    threadRuntimeIsActive(thread.runtime),
-                  ).length;
-                  const needsYouCount = studioThreads.filter(
-                    (thread) => thread.hasPendingApprovals || thread.hasPendingUserInput,
-                  ).length;
+                  const childThreads = threads.filter((thread) =>
+                    isStudioChildThread(thread, {
+                      environmentId: studio.environmentId,
+                      projectId: studio.id,
+                      mainThreadId,
+                    }),
+                  );
+                  const allStudioThreads = mainThread
+                    ? [mainThread, ...childThreads]
+                    : childThreads;
+                  const childCount = childThreads.length;
+                  const summary = resolveStudioSummaryStatus(allStudioThreads, resolveVisitedAt);
                   const linkedCount =
                     (studio.linkedProjectIds?.length ?? 0) + (studio.trackedFolders?.length ?? 0);
 
@@ -894,7 +908,13 @@ export function StudiosHomePage() {
                       key={`${studio.environmentId}:${studio.id}`}
                       className={cn(
                         "group relative flex flex-col justify-between gap-5 rounded-2xl border bg-card/90 p-5 transition-colors hover:border-border",
-                        needsYouCount > 0 ? "border-warning/45" : "border-border/60",
+                        summary.needsYouCount > 0
+                          ? "border-warning/45"
+                          : summary.failedCount > 0
+                            ? "border-error/45"
+                            : summary.completedCount > 0 && summary.activeCount === 0
+                              ? "border-success/45"
+                              : "border-border/60",
                       )}
                     >
                       <div className="flex items-start justify-between gap-3">
@@ -903,13 +923,16 @@ export function StudiosHomePage() {
                           onClick={() => openStudio(studio.environmentId, mainThreadId)}
                           className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 text-left"
                         >
-                          <span className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-muted/70">
+                          <StudioIconHalo
+                            status={summary.topStatus}
+                            className="size-9 rounded-xl bg-muted/70"
+                          >
                             {studio.projectIcon || studio.faviconPath ? (
                               <ProjectFavicon project={studio} className="size-5" />
                             ) : (
                               <LayersIcon className="size-4 text-muted-foreground" />
                             )}
-                          </span>
+                          </StudioIconHalo>
                           <span className="min-w-0">
                             <span className="block truncate text-sm font-semibold text-foreground">
                               {studio.title}
@@ -921,18 +944,32 @@ export function StudiosHomePage() {
                         </button>
 
                         <div className="flex shrink-0 items-center gap-1.5">
-                          {needsYouCount > 0 ? (
+                          {summary.needsYouCount > 0 ? (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-warning/15 px-2 py-0.5 text-2xs font-medium text-warning">
-                              <span className="size-1.5 rounded-full bg-warning" />
+                              <StudioStatusGlyph kind={summary.topStatus?.kind ?? "approval"} />
                               <T>
-                                <Var>{needsYouCount}</Var> needs you
+                                <Var>{summary.needsYouCount}</Var> needs you
                               </T>
                             </span>
-                          ) : activeCount > 0 ? (
+                          ) : summary.activeCount > 0 ? (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-info/15 px-2 py-0.5 text-2xs font-medium text-info">
-                              <span className="size-1.5 rounded-full bg-info" />
+                              <StudioStatusGlyph kind={summary.topStatus?.kind ?? "working"} />
                               <T>
-                                <Var>{activeCount}</Var> active
+                                <Var>{summary.activeCount}</Var> live
+                              </T>
+                            </span>
+                          ) : summary.failedCount > 0 ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-error/15 px-2 py-0.5 text-2xs font-medium text-error">
+                              <StudioStatusGlyph kind={summary.topStatus?.kind ?? "failed"} />
+                              <T>
+                                <Var>{summary.failedCount}</Var> failed
+                              </T>
+                            </span>
+                          ) : summary.completedCount > 0 ? (
+                            <span className="inline-flex items-center gap-1.5 rounded-full bg-success/15 px-2 py-0.5 text-2xs font-medium text-success">
+                              <StudioStatusGlyph kind="done" />
+                              <T>
+                                <Var>{summary.completedCount}</Var> ready
                               </T>
                             </span>
                           ) : null}
