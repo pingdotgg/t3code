@@ -13,7 +13,9 @@ import { AppRoot } from "./AppRoot";
 import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
-const stopTrackingKeyboardLayout = trackKeyboardLayout();
+const stopTrackingKeyboardLayout = trackKeyboardLayout(undefined, undefined, (layout) => {
+  void window.desktopBridge?.preview.setKeyboardLayout(layout).catch(() => undefined);
+});
 import.meta.hot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();

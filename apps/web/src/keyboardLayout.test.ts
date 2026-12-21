@@ -55,3 +55,20 @@ it.each([false])(
     assert.strictEqual(getKeyboardLayoutMap(), undefined);
   },
 );
+
+it("reports each layout it learns, for the desktop preview's main process", async () => {
+  const layouts: Array<Readonly<Record<string, string>>> = [];
+  const layout = Promise.resolve(
+    new Map([
+      ["KeyW", ","],
+      ["Comma", "w"],
+      ["IntlBackslash", "<"],
+    ]),
+  );
+  stop = trackKeyboardLayout({ getLayoutMap: () => layout }, new EventTarget(), (reported) =>
+    layouts.push(reported),
+  );
+  await layout;
+  await Promise.resolve();
+  assert.deepStrictEqual(layouts, [{}, { KeyW: ",", Comma: "w" }]);
+});

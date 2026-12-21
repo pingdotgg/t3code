@@ -87,6 +87,16 @@ const setForwardedShortcuts = DesktopIpc.makeIpcMethod({
   }),
 });
 
+const setKeyboardLayout = DesktopIpc.makeIpcMethod({
+  channel: IpcChannels.PREVIEW_SET_KEYBOARD_LAYOUT_CHANNEL,
+  payload: Schema.Record(Schema.String, Schema.String),
+  result: Schema.Void,
+  handler: Effect.fn("desktop.ipc.preview.setKeyboardLayout")(function* (layout) {
+    const manager = yield* PreviewManager.PreviewManager;
+    yield* manager.setKeyboardLayout(layout);
+  }),
+});
+
 const createTab = DesktopIpc.makeIpcMethod({
   channel: IpcChannels.PREVIEW_CREATE_TAB_CHANNEL,
   payload: DesktopPreviewCreateTabInputSchema,
@@ -558,6 +568,7 @@ const saveRecording = DesktopIpc.makeIpcMethod({
 
 export const methods = [
   setForwardedShortcuts,
+  setKeyboardLayout,
   updateAnnotationVoice,
   createTab,
   closeTab,

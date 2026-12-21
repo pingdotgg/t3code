@@ -182,12 +182,14 @@ export function settingsAcceleratorLetterKey(
   if (isMac ? !event.metaKey || event.ctrlKey : !event.ctrlKey || event.metaKey) return undefined;
   const letter = event.code?.match(/^Key([A-Z])$/)?.[1]?.toLowerCase();
   if (!letter || isMac) return letter;
-  return LAYOUT_MAP_CODES.some((code) => keyboardLayoutMap?.get(code)?.toLowerCase() === letter)
+  return SHORTCUT_LAYOUT_CODES.some(
+    (code) => keyboardLayoutMap?.get(code)?.toLowerCase() === letter,
+  )
     ? letter
     : undefined;
 }
 
-const LAYOUT_MAP_CODES: readonly string[] = [
+export const SHORTCUT_LAYOUT_CODES: readonly string[] = [
   ...Object.keys(EVENT_CODE_SHORTCUT_KEYS),
   ...Array.from({ length: 26 }, (_, index) => `Key${String.fromCharCode(65 + index)}`),
 ];

@@ -647,6 +647,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     );
 
   let forwardedShortcuts: ReadonlyArray<PreviewForwardedShortcut> = [];
+  let keyboardLayoutMap: ReadonlyMap<string, string> | undefined;
   const annotationThemeRef = yield* Ref.make(DEFAULT_ANNOTATION_THEME);
   const annotationSendEnabled = new Map<string, boolean>();
   const mainWindowRef = yield* Ref.make<Option.Option<BrowserWindow>>(Option.none());
@@ -1695,7 +1696,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
           keys,
           shortcut,
           hostPlatform === "darwin" ? "MacIntel" : hostPlatform,
-          undefined,
+          // macOS tells the Settings chord from a letter by platform; elsewhere only the layout can.
+          hostPlatform === "darwin" ? undefined : keyboardLayoutMap,
           allowDottedIFallback,
         ),
       );
@@ -3985,6 +3987,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       Effect.sync(() => {
         forwardedShortcuts = shortcuts;
       }),
+    setKeyboardLayout: (layout: Readonly<Record<string, string>>) =>
+      Effect.sync(() => {
+        keyboardLayoutMap = new Map(Object.entries(layout));
+      }),
     startRecording,
     closePictureInPicture,
     stopFindInPage,
@@ -4170,6 +4176,7 @@ export class PreviewManager extends Context.Service<
     readonly setForwardedShortcuts: (
       shortcuts: ReadonlyArray<PreviewForwardedShortcut>,
     ) => Effect.Effect<void>;
+    readonly setKeyboardLayout: (layout: Readonly<Record<string, string>>) => Effect.Effect<void>;
     readonly getBrowserSession: (
       scope?: string,
       persistent?: boolean,
@@ -4345,6 +4352,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   return PreviewManager.of({
     setMainWindow: operations.setMainWindow,
     setForwardedShortcuts: operations.setForwardedShortcuts,
+    setKeyboardLayout: operations.setKeyboardLayout,
     getBrowserSession: Effect.fn("PreviewManager.getBrowserSession")(
       function* (scope, persistent, namespace) {
         const session = yield* browserSession

@@ -427,6 +427,8 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   preview: {
     setForwardedShortcuts: (shortcuts) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_SET_FORWARDED_SHORTCUTS_CHANNEL, shortcuts),
+    setKeyboardLayout: (layout) =>
+      ipcRenderer.invoke(IpcChannels.PREVIEW_SET_KEYBOARD_LAYOUT_CHANNEL, layout),
     createTab: (tabId, defaults) =>
       ipcRenderer.invoke(IpcChannels.PREVIEW_CREATE_TAB_CHANNEL, {
         tabId,

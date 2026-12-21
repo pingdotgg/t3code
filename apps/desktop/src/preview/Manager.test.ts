@@ -902,6 +902,57 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect.each(["linux", "win32"] as const)(
+    "tells Dvorak's Settings chord from physical Ctrl+W by the renderer's layout on %s",
+    (platform) =>
+      withManager(
+        (manager) =>
+          Effect.gen(function* () {
+            const send = vi.fn();
+            const host = { isDestroyed: () => false, send, focus: vi.fn() };
+            const tab = makeFaviconWebContents({ id: 42 });
+            Object.assign(tab.webContents, { hostWebContents: host });
+            getFocusedWebContents.mockReturnValue(tab.webContents as never);
+            fromId.mockReturnValue(tab.webContents);
+            yield* manager.createTab("tab_dvorak");
+            yield* manager.registerWebview("tab_dvorak", 42);
+            yield* manager.setForwardedShortcuts([
+              { command: "rightPanel.close", shortcut: parseKeybindingShortcut("mod+w")! },
+            ]);
+            const beforeInput = tab.listeners.get("before-input-event")!;
+            const press = () => {
+              const preventDefault = vi.fn();
+              beforeInput(
+                { preventDefault } as never,
+                {
+                  type: "keyDown",
+                  key: ",",
+                  code: "KeyW",
+                  control: true,
+                  meta: false,
+                  shift: false,
+                  alt: false,
+                } as never,
+              );
+              return preventDefault;
+            };
+
+            yield* manager.setKeyboardLayout({ KeyW: ",", Comma: "w" });
+            expect(press()).not.toHaveBeenCalled();
+            expect(send).not.toHaveBeenCalled();
+            expect(
+              (tab.webContents as Electron.WebContents).setIgnoreMenuShortcuts,
+            ).toHaveBeenLastCalledWith(false);
+
+            // Russian (phonetic, Dvorak) has no Latin "w": the same event is its only Ctrl+W.
+            yield* manager.setKeyboardLayout({ KeyW: ",", Comma: "в" });
+            expect(press()).toHaveBeenCalledOnce();
+            expect(send).toHaveBeenCalledExactlyOnceWith("desktop:menu-action", "rightPanel.close");
+          }),
+        platform,
+      ),
+  );
+
   effectIt.effect.each([["darwin", true]] as const)(
     "lets the page and its iframes claim the find and zoom shortcuts before the host acts on %s",
     ([platform, usesMeta]) =>
