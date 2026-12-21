@@ -262,9 +262,16 @@ export const make = Effect.gen(function* () {
         yield* Effect.logInfo("Agent scopes are off: no systemd user manager");
         return undefined;
       }
-      const supportsManagedOomPreference =
-        (yield* canAvoidOomd(systemctl)) &&
-        (yield* probe([...SCOPE_OPTIONS, "--property=ManagedOOMPreference=avoid"]));
+      // Probe ManagedOOMPreference lazily on the first safe check so masking uresourced
+      // mid-run or recovering from a transient systemctl error enables it without a restart.
+      const probeManagedOomPreference = yield* Effect.cached(
+        probe([...SCOPE_OPTIONS, "--property=ManagedOOMPreference=avoid"]),
+      );
+      const canSetManagedOomPreference = Effect.fn("agentScope.canSetManagedOomPreference")(
+        function* () {
+          return (yield* canAvoidOomd(systemctl)) && (yield* probeManagedOomPreference);
+        },
+      );
       const setProperties = Effect.fn("agentScope.setProperties")(function* (
         slice: string,
         properties: ReadonlyArray<string>,
@@ -319,18 +326,19 @@ export const make = Effect.gen(function* () {
       );
       yield* applyMemoryLimits;
       yield* setProperties(AGENTS_PARENT_SLICE, AGENTS_PARENT_PROPERTIES);
+      const managedOomPreference = yield* canSetManagedOomPreference();
       yield* Effect.logInfo("Agent scopes are on", {
         slice: AGENT_SLICE,
         ...agentSliceMemoryLimits(totalMemoryBytes(), yield* readHasSwap),
         oomPolicy: supportsOomPolicy,
-        managedOomPreference: supportsManagedOomPreference,
+        managedOomPreference,
       });
       return {
         systemdRun,
         systemctl,
         runtimeDir,
         supportsOomPolicy,
-        supportsManagedOomPreference,
+        canSetManagedOomPreference,
         applyMemoryLimits,
       };
     }),
@@ -573,10 +581,7 @@ export const make = Effect.gen(function* () {
       const owned = threadId !== undefined && !continuing;
       if (threadId !== undefined)
         yield* track(scope.systemctl, threadId, owned ? unit : undefined, shared === true);
-      const avoidOomd =
-        shared === true &&
-        scope.supportsManagedOomPreference &&
-        (yield* canAvoidOomd(scope.systemctl));
+      const avoidOomd = shared === true && (yield* scope.canSetManagedOomPreference());
       const systemdScope: AgentSystemdScope = {
         systemdRun: scope.systemdRun,
         runtimeDir: scope.runtimeDir,

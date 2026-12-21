@@ -457,7 +457,7 @@ describe("AgentScope service", () => {
         { initialFailingVerbs: ["show"] as const },
       ]) {
         yield* withFakeSystemd(
-          ({ scope, calls }) =>
+          ({ scope, units, calls, failingVerbs }) =>
             Effect.gen(function* () {
               const shared = yield* scope.wrap({
                 command: "agent",
@@ -469,6 +469,32 @@ describe("AgentScope service", () => {
               expect(
                 calls.some((args) => args.includes("--property=ManagedOOMPreference=avoid")),
               ).toBe(false);
+
+              units.set("uresourced.service", {
+                loadState: "masked",
+                activeState: "inactive",
+                result: "success",
+              });
+              failingVerbs.delete("show");
+
+              const recovered = yield* scope.wrap({
+                command: "agent",
+                args: [],
+                name: "codex",
+                shared: true,
+              });
+              expect(recovered.args).toContain("--property=ManagedOOMPreference=avoid");
+
+              const repeated = yield* scope.wrap({
+                command: "agent",
+                args: [],
+                name: "codex",
+                shared: true,
+              });
+              expect(repeated.args).toContain("--property=ManagedOOMPreference=avoid");
+              expect(
+                calls.filter((args) => args.includes("--property=ManagedOOMPreference=avoid")),
+              ).toHaveLength(1);
             }),
           startup,
         );
