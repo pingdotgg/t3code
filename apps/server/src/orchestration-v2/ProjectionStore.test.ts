@@ -4,6 +4,7 @@ import { assert, it, vi } from "@effect/vitest";
 import {
   EnvironmentId,
   EventId,
+  GuestShareId,
   CommandId,
   CheckpointId,
   ContextTransferId,
@@ -47,11 +48,12 @@ import * as Schema from "effect/Schema";
 import * as Tracer from "effect/Tracer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
+import { historicalMessage, limitCommandOutput } from "@t3tools/provider-core/server/handoffBudget";
 import { projectThreadAwarenessV2 } from "@t3tools/shared/agentAwareness";
 import { MCP_APP_OUTPUT_KEY } from "@t3tools/shared/mcpApp";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import { CodexProviderCapabilities } from "./Adapters/CodexAdapter.ts";
+import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import {
@@ -67,6 +69,7 @@ import {
   THREAD_HISTORY_TURN_SNAPSHOT_ROW_LIMIT,
 } from "./threadHistoryPaging.ts";
 import { buildBoundedThreadStreamSnapshot } from "./ThreadStream.ts";
+import { PULL_REQUEST_WATCH_CANDIDATE_CONDITION } from "./pullRequestWatch.ts";
 
 import { layerReaderDatabase, traceSqlRouting } from "../persistence/testkit/SqliteRouting.ts";
 import {
@@ -303,6 +306,192 @@ const addRolledBackRecoveryCandidate = Effect.fn("addRolledBackRecoveryCandidate
 
   return threadId;
 });
+
+const addSideChatCommands = Effect.fn("addSideChatCommands")(function* (
+  threadId: ThreadId,
+  commands: ReadonlyArray<{
+    readonly id: string;
+    readonly runId: RunId | null;
+    readonly ordinal: number;
+    readonly input: string;
+  }>,
+) {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const source = yield* store.getThreadRecords(threadId, ["runs", "attempts", "turnItems"]);
+  const template = source.turnItems[0]!;
+  if (template.type !== "command_execution") return yield* Effect.die("Expected a command");
+  for (const command of commands) {
+    yield* store.apply({
+      id: EventId.make(`event:${command.id}`),
+      type: "turn-item.updated",
+      threadId,
+      driver,
+      occurredAt: template.updatedAt,
+      payload: { ...template, ...command, id: TurnItemId.make(command.id) },
+    });
+  }
+  return source;
+});
+
+it.effect("reads the side chat digest without loading parent history past the cap", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("side-tail");
+    // Tied ordinals make the page cursor break ties on the item id.
+    const source = yield* addSideChatCommands(
+      threadId,
+      Array.from({ length: 80 }, (_, i) => ({
+        id: `item:side-tail:${i}`,
+        runId: null,
+        ordinal: 2 + Math.floor(i / 2),
+        input: `command-${i} ${"x".repeat(180)}`,
+      })),
+    );
+    const { turnItems } = yield* store.getThreadRecords(threadId, ["turnItems"], {
+      turnItemRunIds: [null],
+    });
+    // The oldest row is past the cap. Decoding it fails, so the read must not reach it.
+    yield* sql`UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+      WHERE turn_item_id = 'item:side-tail:0'`;
+    const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [null]);
+    const render = (digest: ReadonlyArray<string | OrchestrationV2TurnItem>) =>
+      ContextHandoffService.makeSideChatContext({ parentThreadId: threadId, digest });
+    assert.isBelow(digest.length, turnItems.length);
+    assert.equal(render(digest.map(({ line }) => line)), render(turnItems));
+  }).pipe(Effect.provide(layerTest)),
+);
+
+// 2,000 rows older than the digest must not add to its cost. `short` ends before a full page and
+// must stop at the run's first row; `mixed` selects imported rows too and needs twelve pages.
+it.effect.each([
+  { name: "short", recent: 3, lines: 3, width: 240, imported: false, sameRun: false },
+  { name: "full", recent: 32, lines: 32, width: 240, imported: false, sameRun: true },
+  { name: "mixed", recent: 400, lines: 364, width: 10, imported: true, sameRun: false },
+])(
+  "reads a $name side chat digest without walking older history",
+  ({ name, recent, lines, width, imported, sameRun }) =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const threadId = yield* addRolledBackRecoveryCandidate(name);
+      const tailRunId = RunId.make(`run:${name}:tail`);
+      const historyRunId = imported ? null : sameRun ? tailRunId : `run:${name}:old`;
+      const ids = Array.from({ length: recent }, (_, i) => `item:${name}:${i}`);
+      const source = yield* addSideChatCommands(
+        threadId,
+        ids.map((id, i) => ({
+          id,
+          // Imported rows open the thread; the live run's rows follow them.
+          runId: imported && i < recent - 32 ? null : tailRunId,
+          ordinal: 5000 + i,
+          input: String(i).padStart(width, "x"),
+        })),
+      );
+      yield* sql`
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000)
+        INSERT INTO orchestration_v2_projection_turn_items (
+          turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+          parent_item_id, ordinal, type, status, updated_at, payload_json
+        )
+        SELECT ${`item:${name}:old:`} || i, ${threadId}, ${historyRunId}, NULL,
+          NULL, NULL, NULL, 1 + i, 'command_execution', 'completed', updated_at, '{}'
+        FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = ${ids[0]!}`;
+      const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+      const digest = yield* ContextHandoffService.readSideChatDigest(
+        store,
+        source,
+        imported ? [tailRunId, null] : [tailRunId],
+      ).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          statements.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+      assert.deepEqual(
+        digest.map(({ line }) => line),
+        ids
+          .slice(-lines)
+          .map((_, i) => `- Command: ${String(recent - lines + i).padStart(width, "x")}`),
+      );
+      const path = `file:/side-chat-${name}-steps?vfs=memdb`;
+      using copy = new NodeSqlite.DatabaseSync(path);
+      yield* sql`VACUUM INTO ${path}`;
+      const steps = () =>
+        statements.reduce((total, [query, params]) => {
+          const statement = copy.prepare(query);
+          statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+          return total + statement.stat("vmStep");
+        }, 0);
+      const withHistory = steps();
+      copy.exec(
+        `DELETE FROM orchestration_v2_projection_turn_items WHERE turn_item_id LIKE 'item:${name}:old:%'`,
+      );
+      assert.isAtMost(withHistory, steps() * 1.1);
+    }).pipe(Effect.provide(layerTest)),
+);
+
+// Items of excluded runs between the cursor and the next visible row are rejected on the index.
+// Only rows that qualify read the table, and then only for their payload.
+it.effect("rejects side chat digest rows of excluded runs without reading the table", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("side-gap");
+    const runId = RunId.make("run:side-gap:visible");
+    const source = yield* addSideChatCommands(
+      threadId,
+      Array.from({ length: 4 }, (_, i) => ({
+        id: `item:side-gap:${i}`,
+        runId,
+        ordinal: 100 + Math.floor(i / 2),
+        input: `command-${i}`,
+      })),
+    );
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 200)
+      INSERT INTO orchestration_v2_projection_turn_items (
+        turn_item_id, thread_id, run_id, node_id, provider_thread_id, provider_turn_id,
+        parent_item_id, ordinal, type, status, updated_at, payload_json
+      )
+      SELECT 'item:side-gap:rolled:' || i, ${threadId}, 'run:side-gap:rolled', NULL, NULL, NULL,
+        NULL, 102 + i, 'command_execution', 'completed', updated_at, '{}'
+      FROM n, orchestration_v2_projection_turn_items WHERE turn_item_id = 'item:side-gap:0'`;
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const digest = yield* ContextHandoffService.readSideChatDigest(store, source, [runId]).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.deepEqual(
+      digest.map(({ line }) => line),
+      [0, 1, 2, 3].map((i) => `- Command: command-${i}`),
+    );
+    const [table] = yield* sql<{ readonly rootpage: number }>`
+      SELECT rootpage FROM sqlite_schema WHERE name = 'orchestration_v2_projection_turn_items'`;
+    const columns = yield* sql<{ readonly cid: number; readonly name: string }>`
+      SELECT cid, name FROM pragma_table_info('orchestration_v2_projection_turn_items')`;
+    for (const [query, params] of statements) {
+      const program = yield* sql.unsafe<{
+        readonly opcode: string;
+        readonly p1: number;
+        readonly p2: number;
+      }>(`EXPLAIN ${query}`, params);
+      const cursors = new Set(
+        program
+          .filter((op) => op.opcode === "OpenRead" && op.p2 === table!.rootpage)
+          .map((op) => op.p1),
+      );
+      const tableReads = new Set(
+        program
+          .filter((op) => op.opcode === "Column" && cursors.has(op.p1))
+          .map((op) => columns.find((column) => column.cid === op.p2)?.name),
+      );
+      assert.deepEqual([...tableReads], ["payload_json"]);
+    }
+  }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect("loads a shell snapshot while the writer connection is occupied", () =>
   Effect.gen(function* () {
@@ -748,23 +937,40 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       });
     }
 
-    const records = yield* store.getThreadRecords(
-      threadId,
-      ["runs", "providerTurns", "runtimeRequests", "contextTransfers"],
-      {
-        runStatuses: ["preparing", "starting", "running", "rolled_back"],
-        includeLatestRun: true,
-        providerTurnThreadIds: [selected],
-        latestProviderTurnUsageOnly: true,
-        runtimeRequestStatuses: ["pending"],
-        contextTransferStatuses: ["pending"],
-      },
-    );
+    const usage = traceSqlStatements();
+    const records = yield* store
+      .getThreadRecords(
+        threadId,
+        ["runs", "providerTurns", "runtimeRequests", "contextTransfers"],
+        {
+          runStatuses: ["preparing", "starting", "running", "rolled_back"],
+          includeLatestRun: true,
+          providerTurnThreadIds: [selected],
+          latestProviderTurnUsageOnly: true,
+          runtimeRequestStatuses: ["pending"],
+          contextTransferStatuses: ["pending"],
+        },
+      )
+      .pipe(Effect.withTracer(usage.tracer));
     // The failed latest run stays, so a completed earlier run is not mistaken for the latest,
     // and a cancelled queued run never counts as the latest.
     assert.deepEqual(
       records.runs.map((run) => run.id),
       ["run:idle-compaction:rolled-back", "run:idle-compaction:4"],
+    );
+    const usageQuery = usage.statements.find((statement) =>
+      statement.includes("FROM orchestration_v2_projection_provider_turns"),
+    );
+    assert.isDefined(usageQuery);
+    const sql = yield* SqlClient.SqlClient;
+    // The newest usage is the first entry of one index seek, not a sort of the thread's turns.
+    assert.deepEqual(
+      (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${usageQuery}`)).map(
+        (row) => row.detail,
+      ),
+      [
+        "SEARCH orchestration_v2_projection_provider_turns USING INDEX orchestration_v2_projection_provider_turns_usage_idx (provider_thread_id=?)",
+      ],
     );
     const { statements, tracer } = traceSqlStatements();
     const statusOnly = yield* store
@@ -780,7 +986,6 @@ it.effect("idle compaction filters keep the latest run, live work and the newest
       statement.includes("FROM orchestration_v2_projection_runs"),
     );
     assert.isDefined(runQuery);
-    const sql = yield* SqlClient.SqlClient;
     // Read only the matching runs, not every run in ordinal order.
     const runPlan = (yield* sql.unsafe<{ readonly detail: string }>(
       `EXPLAIN QUERY PLAN ${runQuery}`,
@@ -1303,6 +1508,19 @@ it.effect("command reads narrow records and prompts without compaction", () =>
       "orchestration_v2_projection_provider_turns_attempt_idx",
     );
 
+    const promptPlan = yield* queryPlan(
+      trace.statements.find(
+        (query) =>
+          query.includes("SELECT payload_json") &&
+          query.includes("FROM orchestration_v2_projection_turn_items") &&
+          query.includes("type = 'user_message'"),
+      ),
+    );
+    assert.include(
+      promptPlan.join("\n"),
+      "USING INDEX orchestration_v2_projection_turn_items_fold_run_idx (run_id=?)",
+    );
+
     // Compaction items do not widen the working set back to every run since compaction.
     yield* compaction(7, "completed");
     assert.deepEqual(yield* read(), expected([2, 15]));
@@ -1588,6 +1806,157 @@ it.effect("command reads narrow records and prompts without compaction", () =>
     );
     yield* updatePlanningFixtures([movedQueue, endedRun], "hidden-prompt");
     assert.lengthOf((yield* readPlanning()).runs, 15);
+
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`UPDATE orchestration_v2_projection_provider_threads
+      SET payload_json = json_set(payload_json, '$.nativeThreadRef',
+        json_object('driver', 'codex', 'nativeId', 'session', 'strength', 'strong'))
+      WHERE provider_thread_id = ${providerThreadId}`;
+    yield* sql`UPDATE orchestration_v2_projection_run_attempts
+      SET payload_json = json_set(payload_json, '$.nativeThreadId', 'session')
+      WHERE thread_id = ${threadId}`;
+    yield* sql`UPDATE orchestration_v2_projection_runs
+      SET provider_thread_id = ${providerThreadId},
+        payload_json = json_set(payload_json, '$.providerThreadId', ${providerThreadId})
+      WHERE thread_id = ${threadId}`;
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const tracePlanning = Effect.provideService(Statement.CurrentTransformer, (statement) => {
+      statements.push(statement.compile());
+      return Effect.succeed(statement);
+    });
+    const dispatch = yield* store
+      .getThreadRecords(threadId, ["runs", "attempts", "providerTurns", "turnItems"], {
+        recentCommandRuns: {
+          keepRunIds: [runId(7)],
+          keepMessageId: messageId(6),
+          omitOlderCompletedRuns: "dispatch",
+        },
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      dispatch.runs.map((run) => run.ordinal),
+      [1, 3, 6, 7, 10, 13, 14, 15, 16],
+    );
+    assert.lengthOf(dispatch.attempts, 4);
+    assert.include(
+      dispatch.turnItems.map((prompt) => prompt.runId),
+      runId(10),
+    );
+    const delivery = yield* store
+      .getThreadRecords(threadId, ["runs", "providerTurns", "messages"], {
+        mailboxDelivery: { parentRunId: runId(7), messageId: messageId(6) },
+        messageIds: [messageId(6)],
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      delivery.runs.map((run) => run.ordinal),
+      [6, 7],
+    );
+    assert.deepEqual(
+      delivery.providerTurns.map((turn) => turn.ordinal),
+      [6],
+    );
+    const outstanding = yield* store
+      .getThreadRecords(threadId, ["runs"], {
+        delegatedDeliveriesOnly: true,
+      })
+      .pipe(tracePlanning);
+    assert.isEmpty(outstanding.runs);
+    const latest = yield* store
+      .getThreadRecords(threadId, ["providerTurns"], {
+        latestProviderTurnOnly: true,
+        providerTurnThreadIds: [providerThreadId],
+      })
+      .pipe(tracePlanning);
+    assert.deepEqual(
+      latest.providerTurns.map((turn) => turn.ordinal),
+      [15],
+    );
+    const start = yield* store.getTurnStartContext(threadId, runId(15)).pipe(tracePlanning);
+    assert.deepEqual(
+      start.runs.map((run) => run.ordinal),
+      [1, 3, 13, 14, 15, 16],
+    );
+    assert.lengthOf(start.attempts, 5);
+    assert.lengthOf(start.providerTurns, 5);
+    // Opening the thread reads its live rows and the window's, never the rest of its history.
+    const opening: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const opened = yield* store
+      .getThreadSnapshotWindow(threadId, { rowLimit: 4, userTurnLimit: 2, deferWork: true })
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          opening.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      );
+    assert.include(
+      opened.projection.attempts.map((attempt) => attempt.id),
+      attemptId(15),
+    );
+    assert.include(
+      opened.projection.providerTurns.map((turn) => turn.ordinal),
+      15,
+    );
+
+    const path = "file:/turn-planning-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    copy.exec(`
+      UPDATE orchestration_v2_projection_runs SET ordinal = ordinal + 14000 WHERE ordinal > 1;
+      UPDATE orchestration_v2_projection_provider_turns
+        SET payload_json = json_set(payload_json, '$.tokenUsage', json_object('updatedAt', '2025-01-01T00:00:00.000Z'))
+        WHERE ordinal = 14;
+      UPDATE orchestration_v2_projection_provider_turns SET ordinal = ordinal + 14000;
+    `);
+    const liveReads = opening.filter(([query]) =>
+      /^\s*(WITH RECURSIVE retained\(node_id\)|SELECT payload_json FROM orchestration_v2_projection_(run_attempts|provider_turns|checkpoints)\b)/.test(
+        query,
+      ),
+    );
+    assert.lengthOf(liveReads, 4);
+    const reads = [
+      ...statements.filter(([query]) =>
+        /FROM orchestration_v2_projection_(runs|run_attempts|provider_turns)\b/.test(query),
+      ),
+      ...liveReads,
+    ];
+    const measure = () =>
+      reads.map(([query, params]) => {
+        const statement = copy.prepare(query);
+        const rows = statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return { rows: rows.length, steps: statement.stat("vmStep") };
+      });
+    const before = measure();
+    copy.exec(`
+      CREATE TEMP TABLE history AS WITH RECURSIVE n(i) AS (
+        SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 14000
+      ) SELECT 'old:' || i AS id, i + 1 AS ordinal FROM n;
+      INSERT INTO orchestration_v2_projection_runs
+        (run_id, thread_id, ordinal, provider, provider_thread_id, status, requested_at, completed_at, payload_json)
+      SELECT id, '${threadId}', ordinal, 'codex', '${providerThreadId}', 'completed', '0', '0',
+        json_object('startedAt', '0', 'userMessageId', id, 'contextHandoffId', id) FROM history;
+      INSERT INTO orchestration_v2_projection_run_attempts
+        (attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider, provider_thread_id, status, payload_json)
+      SELECT id, '${threadId}', id, 1, id, 'codex', '${providerThreadId}', 'completed',
+        json_object('nativeThreadId', 'session') FROM history;
+      INSERT INTO orchestration_v2_projection_provider_turns
+        (provider_turn_id, thread_id, provider_thread_id, node_id, run_attempt_id, ordinal, status, payload_json)
+      SELECT id, '${threadId}', '${providerThreadId}', id, id, ordinal, 'completed',
+        json_object('tokenUsage', json_object('updatedAt', '2020-01-01T00:00:00.000Z')) FROM history;
+      INSERT INTO orchestration_v2_projection_checkpoints
+        (checkpoint_id, thread_id, scope_id, run_id, node_id, ordinal_within_scope, status, captured_at, payload_json)
+      SELECT id, '${threadId}', 'scope:history', id, id, ordinal, 'ready', '0', '{}' FROM history;
+      ANALYZE;
+    `);
+    const after = measure();
+    for (const [i, [query, params]] of reads.entries()) {
+      const plan = copy
+        .prepare(`EXPLAIN QUERY PLAN ${query}`)
+        .all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>))
+        .map((row) => row.detail);
+      assert.equal(after[i]!.rows, before[i]!.rows, query);
+      assert.isBelow(after[i]!.steps, before[i]!.steps + 500, plan.join("\n"));
+    }
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1740,6 +2109,76 @@ it.effect("reads a delegated child's recent, unfinished and task runs without it
   }).pipe(Effect.provide(layerTest)),
 );
 
+// A removed queue entry is hidden once an earlier run outlives it. The running run right before
+// it proves that, so 5,000 older completed runs must not add to the shell's cost.
+it.effect("shows the running run past removed queue entries without walking older runs", () =>
+  Effect.gen(function* () {
+    const store = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const threadId = yield* addRolledBackRecoveryCandidate("removed-queue");
+    const first = (yield* store.getThreadRecords(threadId, ["runs"])).runs[0]!;
+    const at = (minutes: number) => DateTime.add(first.requestedAt, { minutes });
+    const id = (ordinal: number) => RunId.make(`run:removed-queue:${ordinal}`);
+    const history = 5_000;
+    const running = history + 2;
+    for (const [ordinal, patch] of [
+      [2, { status: "completed", startedAt: at(1), completedAt: at(1) }],
+      [running, { status: "running", startedAt: at(2), completedAt: null }],
+      ...Array.from(
+        { length: 8 },
+        (_, i) =>
+          [
+            running + 1 + i,
+            { status: "cancelled", startedAt: null, completedAt: at(10 + i) },
+          ] as const,
+      ),
+    ] as const) {
+      yield* store.apply({
+        id: EventId.make(`event:removed-queue:${ordinal}`),
+        type: "run.created",
+        threadId,
+        runId: id(ordinal),
+        occurredAt: first.requestedAt,
+        payload: { ...first, id: id(ordinal), ordinal, ...patch },
+      });
+    }
+    yield* sql`
+      WITH RECURSIVE n(i) AS (SELECT 3 UNION ALL SELECT i + 1 FROM n WHERE i < ${history + 1})
+      INSERT INTO orchestration_v2_projection_runs (
+        run_id, thread_id, ordinal, provider, provider_thread_id, status,
+        requested_at, completed_at, payload_json
+      )
+      SELECT 'run:removed-queue:' || i, thread_id, i, provider, provider_thread_id, status,
+        requested_at, completed_at,
+        json_set(payload_json, '$.id', 'run:removed-queue:' || i, '$.ordinal', i)
+      FROM n, orchestration_v2_projection_runs WHERE run_id = ${id(2)}`;
+
+    const statements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const shell = yield* store.getThreadShell(threadId).pipe(
+      Effect.provideService(Statement.CurrentTransformer, (statement) => {
+        statements.push(statement.compile());
+        return Effect.succeed(statement);
+      }),
+    );
+    assert.equal(shell?.latestRunId, id(running));
+    const path = "file:/removed-queue-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    const steps = () =>
+      statements.reduce((total, [query, params]) => {
+        const statement = copy.prepare(query);
+        statement.all(...(params as ReadonlyArray<NodeSqlite.SQLInputValue>));
+        return total + statement.stat("vmStep");
+      }, 0);
+    const withHistory = steps();
+    copy.exec(
+      `DELETE FROM orchestration_v2_projection_runs
+       WHERE run_id LIKE 'run:removed-queue:%' AND ordinal BETWEEN 3 AND ${history + 1}`,
+    );
+    assert.isAtMost(withHistory, steps() * 1.1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("SQL queue readiness skips held runs without bypassing active work", () =>
   Effect.gen(function* () {
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -1756,6 +2195,12 @@ it.effect("SQL queue readiness skips held runs without bypassing active work", (
       payload: held,
     });
     assert.isFalse(yield* store.canStartQueuedRun(threadId));
+    // The shell hides a held run, but a move would still be refused.
+    const sqlShell = (yield* store.getShellSnapshot()).threads.find((row) => row.id === threadId)!;
+    const memoryShell = ProjectionStore.threadShellFromProjection(
+      yield* store.getThreadProjection(threadId),
+    );
+    for (const shell of [sqlShell, memoryShell]) assert.isTrue(shell.handoffBlocked);
 
     const wake = { ...run, id: RunId.make("held-queue:wake"), ordinal: 2 };
     for (const status of ["running", "queued", "completed"] as const) {
@@ -2019,6 +2464,75 @@ const addOrphanedRecoveryCandidate = Effect.fn("addOrphanedRecoveryCandidate")(f
   });
 
   return threadId;
+});
+
+const guestShareLookupUsesAnIndex = Effect.gen(function* () {
+  const store = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  const now = yield* DateTime.now;
+  const create = (id: string, shareId: string | null) => {
+    const threadId = ThreadId.make(id);
+    return store.apply({
+      id: EventId.make(`event:${id}:created`),
+      type: "thread.created",
+      threadId,
+      occurredAt: now,
+      payload: {
+        createdBy: "user" as const,
+        creationSource: "web" as const,
+        id: threadId,
+        projectId: ProjectId.make("project:guest-share-lookup"),
+        title: `Title for ${id}`,
+        providerInstanceId,
+        modelSelection,
+        runtimeMode: "full-access" as const,
+        interactionMode: "default" as const,
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: null,
+        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+        deletedAt: null,
+        guestShare:
+          shareId === null
+            ? null
+            : {
+                id: GuestShareId.make(shareId),
+                host: "guest.example.test",
+                createdAt: DateTime.formatIso(now),
+                expiresAt: DateTime.formatIso(now),
+                guestName: null,
+                messages: [],
+              },
+      },
+    });
+  };
+  yield* create("thread:unshared", null);
+  yield* create("thread:shared", "share-1");
+
+  const traced = traceSqlStatements();
+  assert.strictEqual(
+    yield* store
+      .findGuestShareThreadId(GuestShareId.make("share-1"))
+      .pipe(Effect.withTracer(traced.tracer)),
+    ThreadId.make("thread:shared"),
+  );
+  const queries = traced.statements.filter((statement) =>
+    statement.includes("FROM orchestration_v2_projection_threads"),
+  );
+  assert.lengthOf(queries, 1);
+  const query = queries[0]!.replace("?", "'share-1'");
+  const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+    .map((row) => row.detail)
+    .join("\n");
+  assert.notInclude(plan, "SCAN orchestration_v2_projection_threads");
+  assert.include(plan, "USING INDEX");
 });
 
 const threadWorktreePathsIncludeArchivedOnRequest = Effect.gen(function* () {
@@ -3332,6 +3846,28 @@ it.effect("SQL shells read a subagent family and a worktree's threads", () =>
         threadPlan.join("\n"),
       );
     }
+    yield* sql`UPDATE orchestration_v2_projection_threads
+      SET payload_json = json_set(payload_json, '$.group', json_object('id', 'review', 'name', 'Review'))
+      WHERE thread_id IN (${id("root")}, ${id("archived-child")})`;
+    const group = traceSqlStatements();
+    const grouped = yield* store
+      .getShellSnapshot({ location: "active", unsettledOnly: true, groupId: "review" })
+      .pipe(Effect.withTracer(group.tracer));
+    assert.deepEqual(
+      grouped.threads.map((thread) => thread.id),
+      [id("root")],
+    );
+    const plan = yield* queryPlan(
+      group.statements.find((query) => query.includes("AS latest_run_stop_requested")),
+    );
+    assert.isTrue(
+      plan.some(
+        (detail) =>
+          detail.includes("orchestration_v2_projection_threads_active_group_idx") &&
+          detail.includes("<expr>=?"),
+      ),
+      plan.join("\n"),
+    );
     // A fork keeps its deleted source's root, so the deleted root still names the live tree.
     yield* store.apply({
       id: EventId.make("event:family:root-deleted"),
@@ -4305,7 +4841,7 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       runOrdinal: number,
       rows: number,
       offset: number,
-      start: "user" | "notification",
+      start: "user" | "agent" | "notification",
       noticeAt?: number,
     ) {
       const nodeId = NodeId.make(`node:${runId}`);
@@ -4358,12 +4894,12 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
         runId,
         occurredAt: at,
         payload:
-          start === "user"
+          start !== "notification"
             ? {
                 ...item(0),
                 type: "user_message",
-                createdBy: "user",
-                creationSource: "web",
+                createdBy: start,
+                creationSource: start === "user" ? "web" : "server",
                 messageId: userMessageId,
                 inputIntent: "turn_start",
                 text: `Prompt ${runId}`,
@@ -4451,6 +4987,45 @@ it.effect("a long turn a notification started keeps an earlier prompt out of its
       `turn-item:${continuedRunId}:0`,
     );
     assert.isUndefined(wake.historyGapCursor);
+
+    // A turn an agent's message started is not the turn of the user prompt below it.
+    yield* turn(RunId.make("run:notification-gap:agent"), 5, 600, 3_000, "agent");
+    const promptReads: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+    const sent = buildBoundedThreadProjection(
+      yield* store.getThreadSnapshotWindow(threadId, { ...options, detachPrompt: true }).pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          promptReads.push(statement.compile());
+          return Effect.succeed(statement);
+        }),
+      ),
+    );
+    assert.isUndefined(sent.historyGapCursor);
+    assert.notInclude(
+      sent.projection.visibleTurnItems.map((row) => row.sourceItemId),
+      `turn-item:${continuedRunId}:0`,
+    );
+    // The lookup stops at that message. It never walks the messages agents sent before it
+    // to reach the last prompt a user wrote.
+    const promptRead = promptReads.find(([query]) => query.includes("crosses_turn"));
+    assert.isDefined(promptRead);
+    const sql = yield* SqlClient.SqlClient;
+    const path = "file:/detached-prompt-steps?vfs=memdb";
+    using copy = new NodeSqlite.DatabaseSync(path);
+    yield* sql`VACUUM INTO ${path}`;
+    const promptSteps = () => {
+      const statement = copy.prepare(promptRead![0]);
+      statement.all(...(promptRead![1] as ReadonlyArray<NodeSqlite.SQLInputValue>));
+      return statement.stat("vmStep");
+    };
+    const before = promptSteps();
+    copy.exec(`
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 400)
+      INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json)
+      SELECT 'sent:' || i, '${threadId}', 2550 + i, 'user_message', 'completed', '0',
+        json_object('createdBy', 'agent', 'inputIntent', 'turn_start') FROM n;
+    `);
+    assert.isBelow(promptSteps(), before + 500);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -4820,6 +5395,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
   it.effect(
     "worktree path and title lookups skip deleted threads, and can include archived ones",
     () => threadWorktreePathsIncludeArchivedOnRequest,
+  );
+  it.effect(
+    "resolves a guest share id through an index instead of scanning every thread",
+    () => guestShareLookupUsesAnIndex,
   );
   it.effect("keeps a run's explicit queue marker through a run.updated that omits it", () =>
     Effect.gen(function* () {
@@ -7107,7 +7686,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const nowIso = DateTime.formatIso(now);
       const threadId = ThreadId.make("thread:paged-scrollback");
       const runId = RunId.make("run:paged-scrollback");
-      const itemCount = 1_200;
+      const itemCount = 2_100;
       yield* projectionStore.apply({
         id: EventId.make("event:paged-scrollback:thread"),
         type: "thread.created",
@@ -7230,6 +7809,16 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }
       assert.deepEqual(timelineIds, itemIds);
       assert.isAtLeast(timelinePages, 4);
+
+      // Exercise both the recent-suffix calculation and its deeper prefix fallback.
+      for (const position of [0, 1, itemCount - 2, itemCount - 1]) {
+        const page = yield* projectionStore.getTimelinePage(threadId, {
+          view: "activity",
+          itemId: TurnItemId.make(itemIds[position]!),
+          limit: 1,
+        });
+        assert.equal(page.items[0]?.position, position);
+      }
 
       const snapshot = yield* projectionStore.getThreadSnapshot(threadId);
 
@@ -8211,7 +8800,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
     Effect.gen(function* () {
       const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
       const sql = yield* SqlClient.SqlClient;
-      const { projectId, activeThreadId, forkThreadId, otherThreadId } =
+      const { projectId, activeThreadId, forkThreadId, otherThreadId, archivedThreadId } =
         yield* assertProjectScopedShells("sql-project-shell");
 
       const [stored] = yield* sql<{ readonly payload_json: string }>`
@@ -8248,6 +8837,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       assert.isFalse(projectCandidates.some((thread) => thread.id === forkThreadId));
       const ordinary = yield* projectionStore.listActiveThreads(projectId);
       assert.isTrue(ordinary.some((thread) => thread.id === forkThreadId));
+      assert.isFalse(ordinary.some((thread) => thread.id === archivedThreadId));
+      assert.deepEqual(
+        (yield* projectionStore.listActiveThreads(projectId, false, undefined, true)).map(
+          (thread) => thread.id,
+        ),
+        [archivedThreadId],
+      );
     }),
   );
 
@@ -9464,6 +10060,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           const expected = activityStatus === "completed" ? null : DateTime.toEpochMillis(now);
           const timestamp = (value: DateTime.Utc | null | undefined) =>
             value == null ? null : DateTime.toEpochMillis(value);
+          assert.equal(sqlShell.activityRunStatus, memoryShell.activityRunStatus);
           assert.equal(timestamp(sqlShell.activityRunStartedAt), expected);
           assert.equal(timestamp(memoryShell.activityRunStartedAt), expected);
           // A queued message steered or removed before it started never ran, so the run that did presents.
@@ -9829,10 +10426,12 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         if (lastErrorClass === "usage_limit") {
           assert.deepEqual(candidate, {
             id: sqlShell.id,
+            providerInstanceId: sqlShell.providerInstanceId,
             status: sqlShell.status,
             lastErrorClass: sqlShell.lastErrorClass,
             usageLimitResetAt: sqlShell.usageLimitResetAt,
             latestRunId: sqlShell.latestRunId,
+            latestRunModel: original.modelSelection.model,
             latestRunCompletedAt: sqlShell.latestRunCompletedAt,
             updatedAt: sqlShell.updatedAt,
             archivedAt: sqlShell.archivedAt,
@@ -9970,6 +10569,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         payload_json: string;
       }>`SELECT payload_json FROM orchestration_v2_projection_threads WHERE thread_id = ${threadId}`;
       const limitThread = (yield* store.getThreadProjection(threadId)).thread;
+      const activeLimits = { now, autoResume: false, snooze: false, activeLimitsOnly: true };
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', NULL)
+        WHERE turn_item_id = ${limitItem.id}`;
+      assert.isTrue(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).some((row) => row.id === threadId),
+      );
+      assert.isFalse(
+        (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).some(
+          (row) => row.id === threadId,
+        ),
+      );
+      yield* sql`UPDATE orchestration_v2_projection_turn_items
+        SET payload_json = json_set(payload_json, '$.failure.resetAt', ${limitItem.failure.resetAt})
+        WHERE turn_item_id = ${limitItem.id}`;
       for (const archivedAt of [now, null]) {
         yield* store.apply({
           id: EventId.make(`event:limit-shell:archived:${archivedAt !== null}`),
@@ -9984,6 +10598,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ),
           archivedAt === null,
         );
+        assert.isTrue(
+          (yield* store.getLimitRecoveryCandidates(activeLimits)).some(
+            (row) => row.id === threadId,
+          ),
+        );
       }
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = json_set(payload_json, '$.settledOverride', 'settled')
@@ -9992,6 +10611,11 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         (yield* store.getLimitRecoveryCandidates({ now, autoResume: true, snooze: false })).find(
           (row) => row.id === threadId,
         ),
+      );
+      assert.equal(
+        (yield* store.getLimitRecoveryCandidates(activeLimits)).find((row) => row.id === threadId)
+          ?.usageLimitResetAt,
+        limitItem.failure.resetAt,
       );
       yield* sql`UPDATE orchestration_v2_projection_threads
         SET payload_json = ${originalRow!.payload_json} WHERE thread_id = ${threadId}`;
@@ -11852,6 +12476,20 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         limit: expectedNestedIds.length + 1,
       });
       assert.deepEqual(nestedForward.items, fullNested.visibleTurnItems);
+      const prContext = yield* projectionStore.getPullRequestThreadContext(nestedThreadId);
+      const digest = (items: ReadonlyArray<OrchestrationV2TurnItem>) =>
+        items.flatMap((item) => historicalMessage(limitCommandOutput(item)) ?? []);
+      assert.deepEqual(
+        digest(prContext.history),
+        digest(fullNested.visibleTurnItems.map(({ item }) => item)),
+      );
+      assert.deepEqual(
+        prContext.visibleItems,
+        fullNested.visibleTurnItems.map(({ item }) => ({
+          threadId: item.threadId,
+          runId: item.runId,
+        })),
+      );
       const messagePage = yield* projectionStore.getTimelinePage(nestedThreadId, {
         view: "messages",
         limit: 2,
@@ -12878,6 +13516,30 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       }),
   );
 
+  it.effect("getNodeErrorItems seeks the run instead of walking the whole thread", () =>
+    Effect.gen(function* () {
+      const store = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const traced = traceSqlStatements();
+      yield* store
+        .getNodeErrorItems(
+          ThreadId.make("thread:node-error-items"),
+          RunId.make("run:node-error-items"),
+          null,
+        )
+        .pipe(Effect.withTracer(traced.tracer));
+      const query = traced.statements.find((statement) =>
+        statement.includes("FROM orchestration_v2_projection_turn_items"),
+      );
+      assert.isDefined(query);
+      // No ANALYZE: startup deletes sqlite_stat1, so this is the plan a real server runs.
+      const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+        .map((row) => row.detail)
+        .join("\n");
+      assert.include(plan, "run_id=?", plan);
+    }),
+  );
+
   it.effect(
     "getAgentAwarenessSnapshot filters catch-up candidates by live work and completedAfter cutoff",
     () =>
@@ -13125,6 +13787,54 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           },
         });
 
+        // Only a watched link keeps a settled thread live, wherever it sits in the list.
+        const sql = yield* SqlClient.SqlClient;
+        const prLink = (number: number, watched: boolean) => ({
+          host: "github.com",
+          repository: "owner/repository",
+          number,
+          url: `https://github.com/owner/repository/pull/${number}`,
+          source: "manual",
+          linkedAt: DateTime.formatIso(beforeCutoff),
+          snapshot: null,
+          stack: null,
+          ...(watched
+            ? {
+                watch: {
+                  startedAt: DateTime.formatIso(beforeCutoff),
+                  headSha: null,
+                  failedChecks: [],
+                  passed: false,
+                  passedChecks: [],
+                  remarksThrough: DateTime.formatIso(beforeCutoff),
+                  remarkIds: [],
+                  conflicting: false,
+                  wakes: 0,
+                },
+              }
+            : {}),
+        });
+        const pullRequestThreads = [
+          ["unwatched", [prLink(1, false)]],
+          ["unwatched-pair", [prLink(2, false), prLink(3, false)]],
+          ["watched-first", [prLink(4, true)]],
+          ["watched-second", [prLink(5, false), prLink(6, true)]],
+        ] as const;
+        for (const [name, links] of pullRequestThreads) {
+          const id = ThreadId.make(`thread:awareness-catchup:pr-${name}`);
+          yield* createThread(id, beforeCutoff, {
+            parentThreadId: null,
+            relationshipToParent: null,
+            rootThreadId: id,
+          });
+          yield* createRun(id, "completed", beforeCutoff);
+          yield* sql`
+            UPDATE orchestration_v2_projection_threads
+            SET payload_json = json_set(payload_json, '$.pullRequests', json(${JSON.stringify(links)}))
+            WHERE thread_id = ${id}
+          `;
+        }
+
         const awarenessStatements: Array<readonly [string, ReadonlyArray<unknown>]> = [];
         const filtered = yield* store
           .getAgentAwarenessSnapshot(undefined, {
@@ -13139,12 +13849,18 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const matched = filtered.threads.filter((thread) => thread.projectId === projectId);
         assert.deepEqual(
           matched.map((thread) => thread.id),
-          [delegatedDeliveryParentId, recentCompletedId, runningParentId, liveChildId],
+          [
+            delegatedDeliveryParentId,
+            ThreadId.make("thread:awareness-catchup:pr-watched-first"),
+            ThreadId.make("thread:awareness-catchup:pr-watched-second"),
+            recentCompletedId,
+            runningParentId,
+            liveChildId,
+          ],
         );
         const delegatedParent = matched.find((thread) => thread.id === delegatedDeliveryParentId);
         assert.isNotEmpty(delegatedParent?.pendingBackgroundTasks ?? []);
 
-        const sql = yield* SqlClient.SqlClient;
         const [recentThreadRow] = yield* sql<{ readonly updated_at: string }>`
           SELECT updated_at FROM orchestration_v2_projection_threads
           WHERE thread_id = ${recentCompletedId}
@@ -13157,11 +13873,21 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           `EXPLAIN QUERY PLAN ${candidateQuery}`,
           candidateParams,
         )).map((row) => row.detail);
-        assert.isTrue(
-          plan.some((detail) =>
+        // One walk of the active index builds each live-work list once.
+        assert.lengthOf(
+          plan.filter((detail) =>
             detail.includes("USING INDEX orchestration_v2_projection_runs_delegated_delivery_idx"),
           ),
-          `Expected delegated delivery partial index in awareness catch-up query, got: ${plan.join(" | ")}`,
+          1,
+          `Expected one delegated delivery list in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.isTrue(
+          plan.some((detail) =>
+            /SCAN t USING (COVERING )?INDEX orchestration_v2_projection_threads_active_shell_idx/.test(
+              detail,
+            ),
+          ),
+          `Expected active shell index walk in awareness catch-up query, got: ${plan.join(" | ")}`,
         );
         assert.isTrue(
           plan.some((detail) =>
@@ -13170,6 +13896,13 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             ),
           ),
           `Expected completedAfter seek keys in awareness catch-up query, got: ${plan.join(" | ")}`,
+        );
+        assert.lengthOf(
+          plan.filter((detail) =>
+            detail.includes("orchestration_v2_projection_threads_pull_request_watch_idx"),
+          ),
+          1,
+          `Expected one watch candidate scan in awareness catch-up, got: ${plan.join(" | ")}`,
         );
       }),
   );
@@ -16137,6 +16870,8 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
             yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, `${i}:${largeBody}`),
           );
         }
+        // Two commands keep all four large replies in the fold before the short sign-off.
+        yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addWork(budgetThread, runBudget, nodeBudget, ord++);
         yield* addAssistant(budgetThread, runBudget, nodeBudget, ord++, "Budget run finished.");
         const budgetSnap = yield* store.getThreadSnapshotWindow(budgetThread, {
@@ -16663,6 +17398,10 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .map((row) => row.detail)
           .join("\n");
         assert.include(awarenessPlan, "orchestration_v2_projection_threads_active_shell_idx");
+        assert.lengthOf(
+          awarenessPlan.match(/orchestration_v2_projection_messages_latest_user_idx/g) ?? [],
+          1,
+        );
         const awarenessBytecode = yield* sql.unsafe<{ readonly p4: string | null }>(
           `EXPLAIN ${awarenessQuery}`,
         );
@@ -16699,6 +17438,464 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
               (op.p4.includes("$.settledAt") || op.p4.includes("$.settledOverride")),
           ),
         );
+      }),
+  );
+
+  it.effect(
+    "flags pull request watches from the watch index without reading other linked payloads",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const sql = yield* SqlClient.SqlClient;
+        const at = "2026-09-01T00:00:00.000Z";
+        const projectId = ProjectId.make("project:pull-request-watch-index");
+        const link = (number: number, extra: object = {}) => ({
+          host: "github.com",
+          repository: "acme/web",
+          number,
+          source: "manual",
+          ...extra,
+        });
+        const payload = (id: string, pullRequests: ReadonlyArray<object>, extra: object = {}) =>
+          JSON.stringify({
+            title: id,
+            lineage: { parentThreadId: null, rootThreadId: id, relationshipToParent: null },
+            pullRequests,
+            ...extra,
+          });
+        const cases: ReadonlyArray<readonly [string, string, boolean]> = [
+          ["thread:pr-unwatched", payload("thread:pr-unwatched", [link(1)]), false],
+          [
+            "thread:pr-incidental",
+            payload("thread:pr-incidental", [link(1, { repository: "acme/watchtower" })], {
+              title: "watch the build",
+              worktreePath: "C:\\Users\\user\\.t3\\worktrees\\ui",
+            }),
+            false,
+          ],
+          [
+            "thread:pr-later",
+            payload("thread:pr-later", [link(1), link(2, { watch: { checksPending: false } })]),
+            true,
+          ],
+          ["thread:pr-null", payload("thread:pr-null", [link(1, { watch: null })]), true],
+          [
+            "thread:pr-escaped",
+            payload("thread:pr-escaped", [link(1, { watch: {} })]).replace(
+              '"watch"',
+              '"\\u0077atch"',
+            ),
+            true,
+          ],
+        ];
+        for (const [id, json] of cases) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_threads (
+              thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+              created_at, updated_at, payload_json
+            ) VALUES (${id}, ${projectId}, ${id}, 'codex', 'full-access', 'default', ${at}, ${at}, ${json})
+          `;
+        }
+        const mayBeLive = Effect.gen(function* () {
+          const ids = new Set<string>(cases.map(([id]) => id));
+          const index = yield* store.listActiveShellIndex();
+          const live = yield* store.listActiveThreads(projectId, true);
+          const flagged = index.filter((entry) => ids.has(entry.id));
+          assert.deepEqual(
+            live.map((entry) => entry.id).toSorted(),
+            flagged.flatMap((entry) => (entry.mayBeLive ? [entry.id] : [])).toSorted(),
+          );
+          return Object.fromEntries(flagged.map((entry) => [entry.id, entry.mayBeLive]));
+        });
+        assert.deepEqual(
+          yield* mayBeLive,
+          Object.fromEntries(cases.map(([id, , live]) => [id, live])),
+        );
+        // Incidental text such as paths and names must stay out of the watch index.
+        const candidates = yield* sql<{ readonly thread_id: string }>`
+          SELECT thread_id FROM orchestration_v2_projection_threads
+            INDEXED BY orchestration_v2_projection_threads_pull_request_watch_idx
+          WHERE ${sql.literal(PULL_REQUEST_WATCH_CANDIDATE_CONDITION)}
+            AND project_id = ${projectId}
+        `;
+        assert.deepEqual(
+          candidates.map((row) => row.thread_id).toSorted(),
+          cases.flatMap(([id, , live]) => (live ? [id] : [])).toSorted(),
+        );
+
+        yield* sql`UPDATE orchestration_v2_projection_threads
+          SET payload_json = ${payload("thread:pr-later", [link(1), link(2)])}
+          WHERE thread_id = 'thread:pr-later'`;
+        assert.isFalse((yield* mayBeLive)["thread:pr-later"]);
+
+        // The outer scan walks the shell index; only watch candidates read payloads.
+        const traced = traceSqlStatements();
+        yield* store.listActiveShellIndex().pipe(Effect.withTracer(traced.tracer));
+        const query = traced.statements.find((statement) =>
+          statement.includes("FROM orchestration_v2_projection_threads t"),
+        );
+        assert.isDefined(query);
+        const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
+          .map((row) => row.detail)
+          .join("\n");
+        assert.include(
+          plan,
+          "SCAN t USING INDEX orchestration_v2_projection_threads_active_shell_idx",
+        );
+        assert.include(plan, "orchestration_v2_projection_threads_pull_request_watch_idx");
+      }),
+  );
+
+  it.effect(
+    "pages multi-run history in bounded index steps without scanning older items or work payloads",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const threadId = ThreadId.make("thread:bounded-multi-run-history");
+        const now = yield* DateTime.now;
+        const nowIso = DateTime.formatIso(now);
+
+        yield* store.apply({
+          id: EventId.make("event:bounded-multi-run-history:thread"),
+          type: "thread.created",
+          threadId,
+          occurredAt: now,
+          payload: {
+            createdBy: "user",
+            creationSource: "web",
+            id: threadId,
+            projectId: ProjectId.make("project:bounded-multi-run-history"),
+            title: "Bounded multi-run history",
+            providerInstanceId,
+            modelSelection,
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            branch: null,
+            worktreePath: null,
+            activeProviderThreadId: null,
+            lineage: {
+              parentThreadId: null,
+              rootThreadId: threadId,
+              relationshipToParent: null,
+              sideChat: false,
+            },
+            forkedFrom: null,
+            lastVisitedAt: null,
+            settledOverride: null,
+            settledAt: null,
+            archivedAt: null,
+            pinnedAt: null,
+            pinOrderKey: null,
+            snoozedUntil: null,
+            snoozedAt: null,
+            autoSettleDisabledAt: null,
+            createdAt: now,
+            updatedAt: now,
+            deletedAt: null,
+          },
+        });
+
+        // 200 runs with 1,000,000 ordinal stride crosses three 2^26 coarse buckets and 200 fine buckets.
+        const runCount = 200;
+        const itemsPerRun = 6;
+        const itemIds: Array<string> = [];
+        for (let runOrdinal = 1; runOrdinal <= runCount; runOrdinal += 1) {
+          const runId = `run:bounded-multi-run:${runOrdinal}`;
+          const rootNodeId = `node:bounded-multi-run:${runOrdinal}:root`;
+          const attemptId = `attempt:bounded-multi-run:${runOrdinal}:1`;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_runs (
+              run_id, thread_id, ordinal, provider, status, requested_at, completed_at, payload_json
+            )
+            VALUES (
+              ${runId}, ${threadId}, ${runOrdinal}, 'codex', 'completed', ${nowIso}, ${nowIso},
+              ${JSON.stringify({ id: runId, startedAt: nowIso, completedAt: nowIso })}
+            )
+          `;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_nodes (
+              node_id, thread_id, run_id, parent_node_id, root_node_id, kind, status, payload_json
+            )
+            VALUES (
+              ${rootNodeId}, ${threadId}, ${runId}, NULL, ${rootNodeId}, 'run', 'completed', '{}'
+            )
+          `;
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_run_attempts (
+              attempt_id, thread_id, run_id, attempt_ordinal, root_node_id, provider,
+              provider_thread_id, status, payload_json
+            )
+            VALUES (
+              ${attemptId}, ${threadId}, ${runId}, 1, ${rootNodeId}, 'codex',
+              'pt:bounded-multi-run', 'completed', '{}'
+            )
+          `;
+          for (let offset = 1; offset <= itemsPerRun; offset += 1) {
+            const ordinal = runOrdinal * 1_000_000 + offset;
+            const itemId = `turn-item:bounded-multi-run:${runOrdinal}:${offset}`;
+            itemIds.push(itemId);
+            const nodeId =
+              offset === 1 ? rootNodeId : `node:bounded-multi-run:${runOrdinal}:child:${offset}`;
+            if (offset > 1) {
+              yield* sql`
+                INSERT INTO orchestration_v2_projection_nodes (
+                  node_id, thread_id, run_id, parent_node_id, root_node_id, kind, status, payload_json
+                )
+                VALUES (
+                  ${nodeId}, ${threadId}, ${runId}, ${rootNodeId}, ${rootNodeId}, 'tool_call',
+                  'completed', '{}'
+                )
+              `;
+            }
+            const type =
+              offset === 1
+                ? "user_message"
+                : offset === itemsPerRun
+                  ? "assistant_message"
+                  : "dynamic_tool";
+            const payload =
+              type === "user_message"
+                ? {
+                    id: itemId,
+                    threadId,
+                    runId,
+                    nodeId,
+                    providerThreadId: null,
+                    providerTurnId: null,
+                    nativeItemRef: null,
+                    parentItemId: null,
+                    ordinal,
+                    status: "completed",
+                    title: `Prompt ${runOrdinal}`,
+                    startedAt: nowIso,
+                    completedAt: nowIso,
+                    updatedAt: nowIso,
+                    type: "user_message",
+                    createdBy: "user",
+                    creationSource: "web",
+                    messageId: `message:bounded-multi-run:u:${runOrdinal}`,
+                    inputIntent: "turn_start",
+                    text: `Prompt ${runOrdinal}`,
+                    attachments: [],
+                  }
+                : type === "assistant_message"
+                  ? {
+                      id: itemId,
+                      threadId,
+                      runId,
+                      nodeId,
+                      providerThreadId: null,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal,
+                      status: "completed",
+                      title: `Reply ${runOrdinal}`,
+                      startedAt: nowIso,
+                      completedAt: nowIso,
+                      updatedAt: nowIso,
+                      type: "assistant_message",
+                      messageId: `message:bounded-multi-run:a:${runOrdinal}`,
+                      text: `Reply ${runOrdinal}`,
+                      streaming: false,
+                    }
+                  : {
+                      id: itemId,
+                      threadId,
+                      runId,
+                      nodeId,
+                      providerThreadId: null,
+                      providerTurnId: null,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal,
+                      status: "completed",
+                      title: `Tool ${runOrdinal}:${offset}`,
+                      startedAt: nowIso,
+                      completedAt: nowIso,
+                      updatedAt: nowIso,
+                      type: "dynamic_tool",
+                      toolName: "read_file",
+                      input: { path: "a.ts" },
+                      output: "x".repeat(512),
+                    };
+            yield* sql`
+              INSERT INTO orchestration_v2_projection_turn_items (
+                turn_item_id, thread_id, run_id, node_id, parent_item_id, ordinal, type, status,
+                updated_at, payload_json
+              )
+              VALUES (
+                ${itemId}, ${threadId}, ${runId}, ${nodeId}, NULL, ${ordinal}, ${type}, 'completed',
+                ${nowIso}, ${JSON.stringify(payload)}
+              )
+            `;
+          }
+        }
+
+        const assertPagePlans = (
+          cursorRun: number,
+          cursorOffset: number,
+          expectedCursorPosition: number,
+        ) =>
+          Effect.gen(function* () {
+            const cursorItemId = `turn-item:bounded-multi-run:${cursorRun}:${cursorOffset}`;
+            const cursor = encodeThreadHistoryCursor({
+              snapshotSequence: 0,
+              sourceThreadId: threadId,
+              sourceItemId: TurnItemId.make(cursorItemId),
+              position: expectedCursorPosition,
+              ordinal: cursorRun * 1_000_000 + cursorOffset,
+            });
+            const traced = traceSqlStatements();
+            const bound: Array<readonly [string, ReadonlyArray<unknown>]> = [];
+            const page = yield* store
+              .getThreadHistoryPage(threadId, cursor, undefined, false, "deferred-turns")
+              .pipe(
+                Effect.withTracer(traced.tracer),
+                Effect.provideService(Statement.CurrentTransformer, (statement) => {
+                  bound.push(statement.compile());
+                  return Effect.succeed(statement);
+                }),
+              );
+            assert.isAbove(page.items.length, 0);
+            assert.isTrue(page.hasMoreHistory);
+
+            const bucketCountQuery = traced.statements.find((statement) =>
+              statement.includes("FROM orchestration_v2_projection_turn_item_ordinal_buckets"),
+            );
+            assert.isDefined(bucketCountQuery);
+            const bucketPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${bucketCountQuery}`,
+            ))
+              .map((row) => row.detail)
+              .join("\n");
+            assert.include(
+              bucketPlan,
+              "orchestration_v2_projection_turn_item_ordinal_buckets USING PRIMARY KEY",
+            );
+            assert.include(
+              bucketPlan,
+              "USING COVERING INDEX orchestration_v2_projection_turn_items_thread_ordinal_idx (thread_id=? AND ordinal>? AND (ordinal,turn_item_id)<(?,?))",
+            );
+
+            const windowQuery = traced.statements.find(
+              (statement) =>
+                statement.includes("SELECT item.rowid AS rowid, item.turn_item_id") &&
+                statement.includes("AND item.inline_work_output >= 0"),
+            );
+            assert.isDefined(windowQuery);
+            const windowPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${windowQuery}`,
+            ))
+              .map((row) => row.detail)
+              .join("\n");
+            assert.include(
+              windowPlan,
+              "USING COVERING INDEX orchestration_v2_projection_turn_items_window_ordinal_idx",
+            );
+
+            const attemptQuery = traced.statements.find((statement) =>
+              statement.includes("orchestration_v2_projection_run_attempts_root_latest_idx"),
+            );
+            assert.isDefined(attemptQuery);
+            const attemptPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${attemptQuery}`,
+            ))
+              .map((row) => row.detail)
+              .join("\n");
+            assert.include(
+              attemptPlan,
+              "USING COVERING INDEX orchestration_v2_projection_run_attempts_root_latest_idx",
+            );
+
+            const nodeQuery = traced.statements.find(
+              (statement) =>
+                statement.includes("orchestration_v2_projection_nodes_root_idx") &&
+                !statement.includes("orchestration_v2_projection_turn_items"),
+            );
+            assert.isDefined(nodeQuery);
+            const nodePlan = (yield* sql.unsafe<{ readonly detail: string }>(
+              `EXPLAIN QUERY PLAN ${nodeQuery}`,
+            ))
+              .map((row) => row.detail)
+              .join("\n");
+            assert.include(
+              nodePlan,
+              "USING COVERING INDEX orchestration_v2_projection_nodes_root_idx (node_id=?)",
+            );
+
+            // The window read found each row; its size and payload are read by that rowid,
+            // not by a second seek through the text key.
+            for (const select of [
+              "octet_length(item.payload_json) AS bytes",
+              "SELECT item.thread_id, item.turn_item_id, item.payload_json",
+            ]) {
+              const rowQuery = traced.statements.find((statement) => statement.includes(select));
+              assert.isDefined(rowQuery);
+              const rowPlan = (yield* sql.unsafe<{ readonly detail: string }>(
+                `EXPLAIN QUERY PLAN ${rowQuery}`,
+              ))
+                .map((row) => row.detail)
+                .join("\n");
+              assert.include(rowPlan, "SEARCH item USING INTEGER PRIMARY KEY (rowid=?)");
+              const sources = bound
+                .filter(([query]) => query.includes(select))
+                .flatMap(([, params]) => params)
+                .flatMap((param) =>
+                  typeof param === "string" && param.startsWith("[{")
+                    ? (JSON.parse(param) as ReadonlyArray<{ readonly rowid?: number }>)
+                    : [],
+                );
+              assert.isNotEmpty(sources);
+              assert.isTrue(sources.every((source) => typeof source.rowid === "number"));
+            }
+
+            return { page, bucketCountQuery: bucketCountQuery! };
+          });
+
+        // Near-tail page across a run boundary AND deep mid-thread page across coarse buckets.
+        const nearTail = yield* assertPagePlans(198, 3, 197 * itemsPerRun + 2);
+        yield* assertPagePlans(110, 3, 109 * itemsPerRun + 2);
+
+        const timelinePage = yield* store.getTimelinePage(threadId, {
+          view: "activity",
+          itemId: TurnItemId.make(itemIds[500]!),
+          limit: 1,
+        });
+        assert.strictEqual(timelinePage.totalItems, runCount * itemsPerRun);
+        assert.strictEqual(timelinePage.items[0]?.position, 500);
+
+        // Verify visibleBefore does not scale linearly with older runs.
+        const copyPath = "file:/bounded-multi-run-history-steps?vfs=memdb";
+        using copy = new NodeSqlite.DatabaseSync(copyPath);
+        yield* sql`VACUUM INTO ${copyPath}`;
+        const probeOrdinal = 198 * 1_000_000 + 3;
+        const fineBucket = Math.floor(probeOrdinal / 1024);
+        const coarseBucket = Math.floor(fineBucket / 65_536);
+        const countParams: ReadonlyArray<NodeSqlite.SQLInputValue> = [
+          threadId,
+          coarseBucket,
+          threadId,
+          coarseBucket * 65_536,
+          fineBucket,
+          threadId,
+          fineBucket * 1024,
+          probeOrdinal,
+          "",
+        ];
+        const countSteps = () => {
+          const stmt = copy.prepare(nearTail.bucketCountQuery);
+          stmt.all(...countParams);
+          return stmt.stat("vmStep");
+        };
+        const fullSteps = countSteps();
+        copy
+          .prepare("DELETE FROM orchestration_v2_projection_turn_items WHERE ordinal < ?")
+          .run(100 * 1_000_000);
+        const trimmedSteps = countSteps();
+        // Deleting 100 runs (600 items) should barely change vmStep (only 1-2 fewer coarse bucket rows).
+        assert.isAtMost(fullSteps, trimmedSteps * 1.25);
       }),
   );
 });

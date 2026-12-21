@@ -6,6 +6,7 @@ import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { IN_PROCESS_INDEX_DIFF_MAX_BYTES, indexHasAdditionalEntries } from "./gitIndexStat.ts";
 import type * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -26,6 +27,7 @@ const Meta = Schema.Struct({
   scope: Schema.String,
   cwd: Schema.String,
   tree: Schema.String,
+  checksum: Schema.optionalKey(Schema.NullOr(Schema.String)),
   fingerprint: Schema.String,
 });
 const MetaJson = Schema.fromJsonString(Meta);
@@ -109,6 +111,25 @@ export const make = (
   fileSystem: FileSystem.FileSystem,
   path: Path.Path,
 ) => {
+  const checksum = Effect.fn("GitVcsDriver.checkpoints.indexChecksum")(
+    function* (indexPath: string) {
+      const file = yield* fileSystem.open(indexPath, { flag: "r" });
+      const { size } = yield* file.stat;
+      // Header is 12 bytes; the trailer is a SHA-1 or SHA-256 digest, read as the last 32 bytes.
+      if (size < 44n) return null;
+      const tail = yield* file.readAlloc(32, { position: size - 32n });
+      if (Option.isNone(tail) || tail.value.length !== 32) return null;
+      // `index.skipHash` writes a zero trailer, which identifies nothing.
+      if (tail.value.subarray(12).every((byte) => byte === 0)) return null;
+      return Buffer.from(tail.value).toString("hex");
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.scoped,
+        Effect.orElseSucceed(() => null),
+      ),
+  );
+
   const locate = (input: {
     readonly gitCommonDir: string;
     readonly checkpointRef: string;
@@ -192,9 +213,9 @@ export const make = (
   };
 
   /**
-   * Of captured paths HEAD lacks, the ones `git add -A` would leave out of a rebuilt index, where
-   * they are untracked: it skips them once ignored, and stages a directory that became a
-   * repository as one gitlink. Undefined when Git cannot say.
+   * Of captured paths HEAD lacks, the ones a rebuilt index would leave out: unstaged paths that
+   * are now ignored, and paths inside a directory that became a repository. Undefined when Git
+   * cannot say.
    */
   const noLongerStaged = Effect.fnUntraced(function* (
     topLevel: string,
@@ -205,7 +226,7 @@ export const make = (
     const ignored = yield* execute({
       operation,
       cwd: topLevel,
-      args: ["check-ignore", "--no-index", "-z", "--stdin"],
+      args: ["check-ignore", "-z", "--stdin"],
       stdin,
       allowNonZeroExit: true,
       maxOutputBytes: Buffer.byteLength(stdin),
@@ -342,7 +363,7 @@ export const make = (
    * Moves the scope's index (or copies this folder's last saved one) to `indexFile` and makes it
    * hold what a rebuilt index would before `git add`: HEAD outside the staged pathspec, and inside
    * it every captured path `git add -A` would still stage, except a gitlink HEAD does not track.
-   * Returns the tree it held, or undefined to rebuild.
+   * Returns the saved tree and index checksum, or undefined to rebuild.
    */
   const claim = Effect.fn("GitVcsDriver.checkpoints.claimCaptureIndex")(
     function* (input: {
@@ -488,7 +509,7 @@ export const make = (
         });
         yield* fileSystem.utimes(input.indexFile, indexTime, indexTime);
       }
-      return meta.tree;
+      return { tree: meta.tree, checksum: meta.checksum };
     },
     Effect.orElseSucceed(() => undefined),
   );
@@ -509,6 +530,7 @@ export const make = (
       /** The commit the index was captured on. */
       readonly head: string;
       readonly tree: string;
+      readonly userIndexPath: string;
       readonly indexConfig: ReadonlyArray<string>;
     }) {
       const { directory } = input.location;
@@ -603,6 +625,72 @@ export const make = (
         { concurrency: 64 },
       );
       if (restored.includes(true)) return false;
+      // Status against the kept index skips newly force-added ignored paths; check the real index.
+      const keptIndexPath = path.join(directory, `index.${meta.tree}`);
+      const userSize = yield* fileSystem.stat(input.userIndexPath).pipe(
+        Effect.map((info): bigint | null => info.size),
+        Effect.catchIf(
+          (cause) => cause.reason._tag === "NotFound",
+          () => Effect.succeed(null),
+        ),
+      );
+      if (userSize !== null) {
+        const keptSize = (yield* fileSystem.stat(keptIndexPath)).size;
+        let needsGitCheck = true;
+        if (
+          userSize <= IN_PROCESS_INDEX_DIFF_MAX_BYTES &&
+          keptSize <= IN_PROCESS_INDEX_DIFF_MAX_BYTES
+        ) {
+          const [userBytes, keptBytes] = yield* Effect.all([
+            fileSystem.readFile(input.userIndexPath),
+            fileSystem.readFile(keptIndexPath),
+          ]);
+          const ignoreCase = lastConfigValue(meta.fingerprint, "core.ignorecase");
+          const extra = indexHasAdditionalEntries(userBytes, keptBytes, {
+            prefix: input.prefix,
+            ignoreCase: ignoreCase !== undefined && gitBool(ignoreCase),
+            ...(deleted.length > 0 ? { ignorePaths: new Set(deleted) } : {}),
+          });
+          if (extra === false) needsGitCheck = false;
+        }
+        if (needsGitCheck) {
+          const additions = yield* execute({
+            operation,
+            cwd: input.location.cwd,
+            args: [
+              "-c",
+              "diff.relative=false",
+              "diff",
+              "--cached",
+              "--name-only",
+              "-z",
+              "--no-renames",
+              "--ignore-submodules=none",
+              "--no-color",
+              "--no-ext-diff",
+              "--no-textconv",
+              "--ita-visible-in-index",
+              "--diff-filter=A",
+              "--",
+              ".",
+              ...input.excludePaths.map((relativePath) => `:(exclude,literal)${relativePath}`),
+            ],
+            env: { GIT_OPTIONAL_LOCKS: "0" },
+            maxOutputBytes: LIST_MAX_OUTPUT_BYTES,
+            outputMode: "error",
+          });
+          if (additions.stdout.length > 0) {
+            const capturedAdded = new Set(added);
+            if (
+              additions.stdout
+                .split("\0")
+                .some((entryPath) => entryPath !== "" && !capturedAdded.has(entryPath))
+            ) {
+              return false;
+            }
+          }
+        }
+      }
       if (added.length === 0) return true;
       if ((yield* respelled(input.topLevel, added, meta.fingerprint, input.head)).size > 0)
         return false;
@@ -649,6 +737,7 @@ export const make = (
       const { directory } = input.location;
       const root = path.dirname(directory);
       yield* fileSystem.makeDirectory(directory, { recursive: true });
+      const indexChecksum = yield* checksum(input.indexFile);
       // Named by its tree, so a racing save can never pair one capture's index with another's meta.
       const indexName = `index.${input.tree}`;
       yield* fileSystem.rename(input.indexFile, path.join(directory, indexName));
@@ -659,6 +748,7 @@ export const make = (
           scope: input.location.scope,
           cwd: input.location.cwd,
           tree: input.tree,
+          checksum: indexChecksum,
           fingerprint: input.fingerprint,
         }),
       );
@@ -705,5 +795,5 @@ export const make = (
       ),
   );
 
-  return { locate, fingerprint, claim, unchanged, attributesChanged, save };
+  return { locate, checksum, fingerprint, claim, unchanged, attributesChanged, save };
 };

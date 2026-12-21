@@ -342,10 +342,16 @@ diff --git a/dev/lib/math-tex-text.js b/dev/lib/math-tex-text.js
 diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 --- a/dev/lib/math-text.js
 +++ b/dev/lib/math-text.js
-@@ -10 +10 @@
+@@ -10,1 +10,1 @@
 -import {markdownLineEnding} from 'micromark-util-character'
 +import {markdownLineEnding, markdownLineEndingOrSpace} from 'micromark-util-character'
-@@ -42,6 +42,13 @@
+@@ -19,3 +19,5 @@
+ export function mathText(options) {
++  const labelScans = new WeakMap()
++  const noTail = new WeakMap()
+   const options_ = options || {}
+   let single = options_.singleDollarTextMath
+@@ -42,6 +44,17 @@
      let size
      /** @type {Token} */
      let token
@@ -356,10 +362,14 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +    let slashes = 0
 +    let previousData
 +    let beforeData
++    const beforeMath = self.events.length
++    let brackets = 0
++    let destination = 0
++    let labelEnd = false
  
      return start
  
-@@ -89,6 +96,16 @@
+@@ -89,6 +102,16 @@
        }
  
        effects.exit('mathTextSequence')
@@ -376,7 +386,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
        return between(code)
      }
  
-@@ -103,13 +120,14 @@
+@@ -103,13 +126,14 @@
       * @type {State}
       */
      function between(code) {
@@ -392,7 +402,7 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
          return sequenceClose(code)
        }
  
-@@ -144,6 +162,16 @@
+@@ -144,6 +168,31 @@
       * @type {State}
       */
      function data(code) {
@@ -403,13 +413,101 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +        return data
 +      }
 +      if (code === codes.slash && previousData === codes.slash && beforeData === codes.colon) return nok(code)
++      // A single-dollar span cannot cross out of a link label or close in
++      // its destination. Balanced expressions such as $[a,b](x)$ stay math.
++      if (sizeOpen === 1 && slashes % 2 === 0) {
++        if (code === codes.leftParenthesis && labelEnd) {
++          if (brackets === 0) return nok(code)
++          brackets--
++          destination++
++        } else {
++          if (labelEnd && brackets) brackets--
++          if (code === codes.leftSquareBracket) brackets++
++          if (destination && code === codes.leftParenthesis) destination++
++          if (destination && code === codes.rightParenthesis) destination--
++        }
++        labelEnd = code === codes.rightSquareBracket
++      }
 +      beforeData = previousData
 +      previousData = code
 +      slashes = code === codes.backslash ? slashes + 1 : 0
        if (
          code === codes.eof ||
          code === codes.space ||
-@@ -179,9 +207,29 @@
+@@ -161,3 +210,72 @@
++    function finish(code) {
++      effects.exit('mathTextSequence')
++      effects.exit('mathText')
++      return ok(code)
++    }
++
++    // The enclosing label owns its closing bracket, as in [$[0,1)$](url).
++    function inLabel() {
++      const events = self.events
++      // Reuse the last scan unless the tokenizer rewound or closed that label.
++      const last = labelScans.get(events)
++      const reuse = last && events[last.end - 1] === last.event && !last.label?._balanced
++      const floor = reuse ? last.end : 0
++      let label = reuse ? last.label : undefined
++      for (let i = beforeMath - 1; i >= floor; i--) {
++        const token = events[i][1]
++        if ((token.type === types.labelLink || token.type === types.labelImage) && !token._balanced) {
++          label = token
++          break
++        }
++      }
++      labelScans.set(events, {end: beforeMath, event: events[beforeMath - 1], label})
++      return label && !label._inactive
++    }
++
++    function labelTail(effects, ok, nok) {
++      let depth = brackets
++      let mathBrackets = 0
++      let escaped = false
++      // Inline labels have no reference-label length limit. Reuse a failed
++      // suffix when no ] could close a bracket open at any dollar in it.
++      const start = self.now().offset
++      const skipped = noTail.get(self.events)
++      if (skipped && start >= skipped.start && start <= skipped.end) return nok
++      let maxDollarDepth = depth
++      let reusable = true
++      return inside
++
++      function inside(code) {
++        if (code === codes.eof || (self.mathSingleLine && markdownLineEnding(code))) {
++          if (reusable) noTail.set(self.events, {start, end: self.now().offset})
++          return nok(code)
++        }
++        // The dollar we are testing can instead open math in the label.
++        // Keep both readings until ](, since $[0,1)$ has an unmatched [.
++        if (!escaped && code === codes.dollarSign && depth > brackets) {
++          maxDollarDepth = Math.max(depth, maxDollarDepth)
++          mathBrackets = depth - brackets
++        }
++        if (!escaped && code === codes.leftSquareBracket) depth++
++        if (!escaped && code === codes.rightSquareBracket) {
++          depth--
++          if (depth < maxDollarDepth) reusable = false
++          if (depth === 0 || depth === mathBrackets) {
++            effects.consume(code)
++            return afterBracket
++          }
++        }
++        escaped = !escaped && code === codes.backslash
++        effects.consume(code)
++        return inside
++      }
++
++      function afterBracket(code) {
++        if (code === codes.leftParenthesis) return ok(code)
++        return depth === 0 ? nok(code) : inside(code)
++      }
++    }
++
+     /**
+      * In closing sequence.
+      *
+@@ -179,9 +297,30 @@
  
        // Done!
        if (size === sizeOpen) {
@@ -433,9 +531,10 @@ diff --git a/dev/lib/math-text.js b/dev/lib/math-text.js
 +          charBeforeClose === codes.horizontalTab ||
 +          (charBeforeClose === codes.comma && openWhitespace)
 +        if (openWhitespace === closeWhitespace) {
-+          effects.exit('mathTextSequence')
-+          effects.exit('mathText')
-+          return ok(code)
++          if (destination) return nok(code)
++          // A price before [routes/$id](...) must not consume the label.
++          if (brackets && !inLabel()) return effects.check({tokenize: labelTail, partial: true}, nok, finish)(code)
++          return finish(code)
 +        }
 +        // Whitespace mismatch: mark as data
 +        return nok(code)
