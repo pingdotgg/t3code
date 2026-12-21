@@ -55,6 +55,7 @@ import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
+  applyProviderInstanceMutation,
   applyServerSettingsPatch,
   setProjectMcpServer,
   deriveLegacyProjectOverrides,
@@ -256,31 +257,6 @@ function withoutUnknownSecretProviderConfigs(
       return [id, envelope];
     }),
   ) as ServerSettings["secretProviders"];
-}
-
-export function applyProviderInstanceMutation(
-  settings: ServerSettings,
-  mutation: ProviderInstanceMutation,
-): ServerSettings {
-  const providerInstances = { ...settings.providerInstances };
-  if (mutation.operation === "upsert" || mutation.operation === "create") {
-    providerInstances[mutation.instanceId] = mutation.instance;
-    return { ...settings, providerInstances };
-  }
-  const driver = providerInstances[mutation.instanceId]?.driver;
-  delete providerInstances[mutation.instanceId];
-  // Resetting a built-in default keeps its per-project switches; a custom id may be reused.
-  if (driver === undefined || mutation.instanceId === defaultInstanceIdForDriver(driver)) {
-    return { ...settings, providerInstances };
-  }
-  // A new instance given the same id must not inherit the removed one's per-project switch.
-  const projectSettingsOverrides = { ...settings.projectSettingsOverrides };
-  for (const [projectId, entry] of Object.entries(settings.projectSettingsOverrides)) {
-    if (entry?.providerInstances?.[mutation.instanceId] === undefined) continue;
-    const { [mutation.instanceId]: _removed, ...others } = entry.providerInstances;
-    projectSettingsOverrides[ProjectId.make(projectId)] = { ...entry, providerInstances: others };
-  }
-  return { ...settings, providerInstances, projectSettingsOverrides };
 }
 
 const secretProviderConfigGuards = new Map(

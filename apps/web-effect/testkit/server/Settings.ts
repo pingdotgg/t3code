@@ -12,7 +12,10 @@ import {
   mergeWithDefaultKeybindings,
   upsertedKeybindingEntries,
 } from "@t3tools/shared/keybindings";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
+import {
+  applyProviderInstanceMutation,
+  applyServerSettingsPatch,
+} from "@t3tools/shared/serverSettings";
 
 import type { ServerContext } from "./Context.ts";
 
@@ -34,9 +37,13 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   // Writes held from `holdWrites` on, each until its own release.
   const held: Array<Deferred.Deferred<void>> = [];
   let holding = false;
-  const settingsWrites = answer(host, WS_METHODS.serverUpdateSettings, ({ patch }) => {
+  const settingsWrites = answer(host, WS_METHODS.serverUpdateSettings, (input) => {
     const save = Effect.sync(() => {
-      const settings = applyServerSettingsPatch(host.serverConfig.settings, patch);
+      const patched = applyServerSettingsPatch(host.serverConfig.settings, input.patch);
+      const settings =
+        input.providerInstanceMutation === undefined
+          ? patched
+          : applyProviderInstanceMutation(patched, input.providerInstanceMutation);
       host.serverConfig = { ...host.serverConfig, settings };
       host.pushServerConfig({ version: 1, type: "settingsUpdated", payload: { settings } });
       return settings;
