@@ -947,7 +947,7 @@ describe("DocumentText", () => {
           ],
         }),
       );
-      const previous = path + "-v10.txt";
+      const previous = path + "-v11.txt";
       const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =
