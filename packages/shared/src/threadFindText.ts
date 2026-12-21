@@ -115,12 +115,12 @@ interface TextTree {
   readonly children?: ReadonlyArray<TextTree>;
 }
 
-// Any character or line-boundary pattern that could trigger CommonMark, GFM autolinks/tables,
-// file-path autolinking, HTML/entities, Codex directives, insights, skill mentions (`\p{Sc}`),
-// or line-whitespace trimming. Braces alone are plain text, including JSON logs. Inline links need
-// `](` and references (including footnotes) need a `]:` definition in the same message.
+// Fall back for Markdown, autolinks, directives, skill mentions and trimmed whitespace.
+// Pipes only need a fallback for possible table delimiters. A delimiter row starts with
+// whitespace, a colon, a dash or a pipe followed by optional spaces and a colon or dash.
+// Inline links need `](` and reference definitions need `]:` in the same message.
 const PLAIN_TEXT_DISQUALIFIER =
-  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<>&\\/|@★\p{Sc}]|(?:^|\n)(?: |[#>=+:-]|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
+  /[\u0000-\u0009\u000B-\u001F\u007F\uFEFF*~<\\/@★\p{Sc}]|&(?:#|[a-z][a-z0-9]*;)|(?:^|\n)(?: |[#>=:]|\| *[:-]|[+-](?!\d)|\d{1,9}[.)](?:[ \n]|$))| (?=\n|$)|\][(:]|:[A-Za-z:]|\bwww\.|\b(?:mailto|xmpp):/iu;
 
 // `_` between ASCII letters or digits cannot open or close emphasis, but GFM still autolinks
 // `www.` after it. Tested before code spans are unwrapped: "`a`_b" can open emphasis.
