@@ -41,23 +41,37 @@ function decodeBase64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
   return out === outputLength ? bytes : bytes.slice(0, out);
 }
 
+/** Decodes only complete UTF-8 escapes, so a literal `%` (as in `width="100%"`) stays as written. */
+function decodeDataUriComponent(content: string): string {
+  const codePointEscapes =
+    /%[0-7][0-9a-f]|%[cd][0-9a-f]%[89ab][0-9a-f]|%e[0-9a-f](?:%[89ab][0-9a-f]){2}|%f[0-4](?:%[89ab][0-9a-f]){3}/gi;
+  return content.replace(codePointEscapes, (escapes) => {
+    try {
+      return decodeURIComponent(escapes);
+    } catch {
+      return escapes;
+    }
+  });
+}
+
+// A `#` inside the markup is a colour or a reference; only one after the last tag is a fragment.
+function withoutTrailingFragment(payload: string): string {
+  const markupEnd = Math.max(payload.lastIndexOf(">"), payload.toLowerCase().lastIndexOf("%3e"));
+  const fragment = payload.indexOf("#", Math.max(markupEnd, 0));
+  return fragment === -1 ? payload : payload.slice(0, fragment);
+}
+
 /** Decodes a `data:image/...` URI directly into encoded bytes without relying on `fetch("data:...")`. */
 export function decodeDataImageUri(url: string): ArrayBuffer | null {
   const match = DATA_URL.exec(url);
   if (match === null) return null;
   const meta = match[1] ?? "";
-  const payload = (match[2] ?? "").split("#", 1)[0]!;
+  const payload = match[2] ?? "";
   if (BASE64_PARAM.test(meta)) {
-    const decoded = decodeBase64ToBytes(decodeURIComponent(payload));
+    const decoded = decodeBase64ToBytes(decodeURIComponent(payload.split("#", 1)[0]!));
     return decoded.buffer.slice(decoded.byteOffset, decoded.byteOffset + decoded.byteLength);
   }
-  let text: string;
-  try {
-    text = decodeURIComponent(payload);
-  } catch {
-    text = payload;
-  }
-  const bytes = new TextEncoder().encode(text);
+  const bytes = new TextEncoder().encode(decodeDataUriComponent(withoutTrailingFragment(payload)));
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
 }
 

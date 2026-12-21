@@ -539,6 +539,67 @@ describe("scoped settings writes", () => {
       });
     });
 
+    it("keeps a state another client restores once its own saves have come back", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const host = saving(copy);
+      const write = createScopedSettingsWriter(() => copy);
+      const edit = async (patch: ServerSettingsPatch) => {
+        await write(
+          [environment("Server", { settings: copy })],
+          (current) => planScopedSettingsPatch(checkout, current, patch),
+          host.persistServer,
+          vi.fn(),
+        );
+        copy = host.stored();
+      };
+      await edit({ defaultAutoPull: true });
+      const restored = host.stored().projectSettingsOverrides[projectId]!;
+      await edit({ removeAgentCreditsOnMerge: true });
+      // Another client restores the first save's override, and its push reaches this client.
+      await host.persistServer({
+        input: { patch: { projectSettingsOverrides: { [projectId]: restored } } },
+      });
+      copy = host.stored();
+      await edit({ defaultThreadEnvMode: "worktree" });
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        defaultAutoPull: true,
+        defaultThreadEnvMode: "worktree",
+      });
+    });
+
+    it("keeps later saves when a repeated response's first echo arrives", async () => {
+      let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
+      const host = saving(copy);
+      const write = createScopedSettingsWriter(() => copy);
+      const edit = (patch: ServerSettingsPatch) =>
+        write(
+          [environment("Server", { settings: copy })],
+          (current) => planScopedSettingsPatch(checkout, current, patch),
+          host.persistServer,
+          vi.fn(),
+        );
+      const responses = async () =>
+        Promise.all(
+          host.persistServer.mock.results.map(async (result) => (await result.value).value),
+        );
+      await edit({ defaultAutoPull: true });
+      await edit({ defaultAutoPull: false });
+      await edit({ defaultAutoPull: true });
+      const [first, second] = await responses();
+      copy = first!;
+      await edit({ removeAgentCreditsOnMerge: true });
+      // The same copy is still current for the next edit.
+      await edit({ enableAgentBrowserAccess: true });
+      copy = second!;
+      await edit({ defaultThreadEnvMode: "worktree" });
+      expect(host.stored().projectSettingsOverrides[projectId]).toEqual({
+        defaultAutoPull: true,
+        removeAgentCreditsOnMerge: true,
+        enableAgentBrowserAccess: true,
+        defaultThreadEnvMode: "worktree",
+      });
+    });
+
     it("plans from a copy that changed after the last save, and saves again after a failure", async () => {
       let copy: ServerSettings = DEFAULT_SERVER_SETTINGS;
       const host = saving(copy);

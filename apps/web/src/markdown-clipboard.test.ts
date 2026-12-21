@@ -193,6 +193,7 @@ describe("serializeRenderedMarkdownFragment", () => {
 
   it.each([
     String.raw`see C:\me\.t3\shot.png`,
+    String.raw`edit C:\proj\pkg\__init__.py and C:/temp/**bold**.txt`,
     "a*word*b and a_word_b; ~~literal~~ and ~single~",
     "- item\n+ item\n* item",
     "a | b\n---|---",
@@ -286,21 +287,23 @@ describe("serializeRenderedMarkdownFragment", () => {
     );
   });
 
-  it.each([["array[index]", "https://example.com"] as const])(
-    "keeps the link label and destination: %s",
-    (label, href) => {
-      const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
-      const container = new FakeElement("DIV").append(anchor);
-      const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
-      expect(
-        paragraph.children.map((child) =>
-          child.type === "element"
-            ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
-            : [child.type, textOf(child)],
-        ),
-      ).toEqual([["a", href, label]]);
-    },
-  );
+  it.each([
+    ["array[index]", "https://example.com"],
+    [String.raw`C:\work\[id]\page.tsx`, "https://example.com"],
+    ["C:/work/a]b", "https://example.com"],
+    ["C:]", "https://example.com"],
+  ] as const)("keeps the link label and destination: %s", (label, href) => {
+    const anchor = new FakeElement("A", [], { href }).append(new FakeText(label));
+    const container = new FakeElement("DIV").append(anchor);
+    const paragraph = readUserBack(serializeRenderedMarkdownFragment(asNode(container)));
+    expect(
+      paragraph.children.map((child) =>
+        child.type === "element"
+          ? [child.tagName, decodeURI(String(child.properties.href)), textOf(child)]
+          : [child.type, textOf(child)],
+      ),
+    ).toEqual([["a", href, label]]);
+  });
 
   it("copies a command and the prose after it as shown, without code fences", () => {
     const container = new FakeElement("DIV").append(

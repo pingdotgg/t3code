@@ -80,6 +80,7 @@ import {
   isQueuedThreadCreationSendable,
   resolveThreadOutboxDeliveryAction,
   resolveThreadOutboxDispatchStep,
+  resolveThreadOutboxFailureAction,
   resolveQueuedThreadSettings,
   shouldRetryThreadOutboxDelivery,
   type QueuedThreadMessage,
@@ -652,6 +653,21 @@ describe("thread outbox", () => {
         }),
       ),
     ).toBe(false);
+  });
+
+  it("does not resend a settings change the server already rejected", () => {
+    // A rejected command ID is answered from its receipt forever, so retrying it never succeeds.
+    const rejected = new OrchestrationDispatchCommandError({
+      message:
+        "Command message-1:runtime-mode was previously rejected: Failed to dispatch orchestration command thread.runtime-mode.set (message-1:runtime-mode).",
+    });
+    expect(
+      resolveThreadOutboxFailureAction({
+        stage: "settings-sync",
+        error: rejected,
+        interrupted: false,
+      }),
+    ).toBe("restore");
   });
 
   it("retries every in-flight transport failure by tag, not by message text", () => {

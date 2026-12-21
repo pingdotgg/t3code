@@ -1,14 +1,17 @@
 import { eastAsianWidth } from "get-east-asian-width";
 
-/** Server/client folds must agree: only the last LIVE_LINES are cursor-addressable, with no wrapping.
- * SGR resets at line boundaries for safe tail cuts; unfinished escapes carry through pending. */
-export interface TerminalOutputState {
-  /** Fixed lines followed by the live window; contains only SGR escapes. */
-  readonly text: string;
+export interface TerminalOutputScreenState {
   readonly truncated: boolean;
   /** An unfinished escape sequence or high surrogate awaiting the next chunk. */
   readonly pending: string;
   readonly screen: TerminalScreen;
+}
+
+/** Server/client folds must agree: only the last LIVE_LINES are cursor-addressable, with no wrapping.
+ * SGR resets at line boundaries for safe tail cuts; unfinished escapes carry through pending. */
+export interface TerminalOutputState extends TerminalOutputScreenState {
+  /** Fixed lines followed by the live window; contains only SGR escapes. */
+  readonly text: string;
 }
 
 /** Canonical SGR parameters; empty means default style. */
@@ -30,11 +33,15 @@ interface TerminalScreen {
   readonly saved: { readonly row: number; readonly col: number; readonly pen?: string } | null;
 }
 
-export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
-  text: "",
+export const EMPTY_TERMINAL_OUTPUT_SCREEN: TerminalOutputScreenState = {
   truncated: false,
   pending: "",
   screen: { settled: ["", ""], lines: [[]], row: 0, col: 0, pen: "", saved: null },
+};
+
+export const EMPTY_TERMINAL_OUTPUT: TerminalOutputState = {
+  ...EMPTY_TERMINAL_OUTPUT_SCREEN,
+  text: "",
 };
 
 /** Default command tail, in UTF-16 code units. */
@@ -279,6 +286,25 @@ function serializeLine(line: Line): string {
     out += run.text;
   }
   return current === "" ? out : out + sgr("");
+}
+
+const serializedLineLengths = new WeakMap<Line, number>();
+
+function serializedLineLength(line: Line): number {
+  const cached = serializedLineLengths.get(line);
+  if (cached !== undefined) return cached;
+  let length = 0;
+  let current = "";
+  for (const run of line) {
+    if (run.pen !== current) {
+      length += sgr(run.pen).length;
+      current = run.pen;
+    }
+    length += run.text.length;
+  }
+  if (current !== "") length += sgr("").length;
+  serializedLineLengths.set(line, length);
+  return length;
 }
 
 interface Attributes {
@@ -819,11 +845,11 @@ function terminalOutputTailParts(
   return { parts: [terminalOutputTail(parts.join(""), maxChars).text], truncated: true };
 }
 
-export function appendTerminalOutput(
-  state: TerminalOutputState,
+export function appendTerminalOutputScreen(
+  state: TerminalOutputScreenState,
   chunk: string,
   maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
-): TerminalOutputState {
+): TerminalOutputScreenState {
   const input = state.pending + chunk;
   if (input.length === 0) return state;
   const terminal = new Terminal(state.screen, maxChars);
@@ -856,11 +882,21 @@ export function appendTerminalOutput(
   }
   if (terminal.dropped) truncated = true;
   const settled = terminalOutputTailParts([terminal.settledHead, terminal.settledTail], maxChars);
-  const window = terminal.lines.map(serializeLine).join("\n");
-  const tail = terminalOutputTailParts([...settled.parts, window], maxChars);
+  if (settled.truncated) truncated = true;
+  if (!truncated) {
+    let total = 0;
+    for (const part of settled.parts) total += part.length;
+    if (terminal.lines.length > 1) total += terminal.lines.length - 1;
+    for (const line of terminal.lines) {
+      total += serializedLineLength(line);
+      if (total > maxChars) {
+        truncated = true;
+        break;
+      }
+    }
+  }
   return {
-    text: tail.parts.reduce((text, part) => text + part, ""),
-    truncated: truncated || settled.truncated || tail.truncated,
+    truncated,
     pending,
     screen: {
       settled: [settled.parts[0], settled.parts[1] ?? ""],
@@ -873,8 +909,40 @@ export function appendTerminalOutput(
   };
 }
 
+export function formatTerminalOutput(
+  state: TerminalOutputScreenState,
+  maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
+): { readonly text: string; readonly truncated: boolean } {
+  const window = state.screen.lines.map(serializeLine).join("\n");
+  const tail = terminalOutputTailParts(
+    state.screen.settled[1] === ""
+      ? [state.screen.settled[0], window]
+      : [state.screen.settled[0], state.screen.settled[1], window],
+    maxChars,
+  );
+  return {
+    text: tail.parts.reduce((text, part) => text + part, ""),
+    truncated: state.truncated || tail.truncated,
+  };
+}
+
+export function appendTerminalOutput(
+  state: TerminalOutputState,
+  chunk: string,
+  maxChars: number = TERMINAL_OUTPUT_TAIL_CHARS,
+): TerminalOutputState {
+  if (state.pending.length === 0 && chunk.length === 0) return state;
+  const next = appendTerminalOutputScreen(state, chunk, maxChars);
+  const formatted = formatTerminalOutput(next, maxChars);
+  return {
+    ...next,
+    text: formatted.text,
+    truncated: formatted.truncated,
+  };
+}
+
 /** Rebuilds state from empty, including cursor/style/pending escapes, so later raw chunks fold identically. */
-export function terminalOutputResumeText(state: TerminalOutputState): string {
+export function terminalOutputResumeText(state: TerminalOutputScreenState): string {
   const { screen } = state;
   const lastRow = screen.lines.length - 1;
   // A full live window can hide retained scrollback from the display tail until the next redraw.

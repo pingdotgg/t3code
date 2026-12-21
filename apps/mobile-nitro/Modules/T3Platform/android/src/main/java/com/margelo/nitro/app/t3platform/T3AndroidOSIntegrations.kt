@@ -75,6 +75,11 @@ internal object T3AndroidWidgetStore {
     }
   }
 
+  fun hasInstalledWidget(context: Context, kind: String): Boolean {
+    val provider = providerComponent(context, kind) ?: return false
+    return AppWidgetManager.getInstance(context).getAppWidgetIds(provider).isNotEmpty()
+  }
+
   fun scheduleExpiries(context: Context, kind: String, deadlines: LongArray) {
     val now = System.currentTimeMillis()
     val pending = deadlines.filter { it > now }.distinct().sorted()

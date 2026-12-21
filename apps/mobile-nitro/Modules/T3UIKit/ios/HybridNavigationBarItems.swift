@@ -716,9 +716,9 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   }
 
   /// Places compose per device posture, matching apps/mobile:
-  /// - Duo folded: Chats root's trailing bar (UIKit lifts it into the vertical rail); never on pushed threads.
-  /// - Duo unfolded (landscape & portrait): detail column's trailing bar (Thread & empty detail); never in sidebar.
-  /// - iPad Split View: detail column's leading bar beside the sidebar toggle.
+  /// - Duo folded: workspace tab roots' trailing bar (UIKit lifts it into the vertical rail); never on pushed screens.
+  /// - Duo unfolded (landscape & portrait): detail column's trailing bar (Thread & empty detail) and full-width tab roots (Usage); never in sidebar.
+  /// - iPad Split View: detail column's leading bar beside the sidebar toggle, and full-width tab roots' trailing bar (Usage) when floating compose is hidden.
   private func applyCompose(
     _ item: UINavigationItem, controller: UIViewController,
     columnInfo: (split: UISplitViewController, column: SplitColumnKind)?,
@@ -726,6 +726,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
   ) {
     let isRootOfColumn = controller.navigationController?.viewControllers.first === controller
     let isUnfoldedDuo = posture == "duo-unfolded-landscape" || posture == "duo-unfolded-portrait"
+    let isFullWidthWorkspaceRoot = columnInfo == nil && isRootOfColumn
     let wantsTrailingCompose =
       railCompose
       && WorkspaceComposeAction.action != nil
@@ -733,9 +734,10 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
       && !isPresentedModal
       && ((posture == "duo-folded" && isRootOfColumn)
         || (isUnfoldedDuo
-          && columnInfo?.column == .secondary
-          && columnInfo?.split.isCollapsed == false
-          && isRootOfColumn))
+          && isRootOfColumn
+          && (columnInfo == nil
+            || (columnInfo?.column == .secondary && columnInfo?.split.isCollapsed == false)))
+        || (posture == "pad" && isFullWidthWorkspaceRoot && !ComposeTab.showsFloatingCompose))
     let withoutRight = (item.rightBarButtonItems ?? []).filter { $0 !== composeButton }
     if wantsTrailingCompose, let action = WorkspaceComposeAction.action {
       let button =
@@ -907,6 +909,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating {
     search.obscuresBackgroundDuringPresentation = false
     search.hidesNavigationBarDuringPresentation = false
     search.searchBar.autocapitalizationType = .none
+    SearchFieldTint.track(search.searchBar)
     search.searchResultsUpdater = self
     searchController = search
     return search

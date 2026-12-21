@@ -73,6 +73,13 @@ private constructor(
       editor.reapplyCurrentChips()
     }
 
+  override var fontAsset: String = ""
+    set(value) {
+      if (field == value) return
+      field = value
+      editor.typeface = loadFontAsset(editor.context, value) ?: Typeface.DEFAULT
+    }
+
   override var lineHeight: Double = 22.0
   override var contentInsetVertical: Double = 0.0
     set(value) {
@@ -132,6 +139,8 @@ private constructor(
   private var onChipPress: Callback<(source: String, start: Double, end: Double) -> Unit>? = null
   private var onContentSizeChange: Callback<(width: Double, height: Double, viewWidth: Double) -> Unit>? = null
   private var lastHeight = -1.0
+  private var lastLineWidth = -1.0
+  private var lastViewWidth = -1.0
 
   init {
     nativeState.bind(this)
@@ -211,9 +220,19 @@ private constructor(
     val density = editor.resources.displayMetrics.density
     val height = layout.height / density.toDouble()
     val singleLineWidth = if (layout.lineCount <= 1) layout.getLineWidth(0) / density.toDouble() else 0.0
-    if (abs(height - lastHeight) < 0.5) return
+    val viewWidth = editor.width / density.toDouble()
+    // The width decides when an expanded draft fits inline again, so it reports on its own.
+    if (
+      abs(height - lastHeight) < 0.5 &&
+        abs(singleLineWidth - lastLineWidth) < 0.5 &&
+        abs(viewWidth - lastViewWidth) < 0.5
+    ) {
+      return
+    }
     lastHeight = height
-    onContentSizeChange?.callAndForget(singleLineWidth, height, editor.width / density.toDouble())
+    lastLineWidth = singleLineWidth
+    lastViewWidth = viewWidth
+    onContentSizeChange?.callAndForget(singleLineWidth, height, viewWidth)
   }
 
   override fun setDocument(state: ComposerEditorState, chips: Array<ComposerChip>) {

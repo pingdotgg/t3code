@@ -1,9 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { afterEach, assert, describe, expect, it } from "@effect/vitest";
+import { assert, describe, expect, it } from "@effect/vitest";
 import type * as NodeOS from "node:os";
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -24,16 +26,43 @@ const host = vi.hoisted(() => ({
   load: 0,
   disk: { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 },
   worktreesDisk: null as { bavail: number; blocks: number; bsize: number } | null,
+  disksByPath: {} as Record<string, { bavail: number; blocks: number; bsize: number }>,
+  hungStatfsPaths: new Set<string>(),
+  deferredStatfs: new Map<string, () => void>(),
+  onStatfsStart: null as ((path: string) => void) | null,
+  realPaths: {} as Record<string, string | null>,
+  hangRealPath: false,
+  realpathCalls: 0,
   hangStatfs: false,
   statfsCalls: 0,
 }));
 vi.mock("node:fs/promises", async (importOriginal) => ({
   ...(await importOriginal<object>()),
+  realpath: (path: string) => {
+    host.realpathCalls++;
+    if (host.hangRealPath) return new Promise(() => {});
+    if (Object.hasOwn(host.realPaths, path)) {
+      const resolved = host.realPaths[path];
+      return resolved === null
+        ? Promise.reject(Object.assign(new Error("ENOENT"), { code: "ENOENT" }))
+        : Promise.resolve(resolved);
+    }
+    return Promise.resolve(path);
+  },
   statfs: (path: string) => {
     host.statfsCalls++;
-    if (host.hangStatfs) return new Promise(() => {});
-    const disk = path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk;
-    return Promise.resolve({ ...disk });
+    host.onStatfsStart?.(path);
+    if (host.hangStatfs || host.hungStatfsPaths.has(path)) return new Promise(() => {});
+    const exact = host.disksByPath[path];
+    const resolved = exact
+      ? { ...exact }
+      : { ...(path.endsWith("/worktrees") && host.worktreesDisk ? host.worktreesDisk : host.disk) };
+    if (host.deferredStatfs.has(path)) {
+      return new Promise<typeof resolved>((resolve) => {
+        host.deferredStatfs.set(path, () => resolve(resolved));
+      });
+    }
+    return Promise.resolve(resolved);
   },
 }));
 vi.mock("node:os", async (importOriginal) => {
@@ -62,13 +91,16 @@ const setup = (busy = 0) => {
   host.load = 0;
   host.disk = { bavail: 512 * 1024 * 1024, blocks: 1024 * 1024 * 1024, bsize: 512 };
   host.worktreesDisk = null;
+  host.disksByPath = {};
+  host.hungStatfsPaths = new Set();
+  host.deferredStatfs = new Map();
+  host.onStatfsStart = null;
+  host.realPaths = {};
+  host.hangRealPath = false;
+  host.realpathCalls = 0;
   host.hangStatfs = false;
   host.statfsCalls = 0;
 };
-
-afterEach(() => {
-  host.hangStatfs = false;
-});
 
 const layerConfig = Config.layerTest(process.cwd(), { prefix: "host-resources-" }).pipe(
   Layer.provide(NodeServices.layer),
@@ -171,6 +203,31 @@ describe("HostResources.layer", () => {
     ),
   );
 
+  it.effect("keeps host memory when agents run in a slice outside the server's capped cgroup", () =>
+    Effect.gen(function* () {
+      setup();
+      const snapshot = yield* read;
+
+      // memory.max caps only the server; agents use the host's memory beside it.
+      assert.strictEqual(snapshot.totalMemoryBytes, 4 * GiB);
+      assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          [`${cgroup}/memory.max`]: [`${GiB}\n`],
+        }).pipe(
+          Layer.provide(
+            Layer.succeed(AgentScope.AgentScope, {
+              ...AgentScope.AgentScope.defaultValue(),
+              controlGroups: Effect.succeed({ slice: "/t3-agents.slice", scopes: [] }),
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
   it.effect("keeps host values when the cgroup has no limits", () =>
     Effect.gen(function* () {
       setup(0.25);
@@ -181,6 +238,259 @@ describe("HostResources.layer", () => {
       assert.strictEqual(snapshot.availableMemoryBytes, 2 * GiB);
     }).pipe(Effect.provide(linuxHost(unlimitedCgroup))),
   );
+
+  it.effect("reports deduplicated local storage disks sorted with symlinked T3 storage first", () =>
+    Effect.gen(function* () {
+      setup();
+      const config = yield* Config.ServerConfig;
+      const workDisk = { bavail: 750 * 1024 * 1024, blocks: 1500 * 1024 * 1024, bsize: 1024 };
+      host.disksByPath = {
+        "/": { bavail: 20 * 1024 * 1024, blocks: 100 * 1024 * 1024, bsize: 1024 },
+        "/work": workDisk,
+        [config.baseDir]: workDisk,
+        "/run/media/theo/Backup": {
+          bavail: 1000 * 1024 * 1024,
+          blocks: 2000 * 1024 * 1024,
+          bsize: 1024,
+        },
+      };
+      host.realPaths = {
+        [config.baseDir]: "/work/.t3",
+        [config.worktreesDir]: "/work/.t3/worktrees",
+      };
+      const mountInfo = [
+        "34 48 0:30 / /run rw,nosuid,nodev - tmpfs tmpfs rw",
+        "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
+        "54 48 259:2 / /boot rw,relatime - ext4 /dev/nvme0n1p2 rw",
+        "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/vg-work rw",
+        "410 48 259:3 / /run/media/theo/Backup rw,noatime - exfat /dev/nvme1n1p1 rw",
+      ].join("\n");
+
+      const snapshot = yield* read.pipe(
+        Effect.provide(linuxHost({ ...unlimitedCgroup, "/proc/self/mountinfo": [mountInfo] })),
+      );
+
+      expect(snapshot.disks).toEqual([
+        { mount: "/work", freeBytes: 750 * GiB, totalBytes: 1500 * GiB, isT3Storage: true },
+        { mount: "/run/media/theo/Backup", freeBytes: 1000 * GiB, totalBytes: 2000 * GiB },
+        { mount: "/", freeBytes: 20 * GiB, totalBytes: 100 * GiB },
+      ]);
+    }).pipe(Effect.provide(layerConfig)),
+  );
+
+  it.effect("bounds total in-flight native FS probes when realpath and statfs stall", () =>
+    Effect.gen(function* () {
+      setup();
+      host.hangRealPath = true;
+      host.hangStatfs = true;
+      const hostResources = yield* HostResources.HostResources;
+      const first = yield* Effect.forkChild(hostResources.read);
+      yield* TestClock.adjust("200 millis");
+      yield* TestClock.adjust("3 seconds");
+      const snapshot = yield* Fiber.join(first);
+      expect(snapshot.cpuCount).toBe(8);
+      // Primary T3 paths (2) + optional discovery (1) stay strictly below libuv's 4-worker default.
+      expect(host.statfsCalls).toBe(3);
+      expect(host.realpathCalls + host.statfsCalls).toBeLessThanOrEqual(3);
+      yield* TestClock.adjust("6 seconds");
+      const second = yield* Effect.forkChild(hostResources.read);
+      yield* TestClock.adjust("200 millis");
+      yield* Fiber.join(second);
+      expect(host.statfsCalls).toBe(3);
+      expect(host.realpathCalls + host.statfsCalls).toBeLessThanOrEqual(3);
+    }).pipe(
+      Effect.ensuring(Effect.sync(setup)),
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/self/mountinfo": ["48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("keeps T3 pressure readable while discovery mounts are pending or stalled", () =>
+    Effect.gen(function* () {
+      setup();
+      host.worktreesDisk = { bavail: 4 * 1024 * 1024, blocks: 2048 * 1024 * 1024, bsize: 512 };
+      host.deferredStatfs.set("/", () => {});
+      host.hungStatfsPaths = new Set(["/mnt/stalled-1", "/mnt/stalled-2"]);
+      const rootStarted = yield* Deferred.make<void>();
+      const stalledStarted = yield* Deferred.make<void>();
+      host.onStatfsStart = (path) => {
+        if (path === "/") Deferred.doneUnsafe(rootStarted, Exit.void);
+        if (path === "/mnt/stalled-1") Deferred.doneUnsafe(stalledStarted, Exit.void);
+      };
+      const hostResources = yield* HostResources.HostResources;
+      const sampleFiber = yield* Effect.forkChild(hostResources.read);
+      yield* TestClock.adjust("200 millis");
+      yield* Deferred.await(rootStarted);
+      // Even while discovery is actively probing `/`, primary slots stay reserved for `readPressure`.
+      const overlappingPressure = yield* hostResources.readPressure;
+      expect(overlappingPressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
+      host.deferredStatfs.get("/")?.();
+      yield* Deferred.await(stalledStarted);
+      yield* TestClock.adjust("2 seconds");
+      const snapshot = yield* Fiber.join(sampleFiber);
+      expect(snapshot.diskFreeBytes).toBe(2 * GiB);
+      expect(snapshot.disks).toEqual([
+        { mount: "/", freeBytes: 256 * GiB, totalBytes: 512 * GiB, isT3Storage: true },
+      ]);
+      const pressure = yield* hostResources.readPressure;
+      expect(pressure).toMatchObject({ disk: "severe", diskFreeBytes: 2 * GiB });
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/self/mountinfo": [
+            [
+              "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
+              "50 48 259:1 / /mnt/stalled-1 rw,relatime - ext4 /dev/nvme1n1p1 rw",
+              "51 48 259:2 / /mnt/stalled-2 rw,relatime - ext4 /dev/nvme2n1p1 rw",
+            ].join("\n"),
+          ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("bounds total optional disk probing to one shared deadline across slow mounts", () =>
+    Effect.gen(function* () {
+      setup();
+      const slowMounts = Array.from({ length: 8 }, (_, index) => `/mnt/slow-${index + 1}`);
+      for (const mount of slowMounts) host.deferredStatfs.set(mount, () => {});
+      const started1 = yield* Deferred.make<void>();
+      const started2 = yield* Deferred.make<void>();
+      const started3 = yield* Deferred.make<void>();
+      host.onStatfsStart = (path) => {
+        if (path === "/mnt/slow-1") Deferred.doneUnsafe(started1, Exit.void);
+        if (path === "/mnt/slow-2") Deferred.doneUnsafe(started2, Exit.void);
+        if (path === "/mnt/slow-3") Deferred.doneUnsafe(started3, Exit.void);
+      };
+      const hostResources = yield* HostResources.HostResources;
+      const fiber = yield* Effect.forkChild(hostResources.read);
+      yield* TestClock.adjust("200 millis");
+      yield* Deferred.await(started1);
+      yield* TestClock.adjust("700 millis");
+      host.deferredStatfs.get("/mnt/slow-1")?.();
+      yield* Deferred.await(started2);
+      yield* TestClock.adjust("700 millis");
+      host.deferredStatfs.get("/mnt/slow-2")?.();
+      yield* Deferred.await(started3);
+      yield* TestClock.adjust("100 millis");
+      const snapshot = yield* Fiber.join(fiber);
+      host.deferredStatfs.get("/mnt/slow-3")?.();
+      expect(snapshot.cpuCount).toBe(8);
+      expect(snapshot.disks?.map((disk) => disk.mount)).toEqual([
+        "/",
+        "/mnt/slow-1",
+        "/mnt/slow-2",
+      ]);
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          ...unlimitedCgroup,
+          "/proc/self/mountinfo": [
+            [
+              "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/vg-root rw",
+              ...Array.from(
+                { length: 8 },
+                (_, index) =>
+                  `${50 + index} 48 259:${index + 1} / /mnt/slow-${index + 1} rw,relatime - ext4 /dev/nvme${index + 1}n1p1 rw`,
+              ),
+            ].join("\n"),
+          ],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("runs Windows PowerShell by absolute system path when discovering fixed drives", () =>
+    Effect.gen(function* () {
+      setup();
+      const commands: Array<string> = [];
+      const winLayer = HostResources.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            FileSystem.layerNoop({}),
+            Layer.succeed(HostProcess.Platform, "win32"),
+            Layer.succeed(HostProcess.Environment, { SystemRoot: "D:\\WinSys" }),
+            NativeTelemetryClient.layerTest(),
+            layerConfig,
+            Layer.succeed(
+              ChildProcessSpawner.ChildProcessSpawner,
+              ChildProcessSpawner.make((command) => {
+                if (command._tag === "StandardCommand") commands.push(command.command);
+                return Effect.fail(
+                  PlatformError.systemError({
+                    _tag: "NotFound",
+                    module: "ChildProcess",
+                    method: "spawn",
+                  }),
+                );
+              }),
+            ),
+          ),
+        ),
+      );
+      yield* read.pipe(Effect.provide(winLayer));
+      expect(commands).toEqual([
+        String.raw`D:\WinSys\System32\WindowsPowerShell\v1.0\powershell.exe`,
+      ]);
+    }),
+  );
+});
+
+describe("host mount parsers", () => {
+  it("parses Linux mountinfo, filtering pseudo/boot/loop mounts and deduplicating bind, btrfs, and WSL mounts", () => {
+    const mountInfo = [
+      "34 48 0:30 / /run rw,nosuid - tmpfs tmpfs rw",
+      "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/ubuntu--vg-root rw",
+      "54 48 259:2 / /boot rw,relatime - ext4 /dev/nvme0n1p2 rw",
+      "60 48 7:0 / /snap/core/1 ro,nodev - squashfs /dev/loop0 ro",
+      "62 48 8:16 / /mnt/readonly ro,relatime - ext4 /dev/sdb1 ro",
+      "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
+      "395 48 252:4 /.t3 /home/theo/.t3 rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
+      "410 48 0:45 / /run/media/theo/My\\040Drive rw,relatime - exfat /dev/sdc1 rw",
+      "420 48 0:51 /@ /mnt/btrfs rw,relatime - btrfs /dev/nvme1n1p1 rw",
+      "421 48 0:52 /@home /mnt/btrfs/home rw,relatime - btrfs /dev/nvme1n1p1 rw",
+      "430 48 0:60 / /tank/projects rw,noatime - zfs tank/projects rw",
+      "440 48 0:70 / /mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
+      "441 48 0:70 /Users /mnt/win-users rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
+    ].join("\n");
+
+    expect(
+      HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.t3", "/home/theo/.t3/worktrees"]),
+    ).toEqual([
+      { mount: "/", isT3Storage: false },
+      { mount: "/work", isT3Storage: true },
+      { mount: "/run/media/theo/My Drive", isT3Storage: false },
+      { mount: "/mnt/btrfs", isT3Storage: false },
+      { mount: "/mnt/c", isT3Storage: false },
+    ]);
+  });
+
+  it("parses macOS mount output, collapsing APFS containers and ignoring nobrowse/network mounts", () => {
+    const mountOutput = [
+      "/dev/disk3s1s1 on / (apfs, sealed, local, read-only, journaled)",
+      "devfs on /dev (devfs, local, nobrowse)",
+      "/dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse, protect, root data)",
+      "/dev/disk3s7 on /Volumes/SharedPool (apfs, local, journaled)",
+      "/dev/disk5s1 on /Volumes/Samsung T7 (apfs, local, nodev, nosuid, journaled)",
+      "/dev/disk7s1 on /Volumes/Firefox (apfs, local, nodev, nosuid, read-only, noowners)",
+      "//user@nas/share on /Volumes/NAS (smbfs, nodev, nosuid, mounted by user)",
+    ].join("\n");
+
+    expect(
+      HostResources.parseDarwinMounts(mountOutput, [
+        "/System/Volumes/Data/Users/theo/.t3",
+        "/Volumes/Samsung T7/worktrees",
+      ]),
+    ).toEqual([
+      { mount: "/", isT3Storage: true },
+      { mount: "/Volumes/Samsung T7", label: "Samsung T7", isT3Storage: true },
+    ]);
+  });
 });
 
 const quiet: HostResources.PressureSample = {

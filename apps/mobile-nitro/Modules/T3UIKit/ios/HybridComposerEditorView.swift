@@ -19,6 +19,7 @@ final class HybridComposerEditorView: HybridComposerEditorViewSpec {
   var textColor = "" { didSet { view.setTextColor(cssColor(textColor)) } }
   var placeholderColor = "" { didSet { view.setPlaceholderColor(cssColor(placeholderColor)) } }
   var fontSize: Double = 17 { didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) } }
+  var fontAsset: String = ""
   var lineHeight: Double = 22 {
     didSet { view.setTypography(size: fontSize, lineHeight: lineHeight) }
   }

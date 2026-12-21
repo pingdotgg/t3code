@@ -3,6 +3,8 @@ import { describe, expect, it } from "@effect/vitest";
 import { PgDialect } from "drizzle-orm/pg-core";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as RelayDb from "../db.ts";
 import { relayEnvironmentCredentials } from "../persistence/schema.ts";
@@ -140,4 +142,49 @@ describe("EnvironmentCredentials", () => {
       );
     },
   );
+
+  it.effect("caches rejections for minutes and acceptances for 30 seconds", () => {
+    const lookups: Array<string> = [];
+    let valid = true;
+    const fakeDb = {
+      select: () => ({
+        from: () => ({
+          where: () => ({
+            limit: () => {
+              lookups.push(valid ? "valid" : "rejected");
+              return Effect.succeed(
+                valid
+                  ? [{ credentialId: "c1", environmentId: "env-1", environmentPublicKey: "key" }]
+                  : [],
+              );
+            },
+          }),
+        }),
+      }),
+    } as unknown as RelayDb.RelayDb["Service"];
+
+    return Effect.gen(function* () {
+      EnvironmentCredentials.__resetCredentialCachesForTest();
+      const credentials = yield* EnvironmentCredentials.EnvironmentCredentials;
+
+      yield* credentials.authenticate("t3env_live");
+      yield* credentials.authenticate("t3env_live");
+      valid = false;
+      expect(Option.isSome(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      yield* TestClock.adjust("31 seconds");
+      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
+      valid = true;
+      yield* TestClock.adjust("5 minutes");
+      expect(Option.isNone(yield* credentials.authenticate("t3env_live"))).toBe(true);
+
+      expect(lookups).toEqual(["valid", "rejected"]);
+    }).pipe(
+      Effect.provide(
+        EnvironmentCredentials.layer.pipe(
+          Layer.provide(NodeCryptoLayer.layer),
+          Layer.provide(Layer.succeed(RelayDb.RelayDb, fakeDb)),
+        ),
+      ),
+    );
+  });
 });

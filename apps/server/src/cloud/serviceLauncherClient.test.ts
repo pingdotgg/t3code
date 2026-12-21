@@ -6,6 +6,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
 import {
   SERVICE_LAUNCHER_CONTEXT_ENV,
@@ -66,12 +67,19 @@ it.effect.each([3])(
       const baseDir = path.join(root, ".t3");
       const exe = (version: string) => path.join(baseDir, "runtime/versions", version, "t3");
       const installed = path.join(root, ".local/bin/t3");
-      for (const file of [exe("1.0.0"), exe("1.1.0")]) {
+      const recordedLauncher = path.join(root, "custom/bin/t3");
+      for (const version of ["1.0.0", "1.1.0"]) {
+        const file = exe(version);
         yield* fs.makeDirectory(path.dirname(file), { recursive: true });
-        yield* fs.writeFileString(file, "");
+        yield* fs.writeFileString(file, `#!/bin/sh\necho '${version}'\n`, { mode: 0o755 });
       }
       yield* fs.makeDirectory(path.dirname(installed), { recursive: true });
       yield* fs.symlink(exe("1.0.0"), installed);
+      yield* fs.makeDirectory(path.dirname(recordedLauncher), { recursive: true });
+      yield* fs.writeFileString(recordedLauncher, posixLauncherScript(exe("1.0.0")), {
+        mode: 0o755,
+      });
+      yield* fs.writeFileString(path.join(baseDir, "runtime/launchers"), `${recordedLauncher}\n`);
 
       const pending = {
         id: "update-1",
@@ -130,6 +138,9 @@ it.effect.each([3])(
       host.emit({ type: "committed", updateId: committed.id });
       expect(yield* Fiber.join(prepared)).toEqual(committed);
       assert.equal(yield* fs.readFileString(installed), posixLauncherScript(exe("1.1.0")));
+      const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+      const version = yield* spawner.string(ChildProcess.make(recordedLauncher, ["--version"]));
+      expect(version.trim()).toBe("1.1.0");
 
       // A later start replays the stored outcome; user pins made since then stay put.
       yield* fs.remove(installed);

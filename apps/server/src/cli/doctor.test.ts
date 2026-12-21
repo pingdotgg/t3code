@@ -165,3 +165,59 @@ it.effect(
       assert.deepEqual(calls, ["pause", "resume"]);
     }).pipe(Effect.provide(layerHost)),
 );
+
+it.effect(
+  "--fix refuses to reclaim before pausing the service when free disk space is insufficient",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const stateDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-doctor-space-" });
+      const calls: string[] = [];
+      const hugeLiveBytes = 1024 ** 5;
+      const refused = yield* runDoctor(
+        {
+          dbPath: path.join(stateDir, "statev2.sqlite"),
+          serverRuntimeStatePath: path.join(stateDir, "server-runtime.json"),
+        },
+        { fix: true, dryRun: false, interactive: false },
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.mock(BootService.BootService)({
+              withStopped: (operation) =>
+                Effect.sync(() => calls.push("pause")).pipe(
+                  Effect.andThen(operation),
+                  Effect.ensuring(Effect.sync(() => calls.push("resume"))),
+                ),
+            }),
+            Layer.succeed(DatabaseMaintenance, {
+              inspect: () =>
+                Effect.succeed({
+                  databaseBytes: hugeLiveBytes,
+                  reclaimableBytes: 0,
+                  incrementalVacuumEnabled: false,
+                  legacyDatabaseBytes: null,
+                  legacyOnlyRecords: null,
+                }),
+              compact: () =>
+                Effect.sync(() => {
+                  calls.push("compact");
+                  return {
+                    beforeBytes: hugeLiveBytes,
+                    afterBytes: hugeLiveBytes,
+                    deletedEventCount: 0,
+                    deletedReceiptCount: 0,
+                  };
+                }),
+              removeLegacyDatabase: () => Effect.void,
+            }),
+          ),
+        ),
+        Effect.flip,
+      );
+      assert.equal(refused._tag, "DatabaseInsufficientSpaceError");
+      assert.include(refused.message, "of free disk space in ");
+      assert.deepEqual(calls, []);
+    }).pipe(Effect.provide(layerHost)),
+);

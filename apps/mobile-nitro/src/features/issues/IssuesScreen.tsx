@@ -505,6 +505,7 @@ export function IssuesScreen() {
       <View layout={{ flex: 1 }} style={{ background: inSidebar ? theme.drawer : theme.screen }}>
         <NavigationBar
           title={forgeTitle}
+          railCompose
           search={{
             debounceMs: 300,
             placeholder: m(msg("Search issues")),

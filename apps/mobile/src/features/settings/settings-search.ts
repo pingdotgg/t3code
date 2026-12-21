@@ -141,6 +141,10 @@ const SETTINGS_SEARCH_TERMS = {
     msg({ context: "settings search keyword" })`queue`,
     msg({ context: "settings search keyword" })`steer`,
     msg({ context: "settings search keyword" })`while the agent is running`,
+    msg({ context: "settings search keyword" })`haptics`,
+    msg({ context: "settings search keyword" })`streaming haptics`,
+    msg({ context: "settings search keyword" })`vibration`,
+    msg({ context: "settings search keyword" })`vibrate`,
   ],
   SettingsArchive: [
     msg({ context: "settings search keyword" })`archive`,
@@ -177,6 +181,9 @@ const SETTINGS_SEARCH_TERMS = {
   ],
   SettingsLabs: [
     msg({ context: "settings search keyword" })`beta`,
+    msg({ context: "settings search keyword" })`boring sidebar`,
+    msg({ context: "settings search keyword" })`group by project`,
+    msg({ context: "settings search keyword" })`project folders`,
     msg({ context: "settings search keyword" })`linked environments`,
     msg({ context: "settings search keyword" })`link machine`,
     msg({ context: "settings search keyword" })`fast worktree checkout`,

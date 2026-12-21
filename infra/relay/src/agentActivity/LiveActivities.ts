@@ -16,7 +16,12 @@ import * as Schema from "effect/Schema";
 import { and, eq, isNotNull, sql } from "drizzle-orm";
 
 import * as RelayDb from "../db.ts";
-import { relayLiveActivities, relayMobileDevices } from "../persistence/schema.ts";
+import * as EnvironmentLinks from "../environments/EnvironmentLinks.ts";
+import {
+  relayEnvironmentLinks,
+  relayLiveActivities,
+  relayMobileDevices,
+} from "../persistence/schema.ts";
 
 export class LiveActivityRegistrationPersistenceError extends Schema.TaggedError<LiveActivityRegistrationPersistenceError>()(
   "LiveActivityRegistrationPersistenceError",
@@ -40,6 +45,18 @@ export class LiveActivityTargetListPersistenceError extends Schema.TaggedError<L
 ) {
   override get message(): string {
     return `Failed to list Live Activity delivery targets for user ${this.userId}.`;
+  }
+}
+
+export class LiveActivityEnvironmentTargetListPersistenceError extends Schema.TaggedError<LiveActivityEnvironmentTargetListPersistenceError>()(
+  "LiveActivityEnvironmentTargetListPersistenceError",
+  {
+    environmentId: Schema.String,
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Failed to list agent activity delivery targets for environment ${this.environmentId}.`;
   }
 }
 
@@ -94,6 +111,11 @@ export interface LiveActivityRow {
 
 export type TargetRow = DeviceRow & LiveActivityRow;
 
+export interface DeliveryTargetsForUser {
+  readonly deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord;
+  readonly targets: ReadonlyArray<TargetRow>;
+}
+
 export class LiveActivities extends Context.Service<
   LiveActivities,
   {
@@ -104,6 +126,14 @@ export class LiveActivities extends Context.Service<
     readonly listTargets: (input: {
       readonly userId: string;
     }) => Effect.Effect<ReadonlyArray<TargetRow>, LiveActivityTargetListPersistenceError>;
+    /** One query for publish fan-out: linked users who want agent activity, with their devices. */
+    readonly listDeliveryTargetsForEnvironment: (input: {
+      readonly environmentId: string;
+      readonly environmentPublicKey: string;
+    }) => Effect.Effect<
+      ReadonlyArray<DeliveryTargetsForUser>,
+      LiveActivityEnvironmentTargetListPersistenceError
+    >;
     readonly listIdleArmedTargets: (input: {
       readonly deliveredBefore: string;
     }) => Effect.Effect<
@@ -132,6 +162,78 @@ const encodeJsonValue = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown
 const encodeRelayAgentActivityAggregateStateJson = Schema.encodeEffect(
   Schema.fromJsonString(RelayAgentActivityAggregateStateSchema),
 );
+
+const targetColumns = {
+  device_id: relayMobileDevices.deviceId,
+  user_id: relayMobileDevices.userId,
+  platform: relayMobileDevices.platform,
+  ios_major_version: relayMobileDevices.iosMajorVersion,
+  app_version: relayMobileDevices.appVersion,
+  bundle_id: relayMobileDevices.bundleId,
+  aps_environment: relayMobileDevices.apsEnvironment,
+  push_token: relayMobileDevices.pushToken,
+  push_to_start_token: relayMobileDevices.pushToStartToken,
+  preferences_json: relayMobileDevices.preferencesJson,
+  activity_push_token: relayLiveActivities.activityPushToken,
+  remote_start_queued_at: relayLiveActivities.remoteStartQueuedAt,
+  remote_started_at: relayLiveActivities.remoteStartedAt,
+  ended_at: relayLiveActivities.endedAt,
+  last_aggregate_json: relayLiveActivities.lastAggregateJson,
+  last_live_activity_delivery_at: relayLiveActivities.lastLiveActivityDeliveryAt,
+};
+
+const liveActivityJoin = and(
+  eq(relayLiveActivities.userId, relayMobileDevices.userId),
+  eq(relayLiveActivities.deviceId, relayMobileDevices.deviceId),
+);
+
+const normalizeTargetRows = <
+  Row extends { preferences_json: unknown; last_aggregate_json: unknown },
+>(
+  rows: ReadonlyArray<Row>,
+) =>
+  Effect.forEach(
+    rows,
+    (row) =>
+      Effect.all({
+        preferences_json: encodeJsonValue(row.preferences_json),
+        last_aggregate_json:
+          row.last_aggregate_json === null
+            ? Effect.succeed(null)
+            : encodeJsonValue(row.last_aggregate_json),
+      }).pipe(Effect.map((json) => ({ ...row, ...json }))),
+    { concurrency: "unbounded" },
+  );
+
+function groupDeliveryTargetsByUser(
+  rows: ReadonlyArray<
+    TargetRow & {
+      readonly notifications_enabled: boolean;
+      readonly live_activities_enabled: boolean;
+    }
+  >,
+): ReadonlyArray<DeliveryTargetsForUser> {
+  const byUser = new Map<
+    string,
+    { deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord; targets: Array<TargetRow> }
+  >();
+  for (const { notifications_enabled, live_activities_enabled, ...target } of rows) {
+    let entry = byUser.get(target.user_id);
+    if (entry === undefined) {
+      entry = {
+        deliveryUser: {
+          userId: target.user_id,
+          notificationsEnabled: notifications_enabled,
+          liveActivitiesEnabled: live_activities_enabled,
+        },
+        targets: [],
+      };
+      byUser.set(target.user_id, entry);
+    }
+    entry.targets.push(target);
+  }
+  return [...byUser.values()];
+}
 
 const make = Effect.gen(function* () {
   const db = yield* RelayDb.RelayDb;
@@ -213,58 +315,43 @@ const make = Effect.gen(function* () {
 
     listTargets: Effect.fn("relay.live_activities.list_targets")(function* (input) {
       return yield* db
-        .select({
-          device_id: relayMobileDevices.deviceId,
-          user_id: relayMobileDevices.userId,
-          platform: relayMobileDevices.platform,
-          ios_major_version: relayMobileDevices.iosMajorVersion,
-          app_version: relayMobileDevices.appVersion,
-          bundle_id: relayMobileDevices.bundleId,
-          aps_environment: relayMobileDevices.apsEnvironment,
-          push_token: relayMobileDevices.pushToken,
-          push_to_start_token: relayMobileDevices.pushToStartToken,
-          preferences_json: relayMobileDevices.preferencesJson,
-          activity_push_token: relayLiveActivities.activityPushToken,
-          remote_start_queued_at: relayLiveActivities.remoteStartQueuedAt,
-          remote_started_at: relayLiveActivities.remoteStartedAt,
-          ended_at: relayLiveActivities.endedAt,
-          last_aggregate_json: relayLiveActivities.lastAggregateJson,
-          last_live_activity_delivery_at: relayLiveActivities.lastLiveActivityDeliveryAt,
-        })
+        .select(targetColumns)
         .from(relayMobileDevices)
-        .leftJoin(
-          relayLiveActivities,
-          and(
-            eq(relayLiveActivities.userId, relayMobileDevices.userId),
-            eq(relayLiveActivities.deviceId, relayMobileDevices.deviceId),
-          ),
-        )
+        .leftJoin(relayLiveActivities, liveActivityJoin)
         .where(eq(relayMobileDevices.userId, input.userId))
         .pipe(
-          Effect.flatMap((rows) =>
-            Effect.forEach(
-              rows,
-              (row) =>
-                Effect.all({
-                  preferences_json: encodeJsonValue(row.preferences_json),
-                  last_aggregate_json:
-                    row.last_aggregate_json === null
-                      ? Effect.succeed(null)
-                      : encodeJsonValue(row.last_aggregate_json),
-                }).pipe(
-                  Effect.map((json) => ({
-                    ...row,
-                    ...json,
-                  })),
-                ),
-              { concurrency: "unbounded" },
-            ),
-          ),
-          Effect.map((rows): ReadonlyArray<TargetRow> => rows),
+          Effect.flatMap(normalizeTargetRows),
           Effect.mapError(
             (cause) =>
               new LiveActivityTargetListPersistenceError({
                 userId: input.userId,
+                cause,
+              }),
+          ),
+        );
+    }),
+
+    listDeliveryTargetsForEnvironment: Effect.fn(
+      "relay.live_activities.list_delivery_targets_for_environment",
+    )(function* (input) {
+      yield* Effect.annotateCurrentSpan({ "relay.environment_id": input.environmentId });
+      return yield* db
+        .select({
+          ...targetColumns,
+          notifications_enabled: relayEnvironmentLinks.notificationsEnabled,
+          live_activities_enabled: relayEnvironmentLinks.liveActivitiesEnabled,
+        })
+        .from(relayEnvironmentLinks)
+        .innerJoin(relayMobileDevices, eq(relayMobileDevices.userId, relayEnvironmentLinks.userId))
+        .leftJoin(relayLiveActivities, liveActivityJoin)
+        .where(EnvironmentLinks.agentAwarenessDeliveryUserKeyCondition(input))
+        .pipe(
+          Effect.flatMap(normalizeTargetRows),
+          Effect.map(groupDeliveryTargetsByUser),
+          Effect.mapError(
+            (cause) =>
+              new LiveActivityEnvironmentTargetListPersistenceError({
+                environmentId: input.environmentId,
                 cause,
               }),
           ),

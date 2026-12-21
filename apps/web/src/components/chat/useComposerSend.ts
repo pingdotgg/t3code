@@ -74,6 +74,7 @@ import {
   encodeComposerContextFragment,
 } from "@t3tools/shared/composerContextClipboard";
 import { newMessageId, newThreadId } from "~/lib/utils";
+import { planAdvanceToNextThread } from "../../advanceToNextThread";
 import { useNewThreadHandler } from "../../hooks/useHandleNewThread";
 import { readPendingWorkspaceDefault } from "../../lib/draftWorkspaceDefaults";
 import { buildThreadRouteParams } from "../../threadRoutes";
@@ -1043,11 +1044,13 @@ export function useComposerSend(input: ComposerSendInput) {
       sendInFlightRef.current = true;
       const status = await refreshLocalStatus({
         environmentId,
-        input: { cwd: activeProject.workspaceRoot },
+        input: { cwd: activeProject.workspaceRoot, omitResult: false },
       }).finally(() => {
         sendInFlightRef.current = false;
       });
-      if (status._tag === "Success" && !status.value.isRepo) projectIsGitRepo = false;
+      if (status._tag === "Success" && !("omitted" in status.value) && !status.value.isRepo) {
+        projectIsGitRepo = false;
+      }
       if (
         composerDraftContentChanged(
           draftBeforeStatus,
@@ -1566,6 +1569,12 @@ export function useComposerSend(input: ComposerSendInput) {
       failure = turnAttachmentsResult;
     }
 
+    // Snapshot the next thread now; starting a turn can move this thread in the list.
+    const advanceToNextThread =
+      submissionIntent === "next" && !isLocalDraftThread
+        ? (planAdvanceToNextThread(scopeThreadRef(environmentId, threadIdForSend)) ??
+          handleNewThreadInActiveProject)
+        : null;
     if (failure === null && compactBeforeSend) {
       const compactResult = await startThreadTurn({
         environmentId,
@@ -1607,7 +1616,12 @@ export function useComposerSend(input: ComposerSendInput) {
                       createdAt: activeThread.createdAt,
                     },
                   }
-                : {}),
+                : {
+                    existingThread: {
+                      projectId: activeProject.id,
+                      title: activeThread.title,
+                    },
+                  }),
               ...(baseBranchForWorktree
                 ? {
                     prepareWorktree: {
@@ -1734,11 +1748,9 @@ export function useComposerSend(input: ComposerSendInput) {
               },
             });
           }
-        } else if (
-          submissionIntent === "background" &&
-          currentRouteThreadKeyRef.current === routeThreadKey
-        ) {
-          handleNewThreadInActiveProject();
+        } else if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          if (submissionIntent === "background") handleNewThreadInActiveProject();
+          else advanceToNextThread?.();
         }
         void recordPromptSent(environmentId);
       }

@@ -237,6 +237,14 @@ export function appendPullRequestListPage(
   };
 }
 
+/** Notices above the list, each once: environments sharing a project report the same error. */
+export function pullRequestListNotices(
+  failures: ReadonlyArray<string>,
+  errors: ReadonlyArray<{ readonly message: string }>,
+) {
+  return [...new Set([...failures, ...errors.map((error) => error.message)])];
+}
+
 /**
  * Rows from every environment that answered. Two environments holding the same repository list
  * the same pull request; the first keeps it. Viewers and local-search hosts are keyed

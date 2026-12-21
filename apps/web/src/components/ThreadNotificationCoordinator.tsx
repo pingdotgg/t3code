@@ -72,17 +72,40 @@ export function startThreadNotifications(
 ): () => void {
   const pending = new Map<
     string,
-    { environmentId: EnvironmentId; threadId: ThreadId; notification: Notification }
+    {
+      environmentId: EnvironmentId;
+      threadId: ThreadId;
+      notification: Notification;
+      visitedAtMs: number;
+    }
   >();
   const watched = new Map<EnvironmentId, WatchedEnvironment>();
+  let notificationSequence = 0;
 
+  const visitedAtMs = (thread: EnvironmentThreadShell) =>
+    thread.lastVisitedAt ? Date.parse(thread.lastVisitedAt) : Number.NEGATIVE_INFINITY;
   const trackNotification = (
     environmentId: EnvironmentId,
-    threadId: ThreadId,
+    thread: EnvironmentThreadShell,
     notification: Notification,
   ) => {
-    pending.get(notification.tag)?.notification.close();
-    pending.set(notification.tag, { environmentId, threadId, notification });
+    const tag = threadNotificationTag(environmentId, thread.id);
+    pending.get(tag)?.notification.close();
+    pending.set(tag, {
+      environmentId,
+      threadId: thread.id,
+      notification,
+      visitedAtMs: visitedAtMs(thread),
+    });
+    setNotificationBadge(pending.size);
+  };
+  // Visits are only recorded while a window is focused, so a later visit means another client read it.
+  const closeVisitedPending = (environmentId: EnvironmentId, thread: EnvironmentThreadShell) => {
+    const tag = threadNotificationTag(environmentId, thread.id);
+    const entry = pending.get(tag);
+    if (entry === undefined || !(visitedAtMs(thread) > entry.visitedAtMs)) return;
+    entry.notification.close();
+    pending.delete(tag);
     setNotificationBadge(pending.size);
   };
   // Toast ids by thread key, so hiding or opening a thread, or removing its environment, closes them.
@@ -212,15 +235,19 @@ export function startThreadNotifications(
       Notification.permission !== "granted"
     )
       return;
+    const windows = isWindowsPlatform(navigator.platform);
+    const tag = threadNotificationTag(environmentId, thread.id);
     try {
       const notification = new Notification(title, {
         body: thread.title,
-        tag: threadNotificationTag(environmentId, thread.id),
+        // Windows closes a toast that reuses a tag as soon as it shows, so its click never fires;
+        // trackNotification closes the thread's previous one instead.
+        tag: windows ? `${tag}-${(notificationSequence += 1)}` : tag,
         silent: true,
         // Windows drops clicks after a toast moves into Notification Center.
-        requireInteraction: kind === "completion" && isWindowsPlatform(navigator.platform),
+        requireInteraction: kind === "completion" && windows,
       });
-      trackNotification(environmentId, thread.id, notification);
+      trackNotification(environmentId, thread, notification);
       notification.addEventListener("click", () => {
         notification.close();
         window.focus();
@@ -302,6 +329,7 @@ export function startThreadNotifications(
       };
       next.set(thread.id, state);
       changed.push([prior, state]);
+      closeVisitedPending(environmentId, thread);
     }
     entry.reconnecting = false;
     entry.previous = next;

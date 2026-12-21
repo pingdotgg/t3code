@@ -248,6 +248,15 @@ export const repointLaunchers = Effect.fn("cloud.service_launcher_client.repoint
       }
     }
     const versionsDir = pinnedRuntimeVersionsDir(path, input.baseDir);
+    // The service does not see the installer's bin dir or PATH; the installer records its launcher.
+    const recorded = yield* fs
+      .readFileString(path.join(path.dirname(versionsDir), "launchers"))
+      .pipe(Effect.orElseSucceed(() => ""));
+    for (const launcher of recorded.split(/\r?\n/)) {
+      if (path.isAbsolute(launcher) && path.basename(launcher) === "t3") {
+        candidates.add(path.resolve(launcher));
+      }
+    }
     const target = pinnedRuntimePaths(path, input.baseDir, input.targetVersion, platform);
     for (const launchedAs of candidates) {
       yield* Effect.scoped(

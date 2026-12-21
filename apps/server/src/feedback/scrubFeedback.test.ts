@@ -81,6 +81,12 @@ describe("scrubFeedback", () => {
       [],
       'Opened [redacted]\nand "[redacted]" then',
     ],
+    [
+      "Windows home paths",
+      `Opened ~\\acme\\secret.txt\nRead "~\\My Notes\\a.txt" for ~ and a~b\\c`,
+      [],
+      'Opened [redacted]\nRead "[redacted]" for ~ and a~b\\c',
+    ],
   ])("scrubs %s", (_, text, sensitive, expected) => {
     expect(scrubFeedback(text, sensitive)).toBe(expected);
   });

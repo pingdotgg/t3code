@@ -23,10 +23,13 @@ import { republishAppShortcuts } from "../features/shortcuts/appShortcutsRuntime
 import { republishAgentActivityWidget } from "./agentActivityWidget.ts";
 import {
   buildSubscriptionUsageSnapshot,
-  createWidgetRefresher,
   subscriptionUsageDeadlines,
   WIDGET_REFRESH_INTERVAL,
 } from "./subscriptionUsageSnapshot.ts";
+import {
+  createWidgetPresenceTracker,
+  installGatedSubscriptionUsageRefresh,
+} from "./subscriptionUsageWidgetGate.ts";
 import { createWidgetTheme } from "./widgetTheme.ts";
 
 // Defer initial widget IPC/disk work past cold launch (<500ms) and coalesce bursts during hydration.
@@ -71,42 +74,40 @@ const refreshableEnvironmentsAtom = Atom.make((get) =>
     .map(([environmentId]) => environmentId),
 );
 
+const subscriptionUsageWidgetPresence = createWidgetPresenceTracker(() =>
+  t3Platform().hasInstalledWidget("SubscriptionUsage"),
+);
+
 function installSubscriptionUsageRefresh(): () => void {
-  const refresh = createWidgetRefresher((environmentId: EnvironmentId) =>
-    runAtomCommand(
-      appAtomRegistry,
-      serverEnvironment.refreshProviders,
-      { environmentId, input: { limitsOnly: true } },
-      { label: serverEnvironment.refreshProviders.label, reportFailure: false },
-    ),
-  );
-  const update = () => {
-    if (
-      currentAppState() !== "active" ||
-      !appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady
-    ) {
-      return;
-    }
-    void refresh(appAtomRegistry.get(refreshableEnvironmentsAtom), Date.now());
-  };
-
-  let initialTimer: ReturnType<typeof setTimeout> | null = setTimeout(() => {
-    initialTimer = null;
-    update();
+  let stop: (() => void) | undefined;
+  // Past cold launch, like the first publish: the widget check is IPC with the widget host.
+  const initialTimer = setTimeout(() => {
+    stop = installGatedSubscriptionUsageRefresh({
+      isAppActive: () => currentAppState() === "active",
+      isCatalogReady: () => appAtomRegistry.get(environmentCatalog.catalogValueAtom).isReady,
+      getRefreshableEnvironments: () => appAtomRegistry.get(refreshableEnvironmentsAtom),
+      refreshEnvironment: (environmentId: EnvironmentId) =>
+        runAtomCommand(
+          appAtomRegistry,
+          serverEnvironment.refreshProviders,
+          { environmentId, input: { limitsOnly: true } },
+          { label: serverEnvironment.refreshProviders.label, reportFailure: false },
+        ),
+      subscribeCatalog: (onChange) =>
+        appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, onChange),
+      subscribeEnvironments: (onChange) =>
+        appAtomRegistry.subscribe(refreshableEnvironmentsAtom, onChange),
+      subscribeAppState: (onChange) => onAppStateChange(onChange),
+      startInterval: (run) => {
+        const timer = setInterval(run, WIDGET_REFRESH_INTERVAL);
+        return () => clearInterval(timer);
+      },
+      widgetPresence: subscriptionUsageWidgetPresence,
+    });
   }, INITIAL_WIDGET_PUBLISH_DELAY_MS);
-
-  const unsubscribeCatalog = appAtomRegistry.subscribe(environmentCatalog.catalogValueAtom, update);
-  const unsubscribeEnvironments = appAtomRegistry.subscribe(refreshableEnvironmentsAtom, update);
-  const unsubscribeAppState = onAppStateChange((state) => {
-    if (state === "active") update();
-  });
-  const timer = setInterval(update, WIDGET_REFRESH_INTERVAL);
   return () => {
-    if (initialTimer !== null) clearTimeout(initialTimer);
-    unsubscribeCatalog();
-    unsubscribeEnvironments();
-    unsubscribeAppState();
-    clearInterval(timer);
+    clearTimeout(initialTimer);
+    stop?.();
   };
 }
 
@@ -123,7 +124,7 @@ export function WidgetSyncCoordinator() {
   const snapshot = useAtomValue(snapshotAtom(locale, resolve));
   const hasPublishedOnceRef = useRef(false);
 
-  // Periodic background quota refresher (only after thread shells settle).
+  // Quota refresher for the usage widget: only while one is installed, after thread shells settle.
   useEffect(() => installSubscriptionUsageRefresh(), []);
 
   useEffect(() => {

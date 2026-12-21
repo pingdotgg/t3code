@@ -91,7 +91,12 @@ export function GroupedRow(props: {
         />
       )}
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={17} color={tint ?? theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={17}
+          color={tint ?? theme.foreground}
+          numberOfLines={1}
+          iosRenderer="core-text"
+        >
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (

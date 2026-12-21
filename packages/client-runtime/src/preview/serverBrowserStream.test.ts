@@ -63,6 +63,87 @@ describe("preview stream control", () => {
     dialog: null,
   };
 
+  it("pauses and resumes frame streaming regardless of control and syncs pause across open/reconnect", () => {
+    vi.useFakeTimers();
+    try {
+      const onFrame = vi.fn();
+      const client = createPreviewStreamClient(
+        { ...target, paused: true },
+        {
+          onFrame,
+          onControl: vi.fn(),
+          onViewport: vi.fn(),
+          onConnectedChange: vi.fn(),
+          onUnauthorized: vi.fn(),
+        },
+      );
+      const firstSocket = FakeSocket.current;
+      expect(new URL(firstSocket.url).searchParams.get("paused")).toBe("true");
+      firstSocket.readyState = 0; // CONNECTING
+      client.setPaused(false);
+      expect(firstSocket.sent).toEqual([]);
+      firstSocket.readyState = FakeSocket.OPEN;
+      firstSocket.dispatchEvent(new Event("open"));
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}']);
+
+      // Read-only / non-controlling viewers can pause and resume their own stream.
+      firstSocket.control({ ...agent, canOperate: false });
+      client.setPaused(true);
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}', '{"type":"pause"}']);
+
+      // In-flight binary frames arriving while paused are acked without painting.
+      firstSocket.message(new ArrayBuffer(4));
+      expect(onFrame).not.toHaveBeenCalled();
+      expect(firstSocket.sent).toEqual(['{"type":"resume"}', '{"type":"pause"}', '{"type":"ack"}']);
+
+      // Reconnecting while paused includes paused=true on the new WebSocket URL.
+      firstSocket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      expect(FakeSocket.current).not.toBe(firstSocket);
+      expect(new URL(FakeSocket.current.url).searchParams.get("paused")).toBe("true");
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("paints the latest frame an older server sent while paused on resume, never across reconnects", () => {
+    vi.useFakeTimers();
+    try {
+      const { client, socket, onFrame } = connect();
+      const frame = (value: number) => new Uint8Array([value]).buffer;
+      const first = frame(1);
+      socket.message(first);
+      client.setPaused(true);
+      // An older server ignores pause and keeps streaming; every frame is still acked.
+      socket.message(frame(9));
+      const second = frame(2);
+      socket.message(second);
+      expect(onFrame).toHaveBeenCalledTimes(1);
+      expect(socket.sent.filter((sent) => sent === '{"type":"ack"}')).toHaveLength(3);
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenNthCalledWith(2, second);
+      client.setPaused(true);
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenCalledTimes(2);
+
+      client.setPaused(true);
+      socket.message(frame(3));
+      socket.dispatchEvent(Object.assign(new Event("close"), { code: 1012 }));
+      vi.advanceTimersByTime(500);
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenCalledTimes(2);
+
+      client.setPaused(true);
+      FakeSocket.current.message(frame(4));
+      client.stop();
+      client.setPaused(false);
+      expect(onFrame).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps read-only frames flowing while refusing takeover and every mutation", () => {
     const { client, socket, onFrame } = connect();
     socket.control({ ...agent, canOperate: false });

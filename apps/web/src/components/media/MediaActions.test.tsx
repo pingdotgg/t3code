@@ -127,6 +127,37 @@ beforeEach(() => {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it("saves the original image and copies the decoded preview", async () => {
+  const { save, copyImage } = useMediaActions({
+    kind: "image",
+    name: "scan.tiff",
+    src: "https://host.test/scan.tiff",
+    copyImageSrc: "blob:decoded-preview",
+  });
+
+  await save();
+  await copyImage();
+
+  expect(state.download).toHaveBeenCalledWith("https://host.test/scan.tiff", "scan.tiff");
+  expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
+});
+
+it("copies through the desktop main process, which works while the window is unfocused", async () => {
+  const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "image.png",
+    src: "https://host.test/image.png",
+  });
+
+  await copyImage();
+
+  expect(state.png).toHaveBeenCalledWith("https://host.test/image.png");
+  expect(writeClipboardPng).toHaveBeenCalledWith(new TextEncoder().encode("png"));
+  expect(state.clipboard).not.toHaveBeenCalled();
+});
+
 it.each(["workspace-file"] as const)(
   "disables denied %s byte actions and prevents imperative requests",
   async (_tag) => {

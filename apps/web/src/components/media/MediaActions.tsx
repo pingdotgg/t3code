@@ -40,6 +40,7 @@ export interface MediaActionSource {
   readonly kind: "image" | "video";
   readonly name: string;
   readonly src: string | null;
+  readonly copyImageSrc?: string;
   readonly reference?: MediaReference;
   readonly asset?: { readonly environmentId: EnvironmentId; readonly resource: AssetResource };
   readonly onOpenFile?: () => void;
@@ -105,15 +106,22 @@ export function useMediaActions(source: MediaActionSource) {
   };
   const copyImage = async () => {
     assertCanReadMedia();
+    const desktop = typeof window === "undefined" ? undefined : window.desktopBridge;
+    if (desktop) {
+      const png = await readMediaPng(source.copyImageSrc ?? (await actionUrl()));
+      await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
+      return;
+    }
     if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
       throw new Error(
         m(msg("Image copying is unavailable. Use a secure browser connection or save the image.")),
       );
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
-    await navigator.clipboard.write([
-      new ClipboardItem({ "image/png": actionUrl().then(readMediaPng) }),
-    ]);
+    const png = source.copyImageSrc
+      ? readMediaPng(source.copyImageSrc)
+      : actionUrl().then(readMediaPng);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
   };
   const readAttachmentFile = async () => {
     const blob = await readMediaBlob(await actionUrl());

@@ -177,6 +177,26 @@ describe("pull request body segmentation", () => {
     ]);
   });
 
+  it("does not open a backtick fence whose info string holds a backtick", () => {
+    const upload =
+      "https://github.com/user-attachments/assets/2f8c1a90-1b2c-4d5e-8f90-abcdef123456";
+    const prose = "``` and ` are handled differently now.";
+    const code = "```\nhttps://example.com/demo.mp4\n```";
+    expect(split(`${prose}\n\n${upload}\n\n${code}`)).toEqual([
+      { id: "markdown:0", kind: "markdown", text: prose, sourceOffset: 0 },
+      { id: "attachment:1", kind: "attachment", url: upload, media: "unknown" },
+      { id: "markdown:2", kind: "markdown", text: code, sourceOffset: 121 },
+    ]);
+    for (const literal of [
+      "```foo`\nhttps://example.com/demo.mp4\nbar```",
+      "~~~ `ts`\nhttps://example.com/demo.mp4\n~~~",
+    ]) {
+      expect(split(literal)).toEqual([
+        { id: "markdown:0", kind: "markdown", text: literal, sourceOffset: 0 },
+      ]);
+    }
+  });
+
   it("never lifts media out of an HTML comment, while lifting media after it", () => {
     const visible = {
       id: "attachment:1",

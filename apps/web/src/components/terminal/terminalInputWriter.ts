@@ -59,7 +59,7 @@ export function createTerminalInputWriter(onIdle = () => {}) {
         );
         if (result !== true) {
           if (result !== "not-dispatched") opened = split;
-          if (split && !cancelled()) interrupted();
+          if (opened && !cancelled()) interrupted();
           return;
         }
         opened = split;

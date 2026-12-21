@@ -236,11 +236,12 @@ export const PullRequestHeader = memo(function PullRequestHeader(props: {
             fontWeight="medium"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="core-text"
             layout={{ flex: 1 }}
           >
             {pr.author?.login ?? m(msg("Unknown author"))}
           </Text>
-          <Text fontSize={11} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={11} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
             {m(msg`Updated ${{ time: relativeTime(pr.updatedAt, props.nowMs) }} ago`)}
           </Text>
         </View>
@@ -411,6 +412,7 @@ function ReviewersRow(props: {
                 fontWeight="medium"
                 color={theme.foreground}
                 numberOfLines={1}
+                iosRenderer="core-text"
                 layout={{ flex: 1 }}
               >
                 {review.author?.login ?? m(msg("Unknown reviewer"))}
@@ -448,6 +450,7 @@ function ReviewersRow(props: {
                   fontWeight="medium"
                   color={theme.foreground}
                   numberOfLines={1}
+                  iosRenderer="core-text"
                   layout={{ flex: 1 }}
                 >
                   {reviewer.login}
@@ -1022,7 +1025,7 @@ export function PullRequestLabels(props: { readonly pr: PullRequestDetail }) {
                 style={{ background: color, cornerRadius: 3 }}
               />
             ) : null}
-            <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="core-text">
               {label.name}
             </Text>
           </View>

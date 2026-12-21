@@ -1,4 +1,8 @@
 import { useAtomValue } from "@effect/atom-react";
+import { relativeTime } from "@t3tools/client-runtime/state/thread-list";
+import type { ThreadListProvider } from "@t3tools/client-runtime/state/thread-list-environments";
+import { resolveThreadProviderInstance } from "@t3tools/client-runtime/state/thread-provider-instance";
+import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
 import {
   findSidebarRowToken,
   insertSidebarRowSpacer,
@@ -17,23 +21,39 @@ import {
   type SidebarRowLine,
   type SidebarRowToken,
 } from "@t3tools/client-runtime/thread-row-layout";
-import { EnvironmentId, ProviderDriverKind } from "@t3tools/contracts";
+import {
+  previewThreads,
+  seededPreviewRandom,
+} from "@t3tools/client-runtime/thread-row-preview-threads";
+import { EnvironmentId, ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { preferencesAtom, readPreferences, savePreferences } from "../../state/preferences.ts";
+import { threadListEnvironmentsAtom, workspaceConnections } from "../../state/threadList.ts";
 import { Button } from "../../ui/Button.tsx";
 import { GroupedSection } from "../../ui/Grouped.tsx";
 import { Icon } from "../../ui/Icon.tsx";
 import { MenuOverlay, type MenuItem } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { useTheme } from "../../ui/theme.ts";
-import { ThreadRowLines, type ThreadRowItemContent } from "../home/ThreadRowLines.tsx";
+import { threadCardLines } from "../home/ThreadListRow.tsx";
 import { SettingsPage } from "./controls.tsx";
 
 const SAMPLE_ENVIRONMENT_ID = EnvironmentId.make("thread-rows-sample");
+const FALLBACK_PROVIDER_INSTANCE_ID = ProviderInstanceId.make("codex");
+const FALLBACK_PROVIDERS: ReadonlyArray<ThreadListProvider> = [
+  {
+    instanceId: FALLBACK_PROVIDER_INSTANCE_ID,
+    driver: ProviderDriverKind.make("codex"),
+    enabled: true,
+    displayName: "Codex",
+    accentColor: undefined,
+    iconUrl: undefined,
+  },
+];
 const LINES: ReadonlyArray<SidebarRowLine> = ["top", "middle", "bottom", "hidden"];
 
 const SKETCH_ROWS = [
@@ -189,87 +209,38 @@ export function ThreadRowsScreen() {
     hidden: m(msg({ context: "thread row item that is not shown" })`Hidden`),
   };
 
-  const fullSample: ThreadRowItemContent = {
+  // The shared sample threads cover every status; Randomize draws a mix the layout was not tuned for.
+  const environments = useAtomValue(workspaceConnections.environmentsAtom);
+  const listEnvironments = useAtomValue(threadListEnvironmentsAtom);
+  const [several, setSeveral] = useState<boolean | null>(null);
+  const [seed, setSeed] = useState<number | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [previewNow] = useState(() => Date.now());
+  const primaryEnvironment = environments[0];
+  const primaryProviders =
+    primaryEnvironment === undefined
+      ? undefined
+      : listEnvironments.providersByEnvironmentId.get(primaryEnvironment.environmentId);
+  const previewProviders =
+    primaryProviders !== undefined && primaryProviders.length > 0
+      ? primaryProviders
+      : FALLBACK_PROVIDERS;
+  const localMachine =
+    (primaryEnvironment === undefined
+      ? undefined
+      : listEnvironments.machineByEnvironmentId.get(primaryEnvironment.environmentId)) ?? "server";
+  const localLabel =
+    primaryEnvironment?.environmentLabel ?? m(msg({ context: "sample machine name" })`Workstation`);
+  const remoteLabel = m(msg({ context: "sample machine name" })`Studio Mac`);
+  const showsEnvironments = several ?? environments.length > 1;
+  const samples = previewThreads({
     environmentId: SAMPLE_ENVIRONMENT_ID,
-    title: m(msg({ context: "sample thread title" })`Add dynamic workflows to mobile`),
-    recede: true,
-    project: {
-      title: "t3code",
-      projectIcon: { kind: "monogram", text: "T3", color: "blue" },
-      workspaceRoot: null,
-      faviconPath: null,
-    },
-    branch: "t3/mobile-workflows",
-    issues: [{ displayKey: "#41" }, { displayKey: "#42" }],
-    pr: {
-      icon: "arrow.triangle.merge",
-      label: "#18642",
-      color: theme.merged,
-    },
-    environmentLabel: m(msg({ context: "sample machine name" })`Studio Mac`),
-    environmentMachine: "laptop",
-    agents: {
-      instance: {
-        driverKind: ProviderDriverKind.make("codex"),
-        displayName: "Codex",
-        showBadge: false,
-      },
-      historyDrivers: [],
-      iconUrl: undefined,
-      nameLabel: null,
-    },
-    subagents: 2,
-    timeLabel: "3h",
-  };
-  const doneSample: ThreadRowItemContent = {
-    ...fullSample,
-    recede: false,
-    title: m(msg({ context: "sample thread title" })`Fix the flaky deploy check`),
-    issues: undefined,
-    pr: null,
-    subagents: 0,
-    timeLabel: "1d",
-  };
-  const sparseSample: ThreadRowItemContent = {
-    ...fullSample,
-    recede: false,
-    title: m(msg({ context: "sample thread title" })`Quick question about the sidebar`),
-    branch: null,
-    issues: undefined,
-    pr: null,
-    environmentLabel: null,
-    agents: null,
-    subagents: 0,
-    timeLabel: "2d",
-  };
-
-  const sampleRows = [
-    {
-      key: "full",
-      content: fullSample,
-      status: (
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Icon name="circle.dashed" size={13} color={theme.working} opacity={0.55} />
-          <Text fontSize={13} fontWeight="bold" color={theme.working} style={{ opacity: 0.55 }}>
-            4m
-          </Text>
-        </View>
-      ),
-    },
-    {
-      key: "done",
-      content: doneSample,
-      status: (
-        <View layout={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-          <Icon name="checkmark.circle" size={13} color={theme.done} />
-          <Text fontSize={13} fontWeight="bold" color={theme.done}>
-            {m(msg({ context: "thread status, turn finished" })`Done`)}
-          </Text>
-        </View>
-      ),
-    },
-    { key: "sparse", content: sparseSample, status: undefined },
-  ];
+    providerInstanceId: previewProviders[0]?.instanceId ?? FALLBACK_PROVIDER_INSTANCE_ID,
+    resolve: m,
+    now: previewNow,
+    random: seed === null ? null : seededPreviewRandom(seed),
+  });
+  const randomizeLabel = m(msg({ context: "make a new random set of sample threads" })`Randomize`);
 
   const chipMenuItems = (
     line: SidebarRowLine,
@@ -348,21 +319,114 @@ export function ThreadRowsScreen() {
 
   return (
     <SettingsPage>
-      <GroupedSection title={m(msg({ context: "sample of how thread rows look" })`Preview`)}>
-        {sampleRows.map((row) => (
-          <View
-            key={row.key}
-            layout={{
-              paddingLeft: 18,
-              paddingRight: 18,
-              paddingTop: 10,
-              paddingBottom: 10,
-            }}
+      <View layout={{ gap: 8 }}>
+        <View
+          layout={{
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 8,
+            paddingLeft: 20,
+            paddingRight: 12,
+          }}
+        >
+          <Text fontSize={15} color={theme.secondary}>
+            {m(msg({ context: "sample of how thread rows look" })`Preview`)}
+          </Text>
+          <Pressable
+            onPress={() => setSeed(Math.floor(Math.random() * 2 ** 32))}
+            layout={{ flexDirection: "row", alignItems: "center", gap: 4, padding: 8 }}
           >
-            <ThreadRowLines content={row.content} layout={rowLayout} status={row.status} />
-          </View>
-        ))}
-      </GroupedSection>
+            <Icon name="arrow.clockwise" size={13} color={theme.primary} />
+            <Text fontSize={14} fontWeight="medium" color={theme.primary}>
+              {randomizeLabel}
+            </Text>
+          </Pressable>
+        </View>
+        <View layout={{ flexDirection: "row", gap: 8 }}>
+          {([false, true] as const).map((value) => {
+            const active = showsEnvironments === value;
+            return (
+              <Pressable
+                key={String(value)}
+                onPress={() => setSeveral(value)}
+                layout={{
+                  flex: 1,
+                  alignItems: "center",
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 6,
+                  paddingBottom: 6,
+                  borderWidth: 1,
+                }}
+                style={{
+                  background: theme.groupedCard,
+                  cornerRadius: 16,
+                  borderColor: active ? theme.primary : theme.screenClear,
+                }}
+              >
+                <Text
+                  fontSize={13}
+                  fontWeight={active ? "bold" : "medium"}
+                  color={active ? theme.foreground : theme.muted}
+                  numberOfLines={1}
+                  iosRenderer="core-text"
+                >
+                  {value ? m(msg("Multiple environments")) : m(msg("One environment"))}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <GroupedSection>
+          {samples.map((sample) => {
+            const selected = sample.thread.id === selectedId;
+            return (
+              <Pressable
+                key={sample.thread.id}
+                onPress={() => setSelectedId(selected ? null : sample.thread.id)}
+                layout={{ paddingLeft: 18, paddingRight: 18, paddingTop: 10, paddingBottom: 10 }}
+                style={{ background: selected ? theme.splitSelection : theme.groupedCard }}
+              >
+                {threadCardLines(
+                  {
+                    thread: sample.thread,
+                    wokeAt: sample.wokeAt,
+                    pinned: sample.pinned,
+                    hasQueuedMessages: false,
+                    timeLabel: relativeTime(
+                      resolveThreadActivityTimestamp(sample.thread) ?? sample.thread.createdAt,
+                      previewNow,
+                      m,
+                    ),
+                    context: {
+                      project: sample.project,
+                      projectIconFallbacks: undefined,
+                      environmentLabel: showsEnvironments
+                        ? sample.remote
+                          ? remoteLabel
+                          : localLabel
+                        : null,
+                      machine: showsEnvironments && sample.remote ? "laptop" : localMachine,
+                      providers: previewProviders,
+                      providerInstance: resolveThreadProviderInstance(
+                        previewProviders,
+                        sample.thread,
+                      ),
+                      searchMatch: undefined,
+                      searchQuery: "",
+                      rowLayout,
+                      selected,
+                    },
+                  },
+                  theme,
+                  m,
+                )}
+              </Pressable>
+            );
+          })}
+        </GroupedSection>
+      </View>
       <GroupedSection
         title={m(msg("Layout"))}
         footer={m(msg("Tap any item to move it between lines, reorder it, or change its style."))}
@@ -429,6 +493,7 @@ export function ThreadRowsScreen() {
                         fontWeight="medium"
                         color={line === "hidden" ? theme.secondary : theme.foreground}
                         numberOfLines={1}
+                        iosRenderer="core-text"
                       >
                         {tokenShortLabel(token, m)}
                       </Text>

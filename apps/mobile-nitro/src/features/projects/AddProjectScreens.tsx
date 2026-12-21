@@ -81,6 +81,7 @@ import {
   NOT_ARRIVED_MESSAGE,
   openExistingProject,
   openNewChatOnProject,
+  sortAddProjectEnvironmentsByLabel,
   suggestAppAccessForRemote,
 } from "./addProject.ts";
 
@@ -90,7 +91,10 @@ const NO_RESULT = Atom.make(AsyncResult.initial<never>()).pipe(
 
 function useEnvironmentFromParam(environmentId: EnvironmentId | undefined) {
   const environments = useAtomValue(addProjectEnvironmentsAtom);
-  return resolveAddProjectEnvironment(environments, environmentId ?? null);
+  return resolveAddProjectEnvironment(
+    sortAddProjectEnvironmentsByLabel(environments),
+    environmentId ?? null,
+  );
 }
 
 /** The platform's single-line field in a grouped card. */
@@ -167,7 +171,7 @@ export function AddProjectScreen() {
   const [chosen, setChosen] = useState(params?.environmentId ?? null);
   const selected =
     environments.find((environment) => environment.environmentId === chosen) ??
-    environments.find((environment) =>
+    sortAddProjectEnvironmentsByLabel(environments).find((environment) =>
       canCreateProjectInEnvironment(environment.connectionState),
     ) ??
     null;
@@ -862,7 +866,13 @@ export function AddProjectDestinationScreen() {
         <View
           layout={{ gap: 2, paddingLeft: 18, paddingRight: 18, paddingTop: 12, paddingBottom: 12 }}
         >
-          <Text fontSize={17} fontWeight="semibold" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={17}
+            fontWeight="semibold"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {params.repositoryTitle}
           </Text>
           <Text fontSize={13} color={theme.secondary} numberOfLines={2}>
@@ -913,7 +923,10 @@ export function AddProjectNewScreen() {
     (option) => option.newProjectsRoot !== null,
   );
   const [chosen, setChosen] = useState(params?.environmentId ?? null);
-  const environment = resolveAddProjectEnvironment(environments, chosen);
+  const environment = resolveAddProjectEnvironment(
+    sortAddProjectEnvironmentsByLabel(environments),
+    chosen,
+  );
   const discovery = useAtomValue(
     environment === null
       ? NO_RESULT

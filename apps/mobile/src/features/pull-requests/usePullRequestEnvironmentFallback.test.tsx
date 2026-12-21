@@ -42,6 +42,7 @@ function environment(
     displayUrl: "",
     isRelayManaged: false,
     isEnabled,
+    isPinned: false,
     connectionState,
     connectionError: null,
     connectionErrorTraceId: null,

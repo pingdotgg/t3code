@@ -11,10 +11,25 @@ import * as OpenApi from "effect/http-api/OpenApi";
 import {
   DpopFailureReason,
   EnvironmentId,
+  PositiveInt,
   ThreadId,
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ExecutionEnvironmentDescriptor } from "./environment.ts";
+import {
+  RelayApproveHostRequestPayload,
+  RelayHostRequest,
+  RelayHostRequestConflictError,
+  RelayHostRequestHostView,
+  RelayHostRequestInvalidError,
+  RelayHostRequestNotFoundError,
+  RelayHostRequestParams,
+  RelayHostRequestProofRequest,
+  RelayHostRequestRateLimitedError,
+  RelayListHostRequestsResponse,
+} from "./relayHostRequests.ts";
+
+export * from "./relayHostRequests.ts";
 
 export const RelayAgentAwarenessPlatform = Schema.Literals(["ios", "android"]);
 export type RelayAgentAwarenessPlatform = typeof RelayAgentAwarenessPlatform.Type;
@@ -593,6 +608,20 @@ export class RelayAgentActivityPublishProofInvalidError extends Schema.TaggedErr
   }
 }
 
+export class RelayAgentActivityPublishRateLimitedError extends Schema.TaggedError<RelayAgentActivityPublishRateLimitedError>()(
+  "RelayAgentActivityPublishRateLimitedError",
+  {
+    code: Schema.Literal("agent_activity_publish_rate_limited"),
+    retryAfterSeconds: PositiveInt,
+    traceId: TrimmedNonEmptyString,
+  },
+  { httpApiStatus: 429 },
+) {
+  override get message(): string {
+    return "Too many agent activity publishes for this environment";
+  }
+}
+
 export class RelayInternalError extends Schema.TaggedError<RelayInternalError>()(
   "RelayInternalError",
   {
@@ -619,6 +648,11 @@ export const RelayProtectedError = Schema.Union([
   RelayEnvironmentLinkLimitExceededError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
+  RelayHostRequestInvalidError,
+  RelayHostRequestNotFoundError,
+  RelayHostRequestConflictError,
+  RelayHostRequestRateLimitedError,
   RelayInternalError,
 ]);
 export type RelayProtectedError = typeof RelayProtectedError.Type;
@@ -635,6 +669,15 @@ const RelayEnvironmentLinkErrors = [
   RelayInternalError,
 ] as const;
 
+const RelayHostRequestErrors = [
+  RelayAuthInvalidError,
+  RelayHostRequestInvalidError,
+  RelayHostRequestNotFoundError,
+  RelayHostRequestConflictError,
+  RelayHostRequestRateLimitedError,
+  RelayInternalError,
+] as const;
+
 const RelayEnvironmentConnectErrors = [
   RelayAuthInvalidError,
   RelayEnvironmentConnectNotAuthorizedError,
@@ -647,6 +690,7 @@ const RelayAgentActivityPublishErrors = [
   RelayAuthInvalidError,
   RelayAgentActivityPublishProofExpiredError,
   RelayAgentActivityPublishProofInvalidError,
+  RelayAgentActivityPublishRateLimitedError,
   RelayInternalError,
 ] as const;
 
@@ -1136,6 +1180,27 @@ const RelayClientGroup = HttpApiGroup.make("client")
         OpenApi.Description,
         "Deletes the provisioned Cloudflare tunnel while keeping the environment link and its hostname reservation, so a later link re-provisions the tunnel under the same URL. Environments call this when they shut down; Cloudflare bills per provisioned tunnel, so idle tunnels should not outlive their environment.",
       ),
+    HttpApiEndpoint.get("listHostRequests", "/v1/client/host-requests", {
+      headers: RelayBearerRequestHeaders,
+      success: RelayListHostRequestsResponse,
+      error: RelayHostRequestErrors,
+    }).annotate(
+      OpenApi.Summary,
+      "List live pending and approved machines asking to join this account",
+    ),
+    HttpApiEndpoint.post("approveHostRequest", "/v1/client/host-requests/:requestId/approve", {
+      headers: RelayBearerRequestHeaders,
+      params: RelayHostRequestParams,
+      payload: RelayApproveHostRequestPayload,
+      success: RelayHostRequest,
+      error: RelayHostRequestErrors,
+    }).annotate(OpenApi.Summary, "Approve a host request for this exact host key"),
+    HttpApiEndpoint.post("rejectHostRequest", "/v1/client/host-requests/:requestId/reject", {
+      headers: RelayBearerRequestHeaders,
+      params: RelayHostRequestParams,
+      success: RelayHostRequest,
+      error: RelayHostRequestErrors,
+    }).annotate(OpenApi.Summary, "Reject a host request"),
     HttpApiEndpoint.get("getT3ChatLink", "/v1/client/t3chat-link", {
       headers: RelayBearerRequestHeaders,
       success: RelayT3ChatLinkResponse,
@@ -1288,6 +1353,42 @@ const RelayServerGroup = HttpApiGroup.make("server")
   .annotate(OpenApi.Description, "Environment-authenticated activity publication.")
   .middleware(RelayEnvironmentAuth);
 
+/** Capabilities come from the approved request, so the host cannot widen them here. */
+export const RelayHostRequestLinkRequest = Schema.Struct({ proof: RelayEnvironmentLinkProof });
+export type RelayHostRequestLinkRequest = typeof RelayHostRequestLinkRequest.Type;
+
+// No account credential: each call is authenticated by a proof signed with the host's own key.
+const RelayHostEnrollmentGroup = HttpApiGroup.make("hostEnrollment")
+  .add(
+    HttpApiEndpoint.post("createHostRequest", "/v1/host-requests", {
+      payload: RelayHostRequestProofRequest,
+      success: RelayHostRequestHostView,
+      error: RelayHostRequestErrors,
+    }).annotate(OpenApi.Summary, "Ask to add this machine to an account"),
+    HttpApiEndpoint.post("pollHostRequest", "/v1/host-requests/:requestId/poll", {
+      params: RelayHostRequestParams,
+      payload: RelayHostRequestProofRequest,
+      success: RelayHostRequestHostView,
+      error: RelayHostRequestErrors,
+    }).annotate(OpenApi.Summary, "Check a host request"),
+    HttpApiEndpoint.post("cancelHostRequest", "/v1/host-requests/:requestId/cancel", {
+      params: RelayHostRequestParams,
+      payload: RelayHostRequestProofRequest,
+      success: RelayHostRequestHostView,
+      error: RelayHostRequestErrors,
+    }).annotate(OpenApi.Summary, "Cancel a host request"),
+    HttpApiEndpoint.post("linkHostRequest", "/v1/host-requests/:requestId/link", {
+      params: RelayHostRequestParams,
+      payload: RelayHostRequestLinkRequest,
+      success: RelayEnvironmentLinkResponse,
+      error: [...RelayEnvironmentLinkErrors, ...RelayHostRequestErrors],
+    }).annotate(
+      OpenApi.Summary,
+      "Claim an approval once and link the machine to the approving account",
+    ),
+  )
+  .annotate(OpenApi.Description, "Host enrollment without an account credential on the host.");
+
 // Path token authenticates; forward raw bytes for signature verification.
 // endpointKey is the managed endpoint hash, not the account-linkable environment id.
 const RelayHookParams = Schema.Struct({
@@ -1336,6 +1437,7 @@ export const RelayApi = HttpApi.make("RelayApi")
     RelayTokenGroup,
     RelayDpopClientGroup,
     RelayServerGroup,
+    RelayHostEnrollmentGroup,
     RelayHooksGroup,
     RelayMobileTelemetryGroup,
     RelayAccountWebhooksGroup,

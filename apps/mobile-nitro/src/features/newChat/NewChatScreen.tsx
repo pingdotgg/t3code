@@ -13,6 +13,7 @@ import {
 } from "@t3tools/contracts";
 import { msg, part, select } from "gt-i18n";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { Platform } from "nitro-ui-core";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
 
@@ -87,6 +88,7 @@ function InlineControl(props: {
         fontWeight="medium"
         color={theme.muted}
         numberOfLines={1}
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
@@ -325,6 +327,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
         fontSize={14}
         color={theme.muted}
         numberOfLines={1}
+        iosRenderer="label"
         ellipsizeMode="tail"
         layout={{ flexShrink: 1 }}
       >
@@ -371,7 +374,13 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
       ) : null}
       {worktree && !gitRepo ? (
         <View layout={{ height: 44, justifyContent: "center", paddingLeft: 8, paddingRight: 8 }}>
-          <Text fontSize={14} color={theme.muted} numberOfLines={1} ellipsizeMode="tail">
+          <Text
+            fontSize={14}
+            color={theme.muted}
+            numberOfLines={1}
+            iosRenderer="label"
+            ellipsizeMode="tail"
+          >
             {m(msg("Each repository starts from its own default branch"))}
           </Text>
         </View>
@@ -410,8 +419,9 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
             }
           : {})}
         {...(gitMenu === null ? {} : { menus: [gitMenu] })}
-        // The Duo's rail folds both into one menu, which lists Open files first.
-        menusFirst={!posture.startsWith("duo")}
+        androidMenuButtons
+        // Android lists Open files first; so does the menu the Duo's rail folds both into.
+        menusFirst={Platform.OS === "ios" && !posture.startsWith("duo")}
       />
       <View
         layout={{
@@ -497,7 +507,7 @@ function NewChatContent(props: { readonly draft: NewChatDraft }) {
               <View layout={{ flexDirection: "row", alignItems: "center" }}>
                 <Text {...headingText}>{headingLead}</Text>
                 <Pressable onPress={chooseProject} layout={{ maxWidth: 250, flexShrink: 1 }}>
-                  <Text {...headingText} numberOfLines={1} ellipsizeMode="tail">
+                  <Text {...headingText} numberOfLines={1} iosRenderer="label" ellipsizeMode="tail">
                     {projectLabel ?? project.title}
                   </Text>
                   <View layout={{ height: 1 }} style={{ background: theme.muted }} />

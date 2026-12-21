@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import {
+  createForegroundReturnTracker,
   NITRO_LONG_BACKGROUND_AFTER_MS,
   resolveNitroApplicationActiveWakeup,
 } from "./appStateWakeups.ts";
@@ -53,5 +54,19 @@ describe("resolveNitroApplicationActiveWakeup", () => {
         nowMs: 1_000 + NITRO_LONG_BACKGROUND_AFTER_MS - 1,
       }),
     ).toBe("application-active-probe");
+  });
+});
+
+describe("createForegroundReturnTracker", () => {
+  it("counts a return from the background once, and not one from Control Center", () => {
+    const returned = createForegroundReturnTracker("active");
+    expect(["inactive", "active"].map(returned)).toEqual([false, false]);
+    expect(["inactive", "background", "inactive", "active", "active"].map(returned)).toEqual([
+      false,
+      false,
+      false,
+      true,
+      false,
+    ]);
   });
 });

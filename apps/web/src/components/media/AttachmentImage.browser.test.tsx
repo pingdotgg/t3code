@@ -50,6 +50,7 @@ it.each([
       "https://environment.test/photo",
       heif,
       expect.any(AbortSignal),
+      false,
     );
     await screen.unmount();
     expect(revokeUrl).toHaveBeenCalledWith("blob:jpeg");

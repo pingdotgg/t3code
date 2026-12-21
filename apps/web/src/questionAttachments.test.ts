@@ -12,6 +12,8 @@ import {
   questionAttachmentDraftId,
   changeQuestionAttachmentPreparation,
   clearQuestionAttachmentDraft,
+  holdQuestionAttachmentPreparation,
+  setQuestionAttachmentsAside,
   usePendingUserInputAnswers,
   useQuestionAttachmentPreparation,
 } from "./questionAttachments";
@@ -64,6 +66,22 @@ it("keeps question files separate from the normal draft and other questions", ()
   expect(release).toHaveBeenCalledWith([image]);
   expect(revoke).toHaveBeenCalledWith(image.previewUrl);
   revoke.mockRestore();
+});
+
+it("keeps a download held before its attachments were set aside out of the next answer", () => {
+  const key = questionAttachmentDraftId(environmentId, threadId, requestId, "first");
+  const stale = holdQuestionAttachmentPreparation(key);
+  expect(
+    setQuestionAttachmentsAside(key, { environmentId, threadId }, { environmentId, threadId }),
+  ).toEqual([]);
+  const current = holdQuestionAttachmentPreparation(key);
+
+  expect(stale.owns()).toBe(false);
+  stale.release();
+  expect(useQuestionAttachmentPreparation.getState().counts[key]).toBe(1);
+  expect(current.owns()).toBe(true);
+  current.release();
+  expect(useQuestionAttachmentPreparation.getState().counts[key] ?? 0).toBe(0);
 });
 
 it("clears attachment drafts for requests the thread resolved, wherever they were answered", () => {

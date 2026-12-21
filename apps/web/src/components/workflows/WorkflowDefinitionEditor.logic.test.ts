@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { diskChange } from "./WorkflowDefinitionEditor.logic";
+import { diskChange, isSaveChord } from "./WorkflowDefinitionEditor.logic";
 
 describe("diskChange", () => {
   it.each([
@@ -21,5 +21,19 @@ describe("diskChange", () => {
     ],
   ] as const)("%s", (_, input, expected) => {
     expect(diskChange(input)).toBe(expected);
+  });
+});
+
+describe("isSaveChord", () => {
+  const plain = { key: "s", metaKey: false, ctrlKey: false, shiftKey: false, altKey: false };
+  it.each([
+    ["Cmd+S on macOS", { ...plain, metaKey: true }, true, true],
+    ["Ctrl+S elsewhere", { ...plain, ctrlKey: true }, false, true],
+    ["Ctrl+S on macOS", { ...plain, ctrlKey: true }, true, false],
+    ["Cmd+Shift+S", { ...plain, metaKey: true, shiftKey: true, key: "S" }, true, false],
+    ["Ctrl+Alt+S", { ...plain, ctrlKey: true, altKey: true }, false, false],
+    ["Cmd+Ctrl+S", { ...plain, metaKey: true, ctrlKey: true }, true, false],
+  ])("%s", (_name, event, mac, expected) => {
+    expect(isSaveChord(event, mac)).toBe(expected);
   });
 });

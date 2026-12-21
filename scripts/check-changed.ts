@@ -9,6 +9,8 @@
 //
 //   vp run check:changed                  compare against the closest merge base with any remote main
 //   vp run check:changed <ref>            compare against the merge base with <ref>
+//   vp run check:changed --compact        only print failing/timed-out step output plus summary
+//   vp run check:changed --format         format changed files before running checks (opt-in)
 //   vp run check:changed --concurrency 1  run the steps one at a time
 //
 // Uncommitted and untracked files count. Affected packages come from
@@ -50,6 +52,45 @@ export const defaultConcurrency = (cores: number, availableBytes: number) =>
 
 export type Outcome = "pass" | "FAIL" | "TIMEOUT";
 
+// Matches ANSI CSI sequences so diagnostic detection works when FORCE_COLOR=1.
+const ANSI_ESCAPE = /\u001b\[[0-9;]*m/g;
+const PRIMARY_DIAGNOSTIC_LINE = /(?:^|\s)(?:FAIL\b|×\s|✕\s|✗\s|error\s+TS\d+:)/;
+const FALLBACK_DIAGNOSTIC_LINE =
+  /(?:^|\s)(?:Error:|AssertionError|SyntaxError|TypeError|ReferenceError|ERR_[A-Z0-9_]+|error:)/;
+
+export const compactStepOutput = (output: string, maxLines = 40): string => {
+  const raw = output.trimEnd().split(/\r?\n/);
+  let first = 0;
+  while (first < raw.length && raw[first]!.trim() === "") first += 1;
+  const lines = raw.slice(first);
+  if (lines.length <= maxLines) return lines.join("\n");
+  const stripped = lines.map((line) => line.replace(ANSI_ESCAPE, ""));
+  let firstDiag = stripped.findIndex((line) => PRIMARY_DIAGNOSTIC_LINE.test(line));
+  if (firstDiag < 0) {
+    firstDiag = stripped.findIndex((line) => FALLBACK_DIAGNOSTIC_LINE.test(line));
+  }
+  if (firstDiag >= 0) {
+    const start = Math.min(Math.max(0, firstDiag - 2), Math.max(0, lines.length - maxLines));
+    const end = Math.min(lines.length, start + maxLines);
+    const out: Array<string> = [];
+    if (start > 0) out.push(`... (${start} earlier lines omitted)`);
+    out.push(...lines.slice(start, end));
+    if (end < lines.length) {
+      out.push(
+        `... (${lines.length - end} more lines omitted; rerun without --compact for full output)`,
+      );
+    }
+    return out.join("\n");
+  }
+  const head = Math.floor(maxLines / 2);
+  const tail = maxLines - head;
+  return [
+    ...lines.slice(0, head),
+    `... (${lines.length - maxLines} lines omitted; rerun without --compact for full output)`,
+    ...lines.slice(lines.length - tail),
+  ].join("\n");
+};
+
 export interface Step<R> {
   readonly name: string;
   readonly run: Effect.Effect<{ readonly ok: boolean; readonly output: string }, never, R>;
@@ -63,7 +104,11 @@ export interface Step<R> {
 // spawned, which kills each one's process group.
 export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
   steps: ReadonlyArray<Step<R>>,
-  options: { readonly concurrency: number; readonly timeoutSeconds: number },
+  options: {
+    readonly concurrency: number;
+    readonly timeoutSeconds: number;
+    readonly compact?: boolean;
+  },
 ) {
   const budget = yield* Semaphore.make(options.concurrency);
   // Steps claim budget one at a time, in order: Semaphore lets a light request
@@ -85,9 +130,13 @@ export const runSteps = Effect.fn("checkChanged.runSteps")(function* <R>(
           outcome === "TIMEOUT"
             ? `killed after ${options.timeoutSeconds}s`
             : `${seconds.toFixed(1)}s`;
-        yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
-        const output = Option.getOrUndefined(result)?.output.trimEnd();
-        if (output) yield* Console.log(output);
+        if (!options.compact || outcome !== "pass") {
+          yield* Console.log(`\n> vp ${step.name}  ${outcome}  ${time}`);
+          const output = Option.getOrUndefined(result)?.output.trimEnd();
+          if (output) {
+            yield* Console.log(options.compact ? compactStepOutput(output) : output);
+          }
+        }
         return { name: step.name, outcome, time };
       });
       const slots = Math.min(step.weight ?? 1, options.concurrency);
@@ -141,8 +190,40 @@ export const gitLines = (cwd: string, args: ReadonlyArray<string>) =>
   git(cwd, args).pipe(Effect.map((stdout) => stdout.toString().split("\n").filter(Boolean)));
 
 // Ignored files that checks read: generated sources, declarations, and env files.
-const checkInput = /(^|\/)\.(generated|astro)\/|\.d\.ts$|(^|\/)\.env[^/]*$/;
+const generatedInput = /(^|\/)\.(generated|astro)\//;
+const declarationInput = /\.d\.ts$/;
+const envInput = /(^|\/)\.env[^/]*$/;
+const checkInput = new RegExp(
+  `${generatedInput.source}|${declarationInput.source}|${envInput.source}`,
+);
 const inNodeModules = /(^|\/)node_modules\//;
+
+const INPUT_CATEGORY_LABELS = {
+  tracked: "tracked files",
+  untracked: "untracked files",
+  generated: "generated files",
+  declarations: "declarations",
+  env: "env files",
+  install: "install metadata",
+} as const;
+
+type InputCategory = keyof typeof INPUT_CATEGORY_LABELS;
+export type InputCategoryDigests = Readonly<Record<InputCategory, string>>;
+
+const classifyIgnoredInput = (file: string) => {
+  if (file.endsWith("/")) return "untracked" as const;
+  if (generatedInput.test(file)) return "generated" as const;
+  if (declarationInput.test(file)) return "declarations" as const;
+  return "env" as const;
+};
+
+export const changedInputCategories = (
+  before: InputCategoryDigests,
+  after: InputCategoryDigests,
+): ReadonlyArray<string> =>
+  (Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>)
+    .filter((category) => before[category] !== after[category])
+    .map((category) => INPUT_CATEGORY_LABELS[category]);
 
 // Pathspecs don't stop git from walking an ignored directory, and on Windows it follows pnpm's
 // junctions in node_modules until MAX_PATH. `--directory` lists one without entering it.
@@ -249,6 +330,8 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   readonly ref: Option.Option<string>;
   readonly concurrency: Option.Option<number>;
   readonly timeout: Option.Option<number>;
+  readonly compact: boolean;
+  readonly format: boolean;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -278,7 +361,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   // --no-renames lists a rename as its old and new path, as CI does.
   const changedFiles = lines("diff", "--name-only", "--no-renames", base, "--");
   const untrackedFiles = lines("ls-files", "--others", "--exclude-standard");
-  const files = [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+  const listChangedFiles = Effect.gen(function* () {
+    return [...new Set([...(yield* changedFiles), ...(yield* untrackedFiles)])].sort();
+  });
+  let files = yield* listChangedFiles;
 
   if (files.length === 0) {
     yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
@@ -287,34 +373,15 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   yield* Console.log(`check:changed: ${files.length} files since ${base.slice(0, 12)} (${ref})`);
 
   // Ignored generated sources, declarations, env files, and install state affect check results.
-  // Include them in the key, but skip large ignored folders that no check reads.
-  // Recompute after a passing run so edits made during it are never cached as passing.
+  // Hash each category separately so a post-run mismatch names which kind of input changed.
   const ci = Option.getOrElse(yield* Config.option(Config.String("CI")), () => "");
-  const inputKey = Effect.gen(function* () {
+  const hashFiles = Effect.fn("checkChanged.hashFiles")(function* (
+    fileList: ReadonlyArray<string>,
+    prefix?: Uint8Array,
+  ) {
     const hash = NodeCrypto.createHash("sha256");
-    // CI changes test behavior (vite.config.ts rejects .only under CI).
-    hash.update(`${process.version}\0${base}\0${ci}\0`);
-    hash.update(
-      yield* git(root, [
-        "diff",
-        "--binary",
-        "--no-renames",
-        "--no-ext-diff",
-        "--no-textconv",
-        base,
-        "--",
-      ]),
-    );
-    const ignored = yield* ignoredCheckInputs(root);
-    for (const file of [
-      // Raw bytes of changed files too: .gitattributes normalizes line endings in
-      // the diff, but the formatter reads the file as it is on disk.
-      ...(yield* changedFiles),
-      ...(yield* untrackedFiles),
-      ...ignored,
-      "node_modules/.modules.yaml",
-      "node_modules/.pnpm/lock.yaml",
-    ]) {
+    if (prefix) hash.update(prefix);
+    for (const file of fileList) {
       hash.update(`\0${file}\0`);
       // Untracked nested repositories are listed as directories.
       const info = yield* Effect.option(fs.stat(inRoot(file)));
@@ -324,16 +391,106 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
     }
     return hash.digest("hex");
   });
-  const key = yield* inputKey;
+  const inputSnapshot = Effect.gen(function* () {
+    const diffBytes = yield* git(root, [
+      "diff",
+      "--binary",
+      "--no-renames",
+      "--no-ext-diff",
+      "--no-textconv",
+      base,
+      "--",
+    ]);
+    // Raw bytes of changed files too: .gitattributes normalizes line endings in
+    // the diff, but the formatter reads the file as it is on disk.
+    const tracked = yield* hashFiles(yield* changedFiles, diffBytes);
+    const ignored = yield* ignoredCheckInputs(root);
+    const byCategory = {
+      untracked: [...(yield* untrackedFiles)],
+      generated: [] as Array<string>,
+      declarations: [] as Array<string>,
+      env: [] as Array<string>,
+    };
+    for (const file of ignored) {
+      byCategory[classifyIgnoredInput(file)].push(file);
+    }
+    const categories: InputCategoryDigests = {
+      tracked,
+      untracked: yield* hashFiles(byCategory.untracked),
+      generated: yield* hashFiles(byCategory.generated),
+      declarations: yield* hashFiles(byCategory.declarations),
+      env: yield* hashFiles(byCategory.env),
+      install: yield* hashFiles(["node_modules/.modules.yaml", "node_modules/.pnpm/lock.yaml"]),
+    };
+    const keyHash = NodeCrypto.createHash("sha256");
+    // CI changes test behavior (vite.config.ts rejects .only under CI).
+    keyHash.update(`${process.version}\0${base}\0${ci}\0`);
+    for (const category of Object.keys(INPUT_CATEGORY_LABELS) as ReadonlyArray<InputCategory>) {
+      keyHash.update(`${category}:${categories[category]}\0`);
+    }
+    return { key: keyHash.digest("hex"), categories };
+  });
+  let snapshot = yield* inputSnapshot;
   const cachePath = inRoot("node_modules/.cache/check-changed.json");
   // A missing or unreadable cache is a miss, never a failure.
   const cached = yield* fs
     .readFileString(cachePath)
     .pipe(Effect.flatMap(decodeCacheEntry), Effect.option);
-  if (Option.isSome(cached) && cached.value.key === key) {
+  if (Option.isSome(cached) && cached.value.key === snapshot.key) {
     yield* Console.log("Nothing changed since the last passing run.\n");
     for (const line of cached.value.summary) yield* Console.log(line);
+    yield* Console.log("  cache: hit");
     return true;
+  }
+
+  // Output is piped, so keep the colors a terminal would get.
+  const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
+  const vp = (args: ReadonlyArray<string>, cwd = root) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const [command, commandArgs] = vitePlusCommand(args, platform);
+        const handle = yield* spawner.spawn(
+          ChildProcess.make(command, commandArgs, {
+            cwd,
+            env,
+            extendEnv: true,
+            forceKillAfter: "5 seconds",
+          }),
+        );
+        const [output, exitCode] = yield* Effect.all(
+          [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
+          { concurrency: 2 },
+        );
+        return { ok: exitCode === 0, output };
+      }),
+    ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
+  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
+
+  // Format changed files before taking the cache baseline and building the check plan so any
+  // concurrent edit during formatting is still checked by every step before caching.
+  let preResults: Array<{
+    readonly name: string;
+    readonly outcome: Outcome;
+    readonly time: string;
+  }> = [];
+  if (input.format) {
+    const initialPresent = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
+    if (initialPresent.length > 0) {
+      const formatted = yield* runSteps(
+        [command("format", ["fmt", "--no-error-on-unmatched-pattern", ...initialPresent])],
+        { concurrency: 1, timeoutSeconds, compact: input.compact },
+      );
+      if (formatted.every((result) => result.outcome === "pass")) {
+        snapshot = yield* inputSnapshot;
+        files = yield* listChangedFiles;
+        if (files.length === 0) {
+          yield* Console.log(`check:changed: no changes since ${base.slice(0, 12)} (${ref}).`);
+          return true;
+        }
+      } else {
+        preResults = [...formatted];
+      }
+    }
   }
 
   const present = yield* Effect.filter(files, (file) => fs.exists(inRoot(file)));
@@ -414,28 +571,6 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       path.basename(file) === "package.json",
   );
 
-  // Output is piped, so keep the colors a terminal would get.
-  const env = process.stdout.isTTY ? { FORCE_COLOR: "1" } : {};
-  const vp = (args: ReadonlyArray<string>, cwd = root) =>
-    Effect.scoped(
-      Effect.gen(function* () {
-        const [command, commandArgs] = vitePlusCommand(args, platform);
-        const handle = yield* spawner.spawn(
-          ChildProcess.make(command, commandArgs, {
-            cwd,
-            env,
-            extendEnv: true,
-            forceKillAfter: "5 seconds",
-          }),
-        );
-        const [output, exitCode] = yield* Effect.all(
-          [Stream.mkString(Stream.decodeText(handle.all)), handle.exitCode],
-          { concurrency: 2 },
-        );
-        return { ok: exitCode === 0, output };
-      }),
-    ).pipe(Effect.catch((error) => Effect.succeed({ ok: false, output: error.message })));
-
   // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
   // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
@@ -486,12 +621,11 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   );
   const filters = (names: ReadonlyArray<string>) => names.flatMap((name) => ["--filter", name]);
   const typecheckWorkers = Math.min(concurrency, affected.length);
-  const command = (name: string, args: ReadonlyArray<string>) => ({ name, run: vp(args) });
   const compilerFiles = compilerApps.reduce((count, app) => count + app.names.length, 0);
 
   const steps: Array<Step<never>> = [
     ...(runPatchCheck ? [{ name: "unused patches", run: checkPatches }] : []),
-    ...(present.length > 0
+    ...(preResults.length === 0 && present.length > 0
       ? [command("format", ["fmt", "--check", "--no-error-on-unmatched-pattern", ...present])]
       : []),
     ...(code.length > 0
@@ -560,7 +694,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       : []),
   ];
 
-  const results = yield* runSteps(steps, { concurrency, timeoutSeconds });
+  const results = [
+    ...preResults,
+    ...(yield* runSteps(steps, { concurrency, timeoutSeconds, compact: input.compact })),
+  ];
 
   const summary = ["check:changed summary"];
   for (const result of results) {
@@ -585,17 +722,26 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
   yield* Console.log(`\n${summary.join("\n")}`);
 
   if (results.some((result) => result.outcome !== "pass")) return false;
-  if ((yield* inputKey) !== key) {
-    yield* Console.log("  pass not cached: files changed during the run");
+  // Recompute after a passing run so edits made during it are never cached as passing.
+  const after = yield* inputSnapshot;
+  if (after.key !== snapshot.key) {
+    const changed = changedInputCategories(snapshot.categories, after.categories);
+    yield* Console.log(`  pass not cached: ${changed.join(", ")} changed during the run`);
     return true;
   }
   // Write then rename, so a concurrent run never reads half a file.
   const temp = `${cachePath}.${process.pid}`;
-  yield* Effect.gen(function* () {
+  const cachedOk = yield* Effect.gen(function* () {
     yield* fs.makeDirectory(path.dirname(cachePath), { recursive: true });
-    yield* fs.writeFileString(temp, yield* encodeCacheEntry({ key, summary }));
+    yield* fs.writeFileString(temp, yield* encodeCacheEntry({ key: snapshot.key, summary }));
     yield* fs.rename(temp, cachePath);
-  }).pipe(Effect.catch((error) => Console.warn(`  pass not cached: ${error.message}`)));
+    return true;
+  }).pipe(
+    Effect.catch((error) =>
+      Console.warn(`  pass not cached: ${error.message}`).pipe(Effect.as(false)),
+    ),
+  );
+  if (cachedOk) yield* Console.log("  cache: updated");
   return true;
 });
 
@@ -617,6 +763,18 @@ export const checkChangedCommand = Command.make(
         "Seconds before a step is killed; also CHECK_CHANGED_TIMEOUT. Defaults to 900.",
       ),
       Flag.optional,
+    ),
+    compact: Flag.Boolean("compact").pipe(
+      Flag.withDescription(
+        "Print step output only for failing or timed-out steps, plus the summary and cache status.",
+      ),
+      Flag.withDefault(false),
+    ),
+    format: Flag.Boolean("format").pipe(
+      Flag.withDescription(
+        "Format changed files before running checks (opt-in; default is read-only).",
+      ),
+      Flag.withDefault(false),
     ),
   },
   (input) =>

@@ -329,6 +329,10 @@ final class HybridT3Platform: HybridT3PlatformSpec {
       kind: kind, json: json, expiryTimestampsMs: expiryTimestampsMs)
   }
 
+  func hasInstalledWidget(kind: String) throws -> any Promise<Bool> {
+    return .async { await T3AppGroupStore.hasInstalledWidget(kind: kind) }
+  }
+
   func areLiveActivitiesEnabled() throws -> Bool {
     T3LiveActivityManager.shared.areLiveActivitiesEnabled()
   }

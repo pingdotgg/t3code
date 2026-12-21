@@ -210,6 +210,7 @@ export function ThreadWorkspaceSheet() {
                     fontWeight="medium"
                     color={theme.foreground}
                     numberOfLines={1}
+                    iosRenderer="label"
                   >
                     {project.title}
                   </Text>
@@ -217,6 +218,7 @@ export function ThreadWorkspaceSheet() {
                     fontSize={12}
                     color={theme.secondary}
                     numberOfLines={1}
+                    iosRenderer="label"
                     ellipsizeMode="tail"
                   >
                     {project.workspaceRoot}

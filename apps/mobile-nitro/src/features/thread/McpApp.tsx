@@ -14,7 +14,6 @@ import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-de
 import { type EnvironmentId, ThreadId, type TurnItemId } from "@t3tools/contracts";
 import {
   clampMcpAppHeight,
-  MCP_APP_DOCUMENT_MESSAGE,
   mcpAppAllowAttribute,
   mcpAppFileName,
   mcpAppReferencesEqual,
@@ -43,6 +42,7 @@ import { confirmAlert, shareFile } from "../../ui/uikit.ts";
 import { type PostToPage, WebView } from "../../ui/WebView.tsx";
 import { useScreenSize, useTimelineEmbedWidth } from "./embedWidth.ts";
 import { useHtmlRenderTheme } from "./htmlRenderTheme.ts";
+import { mcpAppRelayDocument } from "./mcpAppRelayDocument.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 const ROW_BOTTOM_MARGIN = 8;
@@ -55,28 +55,7 @@ function inlineHeight(height: number | undefined): number | undefined {
   return Math.min(INLINE_MAX_HEIGHT, clampMcpAppHeight(height));
 }
 
-/**
- * apps/mobile's mcpAppRelayDocument: the sandboxed app frame talks to the host only through this
- * page, which wraps what it relays with a secret and attests activation. Host messages arrive as
- * `{t3Host}` events the native view posts to this window, which no frame can forge.
- */
-function relayDocument(src: string, allow: string, secret: string) {
-  const attribute = (value: string) =>
-    value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
-  return `<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
-<style>html,body{margin:0;height:100%;background:transparent}iframe{border:0;display:block;width:100%;height:100%}</style></head>
-<body><iframe id="app" sandbox="allow-scripts allow-forms" allow="${attribute(allow)}"></iframe>
-<script>(function(){var frame=document.getElementById("app"),secret=${JSON.stringify(secret)},loads=0,live=true;
-var send=function(m){var u=navigator.userActivation;window.ReactNativeWebView.postMessage(JSON.stringify({secret:secret,active:!!(u&&u.isActive)&&document.activeElement===frame,message:m}));};
-frame.addEventListener("load",function(){loads+=1;if(loads>1&&live){live=false;send({t3:"navigated"});}});
-var port=null,unconfirmed=Object.create(null),waiting=0,probe=0;
-window.addEventListener("message",function(e){if(e.source===window){if(live&&port&&e.data&&typeof e.data==="object"&&"t3Host" in e.data)port.postMessage({message:e.data.t3Host,origin:location.origin});return;}
-if(!live||e.source!==frame.contentWindow)return;
-if(!port){if(e.data&&e.data.t3===${JSON.stringify(MCP_APP_DOCUMENT_MESSAGE)}&&e.ports[0]){port=e.ports[0];
-port.onmessage=function(r){var k=r.data&&r.data.alive;if(live&&k in unconfirmed){var m=unconfirmed[k];delete unconfirmed[k];waiting-=1;send(m);}};}else{live=false;send({t3:"unlinked"});}return;}
-if(waiting<256){unconfirmed[probe]=e.data;waiting+=1;port.postMessage({alive:probe++});}});
-frame.src=${JSON.stringify(src).replace(/</g, "\\u003c")};})();</script></body></html>`;
-}
+const newDocumentIdentity = () => ({ id: randomUUID(), relaySecret: randomUUID() });
 
 const commandFailure = (result: {
   readonly cause: Parameters<typeof squashAtomCommandFailure>[0]["cause"];
@@ -149,9 +128,9 @@ export function McpAppFrame(props: {
   const theme = useTheme();
   const m = useMessages();
   const [height, setHeight] = useState(INLINE_MAX_HEIGHT);
-  const [documentKey, setDocumentKey] = useState(0);
-  // The view keeps its first URL: a re-minted one would reload the app.
-  const [uri, setUri] = useState<string | null>(null);
+  const [documentIdentity, setDocumentIdentity] = useState(newDocumentIdentity);
+  // The view keeps its first relay page: a re-minted URL would reload the app.
+  const [source, setSource] = useState<{ readonly html: string } | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [navigatedAway, setNavigatedAway] = useState(false);
   const [bridgeMissing, setBridgeMissing] = useState(false);
@@ -161,11 +140,11 @@ export function McpAppFrame(props: {
   if (!mcpAppReferencesEqual(app, props.app)) {
     setApp(props.app);
     setHeight(INLINE_MAX_HEIGHT);
-    setUri(null);
+    setSource(null);
     setLoaded(false);
     setNavigatedAway(false);
     setBridgeMissing(false);
-    setDocumentKey((value) => value + 1);
+    setDocumentIdentity(newDocumentIdentity());
   }
   const fullscreen = props.displayMode === "fullscreen";
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
@@ -181,29 +160,41 @@ export function McpAppFrame(props: {
     mimeType: "text/html",
     disposition: "inline" as const,
     renderIntent: "mcp-app" as const,
+    mcpAppDocumentId: documentIdentity.id,
   };
   const asset = useAssetUrlState(props.environmentId, resource);
-  if (uri === null && asset._tag === "Success") setUri(asset.url);
+  if (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof !== undefined) {
+    setSource({
+      html: mcpAppRelayDocument(
+        asset.url,
+        mcpAppAllowAttribute(app.permissions),
+        documentIdentity.relaySecret,
+        asset.mcpAppDocumentProof,
+      ),
+    });
+  }
+  // Only a server that binds the app to its document gives it a bridge.
+  const unsupported =
+    bridgeMissing ||
+    (source === null && asset._tag === "Success" && asset.mcpAppDocumentProof === undefined);
   const [generation, setGeneration] = useState(0);
   const [crashed, setCrashed] = useState(false);
+  // Every document gets a new identity, so its proof and secret never outlive it.
+  const reopenDocument = () => {
+    setLoaded(false);
+    setHeight(INLINE_MAX_HEIGHT);
+    setNavigatedAway(false);
+    setSource(null);
+    setBridgeMissing(false);
+    setDocumentIdentity(newDocumentIdentity());
+  };
   const restart = () => {
     if (generation > 0) {
       setCrashed(true);
       return;
     }
-    setLoaded(false);
-    setHeight(INLINE_MAX_HEIGHT);
-    // A replacement view uses the asset query's refreshed token.
-    if (asset._tag === "Success") setUri(asset.url);
+    reopenDocument();
     setGeneration(1);
-  };
-  const [secret] = useState(randomUUID);
-  const reopenDocument = () => {
-    setLoaded(false);
-    setHeight(INLINE_MAX_HEIGHT);
-    setNavigatedAway(false);
-    if (asset._tag === "Success") setUri(asset.url);
-    setDocumentKey((value) => value + 1);
   };
   const returnedFromFullscreen = useEffectEvent(() => {
     reopenDocument();
@@ -234,7 +225,7 @@ export function McpAppFrame(props: {
   );
   const awaitingUser =
     conversation?.hasPendingApprovals === true || conversation?.hasPendingUserInput === true;
-  const live = { awaitingUser, theme: htmlTheme, props, asset, insets, toolDefinition, navigation };
+  const live = { awaitingUser, theme: htmlTheme, props, insets, toolDefinition, navigation };
   const latest = useRef(live);
   const [host, setHost] = useState<McpAppHost | null>(null);
   useEffect(() => {
@@ -266,17 +257,14 @@ export function McpAppFrame(props: {
   }, [host, detailAtom]);
   const userActive = useRef(false);
   // Teardown completions check this so a replaced document's late callback is ignored.
-  const currentHost = useRef<McpAppHost | null>(null);
+  const currentHost = useRef<{ readonly id: string; readonly host: McpAppHost } | null>(null);
 
-  // Each document gets its own host; per-render values are read through `latest`.
+  // Each keyed WebView owns its document host; per-render values are read through `latest`.
   const attach = (post: PostToPage) => {
-    const reloadInline = () => {
-      setLoaded(false);
-      setHeight(INLINE_MAX_HEIGHT);
-      setNavigatedAway(false);
-      const current = latest.current.asset;
-      if (current._tag === "Success") setUri(current.url);
-      setDocumentKey((value) => value + 1);
+    const requireCurrentDocument = () => {
+      if (currentHost.current?.host !== documentHost) {
+        throw new McpAppHostRefusal({ message: "The app document was closed." });
+      }
     };
     const scope = () => {
       const { environmentId, threadId, itemId } = latest.current.props;
@@ -301,7 +289,11 @@ export function McpAppFrame(props: {
         availableDisplayModes: ["inline", "fullscreen"],
         containerDimensions: isFullscreen
           ? { width: current.props.width, height: current.props.height ?? INLINE_MAX_HEIGHT }
-          : { width: current.props.width, maxHeight: INLINE_MAX_HEIGHT },
+          : {
+              // A framed row's border sits inside its width.
+              width: Math.max(0, current.props.width - (app.prefersBorder === true ? 2 : 0)),
+              maxHeight: INLINE_MAX_HEIGHT,
+            },
         platform: "mobile",
         locale: Intl.DateTimeFormat().resolvedOptions().locale,
         timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
@@ -326,6 +318,7 @@ export function McpAppFrame(props: {
           environmentId,
           input: { ...input, name },
         });
+        requireCurrentDocument();
         if (!info.callable) {
           throw new McpAppHostRefusal({ message: "This app cannot call that tool." });
         }
@@ -339,6 +332,7 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
+        requireCurrentDocument();
         return run(mcpAppEnvironment.callTool, {
           environmentId,
           input: { ...input, name, arguments: args },
@@ -362,6 +356,7 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
+        requireCurrentDocument();
         if (!(await t3Platform().openURL(url))) {
           throw new McpAppHostRefusal({ message: "The link could not be opened." });
         }
@@ -376,6 +371,7 @@ export function McpAppFrame(props: {
         ) {
           throw declined();
         }
+        requireCurrentDocument();
         const result = await sendMessage({
           environmentId: latest.current.props.environmentId,
           threadId: latest.current.props.conversationThreadId,
@@ -410,10 +406,10 @@ export function McpAppFrame(props: {
         if (mode === "fullscreen" && current.displayMode !== "fullscreen") {
           await documentHost.teardown();
           // A crash restart or reload during the wait already replaced this document.
-          if (currentHost.current !== documentHost) return "inline";
+          if (currentHost.current?.host !== documentHost) return "inline";
           const navigation = latest.current.navigation;
           if (latest.current.awaitingUser || !navigation.isFocused()) {
-            reloadInline();
+            reopenDocument();
             return "inline";
           }
           setPresentedFullscreen(true);
@@ -429,7 +425,7 @@ export function McpAppFrame(props: {
         }
         if (mode === "inline" && current.displayMode === "fullscreen") {
           await documentHost.teardown();
-          if (currentHost.current === documentHost) current.onExitFullscreen?.();
+          if (currentHost.current?.host === documentHost) current.onExitFullscreen?.();
           return "inline";
         }
         return current.displayMode ?? "inline";
@@ -446,6 +442,7 @@ export function McpAppFrame(props: {
           throw declined();
         }
         for (const file of files) {
+          requireCurrentDocument();
           let bytes: Uint8Array | undefined;
           if (file._tag === "embedded") {
             bytes = file.bytes;
@@ -463,6 +460,7 @@ export function McpAppFrame(props: {
           if (bytes.byteLength > MAX_DOWNLOAD_BYTES) {
             throw new McpAppHostRefusal({ message: `${file.name} is too large to save.` });
           }
+          requireCurrentDocument();
           if (!(await shareFile(bytes, file.name))) {
             throw new McpAppHostRefusal({ message: "The file was not saved." });
           }
@@ -471,7 +469,7 @@ export function McpAppFrame(props: {
       onRequestTeardown: () => {
         const current = latest.current.props;
         void documentHost.teardown().then(() => {
-          if (currentHost.current !== documentHost) return;
+          if (currentHost.current?.host !== documentHost) return;
           if (current.displayMode === "fullscreen") current.onExitFullscreen?.();
           else setClosed(true);
         });
@@ -483,18 +481,26 @@ export function McpAppFrame(props: {
       },
     });
     setHost(documentHost);
-    currentHost.current = documentHost;
+    currentHost.current = { id: documentIdentity.id, host: documentHost };
     return () => {
-      if (currentHost.current === documentHost) currentHost.current = null;
+      if (currentHost.current?.host === documentHost) currentHost.current = null;
       // An unmount cannot wait: the request goes out before the view does.
       void documentHost.teardown();
+      documentHost.dispose();
       setHost((current) => (current === documentHost ? null : current));
     };
   };
 
+  // Layout borders sit inside a view's height, as in React Native, so a framed row adds it back.
+  const framed = app.prefersBorder === true && !fullscreen && !unsupported;
   const frame = fullscreen
     ? { flex: 1 }
-    : { height, marginBottom: ROW_BOTTOM_MARGIN, marginLeft: 16, marginRight: 16 };
+    : {
+        height: app.prefersBorder === true ? height + 2 : height,
+        marginBottom: ROW_BOTTOM_MARGIN,
+        marginLeft: 16,
+        marginRight: 16,
+      };
 
   if (presentedFullscreen) {
     return (
@@ -534,9 +540,11 @@ export function McpAppFrame(props: {
   }
 
   return (
-    <View layout={frame}>
-      {bridgeMissing ? (
-        // Only a server that binds the app to its document gives it a bridge.
+    <View
+      layout={framed ? { ...frame, overflow: "hidden", borderWidth: 1 } : frame}
+      style={framed ? { borderColor: theme.border, cornerRadius: 8 } : undefined}
+    >
+      {unsupported ? (
         <CenteredNote
           bordered
           text={m(
@@ -547,10 +555,10 @@ export function McpAppFrame(props: {
         <CenteredNote
           text={m(msg`The ${{ server: app.server }} app left its page and was stopped`)}
         />
-      ) : uri !== null && !crashed ? (
+      ) : source !== null && !crashed ? (
         <WebView
-          key={`${documentKey}:${generation}:${uri}`}
-          source={{ html: relayDocument(uri, mcpAppAllowAttribute(app.permissions), secret) }}
+          key={documentIdentity.id}
+          source={source}
           allowedURLs={["about:blank"]}
           layout={{ flex: 1 }}
           nested={!fullscreen}
@@ -565,27 +573,32 @@ export function McpAppFrame(props: {
             } catch {
               return;
             }
-            if (!Predicate.isObject(envelope) || envelope.secret !== secret) return;
-            const message = envelope.message;
-            if (Predicate.isObject(message) && message.t3 === "navigated") {
-              host?.dispose();
-              setNavigatedAway(true);
+            if (!Predicate.isObject(envelope) || envelope.secret !== documentIdentity.relaySecret) {
               return;
             }
-            if (Predicate.isObject(message) && message.t3 === "unlinked") {
-              host?.dispose();
-              setBridgeMissing(true);
+            const current = currentHost.current;
+            if (current?.id !== documentIdentity.id) return;
+            const documentHost = current.host;
+            const message = envelope.message;
+            if (
+              Predicate.isObject(message) &&
+              (message.t3 === "navigated" || message.t3 === "unlinked")
+            ) {
+              currentHost.current = null;
+              documentHost.dispose();
+              if (message.t3 === "navigated") setNavigatedAway(true);
+              else setBridgeMissing(true);
               return;
             }
             userActive.current = envelope.active === true;
-            host?.receive(message);
+            documentHost.receive(message);
             userActive.current = false;
           }}
         />
       ) : asset._tag === "Failure" || crashed ? (
         <CenteredNote text={m(msg`Unable to load the ${{ server: app.server }} app`)} />
       ) : null}
-      {uri !== null && !loaded && !crashed && !navigatedAway && !bridgeMissing ? (
+      {source !== null && !loaded && !crashed && !navigatedAway && !unsupported ? (
         <View
           layout={{
             position: "absolute",

@@ -33,3 +33,17 @@ export function resolveNitroApplicationActiveWakeup(input: {
     ? "application-active-long"
     : "application-active-probe";
 }
+
+/**
+ * Returns a function that takes each new app state and answers whether the app just came back
+ * from the background. Control Center, alerts and the app switcher only make it `inactive`.
+ */
+export function createForegroundReturnTracker(initialState: string): (state: string) => boolean {
+  let backgrounded = initialState === "background";
+  return (state) => {
+    if (state === "background") backgrounded = true;
+    if (state !== "active" || !backgrounded) return false;
+    backgrounded = false;
+    return true;
+  };
+}

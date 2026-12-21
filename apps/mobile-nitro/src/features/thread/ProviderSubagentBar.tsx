@@ -51,17 +51,18 @@ export function ProviderSubagentBar(props: {
             fontWeight="bold"
             color={theme.foreground}
             numberOfLines={1}
+            iosRenderer="label"
             layout={{ flexShrink: 1, minWidth: 0 }}
           >
             {props.modelLabel}
           </Text>
           {props.effortLabel === null ? null : (
-            <Text fontSize={14} color={theme.secondary} numberOfLines={1}>
+            <Text fontSize={14} color={theme.secondary} numberOfLines={1} iosRenderer="label">
               {props.effortLabel}
             </Text>
           )}
         </View>
-        <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+        <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
           {m(msg`${{ statusLabel }} · Runs on its own`)}
         </Text>
       </View>

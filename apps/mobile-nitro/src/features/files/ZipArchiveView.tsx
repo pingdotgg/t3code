@@ -1,3 +1,4 @@
+import { filePreviewResponseSize, readFilePreviewSize } from "@t3tools/client-runtime/file-preview";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import {
   ARCHIVE_ENTRY_MAX_BYTES,
@@ -16,12 +17,7 @@ import { msg, part, plural } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
 import { ScrollView, ScrollViewContent, Text, TextInput, View } from "nitro-ui-renderer";
 
-import {
-  currentFormattingLocale,
-  m as mNow,
-  useFormattingLocale,
-  useMessages,
-} from "../../i18n/messages.ts";
+import { m as mNow, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { copyText } from "../../platform/native.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
@@ -84,6 +80,8 @@ type ArchiveState =
       readonly title: string;
       readonly detail: string;
       readonly retry: boolean;
+      readonly canLoadAnyway?: boolean;
+      readonly sizeBytes?: number | undefined;
     };
 
 async function openArchive(
@@ -92,7 +90,12 @@ async function openArchive(
   password?: string,
 ): Promise<ArchiveState> {
   try {
-    const files = await boundedZip(bytes, ARCHIVE_MAX_BYTES, { password, signal });
+    const files = await boundedZip(bytes, ARCHIVE_MAX_BYTES, {
+      password,
+      signal,
+      maxFileBytes: Infinity,
+      totalLimit: Math.max(ARCHIVE_MAX_BYTES, bytes.byteLength),
+    });
     const entries = [...files].map(([path, file]): ZipEntry => {
       const name = path.split("/").findLast(Boolean) ?? path;
       const dot = name.lastIndexOf(".");
@@ -142,12 +145,15 @@ export function ZipArchiveView(props: {
   readonly sizeBytes?: number;
 }) {
   const [revision, setRevision] = useState(0);
+  const [loadAnyway, setLoadAnyway] = useState(false);
   return (
     <ZipArchiveSession
-      key={`${props.url ?? ""}:${revision}`}
+      key={`${props.url ?? ""}:${revision}:${loadAnyway}`}
       name={props.name}
       url={props.url}
       {...(props.sizeBytes === undefined ? {} : { sizeBytes: props.sizeBytes })}
+      limit={loadAnyway ? Infinity : ARCHIVE_MAX_BYTES}
+      onLoadAnyway={() => setLoadAnyway(true)}
       onRetry={() => setRevision((value) => value + 1)}
     />
   );
@@ -157,6 +163,8 @@ function ZipArchiveSession(props: {
   readonly name: string;
   readonly url: string | null;
   readonly sizeBytes?: number;
+  readonly limit: number;
+  readonly onLoadAnyway: () => void;
   readonly onRetry: () => void;
 }) {
   const theme = useTheme();
@@ -180,17 +188,22 @@ function ZipArchiveSession(props: {
     controllerRef.current = abort;
     const startedAt = Date.now();
     void (async () => {
-      if (sizeBytes > ARCHIVE_MAX_BYTES) {
-        return {
-          status: "failed" as const,
-          title: mNow(msg("Too large to browse here")),
-          detail: mNow(
-            msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, mNow, currentFormattingLocale()) }}. Save the ZIP to open it in another app.`,
-          ),
-          retry: false,
-        };
-      }
+      const tooLarge = (sizeBytes?: number) => ({
+        status: "failed" as const,
+        title: mNow(msg("This file is too large to preview.")),
+        detail: "",
+        retry: false,
+        canLoadAnyway: props.limit !== Infinity,
+        sizeBytes,
+      });
+      if (sizeBytes > props.limit) return tooLarge(sizeBytes);
       const response = await fetch(url, { signal: abort.signal });
+      const headerSize = filePreviewResponseSize(response);
+      const knownSize = headerSize ?? (sizeBytes > 0 ? sizeBytes : undefined);
+      if (response.status === 413 || (headerSize ?? 0) > props.limit) {
+        void response.body?.cancel().catch(() => undefined);
+        return tooLarge(knownSize);
+      }
       if (!response.ok) {
         return {
           status: "failed" as const,
@@ -209,16 +222,7 @@ function ZipArchiveSession(props: {
             const { value, done } = await reader.read();
             if (done) break;
             received += value.byteLength;
-            if (received > ARCHIVE_MAX_BYTES) {
-              return {
-                status: "failed" as const,
-                title: mNow(msg("Too large to browse here")),
-                detail: mNow(
-                  msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, mNow, currentFormattingLocale()) }}. Save the ZIP to open it in another app.`,
-                ),
-                retry: false,
-              };
-            }
+            if (received > props.limit) return tooLarge();
             chunks.push(value);
             setState({
               status: "loading",
@@ -245,22 +249,19 @@ function ZipArchiveSession(props: {
         buffer = merged.buffer;
       } else {
         buffer = await response.arrayBuffer();
-        if (buffer.byteLength > ARCHIVE_MAX_BYTES) {
-          return {
-            status: "failed" as const,
-            title: mNow(msg("Too large to browse here")),
-            detail: mNow(
-              msg`Browsing works up to ${{ size: formatAttachmentSize(ARCHIVE_MAX_BYTES, mNow, currentFormattingLocale()) }}. Save the ZIP to open it in another app.`,
-            ),
-            retry: false,
-          };
-        }
+        if (buffer.byteLength > props.limit) return tooLarge(buffer.byteLength);
       }
       abort.signal.throwIfAborted();
       return openArchive(buffer, abort.signal);
     })()
       .then((next) => {
-        if (!abort.signal.aborted) setState(next);
+        if (abort.signal.aborted) return;
+        setState(next);
+        if (next.status === "failed" && next.canLoadAnyway && next.sizeBytes === undefined) {
+          void readFilePreviewSize(url, abort.signal).then((size) => {
+            if (!abort.signal.aborted && size !== undefined) setState({ ...next, sizeBytes: size });
+          });
+        }
       })
       .catch(() => {
         if (!abort.signal.aborted) {
@@ -273,7 +274,7 @@ function ZipArchiveSession(props: {
         }
       });
     return () => abort.abort();
-  }, [props.url, sizeBytes]);
+  }, [props.url, sizeBytes, props.limit]);
 
   if (selectedEntry !== null) {
     return (
@@ -368,15 +369,25 @@ function ZipArchiveSession(props: {
   if (state.status === "failed") {
     return (
       <View layout={{ flex: 1, alignItems: "center", justifyContent: "center", gap: 16 }}>
-        <ListMessage icon="archivebox" title={state.title} detail={state.detail} />
+        <ListMessage
+          icon="archivebox"
+          title={state.title}
+          detail={
+            state.sizeBytes === undefined
+              ? state.detail
+              : formatAttachmentSize(state.sizeBytes, m, locale)
+          }
+        />
         <View layout={{ flexDirection: "row", gap: 12 }}>
-          {state.retry ? (
+          {state.canLoadAnyway ? (
+            <Button label={m(msg("Load anyway"))} tone="primary" onPress={props.onLoadAnyway} />
+          ) : state.retry ? (
             <Button label={m(msg("Try again"))} tone="primary" onPress={props.onRetry} />
           ) : null}
           {props.url ? (
             <Button
               label={m(msg("Save ZIP"))}
-              tone={state.retry ? "secondary" : "primary"}
+              tone={state.retry || state.canLoadAnyway ? "secondary" : "primary"}
               onPress={() => shareUrl(props.url!)}
             />
           ) : null}
@@ -479,7 +490,13 @@ function ZipArchiveSession(props: {
                 size={16}
                 color={theme.iconMuted}
               />
-              <Text fontSize={14} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+              <Text
+                fontSize={14}
+                color={theme.foreground}
+                numberOfLines={1}
+                iosRenderer="label"
+                layout={{ flex: 1 }}
+              >
                 {folder ? `${folder.prefix}${folder.name}` : node.label}
               </Text>
               <Text fontSize={12} color={theme.muted}>
@@ -543,10 +560,16 @@ function ZipEntryPreview(props: {
       >
         <Button label={m(msg("Back"))} tone="text" compact onPress={props.onBack} />
         <View layout={{ flex: 1 }}>
-          <Text fontSize={14} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+          <Text
+            fontSize={14}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
             {entry.name}
           </Text>
-          <Text fontSize={11} color={theme.muted} numberOfLines={1}>
+          <Text fontSize={11} color={theme.muted} numberOfLines={1} iosRenderer="label">
             {`${props.archiveName} · ${formatAttachmentSize(entry.sizeBytes, m, locale)}`}
           </Text>
         </View>

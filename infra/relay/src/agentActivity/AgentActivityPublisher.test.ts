@@ -65,10 +65,22 @@ function target(deviceId: string): LiveActivities.TargetRow {
 
 function makeLiveActivities(
   overrides: Partial<LiveActivities.LiveActivities["Service"]> = {},
+  deliveryUser: EnvironmentLinks.AgentAwarenessDeliveryUserRecord = {
+    userId: "dev:julius",
+    notificationsEnabled: true,
+    liveActivitiesEnabled: true,
+  },
 ): LiveActivities.LiveActivities["Service"] {
+  const listTargets: LiveActivities.LiveActivities["Service"]["listTargets"] =
+    overrides.listTargets ?? (() => Effect.succeed([]));
   return {
     register: () => Effect.void,
-    listTargets: () => Effect.succeed([]),
+    listTargets,
+    listDeliveryTargetsForEnvironment: () =>
+      listTargets({ userId: deliveryUser.userId }).pipe(
+        Effect.orDie,
+        Effect.map((targets) => (targets.length === 0 ? [] : [{ deliveryUser, targets }])),
+      ),
     listIdleArmedTargets: () => Effect.succeed([]),
     markDelivery: () => Effect.void,
 
@@ -361,35 +373,38 @@ describe("AgentActivityPublisher", () => {
                 : Effect.die("Notification-only delivery must not read rows"),
           }),
         ),
-        Layer.succeed(
-          EnvironmentLinks.EnvironmentLinks,
-          makeEnvironmentLinks({
-            listDeliveryUsersForEnvironment: () =>
-              Effect.succeed([
-                { userId: "dev:julius", notificationsEnabled, liveActivitiesEnabled },
-              ]),
-          }),
-        ),
+        Layer.succeed(EnvironmentLinks.EnvironmentLinks, makeEnvironmentLinks()),
         Layer.succeed(
           LiveActivities.LiveActivities,
-          makeLiveActivities({
-            listTargets: () =>
-              Effect.succeed([
-                {
-                  ...target("device-1"),
-                  push_token: "apns-device-token",
-                  push_to_start_token: pushToStartToken,
-                  preferences_json: JSON.stringify({
-                    liveActivitiesEnabled: true,
-                    notificationsEnabled: true,
-                    notifyOnApproval: true,
-                    notifyOnInput: true,
-                    notifyOnCompletion: true,
-                    notifyOnFailure: true,
-                  }),
-                },
-              ]),
-          }),
+          makeLiveActivities(
+            {
+              listTargets: () =>
+                Effect.succeed([
+                  {
+                    ...target("device-1"),
+                    push_token: "apns-device-token",
+                    push_to_start_token: pushToStartToken,
+                    preferences_json: JSON.stringify({
+                      liveActivitiesEnabled: true,
+                      notificationsEnabled: true,
+                      notifyOnApproval: true,
+                      notifyOnInput: true,
+                      notifyOnCompletion: true,
+                      notifyOnFailure: true,
+                    }),
+                  },
+                ]),
+            },
+            {
+              userId: "dev:julius",
+              get notificationsEnabled() {
+                return notificationsEnabled;
+              },
+              get liveActivitiesEnabled() {
+                return liveActivitiesEnabled;
+              },
+            },
+          ),
         ),
         Layer.succeed(ApnsDeliveryQueue.ApnsDeliveryQueueSender, {
           send: (job) =>

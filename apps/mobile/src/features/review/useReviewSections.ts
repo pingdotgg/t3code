@@ -1,11 +1,11 @@
-import { useAtomValue } from "@effect/atom-react";
+import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { resolveFilesystemReadAccess } from "@t3tools/client-runtime/state/filesystem";
 import {
   revisionedQuery,
   workingTreeStatusRevision,
 } from "@t3tools/client-runtime/state/revisionedQuery";
 import { Atom } from "effect/reactivity";
-import { useMemo } from "react";
+import { useContext, useMemo } from "react";
 import { msg, useMessages } from "gt-react-native";
 
 import { deriveThreadCheckpointSummaries } from "@t3tools/client-runtime/state/thread-checkpoints";
@@ -68,6 +68,7 @@ export function useReviewSections(input: {
   const selectedThread = useSelectedThreadProjection();
   const { selectedThreadCwd } = useSelectedThreadWorktree();
   const { selectedThreadProject } = useThreadSelection();
+  const atomRegistry = useContext(RegistryContext);
   const diffPreviewQuery = (sourceKind: ReviewGitSectionKind) =>
     canReadFiles && enabled && environmentId !== undefined && selectedThreadCwd !== null
       ? reviewEnvironment.diffPreview({
@@ -189,6 +190,18 @@ export function useReviewSections(input: {
     if (selectedSection?.kind === "turn") {
       activeTurnDiff.refresh();
       return;
+    }
+    if (environmentId !== undefined && selectedThreadCwd !== null) {
+      const refreshedKinds =
+        selectedSection?.kind === "working-tree" || selectedSection?.kind === "branch-range"
+          ? [selectedSection.kind]
+          : (["working-tree", "branch-range"] as const);
+      for (const sourceKind of refreshedKinds) {
+        reviewEnvironment.markDiffPreviewUserRefresh(atomRegistry, {
+          environmentId,
+          input: { cwd: selectedThreadCwd, sourceKind },
+        });
+      }
     }
     if (selectedGitPreview) {
       selectedGitPreview.refresh();

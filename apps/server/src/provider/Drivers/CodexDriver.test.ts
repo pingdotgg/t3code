@@ -744,6 +744,65 @@ it.layer(layerTest)("CodexDriver", (it) => {
     }),
   );
 
+  it.effect("does not rewatch the Codex home when files inside it change", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-codex-home-change-" });
+      const codexHome = NodePath.join(parent, "home");
+      yield* fs.makeDirectory(codexHome);
+      parentWatches.set(parent, undefined);
+      let homeWatches = 0;
+      const firstWatch = yield* Deferred.make<void>();
+      const probes = yield* Queue.unbounded<void>();
+      yield* CodexDriver.create({
+        instanceId: ProviderInstanceId.make("codex-home-change"),
+        displayName: "Codex home change",
+        enabled: true,
+        environment: [],
+        config: { ...CodexDriver.defaultConfig(), homePath: codexHome },
+      }).pipe(
+        Effect.provideService(FileSystem.FileSystem, {
+          ...fs,
+          watch: (_path, options) =>
+            Stream.unwrap(
+              Effect.sync(() => {
+                homeWatches += 1;
+                options?.onReady?.();
+                return Stream.never;
+              }).pipe(Effect.tap(() => Deferred.succeed(firstWatch, undefined))),
+            ),
+        }),
+        Effect.provideService(
+          ChildProcessSpawner.ChildProcessSpawner,
+          ChildProcessSpawner.make((command) =>
+            (ChildProcess.isStandardCommand(command) && command.args.includes("app-server")
+              ? Queue.offer(probes, undefined)
+              : Effect.void
+            ).pipe(
+              Effect.andThen(
+                PlatformError.badArgument({
+                  module: "ChildProcessSpawner",
+                  method: "spawn",
+                  description: "The fixture has no Codex executable",
+                }),
+              ),
+            ),
+          ),
+        ),
+      );
+      yield* Queue.take(probes);
+      yield* Deferred.await(firstWatch);
+      expect(homeWatches).toBe(1);
+
+      // Windows reports "change" for the home on its parent whenever Codex writes inside it.
+      yield* fromTimer(Effect.sync(() => parentWatches.get(parent)?.("change", "home")));
+      yield* TestClock.adjust("2 seconds");
+
+      // A rewatch rechecks sign-in status, which starts another Codex app-server.
+      expect(homeWatches).toBe(1);
+    }),
+  );
+
   it.effect("probes again once a missing Codex home is created and watched", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

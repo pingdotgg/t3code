@@ -43,6 +43,7 @@ import {
 } from "../features/pull-requests/pullRequestList.ts";
 import { type MessageResolver, m as mNow } from "../i18n/messages.ts";
 import { environmentPresentations, environmentShell } from "./environments.ts";
+import { observePullRequestSummary } from "./pullRequestObservations.ts";
 
 export const pullRequestListPagesKey = (target: {
   readonly environmentId: EnvironmentId;
@@ -110,6 +111,7 @@ export const pullRequests = createPullRequestEnvironmentAtoms(connectionAtomRunt
     }),
   detail: (target, value, registry) =>
     Effect.sync(() => {
+      observePullRequestSummary(registry, target.environmentId, value);
       const previous = AsyncResult.value(registry.get(pullRequests.detail(target)));
       if (Option.isSome(previous) && previous.value.headSha !== value.headSha) {
         registry.refresh(pullRequests.filesViewed(target));

@@ -79,7 +79,7 @@ function FileRow(props: Rows["file"]) {
           {file.path.split("/").at(-1) ?? file.path}
         </Text>
         {file.previousPath ? (
-          <Text fontSize={12} color={theme.secondary} numberOfLines={1}>
+          <Text fontSize={12} color={theme.secondary} numberOfLines={1} iosRenderer="label">
             {m(msg`Renamed from ${{ path: file.previousPath }}`)}
           </Text>
         ) : null}

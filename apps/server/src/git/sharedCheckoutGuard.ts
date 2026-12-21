@@ -9,6 +9,7 @@ import * as Effect from "effect/Effect";
 import * as GitWorkflowService from "./GitWorkflowService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
+import * as TaskFolders from "../workspace/TaskFolders.ts";
 import { projectFolders } from "../workspace/WorkspaceFolders.ts";
 
 type CheckoutThread = Pick<
@@ -55,9 +56,21 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   const gitWorkflow = yield* GitWorkflowService.GitWorkflowService;
   const projectService = yield* ProjectService.ProjectService;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+  const taskFolders = yield* TaskFolders.TaskFolders;
   // `git checkout` from a subdirectory moves the whole checkout; records may hold either spelling.
   const root = yield* gitWorkflow.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => null));
   const checkoutPaths = [...new Set([cwd, ...(root === null ? [] : [root])])];
+  // A thread in a task folder records its project folder, which sits beside or above each checkout.
+  const taskProjectPaths = yield* Effect.forEach(
+    checkoutPaths,
+    (checkoutPath) =>
+      taskFolders.find(checkoutPath).pipe(
+        Effect.map((taskFolder) => (taskFolder === null ? [] : [taskFolder.projectPath])),
+        Effect.orElseSucceed(() => []),
+      ),
+    { concurrency: "unbounded" },
+  );
+  const threadPaths = [...new Set([...checkoutPaths, ...taskProjectPaths.flat()])];
   const matchesCheckout = (folderPath: string) =>
     checkoutPaths.some((checkoutPath) => samePath(folderPath, checkoutPath));
   const projects = yield* projectService.snapshot.pipe(
@@ -93,14 +106,14 @@ export const assertCheckoutIdle = Effect.fn("sharedCheckoutGuard.assertCheckoutI
   // open on its own, so one failure keeps what the others found.
   const snapshots = yield* Effect.forEach(
     [
-      ...checkoutPaths.map((worktreePath) => threadManagement.getShellSnapshot({ worktreePath })),
+      ...threadPaths.map((worktreePath) => threadManagement.getShellSnapshot({ worktreePath })),
       ...[...projectIds].map((projectId) => threadManagement.getShellSnapshot({ projectId })),
     ],
     (snapshot) => snapshot.pipe(Effect.orElseSucceed(() => ({ threads: [], archivedThreads: [] }))),
     { concurrency: "unbounded" },
   );
   const busy = busyThreadsInCheckout({
-    checkoutPaths,
+    checkoutPaths: threadPaths,
     projectIds,
     threads: snapshots.flatMap((snapshot) => [...snapshot.threads, ...snapshot.archivedThreads]),
   });

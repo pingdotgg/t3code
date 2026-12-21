@@ -454,6 +454,62 @@ describe("ACP Registry probe", () => {
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
   );
 
+  it.live("times only the agent's answer, not its startup, against a response timeout", () =>
+    Effect.gen(function* () {
+      const catalogFor = (env: Record<string, string>) =>
+        AcpRegistrySupport.AcpRegistryCatalog.of({
+          search: () => Effect.die("unused search"),
+          prepare: () => Effect.die("unused prepare"),
+          refreshIndex: () => Effect.succeed(false),
+          invalidateIndex: () => Effect.void,
+          inspect: () => Effect.die("unused inspect"),
+          uninstallManagedBinary: () => Effect.die("unused uninstall"),
+          resolve: () =>
+            Effect.succeed({
+              distribution: "local" as const,
+              spawn: {
+                command: "node",
+                args: [mockAgentPath],
+                env: {
+                  ...process.env,
+                  T3_ACP_SESSION_LIFECYCLE: "1",
+                  T3_ACP_V2_MANAGEMENT: "1",
+                  T3_ACP_PROMPT_RESPONSE_TEXT: '{"branch":"add-contributing-guide"}',
+                  ...env,
+                },
+              },
+            }),
+        });
+      const generateBranchName = (env: Record<string, string>) =>
+        makeAcpRegistryTextGeneration({
+          instanceId,
+          settings: decodeSettings({ agentId: "mock-agent" }),
+          environment: process.env,
+        }).pipe(
+          Effect.provideService(AcpRegistrySupport.AcpRegistryCatalog, catalogFor(env)),
+          Effect.flatMap((textGeneration) =>
+            textGeneration.generateBranchName({
+              cwd: process.cwd(),
+              message: "Add a CONTRIBUTING.md that explains how to run the tests",
+              modelSelection: { instanceId, model: "default" },
+              responseTimeout: "1 second",
+            }),
+          ),
+        );
+
+      const slowStartup = yield* generateBranchName({ T3_ACP_INITIALIZE_DELAY_MS: "1500" });
+      expect(slowStartup.branch).toBe("add-contributing-guide");
+
+      const slowAnswer = yield* generateBranchName({ T3_ACP_HANG_PROMPT_FOREVER: "1" }).pipe(
+        Effect.result,
+      );
+      expect(slowAnswer).toMatchObject({
+        _tag: "Failure",
+        failure: { detail: "Timed out after 1 second." },
+      });
+    }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
   it("distinguishes authentication failures from generic probe failures", () => {
     const advertised = normalizeAcpRegistryAuthMethods([
       { id: "grok-login", name: "Log in with Grok" },

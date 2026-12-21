@@ -87,8 +87,9 @@ export function GitOverviewScreen(props?: { readonly inspector?: GitOverviewInsp
   const detail = (item: GitActionMenuItem): string | undefined => {
     if (status === null) return undefined;
     if (item.dialogAction === "commit" && status.hasWorkingTreeChanges) {
+      const fileCount = status.workingTree.fileCount ?? status.workingTree.files.length;
       return m(
-        msg`${plural({ count: status.workingTree.files.length }, { one: part`${{ count: status.workingTree.files.length }} file changed`, other: part`${{ count: status.workingTree.files.length }} files changed` })}`,
+        msg`${plural({ count: fileCount }, { one: part`${{ count: fileCount }} file changed`, other: part`${{ count: fileCount }} files changed` })}`,
       );
     }
     if (item.dialogAction === "push" && status.aheadCount > 0) {

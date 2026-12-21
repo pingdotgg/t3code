@@ -112,7 +112,11 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
     ? availableTargets.filter((target) => target.environmentId === request.targetEnvironmentId)
     : availableTargets;
   const [targetId, setTargetId] = useState(request.targetEnvironmentId);
-  const target = targets.find((t) => t.environmentId === targetId) ?? targets[0] ?? null;
+  const defaultTarget =
+    targets.toSorted(
+      (a, b) => a.label.localeCompare(b.label) || a.environmentId.localeCompare(b.environmentId),
+    )[0] ?? null;
+  const target = targets.find((t) => t.environmentId === targetId) ?? defaultTarget;
   const source = environments.find((env) => env.environmentId === request.projectRef.environmentId);
   // An environment on an older version reports the remote URL as configured, login included.
   const sourceUrl = withoutRemoteUrlCredentials(

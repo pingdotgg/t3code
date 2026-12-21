@@ -28,7 +28,13 @@ export function PendingReviewComments(props: {
             layout={{ flexDirection: "row", alignItems: "center", gap: 6, paddingLeft: 12 }}
           >
             <Icon name="text.bubble" size={12} color={theme.foreground} />
-            <Text fontSize={12} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+            <Text
+              fontSize={12}
+              fontWeight="medium"
+              color={theme.foreground}
+              numberOfLines={1}
+              iosRenderer="label"
+            >
               {record.label}
             </Text>
           </Pressable>

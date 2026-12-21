@@ -534,6 +534,7 @@ function TerminalPreview(props: { readonly fontSize: number }) {
         {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
         color="#e4e4e7"
         numberOfLines={1}
+        iosRenderer="core-text"
         ellipsizeMode="tail"
       >
         {prompt}

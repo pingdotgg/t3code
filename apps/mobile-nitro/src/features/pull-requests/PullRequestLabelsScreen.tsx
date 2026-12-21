@@ -56,7 +56,13 @@ export function SelectionRow(props: {
     >
       {props.leading}
       <View layout={{ flex: 1, gap: 2 }}>
-        <Text fontSize={15} fontWeight="medium" color={theme.foreground} numberOfLines={1}>
+        <Text
+          fontSize={15}
+          fontWeight="medium"
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+        >
           {props.title}
         </Text>
         {props.subtitle === undefined ? null : (

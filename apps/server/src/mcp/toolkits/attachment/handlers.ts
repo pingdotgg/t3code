@@ -80,7 +80,13 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
-            const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
+            const { caller, projection } = yield* readThread(
+              input.threadId,
+              ["messages"],
+              input.attachments.every(Claims.attachmentIsPendingUpload)
+                ? { messageIds: [] }
+                : undefined,
+            );
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",

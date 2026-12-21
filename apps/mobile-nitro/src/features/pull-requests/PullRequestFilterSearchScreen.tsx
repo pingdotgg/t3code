@@ -64,7 +64,13 @@ function ChoiceRow(props: {
             style={{ background: props.dot ?? theme.tertiary, cornerRadius: 5 }}
           />
         )}
-        <Text fontSize={17} color={theme.foreground} numberOfLines={1} layout={{ flex: 1 }}>
+        <Text
+          fontSize={17}
+          color={theme.foreground}
+          numberOfLines={1}
+          iosRenderer="label"
+          layout={{ flex: 1 }}
+        >
           {props.title}
         </Text>
         {props.selected ? <Icon name="checkmark" size={17} color={theme.primary} /> : null}

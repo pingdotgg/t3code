@@ -150,6 +150,7 @@ export const ProviderInstanceIcon = memo(function ProviderInstanceIcon(props: {
             fontWeight="semibold"
             color={accentColor ? providerAccentForegroundColor(accentColor) : theme.muted}
             numberOfLines={1}
+            iosRenderer="label"
           >
             {providerInstanceInitials(props.displayName)}
           </Text>
