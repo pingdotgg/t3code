@@ -13,6 +13,7 @@ import {
   BOT_MESSAGE_OWNER_TOOL,
   BOT_OWNER_CONFIGURE_TOOLS,
   BOT_REQUEST_SECRET_TOOL,
+  BOT_INSTRUCTIONS_READ_TOOL,
   BOT_SKILL_PROPOSE_TOOL,
   BOT_THREAD_SEND_TOOL,
   botSkillInvocationAllowed,
@@ -173,6 +174,18 @@ describe("Claude options for a bot", () => {
 describe("bot skills", () => {
   it("lets every bot propose a skill, since a proposal waits for the owner", () => {
     assert.isTrue(botToolAllowed({ mcpServers: [], allow: [], deny: [] }, BOT_SKILL_PROPOSE_TOOL));
+  });
+
+  it("lets every bot read its own standing instructions unless its policy denies it", () => {
+    assert.isTrue(
+      botToolAllowed({ mcpServers: [], allow: [], deny: [] }, BOT_INSTRUCTIONS_READ_TOOL),
+    );
+    assert.isFalse(
+      botToolAllowed(
+        { mcpServers: [], allow: [], deny: [BOT_INSTRUCTIONS_READ_TOOL] },
+        BOT_INSTRUCTIONS_READ_TOOL,
+      ),
+    );
   });
 
   it("runs only the bot's own loaded skills through the Skill tool", () => {

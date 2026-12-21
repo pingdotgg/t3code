@@ -101,6 +101,12 @@ export const BOT_REQUEST_SECRET_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_bot_r
  */
 export const BOT_THREAD_SEND_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "t3_thread_send");
 
+/** Every bot may read its own current standing instructions, unless denied. */
+export const BOT_INSTRUCTIONS_READ_TOOL = mcpToolName(
+  T3_MCP_SERVER_NAME,
+  "t3_bot_instructions_read",
+);
+
 /** Every bot may list the names of the secrets its owner saved for it, unless denied. */
 export const BOT_SECRETS_TOOL = mcpToolName(T3_MCP_SERVER_NAME, "bot_secrets");
 
@@ -224,7 +230,8 @@ export function botToolAllowed(policy: BotToolPolicy, toolName: string): boolean
     toolName === BOT_MESSAGE_OWNER_TOOL ||
     toolName === BOT_THREAD_SEND_TOOL ||
     toolName === BOT_REQUEST_SECRET_TOOL ||
-    toolName === BOT_SECRETS_TOOL
+    toolName === BOT_SECRETS_TOOL ||
+    toolName === BOT_INSTRUCTIONS_READ_TOOL
   ) {
     return true;
   }

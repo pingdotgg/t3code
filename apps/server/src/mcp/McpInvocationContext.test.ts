@@ -20,6 +20,7 @@ import { HttpBody, HttpClient, HttpRouter } from "effect/http";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as BotInstructions from "../bots/BotInstructions.ts";
 import * as BotMemory from "../bots/BotMemory.ts";
 import * as BotSkills from "../bots/BotSkills.ts";
 import * as BotThreads from "../bots/BotThreads.ts";
@@ -162,6 +163,7 @@ it.effect(
       NodeCrypto.layer,
     ).pipe(Layer.provideMerge(NodeServices.layer));
     const servicesLayer = Layer.mergeAll(
+      BotInstructions.layer,
       BotMemory.layer,
       BotSkills.layer,
       McpSessionRegistry.layer,
@@ -326,6 +328,7 @@ it.effect(
 
         const botTools = [
           "t3_bot_forget",
+          "t3_bot_instructions_read",
           "t3_bot_recall",
           "t3_bot_remember",
           "t3_bot_skill_propose",
@@ -338,6 +341,7 @@ it.effect(
           ["t3_bot_remember", { key: "pref", fact: "Keep it brief" }],
           ["t3_bot_recall", { query: "pref" }],
           ["t3_bot_forget", { key: "pref" }],
+          ["t3_bot_instructions_read", {}],
           [
             "t3_bot_skill_propose",
             {
@@ -376,6 +380,27 @@ it.effect(
         });
         expect(yield* callJson(parentAuth, "t3_bot_forget", { key: "pref" })).toEqual({
           deleted: true,
+        });
+        // The calling thread's own bot, and whether it changed since this thread last saw it.
+        const first = (yield* callJson(parentAuth, "t3_bot_instructions_read", {})) as {
+          readonly revision: string;
+        };
+        expect(first).toMatchObject({
+          instructions: "",
+          rulesRev: 1,
+          changed: false,
+          previousRevision: null,
+        });
+        yield* sql`UPDATE bot SET instructions = 'Answer in French.', rules_rev = 2`;
+        expect(yield* callJson(parentAuth, "t3_bot_instructions_read", {})).toMatchObject({
+          instructions: "Answer in French.",
+          rulesRev: 2,
+          changed: true,
+          previousRevision: first.revision,
+        });
+        expect(yield* callJson(parentAuth, "t3_bot_instructions_read", {})).toMatchObject({
+          instructions: "Answer in French.",
+          changed: false,
         });
         expect(
           yield* callJson(parentAuth, "t3_bot_skill_propose", {

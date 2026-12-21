@@ -2,6 +2,7 @@ import { OrchestratorMcpFailure, TrimmedNonEmptyString } from "@t3tools/contract
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as Schema from "effect/Schema";
 
+import * as BotInstructions from "../../../bots/BotInstructions.ts";
 import * as BotMemory from "../../../bots/BotMemory.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
@@ -50,5 +51,25 @@ export const BotMemoryToolkit = Toolkit.make(
     success: Schema.Struct({ deleted: Schema.Boolean }),
   })
     .annotate(Tool.Destructive, true)
+    .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly),
+  Tool.make(BotInstructions.BOT_INSTRUCTIONS_READ_TOOL_NAME, {
+    failure: OrchestratorMcpFailure,
+    failureMode: "return",
+    dependencies: [
+      McpInvocationContext.McpInvocationContext,
+      ThreadManagementService.ThreadManagementService,
+      BotInstructions.BotInstructions,
+    ],
+    description: "Read your owner's current standing instructions for you.",
+    success: Schema.Struct({
+      instructions: Schema.String,
+      revision: Schema.String,
+      rulesRev: Schema.Number,
+      updatedAt: Schema.String,
+      changed: Schema.Boolean,
+      previousRevision: Schema.NullOr(Schema.String),
+    }),
+  })
+    .annotate(Tool.Readonly, true)
     .annotate(McpSchema.EnabledWhen, McpInvocationContext.botThreadsOnly),
 );
