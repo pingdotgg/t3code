@@ -7,6 +7,7 @@ import {
   computeFloatingBotOpenVisuals,
   FLOATING_BOT_FIT_GROW_INTERVAL_MS,
   FLOATING_BOT_FIT_SETTLE_MS,
+  FLOATING_BOT_INACTIVE_HISTORY_OPACITY,
   FLOATING_BOT_SIDEBAR_MIN_OPEN_HEIGHT,
   FLOATING_BOT_SIDEBAR_MIN_OPEN_WIDTH,
   FLOATING_BOT_WIDE_CONTENT_WIDTH,
@@ -15,8 +16,10 @@ import {
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
   isFloatingBotCloseShortcut,
+  isFloatingBotHistoryInactive,
   NO_FLOATING_BOT_FEED_FADE,
   nextFloatingBotFit,
+  resolveFloatingBotHistoryOpacity,
   resolveFloatingBotWorkLayout,
   stepSpring,
   type FloatingBotFit,
@@ -460,5 +463,25 @@ describe("floatingBotSpring", () => {
       ),
     ).toBe(false);
     expect(isFloatingBotCloseShortcut({ ...base, ctrlKey: true }, "Linux x86_64")).toBe(true);
+  });
+
+  it("dims floating bot conversation history only when the open desktop panel is unfocused and inactive", () => {
+    const inactive = {
+      desktopPanel: true,
+      open: true,
+      windowFocused: false,
+      pointerInside: false,
+      pointerActive: false,
+      popupOpen: false,
+    };
+    expect(isFloatingBotHistoryInactive(inactive)).toBe(true);
+    expect(resolveFloatingBotHistoryOpacity(inactive)).toBe(FLOATING_BOT_INACTIVE_HISTORY_OPACITY);
+
+    expect(resolveFloatingBotHistoryOpacity({ ...inactive, windowFocused: true })).toBe(1);
+    expect(resolveFloatingBotHistoryOpacity({ ...inactive, pointerInside: true })).toBe(1);
+    expect(resolveFloatingBotHistoryOpacity({ ...inactive, pointerActive: true })).toBe(1);
+    expect(resolveFloatingBotHistoryOpacity({ ...inactive, popupOpen: true })).toBe(1);
+    expect(resolveFloatingBotHistoryOpacity({ ...inactive, open: false })).toBe(1);
+    expect(resolveFloatingBotHistoryOpacity({ ...inactive, desktopPanel: false })).toBe(1);
   });
 });

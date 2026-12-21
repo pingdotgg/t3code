@@ -1408,6 +1408,17 @@ const NS_WINDOW_COLLECTION_BEHAVIOR_FLOATING = 64n | 256n;
 const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE = 2n;
 
 /**
+ * Native macOS glass and backdrop blur stay hidden when Reduce Transparency or Increase Contrast is
+ * active so they never double-border behind the page's opaque high-contrast island borders.
+ */
+export function shouldRenderFloatingBotNativeGlass(accessibility: {
+  readonly reduceTransparency: boolean;
+  readonly increaseContrast: boolean;
+}): boolean {
+  return !accessibility.reduceTransparency && !accessibility.increaseContrast;
+}
+
+/**
  * The panel stays on the Space it was shown on; MoveToActiveSpace brings it to the Space it is shown
  * from. AppKit throws when that bit meets CanJoinAllSpaces, which Electron's panel setter adds.
  */
@@ -2118,11 +2129,31 @@ export async function attachFloatingBotNativeGlass(
       }
     };
 
-    const prefersReducedMotion = () =>
-      rt.msgSendBool(
-        rt.msgSendPtr(nsWorkspaceClass, rt.sel("sharedWorkspace")),
-        rt.sel("accessibilityDisplayShouldReduceMotion"),
+    const sharedWorkspace = () =>
+      nsWorkspaceClass ? rt.msgSendPtr(nsWorkspaceClass, rt.sel("sharedWorkspace")) : null;
+
+    const prefersReducedMotion = () => {
+      const workspace = sharedWorkspace();
+      return (
+        Boolean(workspace) &&
+        rt.msgSendBool(workspace, rt.sel("accessibilityDisplayShouldReduceMotion"))
       );
+    };
+
+    const nativeGlassEnabled = () => {
+      const workspace = sharedWorkspace();
+      if (!workspace) return true;
+      return shouldRenderFloatingBotNativeGlass({
+        reduceTransparency: rt.msgSendBool(
+          workspace,
+          rt.sel("accessibilityDisplayShouldReduceTransparency"),
+        ),
+        increaseContrast: rt.msgSendBool(
+          workspace,
+          rt.sel("accessibilityDisplayShouldIncreaseContrast"),
+        ),
+      });
+    };
 
     const fadeBackdrop = (show: boolean) => {
       if (show === backdropShown) return;
@@ -2147,10 +2178,16 @@ export async function attachFloatingBotNativeGlass(
       rt.msgSendVoid(nsAnimationContextClass, rt.sel("endGrouping"));
     };
 
-    const applyFrameGeometry = (frame: FloatingBotGlassFrame, viewSize: FloatingBotViewSize) => {
+    const applyFrameGeometry = (
+      frame: FloatingBotGlassFrame,
+      viewSize: FloatingBotViewSize,
+      allowNativeGlass: boolean,
+    ) => {
       const appearanceChanged = frame.isDark !== lastIsDark;
-      const chromeNeeded = Math.min(frame.rects.length, MAX_FLOATING_BOT_GLASS_RECTS);
-      const feedVisible = frame.feedMask !== null && frame.feedRects.length > 0;
+      const chromeNeeded = allowNativeGlass
+        ? Math.min(frame.rects.length, MAX_FLOATING_BOT_GLASS_RECTS)
+        : 0;
+      const feedVisible = allowNativeGlass && frame.feedMask !== null && frame.feedRects.length > 0;
       const feedNeeded = feedVisible
         ? Math.min(frame.feedRects.length, MAX_FLOATING_BOT_GLASS_RECTS)
         : 0;
@@ -2190,7 +2227,7 @@ export async function attachFloatingBotNativeGlass(
       if (backdropView && changedAppearance) {
         rt.msgSendVoidPtr(backdropView, rt.sel("setAppearance:"), changedAppearance);
       }
-      if (backdropView && frame.backdrop !== null) {
+      if (backdropView && allowNativeGlass && frame.backdrop !== null) {
         placeBackdrop(frame.backdrop, viewSize.height);
       }
     };
@@ -2218,18 +2255,19 @@ export async function attachFloatingBotNativeGlass(
       canBridgeTopResize: Boolean(snapshotLayer && compositorView),
       updateFrame: (frame, viewSize) => {
         if (disposed || window.isDestroyed()) return;
+        const allowNativeGlass = nativeGlassEnabled();
         if (caTransactionClass) {
           rt.msgSendVoid(caTransactionClass, rt.sel("begin"));
           rt.msgSendVoidBool(caTransactionClass, rt.sel("setDisableActions:"), true);
         }
         try {
-          applyFrameGeometry(frame, viewSize);
+          applyFrameGeometry(frame, viewSize, allowNativeGlass);
         } finally {
           if (caTransactionClass) {
             rt.msgSendVoid(caTransactionClass, rt.sel("commit"));
           }
         }
-        if (backdropView) fadeBackdrop(frame.backdrop !== null);
+        if (backdropView) fadeBackdrop(allowNativeGlass && frame.backdrop !== null);
       },
       beginTopResizeBridge: ({ png, applyBounds }) => {
         if (
@@ -2281,7 +2319,7 @@ export async function attachFloatingBotNativeGlass(
               size: { width: placed.layerFrame.width, height: placed.layerFrame.height },
             });
             if (placed.shiftedFrame !== null) {
-              applyFrameGeometry(placed.shiftedFrame, placed.viewSize);
+              applyFrameGeometry(placed.shiftedFrame, placed.viewSize, nativeGlassEnabled());
             }
           } finally {
             rt.msgSendVoid(caTransactionClass, rt.sel("commit"));

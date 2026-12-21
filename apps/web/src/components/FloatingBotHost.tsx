@@ -66,12 +66,15 @@ import {
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
   isFloatingBotCloseShortcut,
+  isFloatingBotHistoryInactive,
   NO_FLOATING_BOT_FEED_FADE,
   nextFloatingBotFit,
+  resolveFloatingBotHistoryOpacity,
   resolveFloatingBotWorkLayout,
   stepSpring,
   type FloatingBotFeedFade,
   type FloatingBotFit,
+  type FloatingBotHistoryActivity,
   type FloatingBotMeasuredElement,
   type FloatingBotPressTarget,
   type SpringState,
@@ -142,9 +145,10 @@ const DOCK_CONTROL_SELECTOR =
   "button, a, input, textarea, label, [contenteditable='true'], [role='menuitem'], [role='button'], [role='radio']";
 const PRESS_CONTROL_SELECTOR = `[data-floating-bot-resize], video, ${DOCK_CONTROL_SELECTOR}`;
 const IN_PAGE_PADDING = { x: 12, y: 6 } as const;
-// Keep in step with `.floating-bot-box-outline` in index.css: the backdrop fills that outline.
+// Keep in step with `.floating-bot-box-outline` in index.css: 20px dock corner + 6px inset = 26px.
 const BOX_OUTLINE_INSET_PX = 6;
-const BOX_OUTLINE_RADIUS_PX = 30;
+const BOX_OUTLINE_RADIUS_PX = 26;
+const HISTORY_FADE_RESPONSE_SECONDS = 0.18;
 const PANEL_PADDING = `${FLOATING_BOT_CONTENT_INSETS.top}px ${FLOATING_BOT_CONTENT_INSETS.right}px ${FLOATING_BOT_CONTENT_INSETS.bottom}px ${FLOATING_BOT_CONTENT_INSETS.left}px`;
 // The panel lays the whole box out, but a window that shows only its bottom cuts its top off:
 // what the box shows, its outline and its drag bar start that much lower.
@@ -246,6 +250,17 @@ function pressTargetAt(
 
 function isGlassRole(value: string | null): value is FloatingBotMeasuredElement["role"] {
   return value === "bubble" || value === "pending" || value === "composer" || value === "panel";
+}
+
+function resolveGlassCornerRadius(
+  node: HTMLElement | null,
+  fallback: number,
+  ownerWindow: Window,
+): number {
+  if (node === null) return fallback;
+  const computed = Number.parseFloat(ownerWindow.getComputedStyle(node).borderBottomLeftRadius);
+  // Cap Tailwind v4's `rounded-full` (`calc(infinity * 1px)`) under AppKit's frame limit.
+  return Number.isFinite(computed) && computed > 0 ? Math.min(computed, 999) : fallback;
 }
 
 function isClientPointInsideBox(
@@ -554,6 +569,10 @@ function FloatingBotAirFloatShell({
     v: 0,
     target: isComposerOnly ? 0 : 1,
   });
+  const historyOpacitySpringRef = useRef<SpringState>({ x: 1, v: 0, target: 1 });
+  const windowFocusedRef = useRef(true);
+  const pointerPressedRef = useRef(false);
+  const previewOpenRef = useRef(false);
   const prevComposerOnlyRef = useRef(isComposerOnly);
   const waitingForUnfoldHeadroomRef = useRef(false);
   const unfoldWaitTimerRef = useRef<number | null>(null);
@@ -695,6 +714,32 @@ function FloatingBotAirFloatShell({
   const readReducedMotion = () =>
     ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true;
 
+  const isLayoutSpringActive = useStableCallback(() => {
+    const openSpring = openSpringRef.current;
+    const stashSpring = stashSpringRef.current;
+    return (
+      openSpring.x !== openSpring.target ||
+      openSpring.v !== 0 ||
+      stashSpring.x !== stashSpring.target ||
+      stashSpring.v !== 0
+    );
+  });
+
+  const readHistoryActivity = (): FloatingBotHistoryActivity => ({
+    desktopPanel,
+    open: useFloatingBotStore.getState().open,
+    windowFocused: windowFocusedRef.current,
+    pointerInside: boxRef.current?.hasAttribute("data-pointer-inside") === true,
+    pointerActive:
+      pointerPressedRef.current ||
+      gestureRef.current !== null ||
+      pointerSessionRef.current !== null ||
+      (pointerRef.current !== null && pointerRef.current.buttons !== 0),
+    popupOpen:
+      previewOpenRef.current ||
+      (popupContainer.childElementCount > 0 && hasOpenPopup(ownerWindow.document)),
+  });
+
   // Returns whether the box's attribute changed.
   const markPointerInside = useStableCallback((inside: boolean) => {
     if (!inside) stackRef.current?.removeAttribute("data-press-moves");
@@ -706,9 +751,32 @@ function FloatingBotAirFloatShell({
     return true;
   });
 
-  const syncGlassFrameNow = useStableCallback((openValue: number) => {
+  const syncHistorySpringState = useStableCallback((): "snapped" | "animate" | "unchanged" => {
+    const activity = readHistoryActivity();
+    const inactive = isFloatingBotHistoryInactive(activity);
+    const target = resolveFloatingBotHistoryOpacity(activity);
+    stackRef.current?.toggleAttribute("data-history-inactive", inactive);
+    const spring = historyOpacitySpringRef.current;
+    const targetChanged = spring.target !== target;
+    spring.target = target;
+    if (target >= 1) {
+      const changed = targetChanged || spring.x !== 1 || spring.v !== 0;
+      spring.x = 1;
+      spring.v = 0;
+      return changed ? "snapped" : "unchanged";
+    }
+    if (readReducedMotion()) {
+      const changed = targetChanged || spring.x !== target || spring.v !== 0;
+      spring.x = target;
+      spring.v = 0;
+      return changed ? "snapped" : "unchanged";
+    }
+    return spring.x !== target || spring.v !== 0 ? "animate" : "unchanged";
+  });
+
+  const syncGlassFrameNow = useStableCallback((openValue: number): boolean => {
     const stack = stackRef.current;
-    if (stack === null) return;
+    if (stack === null) return false;
     const visuals = computeFloatingBotOpenVisuals(openValue, readReducedMotion());
     stack.style.transform = `translate3d(0, ${visuals.translateY.toFixed(2)}px, 0) scale(${visuals.scale.toFixed(4)})`;
     stack.style.opacity = visuals.opacity.toFixed(4);
@@ -725,18 +793,84 @@ function FloatingBotAirFloatShell({
       stashButton.style.transform = `scale(${stashVisuals.buttonScale.toFixed(4)})`;
       stashButton.style.opacity = stashVisuals.buttonOpacity.toFixed(4);
     }
+
+    const boxElement = boxRef.current;
+    // A stashed panel takes the mouse on its button alone; the rest of its window lets clicks through.
+    const stashRect =
+      desktopPanel &&
+      visuals.opacity > 0.005 &&
+      useFloatingBotStore.getState().stash !== null &&
+      stashButton !== null
+        ? stashButton.getBoundingClientRect()
+        : null;
+    // Otherwise the box, where it lies without the open spring's transform: the main process
+    // compares it with the window to tell when the page drew a moved window, also while it opens.
+    const shellRect =
+      desktopPanel && visuals.opacity > 0.005
+        ? stack.parentElement?.getBoundingClientRect()
+        : undefined;
+    const box =
+      !desktopPanel || visuals.opacity <= 0.005
+        ? null
+        : stashRect !== null
+          ? {
+              x: stashRect.left,
+              y: stashRect.top,
+              width: stashRect.width,
+              height: stashRect.height,
+            }
+          : boxElement === null || shellRect === undefined
+            ? null
+            : {
+                x: shellRect.left + stack.offsetLeft + boxElement.offsetLeft,
+                y: shellRect.top + stack.offsetTop + boxElement.offsetTop,
+                width: boxElement.offsetWidth,
+                height: boxElement.offsetHeight,
+              };
+    const pointer = pointerRef.current;
+    // A scroll, a new bubble or a height toggle moves the content under a resting pointer, and
+    // that sends no pointermove.
+    let needsHistoryFade = false;
+    if (
+      desktopPanel &&
+      box !== null &&
+      pointer !== null &&
+      pointer.buttons === 0 &&
+      gestureRef.current === null &&
+      pointerSessionRef.current === null
+    ) {
+      if (
+        markPointerInside(
+          isClientPointInsideBox(pointer.x, pointer.y, box, CLICK_THROUGH_APPROACH_PAD_PX),
+        )
+      ) {
+        needsHistoryFade = syncHistorySpringState() === "animate";
+      }
+      const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
+      stack.toggleAttribute(
+        "data-press-moves",
+        target !== null && pressMovesPanelAt(target, pointer.x, pointer.y),
+      );
+    }
+
+    const historyOpacity = Math.max(0, Math.min(1, historyOpacitySpringRef.current.x));
     const unfoldSpring = unfoldSpringRef.current;
     const unfoldVisuals = computeFloatingBotOpenVisuals(unfoldSpring.x, readReducedMotion());
     const feedReveal = feedRevealRef.current;
     if (feedReveal !== null) {
-      const settled = unfoldSpring.x === 1 && unfoldSpring.v === 0;
-      feedReveal.style.transform = settled
+      const unfoldSettled = unfoldSpring.x === 1 && unfoldSpring.v === 0;
+      const combinedFeedOpacity = unfoldVisuals.opacity * historyOpacity;
+      feedReveal.style.transform = unfoldSettled
         ? ""
         : `translate3d(0, ${unfoldVisuals.translateY.toFixed(2)}px, 0) scale(${unfoldVisuals.scale.toFixed(4)})`;
-      feedReveal.style.opacity = settled ? "" : unfoldVisuals.opacity.toFixed(4);
+      feedReveal.style.opacity =
+        unfoldSettled && historyOpacity === 1 ? "" : combinedFeedOpacity.toFixed(4);
+    }
+    for (const node of stack.querySelectorAll<HTMLElement>("[data-floating-bot-history]")) {
+      node.style.opacity = historyOpacity === 1 ? "" : historyOpacity.toFixed(4);
     }
 
-    if (!desktopPanel) return;
+    if (!desktopPanel) return false;
 
     if (visuals.opacity <= 0.005) {
       const prev = lastGlassFrameRef.current;
@@ -750,7 +884,7 @@ function FloatingBotAirFloatShell({
         lastGlassFrameRef.current = emptyFrame;
         window.desktopBridge?.setFloatingBotFrame?.(emptyFrame);
       }
-      return;
+      return false;
     }
 
     const elements: FloatingBotMeasuredElement[] = [];
@@ -762,7 +896,8 @@ function FloatingBotAirFloatShell({
       const rect = node.getBoundingClientRect();
       if (rect.width <= 0.5 || rect.height <= 0.5) continue;
       const rawRadius = Number(node.getAttribute("data-floating-glass-radius") ?? "16");
-      const cornerRadius = Number.isFinite(rawRadius) ? rawRadius : 16;
+      const fallbackRadius = Number.isFinite(rawRadius) ? rawRadius : 16;
+      const cornerRadius = resolveGlassCornerRadius(node, fallbackRadius, ownerWindow);
       elements.push({
         role,
         x: rect.left,
@@ -774,7 +909,7 @@ function FloatingBotAirFloatShell({
           node === stashButton
             ? stashVisuals.buttonOpacity
             : role === "bubble"
-              ? stashVisuals.panelOpacity * unfoldVisuals.opacity
+              ? stashVisuals.panelOpacity * unfoldVisuals.opacity * historyOpacity
               : stashVisuals.panelOpacity,
       });
     }
@@ -802,45 +937,8 @@ function FloatingBotAirFloatShell({
           composerNode.offsetHeight +
           (errorNode !== null ? errorNode.offsetHeight + COMPOSER_ONLY_GAP_PX : 0);
 
-    const boxElement = boxRef.current;
-    // A stashed panel takes the mouse on its button alone; the rest of its window lets clicks through.
-    const stashRect =
-      useFloatingBotStore.getState().stash !== null && stashButton !== null
-        ? stashButton.getBoundingClientRect()
-        : null;
-    // Otherwise the box, where it lies without the open spring's transform: the main process
-    // compares it with the window to tell when the page drew a moved window, also while it opens.
-    const shellRect = stack.parentElement?.getBoundingClientRect();
-    const box =
-      stashRect !== null
-        ? { x: stashRect.left, y: stashRect.top, width: stashRect.width, height: stashRect.height }
-        : boxElement === null || shellRect === undefined
-          ? null
-          : {
-              x: shellRect.left + stack.offsetLeft + boxElement.offsetLeft,
-              y: shellRect.top + stack.offsetTop + boxElement.offsetTop,
-              width: boxElement.offsetWidth,
-              height: boxElement.offsetHeight,
-            };
-    const pointer = pointerRef.current;
-    // A scroll, a new bubble or a height toggle moves the content under a resting pointer, and
-    // that sends no pointermove.
-    if (
-      box !== null &&
-      pointer !== null &&
-      pointer.buttons === 0 &&
-      gestureRef.current === null &&
-      pointerSessionRef.current === null
-    ) {
-      markPointerInside(
-        isClientPointInsideBox(pointer.x, pointer.y, box, CLICK_THROUGH_APPROACH_PAD_PX),
-      );
-      const target = ownerWindow.document.elementFromPoint(pointer.x, pointer.y);
-      stack.toggleAttribute(
-        "data-press-moves",
-        target !== null && pressMovesPanelAt(target, pointer.x, pointer.y),
-      );
-    }
+    const outlineNode = boxElement?.querySelector<HTMLElement>(".floating-bot-box-outline") ?? null;
+    const outlineRadius = resolveGlassCornerRadius(outlineNode, BOX_OUTLINE_RADIUS_PX, ownerWindow);
     const frame = buildFloatingBotGlassFrame({
       elements,
       feedClip,
@@ -855,7 +953,7 @@ function FloatingBotAirFloatShell({
               y: box.y - BOX_OUTLINE_INSET_PX,
               width: box.width + BOX_OUTLINE_INSET_PX * 2,
               height: box.height + BOX_OUTLINE_INSET_PX * 2,
-              cornerRadius: BOX_OUTLINE_RADIUS_PX,
+              cornerRadius: outlineRadius,
             },
       fitHeight: fitWindowHeight(stack, composerOnlyHeight),
       composerOnlyHeight,
@@ -865,45 +963,23 @@ function FloatingBotAirFloatShell({
     });
     lastGlassFrameRef.current = frame;
     window.desktopBridge?.setFloatingBotFrame?.(frame);
+    return needsHistoryFade;
   });
 
-  const scheduleGeometrySync = useStableCallback(() => {
-    if (!desktopPanel || openSpringRef.current.x <= 0.005) return;
-    if (geometryRafIdRef.current !== null || rafIdRef.current !== null) return;
-    geometryRafIdRef.current = ownerWindow.requestAnimationFrame(() => {
-      geometryRafIdRef.current = null;
-      syncGlassFrameNow(openSpringRef.current.x);
-    });
-  });
-
-  const endGesture = useStableCallback(() => {
+  const clearActiveGesture = useStableCallback((): FloatingBotGesture | null => {
     const gesture = gestureRef.current;
-    if (gesture === null) return;
+    if (gesture === null) return null;
     gestureRef.current = null;
     stackRef.current?.removeAttribute("data-moving");
     window.desktopBridge?.setFloatingBotGesture?.(null);
     if (gesture !== "move") {
       void commitFloatingBotResize(resizeStartSizeRef.current);
-      scheduleGeometrySync();
     }
     const landed = landedStashRef.current;
     landedStashRef.current = null;
     if (landed !== null) stashFloatingBot(landed);
+    return gesture;
   });
-
-  const setPointerInside = useStableCallback((inside: boolean) => {
-    if (markPointerInside(inside)) scheduleGeometrySync();
-  });
-
-  const syncGeometryNow = useStableCallback(() => {
-    if (!desktopPanel || openSpringRef.current.x <= 0.005) return;
-    syncGlassFrameNow(openSpringRef.current.x);
-  });
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies Frame 0 hidden opacity before first paint so bubbles never flash before spring-in
-  useLayoutEffect(() => {
-    syncGlassFrameNow(openSpringRef.current.x);
-  }, [syncGlassFrameNow]);
 
   const kickSpringLoop = useStableCallback(() => {
     if (rafIdRef.current !== null) return;
@@ -912,7 +988,12 @@ function FloatingBotAirFloatShell({
       geometryRafIdRef.current = null;
     }
     lastFrameTimeRef.current = null;
-    if (desktopPanel && openSpringRef.current.target > 0 && lastIgnoreMouseRef.current === true) {
+    if (
+      desktopPanel &&
+      openSpringRef.current.target > 0 &&
+      isLayoutSpringActive() &&
+      lastIgnoreMouseRef.current === true
+    ) {
       lastIgnoreMouseRef.current = false;
       window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
     }
@@ -924,6 +1005,7 @@ function FloatingBotAirFloatShell({
       const spring = openSpringRef.current;
       const stashSpring = stashSpringRef.current;
       const unfoldSpring = unfoldSpringRef.current;
+      const historySpring = historyOpacitySpringRef.current;
 
       let settled = false;
       if (ownerWindow.matchMedia?.("(prefers-reduced-motion: reduce)").matches === true) {
@@ -935,6 +1017,8 @@ function FloatingBotAirFloatShell({
           unfoldSpring.x = unfoldSpring.target;
           unfoldSpring.v = 0;
         }
+        historySpring.x = historySpring.target;
+        historySpring.v = 0;
         settled = true;
       } else {
         const openSettled = stepSpring(spring, dt, 1.0, 0.22);
@@ -942,17 +1026,19 @@ function FloatingBotAirFloatShell({
         const unfoldSettled = waitingForUnfoldHeadroomRef.current
           ? true
           : stepSpring(unfoldSpring, dt, 1.0, 0.22);
-        settled = openSettled && stashSettled && unfoldSettled;
+        const historySettled = stepSpring(historySpring, dt, 1.0, HISTORY_FADE_RESPONSE_SECONDS);
+        settled = openSettled && stashSettled && unfoldSettled && historySettled;
       }
 
-      syncGlassFrameNow(spring.x);
+      const needsHistoryFade = syncGlassFrameNow(spring.x);
 
-      if (settled) {
+      if (settled && !needsHistoryFade) {
         rafIdRef.current = null;
         setStashView(stashSpring.target === 1 ? useFloatingBotStore.getState().stash : null);
         if (spring.target === 0 && spring.x === 0 && !useFloatingBotStore.getState().open) {
           pointerSessionRef.current = null;
-          endGesture();
+          pointerPressedRef.current = false;
+          clearActiveGesture();
           if (desktopPanel) {
             window.desktopBridge?.setFloatingBotIgnoreMouseEvents?.(false);
             lastIgnoreMouseRef.current = false;
@@ -968,18 +1054,74 @@ function FloatingBotAirFloatShell({
     rafIdRef.current = ownerWindow.requestAnimationFrame(step);
   });
 
+  const scheduleGeometrySync = useStableCallback(() => {
+    if (!desktopPanel || openSpringRef.current.x <= 0.005) return;
+    if (geometryRafIdRef.current !== null || rafIdRef.current !== null) return;
+    geometryRafIdRef.current = ownerWindow.requestAnimationFrame(() => {
+      geometryRafIdRef.current = null;
+      if (syncGlassFrameNow(openSpringRef.current.x)) kickSpringLoop();
+    });
+  });
+
+  const reconcileHistoryOpacity = useStableCallback(
+    (options?: { readonly syncFrame?: boolean }): boolean => {
+      const state = syncHistorySpringState();
+      if (options?.syncFrame === false) return false;
+      if (state === "snapped") {
+        syncGlassFrameNow(openSpringRef.current.x);
+        return true;
+      }
+      if (state === "animate") {
+        kickSpringLoop();
+      }
+      return false;
+    },
+  );
+
+  const endGesture = useStableCallback(() => {
+    const gesture = clearActiveGesture();
+    if (gesture === null) return;
+    if (gesture !== "move") scheduleGeometrySync();
+    reconcileHistoryOpacity();
+  });
+
+  const setPointerInside = useStableCallback((inside: boolean) => {
+    if (!markPointerInside(inside)) return;
+    if (!reconcileHistoryOpacity()) scheduleGeometrySync();
+  });
+
+  const syncGeometryNow = useStableCallback(() => {
+    if (!desktopPanel || openSpringRef.current.x <= 0.005) return;
+    if (syncGlassFrameNow(openSpringRef.current.x)) kickSpringLoop();
+  });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- applies Frame 0 hidden opacity before first paint so bubbles never flash before spring-in
+  useLayoutEffect(() => {
+    syncGlassFrameNow(openSpringRef.current.x);
+  }, [syncGlassFrameNow]);
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keeps preview dialog open state synchronized with inactive history opacity checks
+  useLayoutEffect(() => {
+    previewOpenRef.current = expandedImage !== null || openedFile !== null;
+    reconcileHistoryOpacity();
+  }, [expandedImage, openedFile, reconcileHistoryOpacity]);
+
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives interruptible 120fps RK4 open/close spring and focuses the detached composer on open
   useEffect(() => {
     lastIgnoreMouseRef.current = null;
     if (!open) {
       clearUnfoldWait();
       pointerSessionRef.current = null;
+      pointerPressedRef.current = false;
       pointerRef.current = null;
       endGesture();
       setPointerInside(false);
+      reconcileHistoryOpacity({ syncFrame: false });
     } else {
-      // An opening panel fits its conversation at once; later changes wait to settle.
+      // An opening panel fits its conversation at once and opens into focus before showFloatingBot resolves.
       fitRef.current = null;
+      windowFocusedRef.current = true;
+      reconcileHistoryOpacity({ syncFrame: false });
     }
     openSpringRef.current.target = open ? 1 : 0;
     kickSpringLoop();
@@ -990,7 +1132,15 @@ function FloatingBotAirFloatShell({
       return () => ownerWindow.clearTimeout(focusTimer);
     }
     return undefined;
-  }, [open, ownerWindow, clearUnfoldWait, kickSpringLoop, endGesture, setPointerInside]);
+  }, [
+    open,
+    ownerWindow,
+    clearUnfoldWait,
+    kickSpringLoop,
+    endGesture,
+    setPointerInside,
+    reconcileHistoryOpacity,
+  ]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- hides newly mounted feed at frame 0 when unfolding from composer-only and starts its spring once the window grows
   useLayoutEffect(() => {
@@ -1266,7 +1416,17 @@ function FloatingBotAirFloatShell({
 
     const clearStaleGesture = () => {
       pointerSessionRef.current = null;
+      pointerPressedRef.current = false;
       endGesture();
+    };
+
+    const currentInteractiveBox = (): FloatingBotInteractiveRect | null => {
+      const cached = lastGlassFrameRef.current?.interactiveRect ?? null;
+      if (cached !== null) return cached;
+      const rect = boxRef.current?.getBoundingClientRect();
+      return rect === undefined
+        ? null
+        : { x: rect.left, y: rect.top, width: rect.width, height: rect.height };
     };
 
     const onPointerMove = (event: PointerEvent) => {
@@ -1277,10 +1437,11 @@ function FloatingBotAirFloatShell({
       const inside = isClientPointInsideBox(
         event.clientX,
         event.clientY,
-        lastGlassFrameRef.current?.interactiveRect ?? null,
+        currentInteractiveBox(),
         CLICK_THROUGH_APPROACH_PAD_PX,
       );
       setPointerInside(held || inside);
+      reconcileHistoryOpacity();
       // Settled on hover only: a press keeps the cursor it started with until the move begins.
       if (!held && event.buttons === 0) {
         stackRef.current?.toggleAttribute(
@@ -1297,7 +1458,7 @@ function FloatingBotAirFloatShell({
         setIgnoreMouse(false);
         return;
       }
-      if (rafIdRef.current !== null) {
+      if (isLayoutSpringActive()) {
         setIgnoreMouse(false);
         return;
       }
@@ -1305,17 +1466,34 @@ function FloatingBotAirFloatShell({
       setIgnoreMouse(!inside);
     };
 
-    const onWindowPointerUp = () => {
-      if (desktopPanel) clearStaleGesture();
+    const onWindowPointerDown = () => {
+      if (!desktopPanel || !useFloatingBotStore.getState().open) return;
+      pointerPressedRef.current = true;
+      reconcileHistoryOpacity();
     };
-    const onPointerLeave = () => {
+    const onWindowPointerUp = () => {
+      if (!desktopPanel) return;
+      clearStaleGesture();
+      reconcileHistoryOpacity();
+    };
+    const onPointerLeave = (event: PointerEvent) => {
       lastIgnoreMouseRef.current = null;
       pointerRef.current = null;
+      if (
+        event.buttons === 0 &&
+        gestureRef.current === null &&
+        pointerSessionRef.current === null
+      ) {
+        pointerPressedRef.current = false;
+      }
       setPointerInside(false);
+      reconcileHistoryOpacity();
     };
     const onWindowFocus = () => {
       focusGainedAtRef.current = performance.now();
       pressedSinceFocusRef.current = false;
+      windowFocusedRef.current = true;
+      reconcileHistoryOpacity();
       if (!desktopPanel || !useFloatingBotStore.getState().open) return;
       const active = doc.activeElement;
       if (active === null || active === doc.body || active === doc.documentElement) {
@@ -1323,7 +1501,12 @@ function FloatingBotAirFloatShell({
       }
     };
     const onWindowBlur = () => {
-      if (gestureRef.current === null) pointerSessionRef.current = null;
+      windowFocusedRef.current = false;
+      if (gestureRef.current === null) {
+        pointerSessionRef.current = null;
+        pointerPressedRef.current = false;
+      }
+      reconcileHistoryOpacity();
     };
 
     const popupObserver = desktopPanel
@@ -1331,6 +1514,7 @@ function FloatingBotAirFloatShell({
           if (!useFloatingBotStore.getState().open) return;
           // An open popup holds the whole box (see `fitWindowHeight`).
           scheduleGeometrySync();
+          reconcileHistoryOpacity();
           if (popupContainer.childElementCount > 0 && hasOpenPopup(doc)) {
             setIgnoreMouse(false);
           }
@@ -1338,13 +1522,18 @@ function FloatingBotAirFloatShell({
       : null;
     popupObserver?.observe(popupContainer, { childList: true, subtree: true, attributes: true });
 
+    reconcileHistoryOpacity();
+
     ownerWindow.addEventListener("keydown", onCaptureKeyDown, true);
     ownerWindow.addEventListener("keydown", onBubbleKeyDown);
     ownerWindow.addEventListener("focus", onWindowFocus);
     ownerWindow.addEventListener("blur", onWindowBlur);
     if (desktopPanel) {
+      ownerWindow.addEventListener("pointerdown", onWindowPointerDown, true);
       ownerWindow.addEventListener("pointermove", onPointerMove);
       ownerWindow.addEventListener("pointerup", onWindowPointerUp);
+      ownerWindow.addEventListener("pointercancel", onWindowPointerUp);
+      doc.documentElement.addEventListener("pointerenter", onPointerMove);
       doc.documentElement.addEventListener("pointerleave", onPointerLeave);
     }
     return () => {
@@ -1354,8 +1543,11 @@ function FloatingBotAirFloatShell({
       ownerWindow.removeEventListener("focus", onWindowFocus);
       ownerWindow.removeEventListener("blur", onWindowBlur);
       if (desktopPanel) {
+        ownerWindow.removeEventListener("pointerdown", onWindowPointerDown, true);
         ownerWindow.removeEventListener("pointermove", onPointerMove);
         ownerWindow.removeEventListener("pointerup", onWindowPointerUp);
+        ownerWindow.removeEventListener("pointercancel", onWindowPointerUp);
+        doc.documentElement.removeEventListener("pointerenter", onPointerMove);
         doc.documentElement.removeEventListener("pointerleave", onPointerLeave);
       }
     };
@@ -1364,9 +1556,11 @@ function FloatingBotAirFloatShell({
     popupContainer,
     desktopPanel,
     endGesture,
+    isLayoutSpringActive,
     setPointerInside,
     pressMovesPanelAt,
     scheduleGeometrySync,
+    reconcileHistoryOpacity,
   ]);
 
   // A menu opened from the dock is its child in React, so its events arrive here, but it is not
@@ -1730,6 +1924,7 @@ function FloatingBotAirFloatShell({
               {poppedOut ? (
                 <>
                   <div
+                    data-floating-bot-history=""
                     data-floating-glass-rect="bubble"
                     data-floating-glass-radius="16"
                     className="floating-bot-glass-island pointer-events-auto flex flex-1 items-center justify-center rounded-2xl p-3"
@@ -1921,6 +2116,7 @@ function FloatingBotBootstrapState({
 
   return (
     <div
+      data-floating-bot-history=""
       data-floating-glass-rect="bubble"
       data-floating-glass-radius="16"
       className="floating-bot-glass-island pointer-events-auto mt-auto rounded-2xl p-3"

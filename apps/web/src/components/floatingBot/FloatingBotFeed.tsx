@@ -841,6 +841,8 @@ export function FloatingBotFeed({
 
   const jumpLatest = showJumpLatest ? (
     <div
+      data-slot="floating-bot-jump-latest"
+      data-floating-bot-history={pane ? undefined : ""}
       className={cn(
         "pointer-events-none absolute inset-x-0 z-20 mb-1.5 flex justify-center",
         hasFooter && "bottom-full",

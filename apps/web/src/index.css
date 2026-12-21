@@ -3240,11 +3240,11 @@ html[data-floating-bot-window="true"] body {
 }
 
 /* The floating feed's scrollbar is the app's 6px one, shown on hover. Its track runs from below
-   the box outline's 30px corner to the top of the dock the bubbles scroll behind. Unlayered like
+   the box outline's 26px corner to the top of the dock the bubbles scroll behind. Unlayered like
    the app's scrollbar rules. Firefox has no ::-webkit-scrollbar, so it gets the thin standard
    one, also shown on hover. */
 .floating-bot-feed:not([data-pane])::-webkit-scrollbar-track {
-  margin-top: 30px;
+  margin-top: 26px;
   margin-bottom: calc(var(--floating-bot-feed-overscan) + var(--floating-bot-feed-dock-inset));
 }
 
@@ -3291,8 +3291,6 @@ html[data-floating-bot-window="true"] body {
 @layer components {
   /* Individual Air-Float Liquid Glass islands (bubbles, pending card, dock). */
   .floating-bot-glass-island {
-    --floating-bot-rim-top: rgb(255 255 255 / 72%);
-    --floating-bot-rim-bottom: rgb(0 0 0 / 10%);
     --floating-bot-inner-glow: rgb(255 255 255 / 32%);
     --floating-bot-island-bg:
       linear-gradient(
@@ -3308,19 +3306,15 @@ html[data-floating-bot-window="true"] body {
       rgb(255 255 255 / 55%)
     );
     background: var(--floating-bot-island-bg);
+    background-clip: padding-box;
     -webkit-backdrop-filter: blur(calc(var(--glass-blur) * 1.6))
       saturate(calc(var(--glass-saturation) * 1.4)) brightness(1.03);
     backdrop-filter: blur(calc(var(--glass-blur) * 1.6))
       saturate(calc(var(--glass-saturation) * 1.4)) brightness(1.03);
     border: 1px solid var(--floating-bot-island-border);
-    box-shadow:
-      inset 0 1px 0.5px 0 var(--floating-bot-rim-top),
-      inset 0 -1px 0.5px 0 var(--floating-bot-rim-bottom),
-      0 8px 22px -8px rgb(0 0 0 / 24%);
+    box-shadow: 0 8px 22px -8px rgb(0 0 0 / 24%);
 
     @variant dark {
-      --floating-bot-rim-top: rgb(255 255 255 / 26%);
-      --floating-bot-rim-bottom: rgb(255 255 255 / 6%);
       --floating-bot-inner-glow: rgb(255 255 255 / 6%);
       --floating-bot-island-bg:
         linear-gradient(
@@ -3331,10 +3325,7 @@ html[data-floating-bot-window="true"] body {
         ),
         color-mix(in srgb, var(--card) 68%, transparent);
       --floating-bot-island-border: rgb(255 255 255 / 15%);
-      box-shadow:
-        inset 0 1px 0.5px 0 var(--floating-bot-rim-top),
-        inset 0 -1px 0.5px 0 var(--floating-bot-rim-bottom),
-        0 10px 26px -8px rgb(0 0 0 / 56%);
+      box-shadow: 0 10px 26px -8px rgb(0 0 0 / 56%);
     }
 
     &.floating-bot-pending-card {
@@ -3440,13 +3431,16 @@ html[data-floating-bot-window="true"] body {
         .floating-bot-bubble-limit
       ) {
         background: var(--background);
+        background-clip: padding-box;
         border-color: var(--border);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
+        box-shadow: 0 8px 22px -8px rgb(0 0 0 / 24%);
 
         @variant dark {
           background: var(--card);
           border-color: var(--border);
+          box-shadow: 0 10px 26px -8px rgb(0 0 0 / 56%);
         }
 
         &.floating-bot-pending-card {
@@ -3464,13 +3458,16 @@ html[data-floating-bot-window="true"] body {
       ),
       &.floating-bot-pending-card {
         background: var(--background);
+        background-clip: padding-box;
         border-color: var(--contrast-foreground);
         -webkit-backdrop-filter: none;
         backdrop-filter: none;
+        box-shadow: 0 8px 22px -8px rgb(0 0 0 / 24%);
 
         @variant dark {
           background: var(--card);
           border-color: var(--contrast-foreground);
+          box-shadow: 0 10px 26px -8px rgb(0 0 0 / 56%);
         }
       }
     }
@@ -3494,6 +3491,14 @@ html[data-floating-bot-window="true"] body {
       [data-floating-bot-surface][data-native-glass="liquid"] &,
       [data-floating-bot-surface][data-native-glass="vibrancy"] & {
         box-shadow: none;
+
+        @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+          box-shadow: 0 8px 22px -8px rgb(0 0 0 / 24%);
+
+          @variant dark {
+            box-shadow: 0 10px 26px -8px rgb(0 0 0 / 56%);
+          }
+        }
       }
 
       @media (prefers-contrast: more) {
@@ -3619,14 +3624,16 @@ html[data-floating-bot-window="true"] body {
 
   /*
    * The outline of the islands' box, one gap outside it, shown while the pointer is in the box.
-   * Any app can be behind the panel, so the line has a light and a dark tone.
+   * Concentric with the 20px dock corners (`--radius-3xl` + 6px inset = 26px) and drawn with one
+   * shared rounded path (`border` + `box-shadow`, not `outline`) so corners never double or kink.
    */
   .floating-bot-box-outline {
     position: absolute;
     inset: -6px;
     border: 1px solid rgb(255 255 255 / 55%);
-    border-radius: 30px;
-    outline: 1px solid rgb(0 0 0 / 22%);
+    border-radius: calc(var(--radius) + 18px);
+    background-clip: padding-box;
+    box-shadow: 0 0 0 1px rgb(0 0 0 / 22%);
     opacity: 0;
     transition: opacity 200ms ease-out;
     /* Behind the islands, the main process fills the outline with native blur. */
@@ -3640,6 +3647,26 @@ html[data-floating-bot-window="true"] body {
     [data-floating-bot-surface]:not([data-native-glass="liquid"], [data-native-glass="vibrancy"])
       & {
       background: color-mix(in srgb, var(--background) 72%, transparent);
+    }
+
+    @media (prefers-reduced-transparency: reduce) {
+      background: var(--background);
+      border-color: var(--border);
+      box-shadow: 0 8px 24px -8px rgb(0 0 0 / 28%);
+
+      @variant dark {
+        box-shadow: 0 10px 28px -8px rgb(0 0 0 / 56%);
+      }
+    }
+
+    @media (prefers-contrast: more) {
+      background: var(--background);
+      border-color: var(--contrast-foreground);
+      box-shadow: 0 8px 24px -8px rgb(0 0 0 / 28%);
+
+      @variant dark {
+        box-shadow: 0 10px 28px -8px rgb(0 0 0 / 56%);
+      }
     }
 
     @media (prefers-reduced-motion: reduce) {

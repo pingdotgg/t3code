@@ -254,6 +254,32 @@ export interface FloatingBotPanelFocus {
   readonly pressedSinceFocus: boolean;
 }
 
+/** Conversation history opacity while the desktop floating bot is blurred and idle. */
+export const FLOATING_BOT_INACTIVE_HISTORY_OPACITY = 0.35;
+
+export interface FloatingBotHistoryActivity {
+  readonly desktopPanel: boolean;
+  readonly open: boolean;
+  readonly windowFocused: boolean;
+  readonly pointerInside: boolean;
+  readonly pointerActive: boolean;
+  readonly popupOpen: boolean;
+}
+
+export function isFloatingBotHistoryInactive(activity: FloatingBotHistoryActivity): boolean {
+  if (!activity.desktopPanel || !activity.open) return false;
+  return (
+    !activity.windowFocused &&
+    !activity.pointerInside &&
+    !activity.pointerActive &&
+    !activity.popupOpen
+  );
+}
+
+export function resolveFloatingBotHistoryOpacity(activity: FloatingBotHistoryActivity): number {
+  return isFloatingBotHistoryInactive(activity) ? FLOATING_BOT_INACTIVE_HISTORY_OPACITY : 1;
+}
+
 /**
  * Whether a press moves the panel, which is also where the pointer shows a hand. The air always
  * does. A message does only while the panel is out of focus and for the press that brings it into

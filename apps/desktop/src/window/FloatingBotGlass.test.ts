@@ -42,6 +42,7 @@ import {
   recoverFloatingBotBoundsForDisplays,
   revealFloatingBotPanel,
   shiftFloatingBotGlassFrame,
+  shouldRenderFloatingBotNativeGlass,
   toAppKitViewRect,
   type FloatingBotCursorSample,
   type FloatingBotNativeGlass,
@@ -1314,5 +1315,32 @@ describe("FloatingBotGlass", () => {
     );
     expect(isFloatingBotCloseShortcutInput({ ...base, meta: true }, "win32")).toBe(false);
     expect(isFloatingBotCloseShortcutInput({ ...base, control: true }, "linux")).toBe(true);
+  });
+
+  it("suppresses native macOS glass layers when Reduce Transparency or Increase Contrast is active", () => {
+    expect(
+      shouldRenderFloatingBotNativeGlass({
+        reduceTransparency: false,
+        increaseContrast: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldRenderFloatingBotNativeGlass({
+        reduceTransparency: true,
+        increaseContrast: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRenderFloatingBotNativeGlass({
+        reduceTransparency: false,
+        increaseContrast: true,
+      }),
+    ).toBe(false);
+    expect(
+      shouldRenderFloatingBotNativeGlass({
+        reduceTransparency: true,
+        increaseContrast: true,
+      }),
+    ).toBe(false);
   });
 });
