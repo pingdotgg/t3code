@@ -288,13 +288,14 @@ const make = Effect.gen(function* () {
    * Ends a move as failed. An agent whose request the user accepted ended its turn to wait for
    * the move, so it is woken with the reason, as a link request's answer wakes its agent.
    */
-  const failMove = Effect.fnUntraced(function* (
-    threadId: ThreadId,
-    expected: HandoffState,
-    failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
-  ) {
-    yield* setHandoff(threadId, expected, failed, "failed");
-    yield* Effect.gen(function* () {
+  const tellAgentNotMoved = Effect.fnUntraced(
+    function* (
+      threadId: ThreadId,
+      handoffId: string,
+      text: string,
+      summary: string,
+      outcome: "failed" | "cancelled",
+    ) {
       const records = yield* threads.getThreadRecords(threadId, ["turnItems"], {
         turnItemTypes: ["handoff_request"],
         messageRoles: [],
@@ -302,7 +303,7 @@ const make = Effect.gen(function* () {
       const asked = records.turnItems.some(
         (item) =>
           item.type === "handoff_request" &&
-          item.acceptedHandoffId === failed.handoffId &&
+          item.acceptedHandoffId === handoffId &&
           item.failure !== undefined,
       );
       if (!asked || records.thread.archivedAt !== null || records.thread.deletedAt !== null) {
@@ -310,21 +311,37 @@ const make = Effect.gen(function* () {
       }
       yield* threads.dispatch({
         type: "message.dispatch",
-        commandId: CommandId.make(`command:handoff:${threadId}:${failed.handoffId}:tell-agent`),
+        commandId: CommandId.make(`command:handoff:${threadId}:${handoffId}:tell-agent`),
         threadId,
-        messageId: MessageId.make(`message:handoff-failed:${failed.handoffId}`),
-        text: `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+        messageId: MessageId.make(`message:handoff-failed:${handoffId}`),
+        text,
         notification: {
           source: { kind: "background_task" },
-          outcome: "failed",
-          summary: `Could not move to ${failed.label}`,
+          outcome,
+          summary,
         },
         attachments: [],
         dispatchMode: { type: "queue_after_active" },
         createdBy: "agent",
         creationSource: "server",
       });
-    }).pipe(Effect.ignoreCause({ log: true }));
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
+  const failMove = Effect.fnUntraced(function* (
+    threadId: ThreadId,
+    expected: HandoffState,
+    failed: Extract<OrchestrationV2ThreadHandoff, { readonly state: "failed" }>,
+  ) {
+    yield* setHandoff(threadId, expected, failed, "failed");
+    yield* tellAgentNotMoved(
+      threadId,
+      failed.handoffId,
+      `The user accepted moving this thread to ${failed.label}, but the move failed: ${failed.lastError} The thread stays here.`,
+      `Could not move to ${failed.label}`,
+      "failed",
+    );
   });
 
   /**
@@ -1437,6 +1454,15 @@ const make = Effect.gen(function* () {
         handoff.state === "failed" ? "dismiss" : "cancel",
         handoff.handoffId,
       );
+      if (handoff.state === "pending") {
+        yield* tellAgentNotMoved(
+          input.threadId,
+          handoff.handoffId,
+          `The user cancelled moving this thread to ${handoff.label}. The thread stays here.`,
+          `Kept here instead of moving to ${handoff.label}`,
+          "cancelled",
+        );
+      }
     },
   );
 
@@ -1486,19 +1512,45 @@ const make = Effect.gen(function* () {
             run.status === "preparing",
         );
         if (live) return;
-        // Someone wrote after the user accepted, steered into the turn or queued
-        // after it: new instructions win. That is the user, or an agent the
-        // user works through, such as an orchestrator.
+        // Only a user-written message after accepting cancels; agent notices and earlier queued runs do not.
         const asked =
           (handoff.acceptedAt === undefined
             ? undefined
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
+        const isUserWritten = (message: (typeof records.messages)[number]) =>
+          message.createdBy === "user" &&
+          message.notification === undefined &&
+          message.delegatedCompletion === undefined &&
+          message.scheduledTaskId === undefined;
         const writtenSince = records.messages.some(
-          (message) => asked !== undefined && DateTime.isGreaterThan(message.createdAt, asked),
+          (message) =>
+            isUserWritten(message) &&
+            asked !== undefined &&
+            DateTime.isGreaterThan(message.createdAt, asked),
         );
-        if (writtenSince || records.runs.some((run) => run.status === "queued")) {
+        const messagesById = new Map(records.messages.map((message) => [message.id, message]));
+        const queuedSince = records.runs.some((run) => {
+          if (run.status !== "queued" || asked === undefined) return false;
+          const message = messagesById.get(run.userMessageId);
+          return (
+            message !== undefined &&
+            isUserWritten(message) &&
+            (DateTime.isGreaterThan(run.requestedAt, asked) ||
+              DateTime.isGreaterThan(message.createdAt, asked))
+          );
+        });
+        if (writtenSince || queuedSince) {
           yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
+          if (!queuedSince) {
+            yield* tellAgentNotMoved(
+              threadId,
+              handoff.handoffId,
+              `The user accepted moving this thread to ${handoff.label}, but sent a new message before the turn ended, so the move was cancelled. The thread stays here.`,
+              `Kept here instead of moving to ${handoff.label}`,
+              "cancelled",
+            );
+          }
           return;
         }
         if (yield* subagentsStillWork(threadId)) {

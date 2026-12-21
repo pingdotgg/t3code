@@ -1529,8 +1529,8 @@ it.live(
         expect(lateDecline).toMatchObject({
           cause: "This request to move the thread was already answered.",
         });
-        // An agent the user works through steers the same turn before it ends:
-        // new instructions win.
+        // The user steers the same turn before it ends: new instructions win,
+        // the card records why, and the agent is woken to learn the thread stayed here.
         yield* until(a.orchestrator, threadId, (projection) =>
           projection.providerTurns.some((turn) => turn.status === "running"),
         );
@@ -1540,7 +1540,7 @@ it.live(
         if (running === undefined) return yield* Effect.die("no running turn");
         yield* a.orchestrator.dispatch({
           type: "message.dispatch",
-          createdBy: "agent",
+          createdBy: "user",
           creationSource: "web",
           commandId: CommandId.make("command:send:steer"),
           threadId,
@@ -1553,8 +1553,11 @@ it.live(
         yield* until(
           a.orchestrator,
           threadId,
-          (projection) => projection.thread.handoff === undefined,
+          (projection) =>
+            projection.thread.handoff === undefined &&
+            projection.messages.some((message) => message.notification?.outcome === "cancelled"),
         );
+        yield* releaseTurn;
         yield* idle(a.orchestrator, threadId);
         expect(yield* handoffState).toBe(null);
 

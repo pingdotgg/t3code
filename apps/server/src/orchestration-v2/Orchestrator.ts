@@ -12176,7 +12176,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const next = command.handoff?.state ?? null;
       if (
         next === "departing" &&
-        projection.runs.some((run) => isActiveRun(run) || run.status === "queued")
+        projection.runs.some(
+          (run) =>
+            isActiveRun(run) ||
+            (command.expected !== "pending" &&
+              command.expected !== "departing" &&
+              run.status === "queued"),
+        )
       ) {
         return yield* reject("A thread moves only while no turn runs or waits on it.");
       }
@@ -12221,8 +12227,18 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       // The agent that asked reads its card, not the thread's move.
-      const failed = command.handoff?.state === "failed" ? command.handoff : undefined;
-      if (failed !== undefined) {
+      const outcome =
+        command.handoff?.state === "failed"
+          ? { handoffId: command.handoff.handoffId, failure: command.handoff.lastError }
+          : thread.handoff?.state === "pending" && command.handoff === null
+            ? {
+                handoffId: thread.handoff.handoffId,
+                failure: command.commandId.endsWith(":cancel-by-user")
+                  ? "Kept here because a new message arrived before the turn ended."
+                  : "Cancelled before the turn ended.",
+              }
+            : undefined;
+      if (outcome !== undefined) {
         const { turnItems } = yield* projectionStore
           .getThreadRecords(command.threadId, ["turnItems"], {
             turnItemTypes: ["handoff_request"],
@@ -12237,7 +12253,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           if (
             request.type !== "handoff_request" ||
             request.handoffStatus !== "accepted" ||
-            request.acceptedHandoffId !== failed.handoffId ||
+            request.acceptedHandoffId !== outcome.handoffId ||
             request.failure !== undefined
           ) {
             continue;
@@ -12256,10 +12272,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             occurredAt: now,
             payload: {
               ...request,
-              failure: failed.lastError,
+              failure: outcome.failure,
               updatedAt: now,
             },
           });
+        }
+      }
+      if (next === "departed") {
+        const queuedRuns = projection.runs.filter((run) => run.status === "queued");
+        if (queuedRuns.length > 0) {
+          const queuedProjection = yield* projectionStore
+            .getThreadRecords(command.threadId, ["nodes", "attempts"])
+            .pipe(
+              Effect.mapError(
+                (cause) => new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+              ),
+            );
+          for (const run of queuedRuns) {
+            for (const event of queuedRunCancellationEvents(queuedProjection, run, now)) {
+              yield* emit(events, command)(event);
+            }
+          }
         }
       }
       const { handoff: _previous, ...rest } = thread;
@@ -19734,7 +19767,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     if (
       (command.type === "message.dispatch" && command.steerFollowUpOfRunId !== undefined) ||
       (command.type === "thread.handoff.update" &&
-        command.expected === "pending" &&
+        (command.expected === "pending" || command.expected === "departing") &&
         (command.handoff === null || command.handoff.state === "failed"))
     ) {
       yield* mapDispatchError(command)(
