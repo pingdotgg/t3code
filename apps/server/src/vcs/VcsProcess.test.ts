@@ -175,6 +175,44 @@ describe("VcsProcess.run", () => {
   });
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
+  it.effect("runs Git again when it died reading a config file another process was replacing", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: () =>
+              Effect.sync(() => {
+                attempts += 1;
+                return {
+                  stdout: attempts === 1 ? "" : "origin\t/remote (fetch)\n",
+                  stderr:
+                    attempts === 1
+                      ? "warning: unable to access '/repo/.git/config': Permission denied\n" +
+                        "fatal: unknown error occurred while reading the configuration files\n"
+                      : "",
+                  code: ChildProcessSpawner.ExitCode(attempts === 1 ? 128 : 0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+
+      const result = yield* service
+        .run({ ...baseInput, args: ["remote", "-v"], allowNonZeroExit: true })
+        .pipe(TestClock.withLive);
+
+      assert.equal(result.exitCode, 0);
+      assert.equal(attempts, 2);
+    }),
+  );
+
   it.effect("reads Git failures in English when Git would follow the system language", () =>
     Effect.gen(function* () {
       let attempts = 0;

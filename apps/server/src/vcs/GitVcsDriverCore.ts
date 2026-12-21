@@ -67,6 +67,7 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
+  gitConfigLoadRetryDelayMs,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -106,11 +107,6 @@ function filterPrivateCheckpointRefs(stdout: string): string {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-// On Windows a Git process can fail to read .git/config while another one renames a
-// replacement into place. Git dies while loading config, before it changes anything.
-const CONFIG_READ_RETRY_MAX_RETRIES = 5;
-const CONFIG_READ_RETRY_BASE_DELAY_MS = 20;
-const CONFIG_READ_RETRY_MAX_DELAY_MS = 200;
 /** T3's record of the branch, named as on the host, that a branch was cut from. */
 const branchBaseConfigKey = (branch: string) => `branch.${branch}.t3-merge-base`;
 /**
@@ -866,16 +862,6 @@ function classifyGitFailure(stderr: string): GitCommandFailureReason | null {
     return reason;
   }
   return null;
-}
-
-const TRANSIENT_CONFIG_READ_FAILURE_PATTERNS: ReadonlyArray<RegExp> = [
-  /unknown error occurred while reading the configuration files/i,
-  /(?:unable to|could not) read config file/i,
-  /unable to access '[^'\r\n]*[/\\]config': /i,
-];
-
-function isTransientConfigReadFailure(stderr: string): boolean {
-  return TRANSIENT_CONFIG_READ_FAILURE_PATTERNS.some((pattern) => pattern.test(stderr));
 }
 
 function parseDefaultBranchFromRemoteHeadRef(value: string, remoteName: string): string | null {
@@ -1802,7 +1788,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
-      const runGitCommand = Effect.fn("runGitCommand")(function* (mayRetry: boolean) {
+      const runGitCommand = Effect.fn("runGitCommand")(function* (attempt: number) {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
         const prePush =
           input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
@@ -1961,7 +1947,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
 
-        if (mayRetry && exitCode !== 0 && isTransientConfigReadFailure(stderr.text)) return null;
+        const retryDelayMs = gitConfigLoadRetryDelayMs(attempt, exitCode, stdout.text, stderr.text);
+        if (retryDelayMs !== null) return retryDelayMs;
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;
           const reason = detail === null ? classifyGitFailure(stderr.text) : "push_hook_failed";
@@ -1985,16 +1972,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       });
 
       const execution = Effect.gen(function* () {
-        for (let retries = 0; ; retries += 1) {
-          const mayRetry = retries < CONFIG_READ_RETRY_MAX_RETRIES;
-          const result = yield* runGitCommand(mayRetry).pipe(Effect.scoped);
-          if (result !== null) return result;
-          yield* Effect.sleep(
-            Math.min(
-              CONFIG_READ_RETRY_MAX_DELAY_MS,
-              CONFIG_READ_RETRY_BASE_DELAY_MS * 2 ** retries,
-            ),
-          );
+        for (let attempt = 0; ; attempt += 1) {
+          const result = yield* runGitCommand(attempt).pipe(Effect.scoped);
+          if (typeof result !== "number") return result;
+          yield* Effect.sleep(result);
         }
       });
       if (timeoutMs === null) {

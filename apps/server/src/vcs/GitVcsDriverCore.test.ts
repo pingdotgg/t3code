@@ -106,11 +106,11 @@ const makeSuccessfulHandle = (stdout: string) =>
     getOutputFd: () => Stream.empty,
   });
 
-const makeFailedHandle = (stderr: string) =>
+const makeFailedHandle = (stderr: string, code = 1) =>
   ChildProcessSpawner.makeHandle({
     ...makeNonRepositoryHandle(),
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
     stderr: Stream.encodeText(Stream.make(stderr)),
   });
 
@@ -9386,7 +9386,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           const seen = failures.get(key) ?? 0;
           failures.set(key, seen + 1);
           return seen === 0
-            ? Effect.succeed(makeFailedHandle(configReadFailure))
+            ? Effect.succeed(makeFailedHandle(configReadFailure, 128))
             : delegate.spawn(command);
         });
         const driver = yield* makeGitVcsDriverCore().pipe(
@@ -9406,6 +9406,32 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.equal(configValue, "read");
         assert.equal(prefix.exitCode, 0);
         assert.deepEqual([...failures.values()], [2, 2]);
+      }),
+    );
+
+    it.effect("runs a failing hook once even when it prints Git's config-load failure", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const hookLog = path.join(cwd, "hook.log");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/pre-commit",
+          `#!/bin/sh\necho attempt >> '${hookLog}'\n` +
+            "echo 'fatal: unknown error occurred while reading the configuration files' >&2\n" +
+            "exit 128\n",
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+        yield* writeTextFile(cwd, "other.txt", "other\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver
+          .commit(cwd, "Add other", "", { stage: { filePaths: ["other.txt"] } })
+          .pipe(Effect.flip, TestClock.withLive);
+
+        assert.equal(yield* fs.readFileString(hookLog), "attempt\n");
       }),
     );
 
