@@ -770,6 +770,15 @@ const gitCommand = Effect.fn("GitVcsDriver.gitCommand")(
     }),
 );
 
+/**
+ * Whether Git's trace proves that every writeout of a command worked. After a failed one Git tries
+ * fsync, and that succeeds, because Linux reports a lost write only once per open file. The trace counts
+ * these fsyncs (2.36 also a 0) before its last event, and stops early when Git cannot write it.
+ */
+const provesWriteouts = (trace: string) =>
+  /^\{"event":"version","sid":"([^"]+)"[^]*\n\{"event":"atexit","sid":"\1"/.test(trace) &&
+  !/hardware-flush","(?:value|count)":"?[1-9]/.test(trace);
+
 const HEAD_MOVES_SCAN_LIMIT = 512;
 const HEAD_MARK_TRAILER = "T3-Head-Moved-At";
 const HEAD_MARK_TRAILER_PATTERN = new RegExp(`^${HEAD_MARK_TRAILER}: (\\d+) (\\d+)$`, "m");
@@ -1236,6 +1245,9 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       : []),
   ] as const;
 
+  // Cleared by the first capture that cannot prove its writeouts; from then on each object is flushed.
+  let trustWriteouts = hostPlatform === "linux";
+
   // Whether one fsync also keeps every file written out before it through a crash. It does where it
   // commits the whole filesystem's journal: XFS, and ext4 with one. btrfs, ZFS and F2FS keep only the
   // fsynced file. The block device tells them apart; statfs cannot, since it hides a missing ext4
@@ -1533,7 +1545,6 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
   type CaptureInput = VcsDriver.VcsCaptureCheckpointInput & {
     readonly rebuildIndex?: true;
-    readonly flushEachObject?: true;
     readonly prepareObjectsIn?: string;
   };
   // Annotated: the body captures submodules through `checkpoints`, which closes the inference loop.
@@ -1603,10 +1614,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
       // Writes blobs and trees out without a flush each: commit-tree's own fsync then covers them,
       // before anything is published. A preparation has no commit, so it flushes each blob.
       const writeoutOnly =
-        hostPlatform === "linux" &&
-        !preparing &&
-        !input.flushEachObject &&
-        (yield* fsyncCoversFilesystem(privateObjects));
+        trustWriteouts && !preparing && (yield* fsyncCoversFilesystem(privateObjects));
       const durableObjects = writeoutOnly
         ? [...durableWrite, "-c", "core.fsyncMethod=writeout-only"]
         : durableWrite;
@@ -1693,8 +1701,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
         // Any command on the scratch index can run the clean filter, not just add.
         ...VcsProcess.gitConfigEnv(hostEnv, "lfs.storage", privateLfs, hostPlatform),
       };
-      const objectTrace = path.join(privateObjects, "trace");
-      const objectEnv = writeoutOnly ? { ...commitEnv, GIT_TRACE2_EVENT: objectTrace } : commitEnv;
+      const traces: Array<string> = [];
+      const objectEnv = () => {
+        if (!writeoutOnly) return commitEnv;
+        const trace = path.join(privateObjects, `trace-${traces.length}`);
+        traces.push(trace);
+        return { ...commitEnv, GIT_TRACE2_EVENT: trace };
+      };
 
       const keptIndexPath = `${tempIndexPath}.keep`;
       const cleanupTempIndex = Effect.forEach(
@@ -2254,7 +2267,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
               ...exclusionPathspecs,
               ...exclusions,
             ],
-            env: objectEnv,
+            env: objectEnv(),
             ...(preparing ? { timeoutMs: CHECKPOINT_PREPARATION_TIMEOUT_MS } : {}),
           }).pipe(
             Effect.tapErrorTag("VcsProcessTimeoutError", () =>
@@ -2368,7 +2381,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 operation,
                 cwd: input.cwd,
                 args: [...indexConfig, ...durableObjects, "write-tree"],
-                env: objectEnv,
+                env: objectEnv(),
               })).stdout.trim();
         if (treeOid.length === 0) {
           return yield* new VcsProcessExitError({
@@ -2523,7 +2536,7 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                   operation,
                   cwd: input.cwd,
                   args: [...indexConfig, ...durableObjects, "write-tree"],
-                  env: objectEnv,
+                  env: objectEnv(),
                 })).stdout.trim();
                 if (startTree === "" || startTree === tree) return null;
                 const startCommit = yield* execute({
@@ -2555,14 +2568,13 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
                 ),
               );
 
-        // When a writeout fails, Git tries fsync, and that succeeds: Linux reports a lost write only
-        // once per open file. Git's trace still counts the fsync (2.36 also logs a count of 0).
-        const trace = writeoutOnly
-          ? yield* fileSystem.readFileString(objectTrace).pipe(Effect.orElseSucceed(() => ""))
-          : "";
-        if (/hardware-flush","(?:value|count)":"?[1-9]/.test(trace)) {
-          yield* Effect.logWarning("checkpoint write failed, capturing again", { cwd: input.cwd });
-          return yield* capture.once({ ...input, flushEachObject: true });
+        const written = yield* Effect.forEach(traces, (trace) =>
+          fileSystem.readFileString(trace).pipe(Effect.orElseSucceed(() => "")),
+        );
+        if (!written.every(provesWriteouts)) {
+          trustWriteouts = false;
+          yield* Effect.logWarning("cannot prove checkpoint writes, retrying", { cwd: input.cwd });
+          return yield* capture.once(input);
         }
 
         const message = `t3 checkpoint ref=${input.checkpointRef}${

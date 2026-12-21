@@ -374,7 +374,8 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
 
 it.effect.each([
   { filesystem: "XFS", mounted: "xfs", method: "writeout-only" },
-  { filesystem: "XFS after a lost write", mounted: "xfs", method: "writeout-only", lost: true },
+  { filesystem: "XFS after a lost write", mounted: "xfs", method: "writeout-only", lost: "write" },
+  { filesystem: "XFS without Git's trace", mounted: "xfs", method: "writeout-only", lost: "trace" },
   { filesystem: "ext4", mounted: "ext4", journal: "736\n", method: "writeout-only" },
   { filesystem: "ext4 without a journal", mounted: "ext4", journal: "<none>\n", method: "fsync" },
   // btrfs, ZFS, overlay and network folders have no block device number of their own.
@@ -411,6 +412,9 @@ it.effect.each([
             const flush = input.args.findLast((arg) => arg.startsWith("core.fsyncMethod="));
             if (command && flush) steps.push(`${command} ${flush.split("=")[1]}`);
             if (!("lost" in scenario) || steps.length > 1) return liveProcess.run(input);
+            if (scenario.lost === "trace") {
+              return liveProcess.run({ ...input, env: { ...input.env, GIT_TRACE2_EVENT: "0" } });
+            }
             // Git falls back to this after a lost write, and only its trace tells.
             const args = input.args.map((arg) => (arg === flush ? "core.fsyncMethod=fsync" : arg));
             return liveProcess.run({ ...input, args });
