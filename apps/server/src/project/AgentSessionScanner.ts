@@ -440,7 +440,7 @@ const CODEX_TITLE_PREAMBLE =
 // Codex appends an entry per rename; like Codex, the newest nonempty name wins.
 function parseCodexThreadNames(contents: string): ReadonlyMap<string, string> {
   const names = new Map<string, string>();
-  for (const line of contents.split("\n").toReversed()) {
+  for (const line of contents.split("\n")) {
     const entry = Option.getOrUndefined(decodeCodexSessionIndexEntry(line));
     const name = entry?.thread_name.trim();
     if (entry !== undefined && name) names.set(entry.id, name);
@@ -611,7 +611,9 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
       ? text.replace(CODEX_TITLE_PREAMBLE, "")
       : source === "claudeAgent"
         ? text.replace(CLAUDE_TITLE_PREAMBLE, "")
-        : piRequestText(text)
+        : source === "pi"
+          ? piRequestText(text)
+          : text
   ).replace(WAKE_ENVELOPE, "$1");
   const line = request.trim().split("\n", 1)[0] ?? "";
   return graphemePrefix(line, 100).trim() || undefined;
@@ -815,9 +817,9 @@ function parseAgentSessionRecords(
   for (const record of input.source === "pi" ? activePiBranch(records) : records) {
     recordIndex += 1;
     if (input.source === "antigravity") {
+      if (record.model?.trim()) model = record.model.trim();
       const visible = antigravityVisibleText(record);
       if (visible === null) continue;
-      if (record.model?.trim()) model = record.model.trim();
       retainMessage({
         role: visible.role,
         text: visible.text,
@@ -970,7 +972,10 @@ function shouldRetainDecodedRecord(
   // Any Pi entry can be a link on the active branch.
   if (source === "pi") return true;
   if (source === "antigravity") {
-    return antigravityVisibleText(record) !== null;
+    return (
+      antigravityVisibleText(record) !== null ||
+      (record.type === "PLANNER_RESPONSE" && (record.model?.trim().length ?? 0) > 0)
+    );
   }
   if (source === "claudeAgent") {
     if (isHiddenClaudeRecord(record) || claudeRole(record) === undefined) {
