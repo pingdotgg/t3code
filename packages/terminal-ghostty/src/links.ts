@@ -86,7 +86,7 @@ const LABEL = /^(?:(?![A-Za-z]:[\\/])[\w.-]+:(?!\/\/) ?)+/u;
 const ROW_PREFIX =
   /^(?:\d+:\d+:\d+ |SUMMARY: \S+: \S+ |\[[\w.-]+\] |(?:ERROR|WARNING|Found \d+ errors?) in |\s*\d+  |> |[\s│]*on |In |\s+)/u;
 const LOCATION_PREFIX =
-  /^(?:In file included from |\s+from | *(?:--+>|┌─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
+  /^(?:In file included from |\s+from | *(?:--+>|[┌└]─+) | *❯ (?:[^\s/]+ (?=\S+\/))?)/u;
 const FIELD = /[,:] file |\) at |\b(?:[Ee]rror|[Ww]arning) at |, starting at: |', | panicked at /gu;
 
 function diagnosticStart(before: string, after: string) {
