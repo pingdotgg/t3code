@@ -32,7 +32,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { AsyncResult, Atom } from "effect/reactivity";
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useRef, useSyncExternalStore } from "react";
 
 import { isElectron } from "../env";
 import { readLocalStorageValue, writeLocalStorageValue } from "../hooks/useLocalStorage";
@@ -133,11 +133,21 @@ export function useHostRequestNotice(accountId: string) {
   const notice = hostRequestNotice(state, requests, now);
   const interval = visible ? hostRequestPollMs(state, notice, now) : null;
 
+  const lastCheck = useRef<number | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- poll the relay only while this window is visible
   useEffect(() => {
+    if (lastCheck.current === null) lastCheck.current = performance.now();
     if (!interval) return;
-    const timer = window.setInterval(refresh, interval);
-    return () => window.clearInterval(timer);
+    let timer: number;
+    const poll = () => {
+      lastCheck.current = performance.now();
+      timer = window.setTimeout(poll, interval);
+      refresh();
+    };
+    const remaining = lastCheck.current + interval - performance.now();
+    if (remaining <= 0) poll();
+    else timer = window.setTimeout(poll, Math.ceil(remaining));
+    return () => window.clearTimeout(timer);
   }, [interval, refresh]);
 
   return {
