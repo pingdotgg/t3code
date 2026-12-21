@@ -88,6 +88,7 @@ import { canForkProjectedAssistantItem } from "@t3tools/client-runtime/state/thr
 import type { WorkflowOpening } from "@t3tools/client-runtime/state/subagentRuntime";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   idleCompactionOf,
   isOrchestrationV2WorkActive,
   type OrchestrationMessageContext,
@@ -350,6 +351,7 @@ import { useAtomQueryRunner } from "../../state/use-atom-query-runner";
 import {
   environmentSession,
   readEnvironmentScope,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "../../state/session";
 import { environmentProjects, projectEnvironment } from "../../state/projects";
@@ -596,13 +598,14 @@ function AssistantForkButton(props: {
   });
   const gt = useGT();
   const { fork, busy } = useForkFromRun(props.environmentId, props.sourceTitle);
+  const canOperate = useEnvironmentScope(props.environmentId, AuthOrchestrationOperateScope);
   const canFork = canForkProjectedAssistantItem({
     projectedItem: props.projectedItem,
     capabilities: support.providerSession?.capabilities,
   });
   const runId = props.projectedItem.item.runId;
 
-  if (!canFork || runId === null) return null;
+  if (!canOperate || !canFork || runId === null) return null;
 
   return (
     <Pressable
