@@ -9367,7 +9367,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("retries transient shared-config read failures for remote and config lookups", () =>
+    it.effect("retries config reads that fail while another process replaces .git/config", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
         const { initialBranch } = yield* initRepoWithCommit(cwd);
@@ -9376,70 +9376,41 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["remote", "add", "origin", remote]);
         yield* git(cwd, ["config", "t3.test", "read"]);
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        let remoteReadFailures = 0;
-        let configReadFailures = 0;
-        const remoteFailed = yield* Deferred.make<void>();
-        const remoteRetried = yield* Deferred.make<void>();
-        const configFailed = yield* Deferred.make<void>();
-        const configRetried = yield* Deferred.make<void>();
-        const spawner = ChildProcessSpawner.make((command) =>
-          Effect.gen(function* () {
-            if (!ChildProcess.isStandardCommand(command)) return yield* delegate.spawn(command);
-            const args = command.args.map(String);
-            if (args[0] === "remote") {
-              if (remoteReadFailures === 0) {
-                remoteReadFailures += 1;
-                yield* Deferred.succeed(remoteFailed, undefined);
-                return makeFailedHandle(
-                  "fatal: unable to read config file '/private/repo/.git/config': Permission denied\n",
-                );
-              }
-              yield* Deferred.succeed(remoteRetried, undefined);
-            }
-            if (args[0] === "config" && args[1] === "--get" && args[2] === "t3.test") {
-              if (configReadFailures === 0) {
-                configReadFailures += 1;
-                yield* Deferred.succeed(configFailed, undefined);
-                return makeFailedHandle(
-                  "fatal: unable to read config file '/private/repo/.git/config': No such file or directory\n",
-                );
-              }
-              yield* Deferred.succeed(configRetried, undefined);
-            }
-            return yield* delegate.spawn(command);
-          }),
-        );
+        let remoteFailures = 0;
+        let configFailures = 0;
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
+          const args = command.args.map(String);
+          if (args[0] === "remote" && remoteFailures++ === 0) {
+            return Effect.succeed(
+              makeFailedHandle(
+                "fatal: unable to read config file '/repo/.git/config': Permission denied\n",
+              ),
+            );
+          }
+          if (args.join(" ") === "config --get t3.test" && configFailures++ === 0) {
+            return Effect.succeed(
+              makeFailedHandle(
+                "fatal: unable to read config file '/repo/.git/config': No such file or directory\n",
+              ),
+            );
+          }
+          return delegate.spawn(command);
+        });
         const driver = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
 
-        const advanceUntil = (done: Deferred.Deferred<void>) =>
-          Effect.gen(function* () {
-            for (let step = 0; step < 20 && !(yield* Deferred.isDone(done)); step += 1) {
-              yield* TestClock.adjust("50 millis");
-            }
-            assert.isTrue(yield* Deferred.isDone(done));
-          });
+        const [remoteRead, configValue] = yield* Effect.all([
+          driver.resolveWorktreeBaseRemote({ cwd, refName: initialBranch }),
+          driver.readConfigValue(cwd, "t3.test"),
+        ]).pipe(TestClock.withLive);
 
-        const remoteFiber = yield* driver
-          .resolveWorktreeBaseRemote({ cwd, refName: initialBranch })
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(remoteFailed);
-        yield* advanceUntil(remoteRetried);
-        const remoteRead = yield* Fiber.join(remoteFiber);
-
-        const configFiber = yield* driver
-          .readConfigValue(cwd, "t3.test")
-          .pipe(Effect.forkChild({ startImmediately: true }));
-        yield* Deferred.await(configFailed);
-        yield* advanceUntil(configRetried);
-        const configValue = yield* Fiber.join(configFiber);
-
-        assert.equal(remoteReadFailures, 1);
-        assert.equal(configReadFailures, 1);
         assert.deepEqual(remoteRead, { remoteName: "origin", branchName: initialBranch });
         assert.equal(configValue, "read");
+        assert.equal(remoteFailures, 2);
+        assert.equal(configFailures, 2);
       }),
     );
 

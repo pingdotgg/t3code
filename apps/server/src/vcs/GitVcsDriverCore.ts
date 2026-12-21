@@ -333,7 +333,6 @@ interface ExecuteGitOptions {
   stopAtOutputLimit?: boolean | undefined;
   progress?: GitVcsDriver.ExecuteGitProgress | undefined;
   writesSharedConfig?: boolean | undefined;
-  readsSharedConfig?: boolean | undefined;
   retryTransientConfigRead?: boolean | undefined;
   pushes?: boolean | undefined;
   raisesOomScore?: boolean | undefined;
@@ -885,10 +884,10 @@ function isTransientConfigReadFailure(stderr: string): boolean {
 const retryTransientConfigRead = <
   A extends Pick<GitVcsDriver.ExecuteGitResult, "exitCode" | "stderr">,
 >(
-  attempt: () => Effect.Effect<A, GitCommandError>,
+  attempt: Effect.Effect<A, GitCommandError>,
   retries = 0,
 ): Effect.Effect<A, GitCommandError> =>
-  attempt().pipe(
+  attempt.pipe(
     Effect.flatMap((result) => {
       if (
         result.exitCode === 0 ||
@@ -1577,9 +1576,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       args,
       env: { GIT_CONFIG: undefined, LANGUAGE: "C" },
     };
-    // No shared-config lock: every Git command runs this, including those resolving the repository
-    // paths the lock is keyed by. Retrying still covers a config file caught mid-replacement.
-    const listed = yield* retryTransientConfigRead(() =>
+    const listed = yield* retryTransientConfigRead(
       executeRaw({ ...command, allowNonZeroExit: true }).pipe(
         Effect.provideService(GitVcsDriver.RepositoryHooks, { _tag: "all" }),
       ),
@@ -2057,35 +2054,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
   };
-  const sharedConfigLocks = new Map<string, Semaphore.Semaphore>();
-  const withSharedConfigDirLock = <A, E>(gitCommonDir: string, effect: Effect.Effect<A, E>) => {
-    let lock = sharedConfigLocks.get(gitCommonDir);
-    if (lock === undefined) {
-      lock = Semaphore.makeUnsafe(1);
-      sharedConfigLocks.set(gitCommonDir, lock);
-    }
-    return lock.withPermit(effect);
-  };
-  const withSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
-    resolveRepositoryPaths(cwd).pipe(
-      Effect.orElseSucceed(() => null),
-      Effect.flatMap((repositoryPaths) =>
-        repositoryPaths === null
-          ? effect
-          : withSharedConfigDirLock(repositoryPaths.gitCommonDir, effect),
-      ),
-    );
-  // Read-only commands only join when repository paths are already cached, so a cold read does not
-  // spawn an extra discovery command; the config-read retry covers that miss.
-  const withCachedSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
-    Cache.getOption(repositoryPathsCache, normalizeRepositoryPathsCacheKey(cwd)).pipe(
-      Effect.orElseSucceed(() => Option.none<GitRepositoryPaths | null>()),
-      Effect.flatMap((cached) =>
-        Option.isNone(cached) || cached.value === null
-          ? effect
-          : withSharedConfigDirLock(cached.value.gitCommonDir, effect),
-      ),
-    );
+  const withSharedConfigLock = makeRepositoryLock();
   // Concurrent creations for one branch would both pass Git's check that no worktree has it,
   // and would pick the same folder, which the loser's failed checkout then deletes.
   const worktreeCreationLocks = yield* KeyedLock.make<string>();
@@ -2142,33 +2111,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ): Effect.Effect<GitVcsDriver.ExecuteGitResult, GitCommandError> => {
     const prePush = options.pushes ? watchPrePushHook(options.progress) : null;
     const progress = prePush?.progress ?? options.progress;
-    const runAttempt = () => {
-      const execution = execute({
-        operation,
-        cwd,
-        args,
-        ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
-        ...(options.env !== undefined ? { env: options.env } : {}),
-        allowNonZeroExit: true,
-        ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
-        ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
-        ...(options.appendTruncationMarker !== undefined
-          ? { appendTruncationMarker: options.appendTruncationMarker }
-          : {}),
-        ...(options.keepLineCallbacksAfterTruncation
-          ? { keepLineCallbacksAfterTruncation: true }
-          : {}),
-        ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
-        ...(progress ? { progress } : {}),
-        ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
-        ...(options.pushes ? { pushes: true } : {}),
-        ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
-      });
-      return options.readsSharedConfig ? withCachedSharedConfigLock(cwd, execution) : execution;
-    };
+    const execution = execute({
+      operation,
+      cwd,
+      args,
+      ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
+      ...(options.env !== undefined ? { env: options.env } : {}),
+      allowNonZeroExit: true,
+      ...(options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {}),
+      ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
+      ...(options.appendTruncationMarker !== undefined
+        ? { appendTruncationMarker: options.appendTruncationMarker }
+        : {}),
+      ...(options.keepLineCallbacksAfterTruncation
+        ? { keepLineCallbacksAfterTruncation: true }
+        : {}),
+      ...(options.stopAtOutputLimit ? { stopAtOutputLimit: true } : {}),
+      ...(progress ? { progress } : {}),
+      ...(options.writesSharedConfig ? { writesSharedConfig: true } : {}),
+      ...(options.pushes ? { pushes: true } : {}),
+      ...(options.raisesOomScore ? { raisesOomScore: true } : {}),
+    });
     const attempt = options.retryTransientConfigRead
-      ? retryTransientConfigRead(runAttempt)
-      : runAttempt();
+      ? retryTransientConfigRead(execution)
+      : execution;
     return attempt.pipe(
       Effect.flatMap((result) => {
         if (options.allowNonZeroExit || result.exitCode === 0) {
@@ -2231,7 +2197,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   ): Effect.Effect<string, GitCommandError> =>
     executeGitWithStableDiagnostics(operation, cwd, args, {
       allowNonZeroExit,
-      readsSharedConfig: true,
       retryTransientConfigRead: true,
     }).pipe(Effect.map((result) => result.stdout));
 
@@ -2669,7 +2634,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ];
     const listed = yield* executeGitWithStableDiagnostics(operation, cwd, args, {
       allowNonZeroExit: true,
-      readsSharedConfig: true,
       retryTransientConfigRead: true,
       // Only `git config` honors this selector. Fetch reads the normal config stack.
       env: override("GIT_CONFIG", undefined),
@@ -3259,7 +3223,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ["--git-dir", gitCommonDir, "remote"],
           {
             allowNonZeroExit: true,
-            readsSharedConfig: true,
             retryTransientConfigRead: true,
           },
         ).pipe(Effect.map((result) => result.exitCode === 0 && result.stdout.length > 0));
@@ -3560,7 +3523,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["remote", "get-url", "--", input.remoteName],
       {
         allowNonZeroExit: true,
-        readsSharedConfig: true,
         retryTransientConfigRead: true,
       },
     ).pipe(Effect.map((result) => result.exitCode === 0));
@@ -4008,7 +3970,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ["config", "--list", "-z"],
         {
           allowNonZeroExit: true,
-          readsSharedConfig: true,
           retryTransientConfigRead: true,
         },
       );
@@ -4367,7 +4328,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ["config", "--includes", "--list", "-z"],
             {
               env: configEnv,
-              readsSharedConfig: true,
               retryTransientConfigRead: true,
             },
           ),
@@ -7002,7 +6962,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           ["config", "--includes", "--null", "--get-regexp", "^(core\\.|diff\\.|filter\\.)"],
           {
             allowNonZeroExit: true,
-            readsSharedConfig: true,
             retryTransientConfigRead: true,
             maxOutputBytes: REVIEW_FILE_FINGERPRINT_MAX_BYTES,
             env,
@@ -9463,7 +9422,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ["config", "--name-only", "--get-regexp", "^filter\\.unspecified\\."],
       {
         allowNonZeroExit: true,
-        readsSharedConfig: true,
         retryTransientConfigRead: true,
       },
     );
@@ -9722,7 +9680,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           {
             timeoutMs: 5_000,
             allowNonZeroExit: true,
-            readsSharedConfig: true,
             retryTransientConfigRead: true,
           },
         ),
@@ -11591,7 +11548,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               {
                 timeoutMs: 5_000,
                 allowNonZeroExit: true,
-                readsSharedConfig: true,
                 retryTransientConfigRead: true,
               },
             ).pipe(
