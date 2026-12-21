@@ -570,6 +570,20 @@ it("names the characters of an approval that a screen would not draw", () => {
   expect(message("Allow reading **/*.ts and **/tmp/report.pdf**?")).toBe(
     "Allow reading **/*.ts and [/tmp/report.pdf]?",
   );
+  expect(message("Allow reading **/*.ts but not '**'.")).toBe(
+    "Allow reading **/*.ts but not '**'.",
+  );
+  expect(message('Allow reading **\\*.ts but not "**".')).toBe(
+    'Allow reading **\\*.ts but not "**".',
+  );
+  expect(message("Allow reading **/src/index.ts but not '**'.")).toBe(
+    "Allow reading **/src/index.ts but not '**'.",
+  );
+  expect(message("Allow reading **/*.ts and foo**?")).toBe("Allow reading **/*.ts and foo**?");
+  expect(message("Use '**' and a**")).toBe("Use '**' and a**");
+  expect(message("Read **match '**' files** and **foo **/*.ts bar**")).toBe(
+    "Read [match '**' files] and [foo **/*.ts bar]",
+  );
   expect(message("**\rtext**")).toBe("**<\\r>text**");
   expect(message("**text\r**")).toBe("**text<\\r>**");
   expect(message('\r**"text"**\r')).toBe('<\\r>["text"]<\\r>');

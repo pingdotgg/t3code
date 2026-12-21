@@ -325,6 +325,19 @@ const BOLD_ASCII_WORD = /[0-9A-Za-z_]/;
 const isBoldSpace = (character: string | undefined) =>
   character === undefined || BOLD_SPACE.test(character);
 const isBoldSlash = (character: string | undefined) => character === "/" || character === "\\";
+const WRAPPED_BOLD_MARKERS = new Set([
+  "''",
+  '""',
+  "``",
+  "()",
+  "[]",
+  "{}",
+  "<>",
+  "\u2018\u2019",
+  "\u201C\u201D",
+]);
+const isWrappedBoldMarker = (prev: string | undefined, next: string | undefined) =>
+  prev !== undefined && next !== undefined && WRAPPED_BOLD_MARKERS.has(prev + next);
 const isBoldPunct = (character: string | undefined) =>
   character !== undefined && BOLD_PUNCTUATION.test(character);
 const isBoldAsciiWord = (character: string | undefined) =>
@@ -375,13 +388,36 @@ function boldMarkedParts(
           : nextPart
             ? (namedBoundaries.get(nextPart)?.first ?? "")
             : undefined;
+      const afterNextCode =
+        nextCode !== undefined && isBoldSlash(next) && runEnd + 1 < text.length
+          ? text.codePointAt(runEnd + 1)
+          : undefined;
+      const afterNext =
+        afterNextCode !== undefined
+          ? String.fromCodePoint(afterNextCode)
+          : nextCode !== undefined && isBoldSlash(next) && nextPart
+            ? (namedBoundaries.get(nextPart)?.first ?? "")
+            : undefined;
+      const wrapped = isWrappedBoldMarker(prev, next);
+      const isGlobSlashOpener =
+        isBoldSlash(next) &&
+        (afterNext === "*" || isBoldSpace(afterNext) || isWrappedBoldMarker(prev, afterNext));
       const leftFlanking =
         !isBoldSpace(next) && (!isBoldPunct(next) || isBoldSpace(prev) || isBoldPunct(prev));
       const rightFlanking =
         !isBoldSpace(prev) && (!isBoldPunct(prev) || isBoldSpace(next) || isBoldPunct(next));
-      const canOpen = leftFlanking && !isBoldSlash(prev) && !isBoldAsciiWord(prev);
+      const canOpen =
+        leftFlanking &&
+        !wrapped &&
+        !isGlobSlashOpener &&
+        !isBoldSlash(prev) &&
+        !isBoldAsciiWord(prev);
       const canClose =
-        rightFlanking && !isBoldSlash(prev) && !isBoldSlash(next) && !isBoldAsciiWord(next);
+        rightFlanking &&
+        !wrapped &&
+        !isBoldSlash(prev) &&
+        !isBoldSlash(next) &&
+        !isBoldAsciiWord(next);
 
       if (canClose && open) {
         addMatch(open);
