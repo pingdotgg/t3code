@@ -31,6 +31,7 @@ export interface ProcessRow {
 }
 
 export interface ProcessEvidence {
+  readonly atMs: number;
   /** The last time the process tree used meaningful CPU, when it has been seen to. */
   readonly progressAtMs: number | undefined;
   /** The newest leaf of a registered command or a thread-marked tool process. */
@@ -38,7 +39,6 @@ export interface ProcessEvidence {
 }
 
 export interface ProcessSample extends ProcessEvidence {
-  readonly atMs: number;
   readonly cpuByPid: ReadonlyMap<number, number>;
   readonly firstSeenByPid: ReadonlyMap<number, number>;
 }

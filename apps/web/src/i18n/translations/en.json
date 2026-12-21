@@ -3589,6 +3589,7 @@
   "b20c254fc4f4c948": "Running a subagent",
   "70e182db5b885c48": "Waiting on a command",
   "fa2df246a03a7c18": "Running a command",
+  "f65f3bee24798a3c": "Not responding to Stop",
   "026237597d7cf82d": "Waiting on a monitor",
   "40dd065b753f5977": "Running a monitor",
   "e108919aa88baf5d": "Waiting on a background task",

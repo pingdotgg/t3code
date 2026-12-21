@@ -12,6 +12,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
 import * as NodeBuffer from "node:buffer";
+import { ProviderProcessRoots } from "@t3tools/shared/ProviderProcessRoots";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { gitForWindowsBash, SpawnExecutableResolution } from "@t3tools/shared/shell";
 
@@ -189,6 +190,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
   options: AcpClientTerminalsOptions,
 ): Effect.fn.Return<AcpClientTerminals, never, ChildProcessSpawner.ChildProcessSpawner> {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const roots = yield* ProviderProcessRoots;
   const forceKillAfter = options.forceKillAfter ?? "5 seconds";
   const isWindows = yield* HostProcess.isWindows;
   const resolveExecutable = yield* SpawnExecutableResolution;
@@ -299,6 +301,9 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
               ),
           ).pipe(Effect.onError(() => Scope.close(terminalScope, Exit.void)));
 
+          // The request can override environment variables, never the session that owns the PID.
+          const owner = sessionEnvironment?.T3CODE_THREAD_ID;
+          const unregister = owner ? roots.registerCommand(owner, Number(child.pid)) : undefined;
           const terminalId = `t3-term-${nextTerminalNumber}`;
           nextTerminalNumber += 1;
           const record: ManagedAcpTerminal = {
@@ -342,6 +347,7 @@ export const makeAcpClientTerminals = Effect.fn("makeAcpClientTerminals")(functi
           const stderrPump = yield* Effect.forkDetach(pump(child.stderr));
           yield* Effect.forkDetach(
             child.exitCode.pipe(
+              Effect.ensuring(unregister === undefined ? Effect.void : Effect.sync(unregister)),
               Effect.match({
                 onFailure: (error) => ({ exitCode: null, signal: terminalExitSignal(error) }),
                 onSuccess: (code) => ({ exitCode: Number(code), signal: null }),

@@ -47,13 +47,14 @@ const makeHarness = (initial: OrchestrationV2Subagent) =>
     let row = initial;
     let evaluation: DelegatedTaskActivity.DelegatedTaskEvaluation = {
       state: "quiet",
+      evidence: { kind: "command_record" },
+      reason: "command",
       sinceMs: T0,
       lastProgressAtMs: T0,
       thresholdMs: threshold,
       open: true,
       childRunId,
-      lastWork: "pnpm test",
-      lastWorkStartedAtMs: T0,
+      label: "pnpm test",
       outputTail: "still compiling",
     };
     const wakes = () => commands.filter((command) => command.type === "message.dispatch");
@@ -142,6 +143,9 @@ it.effect("wakes once per episode with backoff, caps at three, and cancels on re
     );
     assert.include(first?.type === "message.dispatch" ? first.text : "", "still compiling");
 
+    assert.include(first?.type === "message.dispatch" ? first.text : "", "process is unconfirmed");
+    assert.notInclude(first?.type === "message.dispatch" ? first.text : "", "running for");
+
     // The second wake waits 2x the threshold after the first, the third 4x.
     yield* h.at(44);
     yield* h.sweep;
@@ -179,7 +183,7 @@ it.effect("wakes once per episode with backoff, caps at three, and cancels on re
 it.effect("cancels a queued wake when the task settles", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(task);
-    h.setEvaluation({ lastWork: undefined, lastWorkStartedAtMs: undefined });
+    h.setEvaluation({ evidence: { kind: "unknown" } });
     yield* h.at(15);
     yield* h.sweep;
     assert.equal(h.wakes().length, 1);
@@ -198,5 +202,27 @@ it.effect("cancels a queued wake when the task settles", () =>
     }).pipe(Effect.scoped, Effect.provide(h.layer));
 
     assert.equal(h.commands.filter((command) => command.type === "queued-run.cancel").length, 1);
+  }),
+);
+
+it.effect("a live process is evidence of a command, not of forward progress", () =>
+  Effect.gen(function* () {
+    const h = yield* makeHarness(task);
+    yield* h.at(30);
+    h.setEvaluation({
+      evidence: {
+        kind: "command_process",
+        firstSeenAt: DateTime.formatIso(DateTime.makeUnsafe(T0)),
+        sampledAt: DateTime.formatIso(DateTime.makeUnsafe(T0 + 30 * MIN)),
+      },
+    });
+    yield* h.sweep;
+    const wake = h.wakes()[0];
+    const text = wake?.type === "message.dispatch" ? wake.text : "";
+    assert.include(text, "process was observed");
+    assert.include(text, "30 minutes");
+    assert.notInclude(text, "process is unconfirmed");
+    const record = h.commands.find((command) => command.type === "subagent.activity.record");
+    assert.equal(record?.activity.evidence?.kind, "command_process");
   }),
 );

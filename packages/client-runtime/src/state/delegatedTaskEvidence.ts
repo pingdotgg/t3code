@@ -16,6 +16,7 @@ type EvidenceRow = Pick<OrchestrationV2Subagent, "status" | "activity" | "lastPr
 };
 
 export interface DelegatedTaskEvidence {
+  readonly observation: NonNullable<OrchestrationV2Subagent["activity"]>["evidence"];
   readonly state: OrchestrationV2DelegatedTaskActivityState;
   readonly reason: OrchestrationV2DelegatedTaskActivityReason | undefined;
   readonly label: string | undefined;
@@ -46,6 +47,7 @@ export function delegatedTaskEvidence(row: EvidenceRow | undefined): DelegatedTa
   const { activity } = row;
   return {
     state: activity.state,
+    observation: activity.evidence,
     reason: activity.reason,
     label: activity.label?.replace(/\s+/gu, " ").trim() || undefined,
     sinceMs: DateTime.toEpochMillis(activity.since),
@@ -98,8 +100,19 @@ export function delegatedTaskStateText(
   evidence: DelegatedTaskEvidence,
   resolve: M = mSource,
 ): string {
+  switch (evidence.observation?.kind) {
+    case "command_process":
+      return resolve(msg("Running a command"));
+    case "stop_unresponsive":
+      return resolve(msg("Not responding to Stop"));
+    case "unknown":
+      return resolve(msg("Unknown"));
+    case "command_record":
+      return resolve(msg`Waiting on a command`);
+  }
   if (evidence.state === "active") return resolve(msg({ context: "task activity" })`Active`);
-  if (evidence.state === "quiet") return resolve(msg({ context: "task activity" })`Quiet`);
+  if (evidence.state === "quiet" && evidence.observation?.kind !== "dependency")
+    return resolve(msg({ context: "task activity" })`Quiet`);
   switch (evidence.reason) {
     case "command":
       return resolve(msg`Waiting on a command`);
@@ -116,7 +129,7 @@ export function delegatedTaskStateText(
   }
 }
 
-const STALL_THRESHOLD_PRESET_MINUTES: ReadonlyArray<number> = [0, 2, 5, 15, 30, 60];
+const STALL_THRESHOLD_PRESET_MINUTES: ReadonlyArray<number> = [0, 5, 15, 30, 60];
 
 /** The shared threshold in minutes, or null when the environments enforce different thresholds. */
 export function delegatedTaskUniformStallMinutes(

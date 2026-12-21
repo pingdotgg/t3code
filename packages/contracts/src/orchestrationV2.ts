@@ -1221,8 +1221,30 @@ export const OrchestrationV2DelegatedTaskActivityReason = Schema.Literals([
 export type OrchestrationV2DelegatedTaskActivityReason =
   typeof OrchestrationV2DelegatedTaskActivityReason.Type;
 
+export const OrchestrationV2DelegatedTaskProgressSource = Schema.Literals([
+  "thread_update",
+  "command_output",
+  "command_update",
+  "background_task",
+  "child_task",
+  "process_cpu",
+]);
+
+/** Evidence is independent of the quiet timer. A command record alone cannot prove liveness. */
+export const OrchestrationV2DelegatedTaskEvidence = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("command_process"),
+    firstSeenAt: IsoDateTime,
+    sampledAt: IsoDateTime,
+  }),
+  Schema.Struct({ kind: Schema.Literal("stop_unresponsive"), detectedAt: IsoDateTime }),
+  Schema.Struct({ kind: Schema.Literals(["command_record", "dependency", "progress", "unknown"]) }),
+]);
+
 /** What a delegated child is doing now. Clients tick "quiet for N" locally from `since`. */
 export const OrchestrationV2DelegatedTaskActivity = Schema.Struct({
+  evidence: Schema.optional(OrchestrationV2DelegatedTaskEvidence),
+  progressSource: Schema.optional(OrchestrationV2DelegatedTaskProgressSource),
   state: OrchestrationV2DelegatedTaskActivityState,
   reason: Schema.optional(OrchestrationV2DelegatedTaskActivityReason),
   label: Schema.optional(Schema.String),

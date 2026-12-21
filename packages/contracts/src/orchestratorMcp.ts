@@ -47,6 +47,8 @@ import {
   OrchestrationV2RunStatus,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2DelegatedTaskActivityReason,
+  OrchestrationV2DelegatedTaskEvidence,
+  OrchestrationV2DelegatedTaskProgressSource,
   OrchestrationV2DelegatedTaskActivityState,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
@@ -274,13 +276,15 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 
 /** Optional: linked environments on older versions omit it. */
 const OrchestratorMcpDelegatedTaskActivity = Schema.Struct({
+  evidence: Schema.optional(OrchestrationV2DelegatedTaskEvidence),
+  progressSource: Schema.optional(OrchestrationV2DelegatedTaskProgressSource),
   state: OrchestrationV2DelegatedTaskActivityState,
   reason: Schema.optional(OrchestrationV2DelegatedTaskActivityReason),
   label: Schema.optional(Schema.String),
   since: IsoDateTime,
 }).annotate({
   description:
-    "active: recent progress. waiting: blocked on `reason` (`label` names it). quiet: no progress since `since` for longer than the stall threshold; inspect before acting.",
+    "Activity measures recency. A quiet turn can have a live command. Only command_process confirms a process at sampledAt. A command_record is unverified. Silence never establishes provider failure.",
 });
 
 const delegatedTaskProgressFields = {
@@ -315,7 +319,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description:
       "starting means the child's provider has not started its turn yet, so no work has begun.",
   }),
-  workState: Schema.Literals(["working", "waiting_for_children", "result_available"]),
+  workState: Schema.Literals(["working", "waiting_for_children", "result_available"]).annotate({
+    description:
+      "Completion lifecycle. A working task is still open. Check activity for evidence of progress.",
+  }),
   hasPendingChildRuns: Schema.Boolean,
   latestTerminalRunId: Schema.NullOr(RunId),
   latestTerminalStatus: Schema.NullOr(OrchestratorMcpTerminalDelegatedTaskStatus),

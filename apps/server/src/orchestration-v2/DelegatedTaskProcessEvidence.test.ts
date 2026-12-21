@@ -137,6 +137,7 @@ describe("deriveDelegatedTaskActivity with process evidence", () => {
     const result = deriveDelegatedTaskActivity({
       ...base,
       process: {
+        sampledAtMs: NOW,
         progressAtMs: NOW - MIN,
         command: { reason: "command", label: "cargo build", sinceMs: NOW - 10 * MIN },
       },
@@ -144,24 +145,29 @@ describe("deriveDelegatedTaskActivity with process evidence", () => {
     assert.strictEqual(result.state, "waiting");
     assert.strictEqual(result.reason, "command");
     assert.strictEqual(result.label, "cargo build");
+    assert.strictEqual(result.progressSource, "process_cpu");
   });
 
   it("goes quiet when the process tree has not used CPU either", () => {
-    const result = deriveDelegatedTaskActivity({ ...base, process: { progressAtMs: undefined } });
+    const result = deriveDelegatedTaskActivity({
+      ...base,
+      process: { sampledAtMs: NOW, progressAtMs: undefined },
+    });
     assert.strictEqual(result.state, "quiet");
     assert.deepStrictEqual(deriveDelegatedTaskActivity(base), result);
   });
 
-  it("prefers a richer label over the descendant command", () => {
+  it("never attributes process liveness to an unrelated command record", () => {
     const result = deriveDelegatedTaskActivity({
       ...base,
       work: [{ reason: "command", label: "pnpm test", sinceMs: NOW - 30 * MIN }],
       process: {
+        sampledAtMs: NOW,
         progressAtMs: NOW - MIN,
         command: { reason: "command", label: "node", sinceMs: NOW - MIN },
       },
     });
-    assert.strictEqual(result.label, "pnpm test");
+    assert.strictEqual(result.label, "node");
   });
 });
 

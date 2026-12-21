@@ -16026,6 +16026,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         type: "subagent.updated",
         threadId: command.threadId,
         nodeId: task.id,
+        // Sampling a child must not itself count as work by the parent.
+        cleanup: true,
         occurredAt: yield* DateTime.now,
         payload: { ...task, lastProgressAt: command.lastProgressAt, activity: command.activity },
       });

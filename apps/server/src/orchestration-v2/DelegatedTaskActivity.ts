@@ -30,6 +30,11 @@ export interface DelegatedTaskActivityInput {
   /** Null when stall detection is off. */
   readonly thresholdMs: number | null;
   readonly lastProgressAtMs: number;
+  readonly previousProgressAtMs?: number | undefined;
+  readonly progressSource?: OrchestrationV2DelegatedTaskActivity["progressSource"];
+  readonly stop?:
+    | { readonly unresponsiveAt: DateTime.Utc | undefined; readonly answered: boolean }
+    | undefined;
   readonly blocked: { readonly reason: "question" | "approval"; readonly sinceMs: number } | null;
   /** Work the child is waiting on, most relevant first. */
   readonly work: ReadonlyArray<DelegatedTaskWork>;
@@ -37,14 +42,17 @@ export interface DelegatedTaskActivityInput {
   readonly nestedProgressAtMs: ReadonlyArray<number>;
   /** OS-level evidence from the provider's process tree. */
   readonly process?: {
+    readonly sampledAtMs: number;
     /** When the tree last used CPU. */
     readonly progressAtMs?: number | undefined;
-    /** A running descendant, used only when no richer work is known. */
+    /** A process attributable to a tool in this thread. */
     readonly command?: DelegatedTaskWork | undefined;
   };
 }
 
 export interface DelegatedTaskActivityResult {
+  readonly progressSource?: OrchestrationV2DelegatedTaskActivity["progressSource"];
+  readonly evidence: NonNullable<OrchestrationV2DelegatedTaskActivity["evidence"]>;
   readonly state: OrchestrationV2DelegatedTaskActivity["state"];
   readonly reason?: OrchestrationV2DelegatedTaskActivity["reason"];
   readonly label?: string;
@@ -64,34 +72,63 @@ export function deriveDelegatedTaskActivity(
     ...input.nestedProgressAtMs,
     input.process?.progressAtMs ?? 0,
   );
+  const progressSource =
+    input.process?.progressAtMs === lastProgressAtMs
+      ? "process_cpu"
+      : input.nestedProgressAtMs.includes(lastProgressAtMs)
+        ? "child_task"
+        : input.progressSource;
   if (input.blocked !== null) {
     return {
       state: "waiting",
+      evidence: { kind: "dependency" },
       reason: input.blocked.reason,
       sinceMs: input.blocked.sinceMs,
       lastProgressAtMs,
+      progressSource,
     };
   }
-  const primary = input.work[0] ?? input.process?.command;
   const stale = input.thresholdMs !== null && input.nowMs - lastProgressAtMs >= input.thresholdMs;
-  if (stale) {
+  if (input.stop?.unresponsiveAt !== undefined && !input.stop.answered) {
     return {
-      state: "quiet",
-      ...(primary === undefined ? {} : { reason: primary.reason, label: primary.label }),
-      sinceMs: lastProgressAtMs,
+      state: stale ? "quiet" : "waiting",
+      evidence: {
+        kind: "stop_unresponsive",
+        detectedAt: DateTime.formatIso(input.stop.unresponsiveAt),
+      },
+      sinceMs: stale ? lastProgressAtMs : DateTime.toEpochMillis(input.stop.unresponsiveAt),
       lastProgressAtMs,
+      progressSource,
     };
   }
-  if (primary !== undefined) {
-    return {
-      state: "waiting",
-      reason: primary.reason,
-      label: primary.label,
-      sinceMs: primary.sinceMs,
-      lastProgressAtMs,
-    };
-  }
-  return { state: "active", sinceMs: lastProgressAtMs, lastProgressAtMs };
+  // The process is attributed to the thread, not to a particular command item.
+  // Never certify a different command by borrowing its label or its output.
+  const process = input.process;
+  const primary = process?.command ?? input.work[0];
+  const evidence: DelegatedTaskActivityResult["evidence"] =
+    process?.command !== undefined
+      ? {
+          kind: "command_process",
+          firstSeenAt: DateTime.formatIso(DateTime.makeUnsafe(process.command.sinceMs)),
+          sampledAt: DateTime.formatIso(DateTime.makeUnsafe(process.sampledAtMs)),
+        }
+      : primary === undefined
+        ? {
+            kind:
+              input.previousProgressAtMs !== undefined &&
+              lastProgressAtMs > input.previousProgressAtMs
+                ? "progress"
+                : "unknown",
+          }
+        : { kind: primary.reason === "command" ? "command_record" : "dependency" };
+  return {
+    state: stale ? "quiet" : primary === undefined ? "active" : "waiting",
+    evidence,
+    ...(primary === undefined ? {} : { reason: primary.reason, label: primary.label }),
+    sinceMs: stale || primary === undefined ? lastProgressAtMs : primary.sinceMs,
+    lastProgressAtMs,
+    progressSource,
+  };
 }
 
 export interface DelegatedTaskEvaluation extends DelegatedTaskActivityResult {
@@ -99,8 +136,6 @@ export interface DelegatedTaskEvaluation extends DelegatedTaskActivityResult {
   /** The child still has live work, so a quiet state is worth a wake. */
   readonly open: boolean;
   readonly childRunId: RunId | null;
-  readonly lastWork: string | undefined;
-  readonly lastWorkStartedAtMs: number | undefined;
   readonly outputTail: string | undefined;
 }
 
@@ -136,12 +171,19 @@ const make = Effect.gen(function* () {
     const configured = Duration.toMillis(preferences.delegatedTaskStallThreshold);
     const thresholdMs = configured > 0 ? configured : null;
 
-    const progress: Array<number> = [
-      DateTime.toEpochMillis(child.updatedAt),
-      ...(floorMs === undefined ? [] : [floorMs]),
-    ];
+    let progressAtMs = DateTime.toEpochMillis(child.updatedAt);
+    let progressSource: OrchestrationV2DelegatedTaskActivity["progressSource"] = "thread_update";
+    const observeProgress = (
+      atMs: number,
+      source: NonNullable<OrchestrationV2DelegatedTaskActivity["progressSource"]>,
+    ) => {
+      if (atMs >= progressAtMs) {
+        progressAtMs = atMs;
+        progressSource = source;
+      }
+    };
     const output = yield* outputs.latestOutput(child.id, OUTPUT_TAIL_CHARS);
-    if (output !== undefined) progress.push(output.atMs);
+    if (output !== undefined) observeProgress(output.atMs, "command_output");
 
     const work: Array<DelegatedTaskWork> = [];
     let outputTail: string | undefined;
@@ -164,7 +206,7 @@ const make = Effect.gen(function* () {
         if (work.length === 1 && output?.itemId === item.id && output.tail !== "") {
           outputTail = output.tail;
         }
-        progress.push(DateTime.toEpochMillis(item.updatedAt));
+        observeProgress(DateTime.toEpochMillis(item.updatedAt), "command_update");
       }
     }
 
@@ -185,7 +227,8 @@ const make = Effect.gen(function* () {
       holdsWork = true;
       const startedMs =
         background.startedAt === undefined ? undefined : Date.parse(background.startedAt);
-      if (startedMs !== undefined && Number.isFinite(startedMs)) progress.push(startedMs);
+      if (startedMs !== undefined && Number.isFinite(startedMs))
+        observeProgress(startedMs, "background_task");
       work.push({
         reason: "background_task",
         label: truncate(background.description ?? background.command ?? background.taskId),
@@ -234,19 +277,41 @@ const make = Effect.gen(function* () {
           ? { reason: "question" as const, sinceMs: needsUserActionSinceMs }
           : null;
 
+    let stop: DelegatedTaskActivityInput["stop"];
+    const runId = child.activeRunId ?? child.latestRunId;
+    if (child.latestRunStopRequested && runId !== null) {
+      const { turnItems } = yield* projections.getThreadRecords(child.id, ["turnItems"], {
+        turnItemRunId: runId,
+        turnItemTypes: ["run_interrupt_request", "run_interrupt_result"],
+        turnItemStatuses: ["completed", "interrupted"],
+      });
+      const request = turnItems.find((item) => item.type === "run_interrupt_request");
+      stop = {
+        unresponsiveAt: request?.unresponsiveAt,
+        answered: turnItems.some((item) => item.type === "run_interrupt_result"),
+      };
+    }
     const processEvidence = yield* processes.observe(child.id, nowMs);
 
     const derived = deriveDelegatedTaskActivity({
       nowMs,
       thresholdMs,
-      lastProgressAtMs: Math.max(...progress),
+      lastProgressAtMs: Math.max(progressAtMs, floorMs ?? 0),
+      previousProgressAtMs:
+        task.lastProgressAt === undefined ? undefined : DateTime.toEpochMillis(task.lastProgressAt),
       blocked,
+      stop,
+      progressSource:
+        floorMs !== undefined && floorMs > progressAtMs
+          ? task.activity?.progressSource
+          : progressSource,
       work,
       nestedProgressAtMs: nested,
       ...(processEvidence === undefined
         ? {}
         : {
             process: {
+              sampledAtMs: processEvidence.atMs,
               progressAtMs: processEvidence.progressAtMs,
               command:
                 processEvidence.command === undefined
@@ -259,11 +324,8 @@ const make = Effect.gen(function* () {
       ...derived,
       thresholdMs,
       open: holdsWork,
-      childRunId: child.activeRunId ?? child.latestRunId,
-      lastWork: derived.reason === "command" ? derived.label : undefined,
-      lastWorkStartedAtMs:
-        derived.reason === "command" ? (work[0] ?? processEvidence?.command)?.sinceMs : undefined,
-      outputTail,
+      childRunId: runId,
+      outputTail: derived.evidence.kind === "command_record" ? outputTail : undefined,
     } satisfies DelegatedTaskEvaluation;
   });
 

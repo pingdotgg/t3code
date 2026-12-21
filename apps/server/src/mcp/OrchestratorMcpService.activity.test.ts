@@ -1487,7 +1487,12 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
             completedAt: null,
             updatedAt: now,
             lastProgressAt: progressAt,
-            activity: { state: "quiet", since: progressAt },
+            activity: {
+              state: "quiet",
+              evidence: { kind: "unknown" },
+              progressSource: "command_output",
+              since: progressAt,
+            },
           },
         ],
       });
@@ -1508,7 +1513,12 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           taskId,
           lastProgressAt: DateTime.formatIso(progressAt),
           secondsSinceProgress: 202,
-          activity: { state: "quiet", since: DateTime.formatIso(progressAt) },
+          activity: {
+            state: "quiet",
+            evidence: { kind: "unknown" },
+            progressSource: "command_output",
+            since: DateTime.formatIso(progressAt),
+          },
         };
         const listed = yield* service.listThreads(makeScope(), {});
         expect(listed.threads[0]).not.toHaveProperty("delegatedTask");

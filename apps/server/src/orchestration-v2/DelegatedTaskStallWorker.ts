@@ -43,19 +43,36 @@ function stallWakeText(
   const lines = [
     `Delegated task "${title}" (${task.id}) has shown no output or events since ${DateTime.formatIso(DateTime.makeUnsafe(evaluation.lastProgressAtMs))} (about ${minutes(nowMs - evaluation.lastProgressAtMs)} minutes). Its child thread is ${task.childThreadId}.`,
   ];
-  if (evaluation.lastWork !== undefined) {
-    const running =
-      evaluation.lastWorkStartedAtMs === undefined
-        ? ""
-        : `, running for about ${minutes(nowMs - evaluation.lastWorkStartedAtMs)} minutes`;
-    lines.push(`Last known work: ${evaluation.lastWork}${running}.`);
-    if (evaluation.outputTail !== undefined) {
-      lines.push(`Last output:\n${evaluation.outputTail}`);
-    }
-  } else if (evaluation.reason === undefined) {
+  if (evaluation.progressSource !== undefined) {
     lines.push(
-      "The turn is still open. No running command, background work, or pending input was observed. The provider's current state is unknown.",
+      `Last recorded activity came from ${evaluation.progressSource.replaceAll("_", " ")}.`,
     );
+  }
+  const { evidence, label } = evaluation;
+  switch (evidence.kind) {
+    case "command_process":
+      lines.push(
+        `A command process was observed at ${evidence.sampledAt}, first seen about ${minutes(nowMs - Date.parse(evidence.firstSeenAt))} minutes ago: ${label}. It may be waiting on I/O. Process presence alone does not prove progress.`,
+      );
+      break;
+    case "command_record":
+      lines.push(`The provider lists a command, but its process is unconfirmed: ${label}.`);
+      if (evaluation.outputTail !== undefined) lines.push(`Last output:\n${evaluation.outputTail}`);
+      break;
+    case "dependency":
+      lines.push(
+        `Waiting on ${evaluation.reason === "child_task" ? "a subtask" : "a background task"}: ${label}.`,
+      );
+      break;
+    case "stop_unresponsive":
+      lines.push(`The provider did not acknowledge Stop by ${evidence.detectedAt}.`);
+      break;
+    case "progress":
+    case "unknown":
+      lines.push(
+        "The turn is still open. No running command, background work, or pending input was observed. The provider's current state is unknown.",
+      );
+      break;
   }
   lines.push(
     "Nothing was cancelled or interrupted, and the task may still finish on its own. Inspect it with task_status or t3_thread_read, message the child with t3_thread_send, cancel it with task_cancel only if inspection shows it is stuck, or ask the user how to proceed. Elapsed time alone is not a reason to cancel.",
@@ -68,6 +85,15 @@ const sameActivity = (
   next: DelegatedTaskActivity.DelegatedTaskActivityResult,
 ) =>
   previous?.state === next.state &&
+  previous.evidence?.kind === next.evidence.kind &&
+  (next.evidence.kind !== "command_process" ||
+    (previous.evidence.kind === "command_process" &&
+      previous.evidence.firstSeenAt === next.evidence.firstSeenAt &&
+      Date.parse(next.evidence.sampledAt) - Date.parse(previous.evidence.sampledAt) <
+        ACTIVITY_REFRESH_MS)) &&
+  (next.evidence.kind !== "stop_unresponsive" ||
+    (previous.evidence.kind === "stop_unresponsive" &&
+      previous.evidence.detectedAt === next.evidence.detectedAt)) &&
   previous.reason === next.reason &&
   previous.label === next.label;
 
@@ -143,6 +169,8 @@ export const makeSweep = Effect.gen(function* () {
         lastProgressAt: DateTime.makeUnsafe(evaluation.lastProgressAtMs),
         activity: {
           state: evaluation.state,
+          evidence: evaluation.evidence,
+          progressSource: evaluation.progressSource,
           ...(evaluation.reason === undefined ? {} : { reason: evaluation.reason }),
           ...(evaluation.label === undefined ? {} : { label: evaluation.label }),
           since: DateTime.makeUnsafe(evaluation.sinceMs),
