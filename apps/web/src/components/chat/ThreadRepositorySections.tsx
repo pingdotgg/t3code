@@ -78,7 +78,7 @@ const RepositorySection = memo(function RepositorySection(props: {
   removable: boolean;
   expanded: boolean;
   overflow: boolean;
-  owner: { readonly threadId?: ThreadId; readonly projectId?: ProjectId };
+  owner: { readonly threadId?: ThreadId; readonly projectId: ProjectId };
   showActions: boolean;
   onToggle: (key: string) => void;
   onRemove: (key: string) => void;
@@ -300,9 +300,10 @@ export function ThreadRepositorySections(props: ThreadRepositorySectionsProps) {
     setShowAll(true);
     setExpandedKey(repository.repositoryPath);
   };
-  const owner = props.isServerThread
-    ? { threadId: props.threadId }
-    : { projectId: props.projectId };
+  const owner = {
+    projectId: props.projectId,
+    ...(props.isServerThread ? { threadId: props.threadId } : {}),
+  };
   const toggle = (key: string) => setExpandedKey((current) => (current === key ? null : key));
   const remove = (key: string) => unpin(threadRef, key);
   const renderSection = (section: ThreadRepositorySection, index: number) => (

@@ -199,7 +199,7 @@ interface GitActionsControlProps extends GitActionsViewProps {
   /** Picks the environment and where toasts and links open. */
   threadRef: ScopedThreadRef | null;
   /** The work the actions belong to: its settings apply, and a created pull request links to it. */
-  owner?: { readonly threadId?: ThreadId; readonly projectId?: ProjectId };
+  owner?: { readonly threadId?: ThreadId; readonly projectId: ProjectId } | undefined;
   /** Absent when no thread's branch follows this folder; a new branch then needs no thread. */
   branchFollower?: GitActionsBranchFollower;
   /** Hides the action and changes rows until there is something to commit, push, or review. */
@@ -2923,10 +2923,13 @@ export default function ThreadGitActionsControl({
       {...view}
       target={gitCwd === null ? null : { key: gitCwd, cwd: gitCwd, name }}
       threadRef={activeThreadRef}
-      owner={{
-        ...(activeServerThread ? { threadId: activeServerThread.id } : {}),
-        ...(activeDraftThread ? { projectId: activeDraftThread.projectId } : {}),
-      }}
+      owner={
+        activeServerThread
+          ? { threadId: activeServerThread.id, projectId: activeServerThread.projectId }
+          : activeDraftThread
+            ? { projectId: activeDraftThread.projectId }
+            : undefined
+      }
       branchFollower={{
         canFollow: () =>
           isLocalDraftThread ||
