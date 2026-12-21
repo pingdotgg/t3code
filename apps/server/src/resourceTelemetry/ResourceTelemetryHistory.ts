@@ -40,12 +40,28 @@ interface AggregateSample {
   readonly ioWriteBytes: number;
 }
 
-interface ProcessSample {
-  readonly sampledAtMs: number;
-  readonly process: ResourceTelemetryProcess;
-  readonly cpuTimeMs: number;
-  readonly ioReadBytes: number;
-  readonly ioWriteBytes: number;
+interface ProcessSummaryAccumulator {
+  readonly firstSeenAt: DateTime.Utc;
+  latest: ResourceTelemetryProcess;
+  cpuPercentTotal: number;
+  maxCpuPercent: number;
+  cpuTimeMs: number;
+  peakRssBytes: number;
+  ioReadBytes: number;
+  ioWriteBytes: number;
+  sampleCount: number;
+}
+
+const EMPTY_PID_SET: ReadonlySet<number> = new Set();
+const EMPTY_START_TIMES: ReadonlyMap<number, number> = new Map();
+
+function isLegacyBackendCategory(category: ResourceTelemetryProcess["category"]): boolean {
+  return (
+    category === "server" ||
+    category === "server-child" ||
+    category === "provider-root" ||
+    category === "terminal-root"
+  );
 }
 
 export interface BuildResourceTelemetryHistoryInput {
@@ -69,50 +85,36 @@ function alignedBucketStart(ms: number, bucketMs: number): number {
   return Math.floor(ms / bucketMs) * bucketMs;
 }
 
-function summarizeProcesses(
-  samples: ReadonlyArray<ProcessSample>,
+function finalizeProcessSummaries(
+  summaries: ReadonlyMap<string, ProcessSummaryAccumulator>,
 ): ReadonlyArray<ResourceTelemetryProcessSummary> {
-  const groups = new Map<string, ProcessSample[]>();
-  for (const sample of samples) {
-    const identityKey = processIdentityKey(
-      sample.process.identity.pid,
-      sample.process.identity.startTimeMs,
-    );
-    const current = groups.get(identityKey) ?? [];
-    current.push(sample);
-    groups.set(identityKey, current);
+  const topProcesses: ResourceTelemetryProcessSummary[] = [];
+  for (const accumulator of summaries.values()) {
+    const latest = accumulator.latest;
+    topProcesses.push({
+      identity: latest.identity,
+      ppid: latest.ppid,
+      depth: latest.depth,
+      name: latest.name,
+      command: latest.command,
+      category: latest.category,
+      firstSeenAt: accumulator.firstSeenAt,
+      lastSeenAt: latest.lastSeenAt,
+      currentCpuPercent: latest.cpuPercent,
+      avgCpuPercent: accumulator.cpuPercentTotal / accumulator.sampleCount,
+      maxCpuPercent: accumulator.maxCpuPercent,
+      cpuTimeMs: accumulator.cpuTimeMs,
+      currentRssBytes: latest.residentBytes,
+      peakRssBytes: accumulator.peakRssBytes,
+      ioReadBytes: accumulator.ioReadBytes,
+      ioWriteBytes: accumulator.ioWriteBytes,
+      ioSemantics: latest.ioSemantics,
+      sampleCount: accumulator.sampleCount,
+    });
   }
-
-  return [...groups.values()]
-    .map((processSamples): ResourceTelemetryProcessSummary => {
-      const sorted = processSamples.toSorted((left, right) => left.sampledAtMs - right.sampledAtMs);
-      const first = sorted[0]!;
-      const latest = sorted[sorted.length - 1]!;
-      const cpuTotal = sorted.reduce((total, sample) => total + sample.process.cpuPercent, 0);
-      return {
-        identity: latest.process.identity,
-        ppid: latest.process.ppid,
-        depth: latest.process.depth,
-        name: latest.process.name,
-        command: latest.process.command,
-        category: latest.process.category,
-        firstSeenAt: first.process.firstSeenAt,
-        lastSeenAt: latest.process.lastSeenAt,
-        currentCpuPercent: latest.process.cpuPercent,
-        avgCpuPercent: cpuTotal / sorted.length,
-        maxCpuPercent: Math.max(...sorted.map((sample) => sample.process.cpuPercent)),
-        cpuTimeMs: sorted.reduce((total, sample) => total + sample.cpuTimeMs, 0),
-        currentRssBytes: latest.process.residentBytes,
-        peakRssBytes: Math.max(...sorted.map((sample) => sample.process.residentBytes)),
-        ioReadBytes: sorted.reduce((total, sample) => total + sample.ioReadBytes, 0),
-        ioWriteBytes: sorted.reduce((total, sample) => total + sample.ioWriteBytes, 0),
-        ioSemantics: latest.process.ioSemantics,
-        sampleCount: sorted.length,
-      };
-    })
-    .toSorted(
-      (left, right) => right.cpuTimeMs - left.cpuTimeMs || right.peakRssBytes - left.peakRssBytes,
-    );
+  return topProcesses.toSorted(
+    (left, right) => right.cpuTimeMs - left.cpuTimeMs || right.peakRssBytes - left.peakRssBytes,
+  );
 }
 
 function buildBuckets(input: {
@@ -177,37 +179,76 @@ export function buildResourceTelemetryHistory(
   const readAtMs = DateTime.toEpochMillis(input.readAt);
   const { windowMs, bucketMs } = normalizeResourceTelemetryHistoryInput(input);
   const windowStartMs = readAtMs - windowMs;
-  const eligibleSnapshots = input.snapshots
-    .filter((snapshot) => snapshot.sampledAtUnixMs <= readAtMs)
-    .toSorted((left, right) => left.sampledAtUnixMs - right.sampledAtUnixMs);
-  const snapshotsInWindow = eligibleSnapshots.filter(
-    (snapshot) => snapshot.sampledAtUnixMs >= windowStartMs,
-  );
-  const precedingSnapshot = eligibleSnapshots.findLast(
-    (snapshot) => snapshot.sampledAtUnixMs < windowStartMs,
-  );
-  const snapshots = precedingSnapshot
-    ? [precedingSnapshot, ...snapshotsInWindow]
-    : snapshotsInWindow;
+  const eligibleSnapshots: ResourceMonitorSnapshotEvent[] = [];
+  let needsSort = false;
+  let previousEligibleAtMs = -Infinity;
+  for (const snapshot of input.snapshots) {
+    if (!(snapshot.sampledAtUnixMs <= readAtMs)) continue;
+    if (snapshot.sampledAtUnixMs < previousEligibleAtMs) {
+      needsSort = true;
+    }
+    previousEligibleAtMs = snapshot.sampledAtUnixMs;
+    eligibleSnapshots.push(snapshot);
+  }
+  if (needsSort) {
+    eligibleSnapshots.sort((left, right) => left.sampledAtUnixMs - right.sampledAtUnixMs);
+  }
+  let firstInWindowIndex = 0;
+  while (
+    firstInWindowIndex < eligibleSnapshots.length &&
+    eligibleSnapshots[firstInWindowIndex]!.sampledAtUnixMs < windowStartMs
+  ) {
+    firstInWindowIndex += 1;
+  }
+  const precedingSnapshot =
+    firstInWindowIndex > 0 ? eligibleSnapshots[firstInWindowIndex - 1] : undefined;
+  const startIndex = precedingSnapshot ? firstInWindowIndex - 1 : firstInWindowIndex;
+  const snapshotCountInWindow = eligibleSnapshots.length - firstInWindowIndex;
   const aggregateSamples: AggregateSample[] = [];
   const legacyBackendAggregateSamples: AggregateSample[] = [];
-  const processSamples: ProcessSample[] = [];
+  const processSummaries = new Map<string, ProcessSummaryAccumulator>();
+  let processSampleCount = 0;
   const previous = new Map<string, ProcessState>();
   const counters = emptyTelemetryCounters();
   let previousSnapshotAtMs: number | undefined;
-  const earliestSnapshotMs = snapshots[0]?.sampledAtUnixMs;
-  const latestSnapshotMs = snapshots[snapshots.length - 1]?.sampledAtUnixMs;
+  const earliestSnapshotMs =
+    startIndex < eligibleSnapshots.length
+      ? eligibleSnapshots[startIndex]!.sampledAtUnixMs
+      : undefined;
+  const latestSnapshotMs =
+    startIndex < eligibleSnapshots.length
+      ? eligibleSnapshots[eligibleSnapshots.length - 1]!.sampledAtUnixMs
+      : undefined;
   // Native history sequences are contiguous unless samples were pruned (e.g. clock rollback).
-  const hasSnapshotContinuity =
-    snapshotsInWindow.length > 0 &&
-    snapshots.every(
-      (snapshot, index) => index === 0 || snapshot.sequence === snapshots[index - 1]!.sequence + 1,
-    );
+  let hasSnapshotContinuity = snapshotCountInWindow > 0;
   // Snapshots omitting externalProcesses fall back to the current desktop snapshot, so historical
   // classification can change across reads without advancing sinceTimestamp.
-  const hasExplicitExternalProcesses = snapshots.every(
-    (snapshot) => snapshot.externalProcesses !== undefined,
-  );
+  let hasExplicitExternalProcesses = true;
+  for (let index = startIndex; index < eligibleSnapshots.length; index += 1) {
+    const snapshot = eligibleSnapshots[index]!;
+    if (index > startIndex && snapshot.sequence !== eligibleSnapshots[index - 1]!.sequence + 1) {
+      hasSnapshotContinuity = false;
+    }
+    if (snapshot.externalProcesses === undefined) {
+      hasExplicitExternalProcesses = false;
+    }
+  }
+  const fallbackElectronRootPids = new Set<number>();
+  const fallbackElectronRootStartTimes = new Map<number, number>();
+  Option.match(input.desktopSnapshot, {
+    onNone: () => undefined,
+    onSome: (desktopSnapshot) => {
+      fallbackElectronRootPids.add(desktopSnapshot.electronPid);
+      const creationTimeMs = desktopSnapshot.electronProcesses.find(
+        (metric) => metric.pid === desktopSnapshot.electronPid,
+      )?.creationTimeMs;
+      if (creationTimeMs !== undefined) {
+        fallbackElectronRootStartTimes.set(desktopSnapshot.electronPid, creationTimeMs);
+      }
+    },
+  });
+  const fallbackHasStartlessElectronRoot =
+    fallbackElectronRootPids.size > fallbackElectronRootStartTimes.size;
   const baselineHorizonMs = earliestSnapshotMs ?? windowStartMs;
   const uncoveredPrefixEndSlotMs =
     precedingSnapshot === undefined && earliestSnapshotMs !== undefined
@@ -217,7 +258,8 @@ export function buildResourceTelemetryHistory(
     latestSnapshotMs !== undefined ? alignedBucketStart(latestSnapshotMs, bucketMs) : undefined;
   const recomputedSlotStarts = new Set<number>([alignedBucketStart(windowStartMs, bucketMs)]);
 
-  for (const snapshot of snapshots) {
+  for (let index = startIndex; index < eligibleSnapshots.length; index += 1) {
+    const snapshot = eligibleSnapshots[index]!;
     const deltaWindowFraction =
       previousSnapshotAtMs !== undefined &&
       previousSnapshotAtMs < windowStartMs &&
@@ -232,43 +274,53 @@ export function buildResourceTelemetryHistory(
           )
         : 1;
     previousSnapshotAtMs = snapshot.sampledAtUnixMs;
-    const recordedExternalProcesses =
-      snapshot.externalProcesses ??
-      Option.match(input.desktopSnapshot, {
-        onNone: () => [],
-        onSome: (desktopSnapshot) => [
-          {
-            pid: desktopSnapshot.electronPid,
-            startTimeMs: desktopSnapshot.electronProcesses.find(
-              (metric) => metric.pid === desktopSnapshot.electronPid,
-            )?.creationTimeMs,
-          },
-        ],
-      });
-    const electronRootPids = new Set(recordedExternalProcesses.map((process) => process.pid));
-    const electronRootStartTimes = new Map(
-      recordedExternalProcesses.flatMap((process) =>
-        process.startTimeMs === undefined ? [] : [[process.pid, process.startTimeMs] as const],
-      ),
-    );
+    const externalProcesses = snapshot.externalProcesses;
+    let electronRootPids: ReadonlySet<number>;
+    let electronRootStartTimes: ReadonlyMap<number, number>;
+    let hasStartlessElectronRoot: boolean;
+    if (externalProcesses === undefined) {
+      electronRootPids = fallbackElectronRootPids;
+      electronRootStartTimes = fallbackElectronRootStartTimes;
+      hasStartlessElectronRoot = fallbackHasStartlessElectronRoot;
+    } else if (externalProcesses.length === 0) {
+      electronRootPids = EMPTY_PID_SET;
+      electronRootStartTimes = EMPTY_START_TIMES;
+      hasStartlessElectronRoot = false;
+    } else {
+      const pids = new Set<number>();
+      const startTimes = new Map<number, number>();
+      for (const process of externalProcesses) {
+        pids.add(process.pid);
+        if (process.startTimeMs !== undefined) {
+          startTimes.set(process.pid, process.startTimeMs);
+        }
+      }
+      electronRootPids = pids;
+      electronRootStartTimes = startTimes;
+      hasStartlessElectronRoot = pids.size > startTimes.size;
+    }
     const inWindow = snapshot.sampledAtUnixMs >= windowStartMs;
     if (inWindow) {
       const slotMs = alignedBucketStart(snapshot.sampledAtUnixMs, bucketMs);
-      if (deltaWindowFraction < 1) {
-        recomputedSlotStarts.add(slotMs);
-      } else {
-        for (const process of snapshot.processes) {
-          const identityKey = processIdentityKey(process.pid, process.startTimeMs);
-          const previousState = previous.get(identityKey);
-          if (
-            (previousState === undefined &&
-              snapshot.sampledAtUnixMs - baselineHorizonMs <= MAX_DELTA_INTERVAL_MS) ||
-            (electronRootPids.has(process.pid) &&
-              !electronRootStartTimes.has(process.pid) &&
-              previousState?.process.category !== "electron-main")
-          ) {
-            recomputedSlotStarts.add(slotMs);
-            break;
+      if (!recomputedSlotStarts.has(slotMs)) {
+        const withinBaselineHorizon =
+          snapshot.sampledAtUnixMs - baselineHorizonMs <= MAX_DELTA_INTERVAL_MS;
+        if (deltaWindowFraction < 1) {
+          recomputedSlotStarts.add(slotMs);
+        } else if (withinBaselineHorizon || hasStartlessElectronRoot) {
+          for (const process of snapshot.processes) {
+            const identityKey = processIdentityKey(process.pid, process.startTimeMs);
+            const previousState = previous.get(identityKey);
+            if (
+              (previousState === undefined && withinBaselineHorizon) ||
+              (hasStartlessElectronRoot &&
+                electronRootPids.has(process.pid) &&
+                !electronRootStartTimes.has(process.pid) &&
+                previousState?.process.category !== "electron-main")
+            ) {
+              recomputedSlotStarts.add(slotMs);
+              break;
+            }
           }
         }
       }
@@ -293,53 +345,69 @@ export function buildResourceTelemetryHistory(
     if (!inWindow) {
       continue;
     }
-    const deltas =
-      deltaWindowFraction === 1
-        ? merged.deltas
-        : merged.deltas.map((delta) => ({
-            ...delta,
-            cpuTimeMs: Math.round(delta.cpuTimeMs * deltaWindowFraction),
-            ioReadBytes: Math.round(delta.ioReadBytes * deltaWindowFraction),
-            ioWriteBytes: Math.round(delta.ioWriteBytes * deltaWindowFraction),
-          }));
-    const deltasByIdentity = new Map(
-      deltas.map((processDelta) => [processDelta.identityKey, processDelta]),
-    );
+    let ioReadTotal = 0;
+    let ioWriteTotal = 0;
+    let backendIoReadTotal = 0;
+    let backendIoWriteTotal = 0;
+    const scaleDeltas = deltaWindowFraction !== 1;
+    for (const processDelta of merged.deltas) {
+      const cpuTimeMs = scaleDeltas
+        ? Math.round(processDelta.cpuTimeMs * deltaWindowFraction)
+        : processDelta.cpuTimeMs;
+      const ioReadBytes = scaleDeltas
+        ? Math.round(processDelta.ioReadBytes * deltaWindowFraction)
+        : processDelta.ioReadBytes;
+      const ioWriteBytes = scaleDeltas
+        ? Math.round(processDelta.ioWriteBytes * deltaWindowFraction)
+        : processDelta.ioWriteBytes;
+      ioReadTotal += ioReadBytes;
+      ioWriteTotal += ioWriteBytes;
+      if (isLegacyBackendCategory(processDelta.category)) {
+        backendIoReadTotal += ioReadBytes;
+        backendIoWriteTotal += ioWriteBytes;
+      }
+      const process = processDelta.process;
+      const accumulator = processSummaries.get(processDelta.identityKey);
+      if (accumulator === undefined) {
+        processSummaries.set(processDelta.identityKey, {
+          firstSeenAt: process.firstSeenAt,
+          latest: process,
+          cpuPercentTotal: process.cpuPercent,
+          maxCpuPercent: process.cpuPercent,
+          cpuTimeMs,
+          peakRssBytes: process.residentBytes,
+          ioReadBytes,
+          ioWriteBytes,
+          sampleCount: 1,
+        });
+      } else {
+        accumulator.latest = process;
+        accumulator.cpuPercentTotal += process.cpuPercent;
+        accumulator.maxCpuPercent = Math.max(accumulator.maxCpuPercent, process.cpuPercent);
+        accumulator.cpuTimeMs += cpuTimeMs;
+        accumulator.peakRssBytes = Math.max(accumulator.peakRssBytes, process.residentBytes);
+        accumulator.ioReadBytes += ioReadBytes;
+        accumulator.ioWriteBytes += ioWriteBytes;
+        accumulator.sampleCount += 1;
+      }
+    }
+    processSampleCount += merged.deltas.length;
     aggregateSamples.push({
       sampledAtMs: snapshot.sampledAtUnixMs,
       cpuPercent: merged.groups.allT3.currentCpuPercent,
       rssBytes: merged.groups.allT3.currentRssBytes,
       processCount: merged.groups.allT3.processCount,
-      ioReadBytes: deltas.reduce((total, process) => total + process.ioReadBytes, 0),
-      ioWriteBytes: deltas.reduce((total, process) => total + process.ioWriteBytes, 0),
+      ioReadBytes: ioReadTotal,
+      ioWriteBytes: ioWriteTotal,
     });
-    const backendDeltas = deltas.filter(
-      (processDelta) =>
-        processDelta.category === "server" ||
-        processDelta.category === "server-child" ||
-        processDelta.category === "provider-root" ||
-        processDelta.category === "terminal-root",
-    );
     legacyBackendAggregateSamples.push({
       sampledAtMs: snapshot.sampledAtUnixMs,
       cpuPercent: merged.groups.backend.currentCpuPercent,
       rssBytes: merged.groups.backend.currentRssBytes,
       processCount: merged.groups.backend.processCount,
-      ioReadBytes: backendDeltas.reduce((total, process) => total + process.ioReadBytes, 0),
-      ioWriteBytes: backendDeltas.reduce((total, process) => total + process.ioWriteBytes, 0),
+      ioReadBytes: backendIoReadTotal,
+      ioWriteBytes: backendIoWriteTotal,
     });
-    for (const process of merged.processes) {
-      const processDelta = deltasByIdentity.get(
-        processIdentityKey(process.identity.pid, process.identity.startTimeMs),
-      );
-      processSamples.push({
-        sampledAtMs: snapshot.sampledAtUnixMs,
-        process,
-        cpuTimeMs: processDelta?.cpuTimeMs ?? 0,
-        ioReadBytes: processDelta?.ioReadBytes ?? 0,
-        ioWriteBytes: processDelta?.ioWriteBytes ?? 0,
-      });
-    }
   }
 
   const incrementalRequested =
@@ -387,10 +455,10 @@ export function buildResourceTelemetryHistory(
     windowMs,
     bucketMs,
     sampleIntervalMs: input.sampleIntervalMs,
-    retainedSampleCount: aggregateSamples.length + processSamples.length,
+    retainedSampleCount: aggregateSamples.length + processSampleCount,
     buckets: isIncremental ? slicedBuckets : fullBuckets,
     legacyBackendBuckets: slicedLegacyBackendBuckets,
-    topProcesses: summarizeProcesses(processSamples),
+    topProcesses: finalizeProcessSummaries(processSummaries),
     health: input.health,
     ...(isIncremental ? { incremental: true } : {}),
   };
