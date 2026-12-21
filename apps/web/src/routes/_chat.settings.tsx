@@ -156,7 +156,7 @@ function SettingsContentLayout() {
           className={cn("flex min-h-0 min-w-0 flex-1 flex-col", mobileMenuOpen && "max-md:hidden")}
         >
           <header className="flex shrink-0 items-start gap-3 border-b bg-sidebar/55 py-1.5 ps-5 pe-2 sm:pe-5">
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
+            <div className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-4 gap-y-1.5">
               <div className="flex min-h-9 min-w-0 items-center gap-1.5">
                 <Button
                   type="button"

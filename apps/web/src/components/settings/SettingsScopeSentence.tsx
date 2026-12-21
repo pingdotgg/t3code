@@ -497,7 +497,7 @@ function ScopeMenu({
         }}
       >
         {trigger}
-        <ComboboxPopup align="start" className="w-80 overflow-hidden">
+        <ComboboxPopup align="end" className="w-80 overflow-hidden">
           <ComboboxSearchInput
             aria-label={searchLabel}
             placeholder={searchLabel}
@@ -572,7 +572,7 @@ function ScopeMenu({
     >
       {trigger}
       <MenuPopup
-        align="start"
+        align="end"
         onKeyDown={(event) =>
           handleHighlightedPinKeyDown(
             event,
