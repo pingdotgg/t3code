@@ -2683,6 +2683,82 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
     }).pipe(Effect.provide(Layer.fresh(layerTest))),
   );
 
+  it.effect("a card answer can follow a provider switch waiting for rewind", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const { threadId, rollback } = yield* seedFailingRollbackThread("card-rewind");
+      const { requestId } = yield* seedPendingQuestion(threadId, null, { type: "message" });
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateProviderInstance({
+        operation: "upsert",
+        instanceId: alternateInstanceId,
+        instance: { driver, enabled: true },
+      });
+      const alternate = { instanceId: alternateInstanceId, model: "gpt-5.5" };
+      for (const [text, createdBy, creationSource, selection] of [
+        ["later", "user", "web", modelSelection],
+        ["switch", "agent", "server", alternate],
+      ] as const) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`${threadId}:${text}`),
+          messageId: MessageId.make(`${threadId}:${text}`),
+          threadId,
+          text,
+          attachments: [],
+          createdBy,
+          creationSource,
+          modelSelection: selection,
+          dispatchMode: { type: "queue_after_active" },
+        });
+      }
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make(`${threadId}:stop`),
+        threadId,
+      });
+      yield* rollback(CommandId.make(`${threadId}:rewind`));
+
+      // Model the release of the agent message after a turn finishes. The user message stays paused.
+      const { runs } = yield* orchestrator.getThreadProjection(threadId);
+      const next = runs.find((run) => run.userMessageId === `${threadId}:switch`);
+      assert.isDefined(next);
+      yield* eventSink.write({
+        events: [
+          {
+            id: EventId.make(`${threadId}:release-switch`),
+            type: "run.updated",
+            threadId,
+            runId: next.id,
+            occurredAt: yield* DateTime.now,
+            payload: { ...next, queueHeld: false },
+          },
+        ],
+      });
+      // The new provider cannot start until the rewind settles.
+      yield* orchestrator.resumeQueuedRuns;
+
+      yield* orchestrator.dispatch({
+        type: "runtime-request.respond",
+        commandId: CommandId.make(`${threadId}:answer`),
+        createdBy: "user",
+        creationSource: "mobile",
+        threadId,
+        requestId,
+        answers: { color: "Blue", sizes: [], note: "" },
+      });
+      const answered = yield* orchestrator.getThreadProjection(threadId);
+      const answer = answered.runs.find((run) => run.userMessageId === `async-answer:${requestId}`);
+      assert.isDefined(answer);
+      assert.equal(answer.status, "queued");
+      assert.isNotTrue(answer.queueHeld);
+      assert.isTrue(
+        answered.runs.find((run) => run.userMessageId === `${threadId}:later`)?.queueHeld,
+      );
+    }).pipe(Effect.provide(Layer.fresh(layerTest))),
+  );
+
   it.effect("dismisses message-capable questions directly and while settling", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
