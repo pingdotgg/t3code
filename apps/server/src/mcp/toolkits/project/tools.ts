@@ -37,6 +37,7 @@ import * as ThreadLaunchService from "../../../orchestration-v2/ThreadLaunchServ
 import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 import * as ProjectService from "../../../project/ProjectService.ts";
 import * as ProjectCloneTracker from "../../../project/ProjectCloneTracker.ts";
@@ -160,6 +161,20 @@ const ThreadLaunchWorkspaceStrategy = Schema.Union([
     ),
   }),
 ]);
+const DelegatedFromJsonSchema = Schema.toJsonSchemaDocument(OrchestrationV2DelegatedFrom).schema;
+// Advertised without `driverOnly`: only a linked environment sets it, and every thread pays for this schema.
+const ThreadLaunchDelegatedFrom = Schema.Any.check(
+  Schema.makeFilter(() => true, { toJsonSchema: () => DelegatedFromJsonSchema }),
+).pipe(
+  Schema.decodeTo(
+    Schema.Struct({
+      ...OrchestrationV2DelegatedFrom.fields,
+      /** The agent there named a driver, not an instance: `modelSelection.instanceId` is only preferred. */
+      driverOnly: Schema.optional(Schema.Boolean),
+    }),
+    SchemaTransformation.passthrough({ strict: false }),
+  ),
+);
 const ThreadLaunchTool = Tool.make("t3_thread_launch", {
   ...shared,
   description:
@@ -208,7 +223,7 @@ const ThreadLaunchTool = Tool.make("t3_thread_launch", {
       }),
     ),
     /** Set by a linked environment launching its agent's delegated task here; ignored otherwise. */
-    delegatedFrom: Schema.optional(OrchestrationV2DelegatedFrom),
+    delegatedFrom: Schema.optional(ThreadLaunchDelegatedFrom),
     /** Set by a linked environment whose workflow run this thread is a step of; ignored otherwise. */
     workflowRun: Schema.optional(OrchestrationV2WorkflowOrigin),
   }),

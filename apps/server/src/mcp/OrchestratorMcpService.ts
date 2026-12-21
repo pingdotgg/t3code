@@ -20,6 +20,7 @@ import {
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
+  type ProviderInstanceId,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
   type OrchestratorMcpCreateThreadsInput,
@@ -545,7 +546,33 @@ export const requireAdvertisedModel = (provider: ServerProvider, model: string) 
   );
 };
 
-function providerConstraints(
+/**
+ * Resolves a request that any of these instances may run, in order of preference. The first runs
+ * it unless it is at its usage limit and a later one resolves the request with quota left.
+ */
+export const resolveSkippingSpent = Effect.fnUntraced(function* <A, E, R>(input: {
+  readonly candidates: readonly [ServerProvider, ...Array<ServerProvider>];
+  /** The model the instance would run, when it has one. */
+  readonly model: (candidate: ServerProvider) => Effect.Effect<string | undefined, E, R>;
+  readonly resolve: (candidate: ServerProvider) => Effect.Effect<A, E, R>;
+}) {
+  const now = yield* Clock.currentTimeMillis;
+  const [first, ...rest] = input.candidates;
+  // With no model to run, any exhausted window counts.
+  if (exhaustedUsageWindow(first, now, yield* input.model(first)) !== undefined) {
+    for (const candidate of rest) {
+      const model = yield* input.model(candidate);
+      if (model === undefined || exhaustedUsageWindow(candidate, now, model) !== undefined) {
+        continue;
+      }
+      const resolved = yield* Effect.option(input.resolve(candidate));
+      if (Option.isSome(resolved)) return resolved.value;
+    }
+  }
+  return yield* input.resolve(first);
+});
+
+export function providerConstraints(
   provider: ServerProvider | undefined,
   supportsOrchestrationV2: boolean,
 ): ReadonlyArray<string> {
@@ -1968,7 +1995,7 @@ const make = Effect.gen(function* () {
       ?.slug;
   });
 
-  const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (input: {
+  interface ResolveTargetInput {
     readonly parent: Pick<OrchestrationV2ThreadProjection, "thread">;
     readonly target: OrchestratorMcpTarget | undefined;
     readonly providers: ReadonlyArray<ServerProvider>;
@@ -1976,87 +2003,14 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
-  }): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
-    const requestedInstanceId = input.target?.providerInstanceId;
+  }
+
+  const resolveOnInstance = Effect.fn("OrchestratorMcpService.resolveOnInstance")(function* (
+    input: ResolveTargetInput,
+    instanceId: ProviderInstanceId,
+  ): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
     const requestedDriver = input.target?.driverKind;
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
-    let instanceId = requestedInstanceId;
-
-    if (instanceId === undefined && requestedDriver !== undefined) {
-      const candidates = input.providers.filter(
-        (provider) =>
-          provider.driver === requestedDriver &&
-          orchestrationCapableInstanceIds.has(provider.instanceId),
-      );
-      if (candidates.length === 0) {
-        return yield* failure(
-          "provider_unavailable",
-          `No V2 provider adapter is registered for driver ${requestedDriver}.`,
-        );
-      }
-      const healthyCandidates = candidates.filter(
-        (candidate) => providerConstraints(candidate, true).length === 0,
-      );
-      const inheritedCandidate = healthyCandidates.find(
-        (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
-      );
-      const orderedCandidates = [
-        ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
-        ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
-      ];
-      const now = yield* Clock.currentTimeMillis;
-      const requestedModel = input.target?.model;
-      /** Whether this instance is at its usage limit for the model it would run, if it has one. */
-      const quotaFor = Effect.fnUntraced(function* (candidate: ServerProvider) {
-        const model =
-          requestedModel === undefined
-            ? candidate === inheritedCandidate
-              ? input.parent.thread.modelSelection.model
-              : yield* instanceDefaultModel(candidate)
-            : (antigravitySuffixedModel(candidate, requestedModel)?.model ??
-              advertisedModel(candidate, requestedModel)?.slug ??
-              (candidate.models.length === 0 ||
-              modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options)
-                ? requestedModel
-                : undefined));
-        return {
-          runsModel: model !== undefined,
-          spent: model !== undefined && exhaustedUsageWindow(candidate, now, model) !== undefined,
-        };
-      });
-      // The first enabled instance runs the task unless it is at its usage limit and a later
-      // one can run the model with quota left.
-      let firstEnabled: ServerProvider | undefined;
-      for (const candidate of orderedCandidates) {
-        // A retry replays its accepted command, so it resolves as it did before quota counted.
-        if (input.skipProjectEnablementFilter === true) {
-          instanceId = candidate.instanceId;
-          break;
-        }
-        const enabledForProject = yield* threadManagement.isProviderInstanceEnabledForProject({
-          projectId: input.parent.thread.projectId,
-          instanceId: candidate.instanceId,
-        });
-        if (!enabledForProject) continue;
-        const quota = yield* quotaFor(candidate);
-        if (!quota.spent && (firstEnabled === undefined || quota.runsModel)) {
-          instanceId = candidate.instanceId;
-          break;
-        }
-        firstEnabled ??= candidate;
-      }
-      instanceId ??= firstEnabled?.instanceId;
-      if (instanceId === undefined) {
-        return yield* failure(
-          "provider_unavailable",
-          healthyCandidates.length === 0
-            ? `No available V2 provider instance for driver ${requestedDriver}.`
-            : `No instance of driver ${requestedDriver} is enabled for this project.`,
-        );
-      }
-    }
-    instanceId ??= input.parent.thread.modelSelection.instanceId;
-
     const provider = input.providers.find((candidate) => candidate.instanceId === instanceId);
     if (provider === undefined) {
       return yield* failure(
@@ -2160,6 +2114,78 @@ const make = Effect.gen(function* () {
       modelSelection: { instanceId, model, ...(options === undefined ? {} : { options }) },
       supportedRuntimeModes: provider.supportedRuntimeModes,
     };
+  });
+
+  const resolveTarget = Effect.fn("OrchestratorMcpService.resolveTarget")(function* (
+    input: ResolveTargetInput,
+  ): Effect.fn.Return<ResolvedTarget, OrchestratorMcpFailure> {
+    const requestedDriver = input.target?.driverKind;
+    if (input.target?.providerInstanceId === undefined && requestedDriver !== undefined) {
+      const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();
+      const candidates = input.providers.filter(
+        (provider) =>
+          provider.driver === requestedDriver &&
+          orchestrationCapableInstanceIds.has(provider.instanceId),
+      );
+      if (candidates.length === 0) {
+        return yield* failure(
+          "provider_unavailable",
+          `No V2 provider adapter is registered for driver ${requestedDriver}.`,
+        );
+      }
+      const healthyCandidates = candidates.filter(
+        (candidate) => providerConstraints(candidate, true).length === 0,
+      );
+      const inheritedCandidate = healthyCandidates.find(
+        (candidate) => candidate.instanceId === input.parent.thread.modelSelection.instanceId,
+      );
+      const orderedCandidates = [
+        ...(inheritedCandidate === undefined ? [] : [inheritedCandidate]),
+        ...healthyCandidates.filter((candidate) => candidate !== inheritedCandidate),
+      ];
+      // A retry replays its accepted command, so it resolves as it did before quota counted.
+      const [first, ...rest] =
+        input.skipProjectEnablementFilter === true
+          ? orderedCandidates.slice(0, 1)
+          : yield* Effect.filter(orderedCandidates, (candidate) =>
+              threadManagement.isProviderInstanceEnabledForProject({
+                projectId: input.parent.thread.projectId,
+                instanceId: candidate.instanceId,
+              }),
+            );
+      if (first === undefined) {
+        return yield* failure(
+          "provider_unavailable",
+          healthyCandidates.length === 0
+            ? `No available V2 provider instance for driver ${requestedDriver}.`
+            : `No instance of driver ${requestedDriver} is enabled for this project.`,
+        );
+      }
+      const requestedModel = input.target?.model;
+      return yield* resolveSkippingSpent({
+        candidates: [first, ...rest],
+        model: Effect.fnUntraced(function* (candidate) {
+          if (requestedModel === undefined) {
+            return candidate === inheritedCandidate
+              ? input.parent.thread.modelSelection.model
+              : yield* instanceDefaultModel(candidate);
+          }
+          return (
+            antigravitySuffixedModel(candidate, requestedModel)?.model ??
+            advertisedModel(candidate, requestedModel)?.slug ??
+            (candidate.models.length === 0 ||
+            modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options)
+              ? requestedModel
+              : undefined)
+          );
+        }),
+        resolve: (candidate) => resolveOnInstance(input, candidate.instanceId),
+      });
+    }
+    return yield* resolveOnInstance(
+      input,
+      input.target?.providerInstanceId ?? input.parent.thread.modelSelection.instanceId,
+    );
   });
 
   const requestKey = (clientRequestId: string | undefined): Effect.Effect<string> =>

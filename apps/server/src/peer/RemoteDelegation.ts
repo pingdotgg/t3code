@@ -391,6 +391,11 @@ const make = Effect.gen(function* () {
             environmentId: hereId,
             threadId: parent.thread.id,
             title: parent.thread.title,
+            // The other side knows its accounts' quota, so it may pick another instance of the
+            // driver. A peer that predates this ignores it and runs the instance named above.
+            ...(target.driverKind !== undefined && target.providerInstanceId === undefined
+              ? { driverOnly: true }
+              : {}),
           },
         })
         .pipe(

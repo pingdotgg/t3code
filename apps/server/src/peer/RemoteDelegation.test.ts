@@ -238,7 +238,27 @@ const boxProjects: ReadonlyArray<Project> = [
 interface BoxOptions {
   readonly defaultThreadEnvMode?: "local" | "worktree";
   readonly workspaceRoot?: string;
+  readonly providers?: ReadonlyArray<ServerProvider>;
+  /** Provider instances turned off in the box's project only. */
+  readonly disabledInProject?: ReadonlyArray<ProviderInstanceId>;
 }
+
+// Configured like a real box, where an unconfigured extra instance is off in every project.
+const boxSettings = (options: BoxOptions | undefined) => ({
+  providerInstances: Object.fromEntries(
+    (options?.providers ?? [boxClaude]).map((provider) => [
+      provider.instanceId,
+      { driver: provider.driver },
+    ]),
+  ),
+  projectSettingsOverrides: {
+    [boxProject]: {
+      providerInstances: Object.fromEntries(
+        (options?.disabledInProject ?? []).map((id) => [id, { enabled: false }]),
+      ),
+    },
+  },
+});
 
 const serveBox = (thread: BoxThread, options?: BoxOptions) =>
   servePeer(box, boxToolkitLayer(thread, options)).pipe(
@@ -658,7 +678,9 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
     );
     return ThreadManagement.layer.pipe(
       Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
-      Layer.provideMerge(Layer.merge(layerOrchestrator, ServerSettings.layerTest())),
+      Layer.provideMerge(
+        Layer.merge(layerOrchestrator, ServerSettings.layerTest(boxSettings(options))),
+      ),
       Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
       Layer.provideMerge(layerStores),
       Layer.provideMerge(layerBoxSecrets),
@@ -756,13 +778,14 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
       }),
     ),
   );
-  const boxClaudeAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
-    instanceId: boxClaude.instanceId,
-    driver: boxClaude.driver,
+  const boxProviders = options?.providers ?? [boxClaude];
+  const boxAdapters = boxProviders.map((provider): ProviderAdapter.ProviderAdapter["Service"] => ({
+    instanceId: provider.instanceId,
+    driver: provider.driver,
     getCapabilities: () => Effect.succeed(CodexProviderCapabilities),
     planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
     openSession: () => Effect.die("No provider process needed"),
-  };
+  }));
   const layerBoxEnv = Layer.succeed(ServerEnvironment.ServerEnvironment, {
     getEnvironmentId: Effect.succeed(box.environmentId),
     getDescriptor: Effect.succeed(box),
@@ -792,8 +815,8 @@ const boxToolkitLayer = (thread: BoxThread, options?: BoxOptions) => {
         ),
       ),
     ),
-    Layer.provide(ProviderRegistryMock.layer([boxClaude])),
-    Layer.provide(ProviderAdapterRegistry.layerFromAdapters([boxClaudeAdapter])),
+    Layer.provide(ProviderRegistryMock.layer(boxProviders)),
+    Layer.provide(ProviderAdapterRegistry.layerFromAdapters(boxAdapters)),
     Layer.provide(
       Layer.effect(
         ProjectService.ProjectService,
@@ -1488,10 +1511,66 @@ it.effect("a task naming another driver there never runs its model on the parent
           model: "claude-sonnet-4-6",
         },
       });
-      expect(result.isError).toBe(false);
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
       expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(
         boxClaude.instanceId,
       );
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const boxCodex = (id: string, usedPercent: number): ServerProvider => ({
+  ...boxClaude,
+  instanceId: ProviderInstanceId.make(id),
+  driver,
+  models: [{ slug: "gpt-5.4", name: "GPT-5.4", isCustom: false, capabilities: null }],
+  usageLimits: {
+    checkedAt: "2026-09-13T00:00:00.000Z",
+    windows: [
+      {
+        id: "primary",
+        kind: "session",
+        label: "Session",
+        usedPercent,
+        resetsAt: "2099-01-01T00:00:00.000Z",
+      },
+    ],
+  },
+});
+
+it.effect("a task naming only a driver there skips an account at its usage limit", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // The first account there shares the parent's instance id and is spent. The project there
+      // turns off the second, so the third takes the task.
+      const { thread, a } = yield* setupDelegation({
+        box: {
+          providers: [
+            boxCodex(instanceId, 100),
+            boxCodex("codex-box-2", 10),
+            boxCodex("codex-box-3", 10),
+          ],
+          disabledInProject: [ProviderInstanceId.make("codex-box-2")],
+        },
+      });
+
+      const result = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId, driverKind: driver },
+      });
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+        instanceId: "codex-box-3",
+        model: "gpt-5.4",
+      });
+
+      // An instance the agent names runs the task, spent or not.
+      const named = yield* a.call("delegate_task", {
+        task: "Run the suite on the box again.",
+        target: { environmentId: box.environmentId, providerInstanceId: instanceId },
+      });
+      expect(named.isError, JSON.stringify(named.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection.instanceId).toBe(instanceId);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

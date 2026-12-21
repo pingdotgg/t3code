@@ -38,6 +38,7 @@ import * as Repositories from "../../../sourceControl/SourceControlRepositorySer
 import * as GitVcsDriver from "../../../vcs/GitVcsDriver.ts";
 import * as ServerSettings from "../../../serverSettings.ts";
 import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
+import * as ProviderAdapterRegistry from "../../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as DateTime from "effect/DateTime";
 import { resolveNewThreadModelSelection } from "@t3tools/shared/usageLimits";
 import {
@@ -487,7 +488,6 @@ const launchesThread = McpToolAccess.startsThreads(
       let validatedModelSelection = input.modelSelection;
       if (!replaying && input.modelSelection !== undefined) {
         const requestedSelection = input.modelSelection;
-        const { instanceId, model } = requestedSelection;
         const registry = yield* ProviderRegistry.ProviderRegistry;
         // The thread runs in this folder, whose own provider config can add models.
         const cwd =
@@ -496,25 +496,27 @@ const launchesThread = McpToolAccess.startsThreads(
             : project?.workspaceRoot;
         const validateSelection = Effect.fn("mcp.validateLaunchModelSelection")(function* (
           providers: ReadonlyArray<ServerProvider>,
+          selection: ModelSelection,
         ): Effect.fn.Return<ModelSelection, OrchestratorMcpFailure> {
+          const { instanceId, model } = selection;
           const provider = OrchestrationMcp.withWorkspaceModels(providers, cwd).find(
             (candidate) => candidate.instanceId === instanceId,
           );
           // Checked with the same provider snapshot that validates the options below.
           yield* refuseAgentModePick({
             callerRuntimeMode: context.limits.runtimeMode,
-            picked: requestedSelection.options,
+            picked: selection.options,
             descriptors: providerOptionDescriptors(provider),
             held:
               caller?.modelSelection.instanceId === instanceId
                 ? caller.modelSelection.options
                 : undefined,
           });
-          if (provider === undefined) return requestedSelection;
+          if (provider === undefined) return selection;
           const optionCatalogModel = OrchestrationMcp.modelCatalogSwitchedByOptions(
             provider,
             model,
-            requestedSelection.options,
+            selection.options,
           );
           if (optionCatalogModel === undefined) {
             yield* OrchestrationMcp.requireAdvertisedModel(provider, model);
@@ -522,29 +524,75 @@ const launchesThread = McpToolAccess.startsThreads(
           const options = yield* OrchestrationMcp.validateModelOptions(
             provider,
             model,
-            requestedSelection.options,
+            selection.options,
             optionCatalogModel,
           );
-          return options === undefined || options === requestedSelection.options
-            ? requestedSelection
-            : { ...requestedSelection, options };
+          return options === undefined || options === selection.options
+            ? selection
+            : { ...selection, options };
         });
-        const checked = validateSelection(yield* registry.getProviders);
-        validatedModelSelection = yield* cwd === undefined
-          ? checked
-          : checked.pipe(
-              Effect.catchIf(
-                (error) => error.code === "model_unavailable",
-                () =>
-                  Project.ProjectService.pipe(
-                    Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
-                    Effect.flatMap((scanCwd) =>
-                      registry.refreshWorkspaceSnapshot({ instanceId, cwd, scanCwd }),
+        const providers = yield* registry.getProviders;
+        const validate = (selection: ModelSelection) => {
+          const checked = validateSelection(providers, selection);
+          return cwd === undefined
+            ? checked
+            : checked.pipe(
+                Effect.catchIf(
+                  (error) => error.code === "model_unavailable",
+                  () =>
+                    Project.ProjectService.pipe(
+                      Effect.flatMap((projects) => projects.workspaceScanDirectory(cwd)),
+                      Effect.flatMap((scanCwd) =>
+                        registry.refreshWorkspaceSnapshot({
+                          instanceId: selection.instanceId,
+                          cwd,
+                          scanCwd,
+                        }),
+                      ),
+                      Effect.flatMap((refreshed) => validateSelection(refreshed, selection)),
                     ),
-                    Effect.flatMap(validateSelection),
-                  ),
-              ),
-            );
+                ),
+              );
+        };
+        const named = providers.find(
+          (candidate) => candidate.instanceId === requestedSelection.instanceId,
+        );
+        if (
+          linkOrigin === undefined ||
+          input.delegatedFrom?.driverOnly !== true ||
+          named === undefined
+        ) {
+          validatedModelSelection = yield* validate(requestedSelection);
+        } else {
+          // The agent there named a driver, not this instance, so another of the driver's
+          // instances the project can use may take the task, as for a task delegated here.
+          const adapters = yield* Effect.serviceOption(
+            ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+          );
+          const runnable = Option.isNone(adapters)
+            ? undefined
+            : new Set(yield* adapters.value.list());
+          const others = yield* Effect.filter(
+            providers.filter(
+              (candidate) =>
+                candidate !== named &&
+                candidate.driver === named.driver &&
+                runnable?.has(candidate.instanceId) !== false &&
+                OrchestrationMcp.providerConstraints(candidate, true).length === 0,
+            ),
+            (candidate) =>
+              context.threads.isProviderInstanceEnabledForProject({
+                projectId,
+                instanceId: candidate.instanceId,
+              }),
+          );
+          validatedModelSelection = yield* OrchestrationMcp.resolveSkippingSpent({
+            candidates: [named, ...others],
+            model: () => Effect.succeed(requestedSelection.model),
+            resolve: (candidate) =>
+              validate({ ...requestedSelection, instanceId: candidate.instanceId }),
+          });
+        }
       }
       const projectSettings =
         replaying || project === undefined
@@ -668,7 +716,15 @@ const launchesThread = McpToolAccess.startsThreads(
         creationSource: "mcp",
         ...(linkOrigin === undefined ? {} : { linkOrigin }),
         // Kept only alongside linkOrigin: thread.create drops it otherwise.
-        ...(input.delegatedFrom === undefined ? {} : { delegatedFrom: input.delegatedFrom }),
+        ...(input.delegatedFrom === undefined
+          ? {}
+          : {
+              delegatedFrom: {
+                environmentId: input.delegatedFrom.environmentId,
+                threadId: input.delegatedFrom.threadId,
+                title: input.delegatedFrom.title,
+              },
+            }),
         // A link's word for it, like `delegatedFrom`: nothing else may name a run.
         ...(linkOrigin === undefined || input.workflowRun === undefined
           ? {}

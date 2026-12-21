@@ -3580,6 +3580,28 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             spent: ["inherited"],
             model: "gpt-5.4",
           },
+          // A spent instance without the requested model gives way too.
+          {
+            name: "spent-inherited-without-the-model-gives-way",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexAltInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited"],
+            model: "codex-alt-model",
+          },
+          // A spent instance keeps the task when the other one's model refuses the requested options.
+          {
+            name: "spent-inherited-beats-peer-refusing-the-options",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited"],
+            options: [{ id: "reasoningEffort", value: "xhigh" }],
+          },
         ] as const;
         const spentLimits: ServerProvider["usageLimits"] = {
           checkedAt: "2026-09-13T00:00:00.000Z",
@@ -3621,6 +3643,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                   : ({
                       driverKind: testCase.candidateDriver,
                       ...("model" in testCase ? { model: testCase.model } : {}),
+                      ...("options" in testCase ? { options: testCase.options } : {}),
                     } as const);
             if (testCase.selectedInstanceId === null) {
               const error = yield* service
@@ -3699,6 +3722,12 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             );
             if (testCase.name === "spent-inherited-beats-peer-without-the-model") {
               assert.equal(request.modelSelection.model, "gpt-5.4", testCase.name);
+            } else if (testCase.name === "spent-inherited-beats-peer-refusing-the-options") {
+              assert.deepEqual(
+                request.modelSelection.options,
+                [{ id: "reasoningEffort", value: "xhigh" }],
+                testCase.name,
+              );
             } else if (
               testCase.name === "healthy-inherited" ||
               testCase.name === "all-spent-keeps-inherited"
@@ -3718,17 +3747,40 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                     enabled: testCase.inheritedEnabled,
                     ...(isSpent(testCase, "inherited") ? { usageLimits: spentLimits } : {}),
                   }),
-                  providerSnapshot({
-                    instanceId: codexAltInstanceId,
-                    driver: testCase.candidateDriver,
-                    model: "codex-alt-model",
-                    enabled: testCase.peerEnabled,
-                    ...(isSpent(testCase, "peer")
-                      ? { usageLimits: spentLimits }
-                      : isSpent(testCase, "peer-other-model")
-                        ? { usageLimits: otherModelLimits }
-                        : {}),
-                  }),
+                  {
+                    ...providerSnapshot({
+                      instanceId: codexAltInstanceId,
+                      driver: testCase.candidateDriver,
+                      model: "codex-alt-model",
+                      enabled: testCase.peerEnabled,
+                      ...(isSpent(testCase, "peer")
+                        ? { usageLimits: spentLimits }
+                        : isSpent(testCase, "peer-other-model")
+                          ? { usageLimits: otherModelLimits }
+                          : {}),
+                    }),
+                    ...("options" in testCase
+                      ? {
+                          models: [
+                            {
+                              slug: "codex-alt-model",
+                              name: "codex-alt-model",
+                              isCustom: false,
+                              capabilities: {
+                                optionDescriptors: [
+                                  {
+                                    id: "reasoningEffort",
+                                    label: "Reasoning",
+                                    type: "select" as const,
+                                    options: [{ id: "high", label: "High" }],
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        }
+                      : {}),
+                  },
                 ],
                 adapterInstanceIds:
                   testCase.name === "explicit-disabled-without-adapter"
