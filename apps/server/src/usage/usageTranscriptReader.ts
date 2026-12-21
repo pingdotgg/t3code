@@ -4,6 +4,8 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeStream from "node:stream";
+import * as NodeStreamPromises from "node:stream/promises";
 import * as NodeStringDecoder from "node:string_decoder";
 import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
@@ -353,6 +355,37 @@ const ZSTD_DECOMPRESS_OPTIONS: NodeZlib.ZstdOptions & { readonly rejectGarbageAf
     rejectGarbageAfterEnd: true,
   };
 
+// `.compose()` does not reliably hand decoder errors to the iterator, and an unhandled
+// one crashes the server. The awaited pipeline owns every error; finally destroys all.
+async function* readCompressedChunks(
+  handle: NodeFSP.FileHandle,
+  start: number,
+): AsyncGenerator<Buffer> {
+  const file = handle.createReadStream({
+    start,
+    autoClose: false,
+    highWaterMark: READ_CHUNK_BYTES,
+  });
+  const decompressor = NodeZlib.createZstdDecompress(ZSTD_DECOMPRESS_OPTIONS);
+  const output = new NodeStream.PassThrough({ highWaterMark: READ_CHUNK_BYTES });
+  const completion = NodeStreamPromises.pipeline(file, decompressor, output).then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  try {
+    for await (const chunk of output) {
+      yield chunk as Buffer;
+    }
+    const failure = await completion;
+    if (failure !== undefined) throw failure;
+  } finally {
+    file.destroy();
+    decompressor.destroy();
+    output.destroy();
+    await completion;
+  }
+}
+
 /** Plain files reuse one buffer, so a chunk is only valid until the next one is requested. */
 async function* readChunks(
   handle: NodeFSP.FileHandle,
@@ -362,9 +395,7 @@ async function* readChunks(
   if (compressed) {
     // Compressed snapshots cache a full parse; decoded byte offsets cannot
     // resume the compressed input.
-    yield* handle
-      .createReadStream({ start, autoClose: true, highWaterMark: READ_CHUNK_BYTES })
-      .compose(NodeZlib.createZstdDecompress(ZSTD_DECOMPRESS_OPTIONS));
+    yield* readCompressedChunks(handle, start);
     return;
   }
   const buffer = Buffer.allocUnsafe(READ_CHUNK_BYTES);
