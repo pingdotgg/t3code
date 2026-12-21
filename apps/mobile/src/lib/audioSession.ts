@@ -1,7 +1,16 @@
 import { AudioModule, setAudioModeAsync, setIsAudioActiveAsync } from "expo-audio";
 
+import {
+  isBesideRecording,
+  joinRecording,
+  keepsPlayingUnder,
+  leaveRecording,
+  takeCompanion,
+} from "./videoBesideRecording";
+
 type AudioSessionToken = {
   readonly kind: "playback" | "recording";
+  readonly nativePlayback?: boolean;
   readonly onCancel?: () => void;
   readonly onRelease?: () => void;
   released: boolean;
@@ -45,19 +54,24 @@ export function acquireAudioSession(
   kind: AudioSessionToken["kind"],
   onCancel?: () => void,
   onRelease?: () => void,
+  nativePlayback?: boolean,
 ) {
-  const token: AudioSessionToken = { kind, onCancel, onRelease, released: false };
-  if (kind === "playback" && owner?.kind === "recording" && !owner.released) return token;
+  const token: AudioSessionToken = { kind, nativePlayback, onCancel, onRelease, released: false };
+  if (kind === "playback" && owner?.kind === "recording" && !owner.released) {
+    joinRecording(token);
+    return token;
+  }
   const previous = owner;
   // Publish before cancelling the old player, including callbacks already queued by Expo.
   AudioModule.setAudioSessionOwner?.(true);
   owner = token;
-  if (previous && !previous.released) previous.onCancel?.();
+  const keepPlaying = keepsPlayingUnder(previous, token);
+  if (previous && !previous.released && !keepPlaying) previous.onCancel?.();
   return token;
 }
 
 export function isAudioSessionOwner(token: AudioSessionToken): boolean {
-  return owner === token && !token.released;
+  return (owner === token || isBesideRecording(token)) && !token.released;
 }
 
 export function activateAudioSession(
@@ -86,6 +100,7 @@ export function activateAudioSession(
 
 export function releaseAudioSession(token: AudioSessionToken): Promise<void> {
   token.released = true;
+  leaveRecording(token);
   return enqueue(async () => {
     if (owner !== token) return;
     try {
@@ -97,8 +112,8 @@ export function releaseAudioSession(token: AudioSessionToken): Promise<void> {
         // Repeat it after any pending activation, even if playback never started.
         token.onRelease?.();
         if (owner === token) {
-          AudioModule.setAudioSessionOwner?.(false);
-          owner = null;
+          owner = takeCompanion();
+          if (!owner) AudioModule.setAudioSessionOwner?.(false);
         }
       }
     }
@@ -126,7 +141,7 @@ export function createAudioPlaybackSession(
     if (previous) void releaseAudioSession(previous).catch(() => {});
   };
   const acquire = () => {
-    const next = acquireAudioSession("playback", pause, stopPlayer);
+    const next = acquireAudioSession("playback", pause, stopPlayer, nativePlayback);
     if (!isAudioSessionOwner(next)) {
       stopPlayer();
       return null;
