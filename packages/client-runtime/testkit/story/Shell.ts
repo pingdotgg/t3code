@@ -34,7 +34,10 @@ import {
 import { BearerConnectionTarget } from "../../src/connection/model.ts";
 import * as EnvironmentSupervisor from "../../src/connection/supervisor.ts";
 import type * as Persistence from "../../src/platform/persistence.ts";
-import { type EnvironmentShellState, makeEnvironmentShellState } from "../../src/state/shell.ts";
+import {
+  type EnvironmentShellState,
+  makeEnvironmentShellState,
+} from "../../src/state/environmentShells.ts";
 import { v2ShellSnapshot, v2ThreadShell } from "../../src/state/orchestrationV2TestFixtures.ts";
 import type { FakeHost, FakeHostOptions } from "../FakeHost.ts";
 import type { InMemoryStorage } from "../FakePlatform.ts";
@@ -359,7 +362,9 @@ const assertShellState = Effect.fn("ShellStory.assertShellState")(function* (
   }
   if (options.hasError !== undefined) expect(Option.isSome(current.error)).toBe(options.hasError);
   if (options.errorMessage !== undefined) {
-    expect(current.error).toEqual(Option.some(options.errorMessage));
+    expect(Option.map(current.error, (error) => error.message)).toEqual(
+      Option.some(options.errorMessage),
+    );
   }
   if (options.noError === true) expect(current.error).toEqual(Option.none());
 

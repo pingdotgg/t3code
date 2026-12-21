@@ -7,6 +7,7 @@ import {
 } from "@t3tools/client-runtime/state/runtime";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { formatMessageTimestamp } from "@t3tools/shared/messageTimestamp";
+import { commandNotificationLabel } from "@t3tools/shared/toolActivity";
 import { notificationChildThreadId } from "@t3tools/client-runtime/state/thread-execution";
 import {
   type SubagentThreadTarget,
@@ -27,6 +28,7 @@ import {
 } from "@t3tools/client-runtime/work-log/item-detail";
 import {
   formatItemFullDetail,
+  formatLiveThoughtPreview,
   isContextCompactionActivityGroup,
   isContextHandoffActivityGroup,
   type ThreadFeedActivity,
@@ -49,7 +51,6 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
-  type OrchestrationMessageContext,
   type OrchestrationV2ProjectedTurnItem,
   type ReviewCommentContextRecord,
   type RunId,
@@ -61,16 +62,13 @@ import {
   assistantCitationsToPlainText,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  replaceComposerContextReferences,
-} from "@t3tools/shared/composerContextReferences";
+import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { hostedThreadLink } from "@t3tools/shared/threadLinks";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
-import { createContext, memo, useContext, useEffect, useRef, useState } from "react";
+import { createContext, memo, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { useSecondClock } from "../../lib/useSecondClock.ts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { Text, View } from "nitro-ui-renderer";
@@ -97,6 +95,7 @@ import { VoiceMessage } from "./AttachmentStrip.tsx";
 import {
   FileQuoteCard,
   openAssistantCitationSheet,
+  citeSelection,
   openQuoteAssistantMessageSheet,
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
@@ -104,7 +103,12 @@ import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
 import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
-import { userMessageMarkdown } from "./userMessageText.ts";
+import {
+  inlineReferencedAttachmentIds,
+  userMessageMarkdown,
+  withoutAssistantCitations,
+  withSecretNames,
+} from "./userMessageText.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -113,7 +117,7 @@ import { ThreadGuestPendingMessage } from "./ThreadGuestShareBar.tsx";
 import {
   ContextDividerLabel,
   ThreadHandoffRow,
-  ThreadModelSwitchDivider,
+  ThreadModelSwitchNote,
   ThreadMovedDivider,
 } from "./ThreadHandoffRow.tsx";
 import { ViewedImages } from "./ViewedImages.tsx";
@@ -153,6 +157,18 @@ function useActions(): TimelineActions {
   const actions = useContext(TimelineContext);
   if (actions === null) throw new Error("Timeline rows render inside TimelineContext");
   return actions;
+}
+
+/**
+ * The Cite handler of one message. Its identity has to hold across renders: the
+ * memoized markdown below re-renders and rebinds its native listeners when it changes.
+ */
+function useCiteSelection(messageId: MessageId) {
+  const { threadRef, canQuote, onQuote } = useActions();
+  return useMemo(
+    () => (canQuote ? citeSelection({ ...threadRef, messageId }, onQuote) : undefined),
+    [canQuote, threadRef, messageId, onQuote],
+  );
 }
 
 /** One feed entry as a list cell, with the screen state that changes how it draws. */
@@ -289,6 +305,7 @@ const USER_OUTER_LAYOUT = {
   alignItems: "flex-end",
   gap: 6,
 } as const;
+const MOVED_NOTE_LAYOUT = { alignItems: "flex-end", paddingRight: 16 } as const;
 const USER_ATTRIBUTION_LAYOUT = { marginRight: 4 } as const;
 const USER_BUBBLE_LAYOUT = {
   gap: 8,
@@ -385,7 +402,12 @@ const WORK_READ_OUTER = { flexDirection: "row", alignItems: "center" } as const;
 const WORK_READ_ROW = { ...WORK_TOGGLE_ROW, flex: 1 } as const;
 const ACTIVITY_GROUP_CONT = { paddingLeft: 20, paddingRight: 16, paddingBottom: 0 } as const;
 const ACTIVITY_GROUP_END = { paddingLeft: 20, paddingRight: 16, paddingBottom: 4 } as const;
-const SENT_MESSAGE_OUTER = { paddingLeft: 16, paddingRight: 16, paddingBottom: 4 } as const;
+const SENT_MESSAGE_OUTER = {
+  paddingLeft: 16,
+  paddingRight: 16,
+  paddingBottom: 4,
+  gap: 8,
+} as const;
 
 interface TimelineThemeStyles {
   readonly userBubble: { readonly background: string; readonly cornerRadius: 20 };
@@ -447,24 +469,6 @@ export const CopyButton = memo(function CopyButton(props: {
   );
 });
 
-/** Attachments the message's text references as inline chips, which apps/mobile leaves out of its bubble. */
-function inlineReferencedAttachmentIds(message: {
-  readonly text: string;
-  readonly context?: OrchestrationMessageContext | undefined;
-}): ReadonlySet<string> {
-  const records = message.context?.records ?? [];
-  if (records.length === 0) return EMPTY_IDS;
-  const referenced = new Set(
-    collectComposerContextReferences(message.text).map((reference) => reference.contextId),
-  );
-  return new Set(
-    records.flatMap((record) =>
-      "attachmentId" in record && referenced.has(record.contextId) ? [record.attachmentId] : [],
-    ),
-  );
-}
-const EMPTY_IDS: ReadonlySet<string> = new Set();
-
 export function automationRowId(messageId: string): string {
   return `automation:${messageId}`;
 }
@@ -493,6 +497,8 @@ function UserMessageBubbleContent(props: {
     readonly record: ReviewCommentContextRecord;
     readonly start: number;
   }>;
+  /** Inherited history (a side chat's parent) resolves its links in the thread it was sent in. */
+  readonly reply: OrchestrationV2ProjectedTurnItem | undefined;
 }) {
   const { workspaceRoot } = useActions();
   const theme = useTheme();
@@ -567,6 +573,7 @@ function UserMessageBubbleContent(props: {
           workspaceRoot={workspaceRoot}
           text={props.markdown}
           variant="userBubble"
+          reply={props.reply}
         />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
@@ -598,13 +605,18 @@ const AutomationMessage = memo(function AutomationMessage(props: {
       : undefined;
   const presentation = resolveUserMessagePresentation(message);
   const taskTitle = useScheduledTaskTitle(threadRef.environmentId, presentation.scheduledTaskId);
-  const body = splitUserMessageFileQuotes(presentation.text, message.context?.records);
+  const body = splitUserMessageFileQuotes(
+    withSecretNames(presentation.text),
+    message.context?.records,
+  );
   const citations = collectAssistantCitations(body.text);
   const withoutRefs = replaceComposerContextReferences(
     body.text,
     (reference) => reference.label || reference.kind,
   );
-  const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  // Copy takes the quoted text along; the bubble shows it as a chip instead.
+  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
   const attachments = message.attachments ?? [];
@@ -617,12 +629,6 @@ const AutomationMessage = memo(function AutomationMessage(props: {
 
   return (
     <View>
-      {modelSwitch ? (
-        <ThreadModelSwitchDivider
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
-      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         <View
           layout={
@@ -670,10 +676,17 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 text={text}
                 shown={shown}
                 quotes={body.quotes}
+                reply={message.projectedItem}
               />
             </View>
           ) : null}
         </View>
+        {modelSwitch ? (
+          <ThreadModelSwitchNote
+            environmentId={threadRef.environmentId}
+            modelSwitch={modelSwitch}
+          />
+        ) : null}
         {props.expanded ? (
           <View layout={AUTOMATION_META_LAYOUT}>
             {scheduledTaskId !== undefined ? (
@@ -689,7 +702,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
             <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
               {formatMessageTime(message.createdAt)}
             </Text>
-            {text.length > 0 ? <CopyButton text={shown} /> : null}
+            {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
           </View>
         ) : null}
       </View>
@@ -709,21 +722,33 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
-  if (isThreadMoveMessage(message)) {
-    return (
-      <ThreadMovedDivider
-        fromEnvironmentId={message.linkedSender?.environmentId}
-        toEnvironmentId={threadRef.environmentId}
-      />
-    );
-  }
   const modelSwitch =
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
       : undefined;
+  if (isThreadMoveMessage(message)) {
+    return (
+      <View>
+        <ThreadMovedDivider
+          fromEnvironmentId={message.linkedSender?.environmentId}
+          toEnvironmentId={threadRef.environmentId}
+        />
+        {modelSwitch ? (
+          <View layout={MOVED_NOTE_LAYOUT}>
+            <ThreadModelSwitchNote
+              environmentId={threadRef.environmentId}
+              modelSwitch={modelSwitch}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
+  }
   const presentation = resolveUserMessagePresentation(message);
   const body = splitUserMessageFileQuotes(
-    withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    withSecretNames(
+      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    ),
     message.context?.records,
   );
   const citations = collectAssistantCitations(body.text);
@@ -732,7 +757,9 @@ const UserMessage = memo(function UserMessage(props: {
     body.text,
     (reference) => reference.label || reference.kind,
   );
-  const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  // Copy takes the quoted text along; the bubble shows it as a chip instead.
+  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
   const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
@@ -765,12 +792,6 @@ const UserMessage = memo(function UserMessage(props: {
     bubbleAttachments.every((attachment) => voiceMessageDuration(attachment) !== null);
   return (
     <View>
-      {modelSwitch ? (
-        <ThreadModelSwitchDivider
-          environmentId={threadRef.environmentId}
-          modelSwitch={modelSwitch}
-        />
-      ) : null}
       <View layout={USER_OUTER_LAYOUT}>
         {presentation.attribution === "t3code" ? (
           <Text
@@ -849,14 +870,21 @@ const UserMessage = memo(function UserMessage(props: {
               text={text}
               shown={shown}
               quotes={body.quotes}
+              reply={message.projectedItem}
             />
           </View>
+        ) : null}
+        {modelSwitch ? (
+          <ThreadModelSwitchNote
+            environmentId={threadRef.environmentId}
+            modelSwitch={modelSwitch}
+          />
         ) : null}
         <View layout={USER_META_LAYOUT}>
           <Text fontSize={12} fontWeight="medium" color={theme.secondary}>
             {formatMessageTime(message.createdAt)}
           </Text>
-          {text.length > 0 ? <CopyButton text={shown} /> : null}
+          {copied.trim().length > 0 ? <CopyButton text={copied} /> : null}
         </View>
       </View>
     </View>
@@ -880,6 +908,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       ? environmentThreadDetails.assistantMessageTextAtom(threadRef, itemId)
       : noStreamingText,
   );
+  const onCite = useCiteSelection(message.id);
   const text = liveText ?? message.text;
   const attachments = message.attachments ?? [];
   const hasText = text.trim().length > 0;
@@ -893,6 +922,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
           text={text}
           streaming={message.streaming}
           mediaSizes={message.mediaSizes}
+          onCite={onCite}
           reply={message.projectedItem}
         />
       ) : null}
@@ -919,7 +949,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
       )}
       {props.showMeta ? (
         <View layout={ASSISTANT_META_LAYOUT}>
-          <CopyButton text={message.text} size={30} />
+          <CopyButton text={text} size={30} />
           {canQuote && hasText ? (
             <Pressable
               onPress={() =>
@@ -927,7 +957,7 @@ const AssistantMessage = memo(function AssistantMessage(props: {
                   environmentId: threadRef.environmentId,
                   threadId: threadRef.threadId,
                   messageId: message.id,
-                  markdown: message.text,
+                  markdown: text,
                   onCite: onQuote,
                 })
               }
@@ -1136,9 +1166,22 @@ function ShimmerWorkContent(props: {
   );
 }
 
-function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }> }) {
+const ThinkingRow = memo(function ThinkingRow(props: {
+  readonly entry: Extract<ThreadFeedEntry, { type: "thinking" }>;
+}) {
   const m = useMessages();
-  const label = props.entry.providerStartingLabel ?? props.entry.label ?? m(msg("Thinking"));
+  const { threadRef } = useActions();
+  const { streamingSource } = props.entry;
+  const liveText = useAtomValue(
+    streamingSource !== undefined
+      ? streamingSource.type === "reasoning"
+        ? environmentThreadDetails.reasoningTextAtom(threadRef, streamingSource.itemId)
+        : environmentThreadDetails.assistantMessageTextAtom(threadRef, streamingSource.itemId)
+      : noStreamingText,
+  );
+  const liveLabel = liveText !== null ? formatLiveThoughtPreview(liveText) || undefined : undefined;
+  const label =
+    props.entry.providerStartingLabel ?? liveLabel ?? props.entry.label ?? m(msg("Thinking"));
   return (
     <View
       layout={{
@@ -1150,30 +1193,43 @@ function ThinkingRow(props: { readonly entry: Extract<ThreadFeedEntry, { type: "
         paddingRight: 16,
       }}
     >
-      <ShimmerWorkContent active label={label} icon="brain" />
+      <ShimmerWorkContent
+        active
+        label={label}
+        icon={props.entry.waitingOnSubagents ? "robot" : "brain"}
+      />
     </View>
   );
-}
+});
 
 const WorkToggle = memo(function WorkToggle(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "work-toggle" }>;
 }) {
   const theme = useTheme();
-  const { toggleGroup } = useActions();
+  const { threadRef, toggleGroup } = useActions();
   const { entry } = props;
+  const liveReasoningText = useAtomValue(
+    entry.streamingThoughtItemId !== undefined
+      ? environmentThreadDetails.reasoningTextAtom(threadRef, entry.streamingThoughtItemId)
+      : noStreamingText,
+  );
+  const thought =
+    liveReasoningText !== null
+      ? formatLiveThoughtPreview(liveReasoningText) || entry.thought
+      : entry.thought;
   const icon = entry.toolSurface
     ? (ACTIVITY_SYMBOL[entry.toolSurface as ThreadFeedActivity["icon"]] ??
       summarySymbol(entry.summaryKind))
     : summarySymbol(entry.summaryKind);
   return (
     <View layout={WORK_TOGGLE_OUTER}>
-      {entry.thought ? (
+      {thought ? (
         <Pressable onPress={() => toggleGroup(entry.groupId)} layout={WORK_TOGGLE_THOUGHT}>
           <View layout={ICON_SLOT_TOP}>
             <Icon name="brain" size={14} color={theme.iconSubtle} />
           </View>
           <Text fontSize={14} color={theme.muted} numberOfLines={4} layout={FLEX_ONE}>
-            {entry.thought}
+            {thought}
           </Text>
         </Pressable>
       ) : null}
@@ -1242,6 +1298,7 @@ function FetchedWorkRowDetail(props: { readonly row: ThreadFeedActivity }) {
 function WorkRowDetail(props: {
   readonly row: ThreadFeedActivity;
   readonly fetched: DetailResult | null;
+  readonly liveReasoningText?: string | null;
 }) {
   const { row } = props;
   const m = useMessages();
@@ -1281,7 +1338,10 @@ function WorkRowDetail(props: {
   const reasoning = row.projectedItem.item.type === "reasoning" ? row.projectedItem.item : null;
   if (reasoning) {
     const fetchedReasoning = fetchedItem?.type === "reasoning" ? fetchedItem : null;
-    const text = fetchedReasoning !== null ? fetchedReasoning.text : reasoning.text;
+    const text =
+      fetchedReasoning !== null
+        ? fetchedReasoning.text
+        : (props.liveReasoningText ?? reasoning.text);
     const status =
       !row.fetchesDetail || fetchedReasoning !== null
         ? null
@@ -1293,7 +1353,12 @@ function WorkRowDetail(props: {
     return (
       <View layout={{ paddingLeft: 28, paddingTop: 4, paddingBottom: 4, gap: 6 }}>
         {text ? (
-          <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={text} />
+          <MessageMarkdown
+            threadRef={threadRef}
+            workspaceRoot={workspaceRoot}
+            text={text}
+            streaming={reasoning.streaming}
+          />
         ) : null}
         {status ? <DetailText text={status} /> : null}
       </View>
@@ -1339,8 +1404,8 @@ function WorkRowDetail(props: {
   const lines = call
     ? [
         call.command,
-        ...(call.args ?? []).map(({ key, text }) =>
-          isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
+        ...(call.args ?? []).map(({ key, text, inlineJson }) =>
+          !inlineJson && isJsonToolText(text) ? `${key}\n${text}` : `${key} ${text}`,
         ),
         call.argsText,
       ].filter((line): line is string => Boolean(line))
@@ -1474,10 +1539,19 @@ const WorkRow = memo(function WorkRow(props: {
   }, []);
   const copied = copiedRowId === row.id;
   const item = row.projectedItem.item;
+  const liveReasoningText = useAtomValue(
+    row.lifecycleStatus === "inProgress" && item.type === "reasoning" && item.streaming
+      ? environmentThreadDetails.reasoningTextAtom(threadRef, item.id)
+      : noStreamingText,
+  );
   const mcpSignIn = useMcpSignIn(threadRef.environmentId, item);
   const openAgentThread = useOpenAgentThread();
   if (item.type === "error" && item.status === "failed") return <ErrorRow row={row} />;
-  const tool = resolveWorkEntryToolPresentation(row.workEntry);
+  const workEntry =
+    liveReasoningText !== null && liveReasoningText !== row.workEntry.detail
+      ? { ...row.workEntry, detail: liveReasoningText }
+      : row.workEntry;
+  const tool = resolveWorkEntryToolPresentation(workEntry);
   // apps/mobile's thread-read row: named after the thread it read, with an arrow that opens it.
   const readTarget = threadReadTarget(item, threadRef.environmentId);
   const readTitle =
@@ -1489,12 +1563,15 @@ const WorkRow = memo(function WorkRow(props: {
   // A finished agent's notice opens that agent's thread instead of expanding.
   const notifiedThreadId =
     item.type === "notification" ? notificationChildThreadId(item.source) : undefined;
-  const answer = row.workEntry.questionAnswer;
+  const answer = workEntry.questionAnswer;
   const answerPreview = answer
     ? getQuestionAnswerHistory(answer, userInputRequestQuestions(item), m).preview
     : null;
-  const label =
-    readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(row.workEntry, expanded, m));
+  const label = readTitle || (row.groupStandIn?.label ?? workEntryRowLabel(workEntry, expanded, m));
+  const commandNotice =
+    !expanded && item.type === "notification" && item.summary === label
+      ? commandNotificationLabel(item)
+      : undefined;
   const usageLimit =
     item.type === "error" && item.failure.class === "usage_limit" && item.status !== "completed";
   const destructive =
@@ -1528,7 +1605,11 @@ const WorkRow = memo(function WorkRow(props: {
         const fetchedItem =
           cached !== null && AsyncResult.isSuccess(cached) && cached.value !== null
             ? (cached.value.item ?? null)
-            : null;
+            : item.type === "reasoning" &&
+                liveReasoningText !== null &&
+                liveReasoningText !== item.text
+              ? { ...item, text: liveReasoningText }
+              : null;
         copyWorkRow(
           {
             row,
@@ -1563,7 +1644,21 @@ const WorkRow = memo(function WorkRow(props: {
               color={tone ?? (failed ? `${theme.danger}66` : theme.iconSubtle)}
             />
           </View>
-          {answerPreview ? (
+          {commandNotice ? (
+            <View layout={{ flex: 1, flexDirection: "row", alignItems: "center" }}>
+              <Text
+                fontSize={14}
+                color={tone ?? theme.muted}
+                numberOfLines={1}
+                layout={FLEX_SHRINK}
+              >
+                {commandNotice.label}
+              </Text>
+              <Text fontSize={14} color={tone ?? theme.muted} numberOfLines={1}>
+                {commandNotice.suffix}
+              </Text>
+            </View>
+          ) : answerPreview ? (
             <View layout={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 6 }}>
               <Text fontSize={14} color={theme.muted} numberOfLines={1} layout={FLEX_SHRINK}>
                 {label}
@@ -1628,7 +1723,7 @@ const WorkRow = memo(function WorkRow(props: {
       {!expanded ? null : row.fetchesDetail ? (
         <FetchedWorkRowDetail row={row} />
       ) : (
-        <WorkRowDetail row={row} fetched={null} />
+        <WorkRowDetail row={row} fetched={null} liveReasoningText={liveReasoningText} />
       )}
     </View>
   );
@@ -1638,6 +1733,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
   const theme = useTheme();
   const m = useMessages();
   const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const onCite = useCiteSelection(MessageId.make(props.planId));
   const canWrite = useAtomValue(
     projectEnvironment.writeFile.permissionAtom(threadRef.environmentId),
   );
@@ -1707,6 +1803,7 @@ function ProposedPlan(props: { readonly planId: string; readonly markdown: strin
         <MessageMarkdown
           threadRef={threadRef}
           workspaceRoot={workspaceRoot}
+          onCite={onCite}
           text={stripDisplayedPlanMarkdown(props.markdown)}
         />
         <View layout={{ flexDirection: "row" }}>
@@ -1946,7 +2043,7 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
     case "activity-group":
       return <ActivityGroup row={props.row} entry={entry} />;
     case "sent-message":
-      return <SentMessageEntry text={entry.text} />;
+      return <SentMessageEntry itemId={entry.itemId} text={entry.text} />;
     case "viewed-images":
       return <ViewedImagesEntry images={entry.images} />;
     case "html-render":
@@ -1958,11 +2055,40 @@ function TimelineEntryContent(props: { readonly row: TimelineRow }) {
   }
 }
 
-function SentMessageEntry(props: { readonly text: string }) {
-  const { threadRef, workspaceRoot } = useActions();
+function SentMessageEntry(props: { readonly itemId: string; readonly text: string }) {
+  const theme = useTheme();
+  const { threadRef, workspaceRoot, canQuote, onQuote } = useActions();
+  const onCite = useCiteSelection(MessageId.make(props.itemId));
+  const hasText = props.text.trim().length > 0;
   return (
     <View layout={SENT_MESSAGE_OUTER}>
-      <MessageMarkdown threadRef={threadRef} workspaceRoot={workspaceRoot} text={props.text} />
+      <MessageMarkdown
+        threadRef={threadRef}
+        workspaceRoot={workspaceRoot}
+        onCite={onCite}
+        text={props.text}
+      />
+      {hasText ? (
+        <View layout={ASSISTANT_META_LAYOUT}>
+          <CopyButton text={props.text} size={30} />
+          {canQuote ? (
+            <Pressable
+              onPress={() =>
+                openQuoteAssistantMessageSheet({
+                  environmentId: threadRef.environmentId,
+                  threadId: threadRef.threadId,
+                  messageId: MessageId.make(props.itemId),
+                  markdown: props.text,
+                  onCite: onQuote,
+                })
+              }
+              layout={COPY_LAYOUT_30}
+            >
+              <Icon name="text.bubble" size={13} color={theme.iconSubtle} />
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
