@@ -26,6 +26,25 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
       .map((path) => ({ path, kind: "file" as const }));
     return { entries, truncated: false };
   });
+  // A folder's own entries: its files, and the folders on the way to deeper ones. Without a folder,
+  // every entry of the workspace.
+  answer(ctx.host, WS_METHODS.projectsListEntries, ({ directoryPath }) => {
+    const prefix = directoryPath === undefined || directoryPath === "" ? "" : `${directoryPath}/`;
+    const entries = new Map<string, "file" | "directory">();
+    for (const path of Object.keys(files)) {
+      if (!path.startsWith(prefix)) continue;
+      const parts = path.slice(prefix.length).split("/");
+      const depth = directoryPath === undefined ? parts.length : 1;
+      for (let index = 1; index <= depth; index++) {
+        const kind = index === parts.length ? "file" : "directory";
+        entries.set(`${prefix}${parts.slice(0, index).join("/")}`, kind);
+      }
+    }
+    return {
+      entries: [...entries].map(([path, kind]) => ({ path, kind })),
+      truncated: false,
+    };
+  });
   const reads = answer(ctx.host, WS_METHODS.projectsReadFile, ({ relativePath }) => {
     const contents = files[relativePath];
     return {

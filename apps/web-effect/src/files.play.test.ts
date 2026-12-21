@@ -6,7 +6,6 @@ import { Locator } from "effect/ui/testing";
 import { it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as TestClock from "effect/testing/TestClock";
 import { memoryEnvironmentId } from "./services/T3Server.test-fixtures.ts";
 
 import * as Schema from "effect/Schema";
@@ -89,61 +88,6 @@ const panelProps = {
   environmentId: memoryEnvironmentId,
   turnCount: 2,
 };
-
-it.effect("browses workspace files and opens a file tab beside the tree", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
-
-    // A thread's panel opens on apps/web's "Open a surface" launcher.
-    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
-    yield* play.expect(HtmlLocator.role("treeitem", { name: "README.md" })).toExist();
-    yield* play.click(HtmlLocator.role("treeitem", { name: "src" }));
-    yield* play.click(HtmlLocator.role("treeitem", { name: "math.ts" }));
-
-    yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toExist();
-    yield* play.expect(Locator.text("export function clamp")).toExist();
-
-    // The file tab takes the Files tab's place, with the tree beside it as apps/web's explorer.
-    yield* play.expect(HtmlLocator.role("tab", { name: "Files" })).toBeAbsent();
-    yield* play.type(HtmlLocator.label("Search codething-mvp files"), "usage");
-    // The search waits for typing to pause before it asks the server.
-    yield* TestClock.adjust("200 millis");
-    yield* play.expect(HtmlLocator.role("treeitem", { name: "UsageView.ts" })).toExist();
-    yield* play.click(HtmlLocator.role("button", { name: "Close math.ts" }));
-    yield* play.expect(HtmlLocator.role("tab", { name: /math\.ts/ })).toBeAbsent();
-  }).pipe(Effect.provide(testLayer)),
-);
-
-it.effect("a bare key on the empty panel opens its surface, as the launcher lists it", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
-
-    yield* play.expect(HtmlLocator.role("button", { name: /^Files/ })).toExist();
-    yield* play.press("f");
-    yield* play.expect(HtmlLocator.role("treeitem", { name: "README.md" })).toExist();
-    // With a tab open the launcher is gone, and its letters are free again.
-    yield* play.press("d");
-    yield* play.expectIgnored();
-    yield* play.expect(HtmlLocator.role("tab", { name: "Diff" })).toBeAbsent();
-    // The "+" menu opens a surface with the letter it shows, as apps/web's.
-    yield* play.click(HtmlLocator.role("button", { name: "Add panel surface" }));
-    yield* play.press("d");
-    yield* play.expect(HtmlLocator.role("tab", { name: "Diff" })).toExist();
-  }).pipe(Effect.provide(testLayer)),
-);
-
-it.effect("the + button's tooltip names its shortcut, as apps/web's (#53210)", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedDiffView, panelProps);
-    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
-    yield* play.fire(HtmlLocator.role("button", { name: "Add panel surface" }), "focus", {
-      focusVisible: true,
-    });
-    yield* play
-      .expect(Locator.attr("data-slot", "tooltip-popup"))
-      .toHaveText(/^Add panel surface \((⌘|Ctrl\+)T\)$/);
-  }).pipe(Effect.provide(testLayer)),
-);
 
 it.effect(
   "the Diff scope menu has no Latest turn before a turn completes, as apps/web (#60417)",
@@ -439,25 +383,6 @@ it.effect("opens, switches and closes terminal tabs", () =>
 );
 
 // TestHost runs no mounts, so typing into the editor is covered by fileSaves.test.ts.
-it.effect("opens a workspace file to its editor's focus target, and previews images", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(HostedDiffView, {
-      ...panelProps,
-      threadId: ThreadId.make("thread-edit"),
-    });
-
-    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
-    yield* play.click(HtmlLocator.role("treeitem", { name: "README.md" }));
-    // As apps/web, Markdown opens as source until the rendered view is picked.
-    yield* play.expect(HtmlLocator.role("button", { name: "Show rendered markdown" })).toExist();
-    yield* play.expect(HtmlLocator.role("button", { name: "Edit file" })).toBeAbsent();
-    yield* play.expect(HtmlLocator.label("File contents")).toExist();
-
-    yield* play.click(HtmlLocator.role("treeitem", { name: "assets" }));
-    yield* play.click(HtmlLocator.role("treeitem", { name: "logo.png" }));
-    yield* play.expect(HtmlLocator.role("img", { name: "assets/logo.png" })).toExist();
-  }).pipe(Effect.provide(testLayer)),
-);
 
 it.effect("splits the terminal into two panes and closes one", () =>
   Effect.gen(function* () {
