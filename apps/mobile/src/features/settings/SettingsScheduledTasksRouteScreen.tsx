@@ -49,6 +49,7 @@ import {
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import {
+  scheduledTaskWorkspaceStrategy,
   scheduledTaskWorktreeBaseRef,
   scheduledTaskWorktreeDefaults,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -780,10 +781,11 @@ function TaskForm({
     )
     .sort((left, right) => Number(right.pinnedAt != null) - Number(left.pinnedAt != null));
   const config = useEnvironmentServerConfig(environmentId);
-  const worktree = scheduledTaskWorktreeDefaults(draft, config?.settings, draft.projectId);
+  const projectId = draft.projectId;
+  const worktree = scheduledTaskWorktreeDefaults(draft, config?.settings, projectId);
   const automaticBaseRef = draft.workspace === "worktree" && !worktree.baseRef;
   const automaticBaseRefCwd = automaticBaseRef
-    ? (projects.find((project) => project.id === draft.projectId)?.workspaceRoot ?? null)
+    ? (projects.find((project) => project.id === projectId)?.workspaceRoot ?? null)
     : null;
   const automaticBaseRefs = usePaginatedBranches({
     environmentId,
@@ -838,8 +840,18 @@ function TaskForm({
   const offersGateScripts = config?.environment.capabilities.scheduledTaskGateScripts === true;
   const save = async () => {
     const current = readEditor();
-    if (!current || current.environmentId !== environmentId) return;
+    if (
+      !current ||
+      current.environmentId !== environmentId ||
+      current.draft.projectId !== projectId
+    )
+      return;
     const draft = current.draft;
+    const workspaceStrategy = scheduledTaskWorkspaceStrategy(
+      draft,
+      config?.settings,
+      automaticBaseRef && !automaticBaseRefLoading ? automaticBaseRefs.refs : null,
+    );
     if (
       !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
       submissionPending.current ||
@@ -847,7 +859,7 @@ function TaskForm({
       dictationPending ||
       taskMissing ||
       environmentUnavailable ||
-      automaticBaseRefLoading
+      workspaceStrategy === null
     )
       return;
     const liveTask = tasks.data?.tasks.find((task) => task.id === draft.task?.id);
@@ -927,16 +939,7 @@ function TaskForm({
       ...(draft.threadId === null && draft.task?.threadId != null ? { unbindThread: true } : {}),
       ...(offersThreadModes ? { threadMode: draft.threadMode } : {}),
       ...(draft.sendMode === (draft.task?.sendMode ?? "queue") ? {} : { sendMode: draft.sendMode }),
-      workspaceStrategy:
-        draft.workspace === "root"
-          ? { type: "root" }
-          : draft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() }
-            : {
-                type: "worktree",
-                baseRef: worktreeBaseRef,
-                startFromOrigin: worktree.startFromOrigin,
-              },
+      workspaceStrategy,
       // Tasks have no mode picker; a mode above the administrator's ceiling is refused.
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, draft.runtimeMode) ?? draft.runtimeMode,

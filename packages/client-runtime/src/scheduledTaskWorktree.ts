@@ -1,6 +1,7 @@
 import {
   trimAsciiWhitespace,
   type ProjectId,
+  type ScheduledTaskUpsertInput,
   type ServerSettings,
   type VcsRef,
 } from "@t3tools/contracts";
@@ -35,6 +36,35 @@ export function scheduledTaskWorktreeBaseRef(
     if (match) return match.name;
   }
   return "main";
+}
+
+/** Use the latest picker edits with the settings and branch list from the same render. */
+export function scheduledTaskWorkspaceStrategy(
+  draft: {
+    readonly workspace: "worktree" | "root" | "existing_worktree";
+    readonly checkoutPath: string;
+    readonly projectId: ProjectId | null;
+    readonly baseRef: string;
+    readonly startFromOrigin: boolean | null;
+  },
+  settings: ServerSettings | undefined,
+  automaticRefs: ReadonlyArray<Pick<VcsRef, "name" | "isDefault">> | null,
+): ScheduledTaskUpsertInput["workspaceStrategy"] | null {
+  if (draft.workspace === "root") return { type: "root" };
+  if (draft.workspace === "existing_worktree") {
+    return { type: "existing_worktree", worktreePath: draft.checkoutPath.trim() };
+  }
+  const { baseRef, startFromOrigin } = scheduledTaskWorktreeDefaults(
+    draft,
+    settings,
+    draft.projectId,
+  );
+  if (!baseRef && automaticRefs === null) return null;
+  return {
+    type: "worktree",
+    baseRef: scheduledTaskWorktreeBaseRef(baseRef, automaticRefs ?? []),
+    startFromOrigin,
+  };
 }
 
 // Git refs cannot hold ASCII whitespace, so `feature login` searches as `feature-login`.

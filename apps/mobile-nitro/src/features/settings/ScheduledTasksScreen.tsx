@@ -19,6 +19,7 @@ import {
   type ScheduledTaskTemplate,
 } from "@t3tools/client-runtime/scheduled-task-templates";
 import {
+  scheduledTaskWorkspaceStrategy,
   scheduledTaskWorktreeBaseRef,
   scheduledTaskWorktreeDefaults,
 } from "@t3tools/client-runtime/scheduled-task-worktree";
@@ -678,11 +679,10 @@ function ScheduledTaskEditor(props: {
     const currentDraft = currentSession?.key === sessionKey ? currentSession.draft : draft;
     const currentEnvId =
       currentSession?.key === sessionKey ? currentSession.environmentId : environmentId;
-    // Use the settings that produced this render's ref lookup, but keep the latest picker edits.
-    const currentWorktree = scheduledTaskWorktreeDefaults(
+    const workspaceStrategy = scheduledTaskWorkspaceStrategy(
       currentDraft,
       config?.settings,
-      currentDraft.projectId,
+      automaticBaseRef && !automaticBaseRefLoading ? automaticBaseRefs.branches : null,
     );
     // A thread bound elsewhere during the edit is not the user's to drop.
     const savedThreadId =
@@ -694,9 +694,7 @@ function ScheduledTaskEditor(props: {
       environmentUnavailable ||
       currentEnvId !== environmentId ||
       currentDraft.projectId !== draft.projectId ||
-      (currentDraft.workspace === "worktree" &&
-        !currentWorktree.baseRef &&
-        (!automaticBaseRef || automaticBaseRefLoading))
+      workspaceStrategy === null
     )
       return;
     const sendWebhookSettings = cannotInheritWebhookSettings(
@@ -795,19 +793,7 @@ function ScheduledTaskEditor(props: {
       ...(currentDraft.sendMode === (task?.sendMode ?? "queue")
         ? {}
         : { sendMode: currentDraft.sendMode }),
-      workspaceStrategy:
-        currentDraft.workspace === "root"
-          ? { type: "root" }
-          : currentDraft.workspace === "existing_worktree"
-            ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath.trim() }
-            : {
-                type: "worktree",
-                baseRef: scheduledTaskWorktreeBaseRef(
-                  currentWorktree.baseRef,
-                  automaticBaseRefs.branches,
-                ),
-                startFromOrigin: currentWorktree.startFromOrigin,
-              },
+      workspaceStrategy,
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
         currentDraft.runtimeMode,

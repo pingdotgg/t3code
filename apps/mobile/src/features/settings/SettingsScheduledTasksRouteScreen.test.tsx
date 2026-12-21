@@ -154,6 +154,7 @@ import { editDraft } from "./scheduledTaskDraft";
 import {
   scheduledTaskEditorSessionAtom,
   startScheduledTaskEditor,
+  updateScheduledTaskEditor,
 } from "./scheduled-task-editor-state";
 import { SettingsScheduledTaskEditRouteScreen } from "./SettingsScheduledTasksRouteScreen";
 
@@ -220,9 +221,22 @@ function button(label: string) {
   return element;
 }
 describe("scheduled task batched edits", () => {
-  it("submits the selected interval when saved before React commits", async () => {
+  it("submits the latest interval and worktree choice before React commits", async () => {
     await act(async () => {
       button("Interval").click();
+      updateScheduledTaskEditor(
+        (editor) =>
+          editor && {
+            ...editor,
+            draft: {
+              ...editor.draft,
+              workspace: "worktree",
+              baseRef: "release",
+              startFromOrigin: false,
+            },
+          },
+        null,
+      );
       button("Save changes").click();
     });
     expect(mocks.alert).not.toHaveBeenCalled();
@@ -232,6 +246,7 @@ describe("scheduled task batched edits", () => {
         id: "task",
         requireExisting: true,
         schedule: { type: "interval", everyMs: 3_600_000 },
+        workspaceStrategy: { type: "worktree", baseRef: "release", startFromOrigin: false },
       }),
     });
   });
