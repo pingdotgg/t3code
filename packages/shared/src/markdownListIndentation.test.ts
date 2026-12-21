@@ -119,6 +119,17 @@ describe("remarkNormalizeListItemIndentation", () => {
     expect(renderMarkdown("-         first\n          second")).toBe(
       "<ul>\n<li>first\nsecond</li>\n</ul>",
     );
+    expect(
+      renderMarkdown("-         first\r\n          ```ts\r\n          a\r\n          ```"),
+    ).toBe('<ul>\n<li>first\n<pre><code class="language-ts">a\n</code></pre>\n</li>\n</ul>');
+    expect(
+      renderMarkdown("-         first\r\n          ```ts\r\n          a\r\n          ```"),
+    ).toBe(renderMarkdown("-         first\n          ```ts\n          a\n          ```"));
+    expect(
+      renderMarkdown("-         first\r\n\r\n          ```ts\r\n          a\r\n          ```"),
+    ).toBe(
+      '<ul>\n<li>\n<p>first</p>\n<pre><code class="language-ts">a\n</code></pre>\n</li>\n</ul>',
+    );
     expect(renderMarkdown("-         first\n\n          second\n- third")).toBe(
       "<ul>\n<li>\n<p>first</p>\n<p>second</p>\n</li>\n<li>\n<p>third</p>\n</li>\n</ul>",
     );
@@ -144,6 +155,12 @@ describe("markdownWithWideListItems", () => {
     expect(markdownWithWideListItems("- ok\r-         first")).toBe("- ok\r- first");
     expect(markdownWithWideListItems("-     five")).toBe("-     five");
     expect(markdownWithWideListItems("\uFEFF-     five")).toBe("\uFEFF-     five");
+    expect(markdownWithWideListItems("- -      **inner**")).toBe("- - **inner**");
+    expect(markdownWithWideListItems("1. -      **inner**")).toBe("1. - **inner**");
+    expect(markdownWithWideListItems("-\t-      **inner**")).toBe("-\t- **inner**");
+    expect(markdownWithWideListItems("- > -      **x**")).toBe("- > - **x**");
+    expect(markdownWithWideListItems("- -     **inner**")).toBe("- -     **inner**");
+    expect(markdownWithWideListItems("- >      **x**")).toBe("- >      **x**");
   });
 
   it("keeps block-looking first lines literal and avoids shifting task checkbox indexes", () => {

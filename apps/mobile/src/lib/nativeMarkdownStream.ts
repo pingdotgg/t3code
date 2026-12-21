@@ -1,5 +1,6 @@
 import { mayShareUnfinishedHtmlTag } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
+import { countWideListItems, MAX_WIDE_LIST_MATCHES } from "@t3tools/shared/markdownWideListItems";
 import {
   type FileLinkChecks,
   fileLinkChecks,
@@ -78,12 +79,14 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     (source) => {
       if (markdownHasHtml(source)) return null;
       const checks = checksOf(source);
+      const wideCount = countWideListItems(source);
       const prepared = byChecks((documentChecks) =>
         wholeNativeMarkdown(source, options, documentChecks),
       );
       return {
         source,
         checks,
+        wideCount,
         // The document's checks only matter to a block where they find what its own did not.
         prepared: (document: FileLinkChecks) =>
           prepared({
@@ -95,12 +98,16 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     (blocks) => {
       // A block that ends inside an HTML tag, which a later block's URL may be an attribute of.
       let opensTag = false;
-      for (const { source } of blocks) {
-        if (opensTag && mayShareUnfinishedHtmlTag.later(source)) return null;
-        opensTag ||= mayShareUnfinishedHtmlTag.earlier(source);
+      let wideCount = 0;
+      for (const block of blocks) {
+        if (opensTag && mayShareUnfinishedHtmlTag.later(block.source)) return null;
+        opensTag ||= mayShareUnfinishedHtmlTag.earlier(block.source);
+        wideCount += block.wideCount;
+        if (wideCount > MAX_WIDE_LIST_MATCHES) return null;
       }
       return {
         opensTag,
+        wideCount,
         checks: {
           inlineCode: blocks.some((block) => block.checks.inlineCode),
           prose: blocks.some((block) => block.checks.prose),
@@ -116,7 +123,9 @@ function streamedNativeMarkdown(options: NativeMarkdownOptions) {
     if (
       blocks === null ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail)) ||
-      markdownHasHtml(blocks.tail)
+      markdownHasHtml(blocks.tail) ||
+      (blocks.finished.wideCount > 0 &&
+        blocks.finished.wideCount + countWideListItems(blocks.tail) > MAX_WIDE_LIST_MATCHES)
     ) {
       return wholeNativeMarkdown(markdown, options);
     }

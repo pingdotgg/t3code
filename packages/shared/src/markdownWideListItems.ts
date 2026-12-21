@@ -5,15 +5,16 @@ import { unified } from "unified";
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 // Five spaces after a list marker leave no extra indentation in the code text, so only 6+ spaces recover.
-const WIDE_LIST_ITEM_GLOBAL = /(?:^|[\r\n])[\t >]*(?:[-+*]|\d{1,9}[.)]) {6}/g;
+const WIDE_LIST_ITEM_GLOBAL =
+  /(?:^|[\r\n])[\t >]*(?:(?:[-+*]|\d{1,9}[.)])[ \t][\t >]*)*(?:[-+*]|\d{1,9}[.)]) {6}/g;
 // Cap reparsing because micromark itself goes superlinear on tens of thousands of tiny list items.
-const MAX_WIDE_LIST_MATCHES = 10_000;
+export const MAX_WIDE_LIST_MATCHES = 10_000;
 const POSSIBLE_TASK = /\[[ xX]\](?:[ \t\r\n]|$)/;
 const ORDERED_MARKER = /\d{1,9}([.)])/y;
 
 type Edit = readonly [start: number, end: number, content?: string];
 
-function countWideListItems(source: string): number {
+export function countWideListItems(source: string): number {
   WIDE_LIST_ITEM_GLOBAL.lastIndex = 0;
   let count = 0;
   while (WIDE_LIST_ITEM_GLOBAL.exec(source) !== null) {

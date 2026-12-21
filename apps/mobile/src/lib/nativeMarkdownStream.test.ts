@@ -1,4 +1,5 @@
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
+import { MAX_WIDE_LIST_MATCHES } from "@t3tools/shared/markdownWideListItems";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -96,5 +97,18 @@ describe("nativeMarkdown", () => {
       nativeMarkdown(reply.slice(0, end), options);
     }
     expect(labelled).toBe(1);
+  });
+
+  it("matches whole-text preparation when finished blocks exceed the wide-item cap", () => {
+    const options: NativeMarkdownOptions = { fileLink, math: false };
+    const first = "-      a\n".repeat(MAX_WIDE_LIST_MATCHES);
+    const tailText = `${first}\nGap\n\n-      b`;
+    const blockText = `${tailText}\n\nTail`;
+    for (const text of [tailText, blockText]) {
+      expect(nativeMarkdown(text, options).markdown).toBe(
+        wholeNativeMarkdown(text, options).markdown,
+      );
+      expect(nativeMarkdown(text, options).markdown).toBe(text);
+    }
   });
 });

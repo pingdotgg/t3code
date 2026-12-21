@@ -17,7 +17,11 @@ import {
   mayShareUnfinishedHtmlTag,
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { createMarkdownBlockFold } from "@t3tools/shared/markdownStreamBlocks";
-import { markdownWithWideListItems as dedentWideListItems } from "@t3tools/shared/markdownWideListItems";
+import {
+  countWideListItems,
+  markdownWithWideListItems as dedentWideListItems,
+  MAX_WIDE_LIST_MATCHES,
+} from "@t3tools/shared/markdownWideListItems";
 
 // apps/mobile's useEnrichedLinkVariants pill geometry.
 const PILL = { radius: 6, paddingHorizontal: 5, paddingVertical: 2 };
@@ -1045,16 +1049,19 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     (source) => {
       if (HTML_IMAGE.test(source)) return null;
       const { markdown, closed } = prepared(source);
-      return closed ? { source, markdown } : null;
+      return closed ? { source, markdown, wideCount: countWideListItems(source) } : null;
     },
     (blocks) => {
       // A block that ends inside an HTML tag, which a later block's URL may be an attribute of.
       let opensTag = false;
-      for (const { source } of blocks) {
-        if (opensTag && mayShareUnfinishedHtmlTag.later(source)) return null;
-        opensTag ||= mayShareUnfinishedHtmlTag.earlier(source);
+      let wideCount = 0;
+      for (const block of blocks) {
+        if (opensTag && mayShareUnfinishedHtmlTag.later(block.source)) return null;
+        opensTag ||= mayShareUnfinishedHtmlTag.earlier(block.source);
+        wideCount += block.wideCount;
+        if (wideCount > MAX_WIDE_LIST_MATCHES) return null;
       }
-      return { opensTag, markdown: blocks.map((block) => block.markdown).join("") };
+      return { opensTag, wideCount, markdown: blocks.map((block) => block.markdown).join("") };
     },
   );
   return cached((text: string): string => {
@@ -1062,7 +1069,9 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     if (
       blocks === null ||
       HTML_IMAGE.test(blocks.tail) ||
-      (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
+      (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail)) ||
+      (blocks.finished.wideCount > 0 &&
+        blocks.finished.wideCount + countWideListItems(blocks.tail) > MAX_WIDE_LIST_MATCHES)
     ) {
       return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
     }

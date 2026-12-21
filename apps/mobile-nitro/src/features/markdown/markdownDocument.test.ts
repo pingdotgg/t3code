@@ -4,7 +4,10 @@ import {
   INLINE_CODE_FILE_LINK_REGEX,
   isInlineCodeFileLink,
 } from "@t3tools/shared/markdownLinks";
-import { markdownWithWideListItems } from "@t3tools/shared/markdownWideListItems";
+import {
+  markdownWithWideListItems,
+  MAX_WIDE_LIST_MATCHES,
+} from "@t3tools/shared/markdownWideListItems";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
@@ -446,5 +449,17 @@ describe("a streaming reply", () => {
       "src/index.ts",
       "src/other.ts",
     ]);
+  });
+
+  it("matches whole-text preparation when finished blocks exceed the wide-item cap", () => {
+    const first = "-      a\n".repeat(MAX_WIDE_LIST_MATCHES);
+    const tailText = `${first}\nGap\n\n-      b`;
+    const blockText = `${tailText}\n\nTail`;
+    for (const text of [tailText, blockText]) {
+      expect(preparedMarkdown(text, false, false)).toBe(
+        markdownWithHtmlImages(markdownWithWideListItems(text)),
+      );
+      expect(preparedMarkdown(text, false, false)).toBe(text);
+    }
   });
 });

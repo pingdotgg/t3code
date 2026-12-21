@@ -148,7 +148,7 @@ function hasBlankLineBetweenBlocks(blocks: readonly MarkdownAstNode[], source: s
     if (
       prevEnd !== undefined &&
       nextStart !== undefined &&
-      /(?:\r\n|\r|\n)[ \t]*(?:\r\n|\r|\n)/.test(source.slice(prevEnd, nextStart))
+      /(?:\r\n|\r(?!\n)|\n)[ \t]*(?:\r\n|\r(?!\n)|\n)/.test(source.slice(prevEnd, nextStart))
     ) {
       return true;
     }
