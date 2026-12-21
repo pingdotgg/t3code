@@ -191,11 +191,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         const ide = yield* isIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
       }
-      // Android Studio keeps IntelliJ's launcher layout: studio.bat beside studio64.exe.
-      if (
-        platform === "win32" &&
-        (editor.launchStyle === "line-column" || editor.id === "android-studio")
-      ) {
+      if (platform === "win32" && editor.launchStyle === "line-column") {
         const launcher = yield* resolveJetBrainsWindowsLauncher(command, env);
         if (launcher !== null) return Option.some({ command: launcher, baseArgs });
         continue;
@@ -227,7 +223,7 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
       for (const bundle of bundles) {
         const contents = path.join(root, bundle, "Contents");
         candidates.push(
-          ...(jetbrains || editor.id === "zed" || editor.id === "android-studio"
+          ...(jetbrains || editor.id === "zed"
             ? [path.join(contents, "MacOS", editor.id === "zed" ? "cli" : command)]
             : [
                 path.join(contents, "Resources/app/bin", command),
@@ -265,7 +261,12 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         toolbox = { dir: path.join(env.LOCALAPPDATA, "JetBrains/Toolbox/scripts"), suffix: ".cmd" };
         candidates.push(path.join(toolbox.dir, `${command}.cmd`));
       }
-      for (const directory of roots.flatMap((root) => [root, path.join(root, "JetBrains")])) {
+      // Android Studio's installer uses Program Files\Android, as JetBrains installers use JetBrains.
+      for (const directory of roots.flatMap((root) => [
+        root,
+        path.join(root, "JetBrains"),
+        path.join(root, "Android"),
+      ])) {
         const entries = yield* fs.readDirectory(directory).pipe(Effect.orElseSucceed(() => []));
         for (const entry of entries) {
           if (names.some((name) => entry === name || entry.startsWith(`${name} `))) {

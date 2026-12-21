@@ -151,7 +151,7 @@ export const EDITORS = [
     id: "android-studio",
     label: "Android Studio",
     commands: ["studio"],
-    launchStyle: "direct-path",
+    launchStyle: "line-column",
   },
   { id: "xcode", label: "Xcode", commands: ["xed"], launchStyle: "direct-path" },
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
