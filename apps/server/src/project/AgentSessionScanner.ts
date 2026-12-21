@@ -588,12 +588,13 @@ function piRequestText(text: string): string {
   return skill ? skill[2]?.trim() || `/skill:${skill[1]}` : request;
 }
 
-// Codex records each `!` shell run as a whole user message in this envelope, and
-// recognizes it by the opening tag alone: the output may contain the closing one.
-const CODEX_SHELL_COMMAND = /^\s*<user_shell_command>/;
+// Codex records each `!` shell run, and the marker left when the user interrupts a
+// turn, as a whole user message in these envelopes. It recognizes them by the opening
+// tag alone: shell output may contain the closing one.
+const CODEX_NON_REQUEST = /^\s*<(?:user_shell_command|turn_aborted)>/;
 
 function deriveTitle(source: AgentSessionSource, text: string): string | undefined {
-  if (source === "codex" && CODEX_SHELL_COMMAND.test(text)) return undefined;
+  if (source === "codex" && CODEX_NON_REQUEST.test(text)) return undefined;
   const request = (
     source === "codex"
       ? text.replace(CODEX_TITLE_PREAMBLE, "")
