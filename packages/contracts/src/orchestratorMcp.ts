@@ -298,10 +298,15 @@ const delegatedTaskProgressFields = {
 
 // Only a supervising thread receives its own open task's progress.
 const ThreadDelegatedTask = Schema.optional(
-  Schema.Struct({
-    taskId: NodeId,
-    ...delegatedTaskProgressFields,
-  }),
+  Schema.Union([
+    Schema.Struct({
+      taskId: NodeId,
+      ...delegatedTaskProgressFields,
+    }),
+    Schema.Struct({ unavailable: Schema.Literal(true) }).annotate({
+      description: "The progress lookup failed. The thread itself is still readable.",
+    }),
+  ]),
 );
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({

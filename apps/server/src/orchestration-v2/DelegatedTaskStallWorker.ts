@@ -51,8 +51,9 @@ function stallWakeText(
   const { evidence, label } = evaluation;
   switch (evidence.kind) {
     case "command_process":
+      // The sampled command line may contain private arguments. Wakes enter the parent conversation.
       lines.push(
-        `A command process was observed at ${evidence.sampledAt}, first seen about ${minutes(nowMs - Date.parse(evidence.firstSeenAt))} minutes ago: ${label}. It may be waiting on I/O. Process presence alone does not prove progress.`,
+        `A command process was observed at ${evidence.sampledAt}, first seen about ${minutes(nowMs - Date.parse(evidence.firstSeenAt))} minutes ago. It may be waiting on I/O. Process presence alone does not prove progress.`,
       );
       break;
     case "command_record":

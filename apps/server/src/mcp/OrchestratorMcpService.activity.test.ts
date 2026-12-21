@@ -9,6 +9,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
+  OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   ProjectId,
   ProviderDriverKind,
@@ -41,6 +42,7 @@ import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
+const encodeThreadList = Schema.encodeEffect(OrchestratorMcpThreadListResult);
 const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
 const environmentDescriptor = descriptorOf(environmentId, "MCP activity test");
@@ -1531,6 +1533,63 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           {},
         );
         expect(outside.threads[1]).not.toHaveProperty("delegatedTask");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("keeps pages and timelines readable when optional child progress is unavailable", () =>
+    Effect.gen(function* () {
+      const parent = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const child = makeShell({
+        threadId: childThreadId,
+        title: "Worker",
+        activeRunId,
+        lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: parentThreadId },
+      });
+      const other = makeShell({ threadId: ThreadId.make("another-thread"), title: "Next page" });
+      const caller = makeProjection(parent);
+      const worker = makeProjection(child);
+      const row = makeTimelineRow({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: childThreadId,
+        sourceItemId: TurnItemId.make("worker-item"),
+        runId: activeRunId,
+        title: null,
+        content: "Work log",
+      });
+      const layer = layerService({
+        getThreadRecords: (id, _fields, filter) =>
+          filter?.subagentChildThreadIds !== undefined
+            ? Effect.fail(
+                new Orchestrator.OrchestratorProjectionError({
+                  threadId: id,
+                  cause: "progress unavailable",
+                }),
+              )
+            : Effect.succeed(id === parentThreadId ? caller : worker),
+        getProjectThreadRecords: () => Effect.succeed(worker),
+        getThreadShell: () => Effect.succeed(child),
+        getRunCount: () => Effect.succeed(0),
+        getTimelinePage: () =>
+          Effect.succeed({ items: [row], totalItems: 1, hasMore: false, hasEarlier: false }),
+        listProjectThreads: () => Effect.succeed([parent, child, other]),
+        getShellSnapshot: () => Effect.succeed(makeShellSnapshot([parent, child, other])),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const listed = yield* service.listThreads(makeScope(), { limit: 2 });
+        const page = yield* encodeThreadList(listed);
+        expect(page.nextCursor).toBe(2);
+        expect(page.threads[0]).not.toHaveProperty("delegatedTask");
+        expect(page.threads[1]?.delegatedTask).toEqual({ unavailable: true });
+        const detail = yield* service.readThread(makeScope(), {
+          threadId: childThreadId,
+          view: "activity",
+        });
+        const read = yield* encodeThreadRead(detail);
+        expect(read.thread.delegatedTask).toEqual({ unavailable: true });
+        expect(read.items[0]?.text).toContain("Work log");
       }).pipe(Effect.provide(layer));
     }),
   );

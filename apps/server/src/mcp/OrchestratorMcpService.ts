@@ -1718,11 +1718,15 @@ const make = Effect.gen(function* () {
         .map((shell) => shell.id),
     );
     if (children.size === 0) return progress;
-    const { subagents } = yield* loadThreadRecords(caller, ["subagents"], {
+    const records = yield* loadThreadRecords(caller, ["subagents"], {
       subagentChildThreadIds: [...children],
       subagentStatuses: ["pending", "running", "waiting"],
-    });
-    for (const task of subagents) {
+    }).pipe(Effect.orElseSucceed(() => undefined));
+    if (records === undefined) {
+      for (const id of children) progress.set(id, { unavailable: true });
+      return progress;
+    }
+    for (const task of records.subagents) {
       if (
         task.origin !== "app_owned" ||
         task.threadId !== caller ||

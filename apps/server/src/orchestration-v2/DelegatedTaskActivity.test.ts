@@ -24,6 +24,9 @@ describe("deriveDelegatedTaskActivity", () => {
   it("keeps the default at fifteen minutes and never treats a timer as process evidence", () => {
     const thresholdMs = Duration.toMillis(DEFAULT_SERVER_SETTINGS.delegatedTaskStallThreshold);
     assert.equal(thresholdMs, 15 * MIN);
+    const boundary = { ...base, thresholdMs, lastProgressAtMs: NOW - thresholdMs };
+    assert.equal(deriveDelegatedTaskActivity({ ...boundary, nowMs: NOW - 1 }).state, "active");
+    assert.equal(deriveDelegatedTaskActivity(boundary).state, "quiet");
     for (const threshold of [MIN, thresholdMs, 60 * MIN, null]) {
       const input = {
         ...base,

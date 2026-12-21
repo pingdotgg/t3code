@@ -210,6 +210,7 @@ it.effect("a live process is evidence of a command, not of forward progress", ()
     const h = yield* makeHarness(task);
     yield* h.at(30);
     h.setEvaluation({
+      label: "build --target private-argument",
       evidence: {
         kind: "command_process",
         firstSeenAt: DateTime.formatIso(DateTime.makeUnsafe(T0)),
@@ -220,6 +221,8 @@ it.effect("a live process is evidence of a command, not of forward progress", ()
     const wake = h.wakes()[0];
     const text = wake?.type === "message.dispatch" ? wake.text : "";
     assert.include(text, "process was observed");
+    assert.notInclude(text, "private-argument");
+    assert.notInclude(text, "still compiling");
     assert.include(text, "30 minutes");
     assert.notInclude(text, "process is unconfirmed");
     const record = h.commands.find((command) => command.type === "subagent.activity.record");
