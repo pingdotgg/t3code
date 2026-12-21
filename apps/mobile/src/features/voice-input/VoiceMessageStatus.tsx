@@ -1,7 +1,12 @@
 import { T, useGT, useMessages } from "gt-react-native";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Pressable, View } from "react-native";
-import Reanimated, { ReduceMotion, useAnimatedStyle, withTiming } from "react-native-reanimated";
+import Reanimated, {
+  ReduceMotion,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from "react-native-reanimated";
 
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -25,25 +30,28 @@ import {
   voiceProgressDisplay,
 } from "./voiceThreadMessages";
 
-/** Eases to each new report; nothing repaints between polls. */
-function VoiceProgressMeter(props: { readonly fraction: number; readonly compact: boolean }) {
+/** Eases forward to each new report and never back; nothing repaints between polls. */
+function VoiceProgressMeter(props: { readonly fraction: number }) {
+  const shown = useSharedValue(props.fraction);
+  const furthest = useRef(props.fraction);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- drives a native animation; a lagging report must not pull the bar back
+  useEffect(() => {
+    if (props.fraction <= furthest.current) return;
+    furthest.current = props.fraction;
+    shown.value = withTiming(props.fraction, { duration: 450, reduceMotion: ReduceMotion.System });
+  }, [props.fraction, shown]);
   const fill = useAnimatedStyle(() => ({
-    width: withTiming(`${Math.round(Math.max(0.03, props.fraction) * 100)}%`, {
-      duration: 450,
-      reduceMotion: ReduceMotion.System,
-    }),
+    width: `${Math.max(0.03, Math.min(1, shown.value)) * 100}%`,
   }));
   return (
     <View
-      className={cn("h-1 overflow-hidden rounded-full bg-subtle", compact(props.compact))}
+      className="h-1 w-full overflow-hidden rounded-full bg-subtle"
       importantForAccessibility="no-hide-descendants"
     >
       <Reanimated.View className="h-full rounded-full bg-primary" style={fill} />
     </View>
   );
 }
-
-const compact = (isCompact: boolean) => (isCompact ? "w-10" : "w-16");
 
 /** Where a recording stands, with the ways out once it stopped by itself or while it uploads. */
 export function VoiceItemStatus(props: {
@@ -57,7 +65,6 @@ export function VoiceItemStatus(props: {
   const progress = voiceProgressDisplay(item, rawProgress, messages);
   // The chat would not take it yet; waiting for the next try is no one's only option.
   const canTryNow = rawProgress?.stage === "delivery-retry" && item.phase === "processing";
-  const settled = item.phase === "no-speech" || item.phase === "failed";
   const words = voiceItemWords(item);
   // Every state but sending has a way out; words heard so far go to the draft instead of away.
   const dismissable = canDismissVoiceItem(item, rawProgress);
@@ -121,125 +128,130 @@ export function VoiceItemStatus(props: {
     );
   };
   const textSize = compact ? "text-xs" : "text-sm";
+  const inFlight = progress.fraction !== null;
+  // A notice says why nothing moves, which matters more than the step it waits in.
+  const text = progress.notice ?? label;
+  const figure = progress.remaining ?? progress.percent;
+  // One grid for every step: the icon, the words, the figure, then the way out at the right
+  // edge. Only the words, the figure and the bar's fill change, so nothing jumps.
   return (
-    <View className={cn("min-w-0 shrink flex-row items-center", compact ? "gap-1.5" : "gap-2")}>
-      {settled ? null : progress.fraction === null ? (
-        <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
-      ) : (
-        <>
-          <VoiceProgressMeter compact={compact} fraction={progress.fraction} />
-          {/* Fixed columns: the numbers change every second, the words around them must not move. */}
+    <View className={cn("min-w-0 gap-1", compact ? "w-60 max-w-full" : "w-full")}>
+      <View className={cn("min-w-0 flex-row items-center", compact ? "gap-1.5" : "gap-2")}>
+        <View className="w-5 items-center justify-center">
+          {inFlight ? (
+            <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
+          ) : (
+            <SymbolView
+              name={item.phase === "failed" ? "exclamationmark.triangle" : "mic"}
+              size={compact ? 13 : 15}
+              tintColorClassName={
+                item.phase === "failed" ? "accent-danger-foreground" : "accent-icon-muted"
+              }
+              type="monochrome"
+            />
+          )}
+        </View>
+        <Pressable
+          accessibilityHint={gt`Shows what happened, with the words to copy`}
+          accessibilityLabel={spoken}
+          accessibilityLiveRegion="polite"
+          accessibilityRole="button"
+          className="min-h-7 min-w-0 flex-1 justify-center active:opacity-70"
+          onPress={openDetails}
+        >
           <Text
             className={cn(
-              "text-right font-t3-medium tabular-nums text-foreground-secondary",
+              "font-t3-medium",
               textSize,
-              compact ? "w-9" : "w-11",
+              item.phase === "failed" ? "text-danger-foreground" : "text-foreground-muted",
             )}
+            importantForAccessibility="no"
+            numberOfLines={inFlight ? 1 : 3}
+          >
+            {text}
+          </Text>
+        </Pressable>
+        {figure ? (
+          <Text
+            className={cn("tabular-nums text-foreground-secondary", textSize)}
             importantForAccessibility="no"
             numberOfLines={1}
           >
-            {progress.percent}
+            {figure}
           </Text>
-        </>
-      )}
-      <Pressable
-        accessibilityHint={gt`Shows what happened, with the words to copy`}
-        accessibilityLabel={spoken}
-        accessibilityLiveRegion="polite"
-        accessibilityRole="button"
-        className="min-h-7 min-w-0 shrink justify-center active:opacity-70"
-        onPress={openDetails}
-      >
-        <Text
-          className={cn(
-            "font-t3-medium",
-            textSize,
-            item.phase === "failed" ? "text-danger-foreground" : "text-foreground-muted",
-          )}
-          importantForAccessibility="no"
-          numberOfLines={2}
-        >
-          {progress.notice ? `${label} · ${progress.notice}` : label}
-        </Text>
-      </Pressable>
-      {progress.fraction === null ? null : (
-        <Text
-          className={cn(
-            "text-right tabular-nums text-foreground-secondary",
-            textSize,
-            compact ? "w-[72px]" : "w-20",
-          )}
-          importantForAccessibility="no"
-          numberOfLines={1}
-        >
-          {progress.remaining ?? ""}
-        </Text>
-      )}
-      {item.phase === "failed" ? (
-        <Pressable
-          accessibilityLabel={words ? gt`Copy words` : gt`Share recording`}
-          accessibilityRole="button"
-          className="size-7 items-center justify-center active:opacity-70"
-          hitSlop={8}
-          onPress={() => {
-            if (!words) {
-              if (hasVoiceAudio(item)) shareVoiceAudio(item);
-              else openDetails();
-              return;
-            }
-            copyVoiceWords(item);
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1_500);
-          }}
-        >
-          <SymbolView
-            name={copied ? "checkmark" : words ? "doc.on.doc" : "square.and.arrow.up"}
-            size={13}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-        </Pressable>
-      ) : null}
-      {item.phase === "failed" || canTryNow ? (
-        <Pressable
-          accessibilityRole="button"
-          className="min-h-7 justify-center px-1 active:opacity-70"
-          hitSlop={8}
-          onPress={() => void voiceOutbox.retry(item.id)}
-        >
-          <Text className={cn("font-medium text-foreground", textSize)}>
-            {canTryNow ? <T>Try now</T> : <T>Retry</T>}
-          </Text>
-        </Pressable>
-      ) : null}
-      {keepsWords ? (
-        <Pressable
-          accessibilityHint={gt`Moves the words into the message field`}
-          accessibilityRole="button"
-          className="min-h-7 justify-center px-1 active:opacity-70"
-          hitSlop={8}
-          onPress={dismiss}
-        >
-          <Text className={cn("font-medium text-foreground", textSize)}>
-            <T>To draft</T>
-          </Text>
-        </Pressable>
-      ) : dismissable ? (
-        <Pressable
-          accessibilityLabel={gt`Dismiss recording`}
-          accessibilityRole="button"
-          className="size-7 items-center justify-center active:opacity-70"
-          hitSlop={8}
-          onPress={dismiss}
-        >
-          <SymbolView
-            name="xmark"
-            size={12}
-            tintColorClassName="accent-icon-muted"
-            type="monochrome"
-          />
-        </Pressable>
-      ) : null}
+        ) : null}
+        {item.phase === "failed" ? (
+          <Pressable
+            accessibilityLabel={words ? gt`Copy words` : gt`Share recording`}
+            accessibilityRole="button"
+            className="size-7 items-center justify-center active:opacity-70"
+            hitSlop={8}
+            onPress={() => {
+              if (!words) {
+                if (hasVoiceAudio(item)) shareVoiceAudio(item);
+                else openDetails();
+                return;
+              }
+              copyVoiceWords(item);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1_500);
+            }}
+          >
+            <SymbolView
+              name={copied ? "checkmark" : words ? "doc.on.doc" : "square.and.arrow.up"}
+              size={13}
+              tintColorClassName="accent-icon-muted"
+              type="monochrome"
+            />
+          </Pressable>
+        ) : null}
+        {item.phase === "failed" || canTryNow ? (
+          <Pressable
+            accessibilityRole="button"
+            className="min-h-7 justify-center px-1 active:opacity-70"
+            hitSlop={8}
+            onPress={() => void voiceOutbox.retry(item.id)}
+          >
+            <Text className={cn("font-medium text-foreground", textSize)}>
+              {canTryNow ? <T>Try now</T> : <T>Retry</T>}
+            </Text>
+          </Pressable>
+        ) : null}
+        {keepsWords ? (
+          <Pressable
+            accessibilityHint={gt`Moves the words into the message field`}
+            accessibilityRole="button"
+            className="min-h-7 justify-center px-1 active:opacity-70"
+            hitSlop={8}
+            onPress={dismiss}
+          >
+            <Text className={cn("font-medium text-foreground", textSize)}>
+              <T>To draft</T>
+            </Text>
+          </Pressable>
+        ) : (
+          // Held open while sending, so the X never shifts the row when it comes or goes.
+          <View className="size-7 items-center justify-center">
+            {dismissable ? (
+              <Pressable
+                accessibilityLabel={gt`Dismiss recording`}
+                accessibilityRole="button"
+                className="size-7 items-center justify-center active:opacity-70"
+                hitSlop={8}
+                onPress={dismiss}
+              >
+                <SymbolView
+                  name="xmark"
+                  size={12}
+                  tintColorClassName="accent-icon-muted"
+                  type="monochrome"
+                />
+              </Pressable>
+            ) : null}
+          </View>
+        )}
+      </View>
+      {progress.fraction === null ? null : <VoiceProgressMeter fraction={progress.fraction} />}
     </View>
   );
 }
