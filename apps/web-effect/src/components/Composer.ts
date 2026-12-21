@@ -113,6 +113,7 @@ import {
   File as FileIcon,
   Folder as FolderIcon,
   Image as ImageIcon,
+  KeyRound,
   ListPlus,
   Minimize2,
   Paperclip,
@@ -122,6 +123,7 @@ import {
 } from "lucide";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Cause from "effect/Cause";
 import * as Exit from "effect/Exit";
 import * as Redacted from "effect/Redacted";
 import * as ThreadApi from "../services/ThreadApi.ts";
@@ -344,7 +346,9 @@ import {
   type SetAsideAnswer,
   type VoiceSetupModel,
   type VoiceTarget,
+  KeysInsertAt,
 } from "./composer/composerState.ts";
+import { AddSecretDialog, type AddedSecret } from "./composer/AddSecretDialog.ts";
 import {
   DictationControl,
   DictationNotice,
@@ -395,7 +399,9 @@ import {
   detectPastedSecrets,
   pastedSecretReference,
   pastedSecretReferenceFiles,
+  secretRequestFailureMessage,
 } from "@t3tools/client-runtime/secret-request";
+import { leadingBoundary } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { LazyPullRequestLinkCard } from "./pullRequest/lazyPullRequestLinkCard.ts";
 import { LazyThreadChipCard } from "./thread/lazyThreadChipCard.ts";
 import { addRemark, appendHandoff } from "./pullRequest/pullRequestHandoff.ts";
@@ -537,6 +543,8 @@ class ReadSkillText extends Command.Service<ReadSkillText>()("t3/ComposerReadSki
   );
 }
 
+const isStorePastedSecretError = Schema.is(ThreadApi.StorePastedSecretError);
+
 /**
  * apps/web's saveKeys: each pending key goes to the server's secret files in turn, stopping at the
  * first it does not keep. The failure is not reported further: its cause can quote the key.
@@ -547,13 +555,15 @@ class StorePendingKeys extends Command.Service<StorePendingKeys>()("t3/ComposerS
     threadId: ThreadId,
     owner: Schema.String,
     keys: PendingKeys,
+    insertAt: Schema.NullOr(KeysInsertAt),
+    locale: Schema.optional(Schema.String),
   },
   success: ComposerMessage,
 }) {
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const route = yield* environmentRouter<ThreadApi.ThreadApi>();
-      return ({ environmentId, threadId, owner, keys }) =>
+      return ({ environmentId, threadId, owner, keys, insertAt, locale }) =>
         Effect.gen(function* () {
           const saved: Array<{ readonly key: PendingKey; readonly file: string }> = [];
           for (const key of keys) {
@@ -561,16 +571,35 @@ class StorePendingKeys extends Command.Service<StorePendingKeys>()("t3/ComposerS
               .effect(
                 environmentId,
                 Effect.flatMap(ThreadApi.ThreadApi, (api) =>
-                  api.storePastedSecret({ threadId, value: Redacted.value(key.value) }),
+                  api.storePastedSecret(
+                    key.reference === undefined
+                      ? { threadId, value: Redacted.value(key.value) }
+                      : { threadId, reference: key.reference },
+                  ),
                 ),
               )
               .pipe(Effect.exit);
             if (Exit.isFailure(stored)) {
-              return ComposerMessage.StoredKeys({ owner, saved, failed: true });
+              // A provider read can fail for a reason the user can fix, like a locked vault.
+              const error = Cause.squash(stored.cause);
+              const detail =
+                key.reference === undefined || Cause.hasInterruptsOnly(stored.cause)
+                  ? null
+                  : secretRequestFailureMessage(
+                      isStorePastedSecretError(error) ? error.cause : error,
+                      messagesFor(locale),
+                    );
+              return ComposerMessage.StoredKeys({ owner, saved, failed: true, detail, insertAt });
             }
             saved.push({ key, file: stored.value.file });
           }
-          return ComposerMessage.StoredKeys({ owner, saved, failed: false });
+          return ComposerMessage.StoredKeys({
+            owner,
+            saved,
+            failed: false,
+            detail: null,
+            insertAt,
+          });
         });
     }),
   );
@@ -2288,6 +2317,8 @@ function menuStateOf(
             settings: model.settings,
             freshContextAvailable: model.catalog?.freshContextSupported === true,
             forkAvailable: props.fork === true && holdsOnlyText(model),
+            // Keys land in the message's own draft, so not in a question's answer.
+            secretAvailable: secretPasteOf(props).store && openQuestion(model, props) === null,
             compactAvailable:
               source?.question === null &&
               trigger.kind === "slash-command" &&
@@ -3072,8 +3103,10 @@ function AttachButton(
   h: Html.H<ComposerMessage>,
   model: Pick<ComposerView, "folderPickable" | "panel">,
   m: Messages,
+  /** The environment can keep a key out of chat; the button then opens a menu with Secret…. */
+  addSecret: boolean,
 ) {
-  if (!model.folderPickable) {
+  if (!model.folderPickable && !addSecret) {
     return WithTooltip(h, {
       id: "attach",
       label: m(msg("Attach files")),
@@ -3085,7 +3118,16 @@ function AttachButton(
         .children(attachIcon(h)),
     });
   }
-  const label = m(msg("Attach files or a folder"));
+  const label = !addSecret
+    ? m(msg("Attach files or a folder"))
+    : model.folderPickable
+      ? m(msg("Attach"))
+      : m(msg("Attach files or a secret"));
+  const secretLabel = m(
+    msg({
+      context: "attach menu item, opens a dialog to add an API key or password to the message",
+    })`Secret…`,
+  );
   const item = (icon: LucideIconNode, text: string) => [
     LucideIcon(h, icon, { size: 16 }).attr("class", "pointer-events-none size-4 shrink-0"),
     h.span.children(text),
@@ -3099,10 +3141,15 @@ function AttachButton(
           value: "files",
           label: m(msg({ context: "attach menu item, opens a file picker" })`Files…`),
         },
-        {
-          value: "folder",
-          label: m(msg({ context: "attach menu item, opens a folder picker" })`Folder…`),
-        },
+        ...(model.folderPickable
+          ? [
+              {
+                value: "folder",
+                label: m(msg({ context: "attach menu item, opens a folder picker" })`Folder…`),
+              },
+            ]
+          : []),
+        ...(addSecret ? [{ value: "secret", label: secretLabel }] : []),
       ],
       side: "top",
       align: "start",
@@ -3115,7 +3162,11 @@ function AttachButton(
           refocus: reason === "escape-key" || reason === "item-press",
         }),
       onPick: (value) =>
-        value === "folder" ? ComposerMessage.PressedPickFolder() : ComposerMessage.PressedAttach(),
+        value === "folder"
+          ? ComposerMessage.PressedPickFolder()
+          : value === "secret"
+            ? ComposerMessage.PressedAddSecret()
+            : ComposerMessage.PressedAttach(),
     }),
     view: (menu) =>
       h.div.class("contents").children(
@@ -3133,12 +3184,15 @@ function AttachButton(
           Menu.Item(h, menu, { value: "files" }).children(
             ...item(FileIcon, m(msg({ context: "attach menu item, opens a file picker" })`Files…`)),
           ),
-          Menu.Item(h, menu, { value: "folder" }).children(
-            ...item(
-              FolderIcon,
-              m(msg({ context: "attach menu item, opens a folder picker" })`Folder…`),
+          model.folderPickable &&
+            Menu.Item(h, menu, { value: "folder" }).children(
+              ...item(
+                FolderIcon,
+                m(msg({ context: "attach menu item, opens a folder picker" })`Folder…`),
+              ),
             ),
-          ),
+          addSecret &&
+            Menu.Item(h, menu, { value: "secret" }).children(...item(KeyRound, secretLabel)),
         ),
       ),
   });
@@ -3411,6 +3465,8 @@ function ComposerFooter(
   /** The draft's pending keys, which Secure key / Secure all stores. */
   pendingKeyCount: number,
   secureKeysDisabled: boolean,
+  /** The attach menu offers Secret…, as apps/web's `onAddSecret`. */
+  secretAddable: boolean,
   ...inputs: ReadonlyArray<unknown>
 ) {
   const model = footerModelFrom(inputs);
@@ -3688,7 +3744,7 @@ function ComposerFooter(
             fileAttachmentStagingLimit(
               model.catalog === null ? undefined : model.catalog.fileAttachmentMaxBytes,
             ) !== null &&
-            h.div.class("me-2").children(AttachButton(h, model, m)),
+            h.div.class("me-2").children(AttachButton(h, model, m, secretAddable)),
           pendingKeyCount > 0 &&
             Button(h, {
               type: "button",
@@ -6582,25 +6638,8 @@ const pendingKeyMessages = {
       : $.model;
   },
   PressedSecureKeys: ($: ComposerStep) => {
-    const keys = $.reads.pendingKeys;
-    const threadId = secretThreadOf($.props);
-    if (
-      keys.length === 0 ||
-      threadId === undefined ||
-      $.model.securingKeys ||
-      !secretPasteOf($.props).store ||
-      hasDuplicateKeyNames(keys, savedKeyNames($.model.draft))
-    ) {
-      return $.model;
-    }
-    return $.evolve({ securingKeys: true }).run(
-      StorePendingKeys.make({
-        environmentId: $.props.environmentId,
-        threadId,
-        owner: pendingKeysOwner($.props),
-        keys,
-      }),
-    );
+    const secure = secureKeysCommand($, $.reads.pendingKeys, null);
+    return secure === null ? $.model : $.evolve(secure.fields).run(...secure.commands);
   },
   StoredKeys: (
     $: ComposerStep,
@@ -6608,37 +6647,53 @@ const pendingKeyMessages = {
       owner,
       saved,
       failed,
+      detail,
+      insertAt,
     }: {
       readonly owner: string;
       readonly saved: ReadonlyArray<{ readonly key: PendingKey; readonly file: string }>;
       readonly failed: boolean;
+      readonly detail: string | null;
+      readonly insertAt: KeysInsertAt | null;
     },
   ) => {
+    const queued = $.model.secureQueued;
     // The draft moved on (another draft, a renamed or removed key): nothing lands.
     const current = $.reads.pendingKeys;
     if (
       owner !== pendingKeysOwner($.props) ||
       saved.some(({ key }) => !current.some((entry) => samePendingKey(entry, key)))
     ) {
-      return $.evolve({ securingKeys: false });
+      return $.evolve({ securingKeys: false, secureQueued: null });
     }
     const live = new Set(savedKeyNames($.model.draft));
     const ready = saved.filter(({ key }) => !live.has(key.name));
     const inserted = new Set(ready.map(({ key }) => key.id));
-    const step =
+    const left = current.filter((key) => !inserted.has(key.id));
+    const references = `${ready.map(({ key, file }) => pastedSecretReference(key.name, file)).join(" ")} `;
+    // `insertAt` places the references where the dialog opened, while the draft is unchanged.
+    const placed =
       ready.length === 0
-        ? $.evolve({ securingKeys: false })
-        : appendWithBoundary(
-            $,
-            `${ready.map(({ key, file }) => pastedSecretReference(key.name, file)).join(" ")} `,
+        ? $
+        : (insertAt?.prompt === $.model.draft
+            ? insertWithBoundary($, references, insertAt.at)
+            : appendWithBoundary($, references)
+          ).run(setPendingKeys($, left));
+    // A key added while this save ran is saved right after it.
+    const threadId = secretThreadOf($.props);
+    const step =
+      queued !== null && left.length > 0 && threadId !== undefined && !failed
+        ? placed.evolve({ secureQueued: null }).run(
+            StorePendingKeys.make({
+              environmentId: $.props.environmentId,
+              threadId,
+              owner,
+              keys: left,
+              insertAt: queued.insertAt,
+              locale: $.reads.i18n.locale,
+            }),
           )
-            .evolve({ securingKeys: false })
-            .run(
-              setPendingKeys(
-                $,
-                current.filter((key) => !inserted.has(key.id)),
-              ),
-            );
+        : placed.evolve({ securingKeys: false, secureQueued: null });
     return failed
       ? step.send(
           Toast.Owner,
@@ -6646,10 +6701,93 @@ const pendingKeyMessages = {
             id: "composer-secure-keys-failed",
             variant: "error",
             title: messagesFor($.reads.i18n.locale)(msg("Could not secure all keys. Try again.")),
+            ...(detail === null ? {} : { description: detail }),
           }),
         )
       : step;
   },
+  PressedAddSecret: ($: ComposerStep) => {
+    const at = Math.min(
+      $.model.draft.length,
+      $.model.selection?.start ?? $.model.cursor ?? $.model.draft.length,
+    );
+    return $.evolve(addingSecretFields($, $.model.draft, at));
+  },
+  // apps/web's addSecret: an explicitly added key is secured right away, with any waiting beside it.
+  AddedSecret: (
+    $: ComposerStep,
+    { name, secret }: { readonly name: string; readonly secret: AddedSecret },
+  ) => {
+    const adding = $.model.addingSecret;
+    if (adding === null || adding.owner !== pendingKeysOwner($.props)) {
+      return $.evolve({ addingSecret: null });
+    }
+    const key =
+      "value" in secret
+        ? { name, value: secret.value, text: secret.value }
+        : {
+            name,
+            value: Redacted.make(secret.reference.reference),
+            text: Redacted.make(secret.reference.reference),
+            reference: secret.reference,
+          };
+    const keys = appendPendingKeys($.reads.pendingKeys, [key]);
+    const secure = secureKeysCommand($, keys, adding.insertAt);
+    return $.evolve({ addingSecret: null, ...secure?.fields }).run(
+      setPendingKeys($, keys),
+      ...(secure?.commands ?? []),
+    );
+  },
+  ClosedAddSecret: ($: ComposerStep) => $.evolve({ addingSecret: null }).run(focusPrompt()),
+};
+
+/** apps/web's startAddingSecret: the dialog opens for this draft, its key going at `at`. */
+const addingSecretFields = ($: ComposerStep, prompt: string, at: number) => ({
+  addingSecret: {
+    owner: pendingKeysOwner($.props),
+    takenNames: [...savedKeyNames(prompt), ...$.reads.pendingKeys.map((key) => key.name)],
+    insertAt: { prompt, at },
+  },
+});
+
+/**
+ * apps/web's secureKeys: stores `keys`, or, while a save runs, queues one to follow it. Null when
+ * they cannot be stored here, or their names clash.
+ */
+const secureKeysCommand = ($: ComposerStep, keys: PendingKeys, insertAt: KeysInsertAt | null) => {
+  const threadId = secretThreadOf($.props);
+  if (
+    keys.length === 0 ||
+    threadId === undefined ||
+    !secretPasteOf($.props).store ||
+    hasDuplicateKeyNames(keys, savedKeyNames($.model.draft))
+  ) {
+    return null;
+  }
+  if ($.model.securingKeys) return { fields: { secureQueued: { insertAt } }, commands: [] };
+  return {
+    fields: { securingKeys: true },
+    commands: [
+      StorePendingKeys.make({
+        environmentId: $.props.environmentId,
+        threadId,
+        owner: pendingKeysOwner($.props),
+        keys,
+        insertAt,
+        locale: $.reads.i18n.locale,
+      }),
+    ],
+  };
+};
+
+/** apps/web's insertComposerText at an offset with `ensureLeadingBoundary`. */
+const insertWithBoundary = ($: ComposerStep, text: string, at: number) => {
+  const draft = $.model.draft;
+  // The inserted text's trailing space takes the place of one already there.
+  const end = text.endsWith(" ") && draft[at] === " " ? at + 1 : at;
+  const inserted = `${leadingBoundary(draft, at)}${text}`;
+  const next = draft.slice(0, at) + inserted + draft.slice(end);
+  return writeDraft($, next, at + inserted.length, { placeCaret: true });
 };
 
 /** A desktop capture's upload, which lands as soon as it finishes. */
@@ -6897,6 +7035,14 @@ const applyMenuItem = ($: ComposerStep, item: ComposerMenuItem, queries: MenuQue
       }
       return replace(`/${item.name} `);
     case "builtin": {
+      if (item.command === "secret") {
+        if (source.question !== null) return $.model;
+        const cleared = replaceRange(source.text, trigger.rangeStart, trigger.rangeEnd, "");
+        // The key goes where `/secret` was typed.
+        return write(cleared.text, cleared.cursor).evolve(
+          addingSecretFields($, cleared.text, trigger.rangeStart),
+        );
+      }
       if (item.command === "side" || item.command === "btw") {
         return $.props.sideChatDisabledReason ? $.model : replace(`/${item.command} `);
       }
@@ -8772,6 +8918,8 @@ export const ComposerNoDeps = ComposerDef.make({
       stash: [],
       stashPulse: 0,
       securingKeys: false,
+      secureQueued: null,
+      addingSecret: null,
       dragActive: false,
       historyIndex: null,
       historyLoading: null,
@@ -12203,10 +12351,24 @@ export const ComposerNoDeps = ComposerDef.make({
                   keysBlock === DUPLICATE_KEYS_BLOCK ||
                     !secretPasteOf(props).store ||
                     model.securingKeys,
+                  secretPasteOf(props).store && question === null,
                   ...footerInputs(model),
                 ),
               ),
             AttachmentPreviewDialog(h, model, props, m),
+            model.addingSecret !== null &&
+              model.addingSecret.owner === pendingKeysOwner(props) &&
+              AddSecretDialog(h, {
+                key: "add-secret",
+                props: {
+                  environmentId: props.environmentId,
+                  takenNames: model.addingSecret.takenNames,
+                },
+                onEmit: (event) =>
+                  event._tag === "Added"
+                    ? ComposerMessage.AddedSecret({ name: event.name, secret: event.secret })
+                    : ComposerMessage.ClosedAddSecret(),
+              }),
             model.voiceSetup?.open === true &&
               VoiceSetupDialog(h, {
                 setup: model.voiceSetup,

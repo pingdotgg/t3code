@@ -65,6 +65,7 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type VcsStatusResult,
+  type SecretReference,
 } from "@t3tools/contracts";
 import type { M } from "gt-i18n";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
@@ -339,7 +340,7 @@ class AssetUrlError extends Schema.TaggedError<AssetUrlError>()("AssetUrlError",
 /** The server kept no pasted key. Its cause is dropped: it can quote the key. */
 export class StorePastedSecretError extends Schema.TaggedError<StorePastedSecretError>()(
   "StorePastedSecretError",
-  {},
+  { cause: Schema.optional(Schema.Defect()) },
 ) {
   override get message(): string {
     return "Could not secure the pasted key";
@@ -600,10 +601,12 @@ export class ThreadApi extends Context.Service<
       input: SecretRequestAnswerInput,
     ) => Effect.Effect<void, RequestAnswerError | Environments.ClientError>;
     /** Keeps a key pasted into the composer in an owner-only file and answers with its path. */
-    readonly storePastedSecret: (input: {
-      readonly threadId: ThreadId;
-      readonly value: string;
-    }) => Effect.Effect<{ readonly file: string }, StorePastedSecretError>;
+    /** A typed key, or one read through a secret provider when the server takes references. */
+    readonly storePastedSecret: (
+      input:
+        | { readonly threadId: ThreadId; readonly value: string }
+        | { readonly threadId: ThreadId; readonly reference: SecretReference },
+    ) => Effect.Effect<{ readonly file: string }, StorePastedSecretError>;
     readonly answerFeedback: (
       input: AgentFeedbackAnswerInput,
     ) => Effect.Effect<void, RequestAnswerError | Environments.ClientError>;
@@ -1819,8 +1822,12 @@ const make = Effect.gen(function* () {
     storePastedSecret: (input) =>
       rpc.client.pipe(
         Effect.flatMap((client) => client[WS_METHODS.secretsStorePasted](input)),
-        // oxlint-disable-next-line t3code/require-error-cause -- the cause can quote the pasted key
-        Effect.mapError(() => new StorePastedSecretError()),
+        // A typed key's failure can quote it; a provider read's says what to fix, like a locked vault.
+        Effect.mapError((cause) =>
+          "reference" in input
+            ? new StorePastedSecretError({ cause })
+            : new StorePastedSecretError(),
+        ),
       ),
     answerFeedback: (input) =>
       rpcCall(

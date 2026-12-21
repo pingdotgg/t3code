@@ -361,3 +361,28 @@ it("offers T3's /fork at the message start in place of the provider's, as apps/w
   assert.deepStrictEqual(menuFor("/fork", false), []);
   assert.deepStrictEqual(menuFor("Hi /fork", true), []);
 });
+
+it("offers /secret anywhere in the message where keys can be saved, as apps/web (#60929)", () => {
+  const menuFor = (text: string, secretAvailable: boolean) =>
+    buildMenuItems(activeTrigger(text, text.length, null), {
+      fileResults: [],
+      threadResults: [],
+      projectResults: [],
+      environmentResults: [],
+      pullRequestResults: [],
+      modelOptions: [],
+      currentThreadId: undefined,
+      sideChatAvailable: false,
+      sideChatDisabledReason: null,
+      provider: undefined,
+      settings: DEFAULT_COMPOSER_SETTINGS,
+      freshContextAvailable: false,
+      forkAvailable: false,
+      secretAvailable,
+      compactAvailable: false,
+      slashCommandAtPromptStart: !text.startsWith("Hi"),
+    }).map((item) => item.id);
+  assert.deepStrictEqual(menuFor("/sec", true), ["slash:secret"]);
+  assert.deepStrictEqual(menuFor("Hi /sec", true), ["slash:secret"]);
+  assert.deepStrictEqual(menuFor("/sec", false), []);
+});

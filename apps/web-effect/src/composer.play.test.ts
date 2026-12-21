@@ -3165,6 +3165,57 @@ it.effect(
 );
 
 it.effect(
+  "/secret adds a key from a dialog where it was typed, saved out of chat, as apps/web (#60929)",
+  () => {
+    const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;
+    return Effect.gen(function* () {
+      const calls = yield* Ref.make<ReadonlyArray<ThreadApi.ThreadApiCall>>([]);
+      yield* Effect.gen(function* () {
+        const play = yield* HtmlPlay.make(HostedComposer, {
+          ...threadComposerProps,
+          previewFiles: {
+            threadId: ThreadId.make("thread-1"),
+            offered: false,
+            operate: true,
+            ready: true,
+          },
+          storesPastedSecrets: true,
+        });
+        // Not only at the start: the key goes where `/secret` was typed.
+        yield* play.mounted(MountPromptEditor, edited("Use /sec"));
+        yield* play.click(HtmlLocator.role("option", { name: /\/secret/ }));
+        yield* play.expect(HtmlLocator.role("dialog", { name: "Add a secret" })).toExist();
+        yield* expectDraft(play, "Use ");
+        const add = HtmlLocator.role("button", { name: "Add to message" });
+        yield* play.expect(add).toBeDisabled();
+        // A pasted `NAME=value` line names the key, and saves only the value.
+        yield* play.type(HtmlLocator.label("Value"), `OPENROUTER_API_KEY=${key}`);
+        yield* play.expect(HtmlLocator.label("Name")).toHaveValue("OPENROUTER_API_KEY");
+        yield* play.click(add);
+        yield* play.expect(HtmlLocator.role("dialog", { name: "Add a secret" })).toBeAbsent();
+        yield* expectDraft(
+          play,
+          `Use OPENROUTER_API_KEY (saved in \`/state/secrets/files/${"1".padStart(32, "0")}\`; read it inside commands and never print it) `,
+        );
+        assert.deepStrictEqual(yield* Ref.get(calls), [
+          { _tag: "storePastedSecret", threadId: ThreadId.make("thread-1") },
+        ]);
+      }).pipe(
+        Effect.provide(
+          LayersFixtures.makeTestWith(
+            { url: "/threads/thread-1" },
+            Layer.mergeAll(
+              ComposerApiFixtures.makeMemory({}),
+              ThreadApiFixtures.makeMemory({ calls }),
+            ),
+          ),
+        ),
+      );
+    });
+  },
+);
+
+it.effect(
   "Secure key stores a pasted key and puts only its file reference in the draft, as apps/web",
   () => {
     const key = `sk-or-v1-${"0123456789abcdef".repeat(4)}`;

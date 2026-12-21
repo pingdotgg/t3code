@@ -121,7 +121,7 @@ export type ComposerMenuItem =
       readonly id: string;
       readonly label: string;
       readonly description: string;
-      readonly command: "model" | "clear" | "side" | "btw" | "fork";
+      readonly command: "model" | "secret" | "clear" | "side" | "btw" | "fork";
     }
   | {
       readonly kind: "thread";
@@ -318,6 +318,8 @@ interface MenuContext {
   readonly freshContextAvailable: boolean;
   /** `/fork` can fork the thread's last completed reply. */
   readonly forkAvailable: boolean;
+  /** `/secret` can add a key kept out of chat, anywhere in the message (apps/web). */
+  readonly secretAvailable?: boolean | undefined;
   /** The provider's `/compact` can run: an idle thread and a prompt with only the command. */
   readonly compactAvailable: boolean;
   /** shared isTriggerAtPromptStart: sending trims, so a `/` after only whitespace starts it. */
@@ -418,6 +420,17 @@ export function buildMenuItems(
       description: resolve(msg("Switch response model for this thread")),
       command: "model",
     },
+    ...(context.secretAvailable === true
+      ? [
+          {
+            kind: "builtin" as const,
+            id: "slash:secret",
+            label: "/secret",
+            description: resolve(msg("Add a key or password, kept out of chat")),
+            command: "secret" as const,
+          },
+        ]
+      : []),
     ...(context.sideChatAvailable && atStart
       ? [
           {

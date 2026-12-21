@@ -1,5 +1,5 @@
 import {
-  detectPastedSecret,
+  pastedSecretNameProblem,
   secretRequestPrivacyNote,
 } from "@t3tools/client-runtime/secret-request";
 import * as Redacted from "effect/Redacted";
@@ -13,8 +13,6 @@ import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { Button, Input, LucideIcon, Popover } from "../../ui/index.ts";
 import { PendingKey } from "./pendingKeys.ts";
-
-const KEY_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 export const PastedSecretChipEvents = UiSchema.TaggedEnum({
   Removed: {},
@@ -222,8 +220,4 @@ export const PastedSecretChip = Html.component({
 const canRename = (
   props: { readonly item: PendingKey; readonly takenNames: ReadonlyArray<string> },
   name: string,
-) =>
-  name !== props.item.name &&
-  KEY_NAME.test(name) &&
-  !detectPastedSecret(name) &&
-  !props.takenNames.includes(name);
+) => name !== props.item.name && pastedSecretNameProblem(name, props.takenNames) === null;
