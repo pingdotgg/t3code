@@ -109,6 +109,13 @@ export function ExternalFilePreview(props: {
   );
 }
 
+/** What a card suggests for a file this app cannot draw. Android has no Safari. */
+export function openElsewhereHint(resolve: MessageResolver): string {
+  return Platform.OS === "android"
+    ? resolve(msg("Open it in your browser or share it to another app."))
+    : resolve(msg("Open it in Safari or share it to another app."));
+}
+
 const SYSTEM_VIEWER_MAX_BYTES = 50 * 1024 * 1024;
 
 /**
