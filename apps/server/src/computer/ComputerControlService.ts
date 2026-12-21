@@ -3208,9 +3208,10 @@ const make = Effect.fn("ComputerControlService.make")(function* (
           }
         };
 
-        // The driver waits up to 300 ms after each input to report new windows; only the batch's
-        // last action needs that, and the agent adds its own waits.
-        const settle = i < options.actions.length - 1 ? { post_action_wait: "none" } : {};
+        // The macOS driver waits up to 300 ms after each input to report new windows; only the
+        // batch's last action needs that. Linux and Windows drivers reject the argument.
+        const noWait = platform === "darwin" ? { post_action_wait: "none" } : {};
+        const settle = i < options.actions.length - 1 ? noWait : {};
         const stepResult = yield* withDriverClient(
           async (client, signal) => {
             switch (action.kind) {
@@ -3244,7 +3245,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
               case "type": {
                 if (resolvedRefPayload !== undefined) {
                   const focusClick = await client.callTool("click", {
-                    post_action_wait: "none",
+                    ...noWait,
                     target: targetPayload,
                     ...resolvedRefPayload,
                     delivery_mode: deliveryMode,
@@ -3257,7 +3258,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                 }
                 if (action.clear === true) {
                   const selectAll = await client.callTool("hotkey", {
-                    post_action_wait: "none",
+                    ...noWait,
                     target: targetPayload,
                     keys: [platform === "darwin" ? "cmd" : "ctrl", "a"],
                     delivery_mode: deliveryMode,
@@ -3265,7 +3266,7 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                   if (selectAll.isError) return selectAll;
                 }
                 const typed = await client.callTool("type_text", {
-                  ...(action.submit === true ? { post_action_wait: "none" } : settle),
+                  ...(action.submit === true ? noWait : settle),
                   target: targetPayload,
                   text: action.text,
                   delivery_mode: deliveryMode,
