@@ -7815,12 +7815,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const publishRootTerminal = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
-          failedAt: DateTime.Utc,
         ) {
           let current = event;
           if (event.status === "failed" && context.latestProviderFailure?.needsQuotaCheck) {
             // A stalled 429 alone is inconclusive. Use the latest allowance after the account read.
-            const limit = activeCodexUsageLimit(yield* Ref.get(rateLimitSnapshot), failedAt);
+            const limit = activeCodexUsageLimit(
+              yield* Ref.get(rateLimitSnapshot),
+              yield* DateTime.now,
+            );
             current = {
               ...event,
               failure: limit
@@ -7839,7 +7841,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ...event.failure,
                 resetAt:
                   event.failure.resetAt ??
-                  failureResetAt(event.failure, yield* Ref.get(rateLimitSnapshot), failedAt),
+                  failureResetAt(
+                    event.failure,
+                    yield* Ref.get(rateLimitSnapshot),
+                    yield* DateTime.now,
+                  ),
               },
             };
           }
@@ -7866,21 +7872,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         const emitRootTerminal = Effect.fnUntraced(function* (
           context: ActiveCodexTurnContext,
           event: CodexRootTerminalEvent,
-          completedAt?: DateTime.Utc,
         ) {
-          const failedAt = completedAt ?? (yield* DateTime.now);
           let awaitsReset = false;
           if (event.status === "failed" && context.latestProviderFailure?.needsQuotaCheck) {
-            const limit = activeCodexUsageLimit(yield* Ref.get(rateLimitSnapshot), failedAt);
+            const limit = activeCodexUsageLimit(
+              yield* Ref.get(rateLimitSnapshot),
+              yield* DateTime.now,
+            );
             awaitsReset = limit?.resetAt == null;
           } else if (event.status === "failed" && event.failure.class === "usage_limit") {
             // The account read only reports the ordinary allowance, never a sharing cap's reset.
             awaitsReset =
               event.failure.resetAt == null &&
               !classifyCodexManagedError(event.failure.code)?.usageLimit &&
-              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), failedAt) === null;
+              codexUsageLimitResetAt(yield* Ref.get(rateLimitSnapshot), yield* DateTime.now) ===
+                null;
           }
-          if (!awaitsReset) yield* publishRootTerminal(context, event, failedAt);
+          if (!awaitsReset) yield* publishRootTerminal(context, event);
           const continued = continuedRuns.get(context.providerTurnId) ?? [context];
           if (event.status !== "completed") {
             yield* Ref.update(
@@ -7902,9 +7910,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           if (awaitsReset) {
             yield* readUsageLimitReset.pipe(
               Effect.andThen(
-                turnTerminalizationPermit.withPermits(1)(
-                  publishRootTerminal(context, event, failedAt),
-                ),
+                turnTerminalizationPermit.withPermits(1)(publishRootTerminal(context, event)),
               ),
               Effect.forkIn(scope, { startImmediately: true }),
             );
@@ -7930,11 +7936,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             // Failed roots leave native children working and must settle without them.
             // Interrupted roots wait for descendants because Stop interrupts the whole lineage.
             if (event.status === "failed" && hasActiveDescendants) {
-              yield* emitRootTerminal(
-                input.context,
-                { ...event, childTurnsContinue: true },
-                input.completedAt,
-              );
+              yield* emitRootTerminal(input.context, { ...event, childTurnsContinue: true });
               return;
             }
             if (event.status !== "completed" && hasActiveDescendants) {
@@ -7984,7 +7986,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               );
               return;
             }
-            yield* emitRootTerminal(input.context, event, input.completedAt);
+            yield* emitRootTerminal(input.context, event);
           },
         );
 
