@@ -30,6 +30,7 @@ export type McpServerNoteTone = "ready" | "muted" | "warning" | "error";
 export interface McpServerNote {
   readonly kind: McpServerNoteKind;
   readonly tone: McpServerNoteTone;
+  readonly unreachableReason?: McpGatewayServer["unreachableReason"];
 }
 
 export interface GroupedMcpServers {
@@ -113,7 +114,7 @@ export function mcpServerNote(
     case "labs-off":
     default:
       if (server.signIn === "unreachable") {
-        return { kind: "unreachable", tone: "error" };
+        return { kind: "unreachable", tone: "error", unreachableReason: server.unreachableReason };
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0
@@ -334,6 +335,14 @@ export function mcpServerNoteCopy(
         ),
       };
     case "unreachable":
+      if (note.unreachableReason === "untrusted-certificate") {
+        return {
+          label: msg({ context: "MCP server status" })`Untrusted certificate`,
+          detail: msg(
+            "T3 Code couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the T3 Code server.",
+          ),
+        };
+      }
       return {
         label: msg({ context: "MCP server did not answer" })`Unreachable`,
         detail: msg("Couldn't reach it to check for a sign-in."),
