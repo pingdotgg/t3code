@@ -306,6 +306,38 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "boom at /Users/dev/My Scripts/t.pl line 3.",
+      "/Users/dev/My Scripts/t.pl",
+      "/Users/dev/My Scripts/t.pl:3",
+    ],
+    [
+      "bad at /Users/dev/My Scripts/lib/Foo.pm line 3.",
+      "/Users/dev/My Scripts/lib/Foo.pm",
+      "/Users/dev/My Scripts/lib/Foo.pm:3",
+    ],
+    [
+      "\tFoo::f() called at /Users/dev/My Scripts/c.pl line 3",
+      "/Users/dev/My Scripts/c.pl",
+      "/Users/dev/My Scripts/c.pl:3",
+    ],
+    [
+      'syntax error at /Users/dev/My Scripts/s.pl line 1, near "= ;"',
+      "/Users/dev/My Scripts/s.pl",
+      "/Users/dev/My Scripts/s.pl:1",
+    ],
+    ["Died at C:\\My Scripts\\t.pl line 3.", "C:\\My Scripts\\t.pl", "C:\\My Scripts\\t.pl:3"],
+  ])(
+    "opens the spaced absolute script of the Perl diagnostic %j at its line",
+    (line, path, text) => {
+      const start = line.indexOf(path);
+      expect(extractTerminalLinks(line)).toEqual([
+        { kind: "path", text, start, end: start + path.length },
+      ]);
+    },
+  );
+
+  it.each([
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
     ["  in sub at at t.raku line 1", "t.raku", "t.raku:1"],
