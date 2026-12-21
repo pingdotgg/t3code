@@ -9,19 +9,20 @@ export function TimelineSystemDivider(props: {
   readonly label: string;
   readonly detail?: ReactNode | null;
   readonly centerDetail?: boolean;
-  readonly tone?: "neutral" | "danger";
+  readonly tone?: "neutral" | "warning" | "danger";
   readonly icon?: LucideIcon;
   readonly actionLabel?: string;
   readonly onAction?: () => void;
 }) {
   const Icon = props.icon;
   const danger = props.tone === "danger";
+  const warning = props.tone === "warning";
   // The slot stays without an icon so the text lines up with the work rows.
   const icon = (
     <span
       className={cn(
         "flex size-4 items-center justify-center",
-        danger ? "text-destructive" : "text-icon-muted",
+        danger ? "text-destructive" : warning ? "text-warning-foreground" : "text-icon-muted",
       )}
     >
       {Icon ? <Icon aria-hidden className="block size-4 shrink-0 stroke-2" /> : null}
@@ -34,7 +35,8 @@ export function TimelineSystemDivider(props: {
         "flex min-w-0 flex-wrap gap-1.5",
         props.centerDetail ? "items-center" : "items-baseline",
         danger && "text-destructive",
-        props.onAction && !danger && "group-hover/timeline-row:text-foreground",
+        warning && "text-warning-foreground",
+        props.onAction && !danger && !warning && "group-hover/timeline-row:text-foreground",
       )}
     >
       <span className="max-w-full shrink-0">{props.label}</span>

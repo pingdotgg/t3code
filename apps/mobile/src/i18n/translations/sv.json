@@ -3795,6 +3795,7 @@
   "ff8499f923b0d7d6": "Tråd flyttad från",
   "f58539dda26ef3a3": "Tråd flyttad",
   "bec2ae5558e973aa": "från en annan dator",
+  "1774fcfbe8217d12": "Kontextöverlämning vid skickning",
   "50f167ba2a9765f4": "Kontextöverlämning",
   "5ba1a795e4ccbb92": "Det gick inte att flytta tråden.",
   "f3ea92a83471df49": "Tråden flyttas med sin konversation och sin kod, inklusive commits som du inte har pushat och ändringar som inte är committade. Den här kopian blir skrivskyddad.",
@@ -10166,6 +10167,12 @@
   "e30ed48a0b98a0ca": ["Försöker igen om ", ["delay"], " ms."],
   "6a566abbb26c0730": ["Försöker igen om ", ["delay"], " s."],
   "dd4c9171aa1932db": "Kontext överlämnad",
+  "e98c3b464d30333a": "Kontext överlämnad med ditt nästa meddelande",
+  "add19ffc918365c4": "Lämnar över kontext…",
+  "13c4f88f634c45f4": [
+    "Kontext inte levererad än · följer med ditt nästa meddelande till ",
+    ["provider"]
+  ],
   "93518930036bf744": "Tråden forkades",
   "680804065f42e3a9": "Tråden skapades",
   "804788512db53b4b": ["Länka ", ["target"]],
@@ -12901,7 +12908,6 @@
   "980ec2f26bf88a09": "Försök kopiera kontexten igen.",
   "0cd2f28e806054ac": "Kopiera färdighet",
   "173bb3a942561a0e": "Ny session",
-  "e068ab7312d3a55a": "Kontextöverlämning väntar",
   "0eacc25529bfcee6": "Läser in överhoppad aktivitet…",
   "b305d7ec9afe74c5": "Läs in överhoppad aktivitet",
   "ded43a280aed9f20": "Öppna tråd",

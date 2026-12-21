@@ -3822,6 +3822,7 @@
   "ff8499f923b0d7d6": "Hilo movido desde",
   "f58539dda26ef3a3": "Hilo movido",
   "bec2ae5558e973aa": "desde otra máquina",
+  "1774fcfbe8217d12": "Traspaso de contexto al enviar",
   "50f167ba2a9765f4": "Traspaso de contexto",
   "5ba1a795e4ccbb92": "No se pudo mover el hilo.",
   "f3ea92a83471df49": "El hilo se mueve con su conversación y su código, incluidos los commits que no has enviado y los cambios sin confirmar. Esta copia pasa a ser de solo lectura.",
@@ -10237,6 +10238,12 @@
   "e30ed48a0b98a0ca": ["Reintentando en ", ["delay"], " ms."],
   "6a566abbb26c0730": ["Reintentando en ", ["delay"], " s."],
   "dd4c9171aa1932db": "Contexto traspasado",
+  "e98c3b464d30333a": "Contexto traspasado con tu siguiente mensaje",
+  "add19ffc918365c4": "Traspasando contexto…",
+  "13c4f88f634c45f4": [
+    "Contexto aún no entregado · se envía con tu siguiente mensaje a ",
+    ["provider"]
+  ],
   "93518930036bf744": "Hilo bifurcado",
   "680804065f42e3a9": "Hilo creado",
   "804788512db53b4b": ["Vincular ", ["target"]],
@@ -13020,7 +13027,6 @@
   "980ec2f26bf88a09": "Prueba a copiar este contexto de nuevo.",
   "0cd2f28e806054ac": "Copiar skill",
   "173bb3a942561a0e": "Sesión nueva",
-  "e068ab7312d3a55a": "Traspaso de contexto pendiente",
   "0eacc25529bfcee6": "Cargando actividad omitida…",
   "b305d7ec9afe74c5": "Cargar actividad omitida",
   "ded43a280aed9f20": "Abrir hilo",

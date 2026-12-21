@@ -2,7 +2,8 @@ import * as Dialog from "../../components/ui/Dialog";
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  resolveHandoffEndpoints,
+  makeContextHandoffRowAtom,
+  type ContextHandoffPresentation,
   resolveModelSwitchLabel,
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
@@ -20,8 +21,7 @@ import type {
   ProviderInstanceId,
   ServerProvider,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
-import { useGT } from "gt-react-native";
+import { useGT, useMessages } from "gt-react-native";
 import { useMemo } from "react";
 import { Pressable, View, type ColorValue } from "react-native";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -31,28 +31,12 @@ import { environmentThreadDetails } from "../../state/threads";
 import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEnvironments } from "../../state/environments";
 import { serverEnvironment } from "../../state/server";
-import { ThreadContextDivider } from "./thread-context-divider";
+import { dividerIconTint, ThreadContextDivider } from "./thread-context-divider";
 
 type HandoffProvider = ServerProvider & {
   readonly driverKind: ServerProvider["driver"];
   readonly acpRegistryAgentId: string | undefined;
 };
-
-function handoffEndpointsAtom(
-  environmentId: EnvironmentId,
-  { item, sourceThreadId }: OrchestrationV2ProjectedTurnItem,
-) {
-  let previous: ReturnType<typeof resolveHandoffEndpoints> | null = null;
-  const ref = scopeThreadRef(environmentId, sourceThreadId);
-  return Atom.make((get) => {
-    if (item.type !== "handoff") return null;
-    const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
-    const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
-    // Run activity changes frequently; only endpoint changes affect this row.
-    if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
-    return previous;
-  });
-}
 
 /**
  * Where a thread that moved from another machine picks up; what is above it happened there.
@@ -125,23 +109,29 @@ export function ThreadHandoffRow(props: {
   iconColor: ColorValue;
   surfaceColor: string;
 }) {
-  const gt = useGT();
-  const { item } = props.projectedItem;
-  const endpointsAtom = useMemo(
-    () => handoffEndpointsAtom(props.environmentId, props.projectedItem),
-    [props.environmentId, props.projectedItem],
+  const m = useMessages();
+  const { item, sourceThreadId } = props.projectedItem;
+  const rowAtom = useMemo(
+    () =>
+      makeContextHandoffRowAtom({
+        item,
+        thread: environmentThreadDetails.quietThreadAtom(
+          scopeThreadRef(props.environmentId, sourceThreadId),
+        ),
+        providers: serverEnvironment.providersValueAtom(props.environmentId),
+      }),
+    [props.environmentId, sourceThreadId, item],
   );
-  const endpoints = useAtomValue(endpointsAtom);
-  if (item.type !== "handoff" || endpoints === null) return null;
-  const color = item.status === "failed" ? "#e11d48" : props.iconColor;
+  const row = useAtomValue(rowAtom);
+  if (row === null) return null;
   return (
     <ThreadHandoffDivider
       environmentId={props.environmentId}
-      endpoints={endpoints}
-      iconColor={color}
+      endpoints={row.endpoints}
+      iconColor={props.iconColor}
       surfaceColor={props.surfaceColor}
-      label={gt`Context handoff`}
-      failed={item.status === "failed"}
+      label={m(row.label)}
+      tone={row.tone}
     />
   );
 }
@@ -152,7 +142,7 @@ export function ThreadHandoffDivider(props: {
   iconColor: ColorValue;
   surfaceColor: string;
   label: string;
-  failed?: boolean;
+  tone?: ContextHandoffPresentation["tone"];
 }) {
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
@@ -178,7 +168,7 @@ export function ThreadHandoffDivider(props: {
       label={props.label}
       icon="arrow.left.arrow.right"
       iconColor={props.iconColor}
-      failed={props.failed}
+      tone={props.tone ?? "neutral"}
     >
       <View className="flex-row flex-wrap items-center justify-center gap-1.5">
         {endpoints.from.map((endpoint, index) => (
@@ -195,7 +185,11 @@ export function ThreadHandoffDivider(props: {
           </View>
         ))}
         {endpoints.from.length > 0 ? (
-          <SymbolView name="arrow.right" size={12} tintColor={props.iconColor} />
+          <SymbolView
+            name="arrow.right"
+            size={12}
+            {...dividerIconTint(props.tone, props.iconColor)}
+          />
         ) : null}
         <HandoffEndpoint {...endpoints.to} {...endpointProps} />
       </View>

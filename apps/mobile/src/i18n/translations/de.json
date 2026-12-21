@@ -3800,6 +3800,7 @@
   "ff8499f923b0d7d6": "Thread verschoben von",
   "f58539dda26ef3a3": "Thread verschoben",
   "bec2ae5558e973aa": "von einem anderen Rechner",
+  "1774fcfbe8217d12": "Kontextübergabe beim Senden",
   "50f167ba2a9765f4": "Kontextübergabe",
   "5ba1a795e4ccbb92": "Der Thread konnte nicht verschoben werden.",
   "f3ea92a83471df49": "Der Thread zieht mit seiner Unterhaltung und seinem Code um, einschließlich nicht gepushter Commits und nicht committeter Änderungen. Diese Kopie wird schreibgeschützt.",
@@ -10275,6 +10276,12 @@
   "e30ed48a0b98a0ca": ["Neuer Versuch in ", ["delay"], " ms."],
   "6a566abbb26c0730": ["Neuer Versuch in ", ["delay"], " s."],
   "dd4c9171aa1932db": "Kontext übergeben",
+  "e98c3b464d30333a": "Kontext mit deiner nächsten Nachricht übergeben",
+  "add19ffc918365c4": "Kontext wird übergeben…",
+  "13c4f88f634c45f4": [
+    "Kontext noch nicht übergeben · geht mit deiner nächsten Nachricht an ",
+    ["provider"]
+  ],
   "93518930036bf744": "Thread geforkt",
   "680804065f42e3a9": "Thread erstellt",
   "804788512db53b4b": [["target"], " verknüpfen"],
@@ -13060,7 +13067,6 @@
   "980ec2f26bf88a09": "Versuch erneut, diesen Kontext zu kopieren.",
   "0cd2f28e806054ac": "Skill kopieren",
   "173bb3a942561a0e": "Neue Sitzung",
-  "e068ab7312d3a55a": "Kontextübergabe ausstehend",
   "0eacc25529bfcee6": "Übersprungene Aktivität wird geladen…",
   "b305d7ec9afe74c5": "Übersprungene Aktivität laden",
   "ded43a280aed9f20": "Thread öffnen",

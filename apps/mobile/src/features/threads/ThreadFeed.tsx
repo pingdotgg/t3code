@@ -2669,7 +2669,7 @@ function renderFeedEntry(
         }
         iconColor={iconSubtleColor}
         active={active}
-        failed={item.status === "failed"}
+        tone={item.status === "failed" ? "danger" : "neutral"}
       />
     );
   }
@@ -5602,7 +5602,7 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
                       endpoints={props.pendingHandoff}
                       iconColor={iconSubtleColor}
                       surfaceColor={screenColor}
-                      label={gt`Context handoff pending`}
+                      label={gt`Context handoff on send`}
                     />
                   ) : null}
                   {props.statusLines?.map((line) => (

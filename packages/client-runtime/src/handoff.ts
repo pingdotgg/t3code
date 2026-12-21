@@ -1,5 +1,7 @@
 import type {
   ModelSelection,
+  OrchestrationV2ContextHandoff,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ModelSwitch,
   OrchestrationV2Run,
   OrchestrationV2TurnItem,
@@ -12,10 +14,15 @@ import {
   getModelSelectionStringOptionValue,
   getProviderOptionCurrentValue,
 } from "@t3tools/shared/model";
+import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { Atom } from "effect/reactivity";
+import { msg, type Msg } from "gt-i18n";
 
 import { isReasoningSelect } from "./modelTraits.ts";
 import { resolveModelShortName } from "./providerClients.ts";
-import type { ThreadStructure } from "./state/models.ts";
+import type { EnvironmentThreadStructure, ThreadStructure } from "./state/models.ts";
+import { resolveProviderInstanceDisplayName } from "./state/providerInstanceDisplay.ts";
+import { sameData } from "./state/sameData.ts";
 import { REASONING_EFFORT_OPTION_IDS } from "./state/threadExecution.ts";
 
 export type HandoffTimelineRun = Pick<
@@ -52,12 +59,13 @@ export function resolvePendingHandoff(
   ) {
     return null;
   }
-  // The handoff row is committed before the provider starts. Use its destination
-  // during startup so the footer does not duplicate the committed handoff.
+  // A retry reuses the destination provider thread without setting contextHandoffId again.
   const from = projection.runs.findLast(
     (run) =>
       run.status !== "rolled_back" &&
-      (run.startedAt !== null || (run.status === "starting" && run.contextHandoffId !== null)),
+      (run.startedAt !== null ||
+        (!run.freshContext &&
+          (run.status === "preparing" || run.status === "starting" || run.status === "running"))),
   )?.modelSelection;
   if (from === undefined || selection == null) return null;
   const source = providers.find((provider) => provider.instanceId === from.instanceId);
@@ -70,7 +78,7 @@ export function resolvePendingHandoff(
   return needsHandoff ? { from: [from], to: selection } : null;
 }
 
-export function resolveHandoffEndpoints(
+function resolveHandoffEndpoints(
   item: Pick<
     Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
     "runId" | "fromModelSelections" | "fromProviderInstanceIds" | "toModel" | "toProviderInstanceId"
@@ -108,6 +116,146 @@ function latestRunModelBefore(
     if (latest === undefined || run.ordinal > latest.ordinal) latest = run;
   }
   return latest?.modelSelection.model;
+}
+
+export type ContextHandoffState =
+  | "waiting"
+  | "handing_off"
+  | "delivered"
+  | "delivered_later"
+  | "not_delivered"
+  | "failed";
+
+export interface ContextHandoffPresentation {
+  readonly state: ContextHandoffState;
+  readonly tone: "neutral" | "warning" | "danger";
+  /** A marked message; a client resolves it with `m()`/`useMessages()`. */
+  readonly label: string | Msg;
+}
+
+type ContextHandoffDelivery = NonNullable<OrchestrationV2ContextHandoff["delivery"]>;
+
+function runEndedUnsuccessfully(status: OrchestrationV2Run["status"] | undefined) {
+  return status === "failed" || status === "cancelled" || status === "interrupted";
+}
+
+function resolveHandoffRun(
+  runs: ReadonlyArray<OrchestrationV2Run>,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+  item: Extract<OrchestrationV2TurnItem, { type: "handoff" }>,
+  handoff: OrchestrationV2ContextHandoff | undefined,
+) {
+  if (handoff?.delivery && handoff.delivery.status !== "pending") return undefined;
+  const runId = handoff?.delivery?.runId ?? item.runId ?? handoff?.targetRunId;
+  const target = runs.find((run) => run.id === runId);
+  if (!target || handoff?.status !== "ready" || !runEndedUnsuccessfully(target.status)) {
+    return target;
+  }
+  // ProviderTurnStartService carries refused handoffs on the same provider thread. A slash
+  // command turn defers them, so it does not carry one; delivery.runId moves only once one does.
+  let latest = target;
+  for (const run of runs) {
+    if (
+      run.ordinal > latest.ordinal &&
+      run.providerThreadId === handoff.toProviderThreadId &&
+      !run.freshContext &&
+      run.status !== "queued" &&
+      run.status !== "rolled_back" &&
+      !isSlashCommandRun(run, messages)
+    ) {
+      latest = run;
+    }
+  }
+  return latest;
+}
+
+function isSlashCommandRun(
+  run: OrchestrationV2Run,
+  messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
+) {
+  const message = messages.find((candidate) => candidate.id === run.userMessageId);
+  return message !== undefined && isSlashCommand(message);
+}
+
+export function makeContextHandoffRowAtom(input: {
+  readonly item: OrchestrationV2TurnItem;
+  readonly thread: Atom.Atom<EnvironmentThreadStructure | null>;
+  readonly providers: Atom.Atom<ReadonlyArray<ServerProvider> | null>;
+  readonly fallbackRuns?: ReadonlyArray<HandoffTimelineRun>;
+}) {
+  return Atom.make((get) => {
+    const { item } = input;
+    if (item.type !== "handoff") return null;
+    const projection = get(input.thread)?.projection;
+    const endpoints = resolveHandoffEndpoints(item, projection?.runs ?? input.fallbackRuns ?? []);
+    const provider = get(input.providers)?.find(
+      (entry) => entry.instanceId === endpoints.to.instanceId,
+    );
+    const handoff = projection?.contextHandoffs.find((entry) => entry.id === item.contextHandoffId);
+    return {
+      endpoints,
+      ...deriveContextHandoffPresentation({
+        itemStatus: item.status,
+        itemRunId: item.runId,
+        delivery: handoff?.delivery,
+        targetRun: resolveHandoffRun(
+          projection?.runs ?? [],
+          projection?.messages ?? [],
+          item,
+          handoff,
+        ),
+        targetName: provider
+          ? resolveProviderInstanceDisplayName(provider)
+          : (endpoints.to.model ?? endpoints.to.instanceId),
+      }),
+    };
+  }).pipe(Atom.withEquality(sameData));
+}
+
+/**
+ * What a handoff divider reports. Until delivery is recorded, the target run's status says whether
+ * the handoff is under way or waiting for the next message.
+ */
+export function deriveContextHandoffPresentation(input: {
+  readonly itemStatus: OrchestrationV2TurnItem["status"];
+  readonly itemRunId: OrchestrationV2TurnItem["runId"];
+  readonly delivery: Pick<ContextHandoffDelivery, "status" | "runId"> | null | undefined;
+  /** The run carrying the handoff: its own, or the later one a refusal moved it to. */
+  readonly targetRun: { readonly status: OrchestrationV2Run["status"] } | null | undefined;
+  /** The target endpoint's name, so a deferred handoff promises the provider that will carry it. */
+  readonly targetName: string;
+}): ContextHandoffPresentation {
+  if (input.itemStatus === "failed") {
+    return { state: "failed", tone: "danger", label: msg`Context handoff` };
+  }
+  const delivery = input.delivery;
+  if (delivery != null && delivery.status !== "pending") {
+    const carriedByItem =
+      delivery.runId === undefined ||
+      input.itemRunId === null ||
+      delivery.runId === input.itemRunId;
+    return carriedByItem
+      ? { state: "delivered", tone: "neutral", label: msg`Context handed off` }
+      : {
+          state: "delivered_later",
+          tone: "neutral",
+          label: msg`Context handed off with your next message`,
+        };
+  }
+  const status = input.targetRun?.status;
+  if (status === "preparing" || status === "starting" || status === "running") {
+    return { state: "handing_off", tone: "neutral", label: msg`Handing off context…` };
+  }
+  // The server carries an undelivered handoff onward once its run settles without delivering it,
+  // however far that run got.
+  return runEndedUnsuccessfully(status) ||
+    (status === "completed" && delivery?.status === "pending")
+    ? {
+        state: "not_delivered",
+        tone: "warning",
+        label: msg`Context not delivered yet · goes with your next message to ${{ provider: input.targetName }}`,
+      }
+    : { state: "waiting", tone: "neutral", label: msg`Context handoff` };
 }
 
 export interface ModelSwitchChange {

@@ -10,6 +10,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  RunId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2DomainEvent,
@@ -30,6 +31,7 @@ import {
   capProjectionCheckpointFilesForWire,
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
+  projectContextHandoffForWire,
   projectTurnItemForWire,
   projectTurnItemForDetail,
   projectDomainEventForWire,
@@ -86,6 +88,32 @@ describe("orchestration V2 wire projection", () => {
     };
     expect(JSON.stringify(projectDomainEventForWire(event))).not.toContain(item.summary);
     expect(item.summary).toBe("PRIVATE_HANDOFF_TRANSCRIPT");
+  });
+
+  it("keeps the run a handoff was delivered on", () => {
+    const runId = RunId.make("run:handoff-wire");
+    const projected = projectContextHandoffForWire({
+      id: ContextHandoffId.make("handoff:wire-run"),
+      threadId: base.threadId,
+      targetRunId: runId,
+      fromProviderThreadIds: [],
+      toProviderThreadId: ProviderThreadId.make("target"),
+      coveredRunOrdinals: { from: 1, to: 2 },
+      strategy: "delta_since_target_last_seen",
+      status: "ready",
+      summaryMessageId: null,
+      summaryText: "PRIVATE_CONTEXT",
+      delivery: {
+        nativeThreadId: "native",
+        status: "injected",
+        runId,
+        itemIds: [TurnItemId.make("item:a")],
+      },
+      createdByProviderInstanceId: null,
+      createdAt: base.updatedAt,
+      updatedAt: base.updatedAt,
+    });
+    expect(projected.delivery?.runId).toBe(runId);
   });
 
   it("keeps transcript bodies out of shell rows", () => {

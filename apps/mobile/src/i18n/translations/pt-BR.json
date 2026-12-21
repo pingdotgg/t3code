@@ -3820,6 +3820,7 @@
   "ff8499f923b0d7d6": "Thread movida de",
   "f58539dda26ef3a3": "Thread movida",
   "bec2ae5558e973aa": "de outra máquina",
+  "1774fcfbe8217d12": "Transferência de contexto ao enviar",
   "50f167ba2a9765f4": "Transferência de contexto",
   "5ba1a795e4ccbb92": "Não foi possível mover a thread.",
   "f3ea92a83471df49": "A thread é movida com a conversa e o código, incluindo commits que você não enviou e alterações não commitadas. Esta cópia passa a ser somente leitura.",
@@ -10237,6 +10238,12 @@
   "e30ed48a0b98a0ca": ["Tentando novamente em ", ["delay"], "ms."],
   "6a566abbb26c0730": ["Tentando novamente em ", ["delay"], "s."],
   "dd4c9171aa1932db": "Contexto transferido",
+  "e98c3b464d30333a": "Contexto transferido com sua próxima mensagem",
+  "add19ffc918365c4": "Transferindo contexto…",
+  "13c4f88f634c45f4": [
+    "Contexto ainda não entregue · vai com sua próxima mensagem para ",
+    ["provider"]
+  ],
   "93518930036bf744": "Thread ramificada",
   "680804065f42e3a9": "Thread criada",
   "804788512db53b4b": ["Vincular ", ["target"]],
@@ -13015,7 +13022,6 @@
   "980ec2f26bf88a09": "Tente copiar este contexto novamente.",
   "0cd2f28e806054ac": "Copiar skill",
   "173bb3a942561a0e": "Nova sessão",
-  "e068ab7312d3a55a": "Transferência de contexto pendente",
   "0eacc25529bfcee6": "Carregando atividade ignorada…",
   "b305d7ec9afe74c5": "Carregar atividade ignorada",
   "ded43a280aed9f20": "Abrir thread",

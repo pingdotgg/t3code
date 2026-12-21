@@ -203,6 +203,7 @@ import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
 import { useBarLineBeside } from "../../ui/bottomInsets.ts";
+import { PendingHandoffRow } from "./ThreadHandoffRow.tsx";
 
 // apps/mobile's composer: a 44 pt row in a pill (48 pt on phone, 62 pt / r31 on iPad split).
 const BUTTON = 44;
@@ -1821,6 +1822,19 @@ export const Composer = memo(function Composer(props: {
         onAddSecret={canAddSecret ? addSecret : null}
       />
       {recording || transcribing ? <DictationLevelPill levels={dictation.levels} /> : null}
+      {props.run &&
+      picks.selection &&
+      picks.config &&
+      !modelUnavailable &&
+      queuedEdit === null &&
+      !redirectsApproval &&
+      !(freshSession && local.offersFreshSession) ? (
+        <PendingHandoffRow
+          threadRef={props.threadRef}
+          selection={picks.selection}
+          providers={picks.config.providers}
+        />
+      ) : null}
       {props.accessory}
       {props.run?.userInput ? (
         <PendingUserInputCard

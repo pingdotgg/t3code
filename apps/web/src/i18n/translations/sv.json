@@ -5629,6 +5629,12 @@
   "499d4cb718be8538": "Användningsgränsen har nåtts",
   "257edec5a125ff6e": "Leverantörsfel",
   "dd4c9171aa1932db": "Kontext överlämnad",
+  "e98c3b464d30333a": "Kontext överlämnad med ditt nästa meddelande",
+  "add19ffc918365c4": "Lämnar över kontext…",
+  "13c4f88f634c45f4": [
+    "Kontext inte levererad än · följer med ditt nästa meddelande till ",
+    ["provider"]
+  ],
   "93518930036bf744": "Tråden forkades",
   "680804065f42e3a9": "Tråden skapades",
   "40a7e6fe2f6fce24": "Återkoppling till T3-teamet",
@@ -11176,7 +11182,7 @@
   "576dfa37e05731fb": "Öppna fork",
   "1e18736c5a0b0c8f": ["på ", ["environment"]],
   "173bb3a942561a0e": "Ny session",
-  "e068ab7312d3a55a": "Kontextöverlämning väntar",
+  "1774fcfbe8217d12": "Kontextöverlämning vid skickning",
   "50f167ba2a9765f4": "Kontextöverlämning",
   "37c5c772522019f5": [
     "Skapade tråd · ",

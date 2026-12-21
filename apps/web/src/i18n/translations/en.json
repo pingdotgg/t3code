@@ -5559,6 +5559,9 @@
   "499d4cb718be8538": "Usage limit reached",
   "257edec5a125ff6e": "Provider error",
   "dd4c9171aa1932db": "Context handed off",
+  "e98c3b464d30333a": "Context handed off with your next message",
+  "add19ffc918365c4": "Handing off context…",
+  "13c4f88f634c45f4": ["Context not delivered yet · goes with your next message to ", ["provider"]],
   "93518930036bf744": "Thread forked",
   "680804065f42e3a9": "Thread created",
   "40a7e6fe2f6fce24": "Feedback for the T3 team",
@@ -11050,7 +11053,7 @@
   "576dfa37e05731fb": "Open fork",
   "1e18736c5a0b0c8f": ["on ", ["environment"]],
   "173bb3a942561a0e": "New session",
-  "e068ab7312d3a55a": "Context handoff pending",
+  "1774fcfbe8217d12": "Context handoff on send",
   "50f167ba2a9765f4": "Context handoff",
   "37c5c772522019f5": [
     "Created thread · ",

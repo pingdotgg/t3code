@@ -688,7 +688,7 @@ export function projectContextHandoffForWire(
   handoff: OrchestrationV2ContextHandoff,
 ): OrchestrationV2ContextHandoff {
   const { history: _history, delivery, ...projected } = handoff;
-  // Clients read the delivery status to offer a rewind the server accepts; item ids stay server-side.
+  // Clients read the delivery status and the run that carried it; item ids stay server-side.
   return {
     ...projected,
     summaryText: "",
@@ -699,6 +699,7 @@ export function projectContextHandoffForWire(
             nativeThreadId: delivery.nativeThreadId,
             status: delivery.status,
             itemIds: [],
+            ...(delivery.runId === undefined ? {} : { runId: delivery.runId }),
           },
         }),
   };

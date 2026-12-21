@@ -3839,6 +3839,7 @@
   "ff8499f923b0d7d6": "Fil déplacé depuis",
   "f58539dda26ef3a3": "Fil déplacé",
   "bec2ae5558e973aa": "depuis une autre machine",
+  "1774fcfbe8217d12": "Transfert de contexte à l’envoi",
   "50f167ba2a9765f4": "Transfert de contexte",
   "5ba1a795e4ccbb92": "Impossible de déplacer le fil.",
   "f3ea92a83471df49": "Le fil est déplacé avec sa conversation et son code, y compris les commits non poussés et les modifications non commitées. Cette copie passe en lecture seule.",
@@ -10284,6 +10285,12 @@
   "e30ed48a0b98a0ca": ["Nouvelle tentative dans ", ["delay"], " ms."],
   "6a566abbb26c0730": ["Nouvelle tentative dans ", ["delay"], " s."],
   "dd4c9171aa1932db": "Contexte transféré",
+  "e98c3b464d30333a": "Contexte transféré avec votre prochain message",
+  "add19ffc918365c4": "Transfert du contexte…",
+  "13c4f88f634c45f4": [
+    "Contexte pas encore transmis · part avec votre prochain message à ",
+    ["provider"]
+  ],
   "93518930036bf744": "Fil dupliqué",
   "680804065f42e3a9": "Fil créé",
   "804788512db53b4b": ["Associer ", ["target"]],
@@ -13067,7 +13074,6 @@
   "980ec2f26bf88a09": "Essayez de copier à nouveau ce contexte.",
   "0cd2f28e806054ac": "Copier le skill",
   "173bb3a942561a0e": "Nouvelle session",
-  "e068ab7312d3a55a": "Transfert de contexte en attente",
   "0eacc25529bfcee6": "Chargement de l’activité ignorée…",
   "b305d7ec9afe74c5": "Charger l’activité ignorée",
   "ded43a280aed9f20": "Ouvrir le fil",

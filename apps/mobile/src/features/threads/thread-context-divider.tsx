@@ -5,12 +5,20 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView, type AppSymbolName } from "../../components/ui/AppSymbol";
 import { ShimmeringWorkContent } from "./thread-work-log";
 
+type DividerTone = "neutral" | "warning" | "danger";
+
+export function dividerIconTint(tone: DividerTone | undefined, fallback: ColorValue) {
+  if (tone === "danger") return { tintColorClassName: "accent-danger-foreground" };
+  if (tone === "warning") return { tintColorClassName: "accent-warning-foreground" };
+  return { tintColor: fallback };
+}
+
 export function ThreadContextDivider(props: {
   label: string;
   icon?: AppSymbolName;
   iconColor: ColorValue;
   active?: boolean;
-  failed?: boolean;
+  tone?: DividerTone;
   children?: ReactNode;
 }) {
   return (
@@ -20,7 +28,12 @@ export function ThreadContextDivider(props: {
         {/* One row, so a long label wraps beside its icon instead of under it. */}
         <View className="shrink flex-row items-center gap-1.5">
           {props.icon ? (
-            <SymbolView name={props.icon} size={12} tintColor={props.iconColor} type="monochrome" />
+            <SymbolView
+              name={props.icon}
+              size={12}
+              {...dividerIconTint(props.tone, props.iconColor)}
+              type="monochrome"
+            />
           ) : null}
           {props.active ? (
             <ShimmeringWorkContent
@@ -35,9 +48,11 @@ export function ThreadContextDivider(props: {
           ) : (
             <Text
               className={
-                props.failed
+                props.tone === "danger"
                   ? "shrink font-t3-medium text-xs text-danger-foreground"
-                  : "shrink font-t3-medium text-xs text-foreground-muted"
+                  : props.tone === "warning"
+                    ? "shrink font-t3-medium text-xs text-warning-foreground"
+                    : "shrink font-t3-medium text-xs text-foreground-muted"
               }
             >
               {props.label}

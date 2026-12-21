@@ -28,7 +28,7 @@ import * as DateTime from "effect/DateTime";
 import { TimelineRowCtx } from "./timelineRowContext";
 import { WorkLogButton, WorkLogRow } from "./WorkLog";
 import {
-  resolveHandoffEndpoints,
+  makeContextHandoffRowAtom,
   type HandoffEndpoints,
   type HandoffTimelineRun,
   resolveModelSwitchLabel,
@@ -129,11 +129,7 @@ export function V2LifecycleRow(props: {
   }
   if (item.type === "handoff") {
     return (
-      <EnvironmentHandoffRow
-        environmentId={props.environmentId}
-        endpoints={resolveHandoffEndpoints(item, props.runs)}
-        failed={item.status === "failed"}
-      />
+      <EnvironmentHandoffRow environmentId={props.environmentId} item={item} runs={props.runs} />
     );
   }
   if (item.type === "fork") {
@@ -780,14 +776,36 @@ function SubagentTimelineTooltip(
 
 function EnvironmentHandoffRow({
   environmentId,
-  ...props
+  item,
+  runs,
 }: {
   readonly environmentId: EnvironmentId;
-  readonly endpoints: HandoffEndpoints;
-  readonly failed: boolean;
+  readonly item: Extract<OrchestrationV2TurnItem, { type: "handoff" }>;
+  readonly runs: ReadonlyArray<HandoffTimelineRun>;
 }) {
-  const providers = useAtomValue(providersIgnoringCheckedAtAtom(environmentId));
-  return <HandoffRow {...props} environmentId={environmentId} providers={providers} />;
+  const m = useMessages();
+  const providersAtom = providersIgnoringCheckedAtAtom(environmentId);
+  const providers = useAtomValue(providersAtom);
+  const row = useAtomValue(
+    makeContextHandoffRowAtom({
+      item,
+      thread: environmentThreadDetails.quietThreadAtom(
+        scopeThreadRef(environmentId, item.threadId),
+      ),
+      providers: providersAtom,
+      fallbackRuns: runs,
+    }),
+  );
+  if (row === null) return null;
+  return (
+    <HandoffRow
+      environmentId={environmentId}
+      endpoints={row.endpoints}
+      providers={providers}
+      label={m(row.label)}
+      tone={row.tone}
+    />
+  );
 }
 
 /** Marks where `/clear` or an automation started a new provider session in this thread. */
@@ -821,7 +839,8 @@ export function HandoffRow(props: {
   readonly endpoints: HandoffEndpoints;
   readonly providers: ReadonlyArray<ServerProvider>;
   readonly pending?: boolean;
-  readonly failed?: boolean;
+  readonly label?: string;
+  readonly tone?: "neutral" | "warning" | "danger";
 }) {
   const gt = useGT();
   const { from: fromEndpoints, to } = props.endpoints;
@@ -830,10 +849,10 @@ export function HandoffRow(props: {
   const entries = settings ? applyProviderInstanceSettings(derived, settings, null) : derived;
   return (
     <TimelineSystemDivider
-      label={props.pending ? gt`Context handoff pending` : gt`Context handoff`}
+      label={props.label ?? (props.pending ? gt`Context handoff on send` : gt`Context handoff`)}
       icon={ArrowRightLeftIcon}
       centerDetail
-      tone={props.failed ? "danger" : "neutral"}
+      tone={props.tone ?? "neutral"}
       detail={
         <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">
           {fromEndpoints.map((endpoint, index) => (

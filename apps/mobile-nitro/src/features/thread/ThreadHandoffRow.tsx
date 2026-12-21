@@ -1,8 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  resolveHandoffEndpoints,
+  makeContextHandoffRowAtom,
+  type ContextHandoffPresentation,
   resolveModelSwitchLabel,
+  resolvePendingHandoff,
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -13,13 +15,14 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   type EnvironmentId,
+  type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2ProjectedTurnItem,
   type ProviderInstanceId,
   resolveEnvironmentMachineKind,
+  type ScopedThreadRef,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { type ReactNode, useMemo } from "react";
 import { Text, View } from "nitro-ui-renderer";
@@ -40,21 +43,6 @@ type HandoffProvider = ServerProvider & {
   readonly driverKind: ServerProvider["driver"];
   readonly acpRegistryAgentId: string | undefined;
 };
-
-function handoffEndpointsAtom(
-  environmentId: EnvironmentId,
-  { item, sourceThreadId }: OrchestrationV2ProjectedTurnItem,
-) {
-  let previous: ReturnType<typeof resolveHandoffEndpoints> | null = null;
-  const ref = scopeThreadRef(environmentId, sourceThreadId);
-  return Atom.make((get) => {
-    if (item.type !== "handoff") return null;
-    const projection = get(environmentThreadDetails.threadAtom(ref))?.projection;
-    const next = resolveHandoffEndpoints(item, projection?.runs ?? []);
-    if (JSON.stringify(next) !== JSON.stringify(previous)) previous = next;
-    return previous;
-  });
-}
 
 const DIVIDER_LABEL = { flexShrink: 1 } as const;
 
@@ -84,12 +72,11 @@ export function ContextDividerLabel(props: {
 export function ThreadContextDivider(props: {
   readonly label: string;
   readonly icon?: string;
-  readonly failed?: boolean;
+  readonly color?: string | undefined;
   readonly active?: boolean;
   readonly children?: ReactNode;
 }) {
   const theme = useTheme();
-  const color = props.failed ? theme.danger : theme.muted;
   return (
     <View
       layout={{
@@ -103,9 +90,13 @@ export function ThreadContextDivider(props: {
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
         <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
         {props.icon === undefined ? null : (
-          <Icon name={props.icon} size={12} color={theme.iconSubtle} />
+          <Icon name={props.icon} size={12} color={props.color ?? theme.iconSubtle} />
         )}
-        <ContextDividerLabel label={props.label} color={color} active={props.active === true} />
+        <ContextDividerLabel
+          label={props.label}
+          color={props.color ?? theme.muted}
+          active={props.active === true}
+        />
         <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
       </View>
       {props.children === undefined ? null : (
@@ -207,32 +198,63 @@ export function ThreadHandoffRow(props: {
   readonly projectedItem: OrchestrationV2ProjectedTurnItem;
 }) {
   const m = useMessages();
-  const { item } = props.projectedItem;
-  const endpointsAtom = useMemo(
-    () => handoffEndpointsAtom(props.environmentId, props.projectedItem),
-    [props.environmentId, props.projectedItem],
+  const { item, sourceThreadId } = props.projectedItem;
+  const rowAtom = useMemo(
+    () =>
+      makeContextHandoffRowAtom({
+        item,
+        thread: environmentThreadDetails.quietThreadAtom(
+          scopeThreadRef(props.environmentId, sourceThreadId),
+        ),
+        providers: serverEnvironment.providersValueAtom(props.environmentId),
+      }),
+    [props.environmentId, sourceThreadId, item],
   );
-  const endpoints = useAtomValue(endpointsAtom);
-  if (item.type !== "handoff" || endpoints === null) return null;
+  const row = useAtomValue(rowAtom);
+  if (row === null) return null;
   return (
     <ThreadHandoffDivider
       environmentId={props.environmentId}
-      endpoints={endpoints}
-      label={m(msg("Context handoff"))}
-      failed={item.status === "failed"}
+      endpoints={row.endpoints}
+      label={m(row.label)}
+      tone={row.tone}
     />
   );
 }
 
-export function ThreadHandoffDivider(props: {
+export function PendingHandoffRow(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly selection: ModelSelection;
+  readonly providers: ReadonlyArray<ServerProvider>;
+}) {
+  const m = useMessages();
+  const thread = useAtomValue(environmentThreadDetails.quietThreadAtom(props.threadRef));
+  const endpoints = resolvePendingHandoff(thread?.projection, props.selection, props.providers);
+  if (endpoints === null) return null;
+  return (
+    <ThreadHandoffDivider
+      environmentId={props.threadRef.environmentId}
+      endpoints={endpoints}
+      label={m(msg("Context handoff on send"))}
+    />
+  );
+}
+
+function ThreadHandoffDivider(props: {
   readonly environmentId: EnvironmentId;
   readonly endpoints: HandoffEndpoints;
   readonly label: string;
-  readonly failed?: boolean;
+  readonly tone?: ContextHandoffPresentation["tone"];
 }) {
   const theme = useTheme();
   const config = useAtomValue(serverEnvironment.configValueAtom(props.environmentId));
   const { endpoints } = props;
+  const color =
+    props.tone === "danger"
+      ? theme.danger
+      : props.tone === "warning"
+        ? theme.warningForeground
+        : undefined;
   const providers: ReadonlyArray<HandoffProvider> = (config?.providers ?? []).map((provider) => {
     const rawConfig = config?.settings.providerInstances[provider.instanceId]?.config;
     const instanceConfig =
@@ -248,11 +270,7 @@ export function ThreadHandoffDivider(props: {
     };
   });
   return (
-    <ThreadContextDivider
-      label={props.label}
-      icon="arrow.left.arrow.right"
-      failed={props.failed === true}
-    >
+    <ThreadContextDivider label={props.label} icon="arrow.left.arrow.right" color={color}>
       <View
         layout={{
           flexDirection: "row",
@@ -276,11 +294,7 @@ export function ThreadHandoffDivider(props: {
           </View>
         ))}
         {endpoints.from.length > 0 ? (
-          <Icon
-            name="arrow.right"
-            size={12}
-            color={props.failed ? theme.danger : theme.iconSubtle}
-          />
+          <Icon name="arrow.right" size={12} color={color ?? theme.iconSubtle} />
         ) : null}
         <HandoffEndpoint {...endpoints.to} providers={providers} />
       </View>

@@ -6369,6 +6369,12 @@
   "499d4cb718be8538": "Osiągnięto limit użycia",
   "257edec5a125ff6e": "Błąd dostawcy",
   "dd4c9171aa1932db": "Kontekst przekazany",
+  "e98c3b464d30333a": "Kontekst przekazany z następną wiadomością",
+  "add19ffc918365c4": "Przekazywanie kontekstu…",
+  "13c4f88f634c45f4": [
+    "Kontekst jeszcze nie dostarczony · trafi z następną wiadomością do ",
+    ["provider"]
+  ],
   "93518930036bf744": "Wątek sforkowany",
   "680804065f42e3a9": "Utworzono wątek",
   "40a7e6fe2f6fce24": "Opinia dla zespołu T3",
@@ -12237,7 +12243,7 @@
   "576dfa37e05731fb": "Otwórz fork",
   "1e18736c5a0b0c8f": ["na ", ["environment"]],
   "173bb3a942561a0e": "Nowa sesja",
-  "e068ab7312d3a55a": "Przekazanie kontekstu oczekuje",
+  "1774fcfbe8217d12": "Przekazanie kontekstu przy wysłaniu",
   "50f167ba2a9765f4": "Przekazanie kontekstu",
   "37c5c772522019f5": [
     "Utworzono wątek · ",
