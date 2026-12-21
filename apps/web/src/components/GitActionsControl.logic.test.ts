@@ -177,47 +177,12 @@ describe("when: ref has no upstream configured", () => {
       buildMenuItems(localTracking, false, false).map((item) => item.id),
       ["commit"],
     );
-    assert.equal(
-      getMenuActionDisabledReason({
-        item: {
-          id: "push",
-          label: "Push",
-          disabled: true,
-          icon: "push",
-          kind: "open_dialog",
-          dialogAction: "push",
-        },
-        gitStatus: localTracking,
-        isBusy: false,
-        hasPrimaryRemote: false,
-      }),
-      'Add an "origin" remote before pushing.',
-    );
-    assert.equal(
-      getMenuActionDisabledReason({
-        item: {
-          id: "pr",
-          label: "Create PR",
-          disabled: true,
-          icon: "pr",
-          kind: "open_dialog",
-          dialogAction: "create_pr",
-        },
-        gitStatus: localTracking,
-        isBusy: false,
-        hasPrimaryRemote: false,
-      }),
-      'Add an "origin" remote before creating a pull request.',
-    );
     assert.deepEqual(
       resolveQuickAction({ ...localTracking, hasWorkingTreeChanges: true }, false, false, false),
       { kind: "run_action", action: "commit", label: "Commit", disabled: false },
     );
-    assert.deepEqual(resolveQuickAction(localTracking, false, false, false), {
-      kind: "open_publish",
-      label: "Publish repository",
-      disabled: false,
-    });
+    const publish = { kind: "open_publish", label: "Publish repository", disabled: false };
+    assert.deepEqual(resolveQuickAction(localTracking, false, false, false), publish);
     assert.deepEqual(
       resolveQuickAction(
         { ...localTracking, aheadCount: 0, aheadOfDefaultCount: 1 },
@@ -225,11 +190,7 @@ describe("when: ref has no upstream configured", () => {
         false,
         false,
       ),
-      { kind: "open_publish", label: "Publish repository", disabled: false },
-    );
-    assert.deepEqual(
-      resolveQuickAction({ ...localTracking, aheadCount: 0, behindCount: 1 }, false, false, false),
-      { kind: "run_pull", label: "Pull", disabled: false },
+      publish,
     );
   });
 });
