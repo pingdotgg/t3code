@@ -6,6 +6,8 @@ export interface TimeParseOptions {
   readonly amTokens?: ReadonlyArray<string> | undefined;
   readonly pmTokens?: ReadonlyArray<string> | undefined;
   readonly preferredPeriod?: "am" | "pm" | undefined;
+  /** The formatter's digit glyphs for 0-9, so typed host-locale digits (e.g. "၉", "٩") parse. */
+  readonly digits?: ReadonlyArray<string> | undefined;
 }
 
 const DEFAULT_AM_TOKENS = ["am", "a"] as const;
@@ -56,15 +58,19 @@ function insertSortedTimeSlot(slots: ReadonlyArray<string>, value: string): Read
 }
 
 // Japanese and Chinese IMEs type full-width digits and separators.
-function normalizeFullWidth(text: string): string {
-  return text
+function normalizeDigits(text: string, digits?: ReadonlyArray<string>): string {
+  let result = text
     .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
     .replaceAll("：", ":")
     .replaceAll("．", ".");
+  digits?.forEach((glyph, value) => {
+    if (glyph !== String(value)) result = result.replaceAll(glyph, String(value));
+  });
+  return result;
 }
 
 function normalizeToken(text: string): string {
-  return normalizeFullWidth(text)
+  return normalizeDigits(text)
     .toLowerCase()
     .replace(/[\s.\u00a0\u202f]/g, "");
 }
@@ -86,7 +92,7 @@ function stripMeridiem(
   amTokens: ReadonlyArray<string>,
   pmTokens: ReadonlyArray<string>,
 ): { readonly core: string; readonly meridiem: "am" | "pm" | null } {
-  const trimmed = normalizeFullWidth(raw).trim();
+  const trimmed = raw.trim();
   const entries: ReadonlyArray<readonly [string, "am" | "pm"]> = [
     ...amTokens.map((token) => [token, "am"] as const),
     ...pmTokens.map((token) => [token, "pm"] as const),
@@ -131,7 +137,7 @@ function stripMeridiem(
  * into candidate `"HH:MM"` values ordered by likelihood.
  */
 export function parseTimeCandidates(raw: string, options: TimeParseOptions): ReadonlyArray<string> {
-  const trimmed = normalizeFullWidth(raw).trim();
+  const trimmed = normalizeDigits(raw, options.digits).trim();
   if (!trimmed) return [];
 
   const amTokens = collectPeriodTokens(options.amTokens, DEFAULT_AM_TOKENS);
@@ -188,8 +194,12 @@ export function parseTimeInput(raw: string, options: TimeParseOptions): string |
   return parseTimeCandidates(raw, options)[0] ?? null;
 }
 
-function squashForMatch(text: string, keepColon: boolean): string {
-  const normalized = normalizeFullWidth(text).toLowerCase();
+function squashForMatch(
+  text: string,
+  keepColon: boolean,
+  digits: ReadonlyArray<string> | undefined,
+): string {
+  const normalized = normalizeDigits(text, digits).toLowerCase();
   if (keepColon) {
     return normalized.replaceAll(".", ":").replace(/[\s\u00a0\u202f]/g, "");
   }
@@ -223,7 +233,7 @@ export function filterTimeOptions(params: {
   }
 
   const hasSeparator = /[:.：．]/.test(query);
-  const squashedQuery = squashForMatch(query, hasSeparator);
+  const squashedQuery = squashForMatch(query, hasSeparator, parseOptions.digits);
   const hasDigits = /\d/.test(squashedQuery);
 
   const periodPrefixes = [...(parseOptions.amTokens ?? []), ...(parseOptions.pmTokens ?? [])]
@@ -233,9 +243,9 @@ export function filterTimeOptions(params: {
 
   const matches = slots.filter((slot) => {
     const formatted = formatSlot(slot);
-    const squashedLabel = squashForMatch(formatted, hasSeparator);
+    const squashedLabel = squashForMatch(formatted, hasSeparator, parseOptions.digits);
     const squashedLabelNoPrefix = stripLeadingPeriodPrefix(squashedLabel, periodPrefixes);
-    const squashedRaw = squashForMatch(slot, hasSeparator);
+    const squashedRaw = squashForMatch(slot, hasSeparator, parseOptions.digits);
     const squashedRawNoLeadingZero = squashedRaw.startsWith("0")
       ? squashedRaw.slice(1)
       : squashedRaw;
