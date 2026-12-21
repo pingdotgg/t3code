@@ -278,11 +278,21 @@ function* gitConfigLines(configText: string) {
   if (pending.length > 0 && !quoted) yield pending;
 }
 
+// Mirrors Git's parse_value: unquoted whitespace is dropped at the edges and written as one
+// space per character between other characters, which includes `""` and escapes.
 function parseGitConfigValue(raw: string): string {
   let out = "";
+  let pendingSpaces = 0;
   let quoted = false;
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
+    if (!quoted && GIT_WHITESPACE.has(char)) {
+      if (out.length > 0) pendingSpaces += 1;
+      continue;
+    }
+    if (!quoted && (char === "#" || char === ";")) break;
+    out += " ".repeat(pendingSpaces);
+    pendingSpaces = 0;
     if (char === "\\" && index + 1 < raw.length) {
       const escape = raw[index + 1]!;
       out += escape === "t" ? "\t" : escape === "n" ? "\n" : escape === "b" ? "\b" : escape;
@@ -293,27 +303,26 @@ function parseGitConfigValue(raw: string): string {
       quoted = !quoted;
       continue;
     }
-    if (!quoted && (char === "#" || char === ";")) break;
     out += char;
   }
-  return trimGitWhitespace(out);
+  return out;
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
-function trimGitWhitespace(value: string, side: "both" | "start" = "both"): string {
+// Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
+function trimGitWhitespaceStart(value: string): string {
   let start = 0;
-  let end = value.length;
-  while (start < end && GIT_WHITESPACE.has(value[start]!)) start += 1;
-  if (side === "start") return value.slice(start);
-  while (end > start && GIT_WHITESPACE.has(value[end - 1]!)) end -= 1;
-  return value.slice(start, end);
+  while (start < value.length && GIT_WHITESPACE.has(value[start]!)) start += 1;
+  return value.slice(start);
 }
 
 const GIT_WHITESPACE = new Set([" ", "\t", "\n", "\r", "\f", "\v"]);
 
 function isTrueGitConfigValue(value: string): boolean {
   if (value === "true" || value === "yes" || value === "on") return true;
-  const numeric = /^([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(value);
+  const numeric = /^([+-]?)(0x[0-9a-f]+|0[0-7]*|[1-9][0-9]*)([kmg]?)$/.exec(
+    trimGitWhitespaceStart(value),
+  );
   if (numeric === null) return false;
   const digits = numeric[2]!;
   const magnitude = digits.startsWith("0x")
@@ -350,14 +359,14 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
   let section: string | null = null;
   const fetchUrls = new Map<string, string>();
   for (const rawLine of gitConfigLines(configText)) {
-    let line = trimGitWhitespace(rawLine, "start");
+    let line = trimGitWhitespaceStart(rawLine);
     if (line.length === 0 || line.startsWith("#") || line.startsWith(";")) continue;
     // Git preserves case in quoted remote subsections but lowercases legacy dotted ones,
     // and accepts the first setting on the section header's own line.
     const header = /^\[\s*remote(?:\s+"((?:\\.|[^"\\])+)"|\.([^\]\s]+))\s*\](.*)$/is.exec(line);
     if (header) {
       section = header[1]?.replace(/\\(.)/g, "$1") ?? header[2]?.toLowerCase() ?? null;
-      line = trimGitWhitespace(header[3]!, "start");
+      line = trimGitWhitespaceStart(header[3]!);
     } else if (line.startsWith("[")) {
       section = null;
       continue;
@@ -374,7 +383,9 @@ export function parseOriginUrlFromGitConfig(configText: string): string | null {
       if (url.length > 0) fetchUrls.set(section, url);
     }
   }
-  return fetchUrls.get("origin") ?? fetchUrls.values().next().value ?? null;
+  const url = fetchUrls.get("origin") ?? fetchUrls.values().next().value;
+  // Git keeps a whitespace-only URL, but it names no repository and would key unrelated projects alike.
+  return url === undefined || trimGitWhitespaceStart(url).length === 0 ? null : url;
 }
 
 // Lowercasing a query that ends in Σ yields final ς, while the longer ref name keeps σ.
