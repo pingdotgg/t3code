@@ -109,6 +109,8 @@ function selectedSettingsRowId(detail: SelectedSplitDetail | null): string | nul
     case "ScheduledTasks":
     case "ScheduledTask":
       return "scheduled-tasks";
+    case "Tools":
+      return "tools";
     case "HomeWidgets":
       return "home-widgets";
     case "Projects":
@@ -158,6 +160,7 @@ function settingsSections(input: {
   readonly accountLoaded: boolean;
   readonly noServerTargets: boolean;
   readonly hasAgentFeedback: boolean;
+  readonly hasToolsSettings: boolean;
   readonly m: MessageResolver;
 }): ReadonlyArray<SettingsListSection> {
   const m = input.m;
@@ -394,6 +397,9 @@ function settingsSections(input: {
             msg({ context: "settings search keyword" })`default permissions`,
             msg({ context: "settings search keyword" })`response streaming`,
             msg({ context: "settings search keyword" })`browser access`,
+            msg({ context: "settings search keyword" })`suggest next prompt`,
+            msg({ context: "settings search keyword" })`tab complete`,
+            msg({ context: "settings search keyword" })`autocomplete`,
             msg({ context: "settings search keyword" })`auto-settle`,
           ],
           open: serverPage("threads"),
@@ -411,6 +417,26 @@ function settingsSections(input: {
           ],
           open: openPage("ScheduledTasks"),
         },
+        ...(input.hasToolsSettings
+          ? [
+              {
+                id: "tools",
+                icon: "wrench.and.screwdriver",
+                title: m(msg("Tools")),
+                disabled: noServer,
+                terms: [
+                  "mcp",
+                  msg({ context: "settings search keyword" })`MCP servers`,
+                  msg({ context: "settings search keyword" })`sign in`,
+                  msg({ context: "settings search keyword" })`sign out`,
+                  "oauth",
+                  msg({ context: "settings search keyword" })`gateway`,
+                  msg({ context: "settings search keyword" })`connector`,
+                ],
+                open: openPage("Tools"),
+              },
+            ]
+          : []),
         {
           id: "home-widgets",
           icon: "square.grid.2x2",
@@ -563,7 +589,7 @@ export function SettingsScreen() {
       ? m(msg("Sign in"))
       : (account.email ?? m(msg("Signed in")));
   const environmentCount = catalog.entries.size;
-  const { noServerTargets, hasAgentFeedback } = environmentMenu;
+  const { noServerTargets, hasAgentFeedback, hasToolsSettings } = environmentMenu;
   const allSections = useMemo(
     () =>
       settingsSections({
@@ -573,6 +599,7 @@ export function SettingsScreen() {
         accountLoaded,
         noServerTargets,
         hasAgentFeedback,
+        hasToolsSettings,
         m,
       }),
     [
@@ -582,6 +609,7 @@ export function SettingsScreen() {
       accountLoaded,
       noServerTargets,
       hasAgentFeedback,
+      hasToolsSettings,
       m,
     ],
   );
