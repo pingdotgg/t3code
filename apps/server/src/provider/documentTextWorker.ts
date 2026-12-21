@@ -2075,10 +2075,13 @@ function xml(
       const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
+    // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
     if (
       extension === ".odt" &&
-      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      (node.name === "option" ||
+        node.name === "listbox" ||
+        node.name === "combobox" ||
+        node.name === "text") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
