@@ -515,6 +515,15 @@ it("maps a place in the text a renderer shows to the block reading starts from",
   expect(readAloudBlockFrom(speech, markdown.length)).toBeUndefined();
 });
 
+it("maps a word after a code block holding one very long token", () => {
+  const data = "QUFB".repeat(40_000);
+  const markdown = `Run tests.\n\n\`\`\`txt\n${data}\n\`\`\`\n\nRun tests.`;
+  const shown = `Run tests.\n${data}\nRun tests.`;
+  expect(readAloudSourceAtShown(markdown, shown, shown.lastIndexOf("Run"))).toBe(
+    markdown.lastIndexOf("Run"),
+  );
+});
+
 it("splits long replies without losing content or cutting surrogate pairs", () => {
   const text = "First sentence. " + "🙂".repeat(15) + " tail";
   const chunks = splitReadAloudText(text, 20);
