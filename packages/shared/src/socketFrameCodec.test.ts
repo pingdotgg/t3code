@@ -2,6 +2,7 @@ import { assert, describe, it } from "@effect/vitest";
 import type * as Arr from "effect/Array";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Scope from "effect/Scope";
 import * as Socket from "effect/socket/Socket";
 
@@ -85,6 +86,23 @@ describe("socketFrameCodec", () => {
       yield* Scope.close(scope, Exit.void);
       assert.strictEqual(state.closed, 1);
     }),
+  );
+
+  it.effect("can be closed while a frame that ends short of its message is decoding", () =>
+    Effect.gen(function* () {
+      const { state, decoders, onDecodeError } = makeDecoders();
+      const stalled = () => ({ ...decoders.zstd(), decode: () => new Promise<string>(() => {}) });
+      const { pull } = yield* decodeSocketFrames(
+        makeWire([[socketFrameCodecAccepted("zstd"), bytes("one")]]),
+        { zstd: stalled },
+        { onDecodeError },
+      ).reader;
+      const pulling = yield* Effect.forkChild(pull);
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(pulling);
+      assert.deepStrictEqual(state, { opened: 1, closed: 1, failed: ["zstd"] });
+      assert.strictEqual((yield* Effect.flip(pull)).reason._tag, "SocketReadError");
+    }).pipe(Effect.scoped),
   );
 
   it.effect.each([

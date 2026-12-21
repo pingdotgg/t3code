@@ -123,20 +123,32 @@ export function decodeSocketFrames(
         active === null &&
         frames.every((frame) => typeof frame === "string" && !isSocketFrameCodecAccepted(frame));
 
-      // Frames taken off the socket are decoded before an interrupt lands: a pull either leaves
-      // them unread or returns them, as the socket's own pull does.
+      // A decoder handed a frame that ends short of its message waits for bytes no later frame
+      // can bring, so a decode has to be interruptible or the socket could never be closed. The
+      // interrupt drops frames already taken off the socket, which ends the stream like any other
+      // lost frame, and the codec is not offered again in case it was the one that stalled.
+      const stopDecoding = Effect.sync(() => {
+        failure = readFailure("Socket frame decode interrupted");
+        const stopped = active;
+        active = null;
+        if (stopped === null) return;
+        options?.onDecodeError?.(stopped.codec);
+        stopped.decoder.close();
+      });
       const pullDecoded = Effect.uninterruptibleMask((restore) =>
         Effect.suspend(() =>
           failure === undefined ? restore(reader.pull) : Effect.fail(failure),
         ).pipe(
           Effect.filterOrElse(isPlainText, (frames) =>
-            Effect.tryPromise({
-              try: () => decodeBatch(frames),
-              catch: (cause) => {
-                failure = readFailure("Socket frame decode failed", cause);
-                return failure;
-              },
-            }),
+            restore(
+              Effect.tryPromise({
+                try: () => decodeBatch(frames),
+                catch: (cause) => {
+                  failure = readFailure("Socket frame decode failed", cause);
+                  return failure;
+                },
+              }),
+            ).pipe(Effect.onInterrupt(() => stopDecoding)),
           ),
         ),
       );
