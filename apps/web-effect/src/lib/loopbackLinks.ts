@@ -58,7 +58,8 @@ export class LoopbackLinkError extends Schema.TaggedError<LoopbackLinkError>()(
   { port: Schema.Number, detail: Schema.NullOr(Schema.String) },
 ) {}
 
-const openInBrowser = Effect.fn("LoopbackLinks.openInBrowser")(function* (url: string) {
+/** Opens `url` in the system browser; false when the browser blocked the new tab. */
+export const openInBrowser = Effect.fn("LoopbackLinks.openInBrowser")(function* (url: string) {
   const host = yield* Effect.serviceOption(DesktopHost.DesktopHost);
   const opened =
     host._tag === "Some"
@@ -68,54 +69,52 @@ const openInBrowser = Effect.fn("LoopbackLinks.openInBrowser")(function* (url: s
           Effect.orElseSucceed(() => true),
         )
       : false;
-  if (!opened) window.open(url, "_blank", "noopener,noreferrer");
+  return opened || window.open(url, "_blank", "noopener,noreferrer") !== null;
 });
 
 /**
  * apps/web's useOpenInSystemBrowser for a link to the environment's loopback: the desktop opens
  * it through a forward when the environment runs on another machine, and the web at the
- * environment's private address, or not at all.
+ * environment's private address, or not at all. Returns whether a tab opened.
  */
+export const openLoopbackLink = Effect.fn("LoopbackLinks.openLoopbackLink")(function* (
+  url: string,
+) {
+  const port = loopbackWebPort(url) ?? 0;
+  const rpc = yield* Effect.serviceOption(T3Rpc.T3Rpc);
+  if (rpc._tag === "None") return yield* openInBrowser(url);
+  const environmentId = yield* rpc.value.environmentId;
+  if (isElectron) {
+    const portForwards = yield* Effect.serviceOption(PortForwards.PortForwards);
+    if (portForwards._tag === "None" || !(yield* portForwards.value.forwardable(environmentId))) {
+      return yield* openInBrowser(url);
+    }
+    const forward = yield* portForwards.value
+      .forward(environmentId, port)
+      .pipe(
+        Effect.mapError((error) => new LoopbackLinkError({ port, detail: error.detail || null })),
+      );
+    return yield* openInBrowser(PortForwards.forwardedUrl(forward, url));
+  }
+  const environments = yield* Effect.serviceOption(Environments.Environments);
+  const entries =
+    environments._tag === "Some"
+      ? yield* Stream.runHead(environments.value.entries)
+      : Option.none();
+  const entry = Option.getOrUndefined(entries)?.find(
+    (candidate) => candidate.environmentId === environmentId,
+  );
+  const reachable = reachableLoopbackUrl(url, entry?.address ?? null);
+  if (reachable === null) return yield* new LoopbackLinkError({ port, detail: null });
+  return yield* openInBrowser(reachable);
+});
+
+/** {@link openLoopbackLink} for a Markdown link. */
 export class OpenLoopbackLink extends Command.Service<OpenLoopbackLink>()(
   "t3/markdown/OpenLoopbackLink",
   { args: { url: Schema.String }, error: LoopbackLinkError },
 ) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ url }: { readonly url: string }) =>
-      Effect.gen(function* () {
-        const port = loopbackWebPort(url) ?? 0;
-        const rpc = yield* Effect.serviceOption(T3Rpc.T3Rpc);
-        if (rpc._tag === "None") return yield* openInBrowser(url);
-        const environmentId = yield* rpc.value.environmentId;
-        if (isElectron) {
-          const portForwards = yield* Effect.serviceOption(PortForwards.PortForwards);
-          if (
-            portForwards._tag === "None" ||
-            !(yield* portForwards.value.forwardable(environmentId))
-          ) {
-            return yield* openInBrowser(url);
-          }
-          const forward = yield* portForwards.value
-            .forward(environmentId, port)
-            .pipe(
-              Effect.mapError(
-                (error) => new LoopbackLinkError({ port, detail: error.detail || null }),
-              ),
-            );
-          return yield* openInBrowser(PortForwards.forwardedUrl(forward, url));
-        }
-        const environments = yield* Effect.serviceOption(Environments.Environments);
-        const entries =
-          environments._tag === "Some"
-            ? yield* Stream.runHead(environments.value.entries)
-            : Option.none();
-        const entry = Option.getOrUndefined(entries)?.find(
-          (candidate) => candidate.environmentId === environmentId,
-        );
-        const reachable = reachableLoopbackUrl(url, entry?.address ?? null);
-        if (reachable === null) return yield* new LoopbackLinkError({ port, detail: null });
-        return yield* openInBrowser(reachable);
-      }),
-    ),
+    Effect.succeed(({ url }: { readonly url: string }) => Effect.asVoid(openLoopbackLink(url))),
   );
 }
