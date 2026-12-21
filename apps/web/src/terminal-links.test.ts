@@ -652,6 +652,22 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["> /w/my dir/p.py(2)<module>()", "/w/my dir/p.py", 2],
+    ["> /w/my dir/q.py(2)C()->None", "/w/my dir/q.py", 2],
+    ["  /w/my script.py(4)<module>()", "/w/my script.py", 4],
+  ])("opens the spaced script of the pdb frame %j at its line", (line, path, row) => {
+    const text = `${path}(${row})`;
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end, fallback }) => ({
+        text,
+        start,
+        end,
+        fallback: fallback?.text,
+      })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length, fallback: `${path}:${row}` }]);
+  });
+
+  it.each([
     [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
