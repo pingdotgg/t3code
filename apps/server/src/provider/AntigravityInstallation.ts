@@ -1557,11 +1557,11 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
                   }
                   return { _tag: "existing" as const, executable: inspected.executable };
                 }
-                // acquire() cannot lease a broken release, but an already-running session may hold one.
+                // acquire() cannot lease a broken release, but a running session or background quota check may hold one.
                 if (leases.has(destination)) {
                   return yield* installationError(
                     "activate",
-                    "Stop Antigravity sessions and sign-in flows before reinstalling its managed runtime.",
+                    "Stop Antigravity sessions and sign-in flows, or wait for background quota checks to finish, before reinstalling its managed runtime.",
                   );
                 }
                 // Move the damaged release aside into staging so failure can restore it.
@@ -1885,7 +1885,7 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           if (isRunning(yield* SubscriptionRef.get(state)) || leases.size > 0) {
             return yield* installationError(
               "remove",
-              "Stop Antigravity sessions and sign-in flows before removing its managed runtime.",
+              "Stop Antigravity sessions and sign-in flows, or wait for background quota checks to finish, before removing its managed runtime.",
             );
           }
           if (pendingRootRemoval) {
