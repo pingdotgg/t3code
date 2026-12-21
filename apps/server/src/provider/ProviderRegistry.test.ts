@@ -3567,6 +3567,58 @@ it.layer(
         ),
       ),
     );
+    it.effect("offers only the catalog models a gateway's complete list names (#62139)", () =>
+      Effect.gen(function* () {
+        const status = yield* checkClaudeProviderStatus(
+          defaultClaudeSettings,
+          claudeCapabilities({
+            models: [
+              {
+                value: "default",
+                resolvedModel: "claude-opus-5-5",
+                displayName: "Default",
+                description: "",
+              },
+              {
+                value: "opus",
+                resolvedModel: "claude-opus-5-5",
+                displayName: "Opus",
+                description: "",
+              },
+              {
+                value: "sonnet",
+                resolvedModel: "claude-sonnet-5",
+                displayName: "Sonnet",
+                description: "",
+              },
+              {
+                value: "haiku",
+                resolvedModel: "claude-haiku-4-5",
+                displayName: "Haiku",
+                description: "",
+              },
+              { value: "claude-haiku-5-5", displayName: "Haiku 5.5", description: "" },
+              { value: "claude-sonnet-5-5", displayName: "Sonnet 5.5", description: "" },
+              { value: "gateway/glm-5", displayName: "GLM 5", description: "" },
+            ],
+          }),
+          { ANTHROPIC_BASE_URL: "https://gateway.example" },
+        );
+        assert.strictEqual(status.modelsIncomplete, undefined);
+        const slugs = status.models.map((model) => model.slug);
+        assert.includeMembers(slugs, ["claude-opus-5-5", "claude-sonnet-5-5", "gateway/glm-5"]);
+        assert.notInclude(slugs, "claude-fable-5-2");
+        assert.notInclude(slugs, "claude-opus-4-6");
+      }).pipe(
+        Effect.provide(
+          layerMockSpawner((args) => {
+            const joined = args.join(" ");
+            if (joined === "--version") return { stdout: "2.1.353\n", stderr: "", code: 0 };
+            throw new Error(`Unexpected args: ${joined}`);
+          }),
+        ),
+      ),
+    );
 
     it.effect("leaves skills unscanned until a project's composer asks for them", () =>
       Effect.gen(function* () {
