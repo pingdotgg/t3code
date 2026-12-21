@@ -2066,14 +2066,21 @@ function xml(
       node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
       node.hasText = true;
     }
-    // Writer draws a form check box with its label; the control in the text names the box by id.
+    // Writer draws a form check box or radio button with its label; the control in the text names it by id.
     if (
       extension === ".odt" &&
-      node.name === "checkbox" &&
+      (node.name === "checkbox" || node.name === "radio") &&
       node.attrs.id &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
-      const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
+      const mark =
+        node.name === "checkbox"
+          ? (node.attrs["current-state"] ?? node.attrs.state) === "checked"
+            ? "☒"
+            : "☐"
+          : XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
+            ? "◉"
+            : "○";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
     // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
