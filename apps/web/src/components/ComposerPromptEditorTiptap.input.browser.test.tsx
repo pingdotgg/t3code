@@ -32,7 +32,7 @@ import { closeHistory, redoDepth, undoDepth } from "@tiptap/pm/history";
 import { AllSelection, NodeSelection, TextSelection } from "@tiptap/pm/state";
 import { createElement, createRef, useEffect, useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { cdp, userEvent } from "vite-plus/test/browser";
+import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { act, fakeTimers, render } from "../../test/render";
@@ -2034,6 +2034,27 @@ it("lets a one-line placeholder's button take clicks and passes the rest to the 
   await vi.waitFor(() => expect(editor.view.hasFocus()).toBe(true));
   await userEvent.click(screen.getByRole("button", { name: "Tab" }));
   expect(onClick).toHaveBeenCalledOnce();
+});
+
+it("syncs the code block language picker with the composer editable state", async () => {
+  const ui = (disabled: boolean) => (
+    <Composer value={"```ts\nconst x = 1\n```"} richTextEnabled skills={[]} disabled={disabled} />
+  );
+  await using screen = await render(ui(true));
+  const editor = editorIn(screen.container);
+  const picker = screen.getByRole("combobox", { name: /Code language:/ });
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await expect.element(picker).toBeEnabled();
+  await screen.rerender(ui(true));
+  await expect.element(picker).toBeDisabled();
+  await screen.rerender(ui(false));
+  await picker.click();
+  const python = page.getByRole("option", { name: "Python" });
+  await expect.element(python).toBeVisible();
+  await screen.rerender(ui(true));
+  await python.click();
+  expect(editor.state.doc.firstChild?.attrs.language).toBe("ts");
 });
 
 // regression: #55105 pasting lines into an empty item kept only the first pasted line in the list
