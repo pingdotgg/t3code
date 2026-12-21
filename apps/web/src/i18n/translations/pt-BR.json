@@ -6148,32 +6148,32 @@
   "6201064c845571c1": "Reconecte-se ao ambiente e tente novamente.",
   "973ddef4f49f2163": "Dispositivo",
   "8d7d4c2cb1e435e6": ["Tentando o provedor novamente (", ["progress"], ")"],
-  "bbcaa620cee86923": [
+  "263afa19a3ef31de": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Provedor recuperado (", ["progress"], " tentativas)"],
+        "one": ["Provedor recuperado (", ["progress"], " tentativa)"],
         "other": ["Provedor recuperado (", ["progress"], " tentativas)"]
       }
     ]
   ],
-  "4eabca0c205a03e4": [
+  "52d574b7f1eaf3ce": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Limite de uso atingido após ", ["progress"], " tentativas"],
+        "one": ["Limite de uso atingido após ", ["progress"], " tentativa"],
         "other": ["Limite de uso atingido após ", ["progress"], " tentativas"]
       }
     ]
   ],
-  "16c4ec04bb4ced1f": [
+  "a0b431fe56ba143a": [
     [
       "attempt",
       "plural",
       {
-        "one": ["Erro do provedor após ", ["progress"], " tentativas"],
+        "one": ["Erro do provedor após ", ["progress"], " tentativa"],
         "other": ["Erro do provedor após ", ["progress"], " tentativas"]
       }
     ]
@@ -20807,6 +20807,8 @@
   "cc1a9b02fe13c9a9": "Roda nesta máquina. O T3 Code ainda mantém o login.",
   "4fb23f60717d69d3": "HTTP simples",
   "507dc2d8e54de112": "HTTP sem criptografia para outra máquina; o T3 Code não envia login para ele. O T3 Code ainda mantém o login.",
+  "500ee9f256ddaf2f": "Certificado não confiável",
+  "75bda118b81be0be": "O T3 Code não conseguiu verificar o certificado TLS do servidor MCP ao consultar as opções de login. Se você usa uma autoridade certificadora privada, defina NODE_EXTRA_CA_CERTS com o caminho do arquivo PEM dessa autoridade e reinicie o servidor do T3 Code.",
   "eb18941d08cbd941": "Inacessível",
   "56f2dbd498ad43c7": "Não foi possível acessá-lo para verificar se pede login.",
   "6e26e63dc5feafca": "Usa cabeçalhos",

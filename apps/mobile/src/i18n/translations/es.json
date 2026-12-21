@@ -7239,6 +7239,8 @@
   "cc1a9b02fe13c9a9": "Se ejecuta en esta máquina. T3 Code mantiene su inicio de sesión.",
   "4fb23f60717d69d3": "HTTP sin cifrar",
   "507dc2d8e54de112": "HTTP sin cifrar a otra máquina; T3 Code no le enviará un inicio de sesión. T3 Code mantiene su inicio de sesión.",
+  "500ee9f256ddaf2f": "Certificado no confiable",
+  "75bda118b81be0be": "T3 Code no pudo verificar el certificado TLS del servidor MCP al comprobar las opciones de inicio de sesión. Si usas una autoridad de certificación privada, asigna la ruta de su archivo PEM a NODE_EXTRA_CA_CERTS y reinicia el servidor de T3 Code.",
   "eb18941d08cbd941": "Inaccesible",
   "56f2dbd498ad43c7": "No se pudo contactar con él para comprobar si requiere inicio de sesión.",
   "6e26e63dc5feafca": "Usa encabezados",
@@ -10200,6 +10202,40 @@
   "bd4f319919f61b8c": "Ejecución interrumpida",
   "499d4cb718be8538": "Límite de uso alcanzado",
   "257edec5a125ff6e": "Error del proveedor",
+  "8d7d4c2cb1e435e6": ["Reintentando con el proveedor (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["El proveedor se recuperó (", ["progress"], " reintento)"],
+        "other": ["El proveedor se recuperó (", ["progress"], " reintentos)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Límite de uso alcanzado tras ", ["progress"], " reintento"],
+        "other": ["Límite de uso alcanzado tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "one": ["Error del proveedor tras ", ["progress"], " reintento"],
+        "other": ["Error del proveedor tras ", ["progress"], " reintentos"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["Se detuvieron los reintentos con el proveedor (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": ["Reintentando en ", ["delay"], " ms."],
+  "6a566abbb26c0730": ["Reintentando en ", ["delay"], " s."],
   "dd4c9171aa1932db": "Contexto traspasado",
   "93518930036bf744": "Hilo bifurcado",
   "680804065f42e3a9": "Hilo creado",
