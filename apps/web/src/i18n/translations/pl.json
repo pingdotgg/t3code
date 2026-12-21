@@ -25637,5 +25637,19 @@
   "c92bbabf1eecd3d7": "Prośby o dołączenie do T3 Connect",
   "af82430ae1f4707a": "Wyświetl powiadomienie, gdy maszyna poprosi o dołączenie. Zamknięcie powiadomienia lub odrzucenie prośby wycisza nowe powiadomienia na 24 godziny.",
   "01a419e11bbdf6df": "Dodaj maszynę",
-  "db97f5806fa2df30": "Zgłoszona nazwa"
+  "db97f5806fa2df30": "Zgłoszona nazwa",
+  "b4f9f143138dc20f": ["Nie udało się usunąć danych w ", ["environments"], "."],
+  "66530f7f50333506": ["Nie udało się połączyć z ", ["environments"], "."],
+  "f278a5dceb56b6ad": ["Nie udało się usunąć danych w ", ["environments"], ". Spróbuj ponownie."],
+  "05f2ddb1aacbc3b4": [
+    "Nie udało się połączyć z ",
+    ["environments"],
+    ", więc dane tam nie zostały usunięte. Wybierz „Usuń mimo to”, aby je tam zostawić."
+  ],
+  "6834025c038f028b": "Usuń mimo to",
+  "071d7c6a39a1c08f": [
+    "Brak połączenia: ",
+    ["environments"],
+    ". Dane tego profilu nie zostaną tam usunięte."
+  ]
 }

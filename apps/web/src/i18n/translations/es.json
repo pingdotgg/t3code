@@ -23924,5 +23924,23 @@
   "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
   "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
   "01a419e11bbdf6df": "Añadir máquina",
-  "db97f5806fa2df30": "Nombre declarado"
+  "db97f5806fa2df30": "Nombre declarado",
+  "b4f9f143138dc20f": ["No se pudieron eliminar sus datos en ", ["environments"], "."],
+  "66530f7f50333506": ["No se pudo conectar con ", ["environments"], "."],
+  "f278a5dceb56b6ad": [
+    "No se pudieron eliminar sus datos en ",
+    ["environments"],
+    ". Inténtalo de nuevo."
+  ],
+  "05f2ddb1aacbc3b4": [
+    "No se pudo conectar con ",
+    ["environments"],
+    ", así que sus datos allí no se eliminaron. Elige «Quitar de todos modos» para dejarlos ahí."
+  ],
+  "6834025c038f028b": "Quitar de todos modos",
+  "071d7c6a39a1c08f": [
+    "Sin conexión: ",
+    ["environments"],
+    ". Los datos de este perfil allí no se eliminarán."
+  ]
 }
