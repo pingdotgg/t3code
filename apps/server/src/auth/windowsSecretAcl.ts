@@ -18,8 +18,8 @@ export interface WindowsSecretAclService {
    */
   readonly restrictToCurrentUser: (directory: string) => boolean;
   /**
-   * Lets the accounts whose grants on `directory` reach the files in it read `file`, next to the
-   * current user and SYSTEM. Does nothing on a volume that keeps no access lists. Throws when a
+   * Lets the machine or domain accounts whose grants on `directory` reach the files in it read
+   * `file`, next to the current user and SYSTEM. Does nothing on a volume that keeps no access lists. Throws when a
    * native call fails.
    */
   readonly allowReadersOf: (file: string, directory: string) => void;
@@ -40,31 +40,36 @@ const MAX_VOLUME_PATH_CHARS = 1024;
 const SDDL_ACE = /\(([^;()]*);([^;()]*);([^;()]*);;;([^;()]*)\)/g;
 const SDDL_READ_RIGHTS = ["FA", "FR", "GA", "GR", "CC"];
 const FILE_READ_DATA = 0x1;
-// CREATOR OWNER and OWNER RIGHTS name whoever owns an object, not an account.
-const SDDL_OWNER_PLACEHOLDERS = ["CO", "OW", "S-1-3-0", "S-1-3-4"];
-
 const grantsRead = (rights: string): boolean =>
   rights.startsWith("0x")
     ? (Number.parseInt(rights, 16) & FILE_READ_DATA) !== 0
     : Array.from(rights.matchAll(/../g)).some(([right]) => SDDL_READ_RIGHTS.includes(right));
 
+// An account or group created on this machine or its domain, which is what a sandbox setup
+// grants. Built-in groups such as Users or Everyone are far wider than one provider's commands.
+const LOCAL_OR_DOMAIN_SID = /^S-1-5-21-/;
+
 /**
- * The entries a file would inherit from a directory with this access list, cut down to reading:
- * a denial is kept as it is, an allowance that includes reading becomes read-only.
+ * The entries a file would inherit from a directory with this access list, cut down to reading
+ * and to accounts and groups of this machine or domain: a denial is kept as it is, an allowance
+ * that includes reading becomes read-only. A list holding any other kind of entry (a conditional
+ * or object one) yields nothing, since dropping a denial would widen what is left.
  */
-export const readOnlyFileEntries = (directorySddl: string): string =>
-  Array.from(directorySddl.matchAll(SDDL_ACE))
+export const readOnlyFileEntries = (directorySddl: string): string => {
+  const types = Array.from(directorySddl.matchAll(/\(([A-Z]+);/g), ([, type]) => type);
+  if (types.some((type) => type !== "A" && type !== "D")) return "";
+  return Array.from(directorySddl.matchAll(SDDL_ACE))
     .flatMap(([, type, flags, rights, trustee]) => {
-      if (type === undefined || flags === undefined || rights === undefined) return [];
-      if (trustee === undefined || SDDL_OWNER_PLACEHOLDERS.includes(trustee)) return [];
+      if (flags === undefined || rights === undefined || trustee === undefined) return [];
       if (!flags.includes("OI")) return [];
       if (type === "D") return [{ denial: true, entry: `(D;;${rights};;;${trustee})` }];
-      if (type !== "A" || !grantsRead(rights)) return [];
+      if (!LOCAL_OR_DOMAIN_SID.test(trustee) || !grantsRead(rights)) return [];
       return [{ denial: false, entry: `(A;;FR;;;${trustee})` }];
     })
     .toSorted((left, right) => Number(right.denial) - Number(left.denial))
     .map(({ entry }) => entry)
     .join("");
+};
 
 const failed = (call: string, code?: number) =>
   new Error(`${call} failed${code === undefined ? "" : ` with Windows error ${code}`}.`);

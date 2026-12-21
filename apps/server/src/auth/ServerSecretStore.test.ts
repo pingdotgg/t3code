@@ -161,11 +161,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
         const icacls = (...args: ReadonlyArray<string>) =>
           NodeChildProcess.execFileSync("icacls", args, { encoding: "utf8" });
         const grantees = (target: string) =>
-          icacls(target)
-            .slice(target.length)
-            .split(/\r?\n/)
-            .flatMap((line) => /^\s*(.+?):\(/.exec(line)?.[1] ?? [])
-            .toSorted();
+          Array.from(
+            new Set(
+              icacls(target)
+                .slice(target.length)
+                .split(/\r?\n/)
+                .flatMap((line) => /^\s*(.+?):\(/.exec(line)?.[1] ?? []),
+            ),
+          ).toSorted();
 
         // What an earlier build left behind: a store and a delivery under grants inherited from
         // a parent that another account can read, one of them with inheritance blocked.
@@ -193,12 +196,12 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
           }
           assert.equal(yield* fileSystem.readFileString(saved), "saved");
 
-          // A delivery handed to the agent's commands: accounts that reach files in the state
-          // directory may read that one file, and nothing else in the store opens up.
+          // A delivery handed to the agent's commands never opens to a built-in group, and
+          // nothing else in the store opens up.
           const acl = yield* WindowsSecretAcl;
           acl.allowReadersOf(deliveredAfter, path.dirname(secretsDir));
-          assert.match(icacls(deliveredAfter), /BUILTIN\\Users:\(R\)/);
-          assert.notMatch(icacls(deliveredAfter), /BUILTIN\\Users:\((?!R\))/);
+          assert.deepEqual(grantees(deliveredAfter), allowed);
+          assert.equal(yield* fileSystem.readFileString(deliveredAfter), "new");
           assert.deepEqual(grantees(created), allowed);
           assert.deepEqual(grantees(path.dirname(deliveredAfter)), allowed);
         }).pipe(Effect.provide(ServerSecretStore.layer));

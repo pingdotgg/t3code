@@ -336,9 +336,9 @@ const make = Effect.gen(function* () {
   });
 
   // The store's directory admits only the server's own Windows account, and a provider may run
-  // the agent's commands as another one. Such an account gets to read this one file, by the path
-  // the agent was given, if it could already read files in the state directory; it still cannot
-  // list the deliveries or open the store.
+  // the agent's commands as another one. An account or group of this machine that was granted
+  // read access to files in the state directory gets to read this one file, by the path the agent
+  // was given; it still cannot list the deliveries or open the store.
   const stateDir = store.directory === undefined ? undefined : path.dirname(store.directory);
   const handOff = (file: string) =>
     isWindows && stateDir !== undefined
@@ -397,6 +397,8 @@ const make = Effect.gen(function* () {
         ),
       );
       if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+        // A restart puts every delivery back under the directory's own list.
+        yield* handOff(file);
         return yield* removeStored;
       }
       // The stored value goes only after the file is complete, so a failed write can retry.
@@ -436,7 +438,10 @@ const make = Effect.gen(function* () {
     // A retry with the same clientRequestId gets the file the first call wrote, unchanged, so a
     // command already holding that path never reads another value.
     return yield* Effect.gen(function* () {
-      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) return file;
+      if (yield* fileSystem.exists(file).pipe(Effect.orElseSucceed(() => false))) {
+        yield* handOff(file);
+        return file;
+      }
       yield* writeSecretFile(filesDir, file, value);
       return file;
     }).pipe(consumeLock.withPermits(1));
