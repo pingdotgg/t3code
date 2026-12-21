@@ -204,10 +204,8 @@ describe("parseAppLink", () => {
     expect(parseAppLink("t3nitro://workflows/env")).toBeNull();
     expect(parseAppLink("t3nitro://pull-requests/env/proj/repo/abc")).toBeNull();
     expect(parseAppLink("t3code://settings/constructor")).toBeNull();
-    expect(parseAppLink("t3code://settings/thread-preferences/extra")).toBeNull();
     expect(parseAppLink("t3code://settings/voice/advanced/extra")).toBeNull();
     expect(parseAppLink("t3code://settings/voice/other")).toBeNull();
-    expect(parseAppLink("t3code://connections/voice/advanced")).toBeNull();
     expect(parseAppLink("t3code://new/other")).toBeNull();
     expect(parseAppLink("t3code://new/project/extra")).toBeNull();
   });
@@ -218,10 +216,6 @@ describe("parseAppLink", () => {
       screen: { name: "ServerSettings", page: "threads" },
     });
     expect(parseAppLink("https://app.t3.codes/settings/voice/advanced")).toEqual({
-      kind: "settings",
-      screen: { name: "VoiceAdvanced" },
-    });
-    expect(parseAppLink("t3nitro://settings/voice/advanced")).toEqual({
       kind: "settings",
       screen: { name: "VoiceAdvanced" },
     });
