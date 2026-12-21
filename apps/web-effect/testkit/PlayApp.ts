@@ -90,7 +90,7 @@ export interface PlayHost extends FakeServerOptions {
   readonly serverConfig?: FakeHostOptions["serverConfig"];
   /**
    * Replaces the default capabilities: uploads, fresh context, worktree bootstrap, voice, peer links,
-   * side chats, command output, force stop and workspace moves.
+   * side chats, command output, force stop, workspace moves and the server browser.
    */
   readonly capabilities?: FakeHostOptions["capabilities"];
   /**
@@ -131,6 +131,7 @@ export const DEFAULT_CAPABILITIES = {
   threadWorkspaceMoves: true,
   commandOutputStreaming: true,
   threadForceStop: true,
+  serverBrowser: true,
 } satisfies FakeHostOptions["capabilities"];
 
 export interface PlayAppOptions {

@@ -13,6 +13,8 @@ export type WsPayload<T extends WsTag> = Rpc.Payload<RpcOf<T>>;
 export type WsSuccess<T extends WsTag> = Rpc.Success<RpcOf<T>>;
 export type WsChunk<T extends WsTag> = Rpc.SuccessChunk<RpcOf<T>>;
 export type WsError<T extends WsTag> = Rpc.Error<RpcOf<T>>;
+/** What ends a call: its error, or for a stream also the stream's own failures. */
+export type WsFailure<T extends WsTag> = Rpc.ErrorExit<RpcOf<T>>;
 
 const compiled = new Map<string, ReturnType<typeof compile>>();
 
@@ -29,9 +31,11 @@ const codecs = (tag: string) => {
 const compile = (tag: string) => {
   const rpc = WsRpcGroup.requests.get(tag);
   if (rpc === undefined) throw new Error(`Unknown RPC ${tag}`);
-  const success: Schema.Top = RpcSchema.isStreamSchema(rpc.successSchema)
-    ? rpc.successSchema.success
-    : rpc.successSchema;
+  const stream = RpcSchema.isStreamSchema(rpc.successSchema) ? rpc.successSchema : undefined;
+  const success: Schema.Top = stream?.success ?? rpc.successSchema;
+  // A stream declares its failures with its items; the RPC's own error schema stays never.
+  const error: Schema.Top =
+    stream === undefined ? rpc.errorSchema : Schema.Union([rpc.errorSchema, stream.error]);
   const json = (schema: Schema.Top) =>
     Schema.toCodecJson(schema) as unknown as Schema.Codec<unknown, unknown>;
   const encode = (schema: Schema.Top) => {
@@ -41,7 +45,7 @@ const compile = (tag: string) => {
   return {
     decodePayload: Schema.decodeUnknownSync(json(rpc.payloadSchema)),
     encodeSuccess: encode(success),
-    encodeError: encode(rpc.errorSchema),
+    encodeError: encode(error),
   };
 };
 
@@ -82,13 +86,17 @@ export interface WsSubscription<T extends WsTag> {
   ) => void;
 }
 
-/** Holds a streaming RPC's subscriptions open, sending `initial` to each as it opens. */
+/**
+ * Holds a streaming RPC's subscriptions open, sending `initial` to each as it opens. One that
+ * `fails` answers ends with that error instead, as the server's declared failure.
+ */
 export const subscription = <T extends WsTag>(
   host: FakeHost,
   tag: T,
   initial: (payload: WsPayload<T>) => ReadonlyArray<WsChunk<T>> = () => [],
+  fails: (payload: WsPayload<T>) => WsFailure<T> | undefined = () => undefined,
 ): WsSubscription<T> => {
-  const { decodePayload, encodeSuccess } = codecs(tag);
+  const { decodePayload, encodeSuccess, encodeError } = codecs(tag);
   const payloads: Array<WsPayload<T>> = [];
   const open = new Set<{
     readonly socket: FakeWebSocket;
@@ -98,6 +106,10 @@ export const subscription = <T extends WsTag>(
   host.setRpcHandler(tag, ({ socket, request, interrupted }) => {
     const payload = decodePayload(request.payload) as WsPayload<T>;
     payloads.push(payload);
+    const failure = fails(payload);
+    if (failure !== undefined) {
+      return Effect.sync(() => socket.sendExitFail(request.id, encodeError(failure)));
+    }
     const entry = { socket, id: request.id, payload };
     open.add(entry);
     const items = initial(payload);

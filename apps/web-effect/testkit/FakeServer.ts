@@ -15,6 +15,7 @@ import * as Connections from "./server/Connections.ts";
 import * as Feedback from "./server/Feedback.ts";
 import * as Guests from "./server/Guests.ts";
 import type { RoutedRequest, RouteReply, ServerContext } from "./server/Context.ts";
+import * as Previews from "./server/Previews.ts";
 import * as PullRequests from "./server/PullRequests.ts";
 import * as Review from "./server/Review.ts";
 import * as Secrets from "./server/Secrets.ts";
@@ -63,6 +64,7 @@ export interface FakeServerOptions {
   readonly review?: Review.ReviewOptions;
   readonly pullRequests?: PullRequests.PullRequestsOptions;
   readonly connections?: Connections.ConnectionsOptions;
+  readonly previews?: Previews.PreviewsOptions;
   readonly answers?: FakeAnswers;
   readonly httpAnswers?: FakeHttpAnswers;
 }
@@ -190,6 +192,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     review: Review.install(ctx, options.review),
     pullRequests: PullRequests.install(ctx, options.pullRequests),
     connections: Connections.install(ctx, options.connections),
+    previews: Previews.install(ctx, options.previews),
     guests: Guests.install(ctx, shell, threads),
   };
   router.addAnswered();

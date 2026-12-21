@@ -1,0 +1,215 @@
+import { ComposerContextId, ThreadId } from "@t3tools/contracts";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert } from "@effect/vitest";
+import { it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute, threadRoute } from "../src/routes.ts";
+import { thread } from "../testkit/FakeServer.ts";
+import * as Timeline from "../testkit/fixtures/Timeline.ts";
+import * as Turns from "../testkit/fixtures/Turns.ts";
+import { rightPanelStorageKey } from "../src/components/panel/panelFront.ts";
+import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
+
+const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
+const { thread: _thread, ...finishedTurn } = Turns.projection;
+const sideChatTab = HtmlLocator.role("tab", { name: /Side chat/ });
+
+/** thread-1 after a finished turn, and thread-2 with nothing sent yet. */
+const sideChatApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/local/thread-1",
+    primary: {
+      shell: {
+        threads: [
+          thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" }),
+          thread({ id: "thread-2", projectId: "proj-1", title: "Empty thread" }),
+        ],
+      },
+      threads: {
+        timelines: {
+          "thread-1": {
+            projection: {
+              ...finishedTurn,
+              runs: finishedTurn.runs.filter((run) => run.status === "completed"),
+            },
+          },
+        },
+      },
+    },
+  }),
+  TestGlobalEvents.layer,
+);
+
+it.effect("a side chat starts once the thread has a message, and closes", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.click(HtmlLocator.role("button", { name: /^Side chat/ }));
+    yield* play.expect(sideChatTab).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: /^Close( side chat)?$/ }));
+    yield* play.expect(sideChatTab).toBeAbsent();
+
+    // On a thread with nothing sent, the side chat waits for the first message.
+    yield* (yield* Router.Router).push(
+      threadRoute({ environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-2") }),
+    );
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play
+      .expect(HtmlLocator.role("button", { name: /^Side chat/ }))
+      .toHaveAttribute("aria-disabled", "true");
+  }).pipe(Effect.provide(sideChatApp)),
+);
+
+const notes = {
+  version: 1 as const,
+  kind: "file" as const,
+  contextId: "file_notes",
+  label: "notes.pdf",
+  attachmentId: "notes",
+  name: "notes.pdf",
+  mimeType: "application/pdf",
+  sizeBytes: 1_300_000,
+};
+const notesAttachment = {
+  type: "file" as const,
+  id: notes.attachmentId,
+  name: notes.name,
+  mimeType: notes.mimeType,
+  sizeBytes: notes.sizeBytes,
+};
+const SIDE = "side-1";
+
+/** thread-1's side chat: the user sent a PDF, and the agent answered. */
+const sideChatTurn = {
+  runs: [Timeline.run(SIDE, "run-1", 1, "completed", "msg-file")],
+  messages: [
+    { ...Timeline.userMessage(SIDE, "msg-file", "run-1", "notes"), attachments: [notesAttachment] },
+  ],
+  visibleTurnItems: [
+    Timeline.item(SIDE, 0, {
+      id: "user-file",
+      type: "user_message",
+      messageId: "msg-file",
+      inputIntent: "turn_start",
+      text: formatComposerContextReference({
+        ...notes,
+        contextId: ComposerContextId.make(notes.contextId),
+      }),
+      attachments: [notesAttachment],
+      context: { version: 1, records: [notes] },
+      createdBy: "user",
+      creationSource: "web",
+    }),
+    Timeline.item(SIDE, 1, {
+      id: "answer-1",
+      type: "assistant_message",
+      messageId: "msg-answer",
+      text: "The notes cover the clamp helper.",
+      streaming: false,
+    }),
+  ],
+};
+
+/** thread-1 with its side chat open in the panel, as a reload restores the panel's tabs. */
+const openSideChatApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/local/thread-1",
+    storage: {
+      local: {
+        [rightPanelStorageKey("thread-1")]: JSON.stringify({
+          surfaces: [{ id: `thread:${SIDE}`, kind: "thread", path: SIDE, revealLine: 0 }],
+          activeId: `thread:${SIDE}`,
+        }),
+      },
+    },
+    primary: {
+      shell: {
+        threads: [
+          thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" }),
+          thread({
+            id: SIDE,
+            projectId: "proj-1",
+            title: "Side chat",
+            lineage: {
+              rootThreadId: "thread-1",
+              parentThreadId: "thread-1",
+              relationshipToParent: "fork",
+              sideChat: true,
+            },
+          }),
+        ],
+      },
+      threads: {
+        timelines: {
+          "thread-1": { projection: finishedTurn },
+          [SIDE]: { projection: sideChatTurn },
+        },
+      },
+    },
+  }),
+  TestGlobalEvents.layer,
+);
+
+it.effect(
+  "in a side chat, a sent file opens in the right panel, and a response forks into a regular thread (#59996)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+      yield* play.press("b", { ...mod(), alt: true });
+      yield* play.click(HtmlLocator.role("button", { name: "Preview notes.pdf" }));
+      yield* play.expect(HtmlLocator.role("tab", { name: /notes\.pdf/ })).toExist();
+
+      yield* play.click(HtmlLocator.role("tab", { name: /Side chat/ }));
+      yield* play.click(
+        Locator.inside(
+          Locator.attr("data-side-chat-pane"),
+          HtmlLocator.role("button", { name: "Fork from this response" }),
+        ),
+      );
+      // A regular thread, listed in the sidebar as side chats never are, and opened.
+      yield* play.expect(HtmlLocator.role("button", { name: /^Side chat fork/ })).toExist();
+      assert.notInclude(router.location().url, "thread-1");
+    }).pipe(Effect.provide(openSideChatApp)),
+);
+
+it.effect("an unlisted side chat whose load failed says so instead of a blank pane", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.expect(Locator.text("Could not load this thread")).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          storage: {
+            local: {
+              // An older side chat the machine's list no longer names.
+              [rightPanelStorageKey("thread-1")]: JSON.stringify({
+                surfaces: [
+                  { id: "thread:older-1", kind: "thread", path: "older-1", revealLine: 0 },
+                ],
+                activeId: "thread:older-1",
+              }),
+            },
+          },
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Timeline thread" })],
+            },
+            threads: { unreadable: ["older-1"] },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);

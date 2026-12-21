@@ -62,6 +62,8 @@ export interface ThreadsOptions {
   readonly timelines?: Readonly<Record<string, FakeTimeline>>;
   /** The prompt the server offers next on every thread; none unless set. */
   readonly suggestion?: string;
+  /** Threads the server fails to read, such as a migrated one it cannot hydrate. */
+  readonly unreadable?: ReadonlyArray<string>;
 }
 
 const encodeBoundedSnapshot = Schema.encodeSync(
@@ -78,6 +80,7 @@ const GAP_CURSOR = "gap";
  */
 export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOptions = {}) => {
   const timelines = options.timelines ?? {};
+  const unreadable = new Set(options.unreadable ?? []);
   const held = new Map<string, OrchestrationV2ThreadProjection>();
   const sequences = new Map<string, number>();
   const sequenceOf = (threadId: string) => sequences.get(threadId) ?? FIRST_SEQUENCE;
@@ -134,6 +137,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
     "/api/orchestration/threads/:threadId/bounded",
     ({ url, params: { threadId = "" } }) =>
       Effect.sync(() => {
+        if (unreadable.has(threadId)) return new Response("unavailable", { status: 500 });
         const projection = projectionOf(threadId);
         if (projection === undefined) {
           ctx.miss(`thread snapshot of unknown thread ${threadId}`);
@@ -204,6 +208,13 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
       }
       return [snapshot, { kind: "synchronized" }];
     },
+    ({ threadId }) =>
+      unreadable.has(threadId)
+        ? new OrchestrationV2GetThreadProjectionError({
+            threadId,
+            message: `Failed to read thread ${threadId}`,
+          })
+        : undefined,
   );
   const commandOutputs = subscription(
     ctx.host,
