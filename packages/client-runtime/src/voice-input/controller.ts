@@ -96,6 +96,23 @@ export type VoiceDraftSnapshot = {
   readonly typedAfterPreview?: boolean;
 };
 
+/** The word index stays stable when a partial word grows or gains punctuation. */
+export type TranscriptAnchor = VoiceDraftSnapshot & { readonly firstWord: number };
+
+export const TRANSCRIPT_WORD_PATTERN =
+  /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(\s*)/gu;
+
+/** Slice the same cumulative transcript for the live widgets and the final edit. */
+export function transcriptRanges(text: string, anchors: readonly TranscriptAnchor[]) {
+  const words = anchors.length > 1 ? Array.from(text.matchAll(TRANSCRIPT_WORD_PATTERN)) : [];
+  const startOf = (index: number) => (index === 0 ? 0 : (words[index]?.index ?? text.length));
+  return anchors.map((anchor, index) => ({
+    anchor,
+    start: startOf(anchor.firstWord),
+    end: index + 1 < anchors.length ? startOf(anchors[index + 1]!.firstWord) : text.length,
+  }));
+}
+
 export type VoiceRecorderStatus = {
   readonly isFinished: boolean;
   readonly hasError: boolean;
@@ -305,6 +322,49 @@ export function resolveTranscriptCommit(
   };
 }
 
+function commitTranscriptParts(
+  anchors: readonly TranscriptAnchor[],
+  current: VoiceDraftSnapshot | null,
+  transcript: string,
+  locale: string,
+  edit?: "paste",
+): TranscriptCommitResult {
+  if (!current || current.ownerKey !== anchors[0]?.ownerKey) return { kind: "stale" };
+  if (anchors.length === 1)
+    return resolveTranscriptCommit(anchors[0]!, current, transcript, locale, edit);
+  // Insert right to left so earlier draft offsets still refer to the original text.
+  // At a shared position insert the most recent words first, preserving speech order.
+  const parts = transcriptRanges(transcript, anchors)
+    .map(({ anchor, start, end }) => ({
+      anchor,
+      offset: resolveTranscriptInsertionOffset(anchor, current.text),
+      words: transcript.slice(start, end).trim(),
+    }))
+    .filter((part) => part.words)
+    .sort((a, b) => b.offset - a.offset || b.anchor.firstWord - a.anchor.firstWord);
+  let draft = current;
+  let result: TranscriptCommitResult = { kind: "empty" };
+  for (const { anchor, offset, words } of parts) {
+    const selected =
+      anchor.text === current.text &&
+      (anchor.selection.start !== 0 || anchor.selection.end !== current.text.length);
+    result = resolveTranscriptCommit(
+      {
+        ...anchor,
+        text: draft.text,
+        selection: { start: selected ? anchor.selection.start : offset, end: offset },
+      },
+      draft,
+      words,
+      locale,
+      edit,
+    );
+    if (result.kind !== "commit") return result;
+    draft = { ownerKey: current.ownerKey, text: result.text, selection: result.selection };
+  }
+  return result;
+}
+
 type VoiceInputSession = {
   abandoned: boolean;
   readonly released: Promise<void>;
@@ -405,7 +465,7 @@ export class VoiceInputController {
   private postProcessingAbortController: AbortController | null = null;
   private skipPostProcessingRequested = false;
   private capturedDraft: VoiceDraftSnapshot | null = null;
-  private editedAnchor: VoiceDraftSnapshot | null = null;
+  private editedAnchors: readonly TranscriptAnchor[] | null = null;
   private recordingUri: string | null = null;
   private readonly ownedRecordingUris = new Set<string>();
   private recordingConfigured = false;
@@ -424,13 +484,20 @@ export class VoiceInputController {
     return this.state;
   }
 
-  get transcriptAnchor(): VoiceDraftSnapshot | null {
-    return this.editedAnchor ?? this.capturedDraft;
+  get transcriptAnchors(): readonly TranscriptAnchor[] {
+    return (
+      this.editedAnchors ?? (this.capturedDraft ? [{ ...this.capturedDraft, firstWord: 0 }] : [])
+    );
   }
 
-  /** Keep the original draft for cleanup, but insert where the editor moved the live words. */
-  setTranscriptAnchor(anchor: VoiceDraftSnapshot): void {
-    if (anchor.ownerKey === this.capturedDraft?.ownerKey) this.editedAnchor = anchor;
+  /** Keep the original draft for cleanup. Moving the caret only redirects future words. */
+  setTranscriptAnchors(anchors: readonly TranscriptAnchor[]): void {
+    if (
+      anchors.length &&
+      anchors.every((anchor) => anchor.ownerKey === this.capturedDraft?.ownerKey)
+    ) {
+      this.editedAnchors = anchors;
+    }
   }
 
   async start(): Promise<void> {
@@ -778,9 +845,9 @@ export class VoiceInputController {
         await pendingInput;
         if (!this.isCurrent(operationToken)) return;
       }
-      const anchor = this.editedAnchor ?? capturedDraft;
-      const result = resolveTranscriptCommit(
-        anchor,
+      const anchors = this.transcriptAnchors;
+      const result = commitTranscriptParts(
+        anchors,
         this.dependencies.readDraft(),
         transcript,
         transcription.locale,
@@ -800,7 +867,7 @@ export class VoiceInputController {
 
       const { locale } = transcription;
       this.dependencies.commitDraft(result.text, result.selection, (draft, edit) =>
-        resolveTranscriptCommit(anchor, draft, transcript, locale, edit),
+        commitTranscriptParts(anchors, draft, transcript, locale, edit),
       );
       this.dependencies.onDraftCommitted?.();
       this.setState(IDLE_STATE);
@@ -846,7 +913,7 @@ export class VoiceInputController {
     releaseSession(this.sessionToken);
     this.sessionToken = null;
     this.capturedDraft = null;
-    this.editedAnchor = null;
+    this.editedAnchors = null;
     this.transcription = null;
     this.recordingHandler = null;
     this.transcriptionAbortController = null;

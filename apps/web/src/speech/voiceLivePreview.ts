@@ -1,4 +1,7 @@
-import { resolveTranscriptCommit } from "@t3tools/client-runtime/voice-input";
+import {
+  resolveTranscriptCommit,
+  TRANSCRIPT_WORD_PATTERN,
+} from "@t3tools/client-runtime/voice-input";
 import type { SpeechStreamText } from "@t3tools/contracts";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Schema from "effect/Schema";
@@ -39,9 +42,6 @@ export type VoicePreviewBoundary = {
 };
 
 // Keep trailing spaces separate from each word so appending a word updates space in place without re-animating.
-const WORD_TOKEN_RE =
-  /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]|[^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]+)(\s*)/gu;
-
 function tokenizeVoicePreview(preview: SpeechStreamText | null): {
   readonly trimmed: string;
   readonly tokens: ReadonlyArray<WordToken>;
@@ -57,7 +57,7 @@ function tokenizeVoicePreview(preview: SpeechStreamText | null): {
     Math.min(trimmed.length, preview.committed.length - trimmedStart),
   );
   const tokens: WordToken[] = [];
-  for (const match of trimmed.matchAll(WORD_TOKEN_RE)) {
+  for (const match of trimmed.matchAll(TRANSCRIPT_WORD_PATTERN)) {
     const word = match[1]!;
     const space = match[2] ?? "";
     const start = match.index;

@@ -97,7 +97,11 @@ import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
 } from "@t3tools/client-runtime/composer-editor/mentions";
-import { resolveTranscriptInsertionOffset } from "@t3tools/client-runtime/voice-input";
+import {
+  resolveTranscriptInsertionOffset,
+  transcriptRanges,
+  TRANSCRIPT_WORD_PATTERN,
+} from "@t3tools/client-runtime/voice-input";
 import {
   buildDocJson,
   ComposerBlockExtensions,
@@ -1363,11 +1367,13 @@ function createComposerExtensions(richText: boolean) {
   ];
 }
 
-type VoiceLivePreviewPluginState = {
+type VoiceLivePreviewPluginState = readonly {
   readonly pos: number;
-  readonly element: HTMLElement;
+  readonly controller: VoicePreviewDomController;
+  readonly visible: boolean;
+  readonly typedAfterPreview: boolean;
   readonly key: string;
-};
+}[];
 
 let nextVoiceLivePreviewWidgetId = 0;
 
@@ -1385,11 +1391,11 @@ function clampInlinePos(doc: ProseMirrorNode, pos: number): number {
 
 function voicePreviewBoundaryAt(
   doc: ProseMirrorNode,
+  map: ReturnType<typeof serializeEditorDoc>,
   pos: number,
   locale: string,
   typedAfterPreview: boolean,
 ): VoicePreviewBoundary {
-  const map = serializeEditorDoc(doc);
   const offset = flatToMarkdown(map, pmToFlat(map, pos));
   const block = doc.maybeChild(doc.resolve(pos).index(0));
   // Carry enough context for resolveTranscriptCommit's combining-mark and quote-hugging rules.
@@ -1415,17 +1421,19 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
               | VoiceLivePreviewPluginState
               | null
               | undefined;
-            if (meta !== undefined) {
-              return meta
-                ? { pos: clampInlinePos(tr.doc, meta.pos), element: meta.element, key: meta.key }
-                : null;
-            }
-            if (value !== null && tr.docChanged) {
-              return {
-                pos: clampInlinePos(tr.doc, tr.mapping.map(value.pos, -1)),
-                element: value.element,
-                key: value.key,
-              };
+            if (meta !== undefined) return meta;
+            if (value && tr.docChanged) {
+              return value.map((widget) => {
+                // Typing follows visible speech. An empty range follows typing
+                // until its first word arrives, like a normal insertion point.
+                const right = tr.mapping.map(widget.pos, 1);
+                const pos = widget.visible ? tr.mapping.map(widget.pos, -1) : right;
+                return {
+                  ...widget,
+                  pos: clampInlinePos(tr.doc, pos),
+                  typedAfterPreview: widget.typedAfterPreview || right > pos,
+                };
+              });
             }
             return value;
           },
@@ -1434,14 +1442,18 @@ const ComposerVoiceLivePreviewExtension = Extension.create({
           decorations(state) {
             const value = voiceLivePreviewPluginKey.getState(state);
             if (!value) return DecorationSet.empty;
-            return DecorationSet.create(state.doc, [
-              Decoration.widget(value.pos, value.element, {
-                // The visible caret follows the preview, so typing belongs after it.
-                side: -1,
-                key: value.key,
-                ignoreSelection: true,
-              }),
-            ]);
+            return DecorationSet.create(
+              state.doc,
+              value
+                .filter((widget) => widget.visible)
+                .map((widget) =>
+                  Decoration.widget(widget.pos, widget.controller.element, {
+                    side: -1,
+                    key: widget.key,
+                    ignoreSelection: true,
+                  }),
+                ),
+            );
           },
         },
       }),
@@ -1482,34 +1494,20 @@ function attachVoiceLivePreview(
     return undefined;
   }
 
-  const controller = new VoicePreviewDomController(editor.view.dom.ownerDocument);
-  const widgetKey = `composer-voice-live-preview-${nextVoiceLivePreviewWidgetId++}`;
   let userEdited = false;
-
-  const resolveAnchorPos = (doc: ProseMirrorNode, fallback: number): number => {
-    const { anchor } = readVoicePreview(ownerKey);
-    if (!anchor) return clampInlinePos(doc, fallback);
-    const map = serializeEditorDoc(doc);
-    const offset = resolveTranscriptInsertionOffset(anchor, map.value);
-    return clampInlinePos(doc, flatToPm(map, markdownToFlat(map, offset)));
-  };
-
   const initialSelection = editor.state.selection;
-  let anchorPos = resolveAnchorPos(editor.state.doc, initialSelection.to);
 
   const syncCaret = (): boolean => {
     if (!container || editor.isDestroyed) return false;
-    const pluginState = voiceLivePreviewPluginKey.getState(editor.state);
-    if (!pluginState || pluginState.element !== controller.element || userEdited) {
+    const active = voiceLivePreviewPluginKey.getState(editor.state)?.at(-1);
+    if (!active?.visible || userEdited) {
       delete container.dataset.voiceLiveCaret;
       return false;
     }
     const { selection } = editor.state;
-    // A keyboard recording can start with a selection. Keep that selection intact
-    // while the preview grows at its end, until the user moves or edits it.
     const atAnchor =
       (selection.empty || selection.eq(initialSelection)) &&
-      clampInlinePos(editor.state.doc, selection.to) === pluginState.pos;
+      clampInlinePos(editor.state.doc, selection.to) === active.pos;
     if (!editor.view.hasFocus() || atAnchor) {
       container.dataset.voiceLiveCaret = "true";
       return true;
@@ -1520,72 +1518,81 @@ function attachVoiceLivePreview(
 
   const sync = (animate: boolean) => {
     if (editor.isDestroyed) return;
-    const { preview, locale, anchor } = readVoicePreview(ownerKey);
-    const pluginState = voiceLivePreviewPluginKey.getState(editor.state);
-    const sameElement = pluginState?.element === controller.element;
-    const currentPos = resolveAnchorPos(
-      editor.state.doc,
-      sameElement ? pluginState.pos : anchorPos,
-    );
-    anchorPos = currentPos;
-    const boundary = voicePreviewBoundaryAt(
-      editor.state.doc,
-      currentPos,
-      locale,
-      !!anchor?.typedAfterPreview,
-    );
-    const scroller = editor.view.dom;
-    // Follow a visible insertion point, even with more draft text below it.
-    // Once the user scrolls away, subsequent words must not pull them back.
-    const box = scroller.getBoundingClientRect();
-    const before = sameElement
-      ? controller.caretNode.getBoundingClientRect()
-      : editor.view.coordsAtPos(currentPos);
-    const wasVisible = before.bottom > box.top && before.top < box.bottom;
-    const hasContent = controller.update(preview, boundary, animate);
-
-    if (hasContent) {
-      if (container) container.dataset.voiceLivePreview = "true";
-      if (!sameElement || pluginState.pos !== currentPos) {
-        editor.view.dispatch(
-          editor.state.tr
-            .setMeta(voiceLivePreviewPluginKey, {
-              pos: currentPos,
-              element: controller.element,
-              key: widgetKey,
-            })
-            .setMeta("addToHistory", false),
-        );
-      }
-      const liveCaretActive = syncCaret();
-      if (liveCaretActive && wasVisible && scroller.scrollHeight > scroller.clientHeight) {
-        const bottom =
-          scroller.getBoundingClientRect().bottom -
-          parseFloat(getComputedStyle(scroller).paddingBottom);
-        const overflow = controller.caretNode.getBoundingClientRect().bottom - bottom;
-        if (overflow > 0) scroller.scrollTop += Math.ceil(overflow);
-      }
-    } else {
+    const { preview, locale, anchors } = readVoicePreview(ownerKey);
+    if (!preview || !anchors.length) {
       clearContainerFlags();
-      if (pluginState !== null) {
-        editor.view.dispatch(
-          editor.state.tr.setMeta(voiceLivePreviewPluginKey, null).setMeta("addToHistory", false),
-        );
+      clearPlugin();
+      return;
+    }
+    const { doc } = editor.state;
+    const map = serializeEditorDoc(doc);
+    const previous = voiceLivePreviewPluginKey.getState(editor.state);
+    const scroller = editor.view.dom;
+    const text = preview.committed + preview.tentative;
+    const box = scroller.getBoundingClientRect();
+    let wasVisible = false;
+    const widgets = transcriptRanges(text, anchors).map(({ anchor, start, end }, i) => {
+      const offset = resolveTranscriptInsertionOffset(anchor, map.value);
+      const pos = clampInlinePos(doc, flatToPm(map, markdownToFlat(map, offset)));
+      const old = previous?.[i];
+      const controller = old?.controller ?? new VoicePreviewDomController(scroller.ownerDocument);
+      const active = i === anchors.length - 1;
+      if (active) {
+        const before =
+          old?.visible && old.pos === pos
+            ? controller.caretNode.getBoundingClientRect()
+            : editor.view.coordsAtPos(pos);
+        wasVisible = before.bottom > box.top && before.top < box.bottom;
       }
+      controller.caretNode.style.display = active ? "" : "none";
+      const split = Math.max(start, Math.min(end, preview.committed.length));
+      const visible = controller.update(
+        { committed: text.slice(start, split), tentative: text.slice(split, end) },
+        voicePreviewBoundaryAt(doc, map, pos, locale, !!anchor.typedAfterPreview),
+        animate && active,
+      );
+      return {
+        pos,
+        controller,
+        visible,
+        typedAfterPreview: !!anchor.typedAfterPreview,
+        key: old?.key ?? `composer-voice-live-preview-${nextVoiceLivePreviewWidgetId++}`,
+      };
+    });
+    if (!widgets.some((widget) => widget.visible)) {
+      clearContainerFlags();
+      clearPlugin();
+      return;
+    }
+    if (container) container.dataset.voiceLivePreview = "true";
+    if (
+      previous?.length !== widgets.length ||
+      widgets.some(
+        (widget, i) => widget.pos !== previous[i]?.pos || widget.visible !== previous[i]?.visible,
+      )
+    ) {
+      editor.view.dispatch(
+        editor.state.tr.setMeta(voiceLivePreviewPluginKey, widgets).setMeta("addToHistory", false),
+      );
+    }
+    if (syncCaret() && wasVisible && scroller.scrollHeight > scroller.clientHeight) {
+      const bottom =
+        scroller.getBoundingClientRect().bottom -
+        parseFloat(getComputedStyle(scroller).paddingBottom);
+      const overflow = widgets.at(-1)!.controller.caretNode.getBoundingClientRect().bottom - bottom;
+      if (overflow > 0) scroller.scrollTop += Math.ceil(overflow);
     }
   };
 
-  // Mouseup can dispatch the previous selection before the browser reports the
-  // click. Moving the widget then would overwrite the new native caret.
+  // Only future words follow a deliberate move. Repeated moves before the next
+  // word (including a second line break) just reposition the empty range.
   const handleSelectionUpdate = ({ transaction }: { transaction: Transaction }) => {
     const { doc, selection } = editor.state;
-    const widget = voiceLivePreviewPluginKey.getState(editor.state);
-    // Splitting a paragraph moves the words to the new line. Ordinary typing
-    // advances the selection too, but belongs after the spoken words.
+    const widget = voiceLivePreviewPluginKey.getState(editor.state)?.at(-1);
     const newLine =
       transaction.docChanged &&
       selection.$head.parentOffset === 0 &&
-      widget?.element === controller.element &&
+      widget &&
       !selection.$head.sameParent(doc.resolve(widget.pos)) &&
       !isPasteTransaction(transaction) &&
       !isHistoryTransaction(transaction);
@@ -1597,11 +1604,27 @@ function attachVoiceLivePreview(
       editor.view.hasFocus() &&
       !editor.view.composing
     ) {
-      const { setAnchor } = readVoicePreview(ownerKey);
-      if (!setAnchor) return;
+      const { preview, anchors, setAnchors } = readVoicePreview(ownerKey);
+      const active = anchors.at(-1);
+      if (!active || !setAnchors) return;
       const map = serializeEditorDoc(doc);
       const offset = flatToMarkdown(map, pmToFlat(map, selection.head));
-      setAnchor({ ownerKey, text: map.value, selection: { start: offset, end: offset } });
+      if (widget?.pos !== selection.head) {
+        const words = preview
+          ? Array.from((preview.committed + preview.tentative).matchAll(TRANSCRIPT_WORD_PATTERN))
+              .length
+          : 0;
+        const filled = words > active.firstWord;
+        setAnchors([
+          ...(filled ? anchors : anchors.slice(0, -1)),
+          {
+            ownerKey,
+            text: map.value,
+            selection: { start: offset, end: offset },
+            firstWord: filled ? words : active.firstWord,
+          },
+        ]);
+      }
       userEdited = false;
       sync(false);
     } else {
@@ -1611,27 +1634,25 @@ function attachVoiceLivePreview(
 
   const handleTransaction = ({ transaction }: { transaction: Transaction }) => {
     if (!transaction.docChanged || applyingControlledUpdate.current) return;
-    userEdited = true;
-    const widget = voiceLivePreviewPluginKey.getState(editor.state);
-    if (widget?.element === controller.element) {
-      const { anchor, setAnchor } = readVoicePreview(ownerKey);
-      // Left and right mappings diverge when text is inserted at the live caret.
-      // Keep later edits relative to that same widget, including edits during cleanup.
-      if (anchor?.typedAfterPreview || transaction.mapping.map(anchorPos, 1) > widget.pos) {
-        const map = serializeEditorDoc(editor.state.doc);
+    const widgets = voiceLivePreviewPluginKey.getState(editor.state);
+    userEdited = !!widgets?.at(-1)?.visible;
+    if (!widgets) return;
+    const { anchors, setAnchors } = readVoicePreview(ownerKey);
+    const map = serializeEditorDoc(editor.state.doc);
+    setAnchors?.(
+      anchors.map((anchor, i) => {
+        const widget = widgets[i];
+        if (!widget) return anchor;
         const offset = flatToMarkdown(map, pmToFlat(map, widget.pos));
-        setAnchor?.({
-          ownerKey,
+        return {
+          ...anchor,
           text: map.value,
           selection: { start: offset, end: offset },
-          typedAfterPreview: true,
-        });
-      }
-      sync(false);
-    } else {
-      anchorPos = resolveAnchorPos(transaction.doc, transaction.mapping.map(anchorPos, 1));
-      syncCaret();
-    }
+          typedAfterPreview: widget.typedAfterPreview,
+        };
+      }),
+    );
+    sync(false);
   };
 
   const unsubscribe = subscribeVoicePreview(ownerKey, () => sync(true));
@@ -1647,7 +1668,6 @@ function attachVoiceLivePreview(
     editor.off("selectionUpdate", handleSelectionUpdate);
     editor.off("focus", syncCaret);
     editor.off("blur", syncCaret);
-    controller.clear();
     clearContainerFlags();
     clearPlugin();
   };

@@ -515,7 +515,9 @@ describe("VoiceInputController", () => {
 
     const text = "Notesnext step";
     harness.setDraft(draft({ text, selection: { start: text.length, end: text.length } }));
-    harness.controller.setTranscriptAnchor(draft({ text, selection, typedAfterPreview: true }));
+    harness.controller.setTranscriptAnchors([
+      { ...draft({ text, selection, typedAfterPreview: true }), firstWord: 0 },
+    ]);
     transcript.resolve("review this.");
     await stopping;
 
@@ -523,7 +525,54 @@ describe("VoiceInputController", () => {
     expect(harness.commits).toEqual([
       { text: expected, selection: { start: expected.length, end: expected.length } },
     ]);
-    expect(harness.controller.transcriptAnchor).toBeNull();
+    expect(harness.controller.transcriptAnchors).toEqual([]);
+  });
+
+  it("leaves spoken words before typed text and sends only later words to the new line", async () => {
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () =>
+          preparedStreamingTranscription(async () => "Please review the pull request."),
+      }),
+    });
+    await harness.controller.start();
+    const text = "boat.vms [typed]\n\n";
+    const selection = { start: text.length, end: text.length };
+    harness.setDraft(draft({ text, selection }));
+    harness.controller.setTranscriptAnchors([
+      {
+        ...draft({ text, selection: { start: 8, end: 8 }, typedAfterPreview: true }),
+        firstWord: 0,
+      },
+      { ...draft({ text, selection }), firstWord: 2 },
+    ]);
+    await harness.controller.stop();
+    const expected = "boat.vms Please review [typed]\n\nthe pull request.";
+    expect(harness.commits).toEqual([
+      { text: expected, selection: { start: expected.length, end: expected.length } },
+    ]);
+  });
+
+  it("keeps speech order across a backward move and a move after the last word", async () => {
+    const harness = createHarness({
+      getTranscriber: () => ({
+        prepare: async () => preparedStreamingTranscription(async () => "first second."),
+      }),
+    });
+    await harness.controller.start();
+    const text = "A\nB\nC";
+    const selection = { start: 5, end: 5 };
+    harness.setDraft(draft({ text, selection }));
+    harness.controller.setTranscriptAnchors([
+      { ...draft({ text, selection: { start: 3, end: 3 } }), firstWord: 0 },
+      { ...draft({ text, selection: { start: 1, end: 1 } }), firstWord: 1 },
+      { ...draft({ text, selection }), firstWord: 2 },
+    ]);
+    await harness.controller.stop();
+    const expected = "A second.\nB first\nC";
+    expect(harness.commits).toEqual([
+      { text: expected, selection: { start: expected.length, end: expected.length } },
+    ]);
   });
 
   it("stops recording after a live inference failure and preserves the draft for retry", async () => {

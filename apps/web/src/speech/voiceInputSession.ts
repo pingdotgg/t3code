@@ -3,6 +3,7 @@ import {
   VoiceInputController,
   resolveVoiceInputState,
   voiceInputBlocksSubmission,
+  type TranscriptAnchor,
   type VoiceDraftSnapshot,
   type VoiceInputControllerDependencies,
   type VoiceRecordingHandler,
@@ -387,10 +388,11 @@ export class VoiceInputSession {
 
   readonly getPreview = (): SpeechStreamText | null => this.preview;
 
-  readonly getTranscriptAnchor = (): VoiceDraftSnapshot | null => this.controller.transcriptAnchor;
+  readonly getTranscriptAnchors = (): readonly TranscriptAnchor[] =>
+    this.controller.transcriptAnchors;
 
-  readonly setTranscriptAnchor = (anchor: VoiceDraftSnapshot): void => {
-    this.controller.setTranscriptAnchor(anchor);
+  readonly setTranscriptAnchors = (anchors: readonly TranscriptAnchor[]): void => {
+    this.controller.setTranscriptAnchors(anchors);
   };
 
   readonly getPreviewLocale = (): string => {
@@ -541,8 +543,8 @@ export function subscribeVoicePreview(ownerKey: string, listener: () => void): (
 
 export function readVoicePreview(ownerKey: string): {
   readonly preview: SpeechStreamText | null;
-  readonly anchor: VoiceDraftSnapshot | null;
-  readonly setAnchor?: (anchor: VoiceDraftSnapshot) => void;
+  readonly anchors: readonly TranscriptAnchor[];
+  readonly setAnchors?: (anchors: readonly TranscriptAnchor[]) => void;
   readonly locale: string;
 } {
   for (const session of sessions.keys()) {
@@ -553,13 +555,13 @@ export function readVoicePreview(ownerKey: string): {
     ) {
       return {
         preview: session.getPreview(),
-        anchor: session.getTranscriptAnchor(),
-        setAnchor: session.setTranscriptAnchor,
+        anchors: session.getTranscriptAnchors(),
+        setAnchors: session.setTranscriptAnchors,
         locale: session.getPreviewLocale(),
       };
     }
   }
-  return { preview: null, anchor: null, locale: "auto" };
+  return { preview: null, anchors: [], locale: "auto" };
 }
 
 export function hasActiveVoiceInputMatching(predicate: (ownerKey: string) => boolean): boolean {
