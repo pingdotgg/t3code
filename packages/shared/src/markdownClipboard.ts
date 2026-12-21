@@ -40,11 +40,25 @@ function isSkippedElement(element: Element, inTableCell = false): boolean {
   return SKIPPED_CLASS_NAMES.some((className) => element.classList.contains(className));
 }
 
-function wrapInlineMarker(content: string, marker: string): string {
+function wrapInlineSegment(content: string, marker: string): string {
   const match = /^(\s*)([\s\S]*?)(\s*)$/.exec(content);
   const core = match?.[2] ?? "";
   if (!core) return content;
   return `${match?.[1] ?? ""}${marker}${core}${marker}${match?.[3] ?? ""}`;
+}
+
+function wrapInlineMarker(content: string, marker: string): string {
+  if (!content.includes("\n")) return wrapInlineSegment(content, marker);
+  let out = "";
+  let segmentStart = 0;
+  // CommonMark treats blank lines as paragraph breaks, so wrap each paragraph outside code.
+  for (const match of content.matchAll(/\u0000[\s\S]*?\u0000|\r?\n(?:[ \t]*\r?\n)+/g)) {
+    if (match[0].startsWith(CODE_BOUNDARY)) continue;
+    const index = match.index;
+    out += wrapInlineSegment(content.slice(segmentStart, index), marker) + match[0];
+    segmentStart = index + match[0].length;
+  }
+  return out + wrapInlineSegment(content.slice(segmentStart), marker);
 }
 
 // Highlighter spans or newlines identify block code even when its pre wrapper was not copied.
