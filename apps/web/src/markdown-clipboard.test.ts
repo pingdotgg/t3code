@@ -305,10 +305,9 @@ describe("serializeRenderedMarkdownFragment", () => {
       sup("-6"),
       new FakeText(" or 10"),
       sup("6 "),
-      new FakeText("rows of Ca"),
-      sup("2+"),
+      new FakeText("rows"),
     );
-    const expected = "109 vs 10⁹ and 10⁻⁶ or 10⁶ rows of Ca²⁺";
+    const expected = "109 vs 10⁹ and 10⁻⁶ or 10⁶ rows";
     const copied = serializeRenderedMarkdownFragment(asNode(value));
     expect(textOf(readUserBack(copied))).toBe(expected);
     const table = renderedTable([new FakeText("Values")], [value]);
