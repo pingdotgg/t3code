@@ -70,6 +70,8 @@ export function cachedFormatter(
   locale: string | undefined,
   options: Intl.DateTimeFormatOptions,
 ): Intl.DateTimeFormat {
+  // A formatter without a zone keeps the system zone it was created in.
+  if (options.timeZone === undefined) return new Intl.DateTimeFormat(locale, options);
   const key = `${locale ?? ""}|${JSON.stringify(options)}`;
   let formatter = formatters.get(key);
   if (formatter === undefined) {
