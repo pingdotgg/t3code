@@ -14,6 +14,7 @@ import {
   shouldIncludeBranchPickerItem,
   shouldPreserveWorktreeBaseBranch,
   shouldShowComposerContextStrip,
+  shouldShowComposerContextTrailing,
   isBranchHoldCurrent,
 } from "./BranchToolbar.logic";
 import { GitCommandError } from "@t3tools/contracts";
@@ -350,6 +351,37 @@ describe("shouldShowComposerContextStrip", () => {
         inlineDetailsPanelCoversControls: true,
       }),
     ).toBe(true);
+  });
+
+  it("shows trailing usage and permissions only together with the context strip", () => {
+    expect(
+      shouldShowComposerContextTrailing({
+        showContextStrip: true,
+        composerMounted: true,
+        isReadOnlySideChat: false,
+      }),
+    ).toBe(true);
+    expect(
+      shouldShowComposerContextTrailing({
+        showContextStrip: false,
+        composerMounted: true,
+        isReadOnlySideChat: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowComposerContextTrailing({
+        showContextStrip: true,
+        composerMounted: false,
+        isReadOnlySideChat: false,
+      }),
+    ).toBe(false);
+    expect(
+      shouldShowComposerContextTrailing({
+        showContextStrip: true,
+        composerMounted: true,
+        isReadOnlySideChat: true,
+      }),
+    ).toBe(false);
   });
 });
 

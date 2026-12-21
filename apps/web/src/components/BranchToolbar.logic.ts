@@ -107,6 +107,18 @@ export function shouldShowComposerContextStrip(input: {
   );
 }
 
+/**
+ * Trailing usage and permissions share the context strip's visibility so the entire bottom strip
+ * shows or hides together, while staying omitted when the composer is unmounted or read-only.
+ */
+export function shouldShowComposerContextTrailing(input: {
+  showContextStrip: boolean;
+  composerMounted: boolean;
+  isReadOnlySideChat: boolean;
+}): boolean {
+  return input.showContextStrip && input.composerMounted && !input.isReadOnlySideChat;
+}
+
 // Hysteresis prevents labels and icons from flapping at the width boundary.
 const CONTEXT_STRIP_COMPACT_EXPAND_HYSTERESIS_PX = 16;
 

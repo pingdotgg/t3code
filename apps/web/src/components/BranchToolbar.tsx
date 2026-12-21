@@ -144,8 +144,6 @@ interface BranchToolbarProps {
   envLocked: boolean;
   onCheckoutPullRequestRequest?: (reference: string) => void;
   onComposerFocusRequest?: () => void;
-  /** False when the inline details panel already owns the environment, workspace, and branch rows. */
-  showLeadingControls?: boolean;
   /** Shown at the end of the composer strip, such as usage and permissions. */
   trailing?: ReactNode;
   availableEnvironments?: readonly EnvironmentOption[];
@@ -811,7 +809,6 @@ export const BranchToolbar = memo(function BranchToolbar({
   onComposerFocusRequest,
   availableEnvironments,
   onEnvironmentChange,
-  showLeadingControls = true,
   trailing,
 }: BranchToolbarProps) {
   const m = useMessages();
@@ -1009,103 +1006,97 @@ export const BranchToolbar = memo(function BranchToolbar({
       data-compact={labelsOverflow ? "" : undefined}
       className={cn("gap-1 text-xs font-normal text-foreground/70 dark:text-muted-foreground")}
     >
-      {showLeadingControls ? (
-        <div className="flex min-w-0 flex-initial items-center gap-1">
-          {showGitControls ? (
-            <div className="contents @xl/composer-surface:hidden">
-              <RunContextSelector {...runContextProps} />
-            </div>
-          ) : null}
-          {showGitControls || showEnvironmentIndicator ? (
-            <div
-              className={cn(
-                "min-h-7 min-w-0 items-center gap-1 sm:min-h-6",
-                showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
-              )}
-            >
-              {showEnvironmentIndicator && availableEnvironments && (
-                <>
-                  <BranchToolbarEnvironmentSelector
-                    autoEnvironmentLabel={autoEnvironmentLabel}
-                    onAutoEnvironment={onAutoEnvironment}
-                    envLocked={envLocked}
-                    environmentId={environmentId}
-                    availableEnvironments={availableEnvironments}
-                    {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
-                    {...(addTargets.length > 0
-                      ? { onAddToMachine: () => onAddToMachine(null) }
-                      : {})}
-                  />
-                  {showGitControls ? (
-                    <Separator
-                      orientation="vertical"
-                      className="mx-0.5 h-3.5!"
-                      data-composer-context-control
-                    />
-                  ) : null}
-                </>
-              )}
-              {showGitControls ? (
-                <BranchToolbarEnvModeSelector
-                  forceNewWorktree={forceNewWorktree}
-                  envLocked={envModeLocked}
-                  effectiveEnvMode={effectiveEnvMode}
-                  activeWorktreePath={activeWorktreePath}
-                  onEnvModeChange={onEnvModeChange}
-                  previousWorktreeLabel={previousWorktreeLabel}
-                  previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
-                  onUsePreviousWorktree={onUsePreviousWorktree}
+      <div className="flex min-w-0 flex-initial items-center gap-1">
+        {showGitControls ? (
+          <div className="contents @xl/composer-surface:hidden">
+            <RunContextSelector {...runContextProps} />
+          </div>
+        ) : null}
+        {showGitControls || showEnvironmentIndicator ? (
+          <div
+            className={cn(
+              "min-h-7 min-w-0 items-center gap-1 sm:min-h-6",
+              showGitControls ? "hidden @xl/composer-surface:flex" : "flex",
+            )}
+          >
+            {showEnvironmentIndicator && availableEnvironments && (
+              <>
+                <BranchToolbarEnvironmentSelector
+                  autoEnvironmentLabel={autoEnvironmentLabel}
+                  onAutoEnvironment={onAutoEnvironment}
+                  envLocked={envLocked}
+                  environmentId={environmentId}
+                  availableEnvironments={availableEnvironments}
+                  {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
+                  {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
                 />
-              ) : null}
-            </div>
-          ) : null}
-
-          {offersRepositoryChoice ? (
-            <WorktreeRepositoriesControl
-              project={activeProject}
-              draftTarget={draftId ?? threadRef}
-              offersBaseBranch={!showBranchControls}
-            />
-          ) : null}
-          {!showGitControls ? null : !showBranchControls ? (
-            startsNewWorktree ? (
-              <span className="min-w-0 flex-initial truncate px-1.75" data-composer-context-control>
-                {plainProjectBaseBranch === ""
-                  ? m(msg("Each repository starts from its own default branch"))
-                  : m(
-                      msg`Repositories start from ${{ branch: plainProjectBaseBranch }} where they have it`,
-                    )}
-              </span>
-            ) : null
-          ) : (
-            <div
-              data-branch-toolbar-branch="true"
-              className="flex min-w-0 flex-initial items-center [&_[data-composer-label-motion]]:max-w-[140px] [&_[data-composer-label]]:max-w-[140px] @xl/composer-surface:[&_[data-composer-label-motion]]:max-w-[240px] @xl/composer-surface:[&_[data-composer-label]]:max-w-[240px]"
-            >
-              <BranchToolbarBranchSelector
+                {showGitControls ? (
+                  <Separator
+                    orientation="vertical"
+                    className="mx-0.5 h-3.5!"
+                    data-composer-context-control
+                  />
+                ) : null}
+              </>
+            )}
+            {showGitControls ? (
+              <BranchToolbarEnvModeSelector
                 forceNewWorktree={forceNewWorktree}
-                ref={branchSelectorRef}
-                className="min-w-0 flex-initial justify-start"
-                environmentId={environmentId}
-                threadId={threadId}
-                {...(draftId ? { draftId } : {})}
-                envLocked={envLocked}
-                effectiveEnvModeOverride={effectiveEnvMode}
-                {...(activeThreadBranchOverride !== undefined
-                  ? { activeThreadBranchOverride }
-                  : {})}
-                {...(onActiveThreadBranchOverrideChange
-                  ? { onActiveThreadBranchOverrideChange }
-                  : {})}
-                startFromOrigin={startFromOrigin}
-                onStartFromOriginChange={onStartFromOriginChange}
-                {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
-                {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
+                envLocked={envModeLocked}
+                effectiveEnvMode={effectiveEnvMode}
+                activeWorktreePath={activeWorktreePath}
+                onEnvModeChange={onEnvModeChange}
+                previousWorktreeLabel={previousWorktreeLabel}
+                previousWorktreeBranch={previousWorktreeSeed?.branch ?? null}
+                onUsePreviousWorktree={onUsePreviousWorktree}
               />
-            </div>
-          )}
-        </div>
-      ) : null}
+            ) : null}
+          </div>
+        ) : null}
+
+        {offersRepositoryChoice ? (
+          <WorktreeRepositoriesControl
+            project={activeProject}
+            draftTarget={draftId ?? threadRef}
+            offersBaseBranch={!showBranchControls}
+          />
+        ) : null}
+        {!showGitControls ? null : !showBranchControls ? (
+          startsNewWorktree ? (
+            <span className="min-w-0 flex-initial truncate px-1.75" data-composer-context-control>
+              {plainProjectBaseBranch === ""
+                ? m(msg("Each repository starts from its own default branch"))
+                : m(
+                    msg`Repositories start from ${{ branch: plainProjectBaseBranch }} where they have it`,
+                  )}
+            </span>
+          ) : null
+        ) : (
+          <div
+            data-branch-toolbar-branch="true"
+            className="flex min-w-0 flex-initial items-center [&_[data-composer-label-motion]]:max-w-[140px] [&_[data-composer-label]]:max-w-[140px] @xl/composer-surface:[&_[data-composer-label-motion]]:max-w-[240px] @xl/composer-surface:[&_[data-composer-label]]:max-w-[240px]"
+          >
+            <BranchToolbarBranchSelector
+              forceNewWorktree={forceNewWorktree}
+              ref={branchSelectorRef}
+              className="min-w-0 flex-initial justify-start"
+              environmentId={environmentId}
+              threadId={threadId}
+              {...(draftId ? { draftId } : {})}
+              envLocked={envLocked}
+              effectiveEnvModeOverride={effectiveEnvMode}
+              {...(activeThreadBranchOverride !== undefined ? { activeThreadBranchOverride } : {})}
+              {...(onActiveThreadBranchOverrideChange
+                ? { onActiveThreadBranchOverrideChange }
+                : {})}
+              startFromOrigin={startFromOrigin}
+              onStartFromOriginChange={onStartFromOriginChange}
+              {...(onCheckoutPullRequestRequest ? { onCheckoutPullRequestRequest } : {})}
+              {...(onComposerFocusRequest ? { onComposerFocusRequest } : {})}
+            />
+          </div>
+        )}
+      </div>
       {trailing ? (
         <div
           data-branch-toolbar-trailing="true"
