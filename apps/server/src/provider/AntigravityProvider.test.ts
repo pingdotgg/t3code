@@ -540,6 +540,45 @@ it.layer(layerTest)("Antigravity provider snapshots", (it) => {
         capabilities: saved.models.find((model) => model.slug === "neon")?.capabilities,
       });
 
+      // A live update keeps the saved default only while offered; removing it must not
+      // promote the thread's selected effort to the global model default.
+      yield* rebuilt.provider.onConfigOptionsUpdated([
+        catalog,
+        {
+          ...thinking,
+          currentValue: "high",
+          options: ["low", "medium", "high"].map((value) => ({ value, name: value })),
+        },
+      ]);
+      const withSavedDefault = mergeProviderSnapshot(
+        restored,
+        yield* rebuilt.provider.snapshot.getSnapshot,
+      );
+      expect(
+        withSavedDefault.models.find((model) => model.slug === "neon")?.capabilities
+          ?.optionDescriptors?.[0],
+      ).toMatchObject({ id: "thought_level", currentValue: "low" });
+
+      yield* rebuilt.provider.onConfigOptionsUpdated([
+        catalog,
+        {
+          ...thinking,
+          currentValue: "high",
+          options: ["medium", "high"].map((value) => ({ value, name: value })),
+        },
+      ]);
+      const narrowedSnapshot = yield* rebuilt.provider.snapshot.getSnapshot;
+      const narrowedMerged = mergeProviderSnapshot(withSavedDefault, narrowedSnapshot);
+      for (const candidate of [narrowedSnapshot, narrowedMerged]) {
+        const descriptor = candidate.models.find((model) => model.slug === "neon")?.capabilities
+          ?.optionDescriptors?.[0];
+        expect(descriptor).toMatchObject({
+          id: "thought_level",
+          options: [{ id: "medium" }, { id: "high" }],
+        });
+        expect(descriptor?.type === "select" ? descriptor.currentValue : undefined).toBeUndefined();
+      }
+
       // An authoritative observation of no effort selector must beat the saved one.
       yield* rebuilt.provider.onConfigOptionsUpdated([catalog], { fromCatalogProbe: true });
       const authoritative = yield* rebuilt.provider.snapshot.getSnapshot;
