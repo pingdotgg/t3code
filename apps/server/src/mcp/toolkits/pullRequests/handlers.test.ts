@@ -2053,7 +2053,7 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
         const mismatch = yield* harness
           .call("pull_request_update", { repository: "other/repo", state: "closed" })
           .pipe(Effect.flip);
-        expect(mismatch.message).toContain("Pass number");
+        expect(mismatch.message).toContain("github.com/t3tools/t3code");
         expect(calls).toEqual([]);
 
         yield* harness.call("pull_request_update", {

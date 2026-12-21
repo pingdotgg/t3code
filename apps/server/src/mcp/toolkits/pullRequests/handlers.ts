@@ -831,7 +831,7 @@ const make = Effect.gen(function* () {
       );
       if (requested === null || !threadPullRequestKeysEqual(requested, target)) {
         return yield* new PullRequestForgeError({
-          detail: "This branch's PR is in a different repository. Pass number with repository.",
+          detail: `The branch PR points to ${target.host}/${target.repository}. Omit repository only for that PR. Otherwise pass the intended PR's repository and number.`,
         });
       }
     }
