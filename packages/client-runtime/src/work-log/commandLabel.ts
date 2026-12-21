@@ -2135,8 +2135,11 @@ function simpleCommandTokens(command: string): string[] | null {
 export function commandExitedWithNoMatches(command: {
   readonly input: string;
   readonly exitCode?: number | undefined;
+  readonly output?: string | undefined;
+  readonly outputOmitted?: boolean | undefined;
 }): boolean {
-  if (command.exitCode !== 1) return false;
+  // A search with no matches prints nothing; shell errors that also exit 1 print a message.
+  if (command.exitCode !== 1 || command.outputOmitted || command.output?.trim()) return false;
   let tokens = simpleCommandTokens(command.input);
   if (
     tokens?.length === 3 &&
