@@ -24,6 +24,7 @@ import * as Scope from "effect/Scope";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
@@ -289,6 +290,7 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
   readonly timeout: Duration.Duration;
   readonly terminateGrace?: Duration.Duration;
   readonly shell?: boolean;
+  readonly ignoreMissing?: boolean;
 }): Effect.fn.Return<
   string,
   DesktopShellEnvironmentCommandError | DesktopShellEnvironmentCommandTimeoutError,
@@ -326,7 +328,11 @@ const runCommandOutput = Effect.fn("desktop.shellEnvironment.runCommandOutput")(
     // A shell that cannot start yields nothing; one that ran and failed is reported to the caller.
     Effect.catchTags({
       DesktopShellEnvironmentCommandError: (error) =>
-        logShellEnvironmentCommandError(error).pipe(Effect.as(["", 0] as const)),
+        input.ignoreMissing &&
+        PlatformError.isPlatformError(error.cause) &&
+        error.cause.reason._tag === "NotFound"
+          ? Effect.succeed(["", 0] as const)
+          : logShellEnvironmentCommandError(error).pipe(Effect.as(["", 0] as const)),
     }),
     Effect.filterOrFail(
       ([, exitCode]) => exitCode === 0,
@@ -449,6 +455,7 @@ const readWindowsEnvironment = Effect.fn("desktop.shellEnvironment.readWindowsEn
         env,
         timeout,
         terminateGrace: budget.terminateGrace,
+        ignoreMissing: command === "pwsh.exe",
       }).pipe(
         Effect.catchTags({
           DesktopShellEnvironmentCommandError: (error) => {
