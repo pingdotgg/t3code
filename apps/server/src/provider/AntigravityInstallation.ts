@@ -501,25 +501,27 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
           .pipe(Effect.andThen(cleanup), Effect.isSuccess, Effect.uninterruptible);
         if (!writable) return;
         // A process with backup privileges enabled passes the probe even when locked, and
-        // /deny appends a rule each time, so drop the old rule before adding it again.
-        const icacls = (args: ReadonlyArray<string>) =>
-          spawner
-            .exitCode(
-              ChildProcess.make(
-                windowsSystem32Path(environment, "icacls.exe"),
-                [directory, ...args, "/L", "/Q"],
-                { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-              ),
-            )
-            .pipe(
-              Effect.timeout("5 seconds"),
-              Effect.orElseSucceed(() => null),
-            );
-        yield* ensureLockHeld;
-        yield* icacls(["/remove:d", "*S-1-1-0"]);
+        // /deny appends a rule each time, so look for the rule before adding it.
+        const icacls = windowsSystem32Path(environment, "icacls.exe");
+        const acl = yield* spawner.string(ChildProcess.make(icacls, [directory, "/L"])).pipe(
+          Effect.timeout("5 seconds"),
+          Effect.orElseSucceed(() => ""),
+        );
+        if (/:\(DENY\)\(WD,AD\)\s*$/m.test(acl)) return;
         yield* ensureLockHeld;
         // Deny Everyone creating files/folders here only; T3 swaps releases from the parent.
-        const status = yield* icacls(["/deny", "*S-1-1-0:(WD,AD)"]);
+        const status = yield* spawner
+          .exitCode(
+            ChildProcess.make(icacls, [directory, "/deny", "*S-1-1-0:(WD,AD)", "/L", "/Q"], {
+              stdin: "ignore",
+              stdout: "ignore",
+              stderr: "ignore",
+            }),
+          )
+          .pipe(
+            Effect.timeout("5 seconds"),
+            Effect.orElseSucceed(() => null),
+          );
         if (status !== 0) {
           yield* Effect.logDebug("Could not lock Antigravity release on Windows.", { status });
         }

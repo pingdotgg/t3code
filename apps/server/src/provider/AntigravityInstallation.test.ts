@@ -1506,17 +1506,23 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
 
         // Read the ACL instead of trying a write: a session with backup privileges enabled
         // (an elevated SSH login) bypasses it for Node's file APIs.
+        const icacls = (...args: ReadonlyArray<string>) =>
+          ChildProcessSpawner.ChildProcessSpawner.pipe(
+            Effect.flatMap((spawner) =>
+              spawner.string(ChildProcess.make("icacls.exe", [releaseDir, ...args])),
+            ),
+          );
         const expectWindowsStagingBlocked = Effect.gen(function* () {
-          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-          const acl = yield* spawner.string(ChildProcess.make("icacls.exe", [releaseDir]));
-          expect(acl.match(/\(DENY\)\(WD,AD\)/g)).toHaveLength(1);
+          expect((yield* icacls()).match(/\(DENY\)\(WD,AD\)/g)).toHaveLength(1);
         });
 
         if (hostPlatform === "win32") {
           yield* expectWindowsStagingBlocked;
-          // Startup re-locks without stacking duplicate rules.
+          // Startup re-locks without stacking duplicate rules or dropping unrelated ones.
+          yield* icacls("/deny", "*S-1-1-0:(DC)");
           yield* makeHarness({ baseDir, native: true });
           yield* expectWindowsStagingBlocked;
+          expect(yield* icacls()).toMatch(/\(DENY\)\(DC\)/);
         } else {
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);
           expect((yield* fs.stat(installed.executablePath)).mode & 0o777).toBe(0o555);
