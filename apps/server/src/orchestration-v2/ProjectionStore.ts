@@ -6911,6 +6911,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     const refusedContinuation = sql`(
       json_extract(r.payload_json, '$.usageLimitContinuationOfRunId') IS NOT NULL AND NOT ${laterReset}
     )`;
+    const carriesRecovery = sql`(
+      ${refusedContinuation}
+      AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
+      AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+    )`;
     // The refused continuation `from` retried, when it was one too; mirrors usageLimitRecoveryResetAt.
     const refusedSourceOf = (alias: string, from: string) => {
       const run = sql.literal(alias);
@@ -7046,14 +7051,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ${booleanInt(options.autoResume)}
                   OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
                   -- A per-thread resume of the run a refused continuation retries carries over.
-                  OR (
-                    ${refusedContinuation}
-                    AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
-                    AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                  )
+                  OR ${carriesRecovery}
                 )
-                -- A failed workflow step is resumed by the workflow, whose wait tracks its original turn.
-                AND json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+                -- The workflow owns its retries unless the user already chose to resume this run.
+                AND (
+                  json_extract(t.payload_json, '$.lineage.workflowStep') IS NOT 1
+                  OR (${carriesRecovery} AND ${workflowLimitRecoveryCanResume})
+                )
                 -- A subagent of a settled, archived or deleted parent is abandoned work.
                 AND NOT EXISTS (
                   SELECT 1 FROM orchestration_v2_projection_threads parent

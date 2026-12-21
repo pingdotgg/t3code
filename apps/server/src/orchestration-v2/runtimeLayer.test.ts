@@ -5954,6 +5954,13 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
       autoResume: false,
       manualSnooze: false,
     },
+    {
+      name: "no-reset under an explicit workflow step resume",
+      key: "workflow",
+      reset: "none",
+      autoResume: false,
+      manualSnooze: false,
+    },
     // Snooze-on-limit on, and the user snoozes longer after the sweep picked the thread.
     {
       name: "expired-reset past a later manual snooze",
@@ -6103,7 +6110,24 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           return continuation!;
         });
 
-      const source = (yield* orchestrator.getThreadProjection(threadId)).runs[0]!;
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      if (scenario === "workflow") {
+        yield* events.write({
+          events: [
+            {
+              id: EventId.make("refused-resume:workflow-lineage"),
+              type: "thread.metadata-updated",
+              threadId,
+              occurredAt: yield* DateTime.now,
+              payload: {
+                ...projection.thread,
+                lineage: { ...projection.thread.lineage, workflowStep: true },
+              },
+            },
+          ],
+        });
+      }
+      const source = projection.runs[0]!;
       const resetAt = DateTime.formatIso(DateTime.add(yield* DateTime.now, { minutes: 1 }));
       yield* failRun(source, resetAt);
       if (!row.autoResume) {
@@ -6156,6 +6180,11 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           yield* sweep();
           assert.isUndefined(yield* continuationOf(refused.id));
         } else {
+          if (scenario === "workflow") {
+            const { limitRecovery } = (yield* orchestrator.getThreadProjection(threadId)).thread;
+            assert.equal(limitRecovery?.runId, refused.id);
+            assert.equal(limitRecovery?.requestedBy, "explicit");
+          }
           refused = yield* continuesAt(refused.id, retryAt);
         }
       }
