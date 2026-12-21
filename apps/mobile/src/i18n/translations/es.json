@@ -2886,7 +2886,7 @@
     "."
   ],
   "1a4c5a5a50fc2363": "Worktrees nuevos",
-  "cddc988a3dec56bf": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota.",
+  "9c5864acbc89d106": "Usa el último commit de la rama remota a la que sigue la rama base, aunque su nombre sea distinto. Si no, usa la rama con el mismo nombre en origin. Usa tu rama local si falta esa rama remota. Si el remoto no responde, un hilo que inicies puede usar el último commit obtenido.",
   "c6cf90f7bf8cd51f": "Submódulos de worktrees",
   "ce7cbc4e256df670": "Actualizaciones del servidor y los proveedores",
   "474db3fce8eb73f9": "Actualizaciones",

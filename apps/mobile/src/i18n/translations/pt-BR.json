@@ -2883,7 +2883,7 @@
     "."
   ],
   "1a4c5a5a50fc2363": "Novos worktrees",
-  "cddc988a3dec56bf": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir.",
+  "9c5864acbc89d106": "Usa o commit mais recente do branch remoto rastreado pelo branch base, mesmo que o nome seja diferente. Caso contrário, usa o branch de mesmo nome no origin. Usa seu branch local se esse branch remoto não existir. Se o remoto não responder, uma thread iniciada por você pode usar o último commit buscado.",
   "c6cf90f7bf8cd51f": "Submódulos do worktree",
   "ce7cbc4e256df670": "Atualizações do servidor e dos provedores",
   "474db3fce8eb73f9": "Atualizações",

@@ -2987,7 +2987,7 @@
     "."
   ],
   "1a4c5a5a50fc2363": "Nowe worktree",
-  "cddc988a3dec56bf": "Używa najnowszego commita śledzonej zdalnej gałęzi gałęzi bazowej, nawet jeśli jej nazwa się różni. W przeciwnym razie używa gałęzi o tej samej nazwie w origin. Używa Twojej lokalnej gałęzi, jeśli tej zdalnej gałęzi brakuje.",
+  "9c5864acbc89d106": "Używa najnowszego commita śledzonej zdalnej gałęzi gałęzi bazowej, nawet jeśli jej nazwa się różni. W przeciwnym razie używa gałęzi o tej samej nazwie w origin. Używa Twojej lokalnej gałęzi, jeśli tej zdalnej gałęzi brakuje. Jeśli remote nie odpowiada, wątek uruchomiony przez Ciebie może użyć ostatnio pobranego commita.",
   "c6cf90f7bf8cd51f": "Podmoduły worktree",
   "ce7cbc4e256df670": "Aktualizacje serwera i dostawców",
   "474db3fce8eb73f9": "Aktualizacje",

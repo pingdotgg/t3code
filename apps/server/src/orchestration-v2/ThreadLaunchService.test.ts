@@ -2,10 +2,12 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
@@ -817,16 +819,17 @@ it.live("a launch without a network starts from the last fetched base and says s
 
       yield* Effect.gen(function* () {
         const launches = yield* ThreadLaunch.ThreadLaunchService;
-        const launch = (name: string) =>
+        const launch = (name: string, startedBy: Partial<ThreadLaunch.ThreadLaunchInput> = {}) =>
           launches
-            .launch(
-              launchInput({
+            .launch({
+              ...launchInput({
                 command: `command:launch:${name}`,
                 thread: `thread:${name}`,
                 message: "Start",
                 workspace: { type: "worktree", baseRef: "origin/main", startFromOrigin: true },
               }),
-            )
+              ...startedBy,
+            })
             .pipe(Effect.flatMap(({ threadId }) => preparationSettled(threadId)));
         const settled = yield* launch("offline");
         assert.equal(settled.runs[0]?.status, "starting");
@@ -836,6 +839,26 @@ it.live("a launch without a network starts from the last fetched base and says s
         );
         const notice = settled.turnItems.find((item) => item.type === "system_notice");
         assert.match(notice?.message ?? "", /the last fetched commit, .+ old\.$/);
+
+        // Nobody would read the notice before the agent has done its work.
+        const scheduledTask = {
+          initialMessage: {
+            messageId: MessageId.make("nightly"),
+            scheduledTaskId: ScheduledTaskId.make("nightly"),
+            text: "Start",
+            attachments: [],
+          },
+        };
+        const workflowStep = {
+          workflowRun: {
+            environmentId: EnvironmentId.make("here"),
+            runId: "run-1",
+            workflow: "review",
+            step: "read",
+          },
+        };
+        assert.equal((yield* launch("scheduled", scheduledTask)).runs[0]?.status, "failed");
+        assert.equal((yield* launch("workflow", workflowStep)).runs[0]?.status, "failed");
 
         // A second repository would have to be fetched next.
         yield* command(repo, ["clone", repo, "api"]);

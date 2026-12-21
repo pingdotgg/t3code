@@ -2860,7 +2860,7 @@
     "."
   ],
   "1a4c5a5a50fc2363": "Nya worktrees",
-  "cddc988a3dec56bf": "Använder den senaste commiten i basgrenens spårade fjärrgren, även om namnet skiljer sig. Annars används grenen med samma namn på origin. Använder din lokala gren om fjärrgrenen saknas.",
+  "9c5864acbc89d106": "Använder den senaste commiten i basgrenens spårade fjärrgren, även om namnet skiljer sig. Annars används grenen med samma namn på origin. Använder din lokala gren om fjärrgrenen saknas. Om fjärrservern inte svarar kan en tråd som du startar använda den senast hämtade commiten.",
   "c6cf90f7bf8cd51f": "Worktree-submoduler",
   "ce7cbc4e256df670": "Server- och leverantörsuppdateringar",
   "474db3fce8eb73f9": "Uppdateringar",

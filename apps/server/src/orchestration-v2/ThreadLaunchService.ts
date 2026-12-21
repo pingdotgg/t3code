@@ -154,6 +154,7 @@ type PreparationInput = Pick<
   | "initialMessage"
   | "linkOrigin"
   | "projectCheckStartedAt"
+  | "workflowRun"
 > & {
   readonly reusedWorktree?: { readonly baseRef: string };
   /** Set when an agent asked for this run, with the thread it asked from if it has one. */
@@ -852,8 +853,13 @@ const make = Effect.gen(function* () {
               refName: input.workspaceStrategy.baseRef,
               remote,
               // Not without a run, which has no timeline to say so in, and not with further
-              // repositories, whose fetches would follow.
-              orLastFetched: runId !== null && taskPlan === null,
+              // repositories, whose fetches would follow. A launch that nobody watches needs the
+              // fresh commit: its agent would be done before anybody reads the notice.
+              orLastFetched:
+                runId !== null &&
+                taskPlan === null &&
+                input.initialMessage?.scheduledTaskId === undefined &&
+                input.workflowRun === undefined,
             })
             .pipe(Effect.mapError(mapError(input, "provision-worktree", threadId)));
           if (remoteBase !== null) {
@@ -2028,6 +2034,7 @@ const make = Effect.gen(function* () {
         projectId: thread.projectId,
         workspaceStrategy: reuse?.strategy ?? workspacePreparation,
         ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
+        ...(thread.workflowRun === undefined ? {} : { workflowRun: thread.workflowRun }),
         ...askedByAgent(thread, message),
         ...(reuse === null ? {} : { reusedWorktree: reuse.reusedWorktree }),
         ...(message === undefined

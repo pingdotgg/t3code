@@ -188,7 +188,8 @@ export function BranchPicker({
                   <T>
                     Uses the latest commit of the base branch’s tracked remote branch, even if its
                     name differs. Otherwise uses the same-named branch on origin. Uses your local
-                    branch if that remote branch is missing.
+                    branch if that remote branch is missing. If the remote does not respond, a
+                    thread you start can use the last fetched commit.
                   </T>
                 </>
               }

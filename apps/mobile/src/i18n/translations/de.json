@@ -2856,7 +2856,7 @@
     "."
   ],
   "1a4c5a5a50fc2363": "Neue Worktrees",
-  "cddc988a3dec56bf": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet.",
+  "9c5864acbc89d106": "Verwendet den neuesten Commit des verfolgten Remote-Branches des Basis-Branches, auch wenn der Name abweicht. Andernfalls den gleichnamigen Branch auf origin. Fehlt dieser Remote-Branch, wird dein lokaler Branch verwendet. Antwortet das Remote nicht, kann ein von dir gestarteter Thread den zuletzt gefetchten Commit verwenden.",
   "c6cf90f7bf8cd51f": "Worktree-Submodule",
   "ce7cbc4e256df670": "Server- und Anbieter-Updates",
   "474db3fce8eb73f9": "Updates",

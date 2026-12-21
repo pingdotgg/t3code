@@ -2840,7 +2840,7 @@
     "."
   ],
   "1a4c5a5a50fc2363": "New worktrees",
-  "cddc988a3dec56bf": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing.",
+  "9c5864acbc89d106": "Uses the latest commit of the base branch’s tracked remote branch, even if its name differs. Otherwise uses the same-named branch on origin. Uses your local branch if that remote branch is missing. If the remote does not respond, a thread you start can use the last fetched commit.",
   "c6cf90f7bf8cd51f": "Worktree submodules",
   "ce7cbc4e256df670": "Server and provider updates",
   "474db3fce8eb73f9": "Updates",
