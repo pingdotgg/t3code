@@ -406,7 +406,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v22.txt");
+      expect(sidecar).toBe(path + "-v23.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -1496,6 +1496,9 @@ describe("DocumentText", () => {
               '<p>Length: <math xmlns="http://www.w3.org/1998/Math/MathML"><mn>2</mn><msqrt><mi>x</mi><mo>+</mo><mn>1</mn></msqrt></math>.</p>' +
               '<p>Side: <math xmlns="http://www.w3.org/1998/Math/MathML"><mroot><mn>125</mn><mn>3</mn></mroot></math>.</p>' +
               '<p>Sequence: <math xmlns="http://www.w3.org/1998/Math/MathML"><msub><mi>a</mi><mrow><mi>i</mi><mo>+</mo><mn>1</mn></mrow></msub><mo>=</mo><msub><mi>a</mi><mi>i</mi></msub><mo>+</mo><mn>1</mn></math>.</p>' +
+              '<p>Repeating: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
+              '<mn>0.1</mn><mover><mn>23</mn><mo accent="true">¯</mo></mover><mo>≠</mo>' +
+              "<mn>0.12</mn><mover><mn>3</mn><mo>¯</mo></mover></math>.</p>" +
               '<p>Series: <math xmlns="http://www.w3.org/1998/Math/MathML">' +
               "<munderover><mo>∑</mo><mrow><mi>i</mi><mo>=</mo><mn>1</mn></mrow><mn>234</mn></munderover><mi>i</mi>" +
               "<mo>+</mo><munder><mo>∏</mo><mi>k</mi></munder><mover><mi>x</mi><mo>→</mo></mover>" +
@@ -1556,6 +1559,7 @@ describe("DocumentText", () => {
             "Length: 2 sqrt(x+1).",
             "Side: root[3](125).",
             "Sequence: a_(i+1)=a_i+1.",
+            "Repeating: 0.1 overline(23)≠0.12 overline(3).",
             "Series: ∑_(i=1)^234 i+∏_k x→+∫¯+∫^¯+∫^(¯)+∫′+∑_i′+(x)^2+∫2+∑^¯+∫¯_0.",
             "Functions: log\u2061_2 n+sin\u2061^2 x.",
             "Terms: x_i^2+x_(i^2).",
@@ -1710,12 +1714,13 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v18.txt", "Series: ∑_(i=1)^234 i+∏_k x→+∫^¯+∫¯+∫0¯+.");
             NodeFS.writeFileSync(path + "-v20.txt", "Fenced: 23+4,01,(x+1)^2 vs 23+4.");
             NodeFS.writeFileSync(path + "-v21.txt", "Stretchy: ((a+b))^2,([a+b])_i.");
+            NodeFS.writeFileSync(path + "-v26.txt", "Repeating: 0.123¯≠0.123¯.");
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v22.txt"
+              ? path + "-v23.txt"
               : item.ext === "odp"
-                ? path + "-v11.txt"
+                ? path + "-v12.txt"
                 : item.ext === "ods"
                   ? path + "-v7.txt"
                   : item.ext === "xlsx"
@@ -2012,7 +2017,7 @@ describe("DocumentText", () => {
         const expectedOdt = "## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v22.txt");
+        expect(odtSidecar).toBe(odtPath + "-v23.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),
