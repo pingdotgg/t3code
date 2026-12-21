@@ -397,9 +397,8 @@ export const make = Effect.gen(function* () {
           if (project === undefined) return finishBackfill(group);
           const host = hosts.get(first.projectId);
           if (periodic && first.branch !== null) {
-            if (host === undefined) return failBackfill(group);
-            // Backfill stays pending, so a paused host's groups are read on a later sweep.
-            if (host.pausedAtStart) return;
+            // A sweep that cannot attempt a lookup must not spend a backfill retry.
+            if (host === undefined || host.pausedAtStart) return;
             // Branches that already have a pull request or are being backfilled take a share
             // of the sweeps; scheduled ones are paced by `noPullRequestRechecks`.
             if (!scheduled.has(key) && Math.abs(Hash.string(key)) % host.spread !== host.slot) {

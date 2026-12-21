@@ -433,10 +433,15 @@ describe("ThreadPullRequestServiceV2 reads", () => {
           yield* Queue.take(sweeps);
           yield* service.drain;
           yield* advanceSweep;
+          // Missing the host for the entire retry budget must leave startup backfill pending.
+          for (let i = 0; i < 5; i++) {
+            missNextIdentity = true;
+            yield* advanceSweep;
+          }
           expect(reads).toEqual([]);
           for (let i = 0; i < 5; i++) {
             const before = reads.length;
-            if (i === 0 || i === 3) {
+            if (i === 3) {
               missNextIdentity = true;
               yield* advanceSweep;
               expect(reads).toHaveLength(before);
