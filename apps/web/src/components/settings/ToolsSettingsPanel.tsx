@@ -990,7 +990,7 @@ function McpGatewayServerRow({
           )}
         >
           <ServerAddressText summary={server.summary} />
-          {canManage ? (
+          {canManage && project === undefined ? (
             <ServerStartup
               server={config}
               environmentId={environmentId}
