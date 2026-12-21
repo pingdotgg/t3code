@@ -3092,6 +3092,7 @@ it.effect(
         const idAllocator = yield* IdAllocator.IdAllocatorV2;
         const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
         const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
+        const eventStore = yield* EventStore.EventStoreV2;
         const now = yield* DateTime.now;
         const threadId = ThreadId.make("thread-provider-session-manager-shared-detach-stop");
         const providerSessionId = idAllocator.derive.providerSession({
@@ -3124,18 +3125,25 @@ it.effect(
               driver: runtime.driver,
               providerInstanceId: runtime.instanceId,
               occurredAt: now,
-              payload: { providerSessionId, detachedAt: now },
+              payload: { providerSessionId, detachedAt: now, reason: "client-requested" },
             },
           ],
         });
         yield* manager.detach({ providerSessionId, threadId });
         assert.isTrue(yield* manager.isLive(providerSessionId));
-        yield* manager.release({ providerSessionId, reason: "idle_timeout" });
+        yield* manager.release({ providerSessionId, reason: "manual_shutdown" });
         assert.isFalse(yield* manager.isLive(providerSessionId));
         assert.deepEqual(yield* projectionStore.getRecoveryThreadIds("runtime"), []);
         assert.deepEqual(
           (yield* projectionStore.getThreadProjection(threadId)).providerSessions,
           [],
+        );
+        const events = yield* eventStore.read({ threadId }).pipe(Stream.runCollect);
+        assert.notInclude(
+          events.flatMap(({ event }) =>
+            event.type === "provider-session.detached" ? [event.payload.reason] : [],
+          ),
+          "Idle thread unloaded from the shared provider session.",
         );
       }).pipe(Effect.provide(layerTest({ state })), Effect.scoped);
     }),
