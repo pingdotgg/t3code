@@ -28,6 +28,7 @@ import {
   OrchestrationV2ThreadHistoryPage,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
+  parseGoalCommand,
   withMessageSenderNote,
 } from "./orchestrationV2.ts";
 
@@ -649,6 +650,12 @@ describe("withMessageSenderNote", () => {
     [{ createdBy: "user", creationSource: "web" }, "Hi", "Hi"],
   ] as const)("labels %j's message %j for the provider", (message, text, expected) => {
     expect(withMessageSenderNote(message, text)).toBe(expected);
+  });
+});
+
+describe("parseGoalCommand", () => {
+  it("never replaces the goal when text follows /goal edit", () => {
+    expect(parseGoalCommand({ text: "/goal edit Add a regression test" })?.type).not.toBe("set");
   });
 });
 
