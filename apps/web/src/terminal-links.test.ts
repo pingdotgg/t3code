@@ -1475,6 +1475,7 @@ describe("extractTerminalLinks", () => {
       [["Bad config, config/app.yaml:12 and src/a.ts", ["config/app.yaml:12", "src/a.ts"]]],
     ],
     ['sh -c "cd app && ./run.sh"', [["cd app && ./run.sh", ["./run.sh"]]]],
+    ['sh -c "$ cat src/a.ts"', [["$ cat src/a.ts", ["src/a.ts"]]]],
     [
       'echo "Bad config, a/b redis://host/0 src/a.ts"',
       [
