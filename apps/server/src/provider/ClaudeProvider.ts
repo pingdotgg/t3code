@@ -1031,7 +1031,9 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
   function* (
     claudeSettings: ClaudeSettings,
     modelCatalog: ClaudeModelCatalog = BUNDLED_CLAUDE_MODEL_CATALOG,
-  ): Effect.fn.Return<ServerProviderDraft> {
+    environment: NodeJS.ProcessEnv = process.env,
+    cwd?: string,
+  ): Effect.fn.Return<ServerProviderDraft, never, FileSystem.FileSystem | Path.Path> {
     const checkedAt = yield* nowIso;
     const models = claudeProviderModels(
       modelCatalog.models.map((entry) => entry.model),
@@ -1054,7 +1056,7 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
       });
     }
 
-    return buildServerProvider({
+    const pending = buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: true,
       checkedAt,
@@ -1067,6 +1069,19 @@ export const makePendingClaudeProvider = Effect.fn("ClaudeProvider.makePendingCl
         message: "Claude provider status has not been checked in this session yet.",
       },
     });
+    // Resolve the machine route before any turn can claim the shared snapshot.
+    const launch = yield* readClaudeLaunchArgAuthEnv(claudeSettings);
+    const settings = yield* readClaudeSettingsEnv(
+      claudeSettings,
+      cwd,
+      environment,
+      launch.ANTHROPIC_BASE_URL,
+    );
+    const endpoint = customClaudeApiEndpoint(
+      settings.ANTHROPIC_BASE_URL ?? environment.ANTHROPIC_BASE_URL,
+    );
+    if (endpoint) usageRoutes.set(pending.auth, endpoint.usageRoute);
+    return pending;
   },
 );
 

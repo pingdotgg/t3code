@@ -53,6 +53,7 @@ import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
 import {
   type ClaudeCapabilitiesProbe,
   checkClaudeProviderStatus,
+  makePendingClaudeProvider,
   probeClaudeWorkspaceSnapshot,
 } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
@@ -3647,6 +3648,17 @@ it.layer(
           path.join(stateDir, ".claude", "settings.json"),
           JSON.stringify({ env: { ANTHROPIC_BASE_URL: "https://state-dir.example" } }),
         );
+        const pending = yield* makePendingClaudeProvider(
+          { ...defaultClaudeSettings, homePath: configDir },
+          BUNDLED_CLAUDE_MODEL_CATALOG,
+          { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
+          stateDir,
+        );
+        assert.strictEqual(
+          usageRoutes.get(pending.auth),
+          "https://hub.example.ts.net:8317/tenant-a",
+        );
+        assert.isFalse(JSON.stringify(pending).includes("tenant-a"));
         const status = yield* checkClaudeProviderStatus(
           { ...defaultClaudeSettings, homePath: configDir },
           claudeCapabilities({

@@ -819,19 +819,23 @@ export const readClaudeSettingsEnv = Effect.fn("readClaudeSettingsEnv")(function
   config: Pick<ClaudeSettings, "homePath">,
   cwd: string | undefined,
   environment: NodeJS.ProcessEnv,
+  launchBaseUrl?: string,
 ): Effect.fn.Return<typeof SettingsEnv.Type, never, FileSystem.FileSystem | Path.Path> {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const configDirPath = yield* resolveClaudeConfigDirPath(config, environment, cwd);
   const settingsEnv: typeof SettingsEnv.Type = {};
-  for (const settingsPath of claudeSettingsPaths(
-    path,
-    configDirPath,
-    undefined,
-    platform,
-    environment,
-  )) {
+  const sources = [
+    path.join(configDirPath, "settings.json"),
+    ...(launchBaseUrl === undefined ? [] : [{ ANTHROPIC_BASE_URL: launchBaseUrl }]),
+    ...claudeManagedSettingsPaths(path, platform, environment),
+  ];
+  for (const settingsPath of sources) {
+    if (typeof settingsPath !== "string") {
+      Object.assign(settingsEnv, settingsPath);
+      continue;
+    }
     const contents = yield* fileSystem
       .readFileString(settingsPath)
       .pipe(Effect.orElseSucceed(() => undefined));

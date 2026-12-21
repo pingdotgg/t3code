@@ -455,17 +455,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
-        // A turn can report before discovery, or outlive a change of endpoint.
-        // Only the empty startup placeholder may take its route from the turn.
-        const reported = update.usageRoute;
-        const usageRoute =
-          !state.checked &&
-          !state.snapshot.installed &&
-          state.snapshot.auth.status === "unknown" &&
-          !state.snapshot.usageLimits
-            ? (reported ?? state.usageRoute)
-            : state.usageRoute;
-        if (reported !== undefined && reported !== (usageRoute ?? null))
+        // Project overrides and retired sessions cannot set the machine allowance.
+        if (update.usageRoute !== undefined && update.usageRoute !== (state.usageRoute ?? null))
           return [null, state] as const;
         const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
@@ -493,7 +484,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           {
             ...state,
             snapshot,
-            usageRoute,
             usageAuthLabel: label ?? (complete ? null : state.usageAuthLabel),
           },
         ] as const;

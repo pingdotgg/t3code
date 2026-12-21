@@ -679,6 +679,8 @@ describe("makeManagedServerProvider", () => {
           status: "warning",
           auth: { status: "unknown" },
         };
+        const pendingAuth: ServerProvider["auth"] = { status: "unknown" };
+        usageRoutes.set(pendingAuth, "https://proxy.example/tenant-a");
         const route = yield* Ref.make(warning);
         const checking = yield* Deferred.make<void>();
         const publish = yield* Deferred.make<void>();
@@ -694,6 +696,7 @@ describe("makeManagedServerProvider", () => {
               ...initialSnapshot,
               driver: native.driver,
               installed: false,
+              auth: pendingAuth,
               instanceId: native.instanceId,
             }),
           checkProvider: Effect.gen(function* () {
@@ -710,6 +713,13 @@ describe("makeManagedServerProvider", () => {
         });
         // A turn can publish during the first check, before there is any subscription snapshot.
         yield* Deferred.await(checking);
+        // A project override must not select the route for the entire instance.
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:01:00.000Z",
+          windows,
+          usageRoute: "https://proxy.example/other",
+        });
+        assert.isUndefined((yield* provider.getSnapshot).usageLimits);
         yield* provider.applyUsageLimits({
           checkedAt: "2026-04-10T00:02:00.000Z",
           windows,
@@ -717,8 +727,15 @@ describe("makeManagedServerProvider", () => {
         });
         yield* Deferred.succeed(publish, undefined);
         assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+        // The same configured route still accepts events after an inconclusive first check.
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:03:00.000Z",
+          windows: [{ ...windows[0], usedPercent: 43 }],
+          usageRoute: "https://proxy.example/tenant-a",
+        });
+        assert.strictEqual((yield* provider.getSnapshot).usageLimits?.windows[0]?.usedPercent, 43);
         yield* Ref.set(route, gateway("tenant-a", "alice"));
-        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+        assert.strictEqual((yield* provider.refresh).usageLimits?.windows[0]?.usedPercent, 43);
         yield* Ref.set(route, native);
         assert.deepStrictEqual((yield* provider.refresh).usageLimits, native.usageLimits);
         const pending = yield* Effect.forkChild(provider.refreshUsage!());
