@@ -93,9 +93,13 @@ const ICON_SOURCE_FILES = [
 
 // A quote opens a value only right after `=`; the lookahead+backreference keeps it atomic so
 // backtracking cannot re-read the value as plain text.
+const LINK_TAG_SOURCE = String.raw`<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>`;
 // A comment (to `-->`, `--!>` or the end) hides the links inside it, as in a browser.
-const HTML_LINK_RE =
-  /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>/gi;
+const HTML_LINK_RE = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|${LINK_TAG_SOURCE}`,
+  "gi",
+);
+const JSX_LINK_RE = new RegExp(LINK_TAG_SOURCE, "gi");
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
@@ -369,8 +373,8 @@ function maskJsComments(source: string): string {
 
 function* extractIconHrefs(text: string, html: boolean): Generator<string> {
   const source = html ? text : maskJsComments(text);
-  for (const [tag] of source.matchAll(HTML_LINK_RE)) {
-    if (tag.startsWith("<!--")) continue;
+  for (const [tag] of source.matchAll(html ? HTML_LINK_RE : JSX_LINK_RE)) {
+    if (html && tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
     for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag
       .slice("<link".length)

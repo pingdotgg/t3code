@@ -360,6 +360,39 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
       }),
     );
 
+    it.effect("treats HTML comment markers as text in TSX routes but ignores them in HTML", () =>
+      Effect.gen(function* () {
+        const resolver = yield* ProjectFaviconResolver.ProjectFaviconResolver;
+        const path = yield* Path.Path;
+
+        const tsxCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          tsxCwd,
+          "src/routes/__root.tsx",
+          `const open = "<!--";
+export const Head = () => <head><link rel="icon" href="/brand/logo.svg" /></head>;
+const close = "-->";`,
+        );
+        yield* writeTextFile(tsxCwd, "public/brand/logo.svg", "<svg>brand</svg>");
+        expect(yield* resolver.resolvePath(tsxCwd)).toBe(
+          path.join(tsxCwd, "public", "brand", "logo.svg"),
+        );
+
+        const htmlCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          htmlCwd,
+          "index.html",
+          `<!-- <link rel="icon" href="/commented.svg" /> -->
+<link rel="icon" href="/brand/logo.svg" />`,
+        );
+        yield* writeTextFile(htmlCwd, "public/commented.svg", "<svg>commented</svg>");
+        yield* writeTextFile(htmlCwd, "public/brand/logo.svg", "<svg>brand</svg>");
+        expect(yield* resolver.resolvePath(htmlCwd)).toBe(
+          path.join(htmlCwd, "public", "brand", "logo.svg"),
+        );
+      }),
+    );
+
     // regression: #5538 favicon resolution pinned the event loop
     it.effect("skips icon metadata without an href and keeps scanning", () =>
       Effect.gen(function* () {
