@@ -80,6 +80,7 @@ const MAX_CODEX_SESSION_INDEX_BYTES = 1024 * 1024;
 const MAX_CODEX_PROJECT_ROOT_ROWS = 100_000;
 
 const MAX_TRANSCRIPTS_PER_SOURCE = 5000;
+const SOURCE_CONCURRENCY = 3;
 
 const MAX_DISCOVERY_OPERATIONS_PER_SOURCE = MAX_TRANSCRIPTS_PER_SOURCE * 4;
 const MAX_METADATA_BYTES_PER_SOURCE = 64 * 1024 * 1024;
@@ -979,6 +980,40 @@ function isT3ManagedWorktree(
   );
 }
 
+const MAX_NATIVE_METADATA_RECORD_BYTES = 4 * 1024;
+// Below the streaming reader's depth limit, so a record it rejects never reaches JSON.parse.
+const MAX_NATIVE_METADATA_RECORD_CONTAINERS = 128;
+const metadataRecordDecoder = new TextDecoder();
+
+/**
+ * Parses a short complete metadata record natively when the streaming reader would see the
+ * same value, or returns undefined to defer to it. Escapes, a repeated cwd key and
+ * `__proto__` are the cases where the two can disagree.
+ */
+function parseShortMetadataRecord(bytes: Uint8Array): { readonly value: unknown } | undefined {
+  if (bytes.byteLength > MAX_NATIVE_METADATA_RECORD_BYTES) return undefined;
+  let containers = 0;
+  for (const byte of bytes) {
+    if ((byte === 0x7b || byte === 0x5b) && ++containers > MAX_NATIVE_METADATA_RECORD_CONTAINERS) {
+      return undefined;
+    }
+  }
+  const text = metadataRecordDecoder.decode(bytes);
+  const cwdKey = text.indexOf('"cwd"');
+  if (
+    text.includes("\\u") ||
+    text.includes('"__proto__"') ||
+    (cwdKey !== -1 && text.includes('"cwd"', cwdKey + 1))
+  ) {
+    return undefined;
+  }
+  try {
+    return { value: JSON.parse(text) };
+  } catch {
+    return undefined;
+  }
+}
+
 // false stops metadata scanning for an excluded rollout, even if later records contain a cwd.
 function extractCwd(parsed: unknown, source: AgentSessionSource): string | null | false {
   if (typeof parsed !== "object" || parsed === null) return null;
@@ -1408,8 +1443,12 @@ export const make = Effect.gen(function* () {
                   }
                 },
               });
-            let reader = createReader();
-            let decoder = new TextDecoder();
+            const createRecordReader = () => ({
+              reader: createReader(),
+              decoder: new TextDecoder(),
+            });
+            // Built on demand: short complete records parse natively and never need one.
+            let record: ReturnType<typeof createRecordReader> | undefined;
             let recordStarted = false;
             const reserveRecord = () => {
               if (
@@ -1424,10 +1463,12 @@ export const make = Effect.gen(function* () {
               return true;
             };
             const finishRecord = () => {
-              reader.write(decoder.decode());
-              const value = reader.finish();
-              reader = createReader();
-              decoder = new TextDecoder();
+              let value: unknown;
+              if (record !== undefined) {
+                record.reader.write(record.decoder.decode());
+                value = record.reader.finish();
+              }
+              record = undefined;
               recordStarted = false;
               selectedBytes = 0;
               return extractCwd(value, source);
@@ -1437,9 +1478,22 @@ export const make = Effect.gen(function* () {
               while (start < chunk.byteLength) {
                 const newline = chunk.indexOf(10, start);
                 const end = newline === -1 ? chunk.byteLength : newline;
+                if (!recordStarted && newline !== -1 && end > start) {
+                  const parsed = parseShortMetadataRecord(chunk.subarray(start, end));
+                  if (parsed !== undefined) {
+                    if (!reserveRecord()) return null;
+                    const cwd = extractCwd(parsed.value, source);
+                    if (cwd !== null) return cwd;
+                    start = newline + 1;
+                    continue;
+                  }
+                }
                 if (end > start) {
                   recordStarted = true;
-                  reader.write(decoder.decode(chunk.subarray(start, end), { stream: true }));
+                  record ??= createRecordReader();
+                  record.reader.write(
+                    record.decoder.decode(chunk.subarray(start, end), { stream: true }),
+                  );
                   if (topLevelCwd !== null) return reserveRecord() ? topLevelCwd : null;
                 }
                 if (newline === -1) return undefined;
@@ -2116,11 +2170,12 @@ export const make = Effect.gen(function* () {
       }),
       ({ source }) => `${source.providerInstanceId}\0${source.filePath}`,
     );
-    const raw: Array<RawCandidate> = [];
-    let truncated = false;
-    let metadataTruncated = false;
-
-    for (const [source, homes] of homesBySource) {
+    // Sources share no budget or state, so their file I/O overlaps; results keep source order.
+    const collectSource = Effect.fnUntraced(function* (
+      source: AgentSessionSource,
+      homes: ReadonlyArray<{ homePath: string; providerInstanceId: ProviderInstanceId }>,
+    ) {
+      let truncated = false;
       const transcriptCandidates: Array<TranscriptCandidate> = [];
       const discover =
         source === "claudeAgent"
@@ -2180,16 +2235,22 @@ export const make = Effect.gen(function* () {
         recordsRemaining: MAX_METADATA_RECORDS_PER_SOURCE,
         truncated: false,
       };
-      raw.push(
-        ...(yield* groupTranscriptsByCwd(
-          source,
-          selectedTranscripts,
-          metadataBudget,
-          importedByFile,
-        )),
+      const candidates = yield* groupTranscriptsByCwd(
+        source,
+        selectedTranscripts,
+        metadataBudget,
+        importedByFile,
       );
-      metadataTruncated ||= metadataBudget.truncated;
-    }
+      return { candidates, truncated, metadataTruncated: metadataBudget.truncated };
+    });
+    const results = yield* Effect.forEach(
+      homesBySource,
+      ([source, homes]) => collectSource(source, homes),
+      { concurrency: SOURCE_CONCURRENCY },
+    );
+    const raw = results.flatMap((result) => result.candidates);
+    const truncated = results.some((result) => result.truncated);
+    const metadataTruncated = results.some((result) => result.metadataTruncated);
 
     return { candidates: raw, truncated: truncated || metadataTruncated, metadataTruncated };
   });

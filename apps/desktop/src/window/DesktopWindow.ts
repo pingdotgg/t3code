@@ -39,6 +39,7 @@ import {
   TRACKPAD_SCROLL_BEGIN_CHANNEL,
   TRACKPAD_SCROLL_END_CHANNEL,
   WINDOW_FULLSCREEN_STATE_CHANNEL,
+  WINDOW_HIDDEN_STATE_CHANNEL,
 } from "../ipc/channels.ts";
 import {
   PASSKEY_BRIDGE_ARGUMENT,
@@ -1042,6 +1043,18 @@ export const make = Effect.gen(function* () {
     window.on("close", () => {
       runFork(flushBoundsPersist);
     });
+    // While a pop-out holds throttling off, this page reads as visible even when minimized or hidden.
+    const sendHiddenState = () => {
+      if (window.isDestroyed()) return;
+      window.webContents.send(
+        WINDOW_HIDDEN_STATE_CHANNEL,
+        window.isMinimized() || !window.isVisible(),
+      );
+    };
+    window.on("minimize", sendHiddenState);
+    window.on("restore", sendHiddenState);
+    window.on("hide", sendHiddenState);
+    window.on("show", sendHiddenState);
 
     if (environment.platform === "darwin") {
       // Mouse drivers can deliver Back/Forward as macOS swipe gestures instead of buttons.
