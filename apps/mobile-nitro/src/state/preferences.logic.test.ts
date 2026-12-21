@@ -10,12 +10,14 @@ import {
 
 describe("decodePreferences", () => {
   it("defaults a missing or unreadable file", () => {
+    expect(decodePreferences(JSON.stringify({})).draftHandoffEnabled).toBe(true);
     expect(DEFAULT_PREFERENCES.streamingHapticsEnabled).toBe(false);
     expect(DEFAULT_PREFERENCES.resizeImageAttachments).toBe(true);
     expect(decodePreferences(undefined)).toEqual(DEFAULT_PREFERENCES);
     expect(decodePreferences(JSON.stringify({})).streamingHapticsEnabled).toBe(false);
-    expect(decodePreferences("{not json")).toEqual(DEFAULT_PREFERENCES);
-    expect(decodePreferences("[1,2]")).toEqual(DEFAULT_PREFERENCES);
+    const unreadable = { ...DEFAULT_PREFERENCES, draftHandoffEnabled: false };
+    expect(decodePreferences("{not json")).toEqual(unreadable);
+    expect(decodePreferences("[1,2]")).toEqual(unreadable);
   });
 
   it("keeps valid fields and defaults invalid ones", () => {
@@ -139,6 +141,7 @@ describe("decodePreferences", () => {
       rawAudioEnabled: true,
       liveActivitiesEnabled: false,
       notificationsOnlyWhenNeeded: true,
+      draftHandoffEnabled: false,
       streamingHapticsEnabled: true,
       resizeImageAttachments: false,
       openThreadsAtLastUserMessage: true,

@@ -1124,7 +1124,9 @@ export function useComposerSend(input: ComposerSendInput) {
         return;
       }
     }
-    const plainProjectBaseBranch = readWorktreeBaseBranch(activeProject);
+    const plainProjectBaseBranch = draftThread?.ignoreWorktreeHistory
+      ? (draftThread.branch ?? "")
+      : readWorktreeBaseBranch(activeProject);
     const {
       missingWorktreeBaseBranch,
       baseBranchForWorktree,

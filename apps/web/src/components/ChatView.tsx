@@ -1589,13 +1589,8 @@ export default function ChatView(props: ChatViewProps) {
   });
   const { handlePreparedPullRequestThreadStable, openPullRequestDialogStable } =
     usePullRequestDraftThread({
-      routeKind,
-      draftId,
-      settings,
-      projectGroupingSettings,
-      activeProject,
+      target: baseComposerDraftTarget,
       activeThreadKey,
-      isServerThread,
       canCheckoutPullRequestIntoThread,
     });
   const serverConfig = activeThread
@@ -2811,7 +2806,9 @@ export default function ChatView(props: ChatViewProps) {
     isGitRepo,
     tracksGitRepositories: worktreeRepositoryChoices.tracksGitRepositories,
   });
-  const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(activeProject ?? null);
+  const rememberedWorktreeRepositories = useRememberedWorktreeRepositories(
+    draftThread?.ignoreWorktreeHistory ? null : (activeProject ?? null),
+  );
   const sendEnvMode = resolveSendEnvMode({
     requestedEnvMode: envMode,
     isGitRepo,

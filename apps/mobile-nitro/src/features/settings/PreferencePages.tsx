@@ -237,6 +237,19 @@ export function ChatScreen() {
           }
         />
       </GroupedSection>
+      <GroupedSection title={m(msg("Drafts"))}>
+        <ToggleRow
+          title={m(msg("Draft handoff"))}
+          description={m(
+            msg(
+              "Share unsent text from new threads with other devices on the same server for 10 minutes. Drafts with attachments stay on this phone.",
+            ),
+          )}
+          value={preferences.draftHandoffEnabled}
+          disabled={!preferencesLoaded}
+          onChange={(draftHandoffEnabled) => void savePreferences({ draftHandoffEnabled })}
+        />
+      </GroupedSection>
       <GroupedSection title={m(msg("Attachments"))}>
         <ToggleRow
           title={m(msg("Resize image attachments"))}

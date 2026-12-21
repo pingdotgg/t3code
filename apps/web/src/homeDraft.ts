@@ -72,6 +72,7 @@ export function isHomeDraftOpen(router: AnyRouter): boolean {
     draft.environmentId === project.environmentId &&
     draft.projectId === project.id &&
     draft.promotedTo == null &&
+    !draft.ignoreWorktreeHistory &&
     readThreadShell(scopeThreadRef(draft.environmentId, draft.threadId)) === null &&
     !hasPendingKeys(target.draftId) &&
     !composerDraftHasUserContent(getComposerDraft(target.draftId))

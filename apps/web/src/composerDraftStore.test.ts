@@ -1091,6 +1091,22 @@ describe("composerDraftStore project draft thread mapping", () => {
     );
   });
 
+  it("keeps an empty checkout mapped when opening a separate phone draft", () => {
+    const store = useComposerDraftStore.getState();
+    const key = scopedProjectKey(projectRef);
+    store.setLogicalProjectDraftThreadId(key, projectRef, draftId, { threadId });
+    store.setLogicalProjectDraftThreadId(key, projectRef, otherDraftId, {
+      threadId: otherThreadId,
+      preserveProjectDraft: true,
+    });
+    store.setPrompt(otherDraftId, "from phone");
+
+    expect(store.getDraftSessionByLogicalProjectKey(key)?.draftId).toBe(draftId);
+    const saved = partializeComposerDraftStoreState(useComposerDraftStore.getState());
+    expect(saved.draftThreadsByThreadKey[draftId]?.threadId).toBe(threadId);
+    expect(saved.draftThreadsByThreadKey[otherDraftId]?.threadId).toBe(otherThreadId);
+  });
+
   it("keeps invested composer drafts alive unmapped when remapping a project to a new draft thread", () => {
     const store = useComposerDraftStore.getState();
     store.setProjectDraftThreadId(projectRef, draftId, { threadId });

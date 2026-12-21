@@ -46,6 +46,7 @@ import java.io.File
 import java.math.BigInteger
 import java.net.URI
 import java.nio.ByteBuffer
+import java.nio.file.Files
 import java.security.AlgorithmParameters
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -198,8 +199,10 @@ class HybridT3Platform : HybridT3PlatformSpec() {
       if (file.exists()) file.deleteRecursively()
     }
 
-  override fun readCacheFileSync(path: String): String? =
-    runCatching { cacheFile(path).takeIf(File::isFile)?.readText(Charsets.UTF_8) }.getOrNull()
+  override fun readCacheFileSync(path: String): String? {
+    val file = cacheFile(path)
+    return if (Files.notExists(file.toPath())) null else file.readText(Charsets.UTF_8)
+  }
 
   override fun copyCacheFile(path: String, destination: String): Promise<String> =
     Promise.async {

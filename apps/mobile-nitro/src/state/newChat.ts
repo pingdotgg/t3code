@@ -303,7 +303,11 @@ export function defaultNewThreadModel(
 export function defaultNewThreadRuntimeMode(
   config: ServerConfig | null,
   project: EnvironmentProject | null,
+  preferred?: RuntimeMode,
 ): RuntimeMode {
+  if (preferred && managedRuntimeModeDenial(config?.managedPolicy, preferred) === undefined) {
+    return preferred;
+  }
   return projectSettingsOf(config, project).defaultRuntimeMode;
 }
 
@@ -353,11 +357,7 @@ export async function startNewChat(input: {
   if (modelSelection === null) {
     return { failure: mNow(msg("No model is available on this environment.")) };
   }
-  const runtimeMode =
-    settings.runtimeMode !== undefined &&
-    managedRuntimeModeDenial(config?.managedPolicy, settings.runtimeMode) === undefined
-      ? settings.runtimeMode
-      : defaultNewThreadRuntimeMode(config, project);
+  const runtimeMode = defaultNewThreadRuntimeMode(config, project, settings.runtimeMode);
   const canWorktree = input.isGitRepo !== false || input.tracksGitRepositories;
   const workspaceMode = canWorktree
     ? (draft.workspaceMode ?? defaultWorkspaceMode(config, project))
