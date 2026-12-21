@@ -720,7 +720,8 @@ describe("DocumentText", () => {
             {"output_type":"display_data","data":{"text/plain":"${plain}","application/json":${results}}},
             {"output_type":"display_data","data":{"text/plain":"Better summary","application/json":${ignored}}},
             {"output_type":"display_data","data":{"application/json":false}},
-            {"output_type":"execute_result","data":{"application/json":9007199254740993}}
+            {"output_type":"execute_result","data":{"application/json":9007199254740993}},
+            {"output_type":"display_data","data":{"application/json":{"x":10000000000000001,"x":1e16}}}
           ]}]}`,
         );
         const previous = path + "-v9.txt";
@@ -728,7 +729,7 @@ describe("DocumentText", () => {
           previous,
           '{"results":[9007199254740992,9007199254740992,-9007199254740992]}',
         );
-        const expected = `${results}\nBetter summary\nfalse\n9007199254740993`;
+        const expected = `${results}\nBetter summary\nfalse\n9007199254740993\n{"x":10000000000000000}`;
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
         expect(attachmentStoragePaths(path)).toContain(previous);

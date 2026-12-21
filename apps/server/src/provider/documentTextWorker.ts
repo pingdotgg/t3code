@@ -3045,7 +3045,8 @@ function restoreNotebookIntegers(book: unknown, source: string) {
   try {
     visitJson(source, {
       onLiteralValue(value: unknown, offset, length, _line, _column, getPath) {
-        if (typeof value !== "number" || length < 16 || Number.isSafeInteger(value)) return;
+        // A short exponent like 1e16 can be the last value of a duplicate key.
+        if (typeof value !== "number" || Math.abs(value) <= Number.MAX_SAFE_INTEGER) return;
         const path = getPath();
         // cells[i].outputs[j].data["application/json"], including a scalar display.
         if (
@@ -3064,7 +3065,9 @@ function restoreNotebookIntegers(book: unknown, source: string) {
         }
         if (!parent || typeof parent !== "object") return;
         const current: unknown = Object.getOwnPropertyDescriptor(parent, key)?.value;
-        if (current !== value && !RawJson.isRawJSON(current)) return;
+        // Only restore tokens that round to the value JSON.parse kept, even after a prior match.
+        const parsed = RawJson.isRawJSON(current) ? Number(current.rawJSON) : current;
+        if (parsed !== value) return;
         const digits = source.slice(offset, offset + length);
         Reflect.set(parent, key, keepUnsafeInteger(String(key), value, { source: digits }));
       },
