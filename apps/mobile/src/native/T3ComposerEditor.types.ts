@@ -1,5 +1,9 @@
 import type { SelectableMarkdownModel } from "./SelectableMarkdownText.types";
-import type { OrchestrationMessageContext, ServerProviderSkill } from "@t3tools/contracts";
+import type {
+  OrchestrationMessageContext,
+  ServerProviderSkill,
+  ThreadGroup,
+} from "@t3tools/contracts";
 import type { Ref } from "react";
 import type { StyleProp, TextStyle, ViewStyle } from "react-native";
 
@@ -31,6 +35,8 @@ export interface ComposerEditorProps {
   readonly ref?: Ref<ComposerEditorHandle>;
   readonly value: string;
   readonly context?: OrchestrationMessageContext;
+  /** The group of each thread record, by context id; adjacent threads of one group share a chip. */
+  readonly threadGroups?: ReadonlyMap<string, ThreadGroup>;
   readonly clipboardFragment?: string;
   readonly onPasteContext?: (
     clipboard: ComposerTextPaste & {

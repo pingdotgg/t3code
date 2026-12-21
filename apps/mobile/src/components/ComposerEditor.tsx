@@ -333,6 +333,7 @@ export function ComposerEditor({
         clipboardFragment={clipboardFragment ?? undefined}
         onPasteContext={(clipboard) => void pasteContext(clipboard)}
         context={draft.context}
+        threadGroups={threadGroups}
         onContextPress={(selection) => {
           if (chipsInert) {
             onInertChipPress?.();

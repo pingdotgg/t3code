@@ -5,7 +5,6 @@ import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { threadGroupCountLabel } from "@t3tools/client-runtime/user-message";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
-import { useContextThreadGroups } from "../state/entities";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
@@ -186,70 +185,73 @@ export function ComposerEditor({
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
   const chipTextColor = createNativeComposerTheme(theme).text;
-  const threadGroups = useContextThreadGroups(props.context?.records);
   const tokensJson = useMemo(() => {
     return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens, threadGroups).map(
-        (token) => {
-          const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
-          const record =
+      composerContextEditorTokens(
+        props.value,
+        tokens,
+        skillLabels,
+        modelTokens,
+        props.threadGroups,
+      ).map((token) => {
+        const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
+        const record =
+          token.type === "context"
+            ? props.context?.records.find((record) => record.contextId === token.contextId)
+            : undefined;
+        const presentation = contextChipPresentation(
+          token.type === "context"
+            ? token.kind
+            : token.type === "thread-group"
+              ? "thread"
+              : token.type,
+          record,
+        );
+        const icon = contextChipIcon(
+          presentation,
+          token.type === "mention" ? token.value : contextRecordFileName(record),
+        );
+        return {
+          type:
+            token.type === "citation" || token.type === "secret" || token.type === "thread-group"
+              ? "context"
+              : token.type,
+          source: token.source,
+          start: token.start,
+          end: token.end,
+          accent: contextChipAccent(
+            model ? modelChipIcon(model).accent : presentation.accent,
+            theme,
+            chipTextColor,
+          ),
+          label:
+            token.type === "skill"
+              ? (skillLabels.get(token.value) ?? token.value)
+              : model
+                ? model.label
+                : token.type === "context"
+                  ? contextChipLabel(token.label, record !== undefined, messages)
+                  : token.type === "citation" ||
+                      token.type === "secret" ||
+                      token.type === "thread-group"
+                    ? token.value
+                    : fileDisplayName(token.value),
+          detail:
             token.type === "context"
-              ? props.context?.records.find((record) => record.contextId === token.contextId)
-              : undefined;
-          const presentation = contextChipPresentation(
-            token.type === "context"
-              ? token.kind
+              ? composerChipSizeSuffix(record, messages, locale)
               : token.type === "thread-group"
-                ? "thread"
-                : token.type,
-            record,
-          );
-          const icon = contextChipIcon(
-            presentation,
-            token.type === "mention" ? token.value : contextRecordFileName(record),
-          );
-          return {
-            type:
-              token.type === "citation" || token.type === "secret" || token.type === "thread-group"
-                ? "context"
-                : token.type,
-            source: token.source,
-            start: token.start,
-            end: token.end,
-            accent: contextChipAccent(
-              model ? modelChipIcon(model).accent : presentation.accent,
-              theme,
-              chipTextColor,
-            ),
-            label:
-              token.type === "skill"
-                ? (skillLabels.get(token.value) ?? token.value)
-                : model
-                  ? model.label
-                  : token.type === "context"
-                    ? contextChipLabel(token.label, record !== undefined, messages)
-                    : token.type === "citation" ||
-                        token.type === "secret" ||
-                        token.type === "thread-group"
-                      ? token.value
-                      : fileDisplayName(token.value),
-            detail:
-              token.type === "context"
-                ? composerChipSizeSuffix(record, messages, locale)
-                : token.type === "thread-group"
-                  ? threadGroupCountLabel(token.threadCount, messages)
-                  : "",
-            iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
-            tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
-          };
-        },
-      ),
+                ? threadGroupCountLabel(token.threadCount, messages)
+                : "",
+          iconUri: model ? modelChipIconUri(model) : contextChipIconUri(icon),
+          tintsIcon: model ? modelChipIcon(model).tintsIcon : icon.kind === "chip",
+        };
+      }),
     );
   }, [
     props.value,
     tokens,
     props.context,
-    threadGroups,
+    props.threadGroups,
     skillLabels,
     modelsBySource,
     modelTokens,
