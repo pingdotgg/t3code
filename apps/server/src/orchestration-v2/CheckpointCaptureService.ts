@@ -27,6 +27,29 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 // Git processes are already capped server-wide; this keeps one thread from taking every slot.
 const REPOSITORY_CAPTURE_CONCURRENCY = 6;
 
+// An allowlist, so a new item type keeps capturing until it is known to leave files alone.
+const NON_MUTATING_TURN_ITEM_TYPES = new Set<OrchestrationV2TurnItem["type"]>([
+  "notification",
+  "user_message",
+  "assistant_message",
+  "reasoning",
+  "proposed_plan",
+  "todo_list",
+  "user_input_request",
+  "file_search",
+  "web_search",
+  "approval_request",
+  "checkpoint",
+  "run_interrupt_request",
+  "run_interrupt_result",
+  "system_notice",
+  "error",
+  "compaction",
+  "handoff",
+  "fork",
+  "thread_created",
+]);
+
 export class CheckpointCaptureExecutionError extends Schema.TaggedError<CheckpointCaptureExecutionError>()(
   "CheckpointCaptureExecutionError",
   {
@@ -115,6 +138,19 @@ export const layer: Layer.Layer<
       const baselineOrdinalWithinScope = Math.max(0, run.ordinal - 1);
       const isPreserved = (ordinalWithinScope: number) =>
         preservedCheckpointOrdinals.includes(ordinalWithinScope);
+      // A completed turn that only talked left the workspace as it found it, unless work from
+      // another run (a subagent, a background command) was still going meanwhile.
+      const nonMutatingCompletedTurn =
+        !sideChat &&
+        run.status === "completed" &&
+        run.ordinal > 1 &&
+        (context.runTurnItemTypes.includes("assistant_message") ||
+          context.runTurnItemTypes.includes("reasoning")) &&
+        context.runTurnItemTypes.every((type) => NON_MUTATING_TURN_ITEM_TYPES.has(type)) &&
+        context.concurrentTurnItemTypes.every((type) => NON_MUTATING_TURN_ITEM_TYPES.has(type)) &&
+        (providerThread.pendingBackgroundTasks?.length ?? 0) === 0;
+      const skipRootGitProbe =
+        sideChat || (nonMutatingCompletedTurn && context.baselineRootMissing);
       // The baselines this capture materializes are attributed to the run materializing them. The
       // thread's scope may already be a later run's: one queued meanwhile, or sent after Stop.
       const materializeBaseline = (ordinalWithinScope: number) =>
@@ -123,12 +159,12 @@ export const layer: Layer.Layer<
           ordinalWithinScope,
           nodeId: rootNode.id,
           capturedAt: run.requestedAt,
-          forceMissing: sideChat,
+          forceMissing: skipRootGitProbe,
         });
-      // The tracked Git folders the thread reaches now. One added since the turn began has no
-      // baseline, so its first checkpoint lists no files; one removed is simply not captured.
+      // The tracked Git folders the thread reaches now. Keep discovering them whenever the root
+      // capture still runs Git so nested clones stay excluded from the root snapshot.
       const repositoryScopes =
-        sideChat || context.thread === undefined
+        skipRootGitProbe || context.thread === undefined
           ? []
           : yield* checkpoints.repositoryScopes({ rootScope: scope, ...context.thread });
       const nested =
@@ -155,7 +191,7 @@ export const layer: Layer.Layer<
           ordinalWithinScope: run.ordinal,
           appRunOrdinal: run.ordinal,
           capturedAt,
-          forceMissing: sideChat,
+          forceMissing: skipRootGitProbe,
           capturesBeforeLock,
           ...excluded(scope),
         });
@@ -205,9 +241,11 @@ export const layer: Layer.Layer<
         yield* Effect.all(
           [
             captureRoot,
-            Effect.forEach(repositoryScopes, captureRepository, {
-              concurrency: REPOSITORY_CAPTURE_CONCURRENCY,
-            }),
+            nonMutatingCompletedTurn
+              ? Effect.succeed([])
+              : Effect.forEach(repositoryScopes, captureRepository, {
+                  concurrency: REPOSITORY_CAPTURE_CONCURRENCY,
+                }),
           ],
           { concurrency: 2 },
         );

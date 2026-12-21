@@ -152,6 +152,7 @@ describe("V2 preview upgrade", () => {
         [171, "DeletedThreadWorktreeIndex"],
         [172, "PullRequestWatchCandidateIndex"],
         [173, "RemoteResultIndex"],
+        [174, "TurnItemUpdatedAtIndex"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
