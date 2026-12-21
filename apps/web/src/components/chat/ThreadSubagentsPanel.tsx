@@ -8,6 +8,7 @@ import {
 } from "@t3tools/client-runtime/side-thread";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import {
+  formatDelegateRoleLabel,
   formatSubagentDisplayTitle,
   resolveSubagentMetadata,
   subagentCardDetail,
@@ -356,6 +357,7 @@ function RemoteSubagentRow(props: {
 }) {
   const ctx = use(PanelCtx)!;
   const gt = useGT();
+  const m = useMessages();
   const trigger = useSideThreadTrigger();
   const { row, subagent } = props;
   const { remoteChild } = subagent;
@@ -428,6 +430,11 @@ function RemoteSubagentRow(props: {
         tooltip={
           <TooltipPopup side="left">
             <span className="block font-medium">{title}</span>
+            {formatDelegateRoleLabel(subagent.role, m) ? (
+              <span className="block text-foreground/75">
+                {formatDelegateRoleLabel(subagent.role, m)}
+              </span>
+            ) : null}
             <span className="block text-muted-foreground">
               {opener?.mode === "linked"
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
@@ -701,6 +708,7 @@ function SubagentRowItem(props: {
             <ThreadHoverCardPopup side="left">
               <SubagentTooltipContent
                 title={title}
+                role={subagent.role}
                 model={subagent.model ?? null}
                 providerInstanceId={providerInstanceId}
                 origin={subagent.origin}

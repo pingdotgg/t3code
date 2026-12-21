@@ -4,7 +4,10 @@ import {
   resolveProviderInstanceDisplayName,
   shouldShowInstanceBadge,
 } from "@t3tools/client-runtime/state/provider-instance-display";
-import { resolveSubagentMetadata } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  formatDelegateRoleLabel,
+  resolveSubagentMetadata,
+} from "@t3tools/client-runtime/state/subagent-display";
 import { formatSubagentEffort } from "@t3tools/client-runtime/state/thread-execution";
 import type {
   EnvironmentId,
@@ -42,6 +45,7 @@ type SubagentRowSubagent = Pick<
   | "remoteChild"
 > & {
   readonly driver?: OrchestrationV2Subagent["driver"] | undefined;
+  readonly role?: OrchestrationV2Subagent["role"] | undefined;
 };
 
 export function SubagentRow(props: {
@@ -353,11 +357,12 @@ function ResolvedSubagentMetadataSegments(props: {
   );
   const branchLabel = messages(msg({ context: "field label" })`Branch`);
   const effort = formatSubagentEffort({ modelSlug, modelSelection: selection, provider });
+  const roleLabel = formatDelegateRoleLabel(subagent.role, messages);
   return (
     <>
       <SubagentProviderSegment
         provider={subagentProvider}
-        labels={[modelLabel, ...(effort ? [effort] : [])]}
+        labels={[modelLabel, ...(effort ? [effort] : []), ...(roleLabel ? [roleLabel] : [])]}
       />
       {workspace.map(({ label, value }) => (
         // Preserve the label against flattening without making it a separate accessibility stop.

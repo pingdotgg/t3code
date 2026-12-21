@@ -10284,6 +10284,7 @@
   "23fefe40b683dceb": "Accessibility data",
   "6bf2a0fd092728b2": "Structured accessibility elements were included, but they have no readable names or values.",
   "2b3277dfb1df94a4": "The app or capture backend did not provide verified accessibility data.",
+  "2e641e23142a0a38": "Role",
   "89052811c1c99cf6": "idle",
   "912e2ec7f0916961": "pending",
   "ee09132fd00f7052": "running",

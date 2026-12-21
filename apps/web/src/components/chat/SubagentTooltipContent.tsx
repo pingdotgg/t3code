@@ -8,6 +8,7 @@ import type {
   OrchestrationV2Subagent,
 } from "@t3tools/contracts";
 import {
+  formatDelegateRoleLabel,
   resolveSubagentMetadata,
   subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
@@ -23,6 +24,7 @@ import {
   CircleXIcon,
   FolderIcon,
   GitBranchIcon,
+  TagIcon,
   TerminalIcon,
 } from "lucide-react";
 import { ThreadHoverCard } from "../ThreadHoverCard";
@@ -33,6 +35,7 @@ import { deriveProviderInstanceEntries, shouldShowInstanceBadge } from "../../pr
 
 export function SubagentTooltipContent(props: {
   title: string;
+  role?: string | null | undefined;
   model: string | null;
   providerInstanceId: ProviderInstanceId;
   origin: OrchestrationV2Subagent["origin"];
@@ -66,6 +69,7 @@ export function SubagentTooltipContent(props: {
     props.childProject !== undefined &&
     props.childProject.id !== props.parentThread.projectId;
   const preview = subagentCardPreview(props);
+  const roleLabel = formatDelegateRoleLabel(props.role, messages);
   const providerModel = props.provider?.models.find((candidate) => candidate.slug === modelSlug);
   const childModel = props.provider
     ? (resolveSelectableModel(
@@ -163,6 +167,13 @@ export function SubagentTooltipContent(props: {
           ) : null}
         </span>
       </div>
+      {roleLabel ? (
+        <div className="flex min-w-0 items-center gap-2">
+          <TagIcon aria-hidden className="size-3 shrink-0" />
+          <span className="sr-only">{gt({ context: "field label" })`Role`}</span>
+          <span className="min-w-0 truncate text-foreground/75">{roleLabel}</span>
+        </div>
+      ) : null}
       <div className="flex min-w-0 items-center justify-between gap-4">
         <span
           className={cn(

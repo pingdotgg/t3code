@@ -11,7 +11,10 @@ import {
   deriveWorkflowGroups,
   projectedSubagentsToRuntime,
 } from "@t3tools/client-runtime/state/subagentRuntime";
-import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
+import {
+  formatDelegateRoleLabel,
+  formatSubagentDisplayTitle,
+} from "@t3tools/client-runtime/state/subagent-display";
 import { deriveProviderSubagentStatus } from "@t3tools/client-runtime/state/thread-execution";
 import {
   deriveThreadRelationshipGraph,
@@ -282,12 +285,17 @@ function relationshipThreadTitle(input: {
 }
 
 /** The full title, since the row truncates it, with what a click does. */
-function LineageTooltipContent(props: { readonly title: string; readonly hint: string }) {
+function LineageTooltipContent(props: {
+  readonly title: string;
+  readonly role?: string | null | undefined;
+  readonly hint: string;
+}) {
   return (
     <>
       <span className="block font-medium" dir={textDirection(props.title)}>
         {props.title}
       </span>
+      {props.role ? <span className="block text-foreground/75">{props.role}</span> : null}
       <span className="block text-muted-foreground">{props.hint}</span>
     </>
   );
@@ -419,6 +427,7 @@ function RemoteSubagentRow(props: {
         <TooltipPopup side="left">
           <LineageTooltipContent
             title={title}
+            role={formatDelegateRoleLabel(props.agent.role, m)}
             hint={
               opener?.mode === "linked"
                 ? gt`Read the thread on ${{ label: remoteChild.label }}`
@@ -1012,6 +1021,7 @@ export const ThreadRelationshipsPanel = memo(function ThreadRelationshipsPanel(p
       <LineageSubagentTooltip
         childRef={scopeThreadRef(props.environmentId, threadId)}
         title={threadTitle}
+        role={agent.role}
         model={agent.model}
         providerInstanceId={agent.providerInstanceId}
         origin={agent.origin}
