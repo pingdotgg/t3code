@@ -1,10 +1,11 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Inspects and cleans up the temporary GIF file referenced by the OS clipboard.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Inspects and cleans up temporary GIF files written for clipboard file references.
 import * as NodeFSP from "node:fs/promises";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves filenames and directories of temporary GIF files in assertions.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
 import type * as Electron from "electron";
-import { copyContextMenuImage, copySourceGif } from "./ContextMenuImage.ts";
+import { copyContextMenuImage, copyPngToClipboard, copySourceGif } from "./ContextMenuImage.ts";
 
 const native = vi.hoisted(() => ({
   fetch: vi.fn(),
@@ -210,7 +211,11 @@ it.each([
 
     await copyImage({ frame: targetFrame, srcURL: "https://example.com/party.gif" }, "darwin");
 
-    expect(contents.copyImageAt).not.toHaveBeenCalled();
+    if (targetFrame === mainFrame) {
+      expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
+    } else {
+      expect(contents.copyImageAt).not.toHaveBeenCalled();
+    }
     const blobs = writtenBlobs();
     expect(await blobBytes(blobs[rawFormat("com.compuserve.gif")])).toEqual(animatedGif);
     expect(await blobBytes(blobs[rawFormat("public.png")])).toEqual(sourcePng);
@@ -220,10 +225,42 @@ it.each([
   },
 );
 
-it("falls back to copyImageAt and cancels non-GIF main-frame fetches after the header", async () => {
+it("serializes overlapping clipboard writes so an older GIF copy never commits last", async () => {
+  const firstWrite = Promise.withResolvers<void>();
+  const started: string[] = [];
+  native.write.mockImplementationOnce(async () => {
+    started.push("gif");
+    await firstWrite.promise;
+  });
+  native.write.mockImplementationOnce(async () => {
+    started.push("png");
+  });
+
+  const first = copySourceGif({ gif: animatedGif, png: sourcePng, platform: "darwin" });
+  await vi.waitFor(() => expect(started).toEqual(["gif"]));
+
+  const second = copyPngToClipboard(sourcePng);
+  await Promise.resolve();
+  expect(started).toEqual(["gif"]);
+
+  firstWrite.resolve();
+  await Promise.all([first, second]);
+
+  expect(started).toEqual(["gif", "png"]);
+  const gifUrl = (await blobBytes(writtenBlobs(0)[rawFormat("public.file-url")])).toString("utf8");
+  trackTempFilePath(NodeURL.fileURLToPath(gifUrl));
+});
+
+it("copies the rendered main-frame image immediately without waiting for the GIF probe", async () => {
+  const pendingFetch = Promise.withResolvers<Response>();
+  native.fetch.mockReturnValue(pendingFetch.promise);
+
+  const copy = copyImage({ frame: mainFrame, srcURL: "https://example.com/photo.png" }, "darwin");
+  await vi.waitFor(() => expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34));
+
   const cancel = vi.fn();
   let pulled = 0;
-  native.fetch.mockResolvedValue(
+  pendingFetch.resolve(
     new Response(
       new ReadableStream({
         pull(controller) {
@@ -234,12 +271,10 @@ it("falls back to copyImageAt and cancels non-GIF main-frame fetches after the h
       }),
     ),
   );
-
-  await copyImage({ frame: mainFrame, srcURL: "https://example.com/photo.png" }, "darwin");
+  await copy;
 
   expect(cancel).toHaveBeenCalledOnce();
   expect(pulled).toBeLessThanOrEqual(2);
-  expect(contents.copyImageAt).toHaveBeenCalledWith(12, 34);
   expect(native.write).not.toHaveBeenCalled();
 });
 

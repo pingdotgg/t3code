@@ -1,6 +1,7 @@
-// oxlint-disable effecttsgo/node-builtin-import -- Native Electron clipboard file references require a temporary .gif file on disk.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Native Electron clipboard file references require a temporary .gif file on disk.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins the temporary directory and sanitized .gif filename.
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
@@ -14,6 +15,16 @@ const WINDOWS_RESERVED_FILE_STEM = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/i;
 // The clipboard is shared, so only the most recent Copy Image may write to it.
 let latestCopy = 0;
 let activeGifTempDir: string | null = null;
+let clipboardWriteQueue: Promise<void> = Promise.resolve();
+
+function enqueueClipboardWrite(copy: number, write: () => Promise<void>): Promise<void> {
+  const run = clipboardWriteQueue.then(async () => {
+    if (copy !== latestCopy) return;
+    await write();
+  });
+  clipboardWriteQueue = run.catch(() => undefined);
+  return run;
+}
 
 const osClipboardFormat = (name: string) => `electron application/osclipboard;format="${name}"`;
 const isGif = (bytes: Uint8Array) => imageMimeTypeFromBytes(bytes) === "image/gif";
@@ -146,32 +157,40 @@ async function writeGifClipboard(
   copy: number,
 ): Promise<void> {
   const temp = await writeTempGifFile(input.gif, input.fileName);
-  if (copy !== latestCopy) {
-    if (temp !== null) {
-      void NodeFSP.rm(temp.dir, { recursive: true, force: true }).catch(() => undefined);
-    }
-    return;
-  }
+  let committed = false;
   try {
-    await Electron.clipboard.write([
-      gifClipboardItem({
-        gif: input.gif,
-        png: input.png,
-        platform: input.platform,
-        filePath: temp?.filePath ?? null,
-      }),
-    ]);
-  } catch (error) {
-    if (temp !== null) {
+    await enqueueClipboardWrite(copy, async () => {
+      await Electron.clipboard.write([
+        gifClipboardItem({
+          gif: input.gif,
+          png: input.png,
+          platform: input.platform,
+          filePath: temp?.filePath ?? null,
+        }),
+      ]);
+      committed = true;
+      const staleDir = activeGifTempDir;
+      activeGifTempDir = temp?.dir ?? null;
+      if (staleDir !== null && staleDir !== activeGifTempDir) {
+        void NodeFSP.rm(staleDir, { recursive: true, force: true }).catch(() => undefined);
+      }
+    });
+  } finally {
+    if (!committed && temp !== null) {
       void NodeFSP.rm(temp.dir, { recursive: true, force: true }).catch(() => undefined);
     }
-    throw error;
   }
-  const staleDir = activeGifTempDir;
-  activeGifTempDir = temp?.dir ?? null;
-  if (staleDir !== null && staleDir !== activeGifTempDir) {
-    void NodeFSP.rm(staleDir, { recursive: true, force: true }).catch(() => undefined);
-  }
+}
+
+export async function copyPngToClipboard(png: Uint8Array): Promise<void> {
+  const copy = ++latestCopy;
+  await enqueueClipboardWrite(copy, () =>
+    Electron.clipboard.write([
+      new Electron.ClipboardItem({
+        "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+      }),
+    ]),
+  );
 }
 
 export async function copySourceGif(input: {
@@ -182,11 +201,13 @@ export async function copySourceGif(input: {
 }): Promise<void> {
   const copy = ++latestCopy;
   if (!isGif(input.gif)) {
-    await Electron.clipboard.write([
-      new Electron.ClipboardItem({
-        "image/png": new Blob([Uint8Array.from(input.png)], { type: "image/png" }),
-      }),
-    ]);
+    await enqueueClipboardWrite(copy, () =>
+      Electron.clipboard.write([
+        new Electron.ClipboardItem({
+          "image/png": new Blob([Uint8Array.from(input.png)], { type: "image/png" }),
+        }),
+      ]),
+    );
     return;
   }
   await writeGifClipboard(input, copy);
@@ -274,6 +295,12 @@ export async function copyContextMenuImage(
   if (contents.isDestroyed() || !frame || frame.isDestroyed()) return;
   const copy = ++latestCopy;
   if (frame === contents.mainFrame) {
+    // Copy the rendered bitmap immediately so PNG/JPEG and slow or offline sources never stall.
+    await enqueueClipboardWrite(copy, async () => {
+      if (!contents.isDestroyed() && !frame.isDestroyed()) {
+        contents.copyImageAt(params.x, params.y);
+      }
+    });
     const gifBytes = await readSourceImage(params.srcURL, { gifOnly: true }).catch(() => null);
     if (
       gifBytes !== null &&
@@ -294,11 +321,7 @@ export async function copyContextMenuImage(
           },
           copy,
         );
-        return;
       }
-    }
-    if (!contents.isDestroyed() && !frame.isDestroyed() && copy === latestCopy) {
-      contents.copyImageAt(params.x, params.y);
     }
     return;
   }
@@ -339,9 +362,11 @@ export async function copyContextMenuImage(
   const png = image.isEmpty() ? await decodeImageToPng(contents, bytes) : image.toPNG();
   if (png.byteLength > MAX_IMAGE_BYTES) throw new Error("PNG exceeded the size limit");
   if (contents.isDestroyed() || frame.isDestroyed() || copy !== latestCopy) return;
-  await Electron.clipboard.write([
-    new Electron.ClipboardItem({
-      "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-    }),
-  ]);
+  await enqueueClipboardWrite(copy, () =>
+    Electron.clipboard.write([
+      new Electron.ClipboardItem({
+        "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
+      }),
+    ]),
+  );
 }

@@ -50,7 +50,7 @@ import * as ElectronShell from "../../electron/ElectronShell.ts";
 import * as ElectronTheme from "../../electron/ElectronTheme.ts";
 import * as ElectronWindow from "../../electron/ElectronWindow.ts";
 import * as WslImagePaste from "../../window/WslImagePaste.ts";
-import { copySourceGif } from "../../window/ContextMenuImage.ts";
+import { copyPngToClipboard, copySourceGif } from "../../window/ContextMenuImage.ts";
 import * as DesktopWindow from "../../window/DesktopWindow.ts";
 import * as Electron from "electron";
 import { msg } from "gt-i18n";
@@ -548,13 +548,7 @@ export const writeClipboardPng = DesktopIpc.makeIpcMethod({
   payload: Schema.Uint8Array,
   result: Schema.Void,
   handler: Effect.fn("desktop.ipc.window.writeClipboardPng")(function* (png) {
-    yield* Effect.promise(() =>
-      Electron.clipboard.write([
-        new Electron.ClipboardItem({
-          "image/png": new Blob([Uint8Array.from(png)], { type: "image/png" }),
-        }),
-      ]),
-    );
+    yield* Effect.promise(() => copyPngToClipboard(png));
   }),
 });
 
