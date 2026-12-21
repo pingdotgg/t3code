@@ -143,18 +143,7 @@ describe("useProjectFilePickerQuery", () => {
     expect(setOpen).toHaveBeenCalledWith(false);
   });
 
-  it("mounts only the file rows the dialog can show", async () => {
-    const registry = resetSearches();
-    const initial = searchAtom("");
-    await using _screen = await renderPickerDialog(registry);
-
-    registry.set(initial, fileResults(...manyFiles));
-    await expect.element(page.getByRole("option", { name: /file-7\.ts/ })).toBeInViewport();
-
-    expect(mountedFileRows(), "mounted file rows of 200").toBeLessThan(60);
-  });
-
-  it("opens a highlighted file once after keyboard travel and scrolling it out of view", async () => {
+  it("mounts only visible rows and still opens a highlighted file scrolled out of view", async () => {
     const registry = resetSearches();
     const initial = searchAtom("");
     const setOpen = vi.fn();
@@ -164,7 +153,8 @@ describe("useProjectFilePickerQuery", () => {
       .mockImplementation(() => {});
 
     registry.set(initial, fileResults(...manyFiles));
-    await expect.element(page.getByRole("option", { name: /file-0\.ts/ })).toBeVisible();
+    await expect.element(page.getByRole("option", { name: /file-0\.ts/ })).toBeInViewport();
+    expect(mountedFileRows(), "mounted file rows of 200").toBeLessThan(60);
     for (let step = 0; step < 40; step += 1) await userEvent.keyboard("{ArrowDown}");
     await expect
       .element(page.getByRole("option", { name: /file-40\.ts/ }))
