@@ -2,7 +2,10 @@ import { hasWavHeader } from "@t3tools/provider-core/server/attachmentPrompt";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 
+import { encodeMp3 } from "../speech/synthesisAudio.ts";
 import { mp3Duration, mp3FrameAt } from "../speech/synthesisTimings.ts";
 
 // Codex chooses the audio MIME type from the saved path, even for files with no declared type.
@@ -198,6 +201,20 @@ export const codexDecodedAudioBytes = Effect.fn("CodexAudio.codexDecodedAudioByt
   }
   return size;
 });
+
+const recorderWavFormat = encodeSpeechWav(new Float32Array(0)).subarray(8, 40);
+
+/**
+ * Codex inlines audio into its session log and copies every retained clip again on each audio
+ * compaction, so a recorder voice message is sent as MP3, about a fifth of its PCM WAV.
+ */
+export const codexVoiceMessageMp3 = Effect.fn("CodexAudio.codexVoiceMessageMp3")(
+  function* (wav: Uint8Array) {
+    if (wav.length <= 44 || !Buffer.from(wav.subarray(8, 40)).equals(recorderWavFormat)) return;
+    return Buffer.concat(yield* Stream.runCollect(encodeMp3(wav.subarray(44), 16_000)));
+  },
+  Effect.orElseSucceed(() => undefined),
+);
 
 export const isCodexAudio = Effect.fn("CodexAudio.isCodexAudio")(function* (
   file: FileSystem.File,

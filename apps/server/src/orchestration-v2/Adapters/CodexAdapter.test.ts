@@ -59,10 +59,11 @@ import type * as ProviderContinuationRequests from "@t3tools/provider-core/serve
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import { PROMPT_SUGGESTION_INSTRUCTION } from "@t3tools/provider-core/server/promptSuggestion";
 import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
-import { isCodexAudio } from "../../provider/CodexAudio.ts";
+import { codexVoiceMessageMp3, isCodexAudio } from "../../provider/CodexAudio.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
@@ -3094,6 +3095,54 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
           .map((item) => item.path),
         paths,
       );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #61685 Codex copies inlined audio into its log on every audio compaction
+  it.effect("sends recorder voice messages to Codex as MP3 and other WAVs unchanged", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      const tone = Float32Array.from({ length: 16_000 }, (_, i) => 0.3 * Math.sin(i / 8));
+      const wav = encodeSpeechWav(tone);
+      const clips = ["recording-1700000000000.wav", "interview.wav"].map((name, index) => ({
+        type: "file" as const,
+        id: `clip-${index}`,
+        name,
+        mimeType: "audio/wav",
+        sizeBytes: wav.length,
+      }));
+      const paths = clips.map((clip) =>
+        resolveAttachmentPath({ attachmentsDir, attachment: clip })!,
+      );
+      for (const path of paths) yield* fs.writeFile(path, wav);
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-voice-message-mp3",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: clips });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as {
+        readonly input?: ReadonlyArray<{ readonly type?: string; readonly path?: string }>;
+      };
+      const [voice, other] = (turnStart?.input ?? []).filter((item) => item.type !== "text");
+      assert.strictEqual(voice?.type, "localAudio");
+      assert.isTrue(voice?.path?.endsWith(".mp3"));
+      // Codex has read it by the time it answers turn/start.
+      assert.isFalse(yield* fs.exists(voice!.path!));
+      assert.deepEqual(other, { type: "localAudio", path: paths[1]! });
+      const mp3 = yield* codexVoiceMessageMp3(wav);
+      assert.strictEqual(mp3?.[0], 0xff);
+      assert.isBelow(mp3!.length, wav.length / 4);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
