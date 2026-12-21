@@ -303,6 +303,7 @@ export interface RpcSession {
     input?: ServerConfigSubscriptionInput,
   ) => ServerConfigSubscription;
   readonly ready: Effect.Effect<void, ConnectionAttemptError>;
+  readonly opened?: Effect.Effect<boolean>;
   readonly probe: Effect.Effect<void, ConnectionAttemptError>;
   /** Frames received so far: proof the socket is alive that needs no reply. */
   readonly inboundFrames: Effect.Effect<number>;
@@ -1132,6 +1133,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       initialConfig,
       subscribeServerConfig,
       ready: initialConfig.pipe(Effect.asVoid),
+      opened: Deferred.isDone(connected),
       probe,
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),

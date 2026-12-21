@@ -200,7 +200,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     },
   );
 
-  it.effect("discards a replacement that closes while the original socket is still probing", () => {
+  it.effect("discards closed or stranded replacements while probing the original socket", () => {
     const box = Story.Host.define("lost-replacement", {
       label: "Laptop",
       httpBaseUrl: "https://laptop.example.test",
@@ -218,6 +218,22 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       Story.Client.expectConnected(box, { generation: 1 }),
       Story.Host.configure(box, "only the original is open", (host) => {
         expect(host.sockets.map((s) => s.readyState)).toEqual([1, 3]);
+      }),
+
+      // A network change can strand a replacement before its handshake finishes.
+      Story.Host.setProbeBehavior(box, { mode: "silent" }),
+      Connection.setEndpoint(box, { socketOpenSilent: true, socketOpenDelay: null }),
+      Story.Network.wakeup("application-active-long"),
+      Story.settle(),
+      Story.advance("100 millis"),
+      Connection.expectTransport(box, { socketCount: 3 }),
+      Connection.setEndpoint(box, { socketOpenSilent: false }),
+      Story.Network.wakeup("network-changed"),
+      Story.advance("1 second"),
+      Story.advance("1 second"),
+      Story.Client.expectConnected(box, { generation: 2 }),
+      Story.Host.configure(box, "only the new path is open", (host) => {
+        expect(host.sockets.map((s) => s.readyState)).toEqual([3, 3, 3, 1]);
       }),
     );
   });

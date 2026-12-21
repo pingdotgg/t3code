@@ -656,7 +656,21 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
           // One caller's timeout must not cancel renewal for other HTTP requests.
           Effect.forkIn(serviceScope),
         );
-        const issued = Fiber.join(fiber);
+        // A redial on another network must not wait for an abandoned exchange.
+        // Other callers still using the same exchange can finish normally.
+        let waiting = 0;
+        const issued = Effect.suspend(() => {
+          waiting++;
+          return Fiber.join(fiber).pipe(
+            Effect.onInterrupt(() =>
+              Effect.sync(() => {
+                if (--waiting === 0 && pendingTokens.get(input.expectedEnvironmentId)?.id === id) {
+                  pendingTokens.delete(input.expectedEnvironmentId);
+                }
+              }),
+            ),
+          );
+        });
         pendingTokens.set(input.expectedEnvironmentId, {
           id,
           identity,

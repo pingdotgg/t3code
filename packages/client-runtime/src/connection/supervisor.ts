@@ -10,6 +10,7 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Random from "effect/Random";
@@ -877,12 +878,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   };
 
+  let dialProgress = 0;
   const reportProgress = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
     lastFailure: ConnectionAttemptError | null,
     progress: ConnectionDriver.ConnectionDriverProgress,
   ) {
+    dialProgress++;
     if ("prepared" in progress) {
       yield* setLease(prepared, Option.some(progress.prepared));
       yield* setLease(
@@ -1053,6 +1056,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const connectReplacement = Effect.fnUntraced(function* (
     lease: ConnectedLease,
     resumeTime: Effect.Effect<bigint>,
+    retry = false,
   ) {
     const latest = yield* Ref.get(currentEntry);
     const scope = yield* Scope.make();
@@ -1061,6 +1065,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const dial = driver.connect(
       latest,
       Effect.fnUntraced(function* (progress) {
+        dialProgress++;
         if (progress.stage !== "synchronizing")
           return yield* setLease(replacementSession, Option.none());
         yield* Ref.update(replacementSynchronizedRoutes, (count) => count + 1);
@@ -1078,6 +1083,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }),
       {
         ...(cooledDownRouteIds === undefined ? {} : { cooledDownRouteIds }),
+        retry,
         replacing: lease.prepared,
         resumeTime,
       },
@@ -1103,16 +1109,56 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       ),
       Effect.uninterruptible,
     );
-  // Closing a socket mid-handshake can take a second. Once the live socket answers,
-  // let its attempt own that cleanup without holding up the resume probe.
+  // Closing a socket mid-handshake can take a second. Keep the supervisor
+  // responsible for cleanup without holding up the next dial.
+  const retireReplacement = (running: Replacement) =>
+    closeReplacement(running).pipe(
+      Effect.forkIn(supervisorScope, { startImmediately: true, uninterruptible: true }),
+      Effect.asVoid,
+    );
   const cancelLosingReplacement = Effect.gen(function* () {
     const losing = replacement;
     if (losing === undefined) return;
     replacement = undefined;
-    yield* closeReplacement(losing).pipe(
-      Effect.forkScoped({ startImmediately: true, uninterruptible: true }),
-    );
+    yield* retireReplacement(losing);
   }).pipe(Effect.uninterruptible);
+
+  const pathChanged = yield* Latch.make();
+  const stalledDial = Effect.fnUntraced(function* (opening: typeof openingSession) {
+    yield* pathChanged.await;
+    for (;;) {
+      const before = dialProgress;
+      if (Option.isSome(yield* pathChanged.await.pipe(Effect.timeoutOption("500 millis"))))
+        continue;
+      // A route that has moved on to a new socket or finished its handshake
+      // since the signal is already making progress.
+      const current = Option.getOrUndefined(yield* SubscriptionRef.get(opening));
+      if (before === dialProgress && !(current?.opened && (yield* current.opened))) return;
+      yield* pathChanged.await;
+    }
+  });
+
+  // A network signal can strand a dial even after the retry loop adopts it.
+  // Restart at most once so repeated signals cannot starve a slow connection.
+  const dialReplacement = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    resumeTime: Effect.Effect<bigint>,
+  ) {
+    const dial = connectReplacement(lease, resumeTime);
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        const first = yield* restore(dial).pipe(
+          Effect.forkIn(supervisorScope, { startImmediately: true }),
+        );
+        const result = yield* restore(
+          Effect.raceFirst(Fiber.await(first), stalledDial(replacementSession)),
+        ).pipe(Effect.onInterrupt(() => closeReplacement(first)));
+        if (result) return yield* result;
+        yield* retireReplacement(first);
+        return yield* restore(connectReplacement(lease, resumeTime, true));
+      }),
+    );
+  });
   const keepOrClearLease = Effect.suspend(() => (replacementReady ? Effect.void : clearLease));
   const dropReplacement = Effect.suspend(() => {
     const running = replacement;
@@ -1396,9 +1442,23 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       let resumeDue: Fiber.Fiber<void> | undefined;
       // Resume and network events can arrive in either order during the same probe.
       const resumed = yield* Deferred.make<bigint>();
+      const retryUntil = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe("600 millis");
       const startReplacement = Effect.gen(function* () {
         yield* Ref.set(replacementSynchronizedRoutes, 0);
-        replacement = yield* connectReplacement(lease, Deferred.await(resumed)).pipe(
+        // A waking radio can reject every route before it comes online.
+        // Retry only early transport failures, never a refusal from the host.
+        replacement = yield* dialReplacement(lease, Deferred.await(resumed)).pipe(
+          Effect.retry({
+            times: 2,
+            schedule: Schedule.spaced("350 millis"),
+            while: ({ error }) =>
+              error._tag === "ConnectionTransientError" &&
+              error.httpStatus === undefined &&
+              (error.reason === "network" ||
+                error.reason === "transport" ||
+                error.reason === "relay-unavailable") &&
+              Clock.monotonicTimeNanos.pipe(Effect.map((now) => now < retryUntil)),
+          }),
           Effect.forkIn(supervisorScope),
         );
       });
@@ -1408,7 +1468,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           yield* Ref.set(probeUnanswered, { resume: lease.prepared });
           yield* Deferred.succeed(resumed, yield* Clock.monotonicTimeNanos);
         }
-        const failed = replacementStatus(replacement) === "failed";
+        // The path can change after the handshake but before the probe yields.
+        const status = replacementStatus(replacement);
+        if (resumeDue && signal.reason === "network-changed" && status === "ready") {
+          yield* cancelLosingReplacement;
+        }
+        const failed = status === "failed";
         if (failed) yield* dropReplacement;
         const dialNow =
           !replacement && (signal.reason === "network-changed" || isLongResume(signal));
@@ -1604,6 +1669,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           resetRetry,
         })),
       ),
+      // A close before the wake puts the dial here instead of in the probe.
+      // A second interruption must not bypass the retry ladder.
+      !adopting && !retryingSetup && generation > 0 && target._tag !== "PrimaryConnectionTarget"
+        ? stalledDial(openingSession).pipe(
+            Effect.as({ _tag: "Interrupted", resetRetry: true } as const),
+          )
+        : Effect.never,
       // Each route may use the full setup time before the next is tried, and
       // each route that reaches synchronizing adds its own snapshot budget, so
       // a route that fails late does not eat the next route's time.
@@ -2051,6 +2123,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     "wakeup-listener",
     wakeups.changes.pipe(
       Stream.filter(ConnectionWakeups.reachesConnectionSupervisor),
+      Stream.tap((reason) =>
+        reason === "network-changed" || isResume({ _tag: "Wakeup", reason })
+          ? pathChanged.release
+          : Effect.void,
+      ),
       Stream.runForEach((reason) =>
         // A suspended app can miss a network change, and rotated credentials can
         // make a previously refused route ready again.
