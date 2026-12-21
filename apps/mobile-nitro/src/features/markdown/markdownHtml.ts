@@ -88,7 +88,7 @@ function markdownDestination(url: string): string {
 
 function escapeLinkLabel(label: string): string {
   return label
-    .replace(/\\*[[\]]/g, (match) =>
+    .replace(/\\*[[\]|]/g, (match) =>
       match.length % 2 === 0 ? match : `${match.slice(0, -1)}\\${match.slice(-1)}`,
     )
     .replace(/\\+$/, (slashes) => (slashes.length % 2 ? `${slashes}\\` : slashes));
@@ -128,6 +128,7 @@ interface MaskedCode {
   readonly masked: string;
   readonly chunks: ReadonlyArray<string>;
   readonly prefix: string;
+  readonly pushCode: (slice: string) => string;
 }
 
 function blockquoteDepth(prefix: string): number {
@@ -137,11 +138,15 @@ function blockquoteDepth(prefix: string): number {
 }
 
 /**
- * Masks fenced code blocks (including inside blockquotes) and inline backtick spans with
- * private-use sentinels, while stripping HTML comments outside code in a single left-to-right
- * scan so backticks inside HTML comments never break inline-code pairing.
+ * Masks fenced code blocks (including inside blockquotes), CommonMark indented code blocks, and
+ * inline backtick spans with private-use sentinels, while stripping HTML comments outside code in
+ * a single left-to-right scan so backticks inside HTML comments never break inline-code pairing.
  */
-function maskCodeAndStripComments(markdown: string, stripComments: boolean): MaskedCode {
+function maskCodeAndStripComments(
+  markdown: string,
+  stripComments: boolean,
+  preservePreBlocks = false,
+): MaskedCode {
   const prefix = chooseSentinelPrefix(markdown);
   const chunks: string[] = [];
   const pushCode = (slice: string) => {
@@ -153,6 +158,7 @@ function maskCodeAndStripComments(markdown: string, stripComments: boolean): Mas
   let out = "";
   let i = 0;
   let atLineStart = true;
+  let canStartIndentedCode = true;
   const len = markdown.length;
 
   while (i < len) {
@@ -175,6 +181,7 @@ function maskCodeAndStripComments(markdown: string, stripComments: boolean): Mas
               : lineEnd + 1
             : len;
         let fenceEnd = len;
+        let endedAtLineStart = false;
         while (scan < len) {
           let nextEnd = scan;
           while (nextEnd < len && markdown[nextEnd] !== "\n" && markdown[nextEnd] !== "\r") {
@@ -185,6 +192,7 @@ function maskCodeAndStripComments(markdown: string, stripComments: boolean): Mas
           const candidateDepth = blockquoteDepth(candidateQuote);
           if (quoteDepth > 0 && candidateDepth < quoteDepth) {
             fenceEnd = scan;
+            endedAtLineStart = true;
             break;
           }
           const afterQuote = candidate.slice(candidateQuote.length);
@@ -196,6 +204,7 @@ function maskCodeAndStripComments(markdown: string, stripComments: boolean): Mas
                 : nextEnd + 1
               : len;
           if (
+            candidateDepth === quoteDepth &&
             closeMatch !== null &&
             closeMatch[1]![0] === markerChar &&
             closeMatch[1]!.length >= markerLen
@@ -207,9 +216,21 @@ function maskCodeAndStripComments(markdown: string, stripComments: boolean): Mas
         }
         out += pushCode(markdown.slice(fenceStart, fenceEnd));
         i = fenceEnd;
-        atLineStart = false;
+        atLineStart = endedAtLineStart;
+        canStartIndentedCode = true;
         continue;
       }
+
+      const quotePrefix = /^((?:[ \t]*>[ \t]?)*)/.exec(line)![1]!;
+      const afterQuote = line.slice(quotePrefix.length);
+      if (canStartIndentedCode && /^(?: {4}|\t)/.test(afterQuote) && afterQuote.trim() !== "") {
+        out += pushCode(line);
+        i = lineEnd;
+        atLineStart = false;
+        canStartIndentedCode = true;
+        continue;
+      }
+      canStartIndentedCode = afterQuote.trim() === "";
       atLineStart = false;
     }
 
@@ -264,8 +285,26 @@ function maskCodeAndStripComments(markdown: string, stripComments: boolean): Mas
       continue;
     }
 
+    // Raw HTML `<pre>...</pre>` blocks: keep their bodies intact for `<pre>` conversion so backticks
+    // inside `<pre>` never open an unmatched Markdown fence or inline code span.
+    if (preservePreBlocks && ch === "<" && !isEscaped(markdown, i)) {
+      const preOpen = /^<pre(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>/i.exec(markdown.slice(i));
+      if (preOpen !== null) {
+        const rest = markdown.slice(i + preOpen[0].length);
+        const preClose = /<\/pre\s*>/i.exec(rest);
+        if (preClose !== null) {
+          const preEnd = i + preOpen[0].length + preClose.index + preClose[0].length;
+          out += markdown.slice(i, preEnd);
+          i = preEnd;
+          atLineStart = false;
+          canStartIndentedCode = false;
+          continue;
+        }
+      }
+    }
+
     // HTML comment outside fenced/inline code.
-    if (stripComments && ch === "<" && markdown.startsWith("<!--", i)) {
+    if (stripComments && ch === "<" && !isEscaped(markdown, i) && markdown.startsWith("<!--", i)) {
       const close = markdown.indexOf("-->", i + 4);
       if (close >= 0) {
         i = close + 3;
@@ -277,7 +316,7 @@ function maskCodeAndStripComments(markdown: string, stripComments: boolean): Mas
     i += 1;
   }
 
-  return { masked: out, chunks, prefix };
+  return { masked: out, chunks, prefix, pushCode };
 }
 
 function restoreCode(masked: string, state: MaskedCode): string {
@@ -364,7 +403,12 @@ function convertAnchor(attrsText: string, innerHtml: string): string {
   return wholeStrong ? `**${link}**` : link;
 }
 
-function convertInlineHtml(text: string, inTableRow: boolean, quotePrefix: string): string {
+function convertInlineHtml(
+  text: string,
+  inTableRow: boolean,
+  quotePrefix: string,
+  pushCode: (slice: string) => string,
+): string {
   let out = text;
 
   // Convert `<a ...>...</a>` (including linked `<picture>`/`<img>` badges).
@@ -373,10 +417,11 @@ function convertInlineHtml(text: string, inTableRow: boolean, quotePrefix: strin
     (_match, attrs: string, inner: string) => convertAnchor(attrs, inner),
   );
 
-  // Convert inline `<code>` and `<kbd>` (single-line or short snippets).
+  // Convert inline `<code>` and `<kbd>` and mask immediately so later HTML stripping never touches
+  // literal tags inside the generated code span (e.g. `<code><span></code>`).
   out = out.replace(
     /<(?:code|kbd)(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/(?:code|kbd)\s*>/gi,
-    (_match, inner: string) => inlineCodeSpan(inner),
+    (_match, inner: string) => pushCode(inlineCodeSpan(inner)),
   );
 
   // Convert standalone `<img>` tags (stripping decorative icons, preserving content images).
@@ -466,10 +511,11 @@ function findTableLineIndices(lines: ReadonlyArray<string>): Set<number> {
 }
 
 function convertHtmlToMarkdown(markdown: string): string {
-  const state = maskCodeAndStripComments(markdown, true);
+  const state = maskCodeAndStripComments(markdown, true, true);
   let text = state.masked;
 
   // 1. `<pre>...</pre>` blocks (optionally wrapping `<code class="language-...">`).
+  // Mask the generated fenced block immediately so later HTML stripping never alters its body.
   text = text.replace(
     /<pre(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/pre\s*>/gi,
     (_match, inner: string) => {
@@ -486,7 +532,12 @@ function convertHtmlToMarkdown(markdown: string): string {
       const decoded = decodeHtmlEntities(body)
         .replace(/^\r?\n/, "")
         .replace(/\r?\n$/, "");
-      return `\n\n\`\`\`${lang}\n${decoded}\n\`\`\`\n\n`;
+      let maxTicks = 0;
+      for (const tickMatch of decoded.matchAll(/`+/g)) {
+        if (tickMatch[0].length > maxTicks) maxTicks = tickMatch[0].length;
+      }
+      const fence = "`".repeat(Math.max(3, maxTicks + 1));
+      return `\n\n${state.pushCode(`${fence}${lang}\n${decoded}\n${fence}`)}\n\n`;
     },
   );
 
@@ -501,7 +552,9 @@ function convertHtmlToMarkdown(markdown: string): string {
   text = text.replace(
     /<summary(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/summary\s*>/gi,
     (match, inner: string, offset: number, source: string) => {
-      const normalized = convertInlineHtml(inner, false, "").replace(STRIP_WRAPPER_TAGS, "").trim();
+      const normalized = convertInlineHtml(inner, false, "", state.pushCode)
+        .replace(STRIP_WRAPPER_TAGS, "")
+        .trim();
       if (!normalized) return "";
       const heading = wrapDelimiter(normalized, "**");
       const lineStart = source.lastIndexOf("\n", offset) + 1;
@@ -526,7 +579,9 @@ function convertHtmlToMarkdown(markdown: string): string {
     /<h([1-6])(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/h\1\s*>/gi,
     (_match, level: string, inner: string) => {
       if (BLOCK_HTML_TAG.test(inner) || inner.includes("\n")) return inner;
-      const normalized = convertInlineHtml(inner, false, "").replace(STRIP_WRAPPER_TAGS, "").trim();
+      const normalized = convertInlineHtml(inner, false, "", state.pushCode)
+        .replace(STRIP_WRAPPER_TAGS, "")
+        .trim();
       if (!normalized) return "";
       return `${"#".repeat(Number(level))} ${normalized}`;
     },
@@ -539,7 +594,9 @@ function convertHtmlToMarkdown(markdown: string): string {
   text = text.replace(
     /<li(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*)?>([\s\S]*?)<\/li\s*>/gi,
     (_match, inner: string) => {
-      const normalized = convertInlineHtml(inner, false, "").replace(STRIP_WRAPPER_TAGS, "").trim();
+      const normalized = convertInlineHtml(inner, false, "", state.pushCode)
+        .replace(STRIP_WRAPPER_TAGS, "")
+        .trim();
       return normalized ? `\n- ${normalized}` : "";
     },
   );
@@ -557,7 +614,7 @@ function convertHtmlToMarkdown(markdown: string): string {
     const content = quotePrefix ? rawLine.slice(quotePrefix.length) : rawLine;
 
     const hadHtml = MAY_HOLD_HTML.test(content);
-    let next = hadHtml ? convertInlineHtml(content, inTable, quotePrefix) : content;
+    let next = hadHtml ? convertInlineHtml(content, inTable, quotePrefix, state.pushCode) : content;
 
     if (hadHtml || STANDALONE_WRAPPER_TAG.test(next)) {
       STANDALONE_WRAPPER_TAG.lastIndex = 0;
