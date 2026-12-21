@@ -66,6 +66,7 @@ import {
   resolveFeatureBranchUnavailableReason,
   resolveGitActionProgressPresentation,
   resolveGitActionResultToastTiming,
+  resolveGitActionSuccessDescription,
   resolveLiveThreadBranchUpdate,
   getMenuActionDisabledReason,
   resolveThreadBranchMetadataPatch,
@@ -381,7 +382,7 @@ function GitActionProgressButtonContent({
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p className="pointer-events-auto truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
             }
             label={progress.output}
             side="bottom"
@@ -417,7 +418,7 @@ function GitActionSuccessButtonContent({ success }: { success: InlineGitActionSu
         <div className="min-h-0 overflow-hidden">
           <SharedTooltipTrigger
             render={
-              <p className="truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
+              <p className="pointer-events-auto truncate pt-0.5 text-left text-2xs font-normal text-muted-foreground" />
             }
             label={success.description}
             side="bottom"
@@ -1373,7 +1374,7 @@ function CheckoutGitActionsControl({
             },
           )}`
         : actionResult.toast.title,
-      description: createdPullRequest ? null : (actionResult.toast.description ?? null),
+      description: resolveGitActionSuccessDescription(actionResult),
       expiresAtMs: inlineSuccessExpiresAt(),
     });
     return true;
