@@ -5,8 +5,8 @@ This directory contains formal TLA+ specifications and TLC-compatible `.cfg` mod
 ## Verification Commands
 
 ```bash
-# Run all 15 specs via Node runner (auto-detects everystate)
-node scripts/verify-tla.ts --require-everystate
+# Run all 15 specs, as CI does
+vp run verify:tla
 
 # Run TypeScript runtime trace conformance + pure-TS invariant checks
 cd apps/server && vp test run src/formal/TlaConformance.test.ts

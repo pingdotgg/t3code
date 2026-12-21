@@ -101,8 +101,7 @@ import {
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../../../..");
 const TLA_DIR = NodePath.join(REPO_ROOT, "specs", "tla");
-const DEFAULT_LOCAL_EVERYSTATE =
-  "/Volumes/MARCUS_S7/CACHE/npm/_npx/b912da394b45f857/node_modules/everystate/native/darwin-arm64/everystate";
+const EVERYSTATE = NodePath.join(REPO_ROOT, "node_modules/.bin/everystate");
 
 interface TraceObservation {
   readonly action?: string;
@@ -110,27 +109,11 @@ interface TraceObservation {
   readonly state: Readonly<Record<string, unknown>>;
 }
 
-function findEverystateBinary(): string | null {
-  const fromEnv = process.env.EVERYSTATE_BIN?.trim();
-  if (fromEnv && NodeFS.existsSync(fromEnv)) return fromEnv;
-  const localBin = NodePath.join(REPO_ROOT, "node_modules/.bin/everystate");
-  if (NodeFS.existsSync(localBin)) return localBin;
-  const which = NodeChildProcess.spawnSync("which", ["everystate"], { encoding: "utf8" });
-  if (which.status === 0) {
-    const resolved = which.stdout.trim();
-    if (resolved && NodeFS.existsSync(resolved)) return resolved;
-  }
-  return NodeFS.existsSync(DEFAULT_LOCAL_EVERYSTATE) ? DEFAULT_LOCAL_EVERYSTATE : null;
-}
-
 function runConform(
   specName: string,
   trace: ReadonlyArray<TraceObservation>,
   options: { readonly hidden?: number; readonly expectStatus?: number } = {},
 ) {
-  const binary = findEverystateBinary();
-  if (binary === null) return;
-
   const tmpDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), `t3-tla-${specName}-`));
   try {
     const tlaPath = NodePath.join(TLA_DIR, `${specName}.tla`);
@@ -158,7 +141,7 @@ function runConform(
       tracePath,
       tlaPath,
     ];
-    const result = NodeChildProcess.spawnSync(binary, args, {
+    const result = NodeChildProcess.spawnSync(EVERYSTATE, args, {
       cwd: REPO_ROOT,
       encoding: "utf8",
     });

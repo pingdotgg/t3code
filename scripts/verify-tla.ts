@@ -5,40 +5,11 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-const DEFAULT_LOCAL_EVERYSTATE =
-  "/Volumes/MARCUS_S7/CACHE/npm/_npx/b912da394b45f857/node_modules/everystate/native/darwin-arm64/everystate";
-
 interface EverystateJsonResult {
   readonly status?: string;
   readonly generated?: number;
   readonly distinct?: number;
   readonly depth?: number;
-}
-
-export function resolveEverystateBinary(repoRoot: string): string | null {
-  const fromEnv = process.env.EVERYSTATE_BIN?.trim();
-  if (fromEnv && NodeFS.existsSync(fromEnv)) {
-    return fromEnv;
-  }
-
-  const localBin = NodePath.join(repoRoot, "node_modules/.bin/everystate");
-  if (NodeFS.existsSync(localBin)) {
-    return localBin;
-  }
-
-  const which = NodeChildProcess.spawnSync("which", ["everystate"], { encoding: "utf8" });
-  if (which.status === 0) {
-    const resolved = which.stdout.trim();
-    if (resolved && NodeFS.existsSync(resolved)) {
-      return resolved;
-    }
-  }
-
-  if (NodeFS.existsSync(DEFAULT_LOCAL_EVERYSTATE)) {
-    return DEFAULT_LOCAL_EVERYSTATE;
-  }
-
-  return null;
 }
 
 function resolveEmbeddedConfig(
@@ -65,8 +36,6 @@ function resolveEmbeddedConfig(
 }
 
 function main() {
-  const args = new Set(process.argv.slice(2));
-  const requireBinary = args.has("--require-everystate");
   const repoRoot = NodePath.resolve(import.meta.dirname, "..");
   const tlaDir = NodePath.join(repoRoot, "specs", "tla");
 
@@ -75,15 +44,10 @@ function main() {
     process.exit(1);
   }
 
-  const binary = resolveEverystateBinary(repoRoot);
-  if (binary === null) {
-    const message = "everystate binary not found (set EVERYSTATE_BIN or install everystate).";
-    if (requireBinary) {
-      console.error(message);
-      process.exit(1);
-    }
-    console.log(`Skipping TLA+ model check: ${message}`);
-    process.exit(0);
+  const binary = NodePath.join(repoRoot, "node_modules/.bin/everystate");
+  if (!NodeFS.existsSync(binary)) {
+    console.error("everystate is not installed. Run vp i.");
+    process.exit(1);
   }
 
   const specs = NodeFS.readdirSync(tlaDir)
