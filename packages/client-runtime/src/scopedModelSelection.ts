@@ -101,8 +101,10 @@ function matchingProviderInstance(
 ): ServerProvider | undefined {
   const source = from.providers.find((provider) => provider.instanceId === instanceId);
   if (!source || !currentDriver(source, from)) return undefined;
-  const exact = to.providers.find((provider) => provider.instanceId === instanceId);
-  if (exact && (exact.driver !== source.driver || !currentDriver(exact, to))) return undefined;
+  const found = to.providers.find((provider) => provider.instanceId === instanceId);
+  // Another driver can own the same ID on the destination; a verified account can still match elsewhere.
+  const exact =
+    found && found.driver === source.driver && currentDriver(found, to) ? found : undefined;
   const email = subscriptionEmail(source);
   if (!email) return exact;
   const matches = (provider: ServerProvider) =>

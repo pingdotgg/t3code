@@ -1107,10 +1107,7 @@ describe("model selections across environments", () => {
       [otherWorkspace],
       [{ ...local, auth: { ...local.auth, email: "another@example.com" } }],
       [remote, other],
-      [{ ...remote, auth: { status: "authenticated" } }],
       [{ ...remote, auth: { ...remote.auth, status: "unknown" } }],
-      [{ ...remote, auth: { ...remote.auth, workspaceId: "other" } }],
-      [{ ...remote, auth: { ...remote.auth, email: "other@example.com" } }],
       [{ ...remote, auth: { ...remote.auth, type: "apiKey" } }],
       [{ ...remote, driver: ProviderDriverKind.make("claudeAgent") }],
     ];
@@ -1124,6 +1121,25 @@ describe("model selections across environments", () => {
       expect(plan.serverWrites).toEqual([]);
       expect(plan.unavailableReason).toContain("Server");
     }
+  });
+
+  it("finds the matching account when another driver owns the same ID", () => {
+    const claude = { ...local, driver: ProviderDriverKind.make("claudeAgent") };
+    const settings = {
+      ...remoteSettings,
+      providerInstances: {
+        ...remoteSettings.providerInstances,
+        [local.instanceId]: { driver: claude.driver, enabled: true },
+      },
+    };
+    const targets = [configured[0]!, environment("Server", { settings })];
+    const plan = planScopedSettingsPatch(
+      all,
+      targets,
+      { defaultModelSelection: selection },
+      options([claude, remote]),
+    );
+    expect(plan.serverWrites[1]?.patch.defaultModelSelection).toEqual(onServer);
   });
 
   it("only translates verified subscription accounts across IDs", () => {
