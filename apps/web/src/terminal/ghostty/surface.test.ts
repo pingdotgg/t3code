@@ -1182,6 +1182,27 @@ describe("GhosttyTerminalSurface visibility", () => {
   });
 
   it.each([
+    ["build my dir/a.xyz:3", ["build my dir/a.xyz:3"]],
+    ["my dir/a.xyz:3", ["build my dir/a.xyz:3", "my dir/a.xyz:3"]],
+    ["dir/a.xyz:3", ["build my dir/a.xyz:3", "my dir/a.xyz:3", "dir/a.xyz:3"]],
+  ] as const)("clicks the longest existing diagnostic path %s", async (target, candidates) => {
+    const harness = createHarness();
+    const opened = Promise.withResolvers<string>();
+    const validateLink = vi.fn(async (path: string) => target.endsWith(path));
+    const surface = await harness.create({
+      canActivateLink: () => false,
+      validateLink,
+      onLinkActivate: (path) => opened.resolve(path),
+    });
+    surface.write("build my dir/a.xyz:3: error");
+    harness.flushFrame();
+    harness.pointer("pointerdown", 108, 1);
+    harness.pointer("pointerup", 108, 0);
+    expect(await opened.promise).toBe(target);
+    expect(validateLink.mock.calls.map(([path]) => path)).toEqual(candidates);
+  });
+
+  it.each([
     { scenario: "missing", exists: false },
     { scenario: "file", exists: true },
     { scenario: "dragged", exists: true },
@@ -1341,6 +1362,7 @@ describe("terminalLinkAtPositionWithRange", () => {
     ];
     expect(terminalLinkAtPositionWithRange(rows, 0, 14, "/work")).toEqual({
       text: "/tmp/my app/x.xml:5",
+      fallback: { text: "app/x.xml:5", range: { start: { x: 8, y: 0 }, end: { x: 18, y: 0 } } },
       range: { start: { x: 0, y: 0 }, end: { x: 18, y: 0 } },
     });
   });
