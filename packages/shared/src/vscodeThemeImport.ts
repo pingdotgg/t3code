@@ -513,42 +513,58 @@ export function pairVsCodeThemes(
     pairedId?: (light: ThemeDefinition, dark: ThemeDefinition) => string;
   },
 ): ReadonlyArray<ThemeDefinition> {
-  const stripAppearance = (label: string) =>
-    label
-      .replace(/\b(?:light|dark)\b/gi, " ")
+  const stripAppearance = (label: string) => {
+    const stripped = label.replace(/\b(?:light|dark)\b/gi, " ");
+    if (stripped === label) return label;
+    return stripped
+      .replace(/\(\s*\)|\[\s*\]/g, " ")
+      .replace(/([([])\s+/g, "$1")
+      .replace(/\s+([)\]])/g, "$1")
       .replace(/\s+/g, " ")
-      .trim();
+      .replace(/^[\s\-–—:/|·•]+|[\s\-–—:/|·•]+$/g, "");
+  };
 
-  type Group = { light: ThemeDefinition[]; dark: ThemeDefinition[]; order: number };
-  const groups = new Map<string, Group>();
-  const passthrough: Array<{ theme: ThemeDefinition; order: number }> = [];
+  type Entry = { theme: ThemeDefinition; order: number };
+  const groups = new Map<string, Entry[]>();
+  const result: Entry[] = [];
   themes.forEach((theme, order) => {
     const key = stripAppearance(theme.label);
-    if (getThemeModes(theme).length !== 1 || key === theme.label || !/[a-z0-9]/i.test(key)) {
-      passthrough.push({ theme, order });
+    if (getThemeModes(theme).length !== 1 || key === theme.label || !/[\p{L}\p{N}]/u.test(key)) {
+      result.push({ theme, order });
       return;
     }
-    const group = groups.get(key) ?? { light: [], dark: [], order };
-    group[theme.appearance].push(theme);
-    groups.set(key, group);
+    groups.set(key, [...(groups.get(key) ?? []), { theme, order }]);
   });
 
-  const paired: Array<{ theme: ThemeDefinition; order: number }> = [];
+  // Exact spellings group first. Two leftover variants then share a group across letter case
+  // only when no third leftover folds to the same name.
+  const lone = new Map<string, string[]>();
   for (const [key, group] of groups) {
-    const [light] = group.light;
-    const [dark] = group.dark;
+    if (group.length !== 1) continue;
+    const folded = key.toLowerCase();
+    lone.set(folded, [...(lone.get(folded) ?? []), key]);
+  }
+  for (const keys of lone.values()) {
+    const [first, second] = keys;
+    if (keys.length !== 2 || !first || !second) continue;
+    groups.get(first)?.push(...(groups.get(second) ?? []));
+    groups.delete(second);
+  }
+
+  for (const [key, group] of groups) {
+    const light = group.find((entry) => entry.theme.appearance === "light")?.theme;
+    const dark = group.find((entry) => entry.theme.appearance === "dark")?.theme;
     // A theme carries one stylesheet for both modes, so conflicting CSS stays as two themes.
     if (
       light &&
       dark &&
-      group.light.length === 1 &&
-      group.dark.length === 1 &&
+      group.length === 2 &&
       (!light.css || !dark.css || light.css === dark.css)
     ) {
       try {
         const generatedId = themeIdFromName(key);
-        paired.push({
-          order: group.order,
+        result.push({
+          order: Math.min(...group.map((entry) => entry.order)),
           theme: parseThemeFile({
             version: THEME_FILE_VERSION,
             ...(options?.pairedId
@@ -567,12 +583,10 @@ export function pairVsCodeThemes(
         continue;
       } catch {}
     }
-    for (const theme of [...group.light, ...group.dark]) {
-      paired.push({ theme, order: group.order });
-    }
+    result.push(...group);
   }
 
-  return [...passthrough, ...paired].sort((a, b) => a.order - b.order).map((entry) => entry.theme);
+  return result.sort((a, b) => a.order - b.order).map((entry) => entry.theme);
 }
 
 export function numberedThemeName(label: string, suffix: string): string {

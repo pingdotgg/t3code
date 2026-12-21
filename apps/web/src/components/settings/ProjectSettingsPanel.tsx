@@ -23,10 +23,8 @@ import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
 import { releaseProjectDraftUploads } from "../../lib/composerDraftUploads";
 import { persistClientSettingsUpdate, useClientSettings } from "../../hooks/useSettings";
 import { readLocalApi } from "../../localApi";
-import {
-  derivePhysicalProjectKey,
-  SCRATCH_PROJECT_TITLE,
-} from "@t3tools/client-runtime/state/project-grouping";
+import { derivePhysicalProjectKey } from "@t3tools/client-runtime/state/project-grouping";
+import { SCRATCH_PROJECT_TITLE } from "@t3tools/client-runtime/state/scratch-project-title";
 import {
   PROJECT_GROUPING_MODE_LABELS,
   withProjectGroupingOverride,
