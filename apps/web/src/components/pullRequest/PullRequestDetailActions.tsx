@@ -247,6 +247,7 @@ export function PullRequestPrimaryAction({
   const gt = useGT();
   const inlineConfirm = useInlineActionConfirm(pullRequestKey);
   const actionPending = pendingAction !== null;
+  const autoMergeButtonLabel = gt`Auto-merge`;
   return (
     <>
       {autoMergeArmed && primaryAction !== "auto-merge-armed" ? (
@@ -318,14 +319,14 @@ export function PullRequestPrimaryAction({
                 <AnimatedWidth className="@max-[30rem]/pr-header:hidden">
                   <span className="grid">
                     <span aria-hidden className="invisible col-start-1 row-start-1">
-                      {pendingAutoMergeLabel}
+                      {autoMergeButtonLabel}
                     </span>
                     <span className="col-start-1 row-start-1">
                       {pendingAction === "enable-auto-merge"
                         ? gt`Enabling...`
                         : inlineConfirm.isArmed("enable-auto-merge")
                           ? gt`Confirm auto-merge?`
-                          : pendingAutoMergeLabel}
+                          : autoMergeButtonLabel}
                     </span>
                   </span>
                 </AnimatedWidth>

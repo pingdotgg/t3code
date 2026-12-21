@@ -8,14 +8,21 @@ import {
 
 import { sourceIdentity } from "./usageMerge.ts";
 
-const CURRENCY = new Intl.NumberFormat("en-US", {
-  style: "currency",
-  currency: "USD",
-  minimumFractionDigits: 2,
-  maximumFractionDigits: 2,
-});
+let currencyFormatter: Intl.NumberFormat | undefined;
+let integerFormatter: Intl.NumberFormat | undefined;
 
-const INTEGER = new Intl.NumberFormat("en-US");
+function getCurrencyFormatter(): Intl.NumberFormat {
+  return (currencyFormatter ??= new Intl.NumberFormat("en-US", {
+    style: "currency",
+    currency: "USD",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }));
+}
+
+function getIntegerFormatter(): Intl.NumberFormat {
+  return (integerFormatter ??= new Intl.NumberFormat("en-US"));
+}
 
 // Clients pass their UI locale; English (and the server, which passes none) keeps en-US.
 function formatLocale(locale: string | undefined): string {
@@ -25,7 +32,7 @@ function formatLocale(locale: string | undefined): string {
 const numberFormatters = new Map<string, Intl.NumberFormat>();
 
 function numberFormatter(locale: string, currency: boolean): Intl.NumberFormat {
-  if (locale === "en-US") return currency ? CURRENCY : INTEGER;
+  if (locale === "en-US") return currency ? getCurrencyFormatter() : getIntegerFormatter();
   const key = `${locale}:${currency}`;
   let formatter = numberFormatters.get(key);
   if (formatter === undefined) {
@@ -94,15 +101,20 @@ export function formatCount(value: number, locale?: string): string {
 const TOKEN_SUFFIXES = ["K", "M", "B", "T"] as const;
 
 export function formatTokens(value: number, locale?: string): string {
-  if (Math.abs(Math.round(value)) < 1e3) return INTEGER.format(Math.round(value));
-  let scaled = value / 1e3;
+  if (Math.abs(Math.round(value)) < 1e3) return getIntegerFormatter().format(Math.round(value));
   let unit = 0;
   // Choose the unit after rounding, so 999,999 reads 1M rather than 1000K.
-  while (Math.abs(Number(trim(scaled))) >= 1e3 && unit < TOKEN_SUFFIXES.length - 1) {
-    scaled /= 1e3;
+  while (Math.abs(value) / 1e3 ** (unit + 1) >= 999.5 && unit < TOKEN_SUFFIXES.length - 1) {
     unit += 1;
   }
-  return `${trim(scaled, formatLocale(locale))}${TOKEN_SUFFIXES[unit]}`;
+  const abs = Math.abs(value) / 1e3 ** (unit + 1);
+  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+  // Round the count itself half-up: toFixed rounds the binary value, and Hermes on iOS
+  // rounds Intl.NumberFormat half-even.
+  const rounded =
+    (Math.sign(value) * Math.round(Math.abs(value) / 10 ** (3 * (unit + 1) - digits))) /
+    10 ** digits;
+  return `${trim(rounded, digits, formatLocale(locale))}${TOKEN_SUFFIXES[unit]}`;
 }
 
 const tokenFormatters = new Map<string, Intl.NumberFormat>();
@@ -121,9 +133,7 @@ function tokenFormatter(locale: string, digits: number): Intl.NumberFormat {
   return formatter;
 }
 
-function trim(value: number, locale = "en-US"): string {
-  const abs = Math.abs(value);
-  const digits = abs >= 100 ? 0 : abs >= 10 ? 1 : 2;
+function trim(value: number, digits: number, locale: string): string {
   const fixed = value.toFixed(digits).replace(/\.0+$/, "");
   if (locale === "en-US") return fixed;
   return tokenFormatter(locale, fixed.includes(".") ? digits : 0).format(Number(fixed));
@@ -337,7 +347,7 @@ export function makeWindow(
   let timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
   let format: Intl.DateTimeFormat;
   try {
-    format = new Intl.DateTimeFormat("en-CA", {
+    format = dateTimeFormatter("en-CA", {
       timeZone,
       year: "numeric",
       month: "2-digit",
@@ -345,7 +355,7 @@ export function makeWindow(
     });
   } catch {
     timeZone = "UTC";
-    format = new Intl.DateTimeFormat("en-CA", {
+    format = dateTimeFormatter("en-CA", {
       timeZone: "UTC",
       year: "numeric",
       month: "2-digit",
