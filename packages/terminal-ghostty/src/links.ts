@@ -138,7 +138,7 @@ const XMLLINT_LOCATION_PATTERN = new RegExp(
 );
 // libxslt's xsltproc names a stylesheet as given, e.g. `compilation error: file bad.xsl line 4 element bogus`.
 const XSLTPROC_FILE_PATTERN = new RegExp(
-  String.raw`(?<=^(?:compilation|runtime) error: file )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+ element )`,
+  String.raw`(?<=^(?:compilation|runtime) error: file )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+ element )`,
   "u",
 );
 // hadolint names a Dockerfile as given, with the rule after the line, e.g. `Dockerfile:2 DL3014 warning: ...`.
