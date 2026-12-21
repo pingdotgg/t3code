@@ -68,6 +68,7 @@ import {
   rememberComposerDraftSelection,
   setComposerDraftText,
   composerContextImportsAtom,
+  composerDraftsLoadedAtom,
   getComposerDraftAfterSelection,
   useComposerDraft,
   useComposerDraftResetGeneration,
@@ -594,8 +595,10 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     isExpanded ||
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
+  // Accepting one writes the draft, which would win over a saved draft that is still being read.
+  const draftsLoaded = useAtomValue(composerDraftsLoadedAtom);
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
+    draftsLoaded && draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
   const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Tap to accept`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
