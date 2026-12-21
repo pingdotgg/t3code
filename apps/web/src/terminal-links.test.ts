@@ -2629,6 +2629,7 @@ describe("extractTerminalLinks", () => {
       )[0]?.inner,
     ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
   });
+
   it("links spaced jq error file paths at their line", () => {
     const line = "jq: error: syntax error, unexpected ':' at my dir/a.jq, line 3:";
     expect(extractTerminalLinks(line)[0]).toMatchObject({

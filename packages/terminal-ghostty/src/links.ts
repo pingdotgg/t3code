@@ -267,12 +267,14 @@ const JSHINT_FILE_PATTERN = new RegExp(
   String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
   "u",
 );
-// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
-// The path runs to the line, spaces included.
+// jq names a program file as given, e.g. `jq: error: syntax error, ... at my dir/a.jq, line 3:`.
+// The path runs from the first ` at ` that leaves a file to the line, spaces included.
 const JQ_ERROR_FILE_PATTERN = new RegExp(
   String.raw`^jq: error: .+? at ((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*), line \d+:`,
   "du",
 );
+// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
