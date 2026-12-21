@@ -259,6 +259,35 @@ export function claudeReportedModels(
   return { models, hasNonCatalogModels };
 }
 
+/** Catalog slugs a gateway's model list names, directly or as what a family row resolves to. */
+export function claudeGatewayCatalogSlugs(
+  catalog: ClaudeModelCatalog,
+  reported: ReadonlyArray<ClaudeModelInfo>,
+): ReadonlySet<string> {
+  const listed = new Set<string>();
+  for (const info of reported) {
+    const value = stripClaudeContextWindowSuffix(info.value).toLowerCase();
+    if (value === "default") continue;
+    const resolved = stripClaudeContextWindowSuffix(info.resolvedModel ?? "").toLowerCase();
+    for (const id of CLAUDE_CODE_FAMILY_ALIASES.has(value) ? [resolved] : [value, resolved]) {
+      if (!id) continue;
+      listed
+        .add(id)
+        .add(stripClaudeBackendDecoration(id))
+        .add(id.replace(/-\d{8}$/, ""));
+    }
+  }
+  return new Set(
+    catalog.models
+      .filter(({ model }) =>
+        [model.slug, ...(model.aliases ?? [])].some((id) =>
+          listed.has(stripClaudeContextWindowSuffix(id).toLowerCase()),
+        ),
+      )
+      .map(({ model }) => model.slug),
+  );
+}
+
 export function resolveClaudeCatalogModel(
   catalog: ClaudeModelCatalog,
   slugOrAlias: string | null | undefined,

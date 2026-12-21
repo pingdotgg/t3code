@@ -5,6 +5,7 @@ import { resolveProviderCatalog, type ModelManifestData } from "./ModelManifest.
 import {
   BUNDLED_CLAUDE_MODEL_CATALOG,
   type ClaudeModelCatalog,
+  claudeGatewayCatalogSlugs,
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
   getClaudeCatalogModelCapabilities,
@@ -265,6 +266,25 @@ describe("Claude model catalog", () => {
     );
 
     assert.strictEqual(route?.name, "route · gateway");
+  });
+
+  it("names the catalog models a gateway lists, decorated, dated or behind a family row", () => {
+    // Claude Code 2.1.353 folds a listed model into `opus` when ANTHROPIC_DEFAULT_OPUS_MODEL names it.
+    const reported = [
+      { value: "default", resolvedModel: "claude-fable-5-2" },
+      { value: "opus", resolvedModel: "claude-opus-4-6" },
+      { value: "claude-sonnet-4-6-20260101[1m]", resolvedModel: "claude-sonnet-4-6-20260101[1m]" },
+      {
+        value: "us.anthropic.claude-haiku-4-5-v1",
+        resolvedModel: "us.anthropic.claude-haiku-4-5-v1",
+      },
+      { value: "gateway/gpt-6", resolvedModel: "gateway/gpt-6" },
+    ].map((model) => ({ ...model, displayName: "", description: "" }));
+
+    assert.deepStrictEqual(
+      [...claudeGatewayCatalogSlugs(BUNDLED_CLAUDE_MODEL_CATALOG, reported)].toSorted(),
+      ["claude-haiku-4-5", "claude-opus-4-6", "claude-sonnet-4-6"],
+    );
   });
 
   it.each([

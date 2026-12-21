@@ -49,7 +49,10 @@ import {
   makePendingCodexProvider,
   type CodexAppServerProviderSnapshot,
 } from "./CodexProvider.ts";
-import { BUNDLED_CLAUDE_MODEL_CATALOG } from "./ClaudeModelCatalog.ts";
+import {
+  BUNDLED_CLAUDE_MODEL_CATALOG,
+  resolveClaudeModelsForVersion,
+} from "./ClaudeModelCatalog.ts";
 import { checkClaudeProviderStatus, probeClaudeWorkspaceSnapshot } from "./ClaudeProvider.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
@@ -330,6 +333,7 @@ type TestClaudeCapabilities = {
   readonly apiProvider: string | undefined;
   readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
   readonly models?: ReadonlyArray<ModelInfo>;
+  readonly gatewayModelDiscovery?: true;
 };
 
 function claudeCapabilities(overrides: Partial<TestClaudeCapabilities> = {}) {
@@ -3566,6 +3570,63 @@ it.layer(
           }),
         ),
       ),
+    );
+
+    const gatewayClaudeRows = [
+      { value: "opus", resolvedModel: "claude-opus-4-6", displayName: "Opus", description: "" },
+      { value: "claude-haiku-4-5", displayName: "Haiku", description: "" },
+    ];
+    const gatewayOtherRow = { value: "gateway/gpt-6", displayName: "GPT 6", description: "" };
+    it.effect.each([
+      {
+        name: "a complete gateway list",
+        discovery: true,
+        models: [...gatewayClaudeRows, gatewayOtherRow],
+        expected: () => ["claude-opus-4-6", "claude-haiku-4-5", "gateway/gpt-6"],
+      },
+      {
+        name: "an incomplete gateway list",
+        discovery: true,
+        models: gatewayClaudeRows,
+        expected: (catalog: ReadonlyArray<string>) => catalog,
+      },
+      {
+        name: "a gateway list without Claude models",
+        discovery: true,
+        models: [gatewayOtherRow],
+        expected: (catalog: ReadonlyArray<string>) => [...catalog, "gateway/gpt-6"],
+      },
+      {
+        name: "gateway discovery off",
+        discovery: false,
+        models: [...gatewayClaudeRows, gatewayOtherRow],
+        expected: (catalog: ReadonlyArray<string>) => [...catalog, "gateway/gpt-6"],
+      },
+    ])(
+      "offers only the catalog models a gateway serves: $name",
+      ({ discovery, models, expected }) =>
+        Effect.gen(function* () {
+          const status = yield* checkClaudeProviderStatus(
+            defaultClaudeSettings,
+            claudeCapabilities({ models, ...(discovery ? { gatewayModelDiscovery: true } : {}) }),
+            { ANTHROPIC_BASE_URL: "https://gateway.example" },
+          );
+          const catalog = resolveClaudeModelsForVersion(BUNDLED_CLAUDE_MODEL_CATALOG, "1.0.0").map(
+            (model) => model.slug,
+          );
+          assert.deepStrictEqual(
+            status.models.map((model) => model.slug),
+            expected(catalog),
+          );
+        }).pipe(
+          Effect.provide(
+            layerMockSpawner((args) => {
+              const joined = args.join(" ");
+              if (joined === "--version") return { stdout: "1.0.0\n", stderr: "", code: 0 };
+              throw new Error(`Unexpected args: ${joined}`);
+            }),
+          ),
+        ),
     );
 
     it.effect("leaves skills unscanned until a project's composer asks for them", () =>

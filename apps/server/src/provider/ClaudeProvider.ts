@@ -74,6 +74,7 @@ import {
   type ClaudeEffortCapSource,
   type ClaudeEffortLevel,
   type ClaudeModelCatalog,
+  claudeGatewayCatalogSlugs,
   claudeReportedModels,
   formatClaudeVersionUpgradeMessage,
   resolveClaudeModelsForVersion,
@@ -328,6 +329,8 @@ export type ClaudeCapabilitiesProbe = {
   readonly effortCapSources?: ReadonlyArray<ClaudeEffortCapSource>;
   /** `ANTHROPIC_BASE_URL` in Claude Code's merged settings (or the launch --settings one when unavailable), so launch and managed settings rank as the CLI ranks them. */
   readonly settingsBaseUrl?: string;
+  /** Claude Code lists the models its `ANTHROPIC_BASE_URL` gateway serves. */
+  readonly gatewayModelDiscovery?: true;
 };
 
 function claudeEffectiveBaseUrl(settings: { readonly effective?: unknown } | undefined) {
@@ -693,6 +696,7 @@ const probeClaudeCapabilities = (
           ...(usage ? { usage, usageCheckedAt } : {}),
           ...(effortCapSources ? { effortCapSources } : {}),
           ...(settingsBaseUrl === undefined ? {} : { settingsBaseUrl }),
+          ...(graceMs > 0 ? { gatewayModelDiscovery: true as const } : {}),
         } satisfies ClaudeCapabilitiesProbe;
       }).pipe(
         Effect.tap(() =>
@@ -894,10 +898,21 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     claudeSettings.customModels,
     capabilities?.models,
   );
+  // A gateway's full list that names Claude models also says which catalog models it serves.
+  const gatewayCatalogSlugs =
+    capabilities?.gatewayModelDiscovery && hasNonCatalogModels
+      ? claudeGatewayCatalogSlugs(modelCatalog, capabilities.models ?? [])
+      : undefined;
+  const catalogModels = resolveClaudeModelsForVersion(modelCatalog, parsedVersion);
   const models = capClaudeCatalogEffort(
     modelCatalog,
     claudeProviderModels(
-      [...resolveClaudeModelsForVersion(modelCatalog, parsedVersion), ...reportedModels],
+      [
+        ...(gatewayCatalogSlugs?.size
+          ? catalogModels.filter((model) => gatewayCatalogSlugs.has(model.slug))
+          : catalogModels),
+        ...reportedModels,
+      ],
       claudeSettings.customModels,
     ),
     capabilities?.effortCapSources ?? [],
