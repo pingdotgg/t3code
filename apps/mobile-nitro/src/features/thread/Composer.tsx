@@ -653,6 +653,7 @@ export const Composer = memo(function Composer(props: {
   const [draft, setDraft] = useState(() => readComposerDraft(draftKey).text);
   const draftRef = useRef(draft);
   const selection = useRef<Selection | null>(null);
+  const acceptedSuggestion = useRef<{ text: string; typedCaret: number } | null>(null);
   // Changes only when the `/`, `$` or `@` word under the caret does, not on every keystroke.
   const [trigger, setTrigger] = useState<ComposerTrigger | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -2005,6 +2006,11 @@ export const Composer = memo(function Composer(props: {
                   ) {
                     const end = offeredPromptSuggestion.length;
                     replaceDraft(offeredPromptSuggestion);
+                    // Android's IME reports the typed space's caret after we move it to the end.
+                    acceptedSuggestion.current = {
+                      text: offeredPromptSuggestion,
+                      typedCaret: state.text.length,
+                    };
                     // UIKit places its caret after the typed space once this edit returns.
                     requestAnimationFrame(() => editor.current?.setSelection(end, end));
                     return;
@@ -2017,9 +2023,22 @@ export const Composer = memo(function Composer(props: {
                   editor.current?.setChips(state.text, chipsFor(state.text));
                   offerToSecurePastedKeys(previous, state.text);
                 }}
-                onSelectionChange={(state) =>
-                  track(state.text, { start: state.selectionStart, end: state.selectionEnd })
-                }
+                onSelectionChange={(state) => {
+                  const accepted = acceptedSuggestion.current;
+                  acceptedSuggestion.current = null;
+                  if (
+                    accepted !== null &&
+                    state.text === accepted.text &&
+                    state.selectionStart === accepted.typedCaret &&
+                    state.selectionEnd === accepted.typedCaret
+                  ) {
+                    const end = accepted.text.length;
+                    editor.current?.setSelection(end, end);
+                    track(accepted.text, { start: end, end });
+                    return;
+                  }
+                  track(state.text, { start: state.selectionStart, end: state.selectionEnd });
+                }}
                 onSubmit={(alternate) =>
                   void (dictating ? sendDictation : send)(
                     alternate && presentation.alternate !== null
