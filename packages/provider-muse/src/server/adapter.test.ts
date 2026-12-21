@@ -1037,7 +1037,7 @@ describe("MuseAdapter", () => {
       const { nativeId: turnId } = yield* startTurn(thread, fake);
       const item = { itemId: "shell", turnId, kind: "toolCall", tool: "bash", args: "{}" };
       yield* fake.emit("item/started", { item: { ...item, revision: 1, status: "inProgress" } });
-      const chunks = ["one\n", "two\n", "three\n", "four\n"];
+      const chunks = ["\n", ...Array.from({ length: 20 }, (_, index) => `line ${index}\n`)];
       for (const chunk of chunks) {
         yield* fake.emit("item/delta", { itemId: "shell", field: "output", delta: chunk });
         yield* TestClock.adjust("50 millis");
@@ -1052,10 +1052,16 @@ describe("MuseAdapter", () => {
       );
       const rows = harness
         .eventsOf("turn_item.updated")
-        .filter((event) => event.turnItem.id === turnItem.id);
+        .map((event) => event.turnItem)
+        .filter((row) => row.id === turnItem.id && row.type === "command_execution");
+      // The start row, then one row whose output lets clients fetch the live tail.
       assert.deepStrictEqual(
-        rows.map((event) => event.turnItem.status),
-        ["running", "completed"],
+        rows.map((row) => [row.status, row.type === "command_execution" && row.output]),
+        [
+          ["running", ""],
+          ["running", "\nline 0\n"],
+          ["completed", output],
+        ],
         "streaming command output persisted redundant running snapshots",
       );
       assert.include(turnItem, { type: "command_execution", output, exitCode: 0 });
@@ -1063,6 +1069,52 @@ describe("MuseAdapter", () => {
       assert.deepStrictEqual(
         deltas.map(({ itemId, chunk, replace }) => ({ itemId, chunk, replace })),
         chunks.map((chunk) => ({ itemId: turnItem.id, chunk, replace: undefined })),
+      );
+
+      const text = { itemId: "reply", turnId, kind: "agentMessage" };
+      const thinking = { itemId: "thinking", turnId, kind: "reasoning" };
+      yield* fake.emit("item/started", {
+        item: { ...thinking, revision: 1, status: "inProgress" },
+      });
+      yield* fake.emit("item/started", { item: { ...text, revision: 1, status: "inProgress" } });
+      for (const delta of ["Plan", "ning", " done"]) {
+        yield* fake.emit("item/delta", { itemId: "thinking", delta });
+        yield* fake.emit("item/delta", { itemId: "reply", delta });
+        yield* TestClock.adjust("50 millis");
+      }
+      for (const done of [thinking, text])
+        yield* fake.emit("item/completed", {
+          item: { ...done, revision: 2, status: "completed", text: "Planning done" },
+        });
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "assistant_message" && event.turnItem.status === "completed",
+      );
+      const nodes = harness
+        .eventsOf("node.updated")
+        .map(({ node }) => [node.kind, node.status])
+        .filter(([kind]) => kind !== "tool_call");
+      assert.deepStrictEqual(
+        nodes,
+        [
+          ["reasoning", "running"],
+          ["assistant_message", "running"],
+          ["reasoning", "completed"],
+          ["assistant_message", "completed"],
+        ],
+        "streaming flushes re-sent unchanged running nodes",
+      );
+      assert.deepStrictEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .map((event) => event.turnItem)
+          .filter((row) => row.status === "completed" && row.type !== "command_execution")
+          .map((row) => [row.type, "text" in row && row.text]),
+        [
+          ["reasoning", "Planning done"],
+          ["assistant_message", "Planning done"],
+        ],
       );
     }).pipe(Effect.scoped, Effect.provide(MUSE_TEST_LAYER)),
   );
@@ -1121,6 +1173,7 @@ describe("MuseAdapter", () => {
           ["running", "boot\na\nb\n"],
           ["running", "redo\n"],
           ["running", ""],
+          ["running", "c\n"],
           ["cancelled", "c\n"],
         ],
       );

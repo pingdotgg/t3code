@@ -136,8 +136,12 @@ interface ActiveTurn {
   readonly ordinals: Map<string, number>;
   readonly started: Map<string, DateTime.Utc>;
   readonly dirty: Set<string>;
-  /** Output each running command's live tail holds; command output skips the persisted flush. */
-  readonly liveOutput: Map<string, string>;
+  /** Running commands whose live tail matches their item output; their deltas skip the flush. */
+  readonly liveTail: Set<string>;
+  /** Running commands whose last persisted row carries output, which makes clients fetch the tail. */
+  readonly outputRows: Set<string>;
+  /** Status of each item's last node.updated; unchanged running nodes are not re-sent. */
+  readonly nodes: Map<string, OrchestrationV2TurnItemStatus>;
   readonly settledRequests: Set<string>;
   readonly retries: Array<MuseRetryRow>;
   readonly done: Deferred.Deferred<void>;
@@ -406,12 +410,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
       const emitCommandOutput = Effect.fnUntraced(function* (
         turn: ActiveTurn,
         nativeId: string,
-        output: string,
         chunk: string,
         replace: boolean,
       ) {
         const { id } = baseItem(turn, nativeId, yield* DateTime.now);
-        turn.liveOutput.set(nativeId, output);
+        turn.liveTail.add(nativeId);
         yield* emit({
           type: "command_output.delta",
           driver: MUSE_PROVIDER,
@@ -799,32 +802,40 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
         } else {
           turnItem = { ...base, ...museToolPresentation(item, status) };
         }
-        yield* emit({
-          type: "node.updated",
-          driver: MUSE_PROVIDER,
-          node: {
-            id: base.nodeId,
-            threadId: base.threadId,
-            runId: base.runId,
-            parentNodeId: turn.input.rootNodeId,
-            rootNodeId: turn.input.rootNodeId,
-            kind:
-              item.kind === "agentMessage"
-                ? "assistant_message"
-                : item.kind === "reasoning"
-                  ? "reasoning"
-                  : "tool_call",
-            status,
-            countsForRun: false,
-            providerThreadId: base.providerThreadId,
-            providerTurnId: base.providerTurnId,
-            nativeItemRef: base.nativeItemRef,
-            runtimeRequestId: null,
-            checkpointScopeId: null,
-            startedAt: base.startedAt,
-            completedAt: base.completedAt,
-          },
-        });
+        if (turnItem.type === "command_execution") {
+          if (streaming && turnItem.output?.trim()) turn.outputRows.add(item.itemId);
+          else turn.outputRows.delete(item.itemId);
+          if (!streaming) turn.liveTail.delete(item.itemId);
+        }
+        const nodeUnchanged = streaming && turn.nodes.get(item.itemId) === status;
+        turn.nodes.set(item.itemId, status);
+        if (!nodeUnchanged)
+          yield* emit({
+            type: "node.updated",
+            driver: MUSE_PROVIDER,
+            node: {
+              id: base.nodeId,
+              threadId: base.threadId,
+              runId: base.runId,
+              parentNodeId: turn.input.rootNodeId,
+              rootNodeId: turn.input.rootNodeId,
+              kind:
+                item.kind === "agentMessage"
+                  ? "assistant_message"
+                  : item.kind === "reasoning"
+                    ? "reasoning"
+                    : "tool_call",
+              status,
+              countsForRun: false,
+              providerThreadId: base.providerThreadId,
+              providerTurnId: base.providerTurnId,
+              nativeItemRef: base.nativeItemRef,
+              runtimeRequestId: null,
+              checkpointScopeId: null,
+              startedAt: base.startedAt,
+              completedAt: base.completedAt,
+            },
+          });
         yield* emit({ type: "turn_item.updated", driver: MUSE_PROVIDER, turnItem });
         if (item.kind === "workflow") yield* publishWorkflowAgents(turn, item, base, status);
       });
@@ -1461,11 +1472,10 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             turn.items.set(item.itemId, item);
             turn.dirty.delete(item.itemId);
             yield* publishItem(turn, item);
-            const live = turn.liveOutput.get(item.itemId);
-            if (live !== undefined && item.status === "inProgress") {
+            if (turn.liveTail.has(item.itemId) && item.status === "inProgress") {
               const output = item.visibleOutput ?? "";
-              if (output !== live)
-                yield* emitCommandOutput(turn, item.itemId, output, output, true);
+              if (output !== (previous?.visibleOutput ?? ""))
+                yield* emitCommandOutput(turn, item.itemId, output, true);
             }
             if (turn.compact && item.kind === "compaction" && item.status !== "inProgress") {
               yield* finish(
@@ -1502,15 +1512,11 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
             const output = item.visibleOutput;
             if (output !== undefined && output !== previous.visibleOutput && isMuseCommand(item)) {
               // Live output skips persistence; the tail resyncs when it missed a snapshot.
-              const inSync =
-                (turn.liveOutput.get(item.itemId) ?? "") === (previous.visibleOutput ?? "");
-              yield* emitCommandOutput(
-                turn,
-                item.itemId,
-                output,
-                inSync ? delta.delta : output,
-                !inSync,
-              );
+              const inSync = turn.liveTail.has(item.itemId) || !previous.visibleOutput;
+              yield* emitCommandOutput(turn, item.itemId, inSync ? delta.delta : output, !inSync);
+              // One running row with output lets clients fetch the live tail.
+              if (!turn.outputRows.has(item.itemId) && output.trim())
+                yield* publishItem(turn, item);
               break;
             }
             turn.dirty.add(item.itemId);
@@ -2136,7 +2142,9 @@ export const makeMuseAdapter = Effect.fn("makeMuseAdapter")(function* (
           ordinals: new Map(),
           started: new Map(),
           dirty: new Set(),
-          liveOutput: new Map(),
+          liveTail: new Set(),
+          outputRows: new Set(),
+          nodes: new Map(),
           settledRequests: new Set(),
           retries: [],
           done: yield* Deferred.make<void>(),
