@@ -1,5 +1,6 @@
 import type { OpenCodeClient } from "@opencode/client/effect";
 import * as Effect from "effect/Effect";
+import * as Schedule from "effect/Schedule";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import { openCodePrice, type OpenCode2Model } from "./status.ts";
@@ -8,9 +9,25 @@ import { openCodePrice, type OpenCode2Model } from "./status.ts";
 const PROVIDER_NAME_TIMEOUT = "3 seconds";
 // A settled catalog needs two reads inside the probe's 5 second budget, so this must stay short.
 const DEFAULT_MODEL_TIMEOUT = "1 second";
+// Over half the settle budget, so two reads that gave up waiting cannot settle a startup snapshot.
+const PLUGIN_ACTIVATION_WAIT = "5 seconds";
 
 const locationOf = (directory: string | undefined) =>
   directory === undefined ? {} : { location: { directory } };
+
+/**
+ * Until a location's plugins activate, OpenCode lists them as empty and serves only built-in
+ * models, without opencode.json or account providers. Servers without the route fall through.
+ */
+const waitForLocationPlugins = (client: OpenCodeClient, directory: string | undefined) =>
+  client.plugin.list(locationOf(directory)).pipe(
+    Effect.repeat({
+      until: (plugins) => plugins.data.length > 0,
+      schedule: Schedule.spaced("100 millis"),
+    }),
+    Effect.timeoutOption(PLUGIN_ACTIVATION_WAIT),
+    Effect.ignore,
+  );
 
 const listProviders = (client: OpenCodeClient, directory: string | undefined) =>
   client.provider.list(locationOf(directory)).pipe(Effect.map((list) => list.data));
@@ -28,15 +45,18 @@ const readCatalog = <E>(
   directory: string | undefined,
   providers: Effect.Effect<ReadonlyArray<{ readonly id: string; readonly name: string }>, E>,
 ): Effect.Effect<ReadonlyArray<OpenCode2Model>, OpenCodeRuntime.OpenCodeRuntimeError> =>
-  Effect.all(
-    {
-      // Callers bound the read: a busy host can hold it past OpenCode's own activation wait.
-      models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
-      providers,
-      defaultModel: readDefaultModel(client, directory),
-    },
-    { concurrency: "unbounded" },
-  ).pipe(
+  waitForLocationPlugins(client, directory).pipe(
+    Effect.andThen(
+      Effect.all(
+        {
+          // Callers bound the read: a busy host can hold it past OpenCode's own activation wait.
+          models: client.model.list(locationOf(directory)).pipe(Effect.map((list) => list.data)),
+          providers,
+          defaultModel: readDefaultModel(client, directory),
+        },
+        { concurrency: "unbounded" },
+      ),
+    ),
     Effect.map(({ models, providers, defaultModel }) => {
       const providerNames = new Map(providers.map((provider) => [provider.id, provider.name]));
       return models.map((model) => {

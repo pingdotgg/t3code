@@ -315,6 +315,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
             );
           case "/api/debug/location":
             return json('[{"directory":"/work"}]');
+          case "/api/plugin":
+            return json(OPENCODE_2_RESPONSES["/api/plugin"].body);
           case "/api/provider":
           case "/api/model":
             return afterScan('{"location":{"directory":"/work"},"data":[]}');
@@ -527,8 +529,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
             return Deferred.succeed(usageStarted, undefined).pipe(Effect.as(response));
           }
           const body =
-            path === "/api/info"
-              ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
+            path === "/api/info" || path === "/api/plugin"
+              ? JSON.parse(OPENCODE_2_RESPONSES[path].body)
               : { location: { directory: "/work" }, data: [] };
           return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
         });
@@ -615,8 +617,8 @@ it.layer(layer)("OpenCodeDriver runtime selection", (it) => {
             );
           }
           const body =
-            path === "/api/info"
-              ? JSON.parse(OPENCODE_2_RESPONSES["/api/info"].body)
+            path === "/api/info" || path === "/api/plugin"
+              ? JSON.parse(OPENCODE_2_RESPONSES[path].body)
               : { location: { directory: "/work" }, data: [] };
           return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json(body)));
         });
