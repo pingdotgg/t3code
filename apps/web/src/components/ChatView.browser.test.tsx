@@ -11,6 +11,11 @@ import {
   type OrchestrationV2ThreadLaunchInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  COMPOSER_CONTEXT_CLIPBOARD_MIME,
+  decodeComposerContextFragment,
+} from "@t3tools/shared/composerContextClipboard";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -29,6 +34,7 @@ import {
   useComposerDraftStore,
 } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { buildMessageContext } from "~/lib/composerContextRecords";
 import {
   forgetVoiceRecording,
   readVoiceRecording,
@@ -700,6 +706,44 @@ it("/side sends the draft's attachments and context, and keeps them when it does
   );
 });
 
+it("/fork from the command menu leaves a draft with an image alone, as sending /fork does", async () => {
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("fork-attachments", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  using _uploads = acceptAttachmentUploads();
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+
+  const editor = page.getByRole("textbox", { name: `Message ${thread.title}`, exact: true });
+  await userEvent.click(editor);
+  const clipboardData = new DataTransfer();
+  clipboardData.items.add(new File([PNG], "shot.png", { type: "image/png" }));
+  editor
+    .element()
+    .dispatchEvent(new ClipboardEvent("paste", { clipboardData, bubbles: true, cancelable: true }));
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+  await insertText("/fork");
+  await userEvent.click(page.getByText("/fork", { exact: true }).last());
+
+  await expect
+    .poll(() => dispatchedCommands().filter((command) => command.type === "thread.fork"), {
+      timeout: 1_000,
+    })
+    .toHaveLength(0);
+  await expect.element(page.getByRole("img", { name: "shot.png" })).toBeVisible();
+});
+
 it("/side in a thread pop-out starts nothing and keeps the draft", async () => {
   const thread = threadWithHistory("side-popout", 1);
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
@@ -788,8 +832,36 @@ it("returns focus to the pop-out composer when one of its menus closes", async (
   );
 });
 
-it("copies the Markdown selected in a thread pop-out", async () => {
-  const thread = threadWithHistory("copy-popout", 1);
+it("copies selected Markdown and user context chips in a thread pop-out", async () => {
+  const baseThread = threadWithHistory("copy-popout", 1);
+  const messageContext = buildMessageContext({
+    terminalContexts: [
+      {
+        id: "term-popout-1",
+        threadId: baseThread.id,
+        createdAt: "2026-01-01T00:00:00.000Z",
+        terminalId: "default",
+        terminalLabel: "Terminal 1",
+        lineStart: 1,
+        lineEnd: 2,
+        text: "echo popout-context-ok",
+      },
+    ],
+    reviewComments: [],
+    previewAnnotations: [],
+  })!;
+  const terminalRecord = messageContext.records[0]!;
+  const userMessageText = `Check ${formatComposerContextReference(terminalRecord)} please`;
+  const firstUserItem = baseThread.items[0]!;
+  const thread = {
+    ...baseThread,
+    items: [
+      firstUserItem.type === "user_message"
+        ? { ...firstUserItem, text: userMessageText, context: messageContext }
+        : firstUserItem,
+      ...baseThread.items.slice(1),
+    ],
+  };
   const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
@@ -824,6 +896,34 @@ it("copies the Markdown selected in a thread pop-out", async () => {
 
   // The handler once read the main window's selection and left the copy to the browser.
   expect(clipboardData.getData("text/plain")).toBe(answer);
+
+  // Context chips were dropped because the handler read the main window's empty selection.
+  window.getSelection()?.removeAllRanges();
+  const userParagraph = await vi.waitFor(() => {
+    const match = [...popout.querySelectorAll("p")].find(
+      (p) => p.textContent?.includes("Check") && p.textContent?.includes("please"),
+    );
+    expect(match).toBeDefined();
+    return match!;
+  });
+  const userRange = popout.createRange();
+  userRange.selectNodeContents(userParagraph);
+  selection.removeAllRanges();
+  selection.addRange(userRange);
+  const userClipboardData = new DataTransfer();
+  userParagraph.dispatchEvent(
+    new ClipboardEvent("copy", {
+      bubbles: true,
+      cancelable: true,
+      clipboardData: userClipboardData,
+    }),
+  );
+
+  expect(userClipboardData.getData("text/plain")).toBe(userMessageText);
+  expect(
+    decodeComposerContextFragment(userClipboardData.getData(COMPOSER_CONTEXT_CLIPBOARD_MIME))
+      ?.records,
+  ).toEqual([terminalRecord]);
 });
 
 it("accepts a suggested prompt when clicking the Tab hint", async () => {

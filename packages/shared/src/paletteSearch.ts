@@ -970,12 +970,12 @@ function preparedField(weighted: WeightedSearchField): SearchField {
 
 const FILLER_WORDS = new Set(["a", "an", "and", "for", "in", "of", "on", "the", "to", "with"]);
 
-// Sorted, with overlapping ranges joined.
-function mergeRanges(ranges: ReadonlyArray<SearchRange>): SearchRange[] {
+// Sorted, with overlapping ranges joined, and touching ones too unless `keepTouching`.
+function mergeRanges(ranges: ReadonlyArray<SearchRange>, keepTouching = false): SearchRange[] {
   const merged: SearchRange[] = [];
   for (const range of [...ranges].sort((left, right) => left.start - right.start)) {
     const last = merged.at(-1);
-    if (last && range.start <= last.end) {
+    if (last && (keepTouching ? range.start < last.end : range.start <= last.end)) {
       merged[merged.length - 1] = { start: last.start, end: Math.max(last.end, range.end) };
     } else {
       merged.push({ start: range.start, end: range.end });
@@ -1759,7 +1759,12 @@ function shortestSpan(places: ReadonlyArray<ReadonlyArray<number>>): {
  * snippet, and a short long token only counts where it starts a word.
  * Snippets vary per query, so they skip the field cache.
  */
-export function findSearchTokenRanges(text: string, query: string): SearchRange[] {
+export function findSearchTokenRanges(
+  text: string,
+  query: string,
+  // Find needs "error" in "errorerror" apart; highlights join it into one run.
+  separateTouching = false,
+): SearchRange[] {
   const { long, words, exact } = messageSearchTokens(query);
   // An exact query lights up only where its words are written together.
   if (exact && words.length > 1) {
@@ -1819,7 +1824,7 @@ export function findSearchTokenRanges(text: string, query: string): SearchRange[
       lit = matchEnd;
     }
   }
-  return exact ? separateExactRanges(ranges) : mergeRanges(ranges);
+  return exact ? separateExactRanges(ranges) : mergeRanges(ranges, separateTouching);
 }
 
 // Overlaps go, longest first; touching exact matches stay apart, so find opens

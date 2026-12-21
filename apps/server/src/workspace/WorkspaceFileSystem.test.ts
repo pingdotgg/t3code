@@ -123,6 +123,30 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
       }),
     );
 
+    it.effect("classifies extensionless scripts with versioned Ruby shebangs", () =>
+      Effect.gen(function* () {
+        const service = yield* WorkspaceFileSystem.WorkspaceFileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* makeTempDir;
+        const fixtures = {
+          direct: "#!/usr/bin/ruby3.3\nputs 1\n",
+          env: "#!/usr/bin/env ruby3.2\nputs 1\n",
+          other: "#!/usr/bin/env rubyist\nputs 1\n",
+        };
+        for (const [name, contents] of Object.entries(fixtures)) {
+          yield* writeTextFile(cwd, name, contents);
+        }
+        const result = yield* service.getMetadata({
+          paths: Object.keys(fixtures).map((name) => path.join(cwd, name)),
+        });
+        expect(result.entries).toEqual([
+          { kind: "file", byteLength: fixtures.direct.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.env.length, mimeType: "text/x-ruby" },
+          { kind: "file", byteLength: fixtures.other.length },
+        ]);
+      }),
+    );
+
     // A file chip for `file://attacker.test/s/a.ts` in an agent's message sent
     // the Windows user's NTLM credentials to attacker.test as it rendered.
     it.effect("never stats a network path", () =>

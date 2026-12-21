@@ -9,9 +9,12 @@ import type {
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 
+import { needsWorkspaceBasenameLookup } from "../workspaceBasenameLookup.ts";
 import {
-  repositoryCheckpointScopeIds,
   deriveTurnRepositoryChanges,
+  isRelativePathInsideFolder,
+  repositoryCheckpointScopeIds,
+  repositoryFilePath,
   type TurnRepositoryChanges,
 } from "./threadRepositories.ts";
 
@@ -122,4 +125,54 @@ export function deriveThreadCheckpointSummaries(
       },
     ];
   });
+}
+
+/**
+ * The latest turn that changed a chat file link's path, and that file's path in its diff. A bare
+ * name (`user.ts`) can mean a file anywhere in the tree, as the files viewer reads it, so it counts
+ * when exactly one changed file ends with it; a path must match exactly, less any leading `./`.
+ */
+export function findLatestTurnChangingFile<
+  Summary extends Pick<ThreadCheckpointSummary, "files" | "filesTotal"> & {
+    readonly repositories?: ReadonlyArray<
+      Pick<TurnRepositoryChanges, "cwd" | "relativePath" | "files" | "filesTotal">
+    >;
+  },
+>(
+  summaries: ReadonlyArray<Summary>,
+  writtenPath: string,
+): { readonly summary: Summary; readonly path: string } | null {
+  // Checkpoints list `src/foo.ts`; a link can say `./src/foo.ts`.
+  const linkPath = writtenPath.replace(/^(?:\.\/)+/, "");
+  for (let index = summaries.length - 1; index >= 0; index--) {
+    const summary = summaries[index]!;
+    // Links resolve in the thread's folder, so a repository outside it neither matches nor hides one.
+    const repositories = (summary.repositories ?? []).filter(
+      (repository): repository is typeof repository & { readonly relativePath: string } =>
+        repository.relativePath !== undefined &&
+        isRelativePathInsideFolder(repository.relativePath, repository.cwd),
+    );
+    const paths = new Set([
+      ...summary.files.map((file) => file.path),
+      ...repositories.flatMap(({ relativePath, files }) =>
+        files.map((file) => repositoryFilePath(relativePath, file.path)),
+      ),
+    ]);
+    const found: ReadonlyArray<string> = paths.has(linkPath)
+      ? [linkPath]
+      : needsWorkspaceBasenameLookup(linkPath)
+        ? [...paths].filter((changed) => changed.endsWith(`/${linkPath}`))
+        : [];
+    // A turn that lists only some of its files can hide another file with the same name.
+    const truncated =
+      summary.filesTotal !== undefined ||
+      repositories.some((repository) => repository.filesTotal !== undefined);
+    const [path] = found;
+    if (found.length === 1 && path !== undefined && (path === linkPath || !truncated)) {
+      return { summary, path };
+    }
+    // Never fall back to an older turn past an ambiguous or incomplete one.
+    if (found.length > 0 || truncated) return null;
+  }
+  return null;
 }
