@@ -46,3 +46,13 @@ it("reads a bot comment as plain text for a native preview", () => {
     ),
   ).toBe("Review\nRisk: low");
 });
+
+it.each([
+  ["- [x] Merge now", "[x] Merge now"],
+  ["- [ ] Merge now", "[ ] Merge now"],
+  ["Allow 10<sup>6</sup> requests", "Allow 10⁶ requests"],
+  ["Timeout is 10<sup>-3</sup> s; store H<sub>2</sub>O.", "Timeout is 10⁻³ s; store H₂O."],
+  ["See Q<sup>th</sup>.", "See Qth."],
+])("keeps what a reviewer must read in %j", (body, expected) => {
+  expect(markdownPlainText(body)).toBe(expected);
+});

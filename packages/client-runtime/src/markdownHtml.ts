@@ -510,18 +510,58 @@ const BLOCK_TYPES = new Set([
   "tableRow",
   "thematicBreak",
 ]);
+const BLOCK_TAG = /^<\/?(?:p|div|details|summary|li|ul|ol|tr|table|h[1-6]|blockquote|pre|br|hr)\b/i;
+const SCRIPT_TAG = /^<(\/?)(sup|sub)\b/i;
+const SCRIPT_NUMBER = /^[-+]?\d+$/u;
+const SUPERSCRIPT: Record<string, string> = { "-": "⁻", "+": "⁺" };
+const SUBSCRIPT: Record<string, string> = { "-": "₋", "+": "₊" };
+for (let digit = 0; digit < 10; digit += 1) {
+  SUPERSCRIPT[digit] = "⁰¹²³⁴⁵⁶⁷⁸⁹"[digit]!;
+  SUBSCRIPT[digit] = "₀₁₂₃₄₅₆₇₈₉"[digit]!;
+}
 
 /**
- * The words of a comment for a one-line native preview: HTML and hidden comments go, Markdown
- * syntax goes, and each block starts a line.
+ * The words of a comment for a one-line native preview, read as web's comment preview reads
+ * them: hidden comments and tags go, a task keeps its `[x]` or `[ ]`, a numeric `<sup>` or
+ * `<sub>` keeps its place as `10⁶` or `H₂O`, and each block starts a line.
  */
 export function markdownPlainText(markdown: string): string {
   const parts: string[] = [];
+  // Inline HTML arrives one tag per node, so an open `<sup>` holds across siblings.
+  let script: Record<string, string> | null = null;
+  const pushText = (text: string) => {
+    parts.push(
+      script && SCRIPT_NUMBER.test(text)
+        ? Array.from(text, (char) => script![char] ?? char).join("")
+        : text,
+    );
+  };
+  const visitHtml = (html: string) => {
+    let end = 0;
+    for (const tag of markdownHtmlTags(html)) {
+      pushText(decodeHtmlEntities(html.slice(end, tag.index)));
+      end = tag.index + tag[0].length;
+      const scriptTag = SCRIPT_TAG.exec(tag[0]);
+      if (scriptTag)
+        script = scriptTag[1]
+          ? null
+          : scriptTag[2]!.toLowerCase() === "sup"
+            ? SUPERSCRIPT
+            : SUBSCRIPT;
+      else if (/^<img\b/i.test(tag[0]))
+        parts.push(` ${/\balt\s*=\s*"([^"]*)"/i.exec(tag[0])?.[1] ?? ""} `);
+      else if (BLOCK_TAG.test(tag[0])) parts.push("\n");
+    }
+    pushText(decodeHtmlEntities(html.slice(end)));
+  };
   const visit = (node: MarkdownNode) => {
-    if (node.type === "text" || node.type === "inlineCode" || node.type === "code")
-      parts.push(node.value);
+    if (node.type === "text") pushText(node.value);
+    else if (node.type === "inlineCode" || node.type === "code") parts.push(node.value);
+    else if (node.type === "html") visitHtml(node.value);
     else if (node.type === "break") parts.push("\n");
     else if (node.type === "image") parts.push(node.alt ?? "");
+    else if (node.type === "listItem" && typeof node.checked === "boolean")
+      parts.push(node.checked ? "[x] " : "[ ] ");
     if ("children" in node) {
       const cells = node.type === "tableRow";
       node.children.forEach((child, index) => {
@@ -531,9 +571,12 @@ export function markdownPlainText(markdown: string): string {
     }
     if (BLOCK_TYPES.has(node.type)) parts.push("\n");
   };
-  visit(markdownParser.parse(markdownWithHtml(markdown)));
+  visit(markdownParser.parse(markdown));
+  // Line by line, so a long run of spaces costs one pass rather than one per space.
   return parts
     .join("")
-    .replace(/[ \t]*\n\s*/gu, "\n")
-    .trim();
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line !== "")
+    .join("\n");
 }
