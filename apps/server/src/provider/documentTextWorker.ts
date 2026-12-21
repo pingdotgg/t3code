@@ -3119,21 +3119,21 @@ function notebookJsonSpans(book: unknown, text: string) {
 }
 
 // JSON.parse rounds integers above 2^53, so distinct 64-bit IDs would print alike. Re-read
-// a shown display from its source with the digits kept, unless it is past the output limit.
-function exactNotebookJson(
+// a shown display from its source with the digits kept, while its text fits the output limit.
+function notebookJsonText(
   data: object,
   value: unknown,
-  text: string,
+  json: string,
   spans: () => Map<object, [number, number]>,
 ) {
+  const text = JSON.stringify(value);
+  if (text.length > MAX_OUTPUT || !/\d{16}/u.test(text)) return text;
   const span = spans().get(data);
-  if (!span || span[1] - span[0] > MAX_OUTPUT) return value;
-  const display = text.slice(span[0], span[1]);
-  if (!/\d{16}/u.test(display)) return value;
+  if (!span) return text;
   try {
-    return JSON.parse(display, keepUnsafeInteger) as unknown;
+    return JSON.stringify(JSON.parse(json.slice(span[0], span[1]), keepUnsafeInteger));
   } catch {
-    return value;
+    return text;
   }
 }
 
@@ -3214,9 +3214,7 @@ function* notebook(source: string): Generator<TextPart, void> {
           (!NOTEBOOK_OUTPUT_TEXT.test(text) || text.trim() === "<IPython.core.display.JSON object>")
         ) {
           try {
-            text = JSON.stringify(
-              exactNotebookJson(output.data, output.data["application/json"], json, spans),
-            );
+            text = notebookJsonText(output.data, output.data["application/json"], json, spans);
           } catch {
             // Extremely nested display data need not hide the rest of the notebook.
           }

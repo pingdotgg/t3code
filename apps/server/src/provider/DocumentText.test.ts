@@ -741,6 +741,20 @@ describe("DocumentText", () => {
         expect(attachmentStoragePaths(path)).toContain(previous);
         expect(extracted).toContain(expected);
         expect(extracted).not.toContain(plain);
+        // Indentation puts this shown display past 1 MB, though its compact text fits.
+        const ids = Array.from({ length: 40_000 }, (_, i) =>
+          i % 2 ? "9007199254740993" : "9007199254740992",
+        );
+        const indented = NodePath.join(config.attachmentsDir, "indented.ipynb");
+        NodeFS.writeFileSync(
+          indented,
+          `{"cells":[{"cell_type":"code","source":"ids","outputs":[{"output_type":"display_data",
+            "data":{"application/json":[${ids.join(",\n          ")}]}}]}]}`,
+        );
+        expect(yield* documents.ensure(indented)).toBe(extractedTextPath(indented));
+        expect(NodeFS.readFileSync(extractedTextPath(indented), "utf8")).toContain(
+          `[${ids.join(",")}]`,
+        );
       }).pipe(Effect.provide(layer)),
   );
 
