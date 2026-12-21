@@ -396,6 +396,48 @@ describe("pools", () => {
       ]),
     );
     expect(withOther).toHaveLength(2);
+
+    const secondEmail = provider({
+      driver: cursor,
+      instanceId: ProviderInstanceId.make("grok_build_4"),
+      auth: { status: "authenticated", email: "Bob@Example.com" },
+      usageLimits: sharedLimits,
+    });
+    const secondWithoutEmail = provider({
+      driver: cursor,
+      instanceId: ProviderInstanceId.make("grok_build_5"),
+      auth: { status: "authenticated" },
+      usageLimits: { ...sharedLimits, checkedAt: "2026-09-03T11:40:00.000Z" },
+    });
+    const ambiguous = collectLimitAccounts(
+      new Map([
+        [EnvironmentId.make("env-a"), { ...laptop, serverConfig: { providers: [withEmail] } }],
+        [
+          EnvironmentId.make("env-b"),
+          { entry: { target: { label: "Desktop" } }, serverConfig: { providers: [secondEmail] } },
+        ],
+        [
+          EnvironmentId.make("env-c"),
+          { entry: { target: { label: "Mini" } }, serverConfig: { providers: [withoutEmail] } },
+        ],
+        [
+          EnvironmentId.make("env-d"),
+          {
+            entry: { target: { label: "Server" } },
+            serverConfig: { providers: [secondWithoutEmail] },
+          },
+        ],
+      ]),
+    );
+    expect(ambiguous).toHaveLength(4);
+    expect(
+      collectProviderUsageLimits(
+        withEmail.instanceId,
+        [withEmail, secondEmail, withoutEmail, secondWithoutEmail],
+        [],
+        now,
+      )?.accounts,
+    ).toHaveLength(4);
   });
 
   it("takes windows from a fresher hub read but credits and redeem from the native instance", () => {

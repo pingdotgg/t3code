@@ -268,7 +268,8 @@ function accountKeyResolver(reports: Iterable<AccountReport>) {
     const fingerprint = fingerprintKey(report.driver, report.usageLimits);
     if (!fingerprint) return null;
     const knownEmails = emailsByFingerprint.get(fingerprint);
-    return knownEmails?.size === 1 ? [...knownEmails][0]! : fingerprint;
+    if (!knownEmails) return fingerprint;
+    return knownEmails.size === 1 ? [...knownEmails][0]! : null;
   };
   const workspaces = new Map<string, Set<string>>();
   for (const report of entries) {
