@@ -1263,8 +1263,26 @@ it("hides inline HTML tags in snippets, as the thread shows the text", () => {
     ThreadSearch.buildSearchSnippet(
       "Cache holds 10<sup>6</sup> entries and the formula is H<sub>2</sub>O.",
       0,
+      "assistant",
     ),
     "Cache holds 10⁶ entries and the formula is H₂O.",
+  );
+  // Text that only looks like a tag, and tags in code or in a user's message, show as written.
+  assert.equal(
+    ThreadSearch.buildSearchSnippet("Check x<limit && y>0", 0, "assistant"),
+    "Check x<limit && y>0",
+  );
+  assert.equal(
+    ThreadSearch.buildSearchSnippet(
+      "```html\n<div>\n\n<kbd>Ctrl</kbd>\n</div>\n```",
+      0,
+      "assistant",
+    ),
+    "html <div> <kbd>Ctrl</kbd> </div>",
+  );
+  assert.equal(
+    ThreadSearch.buildSearchSnippet("Why does the <div> collapse with a <br> in it?", 0, "user"),
+    "Why does the <div> collapse with a <br> in it?",
   );
 });
 

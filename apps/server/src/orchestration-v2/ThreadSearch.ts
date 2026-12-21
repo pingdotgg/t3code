@@ -263,9 +263,33 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-// Inline HTML tags show as their content in the thread; a number in <sup> or <sub> as script digits.
-const SNIPPET_MARKS =
-  /`+|\*\*|\n[^\S\n]*\n|<(su[bp])>([+−-]?\d+)<\/\1>|<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?\/?>/gi;
+// An assistant message shows inline HTML tags (CommonMark's tag syntax) as their content, and a
+// number in <sup> or <sub> as script digits. Quoted values stop at < and >, so matching stays linear.
+const HTML_TAG =
+  /<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^'<>]*'|"[^"<>]*"))?)*\s*\/?>|<\/[A-Za-z][A-Za-z0-9-]*\s*>/;
+const SNIPPET_MARKS = new RegExp(
+  `\`+|\\*\\*|\\n[^\\S\\n]*\\n|<(su[bp])>([+−-]?\\d+)<\\/\\1>|${HTML_TAG.source}`,
+  "gi",
+);
+const FENCE_LINE = /^ {0,3}(`{3,}|~{3,})([^\n]*)/gm;
+
+/** Where fenced code blocks run in `text` before `end`; tags in them show as text. */
+function fencedCode(text: string, end: number): Array<readonly [number, number]> {
+  const ranges: Array<readonly [number, number]> = [];
+  let open: { at: number; fence: string } | undefined;
+  for (const found of text.slice(0, end).matchAll(FENCE_LINE)) {
+    const fence = found[1]!;
+    const rest = found[2]!;
+    if (open === undefined) {
+      if (fence[0] !== "`" || !rest.includes("`")) open = { at: found.index, fence };
+    } else if (fence[0] === open.fence[0] && fence.length >= open.fence.length && !rest.trim()) {
+      ranges.push([open.at, found.index + found[0].length]);
+      open = undefined;
+    }
+  }
+  if (open !== undefined) ranges.push([open.at, Infinity]);
+  return ranges;
+}
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -285,10 +309,10 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
-function sliceWithoutMarks(text: string, start: number, end: number): string {
+function sliceWithoutMarks(text: string, start: number, end: number, html: boolean): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
-  if (!/[*`<>]/.test(excerpt)) return excerpt;
+  if (!(html ? /[*`<>]/ : /[*`]/).test(excerpt)) return excerpt;
   // A missed blank line only widens the context; the scan below finds every paragraph break.
   const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
@@ -312,13 +336,17 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
     }
   }
   const hidden = new Set<number>();
+  let fenced: ReadonlyArray<readonly [number, number]> | undefined;
   let opener: number | undefined;
   for (let index = 0; index < marks.length; index++) {
     const { at, mark } = marks[index]!;
     if (mark.startsWith("\n")) {
       opener = undefined;
     } else if (mark.startsWith("<")) {
-      hidden.add(index);
+      fenced ??= fencedCode(text, to);
+      if (html && !fenced.some(([open, close]) => from + at > open && from + at < close)) {
+        hidden.add(index);
+      }
     } else if (mark.startsWith("`")) {
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
@@ -354,9 +382,14 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
 /**
  * Up to 240 characters starting a few words before the match at `matchStart`,
  * whitespace collapsed, with ellipses where the text was cut. The client finds
- * the highlights again in the result.
+ * the highlights again in the result. Only assistant messages render HTML, so
+ * only their tags are hidden.
  */
-export function buildSearchSnippet(text: string, matchStart: number): string {
+export function buildSearchSnippet(
+  text: string,
+  matchStart: number,
+  source: OrchestrationThreadSearchSource = "user",
+): string {
   let start = Math.max(0, matchStart - SNIPPET_LEAD);
   const wordStart = text.slice(start, matchStart).search(/\s/);
   if (start > 0 && wordStart !== -1) start += wordStart + 1;
@@ -398,7 +431,9 @@ export function buildSearchSnippet(text: string, matchStart: number): string {
       if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
     }
   }
-  const shown = sliceWithoutMarks(text, start, rawEnd).replace(/\s+/g, " ").trim();
+  const shown = sliceWithoutMarks(text, start, rawEnd, source === "assistant")
+    .replace(/\s+/g, " ")
+    .trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.
   let end = Math.min(shown.length, SNIPPET_LENGTH - 2);
   if (end < shown.length && !hasSimpleGraphemesAround(shown, end)) {
@@ -1043,7 +1078,7 @@ export const make = Effect.gen(function* () {
         messageId: row.messageId,
         projectId: row.projectId,
         source: row.source,
-        snippet: buildSearchSnippet(text, offset),
+        snippet: buildSearchSnippet(text, offset, row.source),
         messageCreatedAt: row.messageCreatedAt,
         quality,
       })),
