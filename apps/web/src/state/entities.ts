@@ -273,17 +273,11 @@ export function useThreadIssueLinks(ref: ScopedThreadRef): ReadonlyArray<ThreadI
   return useAtomValue(threadIssueLinksAtom(threadKey(ref)));
 }
 
-const NO_THREAD_GROUPS_ATOM = Atom.make<ReadonlyMap<string, ThreadGroup | null>>(new Map()).pipe(
-  Atom.withLabel("web-thread-groups:none"),
-);
-
 /** The group of each thread, by `threadKey`; a group shown for several threads needs two. */
 export function useThreadGroups(
   refs: ReadonlyArray<ScopedThreadRef>,
 ): ReadonlyMap<string, ThreadGroup | null> {
-  return useAtomValue(
-    refs.length > 1 ? environmentThreadShells.threadGroupsAtom(refs) : NO_THREAD_GROUPS_ATOM,
-  );
+  return useAtomValue(environmentThreadShells.threadGroupsAtom(refs));
 }
 
 /** Every thread shell, held through streaming ticks and recorded opens unless `live` is set. */

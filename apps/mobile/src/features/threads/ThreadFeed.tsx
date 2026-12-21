@@ -83,7 +83,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-  threadGroupCountLabel,
+  threadGroupChipLabel,
   threadGroupMembers,
   type UserMessageThreadGroup,
   withoutVoiceReferences,
@@ -3422,7 +3422,7 @@ function UserMessageContent(props: UserMessageContentProps) {
               return (
                 chip && {
                   ...chip,
-                  label: `${group.name} · ${threadGroupCountLabel(group.members.length, messages)}`,
+                  label: threadGroupChipLabel(group.name, group.members.length, messages),
                 }
               );
             }

@@ -1,4 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
+import { useMemo } from "react";
 import { deriveReportedModelSelection } from "@t3tools/client-runtime/state/thread-execution";
 
 import { appAtomRegistry } from "./atom-registry";
@@ -200,19 +201,16 @@ export function useQuietThreadShellSelector<A>(
   );
 }
 
-const NO_THREAD_GROUPS_ATOM = Atom.make<ReadonlyMap<string, ThreadGroup | null>>(new Map()).pipe(
-  Atom.withLabel("mobile-thread-groups:none"),
-);
-
-/** The group of each thread record, by context id; a group shown for several threads needs two. */
+/** The group of each thread record, by context id. */
 export function useContextThreadGroups(
   records: ReadonlyArray<ComposerContextRecord> | undefined,
 ): ReadonlyMap<string, ThreadGroup> {
   const threads = contextThreadRecords(records);
-  const groups = useAtomValue(
-    threads.length > 1 ? environmentThreadShells.threadGroupsAtom(threads) : NO_THREAD_GROUPS_ATOM,
+  const groups = useAtomValue(environmentThreadShells.threadGroupsAtom(threads));
+  return useMemo(
+    () => threadGroupsByContextId(contextThreadRecords(records), groups),
+    [records, groups],
   );
-  return threadGroupsByContextId(threads, groups);
 }
 
 export function useChildThreadInputs(ref: ScopedThreadRef) {

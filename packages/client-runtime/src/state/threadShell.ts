@@ -1050,6 +1050,10 @@ export function createEnvironmentThreadShellAtoms(input: {
     }).pipe(Atom.withLabel(`environment-child-thread-inputs:${key}`));
   });
 
+  const NO_THREAD_GROUPS_ATOM = Atom.make<ReadonlyMap<string, ThreadGroup | null>>(new Map()).pipe(
+    Atom.keepAlive,
+    Atom.withLabel("environment-thread-groups:none"),
+  );
   // Keyed by sorted, newline-joined thread keys; chips re-render only when a group, its name or
   // its icon changes.
   const threadGroupsAtomFamily = Atom.family((keys: string) =>
@@ -1443,8 +1447,12 @@ export function createEnvironmentThreadShellAtoms(input: {
     descendantSubagentsAtom: (ref: ScopedThreadRef) =>
       descendantSubagentsAtomFamily(threadKey(ref)),
     sideChatsAtom: (ref: ScopedThreadRef) => sideChatsAtomFamily(threadKey(ref)),
-    /** The group of each thread, by `threadKey`. */
-    threadGroupsAtom: (refs: ReadonlyArray<ScopedThreadRef>) =>
-      threadGroupsAtomFamily([...new Set(refs.map(threadKey))].sort().join("\n")),
+    /** The group of each thread, by `threadKey`; empty below two threads, which form no group chip. */
+    threadGroupsAtom: (refs: ReadonlyArray<ScopedThreadRef>) => {
+      const keys = [...new Set(refs.map(threadKey))];
+      return keys.length > 1
+        ? threadGroupsAtomFamily(keys.sort().join("\n"))
+        : NO_THREAD_GROUPS_ATOM;
+    },
   };
 }

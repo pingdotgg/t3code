@@ -4,6 +4,7 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
+import { inThreadGroupChip, threadGroupChipRuns } from "@t3tools/client-runtime/user-message";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { videoMimeType } from "@t3tools/shared/video";
 import { type M, mSource, msg } from "gt-react-native";
@@ -29,7 +30,6 @@ import {
   collectComposerContextReferences,
   isImageReferencesOnly,
   sanitizeComposerContextLabel,
-  threadGroupReferenceRuns,
 } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
@@ -174,8 +174,7 @@ export function composerContextEditorTokens(
   threadGroups: ReadonlyMap<string, ThreadGroup> = new Map(),
 ) {
   const references = collectComposerContextReferences(text);
-  const groupRuns =
-    threadGroups.size > 1 ? threadGroupReferenceRuns(text, (id) => threadGroups.get(id)) : [];
+  const groupRuns = threadGroupChipRuns(text, threadGroups);
   const citations = collectAssistantCitations(text);
   const secrets = pastedSecretReferenceFiles(text);
   const inlineTokens = tokens.filter(
@@ -199,21 +198,14 @@ export function composerContextEditorTokens(
   return [
     ...inlineTokens,
     ...references
-      .filter((ref) => !groupRuns.some((run) => run.start <= ref.start && ref.end <= run.end))
+      .filter((ref) => !inThreadGroupChip(ref, groupRuns))
       .map((ref) => ({
         type: "context" as const,
         value: ref.label,
         ...ref,
       })),
     // One chip for a run of threads from one group; its source keeps every reference.
-    ...groupRuns.map((run) => ({
-      type: "thread-group" as const,
-      value: run.group.name,
-      source: text.slice(run.start, run.end),
-      start: run.start,
-      end: run.end,
-      threadCount: run.contextIds.length,
-    })),
+    ...groupRuns.map((run) => ({ type: "thread-group" as const, value: run.name, ...run })),
     ...models.map((mention) => ({
       type: "model" as const,
       value: mention.model,

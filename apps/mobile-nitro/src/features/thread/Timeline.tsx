@@ -18,7 +18,7 @@ import {
   resolveUserMessageFileCards,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
-  threadGroupCountLabel,
+  threadGroupChipLabel,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -783,19 +783,31 @@ const UserMessage = memo(function UserMessage(props: {
             return group
               ? formatComposerContextReference({
                   ...reference,
-                  label: `${group.name} · ${threadGroupCountLabel(group.members.length, m)}`,
+                  label: threadGroupChipLabel(group.name, group.members.length, m),
                 })
               : reference.source;
           }),
         };
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
-  const withoutRefs = replaceComposerContextReferences(
-    body.text,
-    (reference) => reference.label || reference.kind,
-  );
+  const asLabels = (text: string) =>
+    replaceComposerContextReferences(text, (reference) => reference.label || reference.kind);
+  const withoutRefs = asLabels(body.text);
+  // A copy names each thread a group label stands for.
+  const copiedRefs =
+    collapsed === null || collapsed.groups.size === 0
+      ? withoutRefs
+      : asLabels(
+          replaceComposerContextReferences(
+            split.text,
+            (reference) =>
+              (reference.kind === THREAD_GROUP_CONTEXT_KIND
+                ? collapsed.groups.get(reference.contextId)?.source
+                : undefined) ?? reference.source,
+          ),
+        );
   // Copy takes the quoted text along; the bubble shows it as a chip instead.
-  const copied = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
+  const copied = citations.length > 0 ? assistantCitationsToPlainText(copiedRefs) : copiedRefs;
   const shown = citations.length > 0 ? withoutAssistantCitations(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.

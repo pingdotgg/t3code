@@ -240,6 +240,42 @@ export function threadGroupCountLabel(count: number, resolve: M = mSource): stri
   );
 }
 
+/** A group chip's whole label, where a chip shows one line of text. */
+export function threadGroupChipLabel(name: string, count: number, resolve: M = mSource): string {
+  return `${name} · ${threadGroupCountLabel(count, resolve)}`;
+}
+
+export interface ThreadGroupChipRun {
+  readonly source: string;
+  readonly start: number;
+  readonly end: number;
+  readonly name: string;
+  readonly threadCount: number;
+}
+
+/** The composer's group chips: runs of adjacent threads from one group, by thread context id. */
+export function threadGroupChipRuns(
+  text: string,
+  groups: ReadonlyMap<string, ThreadGroup>,
+): ThreadGroupChipRun[] {
+  if (groups.size < 2) return [];
+  return threadGroupReferenceRuns(text, (id) => groups.get(id)).map((run) => ({
+    source: text.slice(run.start, run.end),
+    start: run.start,
+    end: run.end,
+    name: run.group.name,
+    threadCount: new Set(run.contextIds).size,
+  }));
+}
+
+/** Whether a group chip already shows this reference. */
+export function inThreadGroupChip(
+  range: { readonly start: number; readonly end: number },
+  runs: ReadonlyArray<ThreadGroupChipRun>,
+): boolean {
+  return runs.some((run) => run.start <= range.start && range.end <= run.end);
+}
+
 /**
  * Swaps each run of thread references from one group for a single
  * `t3-context://v1/thread-group/group-N` reference to render; `groups` maps each id back.
@@ -267,7 +303,7 @@ export function collapseThreadGroupReferences(
     groups.set(contextId, {
       name,
       source: text.slice(run.start, run.end),
-      members: run.contextIds.flatMap((id) => threadRecord(id) ?? []),
+      members: [...new Set(run.contextIds)].flatMap((id) => threadRecord(id) ?? []),
     });
     const href = formatComposerContextHref(
       THREAD_GROUP_CONTEXT_KIND,
@@ -291,16 +327,22 @@ export function threadGroupMembers(
   source: string,
   records: ReadonlyArray<ComposerContextRecord> | undefined,
 ): ThreadGroupMember[] {
-  return collectComposerContextReferences(source).map((reference) => {
-    const record = records?.find((entry) => entry.contextId === reference.contextId);
-    return record && !("payload" in record) && record.kind === "thread"
-      ? {
-          contextId: reference.contextId,
-          title: record.title,
-          thread: { environmentId: record.environmentId, threadId: record.threadId },
-        }
-      : { contextId: reference.contextId, title: reference.label, thread: null };
-  });
+  const references = collectComposerContextReferences(source);
+  return references
+    .filter(
+      (reference, index) =>
+        references.findIndex((other) => other.contextId === reference.contextId) === index,
+    )
+    .map((reference) => {
+      const record = records?.find((entry) => entry.contextId === reference.contextId);
+      return record && !("payload" in record) && record.kind === "thread"
+        ? {
+            contextId: reference.contextId,
+            title: record.title,
+            thread: { environmentId: record.environmentId, threadId: record.threadId },
+          }
+        : { contextId: reference.contextId, title: reference.label, thread: null };
+    });
 }
 
 /** The thread records in a message's context, whose groups decide its group chips. */

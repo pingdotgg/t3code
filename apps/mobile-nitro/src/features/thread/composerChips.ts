@@ -4,16 +4,17 @@ import {
 } from "@t3tools/client-runtime/composer-model-mentions";
 import { pastedSecretReferenceFiles } from "@t3tools/client-runtime/secret-request";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { threadGroupCountLabel } from "@t3tools/client-runtime/user-message";
+import {
+  inThreadGroupChip,
+  threadGroupChipRuns,
+  threadGroupCountLabel,
+} from "@t3tools/client-runtime/user-message";
 import type { ComposerContextRecord, ThreadGroup } from "@t3tools/contracts";
 import {
   assistantCitationLabel,
   collectAssistantCitations,
 } from "@t3tools/shared/assistantCitations";
-import {
-  collectComposerContextReferences,
-  threadGroupReferenceRuns,
-} from "@t3tools/shared/composerContextReferences";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
   collectComposerInlineTokens,
   composerMathRanges,
@@ -185,11 +186,7 @@ export function composerChips(input: ComposerChipInputs): {
     // The formula scan needs the references too; hand them over instead of a second parse.
     ...(findMath ? { findMath, contextReferences: references } : {}),
   });
-  const threadGroups = input.threadGroups;
-  const groupRuns =
-    threadGroups && threadGroups.size > 1
-      ? threadGroupReferenceRuns(text, (id) => threadGroups.get(id))
-      : [];
+  const groupRuns = input.threadGroups ? threadGroupChipRuns(text, input.threadGroups) : [];
   const citations = collectAssistantCitations(text);
   const secrets = pastedSecretReferenceFiles(text).map((secret) => ({
     ...secret,
@@ -258,18 +255,10 @@ export function composerChips(input: ComposerChipInputs): {
     ),
     // One chip for a run of threads from one group; its source keeps every reference.
     ...groupRuns.map((run) =>
-      chip(
-        { source: text.slice(run.start, run.end), start: run.start, end: run.end },
-        run.group.name,
-        PRESENTATIONS.thread,
-        threadGroupCountLabel(run.contextIds.length, resolve),
-      ),
+      chip(run, run.name, PRESENTATIONS.thread, threadGroupCountLabel(run.threadCount, resolve)),
     ),
     ...references
-      .filter(
-        (reference) =>
-          !groupRuns.some((run) => run.start <= reference.start && reference.end <= run.end),
-      )
+      .filter((reference) => !inThreadGroupChip(reference, groupRuns))
       .map((reference) => {
         const record = input.records.find((entry) => entry.contextId === reference.contextId);
         const known = knownRecord(record);
