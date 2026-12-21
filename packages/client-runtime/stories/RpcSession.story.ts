@@ -928,7 +928,7 @@ describe("Spec: RPC Session, Wire Protocol, and Server Config Stream", () => {
             : { version: 1, type: "snapshotUnchanged", serverTime: T0 },
         ),
         Story.Network.wakeup("application-active-long"),
-        Story.advance("600 millis"),
+        Story.advance("700 millis"),
         Story.Client.awaitConnected(host, { minGeneration: 2 }),
         Rpc.expectSession(
           host,

@@ -87,12 +87,12 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       Story.advance("700 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
 
-      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "200 millis" }),
+      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "650 millis" }),
       Story.Network.wakeup("application-active-long"),
       Story.settle(),
       Story.advance("160 millis"),
       Story.settle(),
-      Story.advance("150 millis"),
+      Story.advance("550 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
       Story.Host.configure(ORIGIN_HOST, "live probes keep the mounted queries", ({ sockets }) => {
         expect(
@@ -1910,7 +1910,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           // Replacing a silent socket without leaving "connected" must refresh each query once.
           Story.Host.setProbeBehavior(origin, { mode: "silent" }),
           Story.Network.wakeup("application-active-long"),
-          Story.advance("600 millis"),
+          Story.advance("700 millis"),
           Story.Client.awaitConnected(origin, { minGeneration: 2 }),
           PullRequests.awaitStreamSubscription(origin, "linkedThread", 2),
           PullRequests.takeLinkedThreadReads(origin, "both"),
