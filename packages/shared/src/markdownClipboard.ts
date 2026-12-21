@@ -970,11 +970,13 @@ const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
  */
 export function scriptNumber(tagName: string, text: string): string | null {
   const tag = tagName.toLowerCase();
-  if ((tag !== "sup" && tag !== "sub") || !/^\s*[+−-]?\d+\s*$/u.test(text)) return null;
+  // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too.
+  if (tag !== "sup" && tag !== "sub") return null;
+  if (!/^\s*(?:[+−-]?\d+[+−-]?|[+−-])\s*$/u.test(text)) return null;
   const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
   return text
-    .replace("+", plus)
-    .replace(/[−-]/u, minus)
+    .replace(/\+/gu, plus)
+    .replace(/[−-]/gu, minus)
     .replace(/\d/gu, (digit) => digits[Number(digit)]!);
 }
 
