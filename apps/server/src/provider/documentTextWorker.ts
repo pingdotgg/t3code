@@ -7,6 +7,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
@@ -2075,10 +2076,13 @@ function xml(
       const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
+    // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
     if (
       extension === ".odt" &&
-      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      (node.name === "option" ||
+        node.name === "listbox" ||
+        node.name === "combobox" ||
+        node.name === "text") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
@@ -3465,6 +3469,8 @@ function* rtfParts(
   const characterStyle = /\*[\r\n]*\\cs-?\d/y;
   const characterStyles = new Map<number, RtfCharacterStyle>();
   let footnoteDepth: number | undefined;
+  const dropDownChoice = rtfDropDownChoices(source);
+  let shownEntry: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
   // to the decoder. A multibyte code page may use an ASCII byte as its trailing byte.
   const plainAscii = /[\u0020-\u005b\u005d-\u007a|~]+/y;
@@ -3557,8 +3563,10 @@ function* rtfParts(
           if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
-          }
+          } else if (field && !hidden(field)) shownEntry = dropDownChoice(i + 1);
         }
+        // A drop-down form field with no cached result shows the entry its instruction picks.
+        if (control === "ffl" && i + 1 === shownEntry) state.skip = false;
         if (control === "stylesheet") state.stylesheet = true;
         else if (control === "cs" && Number.isSafeInteger(value)) {
           if (state.stylesheet) {
@@ -4126,45 +4134,52 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       } catch {}
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
+      const packageDir = NodePath.posix.dirname(rootfile);
       const items = new Map(
         [...all(packageXml, "item")].flatMap((item) => {
           const id = item.attrs.id?.trim();
           return id ? [[id, item.attrs] as const] : [];
         }),
       );
+      function chapterPath(href: string, isTextDocument: boolean, requireEntry: boolean) {
+        const rawPath = href.split(/[?#]/, 1)[0]!;
+        const literal = NodePath.posix.join(packageDir, rawPath);
+        const available = (entry: string) =>
+          has(entry) || (isTextDocument && hasEpubTextPart(entry));
+        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
+        try {
+          const decoded = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
+          if (available(decoded)) return decoded;
+          if (decoded !== literal && available(literal)) return literal;
+          return requireEntry ? undefined : decoded;
+        } catch {
+          return available(literal) ? literal : undefined;
+        }
+      }
       let index = 0;
       for (const item of all(packageXml, "itemref")) {
         yield `\n\n## Chapter ${++index}\n`;
         let source = items.get(item.attrs.idref?.trim() ?? "");
         const seen = new Set<string>();
         let isTextDocument = false;
+        let name: string | undefined;
         while (source) {
           const mime = source["media-type"]?.trim().toLowerCase();
           isTextDocument = EPUB_TEXT_MEDIA_TYPES.has(mime ?? "");
           const fallback = source.fallback?.trim();
-          if (!fallback || (source.href && (!mime || isTextDocument))) break;
-          if (seen.has(fallback)) {
-            source = undefined;
-            break;
+          const href = source.href?.trim();
+          if (href && (!fallback || !mime || isTextDocument)) {
+            name = chapterPath(href, isTextDocument, Boolean(fallback));
+            if (name) break;
           }
+          if (!fallback || seen.has(fallback)) break;
           seen.add(fallback);
           source = items.get(fallback);
         }
-        const href = source?.href?.trim();
-        if (!href) {
+        if (!name) {
           skip(`chapter ${index}`);
           continue;
         }
-        let decoded: string;
-        try {
-          decoded = decodeURIComponent(href.split(/[?#]/, 1)[0]!);
-        } catch {
-          skip(`chapter ${index}`);
-          continue;
-        }
-        const name = NodePath.posix.normalize(
-          NodePath.posix.join(NodePath.posix.dirname(rootfile), decoded),
-        );
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
         yield* separateMathExpressions(paragraphs(chapter));

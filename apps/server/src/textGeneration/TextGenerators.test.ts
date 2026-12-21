@@ -244,3 +244,43 @@ it.effect("accepts null optional model names and content text", () =>
     expect(result).toEqual({ title: "Fix login" });
   }),
 );
+
+it.effect.each([
+  {
+    name: "skips gemini and minimax substrings",
+    models: ["gemini-2.5-pro", "minimax-m2.5", "gpt-4o-mini"],
+    expected: "gpt-4o-mini",
+  },
+  {
+    name: "skips words that only contain a small token",
+    models: ["minicpm-v2", "nanobots", "flashlight", "haikus", "gemini-2.5-flash"],
+    expected: "gemini-2.5-flash",
+  },
+  {
+    name: "falls back to the first model",
+    models: ["gemini-2.5-pro", "minimax-m2.5"],
+    expected: "gemini-2.5-pro",
+  },
+])("picks the right automatic test model: $name", ({ models, expected }) =>
+  Effect.gen(function* () {
+    let sentModel: string | undefined;
+    const upstream = vi.fn<typeof fetch>(async (url, init) => {
+      if (String(url).endsWith("/chat/completions")) {
+        sentModel = JSON.parse(String(init?.body)).model;
+        return Response.json({
+          model: sentModel,
+          choices: [{ finish_reason: "stop", message: { content: "OK" } }],
+        });
+      }
+      return Response.json({ data: models.map((id) => ({ id })) });
+    });
+    const generators = yield* TextGenerators.TextGenerators.pipe(
+      Effect.provide(layer({ apiKey: "secret" })),
+    );
+    const tested = yield* generators
+      .listModels({ id: ID, test: true })
+      .pipe(Effect.provideService(FetchHttpClient.Fetch, upstream));
+    expect(tested.testedModel).toBe(expected);
+    expect(sentModel).toBe(expected);
+  }),
+);
