@@ -200,6 +200,12 @@ function usePendingListEntries(
         const [row] = AsyncResult.getOrElse(get(reader), () => []);
         return row === undefined ? [] : [withObservedMergeability(get, entry.environmentId, row)];
       }),
+    ).pipe(
+      // A detail answer records an observation for its row; unchanged rows must not re-render the page.
+      Atom.withEquality(
+        (previous: ReadonlyArray<EnvironmentPullRequestEntry>, next) =>
+          previous.length === next.length && previous.every((row, index) => row === next[index]),
+      ),
     ),
   );
 }
