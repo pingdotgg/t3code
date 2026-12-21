@@ -429,6 +429,21 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [" --> my crate/m.rs:2:18", "my crate/m.rs:2:18", 5],
+    ["   --> crates/my crate/src/lib.rs:3:5", "crates/my crate/src/lib.rs:3:5", 7],
+    [" --> /Users/dev/My App/src/main.rs:2:18", "/Users/dev/My App/src/main.rs:2:18", 5],
+    [
+      " --> C:\\Users\\Jane Doe\\app\\src\\main.rs:2:18",
+      "C:\\Users\\Jane Doe\\app\\src\\main.rs:2:18",
+      5,
+    ],
+  ])("opens the spaced source of the rustc location %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
     expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
   });
@@ -1169,6 +1184,33 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "m4:my dir/a.m4:3: cannot open `nope.m4': No such file or directory",
+      "my dir/a.m4:3",
+      ["dir/a.m4:3"],
+    ],
+    [
+      "m4:/tmp/my dir/a.m4:4: non-numeric argument to builtin `divert'",
+      "/tmp/my dir/a.m4:4",
+      ["/tmp/my", "dir/a.m4:4"],
+    ],
+  ])("opens the spaced m4 input in %j, with its bare paths as fallbacks", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
+
+  it("leaves m4's standard input unlinked", () => {
+    expect(extractTerminalLinks("m4:stdin:1: non-numeric argument to builtin `divert'")).toEqual(
+      [],
+    );
+  });
+
+  it.each([
     ["configure.ac:12: error: possibly undefined macro: AC_FOO", "configure.ac:12"],
     ["Makefile.am:3: error: 'foo_SOURCES' is used but 'foo' is undefined", "Makefile.am:3"],
     ["m4:macros.m4:5: Warning: too many arguments to builtin `len'", "macros.m4:5"],
@@ -1426,6 +1468,16 @@ describe("extractTerminalLinks", () => {
       { kind: "path", text: target, start: prefix.length, end: prefix.length + frame.length },
     ]);
     expect(resolveTerminalLinkTarget(links[0]?.text ?? "", "/repo")).toBe(target);
+  });
+
+  it.each([
+    "file:///tmp/report.html#chapter:2",
+    "file:///tmp/asset.png?size=large:2",
+    "file:///tmp/asset.png?size=large",
+  ])("keeps an ordinary file URL's query and fragment in %s", (url) => {
+    const links = extractTerminalLinks(`open ${url}`);
+    expect(links).toEqual([{ kind: "path", text: url, start: 5, end: 5 + url.length }]);
+    expect(resolveTerminalLinkTarget(url, "/repo")).toBe(url);
   });
 
   it.each([
