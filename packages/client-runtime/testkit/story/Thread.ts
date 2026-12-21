@@ -35,9 +35,9 @@ import type { AtomRegistry } from "effect/reactivity";
 import { v2Now, v2Projection, v2ThreadId } from "../../src/state/orchestrationV2TestFixtures.ts";
 import { createEnvironmentThreadDetailAtoms } from "../../src/state/threadDetail.ts";
 import * as ThreadHistoryController from "../../src/state/threadHistoryController.ts";
+import { makeEnvironmentThreadState } from "../../src/state/environmentThreads.ts";
 import {
   createEnvironmentThreadStateAtoms,
-  makeEnvironmentThreadState,
   type EnvironmentThreadState,
 } from "../../src/state/threads.ts";
 import { FakeWebSocket, type FakeHostOptions } from "../FakeHost.ts";

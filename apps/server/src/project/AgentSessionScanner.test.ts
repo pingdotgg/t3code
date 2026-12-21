@@ -1539,6 +1539,43 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
       }),
     );
 
+    it.effect("counts a rewound Codex thread once in discovery and the 100-thread import", () =>
+      Effect.gen(function* () {
+        const path = yield* Path.Path;
+        const nowMs = Date.parse("2026-08-24T12:00:00.000Z");
+        yield* TestClock.setTime(nowMs);
+        const claudeHomePath = yield* makeTempDir("t3code-claude-home-");
+        const codexHomePath = yield* makeTempDir("t3code-codex-home-");
+        const workspaceRoot = yield* makeTempDir("t3code-workspace-");
+        const dir = path.join(codexHomePath, "sessions", "2026", "08", "24");
+        const ids = Array.from(
+          { length: 100 },
+          (_, i) => `019a0000-0000-7000-8000-${String(i).padStart(12, "0")}`,
+        );
+        // A rewind starts a new rollout without deleting the first one.
+        for (const [index, id] of [ids[0]!, ...ids].entries()) {
+          const suffix = index === 0 ? `${id}_019a0000-0000-7000-8000-000000000100` : id;
+          yield* writeTranscript({
+            filePath: path.join(dir, `rollout-2026-08-24T10-00-00-${suffix}.jsonl`),
+            contents: [
+              encodeTranscriptRecord({ type: "session_meta", payload: { id, cwd: workspaceRoot } }),
+              encodeTranscriptRecord({
+                type: "event_msg",
+                payload: { type: "user_message", message: `Prompt ${index}` },
+              }),
+            ].join("\n"),
+            mtimeMs: nowMs - index * 1000,
+          });
+        }
+
+        const scan = yield* runScan({ claudeHomePath, codexHomePath });
+        expect.soft(scan.candidates.map((candidate) => candidate.threadCount)).toEqual([100]);
+        const threads = yield* runRecentThreads({ claudeHomePath, codexHomePath, workspaceRoot });
+        expect(threads.map((thread) => thread.providerSessionId)).toEqual(ids);
+        expect(threads[0]?.title).toBe("Prompt 0");
+      }),
+    );
+
     it.effect("excludes Codex subagents from discovery and the recent-thread budget", () =>
       Effect.gen(function* () {
         const path = yield* Path.Path;
@@ -2088,7 +2125,7 @@ describe("parseAgentSessionTranscript", () => {
     expect(thread?.title).toBe("Rename the fixture constant.");
   });
 
-  it("titles a Pi import after the request, not the skill Pi expanded ahead of it", () => {
+  it("uses the request as the Pi import title after expanded files or skills", () => {
     const skill =
       '<skill name="fixture-review" location="/fixture/skills/fixture-review/SKILL.md">\nReferences are relative to /fixture/skills/fixture-review.\n\nReview the fixture.\n</skill>';
     const parse = (prompt: string) =>
@@ -2110,6 +2147,18 @@ describe("parseAgentSessionTranscript", () => {
       "Rename the fixture constant.",
     );
     expect(parse(skill)?.title).toBe("/skill:fixture-review");
+
+    const prompt = [
+      '<file name="/demo/build.log">',
+      "error TS2322 near <file>",
+      "</file>",
+      '<file name="/demo/shot.png"></file>',
+      "Why did the build fail?",
+      "<file>\nexample\n</file>",
+    ].join("\n");
+    const thread = parse(prompt);
+    expect(thread?.title).toBe("Why did the build fail?");
+    expect(thread?.messages[0]?.text).toBe(prompt);
   });
 
   it("keeps Claude text and titles while dropping malformed and tool records", () => {
@@ -2217,6 +2266,16 @@ describe("parseAgentSessionTranscript", () => {
             type: "queued_command",
             prompt: "<task-notification>done</task-notification>",
             commandMode: "task-notification",
+          },
+        }),
+        JSON.stringify({
+          type: "attachment",
+          sessionId: "claude-session",
+          attachment: {
+            type: "queued_command",
+            prompt: '<agent-message from="a7997689">Subagent report</agent-message>',
+            commandMode: "prompt",
+            isMeta: true,
           },
         }),
         JSON.stringify({

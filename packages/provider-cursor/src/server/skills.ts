@@ -8,7 +8,6 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
-import { parse as parseYamlDocument } from "yaml";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import {
   SKILL_MENTION_PATTERN,
@@ -99,13 +98,15 @@ function parseFrontmatterBoolean(value: unknown): boolean | undefined {
   }
 }
 
-function parseSkillFrontmatter(contents: string): CursorSkillFrontmatter | undefined {
-  const match = FRONTMATTER_PATTERN.exec(contents);
-  if (!match) return { cliVisible: true };
+type ParseYamlDocument = typeof import("yaml").parse;
 
+function parseSkillFrontmatter(
+  frontmatter: string,
+  parseYamlDocument: ParseYamlDocument,
+): CursorSkillFrontmatter | undefined {
   let parsed: unknown;
   try {
-    parsed = parseYamlDocument(match[1] ?? "");
+    parsed = parseYamlDocument(frontmatter);
   } catch {
     return undefined;
   }
@@ -158,13 +159,12 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
   const visit = Effect.fn("visitCursorSkillDirectory", { attributes: routineSpan })(function* (
     directory: string,
     depth: number,
+    knownRealPath?: string,
   ): Effect.fn.Return<void, never> {
     if (input.budget.exhausted) return;
-    const resolvedDirectory = yield* orUndefined(fileSystem.realPath(directory), input.budget);
-    if (!resolvedDirectory) {
-      return;
-    }
-    if (visitedDirectories.has(resolvedDirectory)) {
+    const resolvedDirectory =
+      knownRealPath ?? (yield* orUndefined(fileSystem.realPath(directory), input.budget));
+    if (!resolvedDirectory || visitedDirectories.has(resolvedDirectory)) {
       return;
     }
     visitedDirectories.add(resolvedDirectory);
@@ -186,7 +186,13 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         const contents = yield* orUndefined(fileSystem.readFileString(skillPath));
         if (contents !== undefined) {
           input.budget.remainingBytes -= skillInfo.size;
-          frontmatter = parseSkillFrontmatter(contents);
+          const match = FRONTMATTER_PATTERN.exec(contents);
+          frontmatter = match
+            ? parseSkillFrontmatter(
+                match[1] ?? "",
+                (yield* Effect.promise(() => import("yaml"))).parse,
+              )
+            : { cliVisible: true };
         }
       }
       const name = path.basename(directory).trim();
@@ -234,11 +240,13 @@ const discoverSkillsInRoot = Effect.fn("discoverCursorSkillsInRoot")(function* (
         return;
       }
       input.budget.remainingEntries -= 1;
-      yield* visit(child, depth + 1);
+      // Keep the alias for skill paths, but track ordinary children by their resolved parent.
+      const knownChildPath = type === "Directory" ? path.join(resolvedDirectory, entry) : undefined;
+      yield* visit(child, depth + 1, knownChildPath);
     }
   });
 
-  yield* visit(rootDirectory, 0);
+  yield* visit(rootDirectory, 0, rootDirectory);
   return skills;
 });
 

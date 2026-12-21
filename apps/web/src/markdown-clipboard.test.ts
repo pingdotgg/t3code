@@ -6,7 +6,7 @@ import {
   serializeTableElementToCsv,
   serializeTableElementToHtml,
   serializeTableElementToMarkdown,
-} from "./markdown-clipboard";
+} from "@t3tools/shared/markdownClipboard";
 import type { Element as HastElement, ElementContent, Root } from "hast";
 
 import { markdownTree } from "./markdown/wordsHast";
@@ -296,6 +296,40 @@ describe("serializeRenderedMarkdownFragment", () => {
     expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(expectedTable);
   });
 
+  it("keeps numeric superscripts distinct from ordinary digits when pasted back", () => {
+    const sup = (value: string) => new FakeElement("SUP").append(new FakeText(value));
+    const value = new FakeElement("SPAN").append(
+      new FakeText("109 vs 10"),
+      sup("9"),
+      new FakeText(" and 10"),
+      sup("-6"),
+    );
+    const expected = "109 vs 10⁹ and 10⁻⁶";
+    const copied = serializeRenderedMarkdownFragment(asNode(value));
+    expect(textOf(readUserBack(copied))).toBe(expected);
+    const table = renderedTable([new FakeText("Values")], [value]);
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      `| Values |\n| --- |\n| ${expected} |`,
+    );
+  });
+
+  it("keeps numeric subscripts distinct from ordinary digits when pasted back", () => {
+    const sub = (value: string) => new FakeElement("SUB").append(new FakeText(value));
+    const value = new FakeElement("SPAN").append(
+      new FakeText("log"),
+      sub("2"),
+      new FakeText("16 and a"),
+      sub("-1"),
+    );
+    const expected = "log₂16 and a₋₁";
+    const copied = serializeRenderedMarkdownFragment(asNode(value));
+    expect(textOf(readUserBack(copied))).toBe(expected);
+    const table = renderedTable([new FakeText("Values")], [value]);
+    expect(serializeTableElementToMarkdown(table as unknown as Element)).toBe(
+      `| Values |\n| --- |\n| ${expected} |`,
+    );
+  });
+
   it("copies a bare web address as shown when its destination is the normalized spelling", () => {
     const container = new FakeElement("DIV").append(
       new FakeElement("A", [], { href: "https://de.wikipedia.org/wiki/Stra%C3%9Fe" }).append(
@@ -454,6 +488,70 @@ describe("copying a table as HTML", () => {
 });
 
 describe("copying a table as CSV", () => {
+  it("keeps visible image labels in text formats without leaking decorative images", () => {
+    const badge = new FakeElement("IMG", [], {
+      src: "status.svg",
+      alt: "passing",
+      "data-markdown-copy": "![passing](status.svg)",
+    });
+    const table = renderedTable(
+      [new FakeText("Status")],
+      [
+        new FakeElement("SPAN").append(
+          badge,
+          new FakeElement("IMG", [], { src: "blank.svg", alt: "" }),
+          new FakeElement("IMG", [], { src: "missing.svg" }),
+          new FakeElement("IMG", [], { alt: "private", hidden: "", "data-markdown-copy": "x" }),
+          new FakeElement("IMG", [], { alt: "private", "aria-hidden": "true" }),
+        ),
+      ],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Status\npassing");
+    expect(serializeTableElementToHtml(table).includes(">passing</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\npassing\n")).toBe(true);
+    expect(serializeTableElementToMarkdown(table).includes("![passing](status.svg)")).toBe(true);
+  });
+
+  it("keeps the labels of adjacent badge images apart", () => {
+    const badge = (alt: string, href: string) =>
+      new FakeElement("A", [], { href }).append(
+        new FakeElement("IMG", [], { src: `${alt}.svg`, alt, "data-markdown-copy": alt }),
+      );
+    const table = renderedTable(
+      [new FakeText("Status")],
+      [
+        new FakeElement("SPAN").append(
+          badge("build", "https://x/ci"),
+          badge("coverage", "https://x/cov"),
+          new FakeElement("IMG", [], { src: "e.svg", alt: "" }),
+          new FakeElement("IMG", [], { src: "l.svg", alt: "license" }),
+        ),
+      ],
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Status\nbuild coverage license");
+    expect(serializeTableElementToHtml(table).includes(">build coverage license</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\nbuild coverage license\n")).toBe(
+      true,
+    );
+  });
+
+  it("keeps a footnote number apart from the value it annotates", () => {
+    const ref = new FakeElement("A", [], { "data-footnote-ref": "", href: "#user-content-fn-1" });
+    const table = new FakeElement("TABLE").append(
+      new FakeElement("THEAD").append(row(new FakeElement("TH").append(new FakeText("Qty")))),
+      new FakeElement("TBODY").append(
+        row(td(new FakeText("12"), new FakeElement("SUP").append(ref.append(new FakeText("1"))))),
+      ),
+    ) as unknown as Element;
+
+    expect(serializeTableElementToCsv(table)).toBe("Qty\n12[1]");
+    expect(serializeTableElementToHtml(table).includes(">12[1]</td>")).toBe(true);
+    expect(serializeTableElementForChat(table).text.includes("\n12[1]")).toBe(true);
+    expect(serializeTableElementToMarkdown(table).includes("| 12[^1] |")).toBe(true);
+  });
+
   const row = (...cells: FakeElement[]) => new FakeElement("TR").append(...cells);
   const td = (...children: Array<FakeElement | FakeText>) =>
     new FakeElement("TD").append(...children);
@@ -602,6 +700,23 @@ describe("copying a table as CSV", () => {
     // An RTL table moves an unmarked column to the right, so an explicit left must survive.
     expect(serializeTableElementToMarkdown(table as unknown as Element).split("\n")[1]).toBe(
       "| :--- | :---: | ---: | --- |",
+    );
+  });
+
+  it("keeps literal backslashes before pipes in inline code without shifting the next cell", () => {
+    const patterns = [String.raw`red\|blue`, String.raw`red\\|blue`, String.raw`red\\\|blue`];
+    const table = renderedTable(
+      [new FakeText("Regex"), new FakeText("Matches")],
+      ...patterns.map((pattern) => [
+        new FakeElement("CODE").append(new FakeText(pattern)),
+        new FakeText("red|blue"),
+      ]),
+    );
+
+    const parsed = readBack(serializeTableElementToMarkdown(table as unknown as Element));
+    const rows = elementsOf(elementsOf(parsed)[1]!);
+    expect(rows.map((row) => elementsOf(row).map(textOf))).toEqual(
+      patterns.map((pattern) => [pattern, "red|blue"]),
     );
   });
 

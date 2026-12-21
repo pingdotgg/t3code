@@ -19,14 +19,17 @@ import {
 import {
   LAST_USED_PROJECT_STORAGE_KEY,
   lastUsedProjectKeySchema,
+  readLastUsedProjectKey,
   useHandleNewThread,
 } from "../../hooks/useHandleNewThread";
 import { scopedProjectKey } from "@t3tools/client-runtime/environment";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
+import { useThreadRouteTarget } from "../../hooks/useThreadRouteTarget";
+import type { ThreadRouteTarget } from "../../threadRoutes";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { readResizeImageAttachments } from "../../hooks/useResizeImageAttachments";
 import { getClientSettings, useClientSettings } from "../../hooks/useSettings";
-import { readThreadShell } from "../../state/entities";
+import { readThreadShell, useThreadWorkspace } from "../../state/entities";
 import { resolveThreadActionProjectRef } from "../../lib/chatThreadActions";
 import {
   beginSnapShotAnimation,
@@ -240,41 +243,7 @@ export async function deliverSnapShot(
   dispatchSnapShotComposerFocus();
 }
 
-export function SnapShotCoordinator() {
-  const m = useMessages();
-  const {
-    activeDraftThread,
-    activeThread,
-    defaultProjectRef,
-    defaultProjectFallbackReady,
-    handleNewThread,
-    routeDraftId,
-    routeThreadRef,
-  } = useHandleNewThread();
-  const [lastUsedProjectKey, setLastUsedProjectKey] = useLocalStorage(
-    LAST_USED_PROJECT_STORAGE_KEY,
-    null,
-    lastUsedProjectKeySchema,
-  );
-  const currentProject = activeThread ?? activeDraftThread;
-  const currentProjectKey = currentProject
-    ? scopedProjectKey({
-        environmentId: currentProject.environmentId,
-        projectId: currentProject.projectId,
-      })
-    : null;
-  const rememberProject = useEffectEvent((projectKey: string) => {
-    if (projectKey !== lastUsedProjectKey) setLastUsedProjectKey(projectKey);
-  });
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
-  useEffect(() => {
-    if (currentProjectKey) rememberProject(currentProjectKey);
-  }, [currentProjectKey]);
-  const captureSound = useClientSettings((settings) =>
-    settings.snapShotPlaySound ? settings.snapShotSound : null,
-  );
-  const animateCaptures = useClientSettings((settings) => settings.snapShotAnimations);
-  const enabled = useClientSettings((settings) => settings.snapShotEnabled);
+function useSnapShotCaptureState() {
   const captureTargetsRef = useRef(new Map<string, Promise<CaptureTarget | null>>());
   const questionPinsRef = useRef(new Map<string, DraftId | null>());
   const targetResolutionRef = useRef<Promise<CaptureTarget | null> | null>(null);
@@ -283,21 +252,56 @@ export function SnapShotCoordinator() {
   const soundedCaptureIdsRef = useRef(new Set<string>());
   const reportedCaptureFailuresRef = useRef(new Map<string, Set<CaptureFailure>>());
   const pendingAnimationStartsRef = useRef(new Set<string>());
-
-  // Captures go to the last thread or draft on screen, even from routes that show neither.
-  const currentTarget = routeThreadRef ?? routeDraftId;
-  const [lastRouteTarget, setLastRouteTarget] = useState(currentTarget);
-  if (
-    currentTarget &&
-    (lastRouteTarget === null || !isSameCaptureTarget(currentTarget, lastRouteTarget))
-  ) {
-    setLastRouteTarget(currentTarget);
-  }
   // Reuse the resolved target until navigation so captures in one drain share a draft.
   const settledTargetRef = useRef<{
     readonly routeTarget: CaptureTarget | null;
     readonly target: CaptureTarget | null;
   } | null>(null);
+  return {
+    captureTargetsRef,
+    questionPinsRef,
+    targetResolutionRef,
+    drainingRef,
+    rerunRequestedRef,
+    soundedCaptureIdsRef,
+    reportedCaptureFailuresRef,
+    pendingAnimationStartsRef,
+    settledTargetRef,
+  };
+}
+
+function Active({
+  lastRouteTarget,
+  state,
+}: {
+  readonly lastRouteTarget: CaptureTarget | null;
+  readonly state: ReturnType<typeof useSnapShotCaptureState>;
+}) {
+  const {
+    captureTargetsRef,
+    questionPinsRef,
+    targetResolutionRef,
+    drainingRef,
+    rerunRequestedRef,
+    soundedCaptureIdsRef,
+    reportedCaptureFailuresRef,
+    pendingAnimationStartsRef,
+    settledTargetRef,
+  } = state;
+  const m = useMessages();
+  const {
+    activeDraftThread,
+    activeThread,
+    defaultProjectRef,
+    defaultProjectFallbackReady,
+    handleNewThread,
+    routeThreadRef,
+  } = useHandleNewThread();
+  const captureSound = useClientSettings((settings) =>
+    settings.snapShotPlaySound ? settings.snapShotSound : null,
+  );
+  const animateCaptures = useClientSettings((settings) => settings.snapShotAnimations);
+  const enabled = useClientSettings((settings) => settings.snapShotEnabled);
   const readLastRouteTarget = useStableCallback(() => lastRouteTarget);
   // Scope pending resolutions to their starting route so navigation cannot inherit another route's draft.
   const readSettledTarget = (routeTarget: CaptureTarget | null) => {
@@ -525,7 +529,7 @@ export function SnapShotCoordinator() {
       return;
     void Promise.resolve(drainingRef.current).then(() => drainPending());
     return bridge.onSnapShotEvent((event) => handleSnapShotEvent(bridge, event));
-  }, [enabled, defaultProjectFallbackReady, hasDefaultProject, lastRouteTarget]);
+  }, [enabled, defaultProjectFallbackReady, hasDefaultProject, lastRouteTarget, drainingRef]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window blur, focus and visibilitychange listeners to dismiss or drain SnapShot animations
   useEffect(() => {
@@ -545,8 +549,59 @@ export function SnapShotCoordinator() {
       window.removeEventListener("blur", dismissOnBlur);
       window.removeEventListener("focus", drainOnFocus);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
+      // Turning SnapShot off removes the blur listener; clear what it would have cleared.
+      dismissOnBlur();
     };
-  }, []);
+  }, [pendingAnimationStartsRef]);
 
   return null;
+}
+
+function useRememberLastUsedProject(route: ThreadRouteTarget | null) {
+  const routeThreadRef = route?.kind === "server" ? route.threadRef : null;
+  const workspace = useThreadWorkspace(routeThreadRef);
+  const draftProjectKey = useComposerDraftStore((store) => {
+    const draft = route
+      ? store.getDraftThread(route.kind === "server" ? route.threadRef : route.draftId)
+      : null;
+    return draft ? scopedProjectKey(draft) : null;
+  });
+  const projectKey =
+    routeThreadRef && workspace
+      ? scopedProjectKey({
+          environmentId: routeThreadRef.environmentId,
+          projectId: workspace.projectId,
+        })
+      : draftProjectKey;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist route changes without overwriting project choices from other tabs.
+  useEffect(() => {
+    if (projectKey && projectKey !== readLastUsedProjectKey()) {
+      writeLocalStorageValue(
+        LAST_USED_PROJECT_STORAGE_KEY,
+        projectKey,
+        null,
+        lastUsedProjectKeySchema,
+      );
+    }
+  }, [projectKey]);
+}
+
+// Owns capture state so pending captures survive SnapShot being turned off and on again.
+export function SnapShotCoordinator() {
+  const route = useThreadRouteTarget();
+  useRememberLastUsedProject(route);
+  const state = useSnapShotCaptureState();
+  // Captures go to the last thread or draft on screen, even from routes that show neither.
+  const currentTarget = route ? (route.kind === "server" ? route.threadRef : route.draftId) : null;
+  const [lastRouteTarget, setLastRouteTarget] = useState(currentTarget);
+  if (
+    currentTarget &&
+    (lastRouteTarget === null || !isSameCaptureTarget(currentTarget, lastRouteTarget))
+  ) {
+    setLastRouteTarget(currentTarget);
+  }
+  const enabled = useClientSettings((settings) => settings.snapShotEnabled);
+  return enabled && getDesktopSnapShotBridge() !== undefined ? (
+    <Active lastRouteTarget={lastRouteTarget} state={state} />
+  ) : null;
 }
