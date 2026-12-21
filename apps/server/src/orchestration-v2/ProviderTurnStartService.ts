@@ -1735,6 +1735,7 @@ export const layer: Layer.Layer<
           projection.attempts.find(
             (candidate) => candidate.id === earliestCutTurn.run.activeAttemptId,
           )?.startedAt ?? earliestCutTurn.run.startedAt;
+        const droppedRunIds = new Set(droppedCutTurns.map((dropped) => dropped.run.id));
         const settled = yield* eventSink.writeIfRunCurrent({
           threadId: projection.thread.id,
           runId: run.id,
@@ -1758,14 +1759,45 @@ export const layer: Layer.Layer<
                 (handoff) =>
                   handoff.delivery?.status === "inline" &&
                   handoff.delivery.nativeThreadId === providerThread.nativeThreadRef?.nativeId &&
-                  (droppedCutTurns.some((dropped) => handoff.targetRunId === dropped.run.id) ||
+                  (droppedRunIds.has(handoff.targetRunId) ||
+                    (handoff.delivery.runId !== undefined &&
+                      droppedRunIds.has(handoff.delivery.runId)) ||
                     (cutStartedAt !== null &&
                       DateTime.isGreaterThanOrEqualTo(handoff.updatedAt, cutStartedAt))),
               ),
-              ({ delivery: _delivery, ...handoff }) => {
+              (fullHandoff) => {
+                const { delivery, ...handoff } = fullHandoff;
                 const owner =
-                  droppedCutTurns.find((dropped) => handoff.targetRunId === dropped.run.id) ??
-                  earliestCutTurn;
+                  droppedCutTurns.find(
+                    (dropped) =>
+                      handoff.targetRunId === dropped.run.id || delivery?.runId === dropped.run.id,
+                  ) ?? earliestCutTurn;
+                const targetRun = projection.runs.find(
+                  (source) => source.id === handoff.targetRunId,
+                );
+                const targetSettledOnThread =
+                  targetRun === undefined
+                    ? projection.omittedCompletedRuns === true
+                    : targetRun.providerThreadId === providerThread.id &&
+                      ((targetRun.status === "completed" &&
+                        !slashCommandMessageIds.has(targetRun.userMessageId)) ||
+                        (targetRun.status !== "rolled_back" &&
+                          targetRun.status !== "failed" &&
+                          targetRun.status !== "cancelled" &&
+                          deliveredRunIds().has(targetRun.id)));
+                const preservedDelivery =
+                  isSideChatHandoff(fullHandoff) &&
+                  delivery !== undefined &&
+                  !droppedRunIds.has(handoff.targetRunId) &&
+                  targetSettledOnThread
+                    ? {
+                        delivery: {
+                          nativeThreadId: delivery.nativeThreadId,
+                          status: "inline" as const,
+                          itemIds: [],
+                        },
+                      }
+                    : undefined;
                 return Effect.map(allocateEventId(), (id) => ({
                   id,
                   type: "context-handoff.updated" as const,
@@ -1773,7 +1805,7 @@ export const layer: Layer.Layer<
                   runId: owner.run.id,
                   providerInstanceId: owner.run.providerInstanceId,
                   occurredAt,
-                  payload: { ...handoff, updatedAt: occurredAt },
+                  payload: { ...handoff, ...preservedDelivery, updatedAt: occurredAt },
                 }));
               },
             )),
@@ -3506,6 +3538,7 @@ export const layer: Layer.Layer<
                       : [
                           persistHandoff({
                             ...activeSideChatHandoff,
+                            ...(framingOnlySideChat ? {} : { targetRunId: run.id }),
                             toProviderThreadId: targetThread.id,
                             delivery: {
                               nativeThreadId,
