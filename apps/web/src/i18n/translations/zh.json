@@ -22272,5 +22272,8 @@
   "c92bbabf1eecd3d7": "T3 Connect 加入请求",
   "af82430ae1f4707a": "当计算机请求加入时显示通知。关闭通知或拒绝请求后，24 小时内不再显示新通知。",
   "01a419e11bbdf6df": "添加计算机",
-  "db97f5806fa2df30": "设备自报名称"
+  "db97f5806fa2df30": "设备自报名称",
+  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
+  "b2fda02e0dbdd3a9": "Reset selection actions to default",
+  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
 }

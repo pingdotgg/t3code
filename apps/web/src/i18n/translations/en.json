@@ -23616,5 +23616,8 @@
   "c92bbabf1eecd3d7": "T3 Connect join requests",
   "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
   "01a419e11bbdf6df": "Add machine",
-  "db97f5806fa2df30": "Reported name"
+  "db97f5806fa2df30": "Reported name",
+  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
+  "b2fda02e0dbdd3a9": "Reset selection actions to default",
+  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
 }

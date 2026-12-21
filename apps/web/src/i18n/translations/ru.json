@@ -25480,5 +25480,8 @@
   "c92bbabf1eecd3d7": "Запросы на подключение к T3 Connect",
   "af82430ae1f4707a": "Показывать уведомление, когда машина запрашивает подключение. Если закрыть уведомление или отклонить запрос, новые уведомления не будут появляться в течение 24 часов.",
   "01a419e11bbdf6df": "Добавить машину",
-  "db97f5806fa2df30": "Заявленное имя"
+  "db97f5806fa2df30": "Заявленное имя",
+  "c63c7e0f18c36cd1": "Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.",
+  "b2fda02e0dbdd3a9": "Reset selection actions to default",
+  "6c7f99e5fe49029c": "cite quote side chat read aloud select text double click popup toolbar"
 }

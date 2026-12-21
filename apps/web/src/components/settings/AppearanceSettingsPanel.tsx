@@ -424,6 +424,31 @@ export function AppearanceSettingsPanel() {
             />
           }
         />
+        <SettingsRow
+          {...searchableSetting("selection-actions")}
+          description={gt`Show Cite, Ask in side chat, and Read from here when you select text in an agent's reply. The Cite shortcut needs this on.`}
+          resetAction={
+            settings.citeSelectionEnabled !== DEFAULT_UNIFIED_SETTINGS.citeSelectionEnabled ? (
+              <SettingResetButton
+                ariaLabel={gt`Reset selection actions to default`}
+                onClick={() =>
+                  updateSettings({
+                    citeSelectionEnabled: DEFAULT_UNIFIED_SETTINGS.citeSelectionEnabled,
+                  })
+                }
+              />
+            ) : null
+          }
+          control={
+            <Switch
+              checked={settings.citeSelectionEnabled}
+              onCheckedChange={(checked) =>
+                updateSettings({ citeSelectionEnabled: Boolean(checked) })
+              }
+              aria-label={gt`Selection actions`}
+            />
+          }
+        />
         <AdvancedSettings
           targetIds={[
             searchableSetting("panel-animations").id,
