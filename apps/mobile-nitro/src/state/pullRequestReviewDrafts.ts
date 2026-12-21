@@ -1,4 +1,5 @@
 import {
+  decodeReviewDrafts,
   EMPTY_REVIEW_DRAFT,
   pullRequestReviewKey,
   type ReviewDraft,
@@ -10,7 +11,6 @@ import { useEffect } from "react";
 
 import { m as mNow } from "../i18n/messages.ts";
 import { t3Platform } from "../platform/native.ts";
-import { decodeReviewDrafts } from "./pullRequestReviewDrafts.logic.ts";
 import { appAtomRegistry } from "./registry.ts";
 
 /** apps/mobile's usePullRequestReviewDraft store, kept as a file beside the environment caches. */

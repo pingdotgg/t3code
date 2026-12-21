@@ -54,6 +54,12 @@ export const ReviewDraftDocument = Schema.Struct({
     }),
   ),
 });
+const decodeDocument = Schema.decodeUnknownSync(Schema.fromJsonString(ReviewDraftDocument));
+
+/** A missing file starts empty; a corrupt or unknown document throws so callers never overwrite it. */
+export function decodeReviewDrafts(raw: string | undefined): Readonly<Record<string, ReviewDraft>> {
+  return raw === undefined ? {} : decodeDocument(raw).drafts;
+}
 export function clearSubmittedReview(current: ReviewDraft, submitted: ReviewDraft): ReviewDraft {
   return {
     ...current,
