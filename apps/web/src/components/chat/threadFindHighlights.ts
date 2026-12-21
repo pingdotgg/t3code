@@ -335,6 +335,7 @@ export function useThreadFindHighlights(input: {
         "data-timeline-row-id",
         "data-thread-find-text",
         "data-thread-find-ignore",
+        "data-thread-find-math",
       ],
     });
     container.addEventListener("scroll", schedule, { passive: true });

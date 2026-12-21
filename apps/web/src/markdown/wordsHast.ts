@@ -1372,7 +1372,7 @@ function mathSearchText(walk: Walk, svg: Element): string {
   const plain = sanitizeChatHast(
     tokenize(
       decoder.decode(
-        renderToHtml(raw, {
+        renderToHtml(raw.includes("[") ? `${walk.definitions(raw)}${raw}` : raw, {
           ...walk.renderOptions,
           math: false,
           texDelimiters: false,
