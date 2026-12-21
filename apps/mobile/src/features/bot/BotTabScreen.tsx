@@ -382,16 +382,6 @@ export function BotRouteScreen({
     );
   };
 
-  const handleOpenSupervision = () => {
-    if (activeEnvironmentId === null) return;
-    navigation.dispatch(
-      StackActions.push("BotSupervision", {
-        environmentId: activeEnvironmentId,
-        botName,
-      }),
-    );
-  };
-
   const wechatHeader = mobileWechatHeader({
     wechatEnabled,
     canMutateWechat,
@@ -527,16 +517,6 @@ export function BotRouteScreen({
       icon: "slider.horizontal.3",
       onPress: handleOpenSettings,
     },
-    ...(activeEnvironmentId !== null
-      ? [
-          {
-            id: "supervision",
-            title: gt`Supervision`,
-            icon: "exclamationmark.shield",
-            onPress: handleOpenSupervision,
-          } satisfies AppBarMenuItem,
-        ]
-      : []),
   ];
   menus.push({
     title: gt`More`,
@@ -559,7 +539,7 @@ export function BotRouteScreen({
       ? [
           {
             accessibilityLabel: gt`Mission panel`,
-            icon: "sidebar.right" as const,
+            icon: "checklist" as const,
             separateBackground: false,
             onPress: showInspector,
           },

@@ -102,20 +102,12 @@ export function BotDirectThreadFallback(props: {
   const openSettings = () => {
     navigation.dispatch(StackActions.push("SettingsBot", { environmentId: String(environmentId) }));
   };
-  const openSupervision = () => {
-    navigation.dispatch(
-      StackActions.push("BotSupervision", {
-        environmentId: String(environmentId),
-        botName,
-      }),
-    );
-  };
   const botTab: BotTabChromeProps = {
     title: botName,
     actions: [
       {
         accessibilityLabel: gt`Mission panel`,
-        icon: "sidebar.right",
+        icon: "checklist",
         separateBackground: false,
         onPress: showInspector,
       },
@@ -136,12 +128,6 @@ export function BotDirectThreadFallback(props: {
             title: gt`Bot settings`,
             icon: "slider.horizontal.3",
             onPress: openSettings,
-          },
-          {
-            id: "supervision",
-            title: gt`Supervision`,
-            icon: "exclamationmark.shield",
-            onPress: openSupervision,
           },
         ],
       },
