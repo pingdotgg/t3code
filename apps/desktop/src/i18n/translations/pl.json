@@ -55,6 +55,15 @@
     ["port"],
     "). Jeśli aplikacja T3 Code na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz T3 Code ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
+  "98f22d2462790e6b": "Wyłączyć środowisko lokalne?",
+  "c61bc4f21899218b": [
+    "Usługa w tle już działa na tym komputerze, więc T3 Code nie może uruchomić własnego serwera. Wyłącz środowisko lokalne, aby otworzyć aplikację. Usługa będzie nadal działać.\n\nJeśli projekty się nie pojawią, zaloguj się do T3 Connect lub wykonaj `",
+    ["pairCommand"],
+    "` i dodaj link w sekcji Ustawienia → Środowiska.\n\nAby zamiast tego używać własnego serwera aplikacji, zakończ ją i wykonaj `",
+    ["uninstallCommand"],
+    "`."
+  ],
+  "ef38662af2745542": "Wyłącz i otwórz",
   "8d0e24a49eef1cd1": "Sprawdź serwer deweloperski i spróbuj ponownie.",
   "84da4a267b180590": "Zbuduj aplikację webową do tego folderu. Okno przeładuje się, gdy pojawi się index.html.",
   "248cca9d2ff58753": "Własny frontend jest niedostępny",

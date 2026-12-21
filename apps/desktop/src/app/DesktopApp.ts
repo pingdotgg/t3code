@@ -249,10 +249,23 @@ const startLocalBackend = Effect.gen(function* () {
     yield* logBootstrapWarning("bootstrap found another server owning the T3 home", {
       owner: Option.getOrNull(owner),
     });
-    yield* (yield* ElectronDialog.ElectronDialog).showErrorBox(
-      m(msg("This T3 home is unavailable")),
-      DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
-    );
+    const dialog = yield* ElectronDialog.ElectronDialog;
+    if (Option.isSome(owner) && owner.value.serviceManaged) {
+      const { response } = yield* dialog.showMessageBox(
+        DesktopHomeOwner.serviceOwnedHomePrompt(environment.baseDir),
+      );
+      if (response === DesktopHomeOwner.TURN_OFF_LOCAL_ENVIRONMENT_RESPONSE) {
+        // bootstrap reads the setting again and opens the window without a local backend.
+        yield* desktopSettings.setLocalEnvironmentEnabled(false);
+        yield* logBootstrapInfo("bootstrap turned off local environment for the running service");
+        return false;
+      }
+    } else {
+      yield* dialog.showErrorBox(
+        m(msg("This T3 home is unavailable")),
+        DesktopHomeOwner.homeOwnedMessage(owner, environment.baseDir),
+      );
+    }
     yield* (yield* ElectronApp.ElectronApp).quit;
     return false;
   }
