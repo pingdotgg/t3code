@@ -553,6 +553,7 @@ describe("extractTerminalLinks", () => {
     [" --> my dir/lib.zig:11:2", "my dir/lib.zig:11:2", 5],
     ["  ┌─ my dir/doc.typ:3:5", "my dir/doc.typ:3:5", 5],
     ["  ┌─ /my dir/src/app.gleam:3:5", "/my dir/src/app.gleam:3:5", 5],
+    ["    └─ lib/my dir/x.ex:3:5", "lib/my dir/x.ex:3:5", 7],
   ])("opens a spaced path after a diagnostic arrow in %j", (line, text, start) => {
     expect(extractTerminalLinks(line, "/w")).toMatchObject([
       { kind: "path", text, start, end: start + text.length },
