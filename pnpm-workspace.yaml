@@ -74,7 +74,7 @@ catalog:
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
   "@tailwindcss/vite": 4.3.3
-  "@trycua/cua-driver": 0.73.6
+  "@trycua/cua-driver": 0.81.1
   "@types/culori": ^4.0.1
   "@ubjs/node": 0.31.0-3
   "@types/node": 24.12.4
@@ -389,13 +389,13 @@ publicHoistPattern:
   - "@cursor/sdk-*"
 
 minimumReleaseAgeExclude:
-  - "@trycua/cua-driver@0.73.6"
-  - "@trycua/cua-driver-darwin-arm64@0.73.6"
-  - "@trycua/cua-driver-darwin-x64@0.73.6"
-  - "@trycua/cua-driver-linux-arm64-gnu@0.73.6"
-  - "@trycua/cua-driver-linux-x64-gnu@0.73.6"
-  - "@trycua/cua-driver-win32-arm64-msvc@0.73.6"
-  - "@trycua/cua-driver-win32-x64-msvc@0.73.6"
+  - "@trycua/cua-driver@0.81.1"
+  - "@trycua/cua-driver-darwin-arm64@0.81.1"
+  - "@trycua/cua-driver-darwin-x64@0.81.1"
+  - "@trycua/cua-driver-linux-arm64-gnu@0.81.1"
+  - "@trycua/cua-driver-linux-x64-gnu@0.81.1"
+  - "@trycua/cua-driver-win32-arm64-msvc@0.81.1"
+  - "@trycua/cua-driver-win32-x64-msvc@0.81.1"
   - "@legendapp/list@3.9.0"
   - "@effect/tsgo-darwin-arm64@0.76.2"
   - "@effect/tsgo-darwin-x64@0.76.2"
