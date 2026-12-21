@@ -155,6 +155,12 @@ export function limitCommandOutput(item: OrchestrationV2TurnItem): Orchestration
 const isCompactionCommand = (message: OrchestrationV2HistoricalMessage): boolean =>
   message.compactionCommand ?? isCompactionCommandMessage(message);
 
+// ACP can store a display title containing arguments in toolName. Only forward known IDs.
+function handoffToolName(name: string | null): string {
+  if (name === "Read" || name === "Grep" || name === "Glob") return name;
+  return resolveT3McpToolId(name) ?? "unknown";
+}
+
 export function historicalMessage(
   item: OrchestrationV2TurnItem,
 ): OrchestrationV2HistoricalMessage | null {
@@ -174,9 +180,20 @@ export function historicalMessage(
       ].join("\n");
       break;
     case "dynamic_tool":
-      // ACP can store a display title containing arguments as the tool name.
-      text = `Tool: ${resolveT3McpToolId(item.toolName) ?? "unknown"}`;
+      // Handoff reads strip tool arguments and results; the item ID lets the next provider read them.
+      text = `Tool call: ${handoffToolName(item.toolName)} (arguments and result not included)`;
       break;
+    case "web_search": {
+      const refs = new Set([
+        ...(item.patterns ?? []),
+        ...(item.results ?? []).flatMap((result) => result.url ?? []),
+      ]);
+      const listed = [...refs]
+        .slice(0, 5)
+        .map((ref) => ref.slice(0, 300).replace(/[\uD800-\uDBFF]$/u, ""));
+      text = `Web search: ${listed.join(", ") || item.title} (results not included)`;
+      break;
+    }
     case "error":
       text = item.failure.message;
       break;
@@ -269,6 +286,8 @@ export function historyCost(
 
 const MAX_LISTED_OMITTED_ITEMS = 20;
 const CONVERSATION_KINDS = new Set(["user_message", "assistant_message", "proposed_plan", "error"]);
+// These carry only a name and an item ID, so they never stand in for the newest outcome.
+const REFERENCE_KINDS = new Set(["dynamic_tool", "web_search"]);
 
 export function selectHistory(input: {
   readonly messages: ReadonlyArray<OrchestrationV2HistoricalMessage>;
@@ -330,7 +349,9 @@ export function selectHistory(input: {
   tryAdd(messages.findLastIndex(isInstruction));
   tryAdd(messages.findLastIndex((message) => message.kind === "assistant_message"));
   tryAdd(messages.findIndex(isInstruction));
-  tryAdd(messages.findLastIndex((message) => !isTurn(message)));
+  tryAdd(
+    messages.findLastIndex((message) => !isTurn(message) && !REFERENCE_KINDS.has(message.kind)),
+  );
   tryAdd(messages.findLastIndex((message) => message.kind === "file_change"));
   for (let index = messages.length - 1; index >= 0; index--) {
     if (isTurn(messages[index]!)) tryAdd(index);
@@ -356,6 +377,6 @@ export function handoffCoverage(input: {
   return [
     `Provider context handoff. Thread: ${input.threadId}. Covered app runs: ${input.coveredRunOrdinals.from}-${input.coveredRunOrdinals.to}.`,
     `Source item range: ${input.items.at(0)?.id ?? "none"} through ${input.items.at(-1)?.id ?? "none"}.`,
-    `For omitted items and tool arguments or results, read only as needed with t3_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
+    `Recover an omitted item only when the request needs it, with t3_thread_read({threadId:"${input.threadId}",view:"activity",itemId:"<omitted item ID>",maxCharsPerItem:4000}); continue long text with textOffset=nextTextOffset until null. Items included below need no read. Run/item IDs identify historical activity; no foreign tool calls are replayed.`,
   ].join("\n");
 }

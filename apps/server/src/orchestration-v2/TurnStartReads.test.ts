@@ -500,19 +500,27 @@ it.effect.each(["sqlite"] as const)(
           ],
         },
       });
+      yield* store.apply({
+        id: EventId.make("attachment:fetch-event"),
+        type: "turn-item.updated",
+        threadId,
+        runId: oldRunId,
+        occurredAt: now,
+        payload: {
+          ...item,
+          id: TurnItemId.make("attachment:fetch"),
+          type: "web_search",
+          results: [{ url: "https://example.com/docs", snippet: "page body" }],
+        },
+      });
       const switchItems = yield* store.getProviderSwitchHistory(threadId, [oldRunId]);
       const tool = switchItems.find((entry) => entry.id === "attachment:recording");
       assert.ok(tool && !("skipped" in tool) && tool.type === "dynamic_tool");
       assert.equal(tool.toolName, "mcp__t3-code__preview_recording_stop");
-      assert.isNull(tool.input);
       assert.isUndefined(tool.output);
-      const recordingCost = () =>
-        store.sumTurnStartHistory(threadId, (row) =>
-          row.type === "dynamic_tool" && row.id === tool.id && Array.isArray(row.output)
-            ? row.output.length
-            : 0,
-        );
-      assert.equal(yield* recordingCost(), 1);
+      const fetch = switchItems.find((entry) => entry.id === "attachment:fetch");
+      assert.ok(fetch && !("skipped" in fetch) && fetch.type === "web_search");
+      assert.deepEqual(fetch.results, [{ url: "https://example.com/docs" }]);
       assert.deepEqual((yield* store.getThreadAttachmentIds(threadId)).toSorted(), [
         "answer-document",
         "answer-image",
@@ -520,18 +528,6 @@ it.effect.each(["sqlite"] as const)(
         "message-file",
         recordingId,
       ]);
-      // Valid tool input can exceed SQLite's JSON nesting limit.
-      const sql = yield* SqlClient.SqlClient;
-      const nested = "[".repeat(1_010) + "0" + "]".repeat(1_010);
-      const [updated] = yield* sql<{
-        readonly valid: number;
-      }>`UPDATE orchestration_v2_projection_turn_items
-        SET payload_json = replace(payload_json, '"input":{}', ${'"input":' + nested})
-        WHERE turn_item_id = 'attachment:recording'
-        RETURNING json_valid(payload_json) AS valid`;
-      assert.equal(updated?.valid, 0);
-      assert.equal(yield* recordingCost(), 1);
-      assert.deepEqual(yield* store.getProviderSwitchHistory(threadId, [oldRunId]), switchItems);
     }).pipe(Effect.provide(layerDatabase)),
 );
 

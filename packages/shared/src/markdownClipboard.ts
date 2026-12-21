@@ -244,6 +244,8 @@ function serializeInsight(insight: Element, inTableCell: boolean): string {
 /** A summary's text, with 10<sup>6</sup> kept apart from 106 as copied prose keeps it. */
 function summaryText(node: Node | null): string | undefined {
   if (node?.nodeType !== Node.ELEMENT_NODE) return node?.textContent ?? undefined;
+  // Marked here and written as <br> after escaping, so "Logs<br>12 files" is not "Logs12 files".
+  if (node.nodeName === "BR") return CELL_LINE_BREAK;
   const text = [...node.childNodes].map((child) => summaryText(child) ?? "").join("");
   return elementScriptNumber(node as Element, text) ?? text;
 }
@@ -255,7 +257,7 @@ function serializeDetails(details: Element): string {
   const contentNode = details.querySelector(":scope > * [data-markdown-details-content]");
   const content = contentNode ? serializeChildren(contentNode).trim() : "";
   const open = details.getAttribute("data-markdown-details-open") === "true" ? " open" : "";
-  return `<details${open}>\n<summary>${escapeHtml(summary)}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
+  return `<details${open}>\n<summary>${escapeHtml(summary).replaceAll(CELL_LINE_BREAK, "<br>")}</summary>${content ? `\n\n${content}` : ""}\n</details>\n\n`;
 }
 
 // Prose that would read as inline Markdown once pasted back: a backslash before punctuation,
@@ -989,6 +991,8 @@ function preformattedCellText(text: string): string {
     .replaceAll(" ", "\u00a0");
 }
 
+const imageLabelEnds = new WeakMap<string[], number>();
+
 /** Collects a cell's text with block edges and breaks marked, and each formula as its TeX. */
 function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean): void {
   for (const child of node.childNodes) {
@@ -1000,8 +1004,13 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     if (child.nodeType !== Node.ELEMENT_NODE) continue;
     const element = child as Element;
     if (element.tagName === "IMG") {
-      if (!isSkippedElement(element, true) && !element.hasAttribute("hidden")) {
-        parts.push(element.getAttribute("alt") ?? "");
+      const alt = element.getAttribute("alt");
+      if (alt && !isSkippedElement(element, true) && !element.hasAttribute("hidden")) {
+        // Adjacent badges are separate labels, not "buildcoverage"; an empty one adds nothing.
+        const end = imageLabelEnds.get(parts);
+        const adjacent = end !== undefined && parts.slice(end).every((part) => part === "");
+        parts.push(adjacent ? ` ${alt}` : alt);
+        imageLabelEnds.set(parts, parts.length);
       }
       continue;
     }
