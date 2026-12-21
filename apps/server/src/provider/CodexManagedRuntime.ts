@@ -8,6 +8,9 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as ServerConfig from "../config.ts";
 import { resolveLocalOrigin } from "../startupAccess.ts";
 import * as CodexManagedTokenBroker from "./CodexManagedTokenBroker.ts";
@@ -27,6 +30,9 @@ export interface CodexEffectiveRuntime {
 const decodeSettings = Schema.decodeSync(CodexSettings);
 const encodeCatalogJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const MODEL_CATALOG_MAX_AGE_MS = 5 * 60_000;
+const MODEL_CATALOG_CHECK_TIMEOUT_MS = 10_000;
+const modelCatalogOverride = (catalogPath: string) =>
+  `model_catalog_json=${JSON.stringify(catalogPath)}`;
 const managedCodexLaunchArgs = (
   command: string,
   args: ReadonlyArray<string>,
@@ -38,7 +44,7 @@ const managedCodexLaunchArgs = (
     `model_providers.openai_token_sharing={name="OpenAI Token Sharing",base_url="https://api.openai.com/v1",model_catalog_url="https://api.openai.com/v1/models",wire_api="responses",requires_openai_auth=false,supports_websockets=false,auth={command=${JSON.stringify(command)},args=${JSON.stringify(args)},timeout_ms=${COMMAND_TIMEOUT_MS},refresh_interval_ms=${TOKEN_REFRESH_INTERVAL_MS}}}`,
     // ChatGPT subscription sharing rejects input_audio; supplying a static catalog with
     // "audio" stripped overrides config.toml and strips audio inputs at prompt-build time.
-    ...(modelCatalogJsonPath ? [`model_catalog_json=${JSON.stringify(modelCatalogJsonPath)}`] : []),
+    ...(modelCatalogJsonPath ? [modelCatalogOverride(modelCatalogJsonPath)] : []),
     "features.api_key_model_discovery=true",
     "features.multi_agent=false",
     "features.multi_agent_v2=false",
@@ -59,6 +65,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
   const fs = yield* FileSystem.FileSystem;
   const http = yield* HttpClient.HttpClient;
   const path = yield* Path.Path;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const broker = yield* CodexManagedTokenBroker.CodexManagedTokenBroker;
   const environmentIdentity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* environmentIdentity.getEnvironmentId;
@@ -76,8 +83,47 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     options.config,
   );
   const homePath = homeLayout.effectiveHomePath ?? homeLayout.sharedHomePath;
+  // Codex refuses to start on a static catalog it cannot parse, so it vets each new one first.
+  const codexRejectsCatalog = Effect.fn("CodexManagedRuntime.codexRejectsCatalog")(
+    function* (executablePath: string, environment: NodeJS.ProcessEnv, catalogPath: string) {
+      const resolved = yield* resolveSpawnCommand(
+        executablePath,
+        ["-c", modelCatalogOverride(catalogPath), "features", "list"],
+        { env: environment },
+      );
+      const child = yield* spawner.spawn(
+        ChildProcess.make(resolved.command, resolved.args, {
+          env: environment,
+          extendEnv: false,
+          shell: resolved.shell,
+        }),
+      );
+      const [, stderr, exitCode] = yield* Effect.all(
+        [
+          child.stdout.pipe(Stream.runDrain),
+          child.stderr.pipe(Stream.decodeText(), Stream.mkString),
+          child.exitCode,
+        ],
+        { concurrency: "unbounded" },
+      );
+      return Number(exitCode) !== 0 && stderr.includes("model_catalog_json");
+    },
+    Effect.scoped,
+    (effect) =>
+      effect.pipe(
+        Effect.timeoutOption(MODEL_CATALOG_CHECK_TIMEOUT_MS),
+        Effect.map(Option.getOrElse(() => false)),
+        Effect.orElseSucceed(() => false),
+      ),
+  );
   const prepareModelCatalog = Effect.fn("CodexManagedRuntime.prepareModelCatalog")(
-    function* (accessToken: string, clientVersion: string, profileKey: string) {
+    function* (
+      accessToken: string,
+      executable: CodexInstallation.CodexExecutable,
+      environment: NodeJS.ProcessEnv,
+      profileKey: string,
+    ) {
+      const clientVersion = executable.version;
       const catalogPath = path.resolve(
         config.stateDir,
         "providers",
@@ -95,6 +141,7 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
       if (age !== undefined && age >= 0 && age < MODEL_CATALOG_MAX_AGE_MS) {
         return catalogPath;
       }
+      const candidatePath = `${catalogPath}.candidate`;
       // Never fail runtime resolution or log tokens/bodies on catalog fetch or write errors.
       const refreshed = yield* fetchChatGptCatalog(accessToken, { clientVersion }).pipe(
         Effect.map(stripAudioFromModelCatalog),
@@ -103,9 +150,16 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
             ? Effect.succeed(false)
             : encodeCatalogJson(catalog).pipe(
                 Effect.flatMap((contents) =>
-                  writeFileStringAtomically({ filePath: catalogPath, contents }),
+                  writeFileStringAtomically({ filePath: candidatePath, contents }),
                 ),
-                Effect.as(true),
+                Effect.andThen(
+                  codexRejectsCatalog(executable.executablePath, environment, candidatePath),
+                ),
+                Effect.flatMap((rejected) =>
+                  rejected
+                    ? Effect.succeed(false)
+                    : fs.rename(candidatePath, catalogPath).pipe(Effect.as(true)),
+                ),
               ),
         ),
         Effect.orElseSucceed(() => false),
@@ -179,11 +233,6 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
           }),
       ),
     );
-    const modelCatalogJsonPath = yield* prepareModelCatalog(
-      credentials.accessToken,
-      executable.version,
-      profileKey,
-    );
     // Ambient CLI overrides cannot redirect a T3-owned token to a different provider.
     const environment: NodeJS.ProcessEnv = {
       ...withCodexSqliteHome(homeLayout, options.environment),
@@ -193,6 +242,12 @@ export const makeCodexManagedRuntime = Effect.fn("makeCodexManagedRuntime")(func
     delete environment.T3CODE_CODEX_LAUNCH_ARGS;
     delete environment.OPENAI_API_KEY;
     delete environment.OPENAI_BASE_URL;
+    const modelCatalogJsonPath = yield* prepareModelCatalog(
+      credentials.accessToken,
+      executable,
+      environment,
+      profileKey,
+    );
     return {
       config: decodeSettings({
         enabled: options.enabled,
