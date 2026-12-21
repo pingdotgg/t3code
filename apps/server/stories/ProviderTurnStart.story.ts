@@ -427,13 +427,24 @@ describe("Regressions: Provider turn startup", () => {
       message:
         "The audio input is too long. Please remove or replace the affected audio attachment and try again.",
     },
+    {
+      name: "[#57196] image count limit",
+      code: "image_count_exceeded",
+      message: "Too many images",
+    },
+    {
+      name: "[#57196] image count limit saved before the upgrade",
+      code: "other",
+      message:
+        '{"error":{"message":"Exceeded maximum number of images (50) allowed in the request.","type":"invalid_request_error","param":"input","code":null}}',
+    },
   ])("leaves the native thread after Codex rejects its stored input ($name)", (row) => {
     const thread = Thread.ref("rejected-native-input");
     return Story.make({ name: "rejected-native-input" })(
       Story.runningTurn(thread, "Baseline"),
       Story.emit(Provider.turnCompleted(thread)),
-      Story.when(Thread.send(thread, "Summarize the attached recordings")),
-      Story.turnStarts(thread, "Summarize the attached recordings"),
+      Story.when(Thread.send(thread, "Review the files")),
+      Story.turnStarts(thread, "Review the files"),
       Story.emit(Provider.turnFailed(thread, { code: row.code, message: row.message })),
       Story.runs(thread, ["completed", "failed"]),
 
