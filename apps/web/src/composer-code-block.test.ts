@@ -94,6 +94,17 @@ describe("exitCodeBlockOnClosingFence", () => {
       "```ts\nconst a = 1\n```\nexplain this",
     );
   });
+
+  it("ends a CRLF block when the caret sits before the closing line's CR", () => {
+    const code = "const a = 1\r\n```\r";
+    const editor = codeEditor(code, { from: code.length - 1 });
+    editor.view.dispatch(editor.state.tr.setNodeAttribute(0, "language", "ts\r"));
+    expect(exit(editor)).toBe(true);
+    editor.view.dispatch(editor.state.tr.insertText("explain this"));
+    expect(serializeEditorDoc(editor.state.doc).value).toBe(
+      "```ts\r\nconst a = 1\r\n```\r\nexplain this",
+    );
+  });
 });
 
 describe("indentCodeBlock", () => {
