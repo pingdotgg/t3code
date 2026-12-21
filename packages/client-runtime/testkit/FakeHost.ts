@@ -75,6 +75,7 @@ const isRpcRequest = Schema.is(RpcRequest);
 const isRpcAck = Schema.is(RpcAck);
 const isRpcInterrupt = Schema.is(RpcInterrupt);
 const isRpcPing = Schema.is(RpcPing);
+const isLimitSourcesOptIn = Schema.is(Schema.Struct({ usageLimitSources: Schema.Literal(true) }));
 
 export class FakeWebSocket {
   static readonly CONNECTING = 0;
@@ -589,6 +590,23 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   >();
   const customRpcHandlers = new Map<string, HostRpcHandler>();
   const activeConfigStreams = new Map<FakeWebSocket, Set<string | number>>();
+  // As the server: usage-limit sources never ride the snapshot; an opted-in subscriber gets them
+  // as the event that follows it.
+  const sendConfigSnapshot = (socket: FakeWebSocket, id: string | number, payload: unknown) => {
+    const { usageLimitSources: sources, ...config } = serverConfig;
+    socket.sendChunk(id, [
+      { version: 1, type: "snapshot", config: encodeServerConfig(config) },
+      ...(sources !== undefined && isLimitSourcesOptIn(payload)
+        ? [
+            encodeServerConfigStreamEvent({
+              version: 1,
+              type: "usageLimitSourcesUpdated",
+              payload: { sources },
+            }),
+          ]
+        : []),
+    ]);
+  };
   const activeRpcRequests = new Map<
     FakeWebSocket,
     Map<
@@ -972,13 +990,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
                   socket.readyState === FakeWebSocket.OPEN &&
                   activeConfigStreams.get(socket)?.has(frame.id) === true
                 ) {
-                  socket.sendChunk(frame.id, [
-                    {
-                      version: 1,
-                      type: "snapshot",
-                      config: encodeServerConfig(serverConfig),
-                    },
-                  ]);
+                  sendConfigSnapshot(socket, frame.id, frame.payload);
                 }
               }),
             ),
@@ -987,13 +999,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         );
         return;
       }
-      socket.sendChunk(frame.id, [
-        {
-          version: 1,
-          type: "snapshot",
-          config: encodeServerConfig(serverConfig),
-        },
-      ]);
+      sendConfigSnapshot(socket, frame.id, frame.payload);
       return;
     }
 

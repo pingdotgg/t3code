@@ -31,6 +31,7 @@ import * as Settings from "./server/Settings.ts";
 import * as Shell from "./server/Shell.ts";
 import * as SourceControl from "./server/SourceControl.ts";
 import * as Tools from "./server/Tools.ts";
+import * as Usage from "./server/Usage.ts";
 import * as Threads from "./server/Threads.ts";
 import * as Voice from "./server/Voice.ts";
 import * as Workspace from "./server/Workspace.ts";
@@ -83,6 +84,7 @@ export interface FakeServerOptions {
   readonly diagnostics?: Diagnostics.DiagnosticsOptions;
   readonly connections?: Connections.ConnectionsOptions;
   readonly previews?: Previews.PreviewsOptions;
+  readonly usage?: Usage.UsageOptions;
   readonly answers?: FakeAnswers;
   readonly httpAnswers?: FakeHttpAnswers;
 }
@@ -220,6 +222,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     providerAuth: ProviderAuth.install(ctx, options.providerAuth),
     connections: Connections.install(ctx, options.connections),
     previews: Previews.install(ctx, options.previews),
+    usage: Usage.install(ctx, options.usage),
     guests: Guests.install(ctx, shell, threads),
   };
   router.addAnswered();

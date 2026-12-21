@@ -2,7 +2,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ServerProvider,
-  UsageSummary,
   type ProviderUsageAccess,
   type UsageLimitSourceSnapshots,
   type ProviderConsumeResetCreditResult,
@@ -18,70 +17,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import { type UsageAccessContext } from "../domain/usage/usageModel.ts";
 import { type UsageApi } from "./UsageApi.ts";
+import { USAGE_SUMMARY } from "../../testkit/fixtures/Usage.ts";
 
-const memorySummary = Schema.decodeSync(UsageSummary)({
-  contractVersion: 6,
-  readAt: "2026-11-26T12:00:00.000Z",
-  timeZone: "UTC",
-  sinceDay: "2026-10-28",
-  untilDay: "2026-11-26",
-  buckets: [
-    {
-      day: "2026-11-25",
-      provider: "claude",
-      model: "claude-opus-4-5",
-      totals: {
-        uncachedInputTokens: 280_000,
-        cachedInputTokens: 640_000,
-        cacheCreationTokens: 0,
-        outputTokens: 82_000,
-        reasoningTokens: 0,
-      },
-      costUsd: 3.12,
-      cacheSavingsUsd: 1.3,
-      costSource: "modelPriced",
-      records: 40,
-      unpricedRecords: 0,
-      sessions: 9,
-    },
-    {
-      day: "2026-11-26",
-      provider: "codex",
-      model: "gpt-5.5",
-      totals: {
-        uncachedInputTokens: 140_000,
-        cachedInputTokens: 320_000,
-        cacheCreationTokens: 0,
-        outputTokens: 36_000,
-        reasoningTokens: 0,
-      },
-      costUsd: 1.7,
-      cacheSavingsUsd: 0.64,
-      costSource: "modelPriced",
-      records: 22,
-      unpricedRecords: 0,
-      sessions: 5,
-    },
-  ],
-  // Muse stands in for a slow source the server never finishes, as real data has one.
-  sources: (["claude", "codex", "muse"] as const).map((provider) => ({
-    fingerprint: {
-      hostId: "memory-host",
-      provider,
-      resolvedHomePath: `/home/memory/.${provider}`,
-      volumeId: "1:1",
-    },
-    status: "ok" as const,
-    scannedFiles: provider === "muse" ? 0 : 3,
-    skippedFiles: 0,
-    malformedRecords: 0,
-    distinctSessions: { claude: 9, codex: 5, muse: 0 }[provider],
-    message: null,
-    ...(provider === "muse" ? { refreshing: true as const } : {}),
-  })),
-  pricing: { status: "fresh", source: "memory", fetchedAt: null, knownModels: 2 },
-  scanDurationMs: 12,
-});
+const memorySummary = USAGE_SUMMARY;
 
 const decodeServerProvider = Schema.decodeSync(ServerProvider);
 
