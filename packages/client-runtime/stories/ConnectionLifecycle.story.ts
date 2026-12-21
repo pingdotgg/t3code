@@ -622,6 +622,18 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           generation: 3,
           prepared: { targetTag: "BearerConnectionTarget" },
         }),
+        // A slow direct address still has priority over the tunnel in saved order.
+        Story.advance("31 seconds"),
+        Story.Host.dropSockets(box, { code: 1012 }),
+        Story.Client.awaitPhase(box, "backoff"),
+        Connection.setEndpoint(box, { httpDelay: "1200 millis" }),
+        Story.Network.wakeup("network-changed"),
+        Connection.stepUntil(box, { step: "250 millis", maxSteps: 24, connected: true }),
+        Connection.expectState(box, {
+          phase: "connected",
+          generation: 4,
+          prepared: { targetTag: "BearerConnectionTarget" },
+        }),
       );
     },
   );
@@ -1067,9 +1079,14 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitPhase(relayLanBox, "backoff"),
         Connection.setEndpoint(relayLanBox, { origin: lan, httpSilent: true }),
         Story.Network.wakeup("network-changed"),
-        Story.advance("100 millis"),
-        Connection.setEndpoint(relayLanBox, { origin: lan, httpSilent: false }),
-        Connection.stepUntil(relayLanBox, { step: "100 millis", maxSteps: 10, connected: true }),
+        Story.settle(),
+        Story.advance("25 millis"),
+        Connection.setEndpoint(relayLanBox, {
+          origin: lan,
+          httpSilent: false,
+          httpDelay: "250 millis",
+        }),
+        Connection.stepUntil(relayLanBox, { step: "100 millis", maxSteps: 20, connected: true }),
         Connection.expectState(relayLanBox, {
           phase: "connected",
           prepared: { httpBaseUrlContains: lan },
@@ -1078,6 +1095,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         // Silent LAN switches back to Relay.
         Connection.setEndpoint(relayLanBox, {
           origin: lan,
+          httpDelay: null,
           httpSilent: true,
           socketSilent: true,
         }),

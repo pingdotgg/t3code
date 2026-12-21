@@ -485,12 +485,9 @@ export const make = Effect.gen(function* () {
     function* (previous: PreparedConnection, hasAlternative: boolean) {
       const check = checkHost(previous);
       const first = yield* Effect.forkChild(check);
-      // A stale pooled connection can also fail immediately. Try a fresh one
-      // before switching routes, without keeping a working alternative waiting.
+      // Leave time for a fresh connection to answer within the route head start.
       if (hasAlternative) {
-        const early = yield* Fiber.join(first).pipe(
-          Effect.timeoutOption(RESUME_HOST_CHECK_INTERVAL_MS),
-        );
+        const early = yield* Fiber.join(first).pipe(Effect.timeoutOption("50 millis"));
         if (Option.isSome(early)) return early.value === "silent" ? yield* check : early.value;
       }
       const second = hasAlternative
@@ -502,7 +499,14 @@ export const make = Effect.gen(function* () {
         ),
       );
     },
-    Effect.timeout("1 second"),
+    // A shorter timeout here would bypass saved priority for slow direct routes.
+    (effect, previous, hasAlternative) =>
+      Effect.timeout(
+        effect,
+        hasAlternative && previous.target._tag === "BearerConnectionTarget"
+          ? ROUTE_CHECK_TIMEOUT_MS
+          : "1 second",
+      ),
     Effect.orElseSucceed(() => "silent" as const),
   );
 
