@@ -3,9 +3,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";
 
 import { COMPOSER_MENTION_DRAG_TYPE } from "~/components/chat/composerMentionDrag";
+import { isMacPlatform } from "~/lib/utils";
 import { RightPanelSheet } from "~/components/RightPanelSheet";
 import { dismissContextMenu } from "~/contextMenuFallback";
-import { isMacPlatform } from "~/lib/utils";
 import { act, render } from "../../../test/render";
 import FileBrowserPanel from "./FileBrowserPanel";
 import { dispatchPreviewAction } from "../preview/previewActionBus";
@@ -249,6 +249,38 @@ describe("FileBrowserPanel", () => {
     findTreeRow("~/notes.txt")!.click();
 
     await vi.waitFor(() => expect(onOpenFile).toHaveBeenCalledWith("./~/notes.txt"));
+  });
+
+  it("Cmd/Ctrl+F focuses the file search on a non-Latin keyboard layout", async () => {
+    await using _screen = await render(
+      <FileBrowserPanel
+        environmentId={EnvironmentId.make("env-files")}
+        cwd="/repo-find-shortcut-layout"
+        projectName="repo"
+        selectedPath={null}
+        selectedPathRevealId={0}
+        onOpenFile={() => {}}
+        workspaceMutationId={null}
+      />,
+    );
+    const refresh = page.getByRole("button", { name: "Refresh workspace files" });
+    await expect.element(refresh).toBeVisible();
+    refresh.element().focus();
+
+    const isMac = isMacPlatform(navigator.platform);
+    // A Russian layout's physical F key reports "а".
+    refresh.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "а",
+        code: "KeyF",
+        metaKey: isMac,
+        ctrlKey: !isMac,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+
+    await expect.element(page.getByRole("searchbox", { name: "Search repo files" })).toHaveFocus();
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {
