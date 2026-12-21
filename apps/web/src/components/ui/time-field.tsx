@@ -88,7 +88,6 @@ export function TimeField({
     ...(formatInfo.hourCycle !== undefined ? { hourCycle: formatInfo.hourCycle } : {}),
     ...(formatInfo.am ? { amTokens: [formatInfo.am] } : {}),
     ...(formatInfo.pm ? { pmTokens: [formatInfo.pm] } : {}),
-    digits: formatInfo.digits,
     ...(preferredPeriod !== undefined ? { preferredPeriod } : {}),
   };
 

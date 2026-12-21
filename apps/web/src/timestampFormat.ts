@@ -227,7 +227,6 @@ const timeOfDayFormatInfoCache = new Map<
     readonly hourCycle: TimeHourCycle | undefined;
     readonly am: string | null;
     readonly pm: string | null;
-    readonly digits: ReadonlyArray<string>;
   }
 >();
 
@@ -235,13 +234,12 @@ function asTimeHourCycle(value: string | undefined): TimeHourCycle | undefined {
   return value === "h11" || value === "h12" || value === "h23" ? value : undefined;
 }
 
-/** Hour cycle, localized AM/PM labels and digit glyphs from the active wall-clock time formatter. */
+/** Hour cycle and localized AM/PM labels from the active wall-clock time formatter. */
 export function getTimeOfDayFormatInfo(timestampFormat: TimestampFormat): {
   readonly hour12: boolean;
   readonly hourCycle: TimeHourCycle | undefined;
   readonly am: string | null;
   readonly pm: string | null;
-  readonly digits: ReadonlyArray<string>;
 } {
   const cached = timeOfDayFormatInfoCache.get(timestampFormat);
   if (cached) return cached;
@@ -250,15 +248,11 @@ export function getTimeOfDayFormatInfo(timestampFormat: TimestampFormat): {
   const readPeriod = (hour: number) =>
     formatter.formatToParts(Date.UTC(2000, 0, 1, hour, 0)).find((part) => part.type === "dayPeriod")
       ?.value ?? null;
-  const digitFormat = new Intl.NumberFormat(resolved.locale, {
-    numberingSystem: resolved.numberingSystem,
-  });
   const info = {
     hour12: resolved.hour12 ?? false,
     hourCycle: asTimeHourCycle(resolved.hourCycle),
     am: readPeriod(9),
     pm: readPeriod(21),
-    digits: Array.from({ length: 10 }, (_, digit) => digitFormat.format(digit)),
   };
   timeOfDayFormatInfoCache.set(timestampFormat, info);
   return info;
