@@ -527,12 +527,13 @@ function bootstrapMarkup(markup: string): string {
 
 // Blank inert content without shifting offsets so it cannot receive the bootstrap. A tag name ends
 // at whitespace, `/` or `>`, so `<title-bar>` is a custom element and stays markup. Every other tag
-// is matched whole and loses the `<` and `>` in its quoted values, so `data-x="<head>"` is not one.
+// is matched whole and has each `<` in its quoted values turned into `>`, so `data-x="<head>"` is
+// not one while the charset check still stops at both, as it does on the page's own text.
 const blankNonMarkup = (html: string) => {
   const scan = html.replace(
     /<!--(?:-?>|[\s\S]*?(?:--!?>|$))|<(script|style|textarea|title|xmp|iframe|noembed|noframes|noscript)(?=[\s/>])[\s\S]*?(?:<\/\1\s*>|$)|<plaintext(?=[\s/>])[\s\S]*$|(<\/?[a-z](?:[^"'<>]|"[^"]*"|'[^']*')*>)/gi,
     (match, _rawText, tag?: string) =>
-      tag ? `<${tag.slice(1, -1).replace(/[<>]/g, " ")}>` : " ".repeat(match.length),
+      tag ? `<${tag.slice(1).replaceAll("<", ">")}` : " ".repeat(match.length),
   );
   const parts: string[] = [];
   let depth = 0;

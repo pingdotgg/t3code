@@ -89,6 +89,16 @@ describe("injectHtmlRenderBootstrap", () => {
     },
   );
 
+  it.each(["Settings > Charset", "Settings < Charset"])(
+    "declares UTF-8 when only a description says %s",
+    (content) => {
+      const injected = injectHtmlRenderBootstrap(
+        `<html><head><meta name="description" content="${content}"></head><body>café</body></html>`,
+      );
+      expect(injected.startsWith('<html><head><meta charset="utf-8">')).toBe(true);
+    },
+  );
+
   it.each(["<script/src=x>", "<title\n>", "<plaintext>"])(
     "still skips a head inside the raw text of %s",
     (open) => {
