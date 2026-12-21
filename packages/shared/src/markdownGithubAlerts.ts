@@ -11,28 +11,40 @@ interface MarkdownAstNode {
 export const GITHUB_ALERT_MARKER_PREFIX = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]/i;
 export const GITHUB_ALERT_MARKER = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:\r\n|\r|\n|$)/i;
 
-export interface GithubAlertSourceMarker {
-  readonly kind: string;
-  /** The marker itself is written unescaped in the source, not only its rendered text. */
-  readonly unescaped: boolean;
-}
-
 const LIST_PREFIX = /^(?:[ \t]{0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+)*/;
-const QUOTE_LINE = /^[ \t]{0,3}((?:>[ \t]?)+)(.*)$/;
+const QUOTE_LINE = /^[ \t]{0,3}(?:>[ \t]?)+(.*)$/;
 const FENCE_LINE = /^[ \t]{0,3}(`{3,}|~{3,})/;
 
+/** Whether the alert marker whose text starts at `offset` is written as is, not escaped. */
+export function githubAlertMarkerWrittenAt(source: string, offset: number | undefined): boolean {
+  return offset === undefined || GITHUB_ALERT_MARKER_PREFIX.test(source.slice(offset, offset + 12));
+}
+
 /**
- * The quote-first-block markers a parser will see as alert-shaped text, in document order.
- * Escaped or entity-written markers still render as `[!WARNING]`, so their raw source decides
- * whether they are an alert. Fenced code and later quote paragraphs are skipped.
+ * For trees without source positions: called on the opening text of each quote in document
+ * order, says whether it opens with an alert marker written as is. Escaped and entity-written
+ * markers render as the same text, so the quotes' first lines in `markdown` decide; a quote
+ * no line accounts for, such as raw HTML, keeps its marker.
  */
-export function githubAlertSourceMarkers(markdown: string): GithubAlertSourceMarker[] {
-  const markers: GithubAlertSourceMarker[] = [];
-  const source = markdown.replace(/^\uFEFF/, "").replace(/\r(?!\n)/g, "\n");
+export function githubAlertMarkerReader(markdown: string): (text: string) => boolean {
+  let markers: Array<{ kind: string; written: boolean }> | undefined;
+  let index = 0;
+  return (text) => {
+    const kind = GITHUB_ALERT_MARKER_PREFIX.exec(text)?.[1]?.toLowerCase();
+    if (!kind) return false;
+    markers ??= sourceAlertMarkers(markdown);
+    const next = markers[index];
+    if (next?.kind !== kind) return true;
+    index++;
+    return next.written;
+  };
+}
+
+function sourceAlertMarkers(markdown: string) {
+  const markers: Array<{ kind: string; written: boolean }> = [];
   let fence: string | null = null;
   let quoteStarted = false;
-  for (const rawLine of source.split("\n")) {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
+  for (const line of markdown.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
     const fenceLine = FENCE_LINE.exec(line)?.[1];
     if (fence) {
       if (fenceLine?.startsWith(fence[0]!) && fenceLine.length >= fence.length) fence = null;
@@ -42,23 +54,16 @@ export function githubAlertSourceMarkers(markdown: string): GithubAlertSourceMar
       fence = fenceLine;
       continue;
     }
-    const listless = line.slice(LIST_PREFIX.exec(line)?.[0].length ?? 0);
-    const quote = QUOTE_LINE.exec(listless);
+    const quote = QUOTE_LINE.exec(line.slice(LIST_PREFIX.exec(line)![0].length));
     if (!quote) {
       quoteStarted = false;
       continue;
     }
-    const content = quote[2] ?? "";
-    if (content.trim() === "") continue;
+    const content = quote[1]!.replace(/^[ \t]+/, "");
+    if (content === "") continue;
     if (!quoteStarted) {
-      const match = GITHUB_ALERT_MARKER_PREFIX.exec(decodeString(content));
-      if (match?.[1]) {
-        const raw = GITHUB_ALERT_MARKER_PREFIX.exec(content);
-        markers.push({
-          kind: match[1].toLowerCase(),
-          unescaped: raw?.[1]?.toLowerCase() === match[1].toLowerCase(),
-        });
-      }
+      const kind = GITHUB_ALERT_MARKER_PREFIX.exec(decodeString(content))?.[1]?.toLowerCase();
+      if (kind) markers.push({ kind, written: GITHUB_ALERT_MARKER_PREFIX.test(content) });
     }
     quoteStarted = true;
   }
@@ -66,13 +71,14 @@ export function githubAlertSourceMarkers(markdown: string): GithubAlertSourceMar
 }
 
 function alertSource(file: unknown): string | undefined {
-  if (typeof file === "string") return file;
-  if (file === undefined || file === null) return undefined;
-  if (typeof file === "object" && "value" in file) {
-    const value = (file as { value?: unknown }).value;
-    if (typeof value === "string") return value;
-  }
-  return String(file);
+  const value =
+    typeof file === "string"
+      ? file
+      : typeof file === "object" && file !== null && "value" in file
+        ? file.value
+        : undefined;
+  // Remark's offsets start after a byte order mark.
+  return typeof value === "string" ? value.replace(/^\uFEFF/, "") : undefined;
 }
 
 function readGithubAlert(node: MarkdownAstNode, source: string | undefined): void {
@@ -86,10 +92,7 @@ function readGithubAlert(node: MarkdownAstNode, source: string | undefined): voi
   if (!match?.[1]) return;
 
   const start = text.position?.start;
-  if (source !== undefined && start?.offset !== undefined) {
-    const raw = GITHUB_ALERT_MARKER_PREFIX.exec(source.slice(start.offset));
-    if (raw?.[1]?.toLowerCase() !== match[1].toLowerCase()) return;
-  }
+  if (source !== undefined && !githubAlertMarkerWrittenAt(source, start?.offset)) return;
 
   const remainder = text.value.slice(match[0].length);
   // An empty remainder may have next-line sibling content; preserve whether the marker ended its line.
