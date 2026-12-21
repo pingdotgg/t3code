@@ -230,10 +230,10 @@ export function ChatCanvas({
     detailsCardPlacement: model.detailsCardPlacement,
   };
   const { layout } = context;
-  const toggle = useRightPanelStore((state) => state.threadPanelToggle);
   const threadKey = threadRef === null ? null : scopedThreadKey(threadRef);
-  const toggleRevision =
-    threadKey !== null && toggle?.threadKey === threadKey ? toggle.revision : null;
+  const toggleRevision = useRightPanelStore((state) =>
+    threadKey === null ? null : (state.threadPanelToggleRevisionByThreadKey[threadKey] ?? null),
+  );
   // Chat glides only for the user's own toggle of this thread's card; the revision at mount counts as settled.
   const [settledRevision, setSettledRevision] = useState(toggleRevision);
   // Opening mounts the card in the same commit, and that frame can run long. The lane waits where

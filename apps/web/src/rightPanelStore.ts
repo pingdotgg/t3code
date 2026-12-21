@@ -187,8 +187,8 @@ interface RightPanelStoreState {
   requestMaximize: (ref: ScopedThreadRef) => void;
   consumeMaximizeRequest: (ref: ScopedThreadRef) => boolean;
   threadPanelVisibilityByThreadKey: Record<string, ThreadPanelVisibility>;
-  /** The last time the user toggled a thread's inline details card, so chat glides only then. */
-  threadPanelToggle: { readonly threadKey: string; readonly revision: number } | null;
+  /** Counts the user's toggles of each thread's inline details card, so chat glides only then. */
+  threadPanelToggleRevisionByThreadKey: Record<string, number>;
   userActionRevisionByThreadKey: Record<string, number>;
   closeRevisionByThreadKey: Record<string, number>;
   /** Panel terminals the server last listed, per thread and terminal manager snapshot. */
@@ -1036,7 +1036,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         return true;
       },
       threadPanelVisibilityByThreadKey: {},
-      threadPanelToggle: null,
+      threadPanelToggleRevisionByThreadKey: {},
       userActionRevisionByThreadKey: {},
       closeRevisionByThreadKey: {},
       terminalObservationsByThreadKey: {},
@@ -1739,9 +1739,10 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           ),
           ...(presentation === "inline"
             ? {
-                threadPanelToggle: {
-                  threadKey: scopedThreadKey(ref),
-                  revision: (state.threadPanelToggle?.revision ?? 0) + 1,
+                threadPanelToggleRevisionByThreadKey: {
+                  ...state.threadPanelToggleRevisionByThreadKey,
+                  [scopedThreadKey(ref)]:
+                    (state.threadPanelToggleRevisionByThreadKey[scopedThreadKey(ref)] ?? 0) + 1,
                 },
               }
             : {}),
@@ -1752,6 +1753,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           if (
             !(threadKey in state.byThreadKey) &&
             !(threadKey in state.threadPanelVisibilityByThreadKey) &&
+            !(threadKey in state.threadPanelToggleRevisionByThreadKey) &&
             !(threadKey in state.userActionRevisionByThreadKey) &&
             !(threadKey in state.closeRevisionByThreadKey) &&
             !(threadKey in state.terminalObservationsByThreadKey)
@@ -1761,6 +1763,8 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           const { [threadKey]: _removed, ...byThreadKey } = state.byThreadKey;
           const { [threadKey]: _visibility, ...threadPanelVisibilityByThreadKey } =
             state.threadPanelVisibilityByThreadKey;
+          const { [threadKey]: _toggleRevision, ...threadPanelToggleRevisionByThreadKey } =
+            state.threadPanelToggleRevisionByThreadKey;
           const { [threadKey]: _revision, ...userActionRevisionByThreadKey } =
             state.userActionRevisionByThreadKey;
           const { [threadKey]: _closeRevision, ...closeRevisionByThreadKey } =
@@ -1770,6 +1774,7 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
           return {
             byThreadKey,
             threadPanelVisibilityByThreadKey,
+            threadPanelToggleRevisionByThreadKey,
             userActionRevisionByThreadKey,
             closeRevisionByThreadKey,
             terminalObservationsByThreadKey,
