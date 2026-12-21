@@ -17383,7 +17383,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
 
         const bytecode = yield* sql.unsafe<{ readonly p4: string | null }>(`EXPLAIN ${query}`);
         assert.isFalse(
-          bytecode.some((op) => typeof op.p4 === "string" && op.p4.includes("$.delegatedFrom")),
+          bytecode.some(
+            (op) => typeof op.p4 === "string" && /\$\.(lineage|delegatedFrom|pinnedAt)/.test(op.p4),
+          ),
         );
 
         const awarenessTrace = traceSqlStatements();

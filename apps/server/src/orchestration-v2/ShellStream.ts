@@ -434,7 +434,7 @@ function selectSubscriberThreads(
       !options.omitIdleSubagents ||
       entry.mayBeLive ||
       entry.hasRemoteTasks ||
-      isUserPinnedChild(entry),
+      entry.pinnedAt != null,
   );
   const ancestorIds = hiddenChildAncestorIds(
     index.filter((entry) => keptSubagentIds.has(entry.id) || entry.lineage.sideChat === true),
