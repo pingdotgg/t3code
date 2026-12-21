@@ -2118,7 +2118,9 @@ function xml(
       } else if (node.name !== "option" && node.attrs.id) {
         const choice =
           node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
-        if (choice) odtControls.set(node.attrs.id, choice);
+        // Writer saves a cleared date field as the zero date.
+        if (choice && !(node.name === "date" && choice === "0000-00-00"))
+          odtControls.set(node.attrs.id, choice);
       }
     }
     const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
