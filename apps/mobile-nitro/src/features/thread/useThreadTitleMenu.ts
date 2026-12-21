@@ -28,26 +28,35 @@ export function useThreadTitleMenu(
   if (!thread || denied || !config) return undefined;
   const menu = threadTitleActions(thread, now);
   if (!menu) return undefined;
-  const pin = {
-    id: menu.pin,
-    title:
-      menu.pin === "pinThread"
-        ? m(msg({ context: "verb, thread action" })`Pin`)
-        : m(msg({ context: "verb, thread action" })`Unpin`),
-  };
+  const pin =
+    menu.pin === "pinThread"
+      ? { id: menu.pin, title: m(msg({ context: "verb, thread action" })`Pin`), icon: "pin" }
+      : {
+          id: menu.pin,
+          title: m(msg({ context: "verb, thread action" })`Unpin`),
+          icon: "pin.slash",
+        };
   const primary = {
     id: menu.primary,
-    title:
-      menu.primary === "unsnoozeThread"
-        ? m(msg("Wake thread"))
-        : menu.primary === "unsettleThread"
-          ? m(msg({ context: "verb, thread action" })`Un-settle`)
-          : m(msg({ context: "verb, thread action" })`Settle`),
+    ...(menu.primary === "unsnoozeThread"
+      ? { title: m(msg("Wake thread")), icon: "clock" }
+      : menu.primary === "unsettleThread"
+        ? {
+            title: m(msg({ context: "verb, thread action" })`Un-settle`),
+            icon: "arrow.uturn.backward",
+          }
+        : { title: m(msg({ context: "verb, thread action" })`Settle`), icon: "checkmark" }),
   };
-  const snooze = { id: "snooze", title: m(msg("Snooze until")) };
+  const snooze = { id: "snooze", title: m(msg("Snooze until")), icon: "clock" };
   const items = menu.snooze ? [pin, snooze, primary] : [pin, primary];
   return {
-    items: items.map(({ id, title }) => ({ id, title, group: "thread", on: false })),
+    items: items.map(({ id, title, icon }) => ({
+      id,
+      title,
+      systemImage: icon,
+      group: "thread",
+      on: false,
+    })),
     onSelect: async (id: string) => {
       if (id === pin.id) return void Actions[pin.id](thread);
       if (id === primary.id) return void Actions[primary.id](thread);

@@ -42,6 +42,10 @@ final class HybridNavigationBarItems: HybridNavigationBarItemsSpec {
     didSet { view.titleMenu = titleMenu }
   }
 
+  var compactTitle: Bool = false {
+    didSet { view.compactTitle = compactTitle }
+  }
+
   var leadingSubtitle: String? {
     didSet { view.leadingSubtitle = leadingSubtitle }
   }
@@ -133,6 +137,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   var leadingTitle: String? { didSet { if leadingTitle != oldValue { dirty = true } } }
   var leadingTitleBrand = false { didSet { if leadingTitleBrand != oldValue { dirty = true } } }
   var titleMenu: [NavigationFilter] = [] { didSet { dirty = true } }
+  var compactTitle = false { didSet { if compactTitle != oldValue { dirty = true } } }
   var leadingSubtitle: String? { didSet { if leadingSubtitle != oldValue { dirty = true } } }
   var railCompose = false { didSet { if railCompose != oldValue { dirty = true } } }
   var materialBackground = false { didSet { if materialBackground != oldValue { dirty = true } } }
@@ -626,20 +631,23 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       }
     }
 
-    applyTitle(item)
-    applyBackground(item)
-    applyMinimization(item, controller: controller)
-
     // Action buttons sit right of the filter button, in their given order.
     // Inline menu buttons are encoded via action id "__menu__:<menuId>" paired with menuItems
     // prefixed "__menu__:<menuId>:". Unprefixed menuItems render a trailing ellipsis menu.
-    // On iPhone Duo, UIKit's vertical rail never overflows and slides extra tools under the tabs,
-    // so >1 trailing tools collapse into a single "More actions" menu (matching apps/mobile's AppBar).
+    // Matching apps/mobile's AppBar, >1 trailing tools collapse into one "More actions" menu, title
+    // actions included: on iPhone Duo because the vertical rail never overflows and slides extra tools
+    // under the tabs, and on iPhone with a title menu because UIKit overflows the tools before it
+    // truncates the title.
     let unprefixedMenuItems = menuItems.filter { !$0.id.hasPrefix("__menu__:") }
     let hasOverflowMenu = !unprefixedMenuItems.isEmpty
     let totalTrailingTools = actions.count + (hasOverflowMenu ? 1 : 0)
     let groupTrailing =
-      ComposeTab.isDuoDevice && !inInspector && !isPresentedModal && totalTrailingTools > 1
+      (ComposeTab.isDuoDevice || (posture == "phone" && !titleMenu.isEmpty))
+      && !inInspector && !isPresentedModal && totalTrailingTools > 1
+
+    applyTitle(item, foldsTitleMenu: groupTrailing)
+    applyBackground(item)
+    applyMinimization(item, controller: controller)
     let actionKey = actions.map { "\($0.id)|\($0.title)|\($0.systemImage)" }.joined(separator: "\u{1F}")
     let buttonsChanged =
       appliedActionKey != actionKey || appliedHasMenu != hasOverflowMenu
@@ -845,7 +853,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
   /// screen's subtitle (iOS 26) and UIKit's title menu. Both the brand wordmark (CompactBrandTitle)
   /// and offline/connecting status (WorkspaceConnectionTitle) occupy `item.titleView` so iOS 26
   /// never overflows a custom leftBarButtonItem into a trailing "More" button.
-  private func applyTitle(_ item: UINavigationItem) {
+  private func applyTitle(_ item: UINavigationItem, foldsTitleMenu: Bool) {
     item.largeTitleDisplayMode = .never
     if let statusTitle {
       applyStatus(item, title: statusTitle)
@@ -863,6 +871,14 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     if #available(iOS 26.0, *) {
       item.subtitle = leadingSubtitle
       appliedSubtitle = leadingSubtitle
+      // apps/mobile's THREAD_TITLE_STYLE: lighter than the app-wide 18 pt heavy title above a subtitle.
+      if compactTitle {
+        var title = AttributedString(leadingTitle)
+        title.uiKit.font = UIFont.systemFont(ofSize: 16, weight: .semibold)
+        item.attributedTitle = title
+      } else {
+        item.attributedTitle = nil
+      }
     }
     if leadingTitleBrand {
       if !(item.titleView is BrandTitleView) {
@@ -876,7 +892,7 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
       item.titleView = nil
       appliedTitleView = nil
     }
-    let choices = titleMenu
+    let choices = foldsTitleMenu ? [] : titleMenu
     item.titleMenuProvider =
       choices.isEmpty
       ? nil
@@ -972,8 +988,8 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     return actions
   }
 
-  /// Combines all trailing actions, inline menus, and overflow menu items into one "More actions"
-  /// menu on iPhone Duo so tools never overflow behind the vertical rail's workspace tabs.
+  /// Combines all trailing actions, inline menus, overflow menu items, and then the title menu under a
+  /// divider into one "More actions" menu.
   private func groupedDuoMenuElements() -> [UIMenuElement] {
     var elements: [UIMenuElement] = []
     for action in actions {
@@ -997,6 +1013,18 @@ final class NavigationBarItemsView: UIView, UISearchResultsUpdating, UISearchCon
     let overflow = moreMenuElements()
     if !overflow.isEmpty {
       elements.append(contentsOf: overflow)
+    }
+    if !titleMenu.isEmpty {
+      let choices = titleMenu.map { choice in
+        UIAction(
+          title: choice.title,
+          image: choice.systemImage.flatMap { UIImage(systemName: $0) },
+          state: choice.on ? .on : .off
+        ) { [weak self] _ in
+          self?.onTitleMenuSelected?.callAndForget(choice.id)
+        }
+      }
+      elements.append(UIMenu(title: "", options: .displayInline, children: choices))
     }
     return elements
   }

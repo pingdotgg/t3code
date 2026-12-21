@@ -28,21 +28,20 @@ export function appBarMenuItemsFromActions(
   });
 }
 
-/** Adapts `AppBar` menu items to a `Menu`'s actions; `findAppBarMenuItem` resolves a selection. */
+/** Adapts `AppBar` menu items to a `Menu`'s actions; `findAppBarMenuItem` resolves a selection.
+ * An untitled inline group stays an untitled `displayInline` action, which menus draw as a divided section. */
 export function menuActionsFromAppBarItems(items: ReadonlyArray<AppBarMenuItem>): MenuAction[] {
   return items.flatMap((item): MenuAction[] =>
     "items" in item
-      ? item.inline && !item.title
-        ? menuActionsFromAppBarItems(item.items)
-        : [
-            {
-              id: item.id,
-              title: item.title ?? "",
-              image: item.icon,
-              displayInline: item.inline,
-              subactions: menuActionsFromAppBarItems(item.items),
-            },
-          ]
+      ? [
+          {
+            id: item.id,
+            title: item.title ?? "",
+            image: item.icon,
+            displayInline: item.inline,
+            subactions: menuActionsFromAppBarItems(item.items),
+          },
+        ]
       : [
           {
             id: item.id,

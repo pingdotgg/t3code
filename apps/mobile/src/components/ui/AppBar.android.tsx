@@ -82,6 +82,13 @@ function SearchableAppBar(props: AppBarProps & { readonly search: AppBarSearch }
   return <AppBarView {...props} searchState={{ searching, open, close, inputRef }} />;
 }
 
+// A popup retains its open submenu, so remount it when the rows, such as dated snooze presets, change.
+function menuItemsKey(items: ReadonlyArray<AppBarMenuItem>): string {
+  return items
+    .map((item) => ("items" in item ? `${item.id}(${menuItemsKey(item.items)})` : item.id))
+    .join("/");
+}
+
 function AppBarView(props: AppBarProps & { readonly searchState?: SearchState }) {
   const gt = useGT();
   const { search, searchState } = props;
@@ -171,12 +178,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
     : props.menus;
   const titleContent = titleMenu?.length ? (
     <AndroidAnchoredMenu
-      // The popup retains its submenu until the available actions or their date change.
-      key={titleMenu
-        .flatMap((item) =>
-          "items" in item ? [item.id, ...item.items.map((choice) => choice.id)] : item.id,
-        )
-        .join("/")}
+      key={menuItemsKey(titleMenu)}
       accessibilityLabel={[props.title, props.subtitle].filter(Boolean).join(", ")}
       actions={menuActionsFromAppBarItems(titleMenu)}
       onPressAction={({ nativeEvent }) => selectMenuItem(titleMenu, nativeEvent.event)}
@@ -202,7 +204,7 @@ function AppBarView(props: AppBarProps & { readonly searchState?: SearchState })
   );
   const menuView = menus?.map((menu) => (
     <AndroidAnchoredMenu
-      key={menu.title}
+      key={`${menu.title}/${menuItemsKey(menu.items)}`}
       actions={menuActionsFromAppBarItems(menu.items)}
       title={menu.status ?? (menu.untitled ? undefined : menu.title)}
       onPressAction={({ nativeEvent }) => selectMenuItem(menu.items, nativeEvent.event)}

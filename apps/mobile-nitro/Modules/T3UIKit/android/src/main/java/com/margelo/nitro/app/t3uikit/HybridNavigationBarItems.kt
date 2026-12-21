@@ -105,6 +105,9 @@ private constructor(
       dirty = true
     }
 
+  // iOS only: Android's toolbar keeps its own title style.
+  override var compactTitle: Boolean = false
+
   // Android places Compose in the floating FAB or Material NavigationRail, never in the top header.
   override var railCompose: Boolean = false
   override var materialBackground: Boolean = false

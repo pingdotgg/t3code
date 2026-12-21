@@ -63,6 +63,8 @@ export declare class NavigationBarItems extends View {
   leadingSubtitle: string | undefined;
   /** When non-empty, the leading title is a button with a chevron that opens these choices. */
   titleMenu: NavigationFilter[];
+  /** iOS: a 16 pt semibold title in place of the app-wide 18 pt heavy one, as on thread headers. */
+  compactTitle: boolean;
   /** Puts the tab bar's compose button in this bar while the iPhone Duo's rail holds the tabs. */
   railCompose: boolean;
   /**

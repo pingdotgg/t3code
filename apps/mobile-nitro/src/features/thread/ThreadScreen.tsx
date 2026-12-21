@@ -1181,14 +1181,14 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
       : environmentLabel !== undefined
         ? `${projectTitle} · ${environmentLabel}`
         : projectTitle);
+  const headerToolCount = headerActions.length + 1 + Number(terminalMenuItems.length > 0);
+  // The native bar folds a phone's or Duo's tools and title actions into one menu; only a kept title menu needs this.
   const header =
-    titleMenu && Platform.OS === "ios" && !posture.startsWith("duo")
-      ? iosThreadMenuTitle(
-          title,
-          subtitle,
-          contentSides.contentWidth,
-          headerActions.length + 1 + Number(terminalMenuItems.length > 0),
-        )
+    titleMenu &&
+    Platform.OS === "ios" &&
+    !posture.startsWith("duo") &&
+    !(posture === "phone" && headerToolCount > 1)
+      ? iosThreadMenuTitle(title, subtitle, contentSides.contentWidth, headerToolCount, 16)
       : { title, subtitle };
 
   const sideChatsShown = accessory === "side-chats" ? sideChats : pendingSideChats;
@@ -1312,6 +1312,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
           title={{
             text: header.title,
             subtitle: header.subtitle,
+            compact: true,
             ...(titleMenu ? { menu: titleMenu } : {}),
           }}
           {...(inspectorPreview !== undefined
@@ -1320,7 +1321,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                 menus: [
                   {
                     id: "git",
-                    title: gitMenu.title,
+                    title: m(msg({ context: "screen title" })`Git`),
                     icon: "point.topleft.down.curvedto.point.bottomright.up",
                     items: [...gitMenu.items, ...threadMenuItems],
                   },

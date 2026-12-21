@@ -4,6 +4,7 @@ import {
   Column,
   DropdownMenu,
   DropdownMenuItem,
+  HorizontalDivider,
   RNHostView,
   Text,
 } from "@expo/ui/jetpack-compose";
@@ -55,6 +56,28 @@ function MenuIcon(props: {
   );
 }
 
+type MenuPopupRow = { readonly action: MenuAction; readonly dividerBefore: boolean };
+
+// Untitled inline groups render in place, set off from their neighbours by dividers.
+function menuPopupRows(actions: ReadonlyArray<MenuAction>): MenuPopupRow[] {
+  const rows: MenuPopupRow[] = [];
+  let pendingDivider = false;
+  const add = (actions: ReadonlyArray<MenuAction>) => {
+    for (const action of actions) {
+      if (action.displayInline && !action.title) {
+        pendingDivider = true;
+        add(action.subactions ?? []);
+        pendingDivider = true;
+      } else {
+        rows.push({ action, dividerBefore: pendingDivider && rows.length > 0 });
+        pendingDivider = false;
+      }
+    }
+  };
+  add(actions);
+  return rows;
+}
+
 export function MenuPopupItems(
   props: Pick<MenuPopupProps, "menuWidth" | "actions" | "title" | "parent" | "onPress" | "onBack">,
 ) {
@@ -88,7 +111,14 @@ export function MenuPopupItems(
           {props.title}
         </Text>
       ) : null}
-      {props.actions.map((action, index) => (
+      {menuPopupRows(props.actions).map(({ action, dividerBefore }, index) => [
+        dividerBefore ? (
+          <HorizontalDivider
+            key={`divider-${action.id ?? action.title}`}
+            color={colors["--color-border"]}
+            modifiers={[padding(0, 4 * scale, 0, 4 * scale)]}
+          />
+        ) : null,
         <DropdownMenuItem
           key={action.id ?? `${index}-${action.title}`}
           enabled={!action.attributes?.disabled}
@@ -146,8 +176,8 @@ export function MenuPopupItems(
               />
             </DropdownMenuItem.TrailingIcon>
           ) : null}
-        </DropdownMenuItem>
-      ))}
+        </DropdownMenuItem>,
+      ])}
     </>
   );
 }
