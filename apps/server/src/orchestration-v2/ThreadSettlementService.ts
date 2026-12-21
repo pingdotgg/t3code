@@ -1100,7 +1100,7 @@ export const make = Effect.gen(function* () {
       case "thread.deleted":
         return retryHeldSettleScripts.pipe(Effect.andThen(enqueueFullSweep()));
       case "thread.metadata-updated":
-        return retryHeldSettleScripts;
+        return event.cleanup === true ? Effect.void : retryHeldSettleScripts;
       case "thread.pull-request-link-updated":
       case "thread.pull-request-synced":
       case "thread.issue-synced":

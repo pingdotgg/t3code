@@ -297,6 +297,19 @@ describe("compact shell wire codec", () => {
       location: "active",
       threadId: thread.id,
       patch: {
+        workActivity: {
+          runId: null,
+          startedAt: DateTime.formatIso(t0),
+          lastProgressAt: DateTime.formatIso(t0),
+          since: DateTime.formatIso(t0),
+          state: "quiet",
+          reason: "command",
+          evidence: {
+            kind: "command_process",
+            firstSeenAt: DateTime.formatIso(t0),
+            sampledAt: DateTime.formatIso(t1),
+          },
+        },
         itemCount: 5,
         visibleItemCount: 5,
         updatedAt: t1,

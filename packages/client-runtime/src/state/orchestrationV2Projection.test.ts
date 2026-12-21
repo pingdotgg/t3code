@@ -160,6 +160,27 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
     },
   );
 
+  it("publishes a sampled observation without advancing the thread's progress clock", () => {
+    const workActivity = {
+      runId,
+      startedAt: DateTime.formatIso(now),
+      state: "quiet" as const,
+      evidence: { kind: "unknown" as const },
+      since: DateTime.formatIso(now),
+      lastProgressAt: DateTime.formatIso(now),
+    };
+    const next = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: EventId.make("work-observation"),
+      type: "thread.metadata-updated",
+      threadId,
+      cleanup: true,
+      occurredAt: DateTime.makeUnsafe("2026-06-20T01:00:00.000Z"),
+      payload: { ...emptyProjection.thread, workActivity },
+    });
+    expect(next?.thread.workActivity).toEqual(workActivity);
+    expect(next?.updatedAt).toEqual(emptyProjection.updatedAt);
+  });
+
   it("keeps the thread's activity time when recovery ends leftover work", () => {
     const item = { ...commandItem("item-stale"), status: "cancelled" as const };
     const next = applyOrchestrationV2ProjectionEvent(emptyProjection, {

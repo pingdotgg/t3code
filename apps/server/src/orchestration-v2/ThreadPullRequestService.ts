@@ -569,7 +569,9 @@ export const make = Effect.gen(function* () {
   };
 
   const processEvent = (event: OrchestrationV2DomainEvent) =>
-    Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
+    event.type === "thread.metadata-updated" && event.cleanup === true
+      ? Effect.void
+      : Effect.andThen(notifyLinkedThreads(event), refreshForEvent(event));
 
   const refreshForEvent = (event: OrchestrationV2DomainEvent) => {
     switch (event.type) {

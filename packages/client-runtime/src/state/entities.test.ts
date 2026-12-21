@@ -17,6 +17,7 @@ import {
   resolveThreadWorkingStartedAt,
   workingDurationShownMs,
 } from "./models.ts";
+import { threadWorkEvidence, threadWorkText } from "./delegatedTaskEvidence.ts";
 import { v2Projection, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { deriveLatestThreadRun, deriveThreadRuntime } from "./threadExecution.ts";
 import { isThreadWorking } from "./threadInbox.ts";
@@ -25,6 +26,49 @@ import { derivePendingThreadRequests } from "./threadRequests.ts";
 const environmentId = EnvironmentId.make("environment-v2");
 
 describe("V2 client presentation", () => {
+  it("distinguishes quiet command processes from unconfirmed records for live runs and runless children", () => {
+    const startedAt = v2ThreadShell.updatedAt;
+    const start = DateTime.formatIso(startedAt);
+    const now = Date.parse(start) + 20 * 60_000;
+    for (const runId of [RunId.make("regular-run"), null]) {
+      const shell = {
+        ...v2ThreadShell,
+        activeRunId: runId,
+        activityRunStatus: "running" as const,
+        activityRunStartedAt: startedAt,
+        workActivity: {
+          state: "quiet" as const,
+          runId,
+          startedAt: start,
+          lastProgressAt: start,
+          since: start,
+          evidence: {
+            kind: "command_process" as const,
+            firstSeenAt: start,
+            sampledAt: DateTime.formatIso(DateTime.makeUnsafe(now)),
+          },
+        },
+      };
+      const process = threadWorkEvidence(shell);
+      expect(process && threadWorkText(process, now)).toBe(
+        "Running a command · No activity for 20m",
+      );
+      const record = threadWorkEvidence({
+        ...shell,
+        workActivity: { ...shell.workActivity, evidence: { kind: "command_record" } },
+      });
+      expect(record && threadWorkText(record, now)).toBe(
+        "Waiting on a command · No activity for 20m",
+      );
+      expect(threadWorkEvidence({ ...shell, activityRunStatus: null })).toBeNull();
+      expect(threadWorkEvidence({ ...shell, activeRunId: RunId.make("next") })).toBeNull();
+      expect(
+        threadWorkEvidence({ ...shell, activityRunStartedAt: DateTime.makeUnsafe(now) }),
+      ).toBeNull();
+      expect(threadWorkEvidence({ ...shell, workActivity: undefined })).toBeNull();
+    }
+  });
+
   it("changes the shown working duration exactly when its label changes", () => {
     let changes = 0;
     for (let ms = -1_000; ms <= 2 * 60 * 60 * 1_000; ms += 250) {

@@ -1,3 +1,5 @@
+import { subagentWorkEvidence } from "@t3tools/client-runtime/state/delegated-task-evidence";
+import { ThreadWorkActivityLine } from "./ThreadWorkActivityLine.tsx";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { offersLinkedEnvironments } from "@t3tools/client-runtime/link-request";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -344,6 +346,7 @@ function AgentRowBody(props: {
         }
       : null);
   if (displaySubagent === null) return null;
+  const evidence = subagentWorkEvidence(row);
 
   const target: SubagentThreadTarget | null =
     row.subagent !== null
@@ -392,14 +395,21 @@ function AgentRowBody(props: {
         </>
       }
       footer={
-        presentation.detail ? (
-          <Text
-            fontSize={13}
-            color={presentation.tone === "failed" ? theme.closed : theme.muted}
-            numberOfLines={3}
-          >
-            {presentation.detail}
-          </Text>
+        evidence || presentation.detail ? (
+          <>
+            {evidence ? (
+              <ThreadWorkActivityLine evidence={evidence} environmentId={environmentId} />
+            ) : null}
+            {presentation.detail ? (
+              <Text
+                fontSize={13}
+                color={presentation.tone === "failed" ? theme.closed : theme.muted}
+                numberOfLines={3}
+              >
+                {presentation.detail}
+              </Text>
+            ) : null}
+          </>
         ) : null
       }
       onPress={target === null ? undefined : () => tree.onOpen(target, presentation.title)}
