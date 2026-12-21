@@ -420,16 +420,19 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       assert.equal(mac.productName, "The Hub (Beta)");
       assert.equal(mac.appId, "com.trulyfree.thehub");
       assert.equal(mac.artifactName, "TheHub-${version}-${arch}.${ext}");
+      assert.equal(mac.copyright, "Copyright © Truly Free, Inc.");
       const macConfig = mac.mac as { protocols: Array<{ schemes: string[] }> };
       assert.deepEqual(macConfig.protocols[0]?.schemes, schemes);
 
       const linux = yield* build("linux", "AppImage");
       const linuxConfig = linux.linux as {
         executableName: string;
+        maintainer: string;
         protocols: Array<{ schemes: string[] }>;
         desktop: { entry: { StartupWMClass: string } };
       };
       assert.equal(linuxConfig.executableName, "thehub");
+      assert.equal(linuxConfig.maintainer, "Truly Free, Inc. <it@trulyfreehome.com>");
       assert.deepEqual(linuxConfig.protocols[0]?.schemes, schemes);
       assert.equal(linuxConfig.desktop.entry.StartupWMClass, "com.trulyfree.TheHub");
       assert.equal(
@@ -439,6 +442,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
 
       const win = yield* build("win", "nsis");
       assert.equal(win.artifactName, "TheHub-${version}-${arch}.${ext}");
+      assert.equal(win.copyright, "Copyright © Truly Free, Inc.");
     }).pipe(
       Effect.provide(
         ConfigProvider.layer(

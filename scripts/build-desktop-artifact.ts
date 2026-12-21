@@ -3003,6 +3003,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
     appId: DESKTOP_APP_ID,
     productName: resolveDesktopProductName(version),
+    copyright: `Copyright © ${INSTALL_IDENTITY.publisherName}`,
     artifactName: `${INSTALL_IDENTITY.artifactBaseName}-\${version}-\${arch}.\${ext}`,
     electronLanguages: [...DESKTOP_ELECTRON_LANGUAGES],
     // runAsNode stays on: the app starts its server, helpers and the `t3` shim by running this
@@ -3160,7 +3161,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       icon: "icons",
       category: "Development",
       synopsis: "Desktop GUI for coding agents",
-      maintainer: "T3 Tools <hello@t3.codes>",
+      maintainer: `${INSTALL_IDENTITY.publisherName} <${INSTALL_IDENTITY.publisherEmail}>`,
       protocols: [
         {
           name: INSTALL_IDENTITY.productName,
@@ -4313,7 +4314,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     ),
     license: "MIT",
     homepage: brandText("https://t3.codes"),
-    author: "T3 Tools",
+    author: INSTALL_IDENTITY.publisherName,
     main: "apps/desktop/dist-electron/boot.cjs",
     build: yield* createBuildConfig(
       options.platform,

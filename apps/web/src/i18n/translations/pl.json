@@ -18545,6 +18545,7 @@
   "e063e74c0a8849b2": "Nie udało się ukończyć logowania do ChatGPT. Spróbuj ponownie.",
   "8c93ad0dee246874": "Logowanie do ChatGPT w głównym środowisku zostało przerwane. Spróbuj ponownie.",
   "b249c84b9e937927": "Nie udało się ukończyć logowania na tym komputerze. Spróbuj ponownie.",
+  "c72c251cd0054e0f": "Installing… this can take a few minutes.",
   "f2acf239c3e064d4": ["Pobieranie ", ["downloaded"], " MB."],
   "370ab0d10ab2b0a8": ["Pobieranie ", ["downloaded"], " z ", ["total"], " MB."],
   "73e395d4cb08ad28": "Instalowanie Codex.",

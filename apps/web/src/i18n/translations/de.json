@@ -17203,6 +17203,7 @@
   "e063e74c0a8849b2": "Die ChatGPT-Anmeldung konnte nicht abgeschlossen werden. Versuche es erneut.",
   "8c93ad0dee246874": "Die ChatGPT-Anmeldung in der primären Umgebung wurde unterbrochen. Versuche es erneut.",
   "b249c84b9e937927": "Die Anmeldung auf diesem Computer konnte nicht abgeschlossen werden. Versuche es erneut.",
+  "c72c251cd0054e0f": "Installing… this can take a few minutes.",
   "f2acf239c3e064d4": [["downloaded"], " MB werden heruntergeladen."],
   "370ab0d10ab2b0a8": [["downloaded"], " von ", ["total"], " MB werden heruntergeladen."],
   "73e395d4cb08ad28": "Codex wird installiert.",

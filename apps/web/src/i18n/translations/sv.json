@@ -17030,6 +17030,7 @@
   "e063e74c0a8849b2": "ChatGPT-inloggningen kunde inte slutföras. Försök igen.",
   "8c93ad0dee246874": "ChatGPT-inloggningen i den primära miljön avbröts. Försök igen.",
   "b249c84b9e937927": "Kunde inte slutföra inloggningen på den här datorn. Försök igen.",
+  "c72c251cd0054e0f": "Installing… this can take a few minutes.",
   "f2acf239c3e064d4": ["Laddar ned ", ["downloaded"], " MB."],
   "370ab0d10ab2b0a8": ["Laddar ned ", ["downloaded"], " av ", ["total"], " MB."],
   "73e395d4cb08ad28": "Installerar Codex.",

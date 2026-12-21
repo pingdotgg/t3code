@@ -17142,6 +17142,7 @@
   "e063e74c0a8849b2": "Não foi possível concluir o login no ChatGPT. Tente novamente.",
   "8c93ad0dee246874": "O login no ChatGPT no ambiente principal foi interrompido. Tente novamente.",
   "b249c84b9e937927": "Não foi possível concluir o login neste computador. Tente novamente.",
+  "c72c251cd0054e0f": "Installing… this can take a few minutes.",
   "f2acf239c3e064d4": ["Baixando ", ["downloaded"], " MB."],
   "370ab0d10ab2b0a8": ["Baixando ", ["downloaded"], " de ", ["total"], " MB."],
   "73e395d4cb08ad28": "Instalando o Codex.",

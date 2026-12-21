@@ -3,6 +3,9 @@
 export const INSTALL_IDENTITY = {
   /** The name people see since 2026-12; LEGACY_INSTALL_IDENTITY has the ids from before. */
   productName: "The Hub",
+  /** Publisher on installers and executables (Windows Installed apps, file Company and Copyright). */
+  publisherName: "Truly Free, Inc.",
+  publisherEmail: "it@trulyfreehome.com",
   /** Release file names, which must not contain spaces. */
   artifactBaseName: "TheHub",
   /** Upstream's remote-access service, as people see it. */
