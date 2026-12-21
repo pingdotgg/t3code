@@ -65,7 +65,7 @@ export class AgentAwarenessRelay extends Context.Service<
     readonly publishThread: (threadId: ThreadId) => Effect.Effect<void>;
     readonly drain: Effect.Effect<void>;
     readonly requestCatchUp: () => Effect.Effect<void>;
-    readonly forgetPendingRemovals: Effect.Effect<void>;
+    readonly forgetLink: Effect.Effect<void>;
     readonly start: () => Effect.Effect<void, never, Scope.Scope>;
   }
 >()("t3/relay/AgentAwarenessRelay") {}
@@ -1204,10 +1204,12 @@ export const makeWithSource = Effect.fn("AgentAwarenessRelay.makeWithSource")(fu
     requestCatchUp: Effect.fn("AgentAwarenessRelay.requestCatchUp")(function () {
       return Queue.offer(catchUpRequests, undefined).pipe(Effect.asVoid);
     }),
-    // Pending removals belong to the link that owed them; a later link must not replay them.
-    forgetPendingRemovals: Effect.suspend(() => {
+    // Everything published or owed belongs to the link; a later link must not replay any of it.
+    forgetLink: Effect.suspend(() => {
       pendingRemovals.clear();
-      return cancelPublishRetries.pipe(Effect.andThen(savePendingRemovals));
+      return Effect.all([cancelPublishRetries, resetPublishedConnection, savePendingRemovals], {
+        discard: true,
+      });
     }),
     start,
   });

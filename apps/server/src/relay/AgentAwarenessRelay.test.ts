@@ -1057,10 +1057,17 @@ it.effect("drops an unlinked link's failed removal instead of sending it after r
       ["running", null],
     );
 
-    yield* relay.forgetPendingRemovals;
+    yield* relay.forgetLink;
+    yield* secrets.set(
+      RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
+      new TextEncoder().encode("credential-2"),
+    );
     relayReachable = true;
     yield* relay.start();
-    yield* TestClock.adjust("1 minute");
+    // Past the heartbeat sweep and its confirmation, which also re-enqueue threads.
+    yield* TestClock.adjust("4 minutes");
+    yield* relay.drain;
+    yield* TestClock.adjust("5 seconds");
     yield* relay.drain;
     assert.equal(publications.length, 2);
     const saved = yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET);
