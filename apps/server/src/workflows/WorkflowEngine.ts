@@ -71,6 +71,8 @@ import {
   type PullRequestWatch,
   pullRequestReferenceOf,
   standingOf,
+  plain,
+  plainForge,
   unavailable,
   WorkflowForge,
 } from "./WorkflowForge.ts";
@@ -132,32 +134,12 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
   const store = yield* WorkflowStore.WorkflowStore;
   const keyValues = yield* KeyValues;
   const link = yield* EngineLink;
-  const trackers = Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable);
+  const forge = plainForge(
+    Option.getOrElse(yield* Effect.serviceOption(WorkflowForge), () => unavailable),
+  );
   const messages = yield* Effect.serviceOption(MessageStorage.MessageStorage);
   const sharding = yield* Effect.serviceOption(Sharding.Sharding);
   const settings = yield* Effect.serviceOption(ServerSettings.ServerSettingsService);
-  // The engine reads its own tables as BigInts. The rest of the server's queries must not.
-  const plain =
-    <Args extends ReadonlyArray<unknown>, A, E>(call: (...args: Args) => Effect.Effect<A, E>) =>
-    (...args: Args) =>
-      call(...args).pipe(Effect.provideService(SqlClient.SafeIntegers, false));
-  const forge = WorkflowForge.of({
-    issues: {
-      list: plain(trackers.issues.list),
-      listPage: plain(trackers.issues.listPage),
-      read: plain(trackers.issues.read),
-      comment: plain(trackers.issues.comment),
-      setState: plain(trackers.issues.setState),
-      create: plain(trackers.issues.create),
-    },
-    pullRequests: {
-      list: plain(trackers.pullRequests.list),
-      listPage: plain(trackers.pullRequests.listPage),
-      read: plain(trackers.pullRequests.read),
-      comment: plain(trackers.pullRequests.comment),
-      act: plain(trackers.pullRequests.act),
-    },
-  });
   const scope = yield* Scope.Scope;
   const agents = yield* WorkflowAgents;
   const stopTurn = plain(agents.interrupt);

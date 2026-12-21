@@ -275,7 +275,7 @@ type MarkdownAstNode = {
 
 function remarkKeepAutolinkSuffixes(): Transformer<Root> {
   return (tree, file) => {
-    const source = String(file);
+    const source = String(file).replace(/^\uFEFF/, "");
     const visit = (node: Root | RootContent) => {
       if (!("children" in node) || node.type === "link" || node.type === "linkReference") return;
       for (let index = 0; index < node.children.length; index++) {
@@ -335,7 +335,8 @@ function remarkLinkAbsoluteFilePaths(): Transformer<Root> {
           if (index > offset) parts.push({ type: "text", value: child.value.slice(offset, index) });
           parts.push({
             type: "link",
-            url: path,
+            // A path in prose holds no escapes: `%20` in it is part of the file's name.
+            url: path.replaceAll("%", "%25"),
             children: [{ type: "text", value: path }],
             // Chat keeps a prose `C:\x` as text on a host that cannot open drive paths.
             ...(isWindowsDrivePath(path)

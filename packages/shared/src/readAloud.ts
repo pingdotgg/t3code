@@ -591,7 +591,7 @@ function speechOf(
   const tree =
     used === mathParser ? parseMarkdownWithMath(markdown, mathParser) : parser.parse(markdown);
   used.runSync(tree, { value: markdown });
-  remarkGithubAlerts()(tree);
+  remarkGithubAlerts()(tree, markdown);
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   const definitions = markdown.includes("]:") ? linkDefinitions(tree) : undefined;
   // Text in a raw `<a>` is a link's label too, though no link node holds it.
