@@ -500,10 +500,6 @@ function learnedConnectionId(
     : `learned:${environmentId}:${origin}@${sharedCredential}`;
 }
 
-export function bearerConnectionId(environmentId: string, httpBaseUrl: string): string {
-  return `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
-}
-
 export function credentialConnectionId(connectionId: string): string {
   const at = connectionId.indexOf("@");
   return connectionId.startsWith("learned:") && at !== -1

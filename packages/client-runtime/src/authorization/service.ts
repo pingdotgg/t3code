@@ -37,7 +37,7 @@ import {
 } from "../connection/model.ts";
 import { EnvironmentCacheStore } from "../platform/persistence.ts";
 import { orchestrationProtocolCompatibilityError } from "../connection/compatibility.ts";
-import { bearerConnectionId, isNearbyAddress } from "../connection/routes.ts";
+import { isNearbyAddress } from "../connection/routes.ts";
 import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import * as ClientCapabilities from "../platform/capabilities.ts";
@@ -107,7 +107,6 @@ export class RemoteEnvironmentAuthorization extends Context.Service<
     }) => Effect.Effect<AuthorizedRemoteEnvironment, ConnectionAttemptError>;
     /** A saved address paired with this device's DPoP key, which renews with the host itself. */
     readonly authorizeDirectDpop: (input: {
-      readonly upgradeCredential?: DpopConnectionCredential;
       readonly expectedEnvironmentId: EnvironmentId;
       readonly connectionId: string;
       readonly httpBaseUrl: string;
@@ -647,89 +646,16 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       directConnection: connection,
     }) as const;
 
-  const cache = yield* Effect.serviceOption(EnvironmentCacheStore);
-  // Only the origin that issued the credential is verified across launches.
-  // An environment's config alone says nothing about an edited or learned address.
-  const tryUpgrade = Effect.fnUntraced(function* (
-    endpoint: { readonly httpBaseUrl: string; readonly wsBaseUrl: string },
-    authorization: Omit<AuthorizedRemoteHttpEnvironment, "label">,
-    method: "direct" | "relay",
-  ) {
-    if (!options.dpopWebSocketHeaders || Option.isNone(cache)) return;
-    const { environmentId, httpAuthorization } = authorization;
-    const http = new URL(endpoint.httpBaseUrl);
-    const url = rpcSocketUrl(endpoint.wsBaseUrl);
-    if (
-      http.protocol !== "https:" ||
-      url.protocol !== "wss:" ||
-      url.host !== http.host ||
-      url.pathname !== "/ws" ||
-      url.username ||
-      url.password ||
-      url.search ||
-      url.hash
-    )
-      return;
-    const checked = checkedDescriptors.get(endpoint.httpBaseUrl);
-    if (checked && checked.descriptor.environmentId !== environmentId) return;
-    const saved = yield* cache.value
-      .loadServerConfig(environmentId)
-      .pipe(Effect.orElseSucceed(() => Option.none()));
-    const descriptor = Option.getOrUndefined(saved)?.environment;
-    if (
-      descriptor?.environmentId !== environmentId ||
-      orchestrationProtocolCompatibilityError(descriptor)
-    )
-      return;
-    checkedDescriptors.delete(endpoint.httpBaseUrl);
-    const { accessToken } = httpAuthorization;
-    const proof = yield* signer
-      .createProof({
-        method: "GET",
-        url: `https://${url.host}${url.pathname}`,
-        accessToken,
-      })
-      .pipe(Effect.option);
-    if (Option.isNone(proof)) return;
-    appendClientConnectionParams(url, presentation.metadata, method, yield* readClientOwnerParams);
-    return {
-      ...authorization,
-      label: descriptor.label,
-      descriptor,
-      socketUrl: url.toString(),
-      socketHeaders: { authorization: `DPoP ${accessToken}`, dpop: proof.value },
-    };
-  });
-
   const authorizeDirectDpop = Effect.fn("clientRuntime.connection.remote.authorizeDirectDpop")(
     function* (
       input: Parameters<RemoteEnvironmentAuthorization["Service"]["authorizeDirectDpop"]>[0],
     ) {
-      const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
-      const saved = input.upgradeCredential;
-      if (
-        saved &&
-        options.dpopWebSocketHeaders &&
-        input.connectionId === bearerConnectionId(input.expectedEnvironmentId, input.httpBaseUrl) &&
-        saved.expiresAtEpochMs >
-          (yield* Clock.currentTimeMillis) + DPOP_ACCESS_TOKEN_REFRESH_SKEW_MS
-      ) {
-        const upgrade = yield* tryUpgrade(
-          input,
-          {
-            environmentId: input.expectedEnvironmentId,
-            httpBaseUrl: input.httpBaseUrl,
-            httpAuthorization: directHttpAuthorization(connection, saved),
-          },
-          "direct",
-        );
-        if (upgrade) return upgrade;
-      }
       const descriptor = yield* verifyDirectEndpoint({
         expectedEnvironmentId: input.expectedEnvironmentId,
         httpBaseUrl: input.httpBaseUrl,
         connectionMethod: "direct",
       });
+      const connection = { connectionId: input.connectionId, httpBaseUrl: input.httpBaseUrl };
       const openSocket = (credential: DpopConnectionCredential) =>
         resolveRemoteDpopWebSocketConnectionUrl({
           wsBaseUrl: input.wsBaseUrl,
@@ -788,6 +714,56 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       accessToken: token.accessToken,
       expiresAtEpochMs: token.expiresAtEpochMs,
     },
+  });
+
+  const cache = yield* Effect.serviceOption(EnvironmentCacheStore);
+  // The tunnel in the saved token answered as this environment at exchange.
+  // A learned address for the same environment still needs a fresh descriptor.
+  const tryTunnelUpgrade = Effect.fnUntraced(function* (token: TokenStore.RemoteDpopAccessToken) {
+    if (!options.dpopWebSocketHeaders || Option.isNone(cache)) return;
+    const { environmentId, endpoint, accessToken } = token;
+    const http = new URL(endpoint.httpBaseUrl);
+    const url = rpcSocketUrl(endpoint.wsBaseUrl);
+    if (
+      http.protocol !== "https:" ||
+      http.username ||
+      http.password ||
+      url.protocol !== "wss:" ||
+      url.host !== http.host ||
+      url.pathname !== "/ws" ||
+      url.username ||
+      url.password ||
+      url.search ||
+      url.hash
+    )
+      return;
+    const checked = checkedDescriptors.get(endpoint.httpBaseUrl);
+    if (checked && checked.descriptor.environmentId !== environmentId) return;
+    const saved = yield* cache.value
+      .loadServerConfig(environmentId)
+      .pipe(Effect.orElseSucceed(() => Option.none()));
+    const descriptor = Option.getOrUndefined(saved)?.environment;
+    if (
+      descriptor?.environmentId !== environmentId ||
+      orchestrationProtocolCompatibilityError(descriptor)
+    )
+      return;
+    checkedDescriptors.delete(endpoint.httpBaseUrl);
+    const proof = yield* signer
+      .createProof({
+        method: "GET",
+        url: `https://${url.host}${url.pathname}`,
+        accessToken,
+      })
+      .pipe(Effect.option);
+    if (Option.isNone(proof)) return;
+    appendClientConnectionParams(url, presentation.metadata, "relay", yield* readClientOwnerParams);
+    return {
+      ...httpAuthorization(token),
+      descriptor,
+      socketUrl: url.toString(),
+      socketHeaders: { authorization: `DPoP ${accessToken}`, dpop: proof.value },
+    };
   });
 
   const authorizeDpop = Effect.fn("clientRuntime.connection.remote.authorizeDpop")(function* (
@@ -849,11 +825,7 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
     let selected = yield* getDpopToken(input);
     if (selected.fromCache) {
       if (input.allowUpgrade && endpoint === undefined) {
-        const upgrade = yield* tryUpgrade(
-          selected.token.endpoint,
-          httpAuthorization(selected.token),
-          "relay",
-        );
+        const upgrade = yield* tryTunnelUpgrade(selected.token);
         if (upgrade) {
           yield* assertSession(selected.identity);
           return upgrade;

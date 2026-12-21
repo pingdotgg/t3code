@@ -5,66 +5,45 @@ import * as Story from "../testkit/story/Story.ts";
 const { Auth } = Story;
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
-  it.effect(
-    "uses a bound token only at its paired HTTPS origin and diagnoses rejected upgrades",
-    () => {
-      const box = Story.Host.define("env-native-upgrade", {
-        label: "Laptop",
-        httpBaseUrl: "https://paired.example.test",
-        dpopEnabled: true,
-      });
-      const other = Story.Host.define("env-other", {
-        label: "Other host",
-        httpBaseUrl: "https://other.example.test",
-      });
-      return Story.make({
-        name: "native-upgrade",
-        hosts: [box, other],
-        connection: { dpopWebSocketHeaders: true },
-      })(
-        Story.Client.pair(box),
-        Story.Client.awaitConnected(box),
-        Story.Connection.seedServerConfigCache(box),
-        Auth.rememberCounts(box),
-        Story.Client.restart(),
-        Story.Client.awaitConnected(box),
-        Auth.expectCounts(box, { descriptorFetchesDelta: 0, wsTicketFetchesDelta: 0 }),
-        Story.do("check the upgrade and edit the saved address", (state) => {
-          const socket = state.host(box).sockets.at(-1)!;
-          expect(socket.headers?.authorization).toMatch(/^DPoP /);
-          expect(socket.headers?.dpop).toBeTruthy();
-          expect(socket.url).not.toContain(socket.headers!.authorization!.slice(5));
-          return state.onboarding().updateBearer({
-            environmentId: box.environmentId,
-            httpBaseUrl: state.host(other).httpBaseUrl,
-          });
-        }),
-        Story.Client.awaitPhase(box, "blocked"),
-        Story.do("only the public descriptor reached the new host", (state) => {
-          const host = state.host(other);
-          expect(host.sockets).toHaveLength(0);
-          expect(host.httpRequests.map((request) => request.pathname)).toEqual([
-            "/.well-known/t3/environment",
-          ]);
-        }),
-        Story.Connection.setEndpoint(box, { failSocketOpen: true }),
-        Auth.setHostFault(box, {
-          wsTicket: { status: 401, credentialFailureReason: "session_revoked" },
-        }),
-        Story.do("return to the revoked pairing", (state) =>
-          state.onboarding().updateBearer({
-            environmentId: box.environmentId,
-            httpBaseUrl: state.host(box).httpBaseUrl,
-          }),
-        ),
-        Story.Client.awaitPhase(box, "blocked"),
-        Story.Connection.expectState(box, {
-          failure: { reason: "authentication", failureCause: "session_revoked" },
-        }),
-        Auth.expectCounts(box, { descriptorFetchesDelta: 1, wsTicketFetchesDelta: 1 }),
-      );
-    },
-  );
+  it.effect("signs the saved T3 Connect tunnel upgrade but still checks direct hosts first", () => {
+    const direct = Story.Host.define("direct", {
+      label: "Direct",
+      httpBaseUrl: "https://paired.example.test",
+      dpopEnabled: true,
+    });
+    const tunnel = Story.Host.define("tunnel", {
+      label: "Tunnel",
+      httpBaseUrl: "https://tunnel.example.test",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "native-upgrade",
+      hosts: [direct, tunnel],
+      initialCloudAccount: { accountId: "account-1" },
+      connection: { dpopWebSocketHeaders: true },
+    })(
+      Story.Client.pair(direct),
+      Story.Relay.linkHost(tunnel),
+      Story.Client.registerRelay(tunnel),
+      ...[direct, tunnel].flatMap((host) => [
+        Story.Client.awaitConnected(host),
+        Story.Connection.seedServerConfigCache(host),
+        Auth.rememberCounts(host),
+      ]),
+      Story.Client.restart(),
+      Story.Client.awaitConnected(direct),
+      Story.Client.awaitConnected(tunnel),
+      Auth.expectCounts(direct, { descriptorFetchesDelta: 1, wsTicketFetchesDelta: 1 }),
+      Auth.expectCounts(tunnel, { descriptorFetchesDelta: 0, wsTicketFetchesDelta: 0 }),
+      Story.Rpc.expectSocket(tunnel, "only headers carry the token and proof", (socket) => {
+        const { authorization = "", dpop = "" } = socket.headers ?? {};
+        expect(authorization).toMatch(/^DPoP .+/);
+        expect(dpop).toBeTruthy();
+        expect(socket.url).not.toContain(authorization.slice("DPoP ".length));
+        expect(socket.url).not.toContain(dpop);
+      }),
+    );
+  });
 
   it.effect("enforces address-class authorization timeouts (3s LAN vs 10s tailnet and SSH)", () => {
     const lan = Story.Host.define("env-auth-lan", {

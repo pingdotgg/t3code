@@ -53,7 +53,6 @@ import * as EnvironmentSupervisor from "./supervisor.ts";
 import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import {
-  bearerConnectionId,
   connectionRouteId,
   connectionRoutes,
   isRelayLearnedRoute,
@@ -134,6 +133,10 @@ const resolvePairingTarget = Effect.fn("clientRuntime.connection.onboarding.reso
     });
   },
 );
+
+function bearerConnectionId(environmentId: EnvironmentId, httpBaseUrl: string): string {
+  return `bearer:${environmentId}:${new URL(httpBaseUrl).origin}`;
+}
 
 function differentMachineError(label: string) {
   return new ConnectionBlockedError({

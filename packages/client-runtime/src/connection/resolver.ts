@@ -131,7 +131,6 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
 
   return Effect.fn("clientRuntime.connection.broker.bearer")(function* (
     entry: ConnectionCatalogEntry & { readonly target: BearerConnectionTarget },
-    allowUpgrade: boolean,
   ) {
     const target = entry.target;
     const profile = yield* Effect.fromOption(entry.profile, () =>
@@ -169,7 +168,6 @@ const makeBearerBroker = Effect.fn("clientRuntime.connection.broker.makeBearer")
     const authorized =
       credential._tag === "DpopConnectionCredential"
         ? yield* remote.authorizeDirectDpop({
-            ...(allowUpgrade ? { upgradeCredential: credential } : {}),
             expectedEnvironmentId: target.environmentId,
             connectionId: credentialConnectionId(target.connectionId),
             httpBaseUrl: profile.httpBaseUrl,
@@ -302,7 +300,7 @@ export const make = Effect.gen(function* () {
         case "PrimaryConnectionTarget":
           return primary(target);
         case "BearerConnectionTarget":
-          return bearer({ ...entry, target }, allowUpgrade);
+          return bearer({ ...entry, target });
         case "RelayConnectionTarget":
           return relay(target, allowUpgrade);
         case "SshConnectionTarget":
