@@ -455,6 +455,16 @@ export function pullRequestListHostActions(
   return actions;
 }
 
+export function pullRequestListHostActionsKey(
+  hostActions: ReadonlyMap<string, ReadonlySet<PullRequestAction>>,
+): string {
+  return JSON.stringify(
+    [...hostActions]
+      .map(([host, actions]) => [host, [...actions].sort()] as const)
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
 export function pullRequestListRowActions(
   entry: Pick<PullRequestListEntry, "host" | "provider" | "state" | "isDraft"> & {
     readonly environmentId: string;

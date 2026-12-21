@@ -1,3 +1,4 @@
+import { pullRequestListHostActionsKey } from "@t3tools/client-runtime/pull-request-list";
 import { usePaneRole } from "../../components/ui/Pane";
 import { Button } from "../../components/ui/Button";
 import {
@@ -297,9 +298,10 @@ export function PullRequestsScreen(
       sidebar={sidebar}
     />
   );
+  const hostActionsKey = pullRequestListHostActionsKey(result.data.hostActions);
   const listExtraData = useMemo(
-    () => ({ selectedKey, busyKey, hostActions: result.data.hostActions }),
-    [selectedKey, busyKey, result.data.hostActions],
+    () => ({ selectedKey, busyKey, hostActionsKey }),
+    [selectedKey, busyKey, hostActionsKey],
   );
   const list = (
     <View className={sidebar ? "flex-1 bg-drawer" : "flex-1 bg-screen"}>
