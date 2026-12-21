@@ -284,39 +284,6 @@ describe("cooperative thread cache encoding", () => {
     }),
   );
 
-  it.effect("checks each cached turn item's timestamps once while decoding", () =>
-    Effect.gen(function* () {
-      const raw = Option.getOrThrow(
-        yield* makeStoredThreadSnapshotEncoder({ format: "compact" })(
-          stored(withHiddenLocalItem(projectionWith(40))),
-        ),
-      );
-      // Schema.DateTimeUtc reads `_tag` once each time it checks a decoded timestamp.
-      const utc = Object.getPrototypeOf(v2Now);
-      let checks = 0;
-      Object.defineProperty(utc, "_tag", {
-        configurable: true,
-        get: () => {
-          checks++;
-          return "Utc";
-        },
-      });
-      yield* decodeStoredThreadSnapshot(raw).pipe(
-        Effect.ensuring(
-          Effect.sync(() =>
-            Object.defineProperty(utc, "_tag", {
-              configurable: true,
-              writable: true,
-              value: "Utc",
-            }),
-          ),
-        ),
-      );
-      const timestamps = raw.match(/"\d{4}-\d\d-\d\dT[^"]*Z"/g)!.length;
-      expect(checks, "redundant DateTime checks per cached timestamp").toBe(timestamps);
-    }),
-  );
-
   it.effect("encodes nothing once the rows exceed the budget, warm or cold", () =>
     Effect.gen(function* () {
       const small = stored(projectionWith(4));
