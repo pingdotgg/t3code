@@ -4,7 +4,7 @@ import {
   hostRequestObservedLabel,
   verifiedHostRequestCode,
   type HostRequestDecision,
-  type HostRequestPrompt,
+  managedRelaySessionAtom,
 } from "@t3tools/client-runtime/relay";
 import {
   isAtomCommandInterrupted,
@@ -13,12 +13,12 @@ import {
 import type { RelayHostRequest } from "@t3tools/contracts/relay";
 import { MonitorSmartphoneIcon } from "lucide-react";
 import { T, useGT, useMessages, Var } from "gt-react";
-import { Activity, useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 
 import {
   decideManagedRelayHostRequestCommand,
   useManagedRelayHostRequests,
-  hostRequestPromptAtom,
+  useHostRequestNotice,
 } from "../../cloud/managedRelayState";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { useClientSettings, useClientSettingsHydrated } from "../../hooks/useSettings";
@@ -26,8 +26,6 @@ import { useNowMinute } from "../../hooks/useNowMinute";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { ClerkUserProfileRow } from "../clerk/ClerkUserProfilePage";
-import { getDocumentActivity, subscribeDocumentActivity } from "../../lib/documentActivity";
-import { useWorkingThreadPopout } from "../../threadPopoutStore";
 import { DialogWindow } from "../DialogWindow";
 import {
   AlertDialog,
@@ -51,8 +49,7 @@ function useHostRequestDecision(accountId: string | null) {
     setBusy(true);
     const result = await decide({ accountId, request, decision });
     setBusy(false);
-    if (result._tag === "Success") return true;
-    if (isAtomCommandInterrupted(result)) return;
+    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
     const cause = squashAtomCommandFailure(result);
     toastManager.add({
       type: "error",
@@ -90,45 +87,30 @@ function HostRequestDetails({ request }: { readonly request: RelayHostRequest })
 export function DesktopHostRequestNotice() {
   const enabled = useClientSettings((settings) => settings.hostRequestNotificationsEnabled);
   const hydrated = useClientSettingsHydrated();
-  const view = useWorkingThreadPopout()?.window;
-  const activity = useSyncExternalStore(
-    (listener) => subscribeDocumentActivity(listener, view),
-    () => getDocumentActivity(view),
-  );
-  if (!hydrated || !enabled) return null;
-  return (
-    <Activity mode={activity.visible ? "visible" : "hidden"}>
-      <HostRequestWatcher />
-    </Activity>
-  );
+  const accountId = useAtomValue(managedRelaySessionAtom)?.accountId;
+  return hydrated && enabled && accountId ? (
+    <HostRequestWatcher key={accountId} accountId={accountId} />
+  ) : null;
 }
 
-function HostRequestWatcher() {
-  const [review, setReview] = useState<HostRequestPrompt | null>(null);
-  const prompt = useAtomValue(hostRequestPromptAtom(review));
-  if (!prompt) {
-    if (review) setReview(null);
-    return null;
-  }
-  if (review) return <HostRequestDialogContent prompt={review} close={() => setReview(null)} />;
-  return <HostRequestNotice key={prompt.request.requestId} prompt={prompt} onReview={setReview} />;
-}
-
-function HostRequestNotice({
-  prompt,
-  onReview,
-}: {
-  readonly prompt: HostRequestPrompt;
-  readonly onReview: (prompt: HostRequestPrompt) => void;
-}) {
+function HostRequestWatcher({ accountId }: { readonly accountId: string }) {
+  const { notice, review, mute } = useHostRequestNotice(accountId);
+  const { busy, run } = useHostRequestDecision(accountId);
   const gt = useGT();
-  const { hostName } = prompt.request.reported;
+  const toast = notice?.kind === "toast" ? notice.request : null;
+  const hostName = toast?.reported.hostName;
+  const requestId = toast?.requestId;
+  const onReview = useEffectEvent(() => review(toast));
+  const onDismiss = useEffectEvent(mute);
   const title = gt`Add machine to T3 Connect?`;
-  const review = gt({ context: "verb, review a machine's request to join T3 Connect" })`Review`;
+  const reviewLabel = gt({
+    context: "verb, review a machine's request to join T3 Connect",
+  })`Review`;
   const nameLabel = gt`Reported name`;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- keep one toast until the request is reviewed, dismissed or withdrawn
   useEffect(() => {
+    if (!requestId) return;
     let active = true;
     const id = toastManager.add({
       type: "info",
@@ -140,52 +122,34 @@ function HostRequestNotice({
       ),
       timeout: 0,
       actionProps: {
-        children: review,
+        children: reviewLabel,
         "aria-haspopup": "dialog",
         className: "static! after:absolute after:inset-0",
-        onClick: () => onReview(prompt),
+        onClick: onReview,
       },
       onClose: () => {
-        if (active) prompt.dismiss();
+        if (active) onDismiss();
       },
     });
     return () => {
       active = false;
       toastManager.close(id);
     };
-  }, [prompt, hostName, title, review, nameLabel, onReview]);
+  }, [requestId, hostName, title, reviewLabel, nameLabel]);
 
-  return null;
-}
-
-function HostRequestDialogContent({
-  prompt,
-  close,
-}: {
-  readonly prompt: HostRequestPrompt;
-  readonly close: () => void;
-}) {
-  const { accountId, request, code } = prompt;
-  const dismiss = () => {
-    prompt.dismiss();
-    close();
-  };
-  const { busy, run } = useHostRequestDecision(accountId);
-  const decide = async (decision: HostRequestDecision) => {
-    if (await run(request, decision)) close();
-  };
-  const gt = useGT();
+  if (notice?.kind !== "review") return null;
+  const { request, code } = notice;
   return (
-    <DialogWindow onWindowClosed={close}>
+    <DialogWindow onWindowClosed={() => review(null)}>
       <AlertDialog
         open
         onOpenChange={(open) => {
-          if (!open && !busy) dismiss();
+          if (!open && !busy) mute();
         }}
       >
         <AlertDialogPopup>
           <AlertDialogHeader>
-            <AlertDialogTitle>{gt`Add machine to T3 Connect?`}</AlertDialogTitle>
+            <AlertDialogTitle>{title}</AlertDialogTitle>
             <AlertDialogDescription render={<div />}>
               {code ? (
                 <>
@@ -211,14 +175,14 @@ function HostRequestDialogContent({
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <Button variant="ghost" disabled={busy} onClick={dismiss}>
+            <Button variant="ghost" disabled={busy} onClick={mute}>
               <T>Not now</T>
             </Button>
-            <Button variant="outline" disabled={busy} onClick={() => void decide("reject")}>
+            <Button variant="outline" disabled={busy} onClick={() => void run(request, "reject")}>
               <T>Reject</T>
             </Button>
             {code ? (
-              <Button disabled={busy} onClick={() => void decide("approve")}>
+              <Button disabled={busy} onClick={() => void run(request, "approve")}>
                 <T>Add machine</T>
               </Button>
             ) : null}

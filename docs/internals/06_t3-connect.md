@@ -78,9 +78,8 @@ The displayed code helps the user identify the machine. It grants no access. The
 the approval once, before the normal link operation. If that attempt fails, the user must approve
 a new request. This keeps a past approval from restoring a link after the user removes it.
 
-Listing requests can use verified address digests up to ten minutes old. Postgres shares them
-across Worker isolates. A removed address can briefly show a request, so approve and reject
-always check Clerk again.
+Postgres caches verified address digests across Worker isolates for listing requests. A removed
+address can briefly show a request, so approve and reject always check Clerk again.
 
 A rejection, cancellation or early expiry must not refund the network’s daily budget. The relay
 uses a recipient-specific HMAC of the IPv4 address or IPv6 /64 so it can count repeat requests
