@@ -23,8 +23,8 @@ const TERMINAL_OPT_WRITE_PTY = 2;
 
 const textDecoder = new TextDecoder();
 
-// core.ts decodes plain cells from GhosttyCellsView with these packed bit positions. Any other
-// build keeps the per-cell iterator.
+// core.ts decodes plain cells and repeated style runs from GhosttyCellsView with these packed bit
+// positions. Any other build keeps the per-cell iterator.
 function supportsRawRowCells(types: unknown, exports: WebAssembly.Exports): boolean {
   const at = (...path: string[]) =>
     path.reduce<unknown>(
@@ -43,9 +43,12 @@ function supportsRawRowCells(types: unknown, exports: WebAssembly.Exports): bool
     bits([...cell, "content_tag"], 0, 2) &&
     at(...cell, "content_tag", "type") === "GhosttyCellContentTag" &&
     at("GhosttyCellContentTag", "values", "CODEPOINT") === 0 &&
+    at("GhosttyCellContentTag", "values", "CODEPOINT_GRAPHEME") === 1 &&
     bits([...cell, "content"], 2, 24) &&
     at(...cell, "content", "tag") === "content_tag" &&
     bits([...cell, "content", "arms", "CODEPOINT", "bits", "codepoint"], 0, 21) &&
+    bits([...cell, "style_id"], 26, 16) &&
+    at(...cell, "style_id", "type") === "GhosttyStyleId" &&
     at("GhosttyCellsView", "fields", "ptr", "offset") === 0 &&
     at("GhosttyCellsView", "fields", "len", "offset") === 4 &&
     at("GhosttyRenderStateRowSelection", "size") === 8 &&
