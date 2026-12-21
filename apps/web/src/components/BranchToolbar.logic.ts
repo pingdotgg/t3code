@@ -352,8 +352,8 @@ export function resolveBranchToolbarValue(input: {
   envMode: EnvMode;
   activeWorktreePath: string | null;
   activeThreadBranch: string | null;
-  /** `null` when the checkout has a detached HEAD, `undefined` until its status is known. */
-  currentGitBranch: string | null | undefined;
+  /** From `resolveCheckoutBranch`: `null` when the checkout has a detached HEAD. */
+  currentGitBranch: string | null;
   checkoutBranch?: boolean;
 }): string | null {
   const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
@@ -361,9 +361,9 @@ export function resolveBranchToolbarValue(input: {
     // Opening a branch in a worktree sends only the picked branch, so never show a fallback.
     return input.checkoutBranch === true
       ? activeThreadBranch
-      : (activeThreadBranch ?? currentGitBranch ?? null);
+      : (activeThreadBranch ?? currentGitBranch);
   }
-  return currentGitBranch === undefined ? activeThreadBranch : currentGitBranch;
+  return currentGitBranch;
 }
 
 export interface BranchHold {
