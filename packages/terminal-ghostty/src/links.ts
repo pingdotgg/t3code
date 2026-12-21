@@ -71,8 +71,12 @@ const SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 const COMPILER_POSITION = String.raw`\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) [A-Z]+\d+:|${SEVERITY})`;
 const LOCATION =
   /(?:\.[\p{L}\p{N}_+-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
-const WORD_LOCATION =
-  /(?:,|:| on)? line \d+\b(?![\\/])|: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$/u;
+const LINE_WORD = String.raw`(?:,|:| on)? line \d+\b(?![\\/])`;
+const WORD_LOCATION = new RegExp(
+  String.raw`${LINE_WORD}| \(line \d+\): |: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$`,
+  "u",
+);
+const LATER_LINE_LOCATION_PATTERN = new RegExp(LINE_WORD, "gu");
 const PATH_NAME = /^(?:[A-Za-z]:[\\/])?(?:[^:"'`<>|\r\n]|(?<=[\p{L}\p{N}])'(?=[\p{L}\p{N}]))+$/u;
 const FILE_NAME = /\.[\p{L}\p{N}_+-]+$/u;
 const ROOT = /^(?:[A-Za-z]:|\.{1,2}|~)?[\\/]/u;
@@ -198,6 +202,30 @@ function diagnosticPath(line: string, continues: boolean, location: RegExpExecAr
     if (ROOT.test(name) && / (?:[A-Za-z]:)?[\\/]/u.test(name)) return;
   }
   return { 0: line.slice(start, end), index: start, name };
+}
+
+// A message can quote an earlier one before its own location, as Perl's
+// `inner at a.pl line 3. at /My Scripts/b.pl line 4.` does. `diagnosticPath` reads the first
+// ` line N`; each later one names the file after the ` at ` or ` in ` that follows the one before.
+function* laterLineDiagnostics(line: string) {
+  let from: number | undefined;
+  for (const word of line.matchAll(LATER_LINE_LOCATION_PATTERN)) {
+    if (from !== undefined) {
+      const before = line.slice(from, word.index);
+      const after = line.slice(word.index);
+      const start = diagnosticStart(before, after);
+      const prefix = before.slice(0, start);
+      const name = before.slice(start);
+      if (
+        / (?:at|in) $/u.test(prefix) &&
+        validDiagnosticPath(name) &&
+        hasLineMarker(prefix, name, after)
+      ) {
+        yield { 0: name, index: from + start, name };
+      }
+    }
+    from = word.index + word[0].length;
+  }
 }
 
 function validDiagnosticPath(name: string) {
@@ -910,26 +938,34 @@ function extractUnframedLinks(
   // Bound speculative parsing on wrapped output. Ordinary paths and URLs have no such limit.
   const scanDiagnostics = line.length <= 4096;
   const firstLocation = scanDiagnostics ? LOCATION.exec(line) : null;
-  const diagnostic = scanDiagnostics ? diagnosticPath(line, continues, firstLocation) : undefined;
-  const spaced =
-    diagnostic?.name.includes(" ") &&
-    !folderPaths.some(
-      (path) =>
-        path.index <= diagnostic.index &&
-        path.index + path[0].length >= diagnostic.index + diagnostic[0].length,
-    )
-      ? diagnostic
-      : undefined;
+  const first = scanDiagnostics ? diagnosticPath(line, continues, firstLocation) : undefined;
+  const diagnostics = first ? [first] : [];
+  if (scanDiagnostics && !continues && line.includes(" line ")) {
+    for (const later of laterLineDiagnostics(line)) {
+      if (!first || later.index >= first.index + first[0].length) diagnostics.push(later);
+    }
+  }
+  const spaced = diagnostics.filter(
+    (diagnostic) =>
+      diagnostic.name.includes(" ") &&
+      !folderPaths.some(
+        (path) =>
+          path.index <= diagnostic.index &&
+          path.index + path[0].length >= diagnostic.index + diagnostic[0].length,
+      ),
+  );
   const mayIncludeProse = (match: TerminalLinkMatch) =>
-    match.start === spaced?.index ||
+    spaced.some((diagnostic) => diagnostic.index === match.start) ||
     (line.charAt(match.start - 1) === "[" && match.text.includes(" ")) ||
     QUOTED_PROSE_PATTERN.test(match.text);
-  const delimitedMatches = collectMatches(line, "path", spaced ? [...quoted, spaced] : quoted, [
-    ...promptMatches,
-    ...urlMatches,
-  ]).filter((match) => !mayIncludeProse(match) || isPath(match));
+  const delimitedMatches = collectMatches(
+    line,
+    "path",
+    [...quoted, ...spaced],
+    [...promptMatches, ...urlMatches],
+  ).filter((match) => !mayIncludeProse(match) || isPath(match));
   const candidates: LinkCandidate[] = [...folderPaths];
-  if (diagnostic && !spaced) candidates.push(diagnostic);
+  candidates.push(...diagnostics.filter((diagnostic) => !spaced.includes(diagnostic)));
   for (const match of separatedLine.matchAll(FILE_PATH_PATTERN)) {
     // The first location needs diagnostic context. Later references can be just `name.ext:line: `.
     if (match.groups?.reference && (!firstLocation || match.index <= firstLocation.index)) continue;
@@ -961,9 +997,9 @@ function extractUnframedLinks(
     else if (mayIncludeProse(delimited.match) && isPath(match))
       (delimited.match.inner ??= []).push(match);
   }
-  if (spaced) {
-    const match = delimitedMatches.find((candidate) => candidate.start === spaced.index);
-    if (match) addSpacedAlternatives(match, spaced.name);
+  for (const diagnostic of spaced) {
+    const match = delimitedMatches.find((candidate) => candidate.start === diagnostic.index);
+    if (match) addSpacedAlternatives(match, diagnostic.name);
   }
   return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(
