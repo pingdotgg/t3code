@@ -2521,8 +2521,9 @@ code {
   padding-inline-start: 0;
 }
 
+/* Keep small end padding so overhanging or italic glyphs are not clipped by the scroll viewport. */
 .chat-markdown :is(th, td):last-child {
-  padding-inline-end: 0;
+  padding-inline-end: 0.4em;
 }
 
 .chat-markdown thead th {
