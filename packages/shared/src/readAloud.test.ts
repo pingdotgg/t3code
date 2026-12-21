@@ -447,6 +447,7 @@ it("matches the words beside a formula drawn as math", () => {
   for (const [sample, shownSample, target] of [
     ["> [!NOTE]\n> Hi $x$\n> and $y$.", "Hi \uFFFC\nand \uFFFC.", "Hi"],
     ["- item\n\n  > [!NOTE]\n  > Hi $x$\n  > and $y$.", "item\nHi \uFFFC\nand \uFFFC.", "Hi"],
+    ["> [!NOTE]\n    >> Hi $x$\n    >> and $y$.", ">> Hi \uFFFC\n>> and \uFFFC.", "Hi"],
   ] as const) {
     const sampleSpeech = readAloudSpeech(sample, true, { math: (tex) => tex });
     const start = sampleSpeech.text.indexOf(target);
@@ -455,6 +456,14 @@ it("matches the words beside a formula drawn as math", () => {
     ).word;
     expect(word && shownSample.slice(word.start, word.end)).toBe(target);
   }
+  const indented = "> [!NOTE]\n    >> Hi";
+  const indentedSpeech = readAloudSpeech(indented, true);
+  const prefixAt = indentedSpeech.text.indexOf(">>");
+  expect(readAloudPosition(indentedSpeech, prefixAt, prefixAt + 2)?.word).toEqual({
+    start: indented.indexOf(">>"),
+    end: indented.indexOf(">>") + 2,
+    cue: { text: ">>", occurrence: 0 },
+  });
   // Without drawn math, the TeX words take the matches next to them.
   const word = readAloudShownText(
     markdown,

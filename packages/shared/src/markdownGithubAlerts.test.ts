@@ -79,6 +79,15 @@ describe("remarkGithubAlerts", () => {
       ["crlf", "> [!NOTE]\r\n> Hi $x$", 2, 3],
       ["bom", "\uFEFF> [!NOTE]\n> Hi $x$", 2, 3],
       ["indented literal >", "> [!NOTE]\n    > Hi $x$", 2, 5, "> Hi"],
+      ["indented literal >>", "> [!NOTE]\n    >> Hi", 2, 5, ">> Hi"],
+      ["indented literal > >", "> [!NOTE]\n    > > Hi", 2, 5, "> > Hi"],
+      ["blockquote then 5 spaces >>", "> [!NOTE]\n>     >> Hi", 2, 7, ">> Hi"],
+      ["tab indented >>", "> [!NOTE]\n\t>> Hi", 2, 2, ">> Hi"],
+      ["indented literal > then escaped >", "> [!NOTE]\n    >\\> Hi", 2, 5, ">\\> Hi"],
+      ["escaped >", "> [!NOTE]\n> \\> Hi", 2, 3, "\\> Hi"],
+      ["entity >", "> [!NOTE]\n> &gt; Hi", 2, 3, "&gt; Hi"],
+      ["hex entity >", "> [!NOTE]\n> &#x3E; Hi", 2, 3, "&#x3E; Hi"],
+      ["literal > then backslash >", "> [!NOTE]\n    > \\\\> Hi", 2, 5, "> \\\\> Hi"],
     ];
     for (const [label, markdown, line, column, body = "Hi"] of cases) {
       expect(alertBodyText(markdown).position?.start, label).toEqual({
