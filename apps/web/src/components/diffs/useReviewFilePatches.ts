@@ -267,7 +267,11 @@ function createReviewPatchSelector() {
         readonly previewInput: ReviewDiffPreviewInput | undefined;
       } | null,
     ): ReviewPatchQueryAt {
-      if (!request) return NO_QUERIES;
+      if (!request) {
+        // Keep queries only while hidden over the same rows; another file list releases them.
+        if (queries?.rows !== current) queries = undefined;
+        return NO_QUERIES;
+      }
       const { environmentId, cwd, source, scope, baseRef, ignoreWhitespace, previewInput } =
         request;
       const base = {
