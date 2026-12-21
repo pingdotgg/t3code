@@ -4,7 +4,7 @@ import {
 } from "@t3tools/client-runtime/linked-thread";
 import type { EnvironmentId } from "@t3tools/contracts";
 
-import { useConnectedEnvironmentIds, useEnvironmentLabel } from "../../state/environments";
+import { useEnvironmentConnected, useEnvironmentLabel } from "../../state/environments";
 import { useLinkedEnvironments } from "../../state/peerLinks";
 
 /**
@@ -16,7 +16,9 @@ export function useWorkflowThreadOpen(
   environmentId: EnvironmentId,
 ): { readonly open: LinkedThreadOpen; readonly label: string | null } {
   const ownLabel = useEnvironmentLabel(environmentId);
-  const connected = useConnectedEnvironmentIds().includes(environmentId);
+  const connected = useEnvironmentConnected(
+    environmentId === viaEnvironmentId ? null : environmentId,
+  );
   const linkedLabel = useLinkedEnvironments(
     connected || environmentId === viaEnvironmentId ? null : viaEnvironmentId,
     environmentId,
