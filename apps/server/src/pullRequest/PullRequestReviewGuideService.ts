@@ -45,6 +45,7 @@ import { reviewGuideInputFromPullRequest } from "./pullRequestReviewGuideInput.t
 import { normalizeReviewGuide, parseReviewGuideChange } from "./pullRequestReviewGuideNormalize.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,64}$/;
+const GIT_VERSION_PATTERN = /^git version \d+\.\d+/;
 
 export class PullRequestReviewGuideService extends Context.Service<
   PullRequestReviewGuideService,
@@ -70,11 +71,14 @@ const nowIso = Clock.currentTimeMillis.pipe(
 // Git fetches from the first configured URL; from Git 2.46 an empty value clears earlier ones.
 function selectConfiguredRemoteUrl(stdout: string, emptyClears: boolean): string {
   const lines = stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+  if (!emptyClears) {
+    return withoutRemoteUrlCredentials(lines[0]?.trim() ?? "");
+  }
   let selected = "";
   for (const rawLine of lines) {
     const value = rawLine.trim();
     if (value.length === 0) {
-      if (emptyClears) selected = "";
+      selected = "";
     } else if (selected.length === 0) {
       selected = value;
     }
@@ -115,10 +119,12 @@ const make = Effect.gen(function* () {
     return { key, workspaceRoot: project.workspaceRoot, identity: project.repositoryIdentity };
   });
 
+  type ConfiguredRemoteMatch = "matched" | "unmatched" | "unknown-version";
+
   let emptyUrlClears: boolean | undefined;
   const configuredUrlEmptyClears = (workspaceRoot: string) =>
     emptyUrlClears !== undefined
-      ? Effect.succeed(emptyUrlClears)
+      ? Effect.succeed<boolean | undefined>(emptyUrlClears)
       : git
           .execute({
             operation: "PullRequestReviewGuideService.gitVersion",
@@ -126,11 +132,12 @@ const make = Effect.gen(function* () {
             args: ["version"],
           })
           .pipe(
-            Effect.map((result) => {
+            Effect.map((result): boolean | undefined => {
+              if (!GIT_VERSION_PATTERN.test(result.stdout)) return undefined;
               emptyUrlClears = gitVersionAtLeast(result.stdout, 46);
               return emptyUrlClears;
             }),
-            Effect.orElseSucceed(() => false),
+            Effect.orElseSucceed((): boolean | undefined => undefined),
           );
 
   const readFetchedRemoteUrl = (workspaceRoot: string, remote: string, operation: string) =>
@@ -147,26 +154,40 @@ const make = Effect.gen(function* () {
         Effect.orElseSucceed(() => ""),
       );
 
-  const readConfiguredRemoteUrl = (workspaceRoot: string, remote: string, operation: string) =>
-    git
-      .execute({
-        operation,
-        cwd: workspaceRoot,
-        args: ["config", "--get-all", `remote.${remote}.url`],
-      })
-      .pipe(
-        Effect.flatMap((result) => {
-          const lines = result.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
-          const hasEmpty = lines.some((line) => line.trim().length === 0);
-          const hasValue = lines.some((line) => line.trim().length > 0);
-          return hasEmpty && hasValue
-            ? configuredUrlEmptyClears(workspaceRoot).pipe(
-                Effect.map((emptyClears) => selectConfiguredRemoteUrl(result.stdout, emptyClears)),
-              )
-            : Effect.succeed(selectConfiguredRemoteUrl(result.stdout, false));
-        }),
-        Effect.orElseSucceed(() => ""),
-      );
+  const matchConfiguredRemoteUrl = (
+    workspaceRoot: string,
+    remote: string,
+    expectedUrl: string,
+    operation: string,
+  ): Effect.Effect<ConfiguredRemoteMatch> =>
+    expectedUrl.length === 0
+      ? Effect.succeed("unmatched")
+      : git
+          .execute({
+            operation,
+            cwd: workspaceRoot,
+            args: ["config", "--get-all", `remote.${remote}.url`],
+          })
+          .pipe(
+            Effect.flatMap((result): Effect.Effect<ConfiguredRemoteMatch> => {
+              const matchesWithReset =
+                selectConfiguredRemoteUrl(result.stdout, true) === expectedUrl;
+              const matchesWithoutReset =
+                selectConfiguredRemoteUrl(result.stdout, false) === expectedUrl;
+              if (matchesWithReset === matchesWithoutReset) {
+                return Effect.succeed(matchesWithReset ? "matched" : "unmatched");
+              }
+              return configuredUrlEmptyClears(workspaceRoot).pipe(
+                Effect.map((emptyClears): ConfiguredRemoteMatch => {
+                  if (emptyClears === undefined) return "unknown-version";
+                  return (emptyClears ? matchesWithReset : matchesWithoutReset)
+                    ? "matched"
+                    : "unmatched";
+                }),
+              );
+            }),
+            Effect.orElseSucceed((): ConfiguredRemoteMatch => "unmatched"),
+          );
 
   // The identity keeps a remote's URL from before `url.<base>.insteadOf`, but a remote rewritten
   // to a proxy or mirror is read from the rewritten host, so its pull requests carry that host.
@@ -176,7 +197,9 @@ const make = Effect.gen(function* () {
       identity: RepositoryIdentity | null | undefined,
       ownRepositories: ReadonlyArray<{ readonly locator: RepositoryIdentity["locator"] }>,
     ) {
-      if (identity == null || ownRepositories.length === 0) return [];
+      if (identity == null || ownRepositories.length === 0) {
+        return { repositories: [], unknownVersion: false };
+      }
       const names = yield* git
         .execute({
           operation: "PullRequestReviewGuideService.listRemotes",
@@ -202,18 +225,24 @@ const make = Effect.gen(function* () {
             const candidates = names.includes(locator.remoteName)
               ? [locator.remoteName, ...names.filter((name) => name !== locator.remoteName)]
               : names;
-            const remote = yield* Effect.findFirst(candidates, (name) =>
-              readConfiguredRemoteUrl(
+            let remote: string | undefined;
+            let unknownVersion = false;
+            for (const name of candidates) {
+              const match = yield* matchConfiguredRemoteUrl(
                 workspaceRoot,
                 name,
+                locator.remoteUrl,
                 "PullRequestReviewGuideService.rewrittenRemoteUrl",
-              ).pipe(
-                Effect.map(
-                  (configured) => configured.length > 0 && configured === locator.remoteUrl,
-                ),
-              ),
-            ).pipe(Effect.map(Option.getOrUndefined));
-            if (remote === undefined) return [];
+              );
+              if (match === "matched") {
+                remote = name;
+                break;
+              }
+              if (match === "unknown-version") {
+                unknownVersion = true;
+              }
+            }
+            if (remote === undefined) return { repositories: [], unknownVersion };
             const url = yield* readFetchedRemoteUrl(
               workspaceRoot,
               remote,
@@ -224,26 +253,34 @@ const make = Effect.gen(function* () {
               url === locator.remoteUrl ||
               parseGitRemoteRepository(url) === null
             ) {
-              return [];
+              return { repositories: [], unknownVersion: false };
             }
             const canonicalKey = sourceControlDefinitions.repositoryKeyFromRemote(url);
             const [host, ...pathSegments] = canonicalKey.split("/");
-            if (!host || pathSegments.length === 0) return [];
+            if (!host || pathSegments.length === 0) {
+              return { repositories: [], unknownVersion: false };
+            }
             const displayName = pathSegments.join("/");
             const [owner] = pathSegments;
             const name = pathSegments.at(-1);
-            return ownPullRequestRepositories({
-              ...primary,
-              canonicalKey,
-              displayName,
-              ...(owner ? { owner } : {}),
-              ...(name ? { name } : {}),
-              locator,
-            }).map((candidate) => ({ ...candidate, locator }));
+            return {
+              repositories: ownPullRequestRepositories({
+                ...primary,
+                canonicalKey,
+                displayName,
+                ...(owner ? { owner } : {}),
+                ...(name ? { name } : {}),
+                locator,
+              }).map((candidate) => ({ ...candidate, locator })),
+              unknownVersion: false,
+            };
           }),
         { concurrency: "unbounded" },
       );
-      return rewritten.flat();
+      return {
+        repositories: rewritten.flatMap((entry) => entry.repositories),
+        unknownVersion: rewritten.some((entry) => entry.unknownVersion),
+      };
     },
   );
 
@@ -257,17 +294,17 @@ const make = Effect.gen(function* () {
         readonly key: Pick<ThreadPullRequestKey, "host" | "repository">;
       }) => candidate.key.host === key.host && candidate.key.repository === key.repository;
       const ownRepositories = ownPullRequestRepositories(identity);
-      const own =
-        ownRepositories.find(matches) ??
-        (yield* rewrittenRepositories(workspaceRoot, identity, ownRepositories)).find(matches);
-      if (own === undefined) {
-        return yield* new PullRequestOperationError({
-          operation: "generateReviewGuide",
-          detail:
-            "Guides are written from this project's checkout, and this pull request is in another repository. Write it from a project that is a checkout of that repository.",
-        });
-      }
-      return own.locator;
+      const direct = ownRepositories.find(matches);
+      if (direct !== undefined) return direct.locator;
+      const rewritten = yield* rewrittenRepositories(workspaceRoot, identity, ownRepositories);
+      const own = rewritten.repositories.find(matches);
+      if (own !== undefined) return own.locator;
+      return yield* new PullRequestOperationError({
+        operation: "generateReviewGuide",
+        detail: rewritten.unknownVersion
+          ? "Could not check the Git version to verify this project's remote."
+          : "Guides are written from this project's checkout, and this pull request is in another repository. Write it from a project that is a checkout of that repository.",
+      });
     },
   );
 
@@ -329,23 +366,38 @@ const make = Effect.gen(function* () {
         args: ["remote"],
       })
       .pipe(Effect.map((result) => result.stdout.split("\n").filter((name) => name.length > 0)));
-    const remote = yield* Effect.findFirst(
-      [locator.remoteName, ...names.filter((name) => name !== locator.remoteName)],
-      (name) =>
-        Effect.all(
-          [
-            readFetchedRemoteUrl(workspaceRoot, name, "PullRequestReviewGuideService.remoteUrl"),
-            readConfiguredRemoteUrl(workspaceRoot, name, "PullRequestReviewGuideService.remoteUrl"),
-          ],
-          { concurrency: "unbounded" },
-        ).pipe(
-          Effect.map((urls) => urls.some((url) => url.length > 0 && url === locator.remoteUrl)),
-        ),
-    ).pipe(Effect.map(Option.getOrUndefined));
+    let remote: string | undefined;
+    let unknownVersion = false;
+    for (const name of [
+      locator.remoteName,
+      ...names.filter((name) => name !== locator.remoteName),
+    ]) {
+      const [fetched, configuredMatch] = yield* Effect.all(
+        [
+          readFetchedRemoteUrl(workspaceRoot, name, "PullRequestReviewGuideService.remoteUrl"),
+          matchConfiguredRemoteUrl(
+            workspaceRoot,
+            name,
+            locator.remoteUrl,
+            "PullRequestReviewGuideService.remoteUrl",
+          ),
+        ],
+        { concurrency: "unbounded" },
+      );
+      if ((fetched.length > 0 && fetched === locator.remoteUrl) || configuredMatch === "matched") {
+        remote = name;
+        break;
+      }
+      if (configuredMatch === "unknown-version") {
+        unknownVersion = true;
+      }
+    }
     if (remote === undefined) {
       return yield* new PullRequestOperationError({
         operation: "generateReviewGuide",
-        detail: "This project's checkout no longer has a remote for the pull request's repository.",
+        detail: unknownVersion
+          ? "Could not check the Git version to verify this project's remote."
+          : "This project's checkout no longer has a remote for the pull request's repository.",
       });
     }
     const fetch = (args: ReadonlyArray<string>) =>
