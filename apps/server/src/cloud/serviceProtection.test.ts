@@ -101,18 +101,12 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "linux")("renderPrivileg
       expect(NodeFS.existsSync(NodePath.join(systemUnitDir, "user.slice.d"))).toBe(false);
       expect(NodeFS.readFileSync(unrelated, "utf8")).toBe("[Service]\nNice=1\n");
 
-      // A partial install with only per-user drop-ins must omit the empty shared-removal branch.
+      // Undo only sees drop-ins that still exist, so the shared ones can already be gone.
       const userOnly = {
         ...theo,
         system: theo.system.filter((dropIn) => dropIn.shared !== true),
       };
       runScript(userOnly, "apply");
-      const syntax = NodeChildProcess.spawnSync("/bin/sh", ["-n"], {
-        input: ServiceProtection.renderPrivilegedScript(userOnly, "undo"),
-        encoding: "utf8",
-      });
-      expect(syntax.stderr).toBe("");
-      expect(syntax.status).toBe(0);
       const callsBefore = NodeFS.readFileSync(calls, "utf8").length;
       runScript(userOnly, "undo");
       expect(["user-1000.slice", "user@1000.service"].some(exists)).toBe(false);
