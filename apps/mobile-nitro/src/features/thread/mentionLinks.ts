@@ -101,6 +101,17 @@ const modelMentionsAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel("nitro:model-mentions"));
 });
 
+/** The models `text` mentions, by the names its environment gives them. */
+export function useModelMentions(
+  environmentId: EnvironmentId,
+  text: string,
+): ReadonlyArray<MentionModel> {
+  const sources = useMemo(() => mentionedModelSources(text), [text]);
+  return useAtomValue(
+    sources.length > 0 ? modelMentionsAtom([environmentId, ...sources].join("\n")) : noModelsAtom,
+  );
+}
+
 export function hasMentionCandidates(text: string): boolean {
   const candidates = mentionCandidates(text);
   return candidates.skills || candidates.models;
@@ -124,16 +135,10 @@ export function useMentionLinks(
   const typography = useAppearanceTypography();
   const { environmentId, threadId } = threadRef;
   const candidates = mentionCandidates(text);
-  const sources = useMemo(
-    () => (candidates.models ? mentionedModelSources(text) : []),
-    [candidates.models, text],
-  );
   const threadSkills = useAtomValue(
     candidates.skills ? threadSkillsAtom(JSON.stringify([environmentId, threadId])) : noSkillsAtom,
   );
-  const models = useAtomValue(
-    sources.length > 0 ? modelMentionsAtom([environmentId, ...sources].join("\n")) : noModelsAtom,
-  );
+  const models = useModelMentions(environmentId, text);
   const { regular, medium } = typography.nativeUiFonts;
   return useMemo(() => {
     const skills = mentionedSkills(text, threadSkills);

@@ -62,6 +62,7 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { AssistantCitationChip } from "./AssistantCitationChip";
 import { GuestMessageName } from "./guestMessageStyle";
+import { renderSkillInlineMarkdownChildren } from "./SkillInlineText";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -566,7 +567,13 @@ export function QueuedRunsControl({
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
-function QueuedMessageText({ text }: { readonly text: string }) {
+function QueuedMessageText({
+  text,
+  environmentId,
+}: {
+  readonly text: string;
+  readonly environmentId: EnvironmentId;
+}) {
   const parts: ReactNode[] = [];
   let cursor = 0;
   for (const { citation, start, end } of collectAssistantCitations(text)) {
@@ -580,7 +587,7 @@ function QueuedMessageText({ text }: { readonly text: string }) {
   const prose = parts.filter((part) => typeof part === "string").join(" ");
   return (
     <p className="whitespace-pre-wrap wrap-anywhere" dir={markdownProseDirection(prose)}>
-      {parts}
+      {renderSkillInlineMarkdownChildren(parts, [], undefined, environmentId)}
     </p>
   );
 }
@@ -708,7 +715,9 @@ function QueuedMessage(props: {
               </span>
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
-            {props.previewText ? <QueuedMessageText text={props.previewText} /> : null}
+            {props.previewText ? (
+              <QueuedMessageText text={props.previewText} environmentId={props.environmentId} />
+            ) : null}
           </div>
         ) : null}
       </div>

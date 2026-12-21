@@ -1,5 +1,8 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import {
+  collectComposerModelMentions,
+  composerModelMentionsToPlainText,
+} from "@t3tools/client-runtime/composer-model-mentions";
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
@@ -53,6 +56,8 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { useModelMentions } from "./mentionLinks.ts";
+import type { MentionModel } from "./mentionLinks.logic.ts";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
@@ -85,14 +90,17 @@ function QueuedAutomationSender(props: {
   );
 }
 
-/** apps/mobile's queue row text: references and citations as plain text, bootstrap prompts blank. */
-function queuedDisplayText(text: string): string {
+/** apps/mobile's queue row text: references, citations and models by name, bootstrap prompts blank. */
+function queuedDisplayText(text: string, models: ReadonlyArray<MentionModel>): string {
   return isAttachmentOnlyBootstrapPrompt(text)
     ? ""
-    : assistantCitationsToPlainText(
-        composerFileLinksToPlainText(
-          replaceComposerContextReferences(text, (reference) => reference.label),
+    : composerModelMentionsToPlainText(
+        assistantCitationsToPlainText(
+          composerFileLinksToPlainText(
+            replaceComposerContextReferences(text, (reference) => reference.label),
+          ),
         ),
+        models,
       ).trim();
 }
 
@@ -116,6 +124,10 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
   const [resuming, setResuming] = useState(false);
   const [failure, setFailure] = useState<{ reason: string; move?: boolean } | null>(null);
   const queuedRuns = workflow?.queuedRuns ?? [];
+  const models = useModelMentions(
+    target.environmentId,
+    queuedRuns.map(({ text }) => text).join("\n"),
+  );
   const canOperate = useEnvironmentScope(target.environmentId, AuthOrchestrationOperateScope);
   const movesFor = (index: number) => (canOperate ? queuedRunMoves(queuedRuns, index, m) : []);
   const editBlockedReason = queuedRunEditBlockedReason(
@@ -257,6 +269,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
         const attribution = presentation?.attribution ?? null;
         const displayText = queuedDisplayText(
           withoutVoiceReferences(presentation?.text ?? text, context, attachments),
+          models,
         );
         const title =
           displayText ||

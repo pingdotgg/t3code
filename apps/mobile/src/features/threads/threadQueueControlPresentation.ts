@@ -1,3 +1,4 @@
+import { composerModelMentionsToPlainText } from "@t3tools/client-runtime/composer-model-mentions";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { msg } from "gt-react-native";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
@@ -29,6 +30,8 @@ export function resolveThreadQueueRowControls(input: {
   readonly isSavingEdit?: boolean;
   /** A guest's message keeps the guest's words; the owner can cancel it, not rewrite it. */
   readonly isGuestMessage?: boolean;
+  /** The models `text` may mention, shown by name. */
+  readonly models?: ReadonlyArray<{ readonly source: string; readonly label: string }>;
   readonly text: string;
 }): ThreadQueueRowControls {
   const mutationEnabled = !input.busy;
@@ -49,10 +52,13 @@ export function resolveThreadQueueRowControls(input: {
     // Editing and sending keep the original text so quoted citations stay linked.
     displayText: isAttachmentOnlyBootstrapPrompt(input.text)
       ? ""
-      : assistantCitationsToPlainText(
-          composerFileLinksToPlainText(
-            replaceComposerContextReferences(input.text, (reference) => reference.label),
+      : composerModelMentionsToPlainText(
+          assistantCitationsToPlainText(
+            composerFileLinksToPlainText(
+              replaceComposerContextReferences(input.text, (reference) => reference.label),
+            ),
           ),
+          input.models ?? [],
         ).trim(),
     isEditing,
   };

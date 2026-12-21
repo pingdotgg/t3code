@@ -4,7 +4,7 @@ import { T3_HOME } from "../e2e.config.ts";
 import { makeState, runPromise, test, WEB } from "./t3.ts";
 
 test(
-  "A queued message shows its @-file mention by name, not as a raw link",
+  "A queued message shows its file and model mentions by name, not as raw text",
   WEB,
   async ({ t3, app, screen, browser }) => {
     const project = await t3.project("demo", { "src/foo.ts": "export {};\n" });
@@ -20,6 +20,9 @@ test(
     await composer.pressSequentially("Review @foo");
     await screen.getByRole("option", "foo.ts", { exact: false }).tap();
     await expect(composer).toContainText("foo.ts");
+    await composer.pressSequentially("with @showcase");
+    await screen.getByRole("option", "Showcase", { exact: false }).tap();
+    await expect(composer).toContainText("Showcase");
 
     // The showcase recording streams for several seconds, long enough to queue behind its turn.
     await runPromise(makeState(T3_HOME).cli(["thread", "send", thread.threadId, "Show me again"]));
@@ -32,6 +35,6 @@ test(
     // Read the row once: the queued message sends, and its row goes, when the turn ends.
     const text = await queued.textContent();
     await app.screenshot("queued-row");
-    expect(text).toContain("Review foo.ts");
+    expect(text).toContain("Review foo.ts with Showcase");
   },
 );

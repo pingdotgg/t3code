@@ -93,3 +93,27 @@ export function collectComposerModelMentions(
   }
   return occurrences;
 }
+
+export function replaceComposerModelMentions(
+  text: string,
+  replace: (mention: ComposerModelMentionOccurrence) => string,
+): string {
+  let result = "";
+  let cursor = 0;
+  for (const mention of collectComposerModelMentions(text)) {
+    result += text.slice(cursor, mention.start) + replace(mention);
+    cursor = mention.end;
+  }
+  return result + text.slice(cursor);
+}
+
+/** For text that cannot draw chips: names each model, and leaves an unknown one as written. */
+export function composerModelMentionsToPlainText(
+  text: string,
+  models: ReadonlyArray<{ readonly source: string; readonly label: string }>,
+): string {
+  return replaceComposerModelMentions(
+    text,
+    ({ source }) => models.find((model) => model.source === source)?.label ?? source,
+  );
+}
