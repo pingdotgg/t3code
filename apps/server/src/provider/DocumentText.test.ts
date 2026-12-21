@@ -710,19 +710,29 @@ describe("DocumentText", () => {
         const documents = yield* DocumentText.DocumentText;
         const path = NodePath.join(config.attachmentsDir, "results.ipynb");
         const plain = "<IPython.core.display.JSON object>";
-        const outputs = [
-          { "text/plain": plain, "application/json": { results: [1, 2] } },
-          { "text/plain": "Better summary", "application/json": { ignored: true } },
-          { "application/json": false },
-        ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
+        // Keep the IDs in the fixture as written. JSON.stringify would round them before extraction.
+        const results = '{"results":[9007199254740992,9007199254740993,-9007199254740993]}';
         NodeFS.writeFileSync(
           path,
-          JSON.stringify({ cells: [{ cell_type: "code", source: "display(results)", outputs }] }),
+          `{"cells":[{"cell_type":"code","source":"display(results)","outputs":[
+            {"output_type":"display_data","data":{"text/plain":"${plain}","application/json":${results}}},
+            {"output_type":"display_data","data":{"text/plain":"Better summary","application/json":{"ignored":true}}},
+            {"output_type":"display_data","data":{"application/json":false}}
+          ]}]}`,
         );
-        NodeFS.writeFileSync(path + "-v3.txt", plain);
+        const previous = path + "-v9.txt";
+        NodeFS.writeFileSync(
+          previous,
+          '{"results":[9007199254740992,9007199254740992,-9007199254740992]}',
+        );
+        const expected = `${results}\nBetter summary\nfalse`;
+        expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(
+          expected,
+        );
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
-        expect(extracted).toContain('{"results":[1,2]}\nBetter summary\nfalse');
+        expect(attachmentStoragePaths(path)).toContain(previous);
+        expect(extracted).toContain(expected);
         expect(extracted).not.toContain(plain);
       }).pipe(Effect.provide(layer)),
   );

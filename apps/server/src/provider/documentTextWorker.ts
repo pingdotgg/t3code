@@ -10,6 +10,8 @@ import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebo
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
+import { keepUnsafeInteger } from "../utils/jsonIntegers.ts";
+
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
 const MAX_OUTPUT = 1_000_000;
@@ -3034,8 +3036,21 @@ const stripNotebookControls = (text: string) =>
     terminalOutputPlainText(text.replace(NOTEBOOK_C1_INTERMEDIATE_CSI, "")),
   );
 
+function parseNotebook(source: string): unknown {
+  // Skip the recursive reviver unless an object or array could contain a 16+ digit integer.
+  if (/(?:\[|,|:)\s*-?\d{16}/u.test(source)) {
+    try {
+      return JSON.parse(source, keepUnsafeInteger);
+    } catch (error) {
+      // The reviver walks recursively. A deeply nested output must not hide the other cells.
+      if (!(error instanceof RangeError)) throw error;
+    }
+  }
+  return JSON.parse(source);
+}
+
 function* notebook(source: string): Generator<TextPart, void> {
-  const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));
+  const book = parseNotebook(source.replace(/^\uFEFF/u, ""));
   if (!book || typeof book !== "object" || !("cells" in book) || !Array.isArray(book.cells))
     throw new Error("Invalid notebook");
   function* lines(value: unknown): Generator<string, void> {
