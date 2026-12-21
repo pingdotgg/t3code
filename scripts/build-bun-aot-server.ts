@@ -46,6 +46,10 @@ function encodeDefineString(value: string): string {
   return JSON.stringify(value);
 }
 
+function encodeDefineJson(value: Readonly<Record<string, string>>): string {
+  return JSON.stringify(value);
+}
+
 function resolveBunExternalArgs(): Array<string> {
   const args: Array<string> = [];
   for (const prefix of CLI_RUNTIME_EXTERNAL_PREFIXES) {
@@ -177,8 +181,59 @@ export const buildBunAotServer = Effect.fn("bunAot.buildBunAotServer")(function*
   const cliBuildChannel = /^[^-+]+-(?:nightly|preview)\./.test(effectiveVersion)
     ? "nightly"
     : "latest";
+  const sourceDir = path.join(serverDir, "src");
+  const rawAssetFiles = (yield* fs.readDirectory(sourceDir, { recursive: true }).pipe(
+    Effect.mapError(
+      (cause) =>
+        new BunAotBuildError({
+          step: "read-raw-assets",
+          detail: `Failed to list ${sourceDir}`,
+          cause,
+        }),
+    ),
+  ))
+    .map((entry) => entry.replaceAll("\\", "/"))
+    .filter((entry) => /\.raw\.(?:html|js|mjs|cjs)$/.test(entry))
+    .toSorted();
+  if (rawAssetFiles.length === 0) {
+    return yield* new BunAotBuildError({
+      step: "read-raw-assets",
+      detail: `No *.raw.{html,js,mjs,cjs} files found under ${sourceDir}`,
+    });
+  }
+  const serverAssets = Object.fromEntries(
+    yield* Effect.forEach(rawAssetFiles, (file) =>
+      fs.readFileString(path.join(sourceDir, file)).pipe(
+        Effect.map((text) => [file, text] as const),
+        Effect.mapError(
+          (cause) =>
+            new BunAotBuildError({
+              step: "read-raw-assets",
+              detail: `Failed to read ${path.join(sourceDir, file)}`,
+              cause,
+            }),
+        ),
+      ),
+    ),
+  );
+  const piMcpExtensionPath = path.join(
+    input.repoRoot,
+    "packages/provider-pi/src/server/mcpExtension.ts",
+  );
+  const piMcpExtensionSource = yield* fs.readFileString(piMcpExtensionPath).pipe(
+    Effect.mapError(
+      (cause) =>
+        new BunAotBuildError({
+          step: "read-pi-extension",
+          detail: `Failed to read ${piMcpExtensionPath}`,
+          cause,
+        }),
+    ),
+  );
   const repoEnv = loadRepoEnv({ baseEnv: env, repoRoot: input.repoRoot });
   const defines = {
+    __T3CODE_SERVER_ASSETS__: encodeDefineJson(serverAssets),
+    __T3CODE_PI_MCP_EXTENSION__: encodeDefineString(piMcpExtensionSource),
     __T3CODE_BUILD_CHANNEL__: encodeDefineString(cliBuildChannel),
     __T3CODE_TELEMETRY_CHANNEL__: encodeDefineString(telemetryChannel),
     __T3CODE_BUILD_RELAY_URL__: encodeDefineString(
