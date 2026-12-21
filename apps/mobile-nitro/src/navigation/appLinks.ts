@@ -1,5 +1,6 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
 import type { SourceControlProviderKind } from "@t3tools/contracts";
+import { pairLinkPairingUrl } from "@t3tools/client-runtime/pair-link";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
@@ -320,8 +321,7 @@ export function parseAppLink(href: string): AppLink | null {
     }
     case "pair": {
       // Only the custom-scheme pair link that `t3 pair` prints; app.t3.codes/pair is the web page.
-      if (!isCustomScheme || segments.length !== 1) return null;
-      const pairingUrl = query.get("pairingUrl")?.trim();
+      const pairingUrl = isCustomScheme ? pairLinkPairingUrl(rest) : null;
       return pairingUrl
         ? { kind: "settings", screen: { name: "AddEnvironment", pairingUrl } }
         : null;

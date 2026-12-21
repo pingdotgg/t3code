@@ -1,4 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
+import { pairLinkPairingUrl } from "@t3tools/client-runtime/pair-link";
 
 /**
  * The Expo dev client launches the app via
@@ -17,14 +18,9 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   );
 }
 
-/**
- * `t3code://pair?pairingUrl=…`, the app link `t3 pair` prints, fills the pairing form. Only the
- * pairing URL carries over: the form's own `autoConnect` developer flag must not come from it.
- */
+/** A pair link (`t3code://pair?pairingUrl=…`) opens the pairing form with only its pairing URL. */
 export function pairingAppLinkPath(path: string): string {
-  const match = /^\/?pair\/?(?:\?([^#]*))?(?:#.*)?$/.exec(path);
-  if (!match) return path;
-  const pairingUrl = new URLSearchParams(match[1] ?? "").get("pairingUrl")?.trim();
+  const pairingUrl = pairLinkPairingUrl(path);
   return pairingUrl ? `connections/new?${new URLSearchParams({ pairingUrl })}` : path;
 }
 
