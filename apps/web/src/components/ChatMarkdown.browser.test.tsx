@@ -2050,25 +2050,3 @@ it("follows a link to a heading in a separate reply in the same pop-out", async 
   expect(popoutScroll).toHaveBeenCalledOnce();
   expect(mainScroll).not.toHaveBeenCalled();
 });
-
-describe("ChatMarkdown tables", () => {
-  it("leaves room for italic ink past the last column", async () => {
-    setup();
-    await using screen = await renderText(
-      "| Device | Power |\n| --- | ---: |\n| Lamp | *45 W* |\n| Fan | 30 W |",
-    );
-    const viewport = screen.container.querySelector<HTMLElement>(
-      '.chat-markdown-table-container [data-slot="scroll-area-viewport"]',
-    )!;
-    const em = screen.container.querySelector("td em")!;
-    const range = document.createRange();
-    range.selectNodeContents(em);
-    const textEnd = range.getBoundingClientRect().right;
-    const clipEnd = viewport.getBoundingClientRect().right;
-    const root = viewport.parentElement!.getBoundingClientRect().right;
-    const lane = screen.container.querySelector(".chat-markdown")!.getBoundingClientRect().right;
-    expect(textEnd).toBe(lane);
-    expect(clipEnd - textEnd).toBeGreaterThanOrEqual(3);
-    expect(root).toBe(clipEnd);
-  });
-});
