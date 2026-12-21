@@ -8504,11 +8504,14 @@ const insertTranscript = ($: ComposerStep, text: string) => {
   if ($.model.voiceQuestion !== null) {
     return insertAnswerTranscript($, $.model.voiceQuestion, text).evolve(VOICE_IDLE);
   }
-  const cursor = $.model.cursor ?? $.model.draft.length;
-  const before = $.model.draft.slice(0, cursor);
+  const { draft, selection } = $.model;
+  // A select-all is usually left over from copying the draft, so the transcript follows it.
+  const coversDraft = draft.length > 0 && selection?.start === 0 && selection.end === draft.length;
+  const cursor = coversDraft ? draft.length : ($.model.cursor ?? draft.length);
+  const before = draft.slice(0, cursor);
   const spacer = before.length > 0 && !/\s$/.test(before) ? " " : "";
-  const next = replaceRange($.model.draft, cursor, cursor, `${spacer}${text}`);
-  return editPrompt($, next.text, next.cursor).evolve(VOICE_IDLE);
+  const next = replaceRange(draft, cursor, cursor, `${spacer}${text}`);
+  return editPrompt($, next.text, next.cursor).evolve({ ...VOICE_IDLE, selection: undefined });
 };
 
 /**

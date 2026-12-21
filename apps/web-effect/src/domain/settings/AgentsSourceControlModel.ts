@@ -58,6 +58,11 @@ export const SOURCE_CONTROL_INHERITANCE_KEYS = [
   "projectSettingsOverrides",
 ] as const;
 
+export const PROJECT_MODEL_OVERRIDE_KEYS = [
+  "sourceControlWriterModelSelection",
+  "reviewGuideModelSelection",
+] as const;
+
 export const AgentsSourceControlSettings = Schema.Struct({
   inheritance: ServerSettings.mapFields(Struct.pick(SOURCE_CONTROL_INHERITANCE_KEYS)),
   writingMode: AgentsWritingMode,
@@ -71,6 +76,11 @@ export const AgentsSourceControlSettings = Schema.Struct({
   models: Schema.Array(AgentsModelOption),
   /** Enabled text generators: they may write source control text, never review guides. */
   textGeneratorIds: Schema.Array(ProviderInstanceId),
+  /** Per project, the model overrides the server ignores because their provider is off. */
+  unusableProjectModels: Schema.Record(
+    Schema.String,
+    Schema.Array(Schema.Literals(PROJECT_MODEL_OVERRIDE_KEYS)),
+  ),
   defaultAutoPull: Schema.Boolean,
   removeAgentCreditsOnMerge: Schema.Boolean,
   pullRequestMergeMethod: Schema.NullOr(AgentsMergeMethod),
