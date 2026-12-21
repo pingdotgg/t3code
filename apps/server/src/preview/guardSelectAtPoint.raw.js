@@ -6,7 +6,7 @@ function guardSelectAtPoint(x, y, optionLimit) {
     if (!view) return null;
     const s = view.getComputedStyle(el);
     if (s.visibility === "hidden" || s.visibility === "collapse") return null;
-    for (let n = el; n; n = n.parentElement || n.getRootNode().host) {
+    for (let n = el; n; n = n.assignedSlot || n.parentElement || n.getRootNode().host) {
       const ns = n === el ? s : view.getComputedStyle(n);
       if (ns.rotate && ns.rotate !== "none" && ns.rotate !== "0deg") return null;
       if (ns.scale !== "none" && ns.scale?.split(/\s+/).some((v) => !(+v > 0))) return null;
