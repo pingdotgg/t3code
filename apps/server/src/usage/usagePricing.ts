@@ -198,14 +198,14 @@ export function parseRateTable(document: unknown): RateTable {
       contextTiers: readContextTiers(entry, standard),
     });
   }
-  const resellerBareNames = addBareNames(table);
+  const resellerRates = addBareNames(table);
 
   // Aliases come after priced entries so they cannot void or replace a bare name a priced entry already supplies,
   // except that a maker's own alias_of beats a reseller's bare name. Re-resolving after each correction lets aliases
   // of a corrected name (and corrections that depend on them) settle before any new bare name is published.
   let aliases = resolveAliases(table, aliasTargets);
-  for (let round = 0; round <= resellerBareNames.size; round++) {
-    if (!correctResellerBareNames(table, aliases, resellerBareNames)) break;
+  for (let round = 0; round <= resellerRates.size; round++) {
+    if (!correctResellerBareNames(table, aliases, resellerRates)) break;
     aliases = resolveAliases(table, aliasTargets);
   }
   for (const [key, rate] of aliases) table.set(key, rate);
@@ -235,34 +235,35 @@ function resolveAliases(
   return aliases;
 }
 
-// Conflicting maker rates leave the reseller's rate in place rather than voiding the name.
+// Conflicting maker rates restore the reseller's rate rather than voiding the name.
 function correctResellerBareNames(
   table: Map<string, ModelRate>,
   aliases: ReadonlyMap<string, ModelRate>,
-  resellerNames: ReadonlySet<string>,
+  resellerRates: ReadonlyMap<string, ModelRate>,
 ): boolean {
   const corrections = new Map<string, ModelRate | null>();
   for (const [key, rate] of aliases) {
     const slash = key.indexOf("/");
     if (slash === -1 || !FIRST_PARTY_PROVIDERS.has(key.slice(0, slash))) continue;
     const name = bareModelName(key);
-    if (!resellerNames.has(name)) continue;
+    if (!resellerRates.has(name)) continue;
     const held = corrections.get(name);
     corrections.set(name, held === undefined ? rate : held && mergeAliasRate(held, rate));
   }
   let changed = false;
-  for (const [name, rate] of corrections) {
+  for (const [name, merged] of corrections) {
+    const rate = merged ?? resellerRates.get(name)!;
     const current = table.get(name);
-    if (rate === null || (current !== undefined && sameModelRate(rate, current))) continue;
+    if (current !== undefined && sameModelRate(rate, current)) continue;
     table.set(name, rate);
     changed = true;
   }
   return changed;
 }
 
-/** Returns the bare names it took from a reseller rather than a model maker. */
-function addBareNames(table: Map<string, ModelRate>): Set<string> {
-  const resellerNames = new Set<string>();
+/** Returns the bare names it took from a reseller rather than a model maker, with their rates. */
+function addBareNames(table: Map<string, ModelRate>): Map<string, ModelRate> {
+  const resellerRates = new Map<string, ModelRate>();
   const aliasCandidates = new Map<string, { rate: ModelRate | null; firstParty: boolean }>();
   for (const [key, rate] of table) {
     const slash = key.indexOf("/");
@@ -279,9 +280,9 @@ function addBareNames(table: Map<string, ModelRate>): Set<string> {
   for (const [alias, { rate, firstParty }] of aliasCandidates) {
     if (rate === null) continue;
     table.set(alias, rate);
-    if (!firstParty) resellerNames.add(alias);
+    if (!firstParty) resellerRates.set(alias, rate);
   }
-  return resellerNames;
+  return resellerRates;
 }
 
 function sameTokenRates(a: TokenRates | null, b: TokenRates | null): boolean {

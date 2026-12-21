@@ -393,6 +393,19 @@ describe("usage pricing", () => {
     expect(lookupRate(chained, "kimi-latest")?.inputCostPerToken).toBe(2e-6);
     expect(lookupRate(chained, "short")?.inputCostPerToken).toBe(2e-6);
 
+    // Maker aliases agree until a correction splits them; the reseller's rate comes back for both names.
+    const split = parseRateTable({
+      "fireworks_ai/kimi-latest": rate(5e-6),
+      "fireworks_ai/kimi-k3": rate(2e-6),
+      "moonshot/kimi-v3": rate(3e-6),
+      "moonshot/kimi-k3": { alias_of: "moonshot/kimi-v3" },
+      "moonshot/kimi-latest": { alias_of: "kimi-k3" },
+      "zai/kimi-latest": { alias_of: "fireworks_ai/kimi-k3" },
+      short: { alias_of: "kimi-latest" },
+    });
+    expect(lookupRate(split, "kimi-latest")?.inputCostPerToken).toBe(5e-6);
+    expect(lookupRate(split, "short")?.inputCostPerToken).toBe(5e-6);
+
     // Reseller aliases still compete with each other for a new bare name, as before.
     const resellerAliases = {
       "fireworks_ai/kimi-k3": rate(2e-6),
