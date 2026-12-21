@@ -541,6 +541,15 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["== [my dir/a.sql] FAIL", "my dir/a.sql"],
+    ["== [/tmp/my dir/models/a.sql] PASS", "/tmp/my dir/models/a.sql"],
+  ])("opens the spaced file of the SQLFluff header %j", (line, text) => {
+    expect(extractTerminalLinks(line, "/w")).toEqual([
+      { kind: "path", text, start: 4, end: 4 + text.length },
+    ]);
+  });
+
+  it.each([
     [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
     [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
   ])("opens the spaced file of the Ruff location %j at its position", (line, text, start) => {
