@@ -30,6 +30,7 @@ export type McpServerNoteTone = "ready" | "muted" | "warning" | "error";
 export interface McpServerNote {
   readonly kind: McpServerNoteKind;
   readonly tone: McpServerNoteTone;
+  readonly unreachableReason?: McpGatewayServer["unreachableReason"];
 }
 
 export interface GroupedMcpServers {
@@ -113,7 +114,7 @@ export function mcpServerNote(
     case "labs-off":
     default:
       if (server.signIn === "unreachable") {
-        return { kind: "unreachable", tone: "error" };
+        return { kind: "unreachable", tone: "error", unreachableReason: server.unreachableReason };
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0
@@ -205,19 +206,28 @@ function sameAddress(found: McpServerTransport, saved: McpServerTransport): bool
   );
 }
 
-// Variables or headers match by name, and `${NAME}` references by value too; a written value
-// is re-entered on import, so it can't be compared.
+// Variables or headers pair up one to one by name (HTTP header names ignore case), and `${NAME}`
+// references by value too; a written value is re-entered on import, so it can't be compared.
 function sameVariables(found: McpServerTransport, saved: McpServerTransport): boolean {
-  const ours = variablesOf(saved);
   const theirs = variablesOf(found);
-  return (
-    ours.length === theirs.length &&
-    theirs.every((variable) =>
-      ours.some(
-        (own) => own.name === variable.name && (variable.sensitive || own.value === variable.value),
-      ),
-    )
-  );
+  const remaining = [...variablesOf(saved)];
+  if (remaining.length !== theirs.length) return false;
+  const key = (name: string) => (found.type === "http" ? name.toLowerCase() : name);
+  // Pair exact values first so a sensitive entry, which matches any value, can't take their partner.
+  const ordered = [
+    ...theirs.filter((variable) => !variable.sensitive),
+    ...theirs.filter((variable) => variable.sensitive),
+  ];
+  return ordered.every((variable) => {
+    const match = remaining.findIndex(
+      (own) =>
+        key(own.name) === key(variable.name) &&
+        (variable.sensitive || own.value === variable.value),
+    );
+    if (match === -1) return false;
+    remaining.splice(match, 1);
+    return true;
+  });
 }
 
 /**
@@ -325,6 +335,14 @@ export function mcpServerNoteCopy(
         ),
       };
     case "unreachable":
+      if (note.unreachableReason === "untrusted-certificate") {
+        return {
+          label: msg({ context: "MCP server status" })`Untrusted certificate`,
+          detail: msg(
+            "T3 Code couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the T3 Code server.",
+          ),
+        };
+      }
       return {
         label: msg({ context: "MCP server did not answer" })`Unreachable`,
         detail: msg("Couldn't reach it to check for a sign-in."),

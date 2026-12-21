@@ -1,3 +1,5 @@
+import { makeVoiceDecoder, hasM4aHeader } from "@t3tools/shared/m4a";
+import { encodeSpeechWav } from "@t3tools/shared/speech";
 import {
   type ChatAttachment,
   type MessageId,
@@ -2799,6 +2801,7 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
     );
   };
   const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const decodeVoice = yield* makeVoiceDecoder;
   const agentScope = yield* AgentScope;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
   const host = yield* ProviderHost.ProviderHost;
@@ -12392,10 +12395,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
             // Five minutes of 16 kHz mono PCM16 fits in 10 MiB. Larger files stay path-only.
             let remaining = 10 * 1024 * 1024;
             for (const attachment of attachments) {
+              const m4a = attachment.name.toLowerCase().endsWith(".m4a");
               if (
                 attachment.type !== "file" ||
                 ("source" in attachment && attachment.source?._tag === "pasted-text") ||
-                !attachment.name.toLowerCase().endsWith(".wav") ||
+                (!m4a && !attachment.name.toLowerCase().endsWith(".wav")) ||
                 attachment.sizeBytes <= 44 ||
                 attachment.sizeBytes > remaining
               )
@@ -12408,21 +12412,28 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
                   Stream.takeWhile(
                     (chunk, index) =>
                       index > 0 ||
-                      hasWavHeader(Buffer.from(chunk.subarray(0, 12)), attachment.sizeBytes),
+                      (m4a
+                        ? hasM4aHeader(chunk)
+                        : hasWavHeader(Buffer.from(chunk.subarray(0, 12)), attachment.sizeBytes)),
                   ),
                   Stream.runCollect,
                   Effect.map((chunks) => Buffer.concat(chunks)),
                   Effect.option,
                 );
               if (Option.isNone(bytes) || bytes.value.length !== attachment.sizeBytes) continue;
-              if (!hasWavAudio(bytes.value)) continue;
-              remaining -= bytes.value.length;
+              let wav = bytes.value;
+              if (m4a) {
+                const pcm = yield* decodeVoice(wav, remaining - 44);
+                if (Option.isNone(pcm)) continue;
+                wav = Buffer.from(encodeSpeechWav({ s16le: pcm.value }).buffer);
+              } else if (!hasWavAudio(wav)) continue;
+              remaining -= wav.length;
               // ACP audio has no filename, and some files in the list may be path-only.
               if (attachments.length > 1)
                 blocks.push({ type: "text", text: `[Audio from ${path}]` });
               blocks.push({
                 type: "audio",
-                data: bytes.value.toString("base64"),
+                data: wav.toString("base64"),
                 mimeType: "audio/wav",
               });
             }

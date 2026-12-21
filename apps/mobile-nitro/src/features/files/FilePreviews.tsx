@@ -2,7 +2,7 @@ import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
 import { imageMimeType } from "@t3tools/shared/image";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useRoute } from "nitro-ui-navigation";
 import { View } from "nitro-ui-renderer";
@@ -109,6 +109,13 @@ export function ExternalFilePreview(props: {
   );
 }
 
+/** What a card suggests for a file this app cannot draw. Android has no Safari. */
+export function openElsewhereHint(resolve: MessageResolver): string {
+  return Platform.OS === "android"
+    ? resolve(msg("Open it in your browser or share it to another app."))
+    : resolve(msg("Open it in Safari or share it to another app."));
+}
+
 const SYSTEM_VIEWER_MAX_BYTES = 50 * 1024 * 1024;
 
 /**
@@ -123,12 +130,27 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
     "opening",
   );
   const opening = state === "opening";
+  const cached = useRef<string | null>(null);
+  const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
   useEffect(() => {
     if (!opening || url === null) return;
     const controller = new AbortController();
-    const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
     void (async () => {
       try {
+        // Open pressed again: the first download stays cached until this screen unmounts.
+        // The directory holds only that file; its size is 0 once the system has evicted it.
+        if (cached.current === path) {
+          const size = await t3Platform()
+            .cacheFilesSize(directory)
+            .catch(() => 0);
+          if (controller.signal.aborted) return;
+          if (size > 0) {
+            previewCacheFile(path, name);
+            setState("opened");
+            return;
+          }
+          cached.current = null;
+        }
         const response = await platformFetch(url, { signal: controller.signal });
         if (!response.ok)
           throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
@@ -140,6 +162,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
           return;
         }
         await t3Platform().writeCacheFileBytes(path, bytes.buffer);
+        cached.current = path;
         if (controller.signal.aborted) return;
         previewCacheFile(path, name);
         setState("opened");
@@ -149,7 +172,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
       }
     })();
     return () => controller.abort();
-  }, [opening, url, directory, name, m]);
+  }, [opening, url, directory, path, name, m]);
   useEffect(
     () => () =>
       void t3Platform()
