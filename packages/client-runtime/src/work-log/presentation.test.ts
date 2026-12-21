@@ -386,4 +386,92 @@ describe("summarizeToolGroup follow-on clauses", () => {
       "已更改 1 个文件、已运行 1 条命令",
     );
   });
+
+  it("falls back without crashing when Intl.ListFormat is unavailable (Hermes)", () => {
+    const descriptor = Object.getOwnPropertyDescriptor(Intl, "ListFormat");
+    Object.defineProperty(Intl, "ListFormat", {
+      value: undefined,
+      configurable: true,
+      writable: true,
+    });
+    try {
+      const editEntry: WorkLogPresentationEntry = {
+        id: "edit",
+        createdAt: "2026-11-27T00:00:00.000Z",
+        label: "Edit",
+        tone: "tool",
+        itemType: "file_change",
+        changedFiles: ["apps/web/src/App.tsx"],
+        toolLifecycleStatus: "completed",
+      };
+      const searchEntry = entry("find", "file_search", "Searched files");
+      const sourcedEntries: WorkLogPresentationEntry[] = [
+        {
+          id: "src-1",
+          createdAt: "2026-11-27T00:00:00.000Z",
+          label: "Linear",
+          tone: "tool",
+          itemType: "dynamic_tool",
+          toolSource: { key: "linear", name: "Linear", kind: "integration" },
+          toolLifecycleStatus: "completed",
+        },
+        {
+          id: "src-2",
+          createdAt: "2026-11-27T00:00:00.000Z",
+          label: "GitHub",
+          tone: "tool",
+          itemType: "dynamic_tool",
+          toolSource: { key: "github", name: "GitHub", kind: "integration" },
+          toolLifecycleStatus: "completed",
+        },
+      ];
+
+      expect(summarizeToolGroup([editEntry, entry("cmd", "command_execution", "ls")]).summary).toBe(
+        "Changed 1 file and ran 1 command",
+      );
+      expect(
+        summarizeToolGroup([editEntry, entry("cmd", "command_execution", "ls"), searchEntry])
+          .summary,
+      ).toBe("Changed 1 file, ran 1 command, and performed 1 other action");
+      expect(summarizeToolGroup(sourcedEntries).summary).toBe(
+        "Used Linear and GitHub integrations",
+      );
+
+      const chinese: Record<string, string> = {
+        "Changed 1 file": "已更改 1 个文件",
+        "Ran 1 command": "已运行 1 条命令",
+        "Performed 1 other action": "已执行 1 项其他操作",
+      };
+      const resolveZh: M = (message, options) => {
+        const english = mSource(message, options);
+        return (chinese[String(english)] ?? english) as typeof english;
+      };
+      expect(
+        summarizeToolGroup([editEntry, entry("cmd", "command_execution", "ls")], resolveZh, "zh-CN")
+          .summary,
+      ).toBe("已更改 1 个文件、已运行 1 条命令");
+      expect(
+        summarizeToolGroup(
+          [editEntry, entry("cmd", "command_execution", "ls"), searchEntry],
+          resolveZh,
+          "zh-CN",
+        ).summary,
+      ).toBe("已更改 1 个文件、已运行 1 条命令、已执行 1 项其他操作");
+
+      const resolveDe: M = (message, options) => {
+        const english = mSource(message, options);
+        const text = String(english);
+        return (german[text] ?? text.replace(" and ", " und ")) as typeof english;
+      };
+      expect(summarizeToolGroup(entries, resolveDe, "de-DE").summary).toBe(
+        "1 Befehl ausgeführt und Code 1-mal durchsucht",
+      );
+    } finally {
+      if (descriptor) {
+        Object.defineProperty(Intl, "ListFormat", descriptor);
+      } else {
+        Reflect.deleteProperty(Intl, "ListFormat");
+      }
+    }
+  });
 });
