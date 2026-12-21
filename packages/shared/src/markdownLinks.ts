@@ -712,9 +712,11 @@ function tableColumnCount(row: string): number {
 }
 
 function isTableDelimiter(header: string, line: string): boolean {
+  const c0 = line.charCodeAt(0);
+  if (c0 !== 124 && c0 !== 58 && c0 !== 45 && c0 !== 32) return false;
   return (
+    (line.includes("|") || line.includes(":")) &&
     header.trimEnd() !== "|" &&
-    /[|:]/.test(line) &&
     TABLE_DELIMITER_PATTERN.test(line) &&
     tableColumnCount(line) === tableColumnCount(header)
   );
@@ -793,7 +795,7 @@ function recoveredListStartsWithParagraph(
 
 // Normalize lone CR without changing offsets or splitting CRLF into two line endings.
 function normalizeLoneCarriageReturns(text: string): string {
-  return text.replace(/\r(?!\n)/g, "\n");
+  return text.includes("\r") ? text.replace(/\r(?!\n)/g, "\n") : text;
 }
 
 export function extractInlineCodeSpans(text: string): string[] {
@@ -877,14 +879,15 @@ export function visitMarkdownLines(
         // A fence written inside indented code ends with that code.
         if (!fence.indented || indent >= 4) {
           visit(line, start, true);
-          const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
           if (
-            closer?.startsWith(fence.marker[0]!) &&
-            closer.length >= fence.marker.length &&
-            (fence.indented || indent <= 3)
+            (fence.indented || indent <= 3) &&
+            content.charCodeAt(0) === fence.marker.charCodeAt(0)
           ) {
-            fence = null;
-            paragraph = false;
+            const closer = FENCE_CLOSER_PATTERN.exec(content)?.[1];
+            if (closer && closer.length >= fence.marker.length) {
+              fence = null;
+              paragraph = false;
+            }
           }
           continue;
         }
@@ -918,7 +921,9 @@ export function visitMarkdownLines(
         paragraph = false;
         break;
       }
-      const opener = FENCE_OPENER_PATTERN.exec(content)?.[1];
+      const firstChar = content.charCodeAt(0);
+      const opener =
+        firstChar === 96 || firstChar === 126 ? FENCE_OPENER_PATTERN.exec(content)?.[1] : undefined;
       if (indent >= 4) {
         if (!paragraph && !closedContainer) indentedCode = true;
         // Inside a paragraph, indented backticks are inline delimiters, not a fence.
@@ -943,13 +948,19 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      if (THEMATIC_BREAK_PATTERN.test(content)) {
+      if (
+        (firstChar === 45 || firstChar === 42 || firstChar === 95) &&
+        THEMATIC_BREAK_PATTERN.test(content)
+      ) {
         // A rule holds no inline text, so it is blanked like code and ends labels like a blank line.
         visit(line, start, true);
         paragraph = false;
         break;
       }
-      const footnote = FOOTNOTE_DEFINITION_PATTERN.exec(content);
+      const footnote =
+        firstChar === 91 && content.charCodeAt(1) === 94
+          ? FOOTNOTE_DEFINITION_PATTERN.exec(content)
+          : null;
       if (footnote) {
         containers.push(4);
         position += indent + footnote[0].length;
@@ -957,7 +968,13 @@ export function visitMarkdownLines(
         readIndent();
         continue;
       }
-      const item = LIST_MARKER_PATTERN.exec(content);
+      const item =
+        firstChar === 45 ||
+        firstChar === 43 ||
+        firstChar === 42 ||
+        (firstChar >= 48 && firstChar <= 57)
+          ? LIST_MARKER_PATTERN.exec(content)
+          : null;
       const emptyItem = item?.[0].length === content.length;
       // Only a non-empty item, numbered 1 if ordered, starts a list in the middle of a block.
       if (
@@ -985,7 +1002,10 @@ export function visitMarkdownLines(
         continue;
       }
       const heading =
-        ATX_HEADING_PATTERN.test(content) || (paragraph && SETEXT_UNDERLINE_PATTERN.test(content));
+        (firstChar === 35 && ATX_HEADING_PATTERN.test(content)) ||
+        (paragraph &&
+          (firstChar === 61 || firstChar === 45) &&
+          SETEXT_UNDERLINE_PATTERN.test(content));
       visit(
         line,
         start,
