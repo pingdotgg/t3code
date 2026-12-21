@@ -4042,7 +4042,12 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       (name) => originHead === `ref: refs/remotes/origin/${name}\n`,
     );
     if (defaultBranch === undefined || defaultBranch === refName) return null;
-    // Local defaults decide the base if the remote lookup still finds no origin.
+    // When Git cannot resolve origin/HEAD (a tag of that name makes it ambiguous), the resolver
+    // falls back to each default name, on origin and then locally, so all of them are inputs.
+    const defaultRefs = DEFAULT_BASE_BRANCH_CANDIDATES.flatMap((name) => [
+      `refs/remotes/origin/${name}`,
+      `refs/heads/${name}`,
+    ]);
     // rev-parse resolves `refs/remotes/origin/HEAD` by its DWIM rules too, and prints nothing
     // when one of these also exists, so their presence changes the base with the file unchanged.
     const ambiguousOriginHead = [
@@ -4050,20 +4055,18 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       "refs/remotes/refs/remotes/origin/HEAD",
       "refs/remotes/refs/remotes/origin/HEAD/HEAD",
     ];
-    const [targetExists, ...rest] = yield* Effect.all(
+    const [defaults, ambiguous] = yield* Effect.all(
       [
-        plainRefExists(`refs/remotes/origin/${defaultBranch}`),
-        ...DEFAULT_BASE_BRANCH_CANDIDATES.map((name) => plainRefExists(`refs/heads/${name}`)),
-        ...ambiguousOriginHead.map(plainRefExists),
+        Effect.forEach(defaultRefs, plainRefExists, { concurrency: "unbounded" }),
+        Effect.forEach(ambiguousOriginHead, plainRefExists, { concurrency: "unbounded" }),
       ],
       { concurrency: "unbounded" },
     );
-    const localDefaults = rest.slice(0, DEFAULT_BASE_BRANCH_CANDIDATES.length);
-    const ambiguous = rest.slice(DEFAULT_BASE_BRANCH_CANDIDATES.length);
+    const targetExists = defaults[defaultRefs.indexOf(`refs/remotes/origin/${defaultBranch}`)];
     return targetExists === true &&
-      !localDefaults.includes(null) &&
+      !defaults.includes(null) &&
       ambiguous.every((exists) => exists === false)
-      ? ["origin-head", defaultBranch, ...localDefaults.map(String)]
+      ? ["origin-head", defaultBranch, ...defaults.map(String)]
       : null;
   });
   const readBaseBranchInputsStamp = Effect.fn("GitVcsDriverCore.readBaseBranchInputsStamp")(

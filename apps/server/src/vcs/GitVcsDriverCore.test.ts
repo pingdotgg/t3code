@@ -1221,8 +1221,26 @@ it.effect("picks the same base after each change to its candidate refs", () =>
           // A branch named like origin/HEAD makes Git's lookup of it ambiguous.
           [[["branch", "refs/remotes/origin/HEAD"]], "origin/main", 0],
           [[["branch", "-D", "refs/remotes/origin/HEAD"]], "origin/master", 1],
+          // A tag named like origin/HEAD also makes it ambiguous, and T3 does not watch tags, so
+          // each tag change rides along with a default-branch change that must still be seen.
+          [
+            [
+              ["tag", "refs/remotes/origin/HEAD"],
+              ["update-ref", "-d", "refs/remotes/origin/main"],
+            ],
+            "main",
+            1,
+          ],
+          [[["update-ref", "refs/remotes/origin/main", "feature/x"]], "origin/main", 0],
           // A dangling origin/HEAD falls back to the default names.
-          [[["update-ref", "-d", "refs/remotes/origin/master"]], "origin/main", 0],
+          [
+            [
+              ["tag", "-d", "refs/remotes/origin/HEAD"],
+              ["update-ref", "-d", "refs/remotes/origin/master"],
+            ],
+            "origin/main",
+            0,
+          ],
           [
             [
               ["remote", "set-head", "origin", "main"],
