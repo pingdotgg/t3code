@@ -278,6 +278,8 @@ async function odfHtml(
       "svg:desc",
       "text:tracked-changes",
       "office:scripts",
+      // Writer shows a script field as a mark, never its code.
+      "text:script",
       "draw:object",
       "draw:object-ole",
       "text:table-of-content-source",
