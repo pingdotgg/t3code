@@ -27,6 +27,7 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
     "Check the logs.\n[!TIP] Keep this.",
   );
+  expect(readAloudText("> \\[!NOTE\\]\n> Check the logs.", true)).toBe("[!NOTE].\nCheck the logs.");
 });
 
 it("skips unreferenced footnotes without shifting the source of the following words", () => {
