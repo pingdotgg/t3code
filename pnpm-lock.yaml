@@ -643,7 +643,7 @@ importers:
     dependencies:
       '@clerk/expo':
         specifier: 4.18.8
-        version: 4.18.8(f3824595654b0f790445c44335cacd65)
+        version: 4.18.8(ebe2e5da06f7b18b5375aa5ac38f44b8)
       '@clerk/expo-native-components':
         specifier: 1.1.3
         version: 1.1.3(patch_hash=a9b5006674a044e9d5007b0100de6e6cb32a61589b6e564974afa759cca092df)(12503aa6a87574a36af5c410483c6fdb)
@@ -800,6 +800,9 @@ importers:
       expo-linking:
         specifier: ~58.0.17
         version: 58.0.17(a401faf132b2fb4e7c6444596cf5bc03)
+      expo-local-authentication:
+        specifier: ~58.0.3
+        version: 58.0.3(861052346dfdd1a6f487b21362f64eab)
       expo-network:
         specifier: 58.0.5
         version: 58.0.5(patch_hash=159c2d760d1cd5102e95df51c20600111e7a72096ef0daea8215d50cae48bd98)(12503aa6a87574a36af5c410483c6fdb)
@@ -11000,6 +11003,11 @@ packages:
       react: '*'
       react-native: '*'
 
+  expo-local-authentication@58.0.3:
+    resolution: {integrity: sha512-noeEnLGIjzawKsNF1mdzx6hUTihaD89AsiWdZGhZFfktwFU9P0dCEn9ed3D3E8WmEGNoejWnNUfImEB3HwIznQ==}
+    peerDependencies:
+      expo: '*'
+
   expo-manifests@58.0.1:
     resolution: {integrity: sha512-fVeJJ71Fj8FJgcAUggn6QIsm7CTxsXFgekLl4pEPHgON6fmcxog63FGO0sisQ3F6yUWFR4nn8iJmgBp1Exs7ew==}
     peerDependencies:
@@ -16510,7 +16518,7 @@ snapshots:
       - react-native-webview
       - react-native-worklets
 
-  '@clerk/expo@4.18.8(f3824595654b0f790445c44335cacd65)':
+  '@clerk/expo@4.18.8(ebe2e5da06f7b18b5375aa5ac38f44b8)':
     dependencies:
       '@clerk/clerk-js': 6.50.4(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       '@clerk/react': 6.22.1(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -16526,6 +16534,7 @@ snapshots:
       expo-auth-session: 58.0.19(a401faf132b2fb4e7c6444596cf5bc03)
       expo-constants: 58.0.16(295eb3a88785ced637964e88999aa005)
       expo-crypto: 58.0.8(861052346dfdd1a6f487b21362f64eab)
+      expo-local-authentication: 58.0.3(861052346dfdd1a6f487b21362f64eab)
       expo-secure-store: 58.0.3(861052346dfdd1a6f487b21362f64eab)
       expo-web-browser: 58.1.0(861052346dfdd1a6f487b21362f64eab)
       react-dom: 19.3.0(react@19.3.0)
@@ -23160,6 +23169,20 @@ snapshots:
       - react-native-worklets
       - supports-color
       - typescript
+
+  expo-local-authentication@58.0.3(861052346dfdd1a6f487b21362f64eab):
+    dependencies:
+      expo: 58.0.26(21442c6c0c06fd7f99a2e39b76bd3d1b)
+      invariant: 2.2.4
+    transitivePeerDependencies:
+      - '@babel/core'
+      - '@expo/dom-webview'
+      - '@expo/log-box'
+      - '@expo/metro-runtime'
+      - expo-widgets
+      - react-native
+      - react-native-webview
+      - react-native-worklets
 
   expo-manifests@58.0.1(861052346dfdd1a6f487b21362f64eab):
     dependencies:
