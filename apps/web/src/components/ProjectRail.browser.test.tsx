@@ -10,6 +10,7 @@ import {
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { ProjectRail as ProjectRailView } from "./ProjectRail";
+import { SharedTooltipProvider } from "./ui/shared-tooltip";
 
 function ProjectRail(
   props: Omit<Parameters<typeof ProjectRailView>[0], "visibleProjectKeys" | "onVisibilityChange">,
@@ -320,4 +321,40 @@ it("opens the project context menu on right-click", async () => {
   expect(onGroupContextMenu).toHaveBeenCalledTimes(1);
   expect(onGroupContextMenu.mock.calls[0]?.[0].group.displayName).toBe("Remote app");
   expect(onGroupContextMenu.mock.calls[0]?.[1]).toEqual({ x: 40, y: 120 });
+});
+
+it("shows offline tooltips and suppresses machine tooltip while the popover is open inside SharedTooltipProvider", async () => {
+  const entries = makeEntries({ onlineEnvironmentIds: new Set([localEnvironmentId]) });
+  await using screen = await render(
+    <SharedTooltipProvider>
+      <ProjectRail
+        entries={entries}
+        activityByProjectKey={new Map()}
+        selectionByProjectKey={new Map()}
+        allProjectsSelected
+        onOpenAllProjects={vi.fn()}
+        onOpenGroup={vi.fn()}
+        onGroupContextMenu={vi.fn()}
+        onAddProject={vi.fn()}
+      />
+    </SharedTooltipProvider>,
+  );
+
+  const offlineButton = screen.getByRole("button", { name: "Remote app · Build box · offline" });
+  await expect.element(offlineButton).toBeDisabled();
+  await userEvent.hover(offlineButton, { force: true });
+  await expect
+    .poll(() => document.querySelector('[data-slot="tooltip-popup"]')?.textContent ?? null, {
+      timeout: 2_000,
+    })
+    .toBe("Remote app · Build box · offline");
+
+  const machineButton = screen.getByRole("button", { name: "All projects on This Mac" });
+  await userEvent.click(machineButton);
+  await expect
+    .element(screen.getByRole("textbox", { name: "Search projects on This Mac" }))
+    .toBeVisible();
+  await expect.poll(() => document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
+  await userEvent.hover(machineButton);
+  expect(document.querySelector('[data-slot="tooltip-popup"]')).toBeNull();
 });

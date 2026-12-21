@@ -14,6 +14,7 @@ export function toggleSidebarProjectScope(
   keys: readonly string[],
   group: SidebarProjectSnapshot,
   environmentId?: EnvironmentId,
+  visibleEnvironmentIds?: ReadonlySet<EnvironmentId>,
 ): string[] {
   const otherProjects = keys.filter((key) => logicalSidebarProjectKey(key) !== group.projectKey);
   if (environmentId === undefined) {
@@ -23,7 +24,13 @@ export function toggleSidebarProjectScope(
   if (keys.includes(group.projectKey)) {
     const remainingMachines = new Set(
       group.memberProjects
-        .filter((member) => member.archivedAt == null && member.environmentId !== environmentId)
+        .filter(
+          (member) =>
+            member.archivedAt == null &&
+            member.environmentId !== environmentId &&
+            (visibleEnvironmentIds === undefined ||
+              visibleEnvironmentIds.has(member.environmentId)),
+        )
         .map((member) => machineScopedProjectKey(group.projectKey, member.environmentId)),
     );
     return [...otherProjects, ...remainingMachines];

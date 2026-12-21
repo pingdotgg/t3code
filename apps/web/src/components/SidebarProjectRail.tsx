@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/models";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
-import { sortThreads } from "@t3tools/client-runtime/state/thread-sort";
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
@@ -32,6 +31,7 @@ import {
   buildProjectRailEntries,
   buildProjectRailSelection,
   resolveAdjacentProjectKey,
+  selectRailTargetThread,
   type ProjectRailDirection,
   type ProjectRailEntry,
 } from "./ProjectRail.logic";
@@ -40,7 +40,7 @@ export interface SidebarProjectRailProps {
   readonly scopeGroups: readonly SidebarProjectSnapshot[];
   readonly primaryEnvironmentId: EnvironmentId | null;
   readonly connectedEnvironmentIds: readonly EnvironmentId[];
-  readonly excludedEnvironmentIds: ReadonlySet<EnvironmentId>;
+  readonly excludedEnvironmentIds: readonly EnvironmentId[];
   readonly environmentLabelById: ReadonlyMap<EnvironmentId, string>;
   readonly environmentMachineById: ReadonlyMap<EnvironmentId, EnvironmentMachineKind>;
   readonly threads: readonly EnvironmentThreadShell[];
@@ -52,8 +52,14 @@ export interface SidebarProjectRailProps {
   } | null;
   readonly routeThreadRef: ScopedThreadRef | null;
   readonly chosenProjectScopeKeys: readonly string[];
+  readonly isMobile: boolean;
+  readonly setOpenMobile: (open: boolean) => void;
   readonly setProjectScopeKeys: (keys: readonly string[]) => void;
-  readonly toggleProjectScopeKey: (key: string, environmentId?: EnvironmentId) => void;
+  readonly toggleProjectScopeKey: (
+    key: string,
+    environmentId?: EnvironmentId,
+    visibleEnvironmentIds?: ReadonlySet<EnvironmentId>,
+  ) => void;
   readonly startThreadInProjectFolder: (group: SidebarProjectSnapshot) => void;
   readonly onGroupContextMenu: (
     entry: ProjectRailEntry<SidebarProjectSnapshot>,
@@ -82,9 +88,13 @@ function resolveRouteProjectKey(
 function openRailProjectGroup(input: {
   readonly entry: ProjectRailEntry<SidebarProjectSnapshot>;
   readonly additive: boolean;
+  readonly railEntries: readonly ProjectRailEntry<SidebarProjectSnapshot>[];
+  readonly railThreads: readonly EnvironmentThreadShell[];
   readonly chosenProjectScopeKeys: readonly string[];
+  readonly isMobile: boolean;
+  readonly setOpenMobile: (open: boolean) => void;
   readonly setProjectScopeKeys: (keys: readonly string[]) => void;
-  readonly toggleProjectScopeKey: (key: string, environmentId?: EnvironmentId) => void;
+  readonly toggleProjectScopeKey: SidebarProjectRailProps["toggleProjectScopeKey"];
   readonly routeDraftThread: SidebarProjectRailProps["routeDraftThread"];
   readonly routeThreadRef: ScopedThreadRef | null;
   readonly threads: readonly EnvironmentThreadShell[];
@@ -96,7 +106,12 @@ function openRailProjectGroup(input: {
   const group = entry.group;
   const scopeKey = entry.key;
   if (additive) {
-    input.toggleProjectScopeKey(group.projectKey, entry.environmentId);
+    const visibleEnvironmentIds = new Set(
+      input.railEntries
+        .filter((candidate) => candidate.group.projectKey === group.projectKey)
+        .map((candidate) => candidate.environmentId),
+    );
+    input.toggleProjectScopeKey(group.projectKey, entry.environmentId, visibleEnvironmentIds);
     return;
   }
   if (!(
@@ -116,16 +131,12 @@ function openRailProjectGroup(input: {
   );
   // Rescoping must not yank the main view when it already shows this project.
   if (routeProjectKey !== null && memberProjectKeys.has(routeProjectKey)) return;
-  const latestThread =
-    sortThreads(
-      input.threads.filter(
-        (thread) =>
-          thread.archivedAt === null &&
-          thread.deletedAt === null &&
-          memberProjectKeys.has(`${thread.environmentId}:${thread.projectId}`),
-      ),
-      input.sidebarThreadSortOrder,
-    )[0] ?? null;
+  const latestThread = selectRailTargetThread({
+    memberProjectRefs: group.memberProjectRefs,
+    visibleThreads: input.railThreads,
+    sortOrder: input.sidebarThreadSortOrder,
+  });
+  if (input.isMobile) input.setOpenMobile(false);
   if (latestThread) {
     void input.router.navigate({
       to: "/$environmentId/$threadId",
@@ -168,11 +179,12 @@ export function navigateAdjacentRailProject(
     environmentLabelById: input.environmentLabelById,
     sessionProjectRefs: [...railThreads, ...railDraftSessions],
   });
+  const excludedSet = new Set(input.excludedEnvironmentIds);
   const rawSnapshotEnvironmentIds = appAtomRegistry.get(projectSnapshotEnvironmentIdsAtom);
   const snapshotEnvironmentIds =
-    input.excludedEnvironmentIds.size === 0
+    excludedSet.size === 0
       ? rawSnapshotEnvironmentIds
-      : rawSnapshotEnvironmentIds.filter((id) => !input.excludedEnvironmentIds.has(id));
+      : rawSnapshotEnvironmentIds.filter((id) => !excludedSet.has(id));
   const effectiveRailPreferences = reconcileProjectRailVisibility(
     useProjectRailStore.getState().byEnvironment,
     railEntries.map((entry) => entry.group),
@@ -217,7 +229,11 @@ export function navigateAdjacentRailProject(
   openRailProjectGroup({
     entry: targetEntry,
     additive: false,
+    railEntries,
+    railThreads,
     chosenProjectScopeKeys: input.chosenProjectScopeKeys,
+    isMobile: input.isMobile,
+    setOpenMobile: input.setOpenMobile,
     setProjectScopeKeys: input.setProjectScopeKeys,
     toggleProjectScopeKey: input.toggleProjectScopeKey,
     routeDraftThread: input.routeDraftThread,
@@ -232,14 +248,12 @@ export function navigateAdjacentRailProject(
 
 /**
  * Owns rail visibility and draft subscriptions so toggling projects in the rail
- * popover never re-renders `Sidebar` or its thread rows.
+ * popover never re-renders `Sidebar` or its thread rows. All read hooks sit at
+ * the top before derivations so React Compiler memoizes every derived structure.
  */
 export const SidebarProjectRail = memo(function SidebarProjectRail(input: SidebarProjectRailProps) {
   const router = useRouter();
   const sidebarThreadSortOrder = useClientSettings((settings) => settings.sidebarThreadSortOrder);
-  const railThreads = filterVisibleThreadListThreads(input.threads, {
-    delegatedUnderParent: input.delegatedUnderParent,
-  });
   const railDraftSessions = useComposerDraftStore(
     useShallow((store) =>
       Object.entries(store.draftThreadsByThreadKey)
@@ -252,6 +266,12 @@ export const SidebarProjectRail = memo(function SidebarProjectRail(input: Sideba
         .map(([, session]) => session),
     ),
   );
+  const railPreferences = useProjectRailStore((state) => state.byEnvironment);
+  const rawSnapshotEnvironmentIds = useAtomValue(projectSnapshotEnvironmentIdsAtom);
+
+  const railThreads = filterVisibleThreadListThreads(input.threads, {
+    delegatedUnderParent: input.delegatedUnderParent,
+  });
   const railEntries = buildProjectRailEntries({
     groups: input.scopeGroups,
     primaryEnvironmentId: input.primaryEnvironmentId,
@@ -259,13 +279,12 @@ export const SidebarProjectRail = memo(function SidebarProjectRail(input: Sideba
     environmentLabelById: input.environmentLabelById,
     sessionProjectRefs: [...railThreads, ...railDraftSessions],
   });
-  const railPreferences = useProjectRailStore((state) => state.byEnvironment);
   const railGroups = railEntries.map((entry) => entry.group);
-  const rawSnapshotEnvironmentIds = useAtomValue(projectSnapshotEnvironmentIdsAtom);
+  const excludedSet = new Set(input.excludedEnvironmentIds);
   const snapshotEnvironmentIds =
-    input.excludedEnvironmentIds.size === 0
+    excludedSet.size === 0
       ? rawSnapshotEnvironmentIds
-      : rawSnapshotEnvironmentIds.filter((id) => !input.excludedEnvironmentIds.has(id));
+      : rawSnapshotEnvironmentIds.filter((id) => !excludedSet.has(id));
   const effectiveRailPreferences = reconcileProjectRailVisibility(
     railPreferences,
     railGroups,
@@ -279,18 +298,6 @@ export const SidebarProjectRail = memo(function SidebarProjectRail(input: Sideba
         ),
       )
       .map((entry) => entry.key),
-  );
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist first-seen project visibility as environment snapshots arrive.
-  useEffect(() => {
-    useProjectRailStore.getState().reconcile(railGroups, snapshotEnvironmentIds);
-  }, [railGroups, snapshotEnvironmentIds]);
-  const setRailGroupsVisible = useStableCallback(
-    (entries: Readonly<typeof railEntries>, visible: boolean) => {
-      useProjectRailStore.getState().setVisible(
-        entries.flatMap((entry) => entry.group.memberProjectRefs),
-        visible,
-      );
-    },
   );
   // The dot speaks for rows the sidebar actually lists; threads shown under a
   // parent (subagents, delegated children) stay out of the count.
@@ -306,12 +313,30 @@ export const SidebarProjectRail = memo(function SidebarProjectRail(input: Sideba
     selectedProjectKeys: input.chosenProjectScopeKeys,
     entries: railEntries,
   });
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Persist first-seen project visibility as environment snapshots arrive.
+  useEffect(() => {
+    useProjectRailStore.getState().reconcile(railGroups, snapshotEnvironmentIds);
+  }, [railGroups, snapshotEnvironmentIds]);
+
+  const setRailGroupsVisible = useStableCallback(
+    (entries: Readonly<typeof railEntries>, visible: boolean) => {
+      useProjectRailStore.getState().setVisible(
+        entries.flatMap((entry) => entry.group.memberProjectRefs),
+        visible,
+      );
+    },
+  );
   const handleOpenGroup = useStableCallback(
     (entry: ProjectRailEntry<SidebarProjectSnapshot>, additive: boolean) => {
       openRailProjectGroup({
         entry,
         additive,
+        railEntries,
+        railThreads,
         chosenProjectScopeKeys: input.chosenProjectScopeKeys,
+        isMobile: input.isMobile,
+        setOpenMobile: input.setOpenMobile,
         setProjectScopeKeys: input.setProjectScopeKeys,
         toggleProjectScopeKey: input.toggleProjectScopeKey,
         routeDraftThread: input.routeDraftThread,

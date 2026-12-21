@@ -127,6 +127,14 @@ export const projectEnvironment = {
         rawProjectEnvironment.createFromThread.run(registry, target),
       ),
   },
+  openScratch: {
+    ...rawProjectEnvironment.openScratch,
+    run: (...[registry, target]: Parameters<typeof rawProjectEnvironment.openScratch.run>) =>
+      tapProjectRailVisibility(
+        (project) => ({ environmentId: project.environmentId, projectId: project.id }),
+        rawProjectEnvironment.openScratch.run(registry, target),
+      ),
+  },
 };
 export const projectContentSearch = createEnvironmentRpcQueryAtomFamily(connectionAtomRuntime, {
   label: "environment-data:projects:search-contents",

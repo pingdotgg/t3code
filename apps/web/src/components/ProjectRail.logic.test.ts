@@ -14,6 +14,7 @@ import {
   buildProjectRailEntries,
   buildProjectRailSelection,
   resolveAdjacentProjectKey,
+  selectRailTargetThread,
   type ProjectRailThreadInput,
 } from "./ProjectRail.logic";
 
@@ -460,6 +461,73 @@ describe("resolveAdjacentProjectKey", () => {
     ).toBe("c");
     expect(
       resolveAdjacentProjectKey({ projectKeys: [], currentProjectKey: null, direction: "next" }),
+    ).toBeNull();
+  });
+});
+
+describe("selectRailTargetThread", () => {
+  const now = "2026-06-01T12:00:00.000Z";
+  const makeNavigableThread = (
+    id: string,
+    overrides: Partial<Parameters<typeof selectRailTargetThread>[0]["visibleThreads"][number]> = {},
+  ) => ({
+    id,
+    environmentId: localEnvironmentId,
+    projectId: ProjectId.make("project-a"),
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    snoozedUntil: null,
+    hasPendingApprovals: false,
+    hasPendingUserInput: false,
+    createdAt: "2026-06-01T08:00:00.000Z",
+    updatedAt: "2026-06-01T09:00:00.000Z",
+    ...overrides,
+  });
+
+  it("picks the newest active visible thread and skips settled, snoozed, archived, and other-machine threads", () => {
+    const active = makeNavigableThread("active", { updatedAt: "2026-06-01T10:00:00.000Z" });
+    const settled = makeNavigableThread("settled", {
+      updatedAt: "2026-06-01T11:30:00.000Z",
+      settledOverride: "settled",
+    });
+    const snoozed = makeNavigableThread("snoozed", {
+      updatedAt: "2026-06-01T11:45:00.000Z",
+      snoozedUntil: "2026-06-02T00:00:00.000Z",
+    });
+    const remote = makeNavigableThread("remote", {
+      environmentId: remoteAEnvironmentId,
+      updatedAt: "2026-06-01T11:50:00.000Z",
+    });
+    const archived = makeNavigableThread("archived", {
+      updatedAt: "2026-06-01T11:55:00.000Z",
+      archivedAt: "2026-06-01T11:55:00.000Z",
+    });
+
+    const chosen = selectRailTargetThread({
+      memberProjectRefs: [
+        { environmentId: localEnvironmentId, projectId: ProjectId.make("project-a") },
+      ],
+      visibleThreads: [settled, snoozed, remote, archived, active],
+      sortOrder: "updated_at",
+      now,
+    });
+    expect(chosen?.id).toBe("active");
+  });
+
+  it("returns null when only settled or snoozed threads exist so the rail starts a new thread", () => {
+    const settled = makeNavigableThread("settled", { settledOverride: "settled" });
+    const snoozed = makeNavigableThread("snoozed", { snoozedUntil: "2026-06-02T00:00:00.000Z" });
+
+    expect(
+      selectRailTargetThread({
+        memberProjectRefs: [
+          { environmentId: localEnvironmentId, projectId: ProjectId.make("project-a") },
+        ],
+        visibleThreads: [settled, snoozed],
+        sortOrder: "updated_at",
+        now,
+      }),
     ).toBeNull();
   });
 });

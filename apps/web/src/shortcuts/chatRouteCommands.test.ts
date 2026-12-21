@@ -13,7 +13,10 @@ import { useUiStateStore } from "../uiStateStore";
 import { Atom } from "effect/reactivity";
 import type { Project } from "../types";
 import { buildSidebarProjectSnapshots } from "../sidebarProjectGrouping";
-import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
+import {
+  machineScopedProjectKey,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";
 
@@ -123,6 +126,35 @@ describe("new thread commands", () => {
     expect(handleNewThread).toHaveBeenLastCalledWith({
       environmentId: "studio",
       projectId: "remote",
+    });
+
+    // Machine-scoped rail selection on a shared repository targets only that machine.
+    const sharedIdentity = {
+      canonicalKey: "github.com/org/shared",
+      displayName: "org/shared",
+    } as Project["repositoryIdentity"];
+    const localShared = { ...project("shared-local"), repositoryIdentity: sharedIdentity };
+    const remoteShared = {
+      ...project("shared-remote"),
+      environmentId: EnvironmentId.make("studio"),
+      repositoryIdentity: sharedIdentity,
+    };
+    _projects.mockReturnValue([localShared, remoteShared]);
+    const sharedKey = buildSidebarProjectSnapshots({
+      projects: [localShared, remoteShared],
+      groupScratchProjects: true,
+      settings: selectProjectGroupingSettings(DEFAULT_CLIENT_SETTINGS),
+      primaryEnvironmentId: EnvironmentId.make("local"),
+      resolveEnvironmentLabel: () => null,
+    })[0]!.projectKey;
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [machineScopedProjectKey(sharedKey, EnvironmentId.make("studio"))],
+      sidebarExcludedEnvironmentIds: [],
+    });
+    start();
+    expect(handleNewThread).toHaveBeenLastCalledWith({
+      environmentId: "studio",
+      projectId: "shared-remote",
     });
   });
 });

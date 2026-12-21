@@ -95,6 +95,10 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
   );
   const moreLabel = gt`All projects on ${{ environmentLabel }}`;
   const machineTooltip = `${environmentLabel} · ${gt`Show/hide projects`}${offline ? gt` · offline` : ""}`;
+  const machineTooltipLabel =
+    machineTooltip +
+    (hidden.length ? gt` · ${{ count: hidden.length }} hidden` : "") +
+    (hiddenSelected.length ? gt` · ${{ count: hiddenSelected.length }} selected` : "");
   const filtered = entries.filter((entry) =>
     `${entry.group.displayName} ${entry.group.workspaceRoot}`
       .toLowerCase()
@@ -119,13 +123,8 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
       >
         <SharedTooltipTrigger
           side="right"
-          label={
-            <>
-              {machineTooltip}
-              {hidden.length ? gt` · ${{ count: hidden.length }} hidden` : ""}
-              {hiddenSelected.length ? gt` · ${{ count: hiddenSelected.length }} selected` : ""}
-            </>
-          }
+          disabled={open}
+          label={machineTooltipLabel}
           render={
             <PopoverTrigger
               render={
@@ -272,6 +271,44 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
             : (input.activityByProjectKey.get(entry.key) ?? null);
           const selection = input.selectionByProjectKey.get(entry.key);
           const tooltipLabel = railTooltip(entry, activity, resolve);
+          const buttonClassName = cn(
+            "relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors hover:bg-sidebar-row-hover focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent",
+            selection === "single" && "ring-2 ring-primary",
+            selection === "multi" && "ring-2 ring-info",
+          );
+          const iconContent = (
+            <>
+              <ProjectFavicon
+                project={entry.group}
+                fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
+                className="size-5"
+              />
+              <span className="absolute -right-0.5 -bottom-0.5">
+                <ActivityDot activity={activity} />
+              </span>
+            </>
+          );
+          if (entry.offline) {
+            return (
+              <SharedTooltipTrigger
+                key={entry.group.projectKey}
+                side="right"
+                disabled={false}
+                label={tooltipLabel}
+                render={<span className="inline-flex" />}
+              >
+                <button
+                  type="button"
+                  aria-label={tooltipLabel}
+                  aria-pressed={selection !== undefined}
+                  disabled
+                  className={buttonClassName}
+                >
+                  {iconContent}
+                </button>
+              </SharedTooltipTrigger>
+            );
+          }
           return (
             <SharedTooltipTrigger
               key={entry.group.projectKey}
@@ -282,7 +319,6 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
                   type="button"
                   aria-label={tooltipLabel}
                   aria-pressed={selection !== undefined}
-                  disabled={entry.offline}
                   onClick={(event) =>
                     input.onOpenGroup(entry, event.shiftKey || event.metaKey || event.ctrlKey)
                   }
@@ -290,22 +326,11 @@ function ProjectRailMachine({ entries, ...input }: ProjectRailProps) {
                     event.preventDefault();
                     input.onGroupContextMenu(entry, { x: event.clientX, y: event.clientY });
                   }}
-                  className={cn(
-                    "relative flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-xl transition-colors hover:bg-sidebar-row-hover focus-visible:outline-2 focus-visible:outline-ring disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent",
-                    selection === "single" && "ring-2 ring-primary",
-                    selection === "multi" && "ring-2 ring-info",
-                  )}
+                  className={buttonClassName}
                 />
               }
             >
-              <ProjectFavicon
-                project={entry.group}
-                fallbackProjects={groupIconFallbacks(entry.group.memberProjects, entry.group)}
-                className="size-5"
-              />
-              <span className="absolute -right-0.5 -bottom-0.5">
-                <ActivityDot activity={activity} />
-              </span>
+              {iconContent}
             </SharedTooltipTrigger>
           );
         })}

@@ -151,6 +151,15 @@ it("toggles a machine covered by a repository filter and preserves other project
   ]);
   expect(toggleSidebarProjectScope(["other", local, remote], group)).toEqual(["other"]);
   expect(logicalSidebarProjectKey(local)).toBe(group.projectKey);
+  // Expanding a logical scratch filter ignores machines not shown in the rail.
+  expect(
+    toggleSidebarProjectScope(
+      [group.projectKey],
+      group,
+      localEnvironmentId,
+      new Set([localEnvironmentId]),
+    ),
+  ).toEqual([]);
 });
 
 describe("resolveSidebarProjectScope and environment filter with machine-scoped keys", () => {

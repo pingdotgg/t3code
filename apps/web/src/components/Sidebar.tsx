@@ -1148,9 +1148,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const [searchHighlightKey, setSearchHighlightKey] = useState<string | null>(null);
   const [scrollActiveSearchResult, setScrollActiveSearchResult] = useState(true);
   const [isKeyboardSearchHighlight, setIsKeyboardSearchHighlight] = useState(false);
-  const connectedEnvironmentIds = useConnectedEnvironmentIds().filter(
-    (id) => !excludedEnvironmentIds.has(id),
-  );
+  const rawConnectedEnvironmentIds = useConnectedEnvironmentIds();
+  const connectedEnvironmentIds =
+    excludedIds.length === 0
+      ? rawConnectedEnvironmentIds
+      : rawConnectedEnvironmentIds.filter((id) => !excludedEnvironmentIds.has(id));
   const queuePendingFileDrop = useSidebarPendingFileDropStore((s) => s.queuePendingFileDrop);
   const clearPendingFileDrop = useSidebarPendingFileDropStore((s) => s.clearPendingFileDrop);
   const [renamingThreadRef, setRenamingThreadRef] = useState<ScopedThreadRef | null>(null);
@@ -1306,25 +1308,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       sidebarProjectScopeKeys: [...keys],
     });
   });
-  const toggleProjectScopeKey = useStableCallback((key: string, environmentId?: EnvironmentId) => {
-    const group = projectGroups.find((candidate) => candidate.projectKey === key);
-    if (group) {
-      setProjectScopeKeys(toggleSidebarProjectScope(projectScopeKeys, group, environmentId));
-      return;
-    }
-    setProjectScopeKeys(
-      projectScopeKeys.includes(key)
-        ? persistedProjectScopeKeys.filter(
-            (candidate) =>
-              resolveSidebarProjectScopeKey({
-                groups: projectGroups,
-                key: candidate,
-                settings: projectGroupingSettings,
-              }) !== key,
-          )
-        : [...persistedProjectScopeKeys, key],
-    );
-  });
+  const toggleProjectScopeKey = useStableCallback(
+    (
+      key: string,
+      environmentId?: EnvironmentId,
+      visibleEnvironmentIds?: ReadonlySet<EnvironmentId>,
+    ) => {
+      const group = projectGroups.find((candidate) => candidate.projectKey === key);
+      if (group) {
+        setProjectScopeKeys(
+          toggleSidebarProjectScope(projectScopeKeys, group, environmentId, visibleEnvironmentIds),
+        );
+        return;
+      }
+      setProjectScopeKeys(
+        projectScopeKeys.includes(key)
+          ? persistedProjectScopeKeys.filter(
+              (candidate) =>
+                resolveSidebarProjectScopeKey({
+                  groups: projectGroups,
+                  key: candidate,
+                  settings: projectGroupingSettings,
+                }) !== key,
+            )
+          : [...persistedProjectScopeKeys, key],
+      );
+    },
+  );
   // The widened scope outlives the reveal, so it is written back to the persisted
   // scope. Route changes arrive from history, links and the palette, and only this
   // component holds the project groups that decide a widening, so no single
@@ -1488,7 +1498,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       scopeGroups,
       primaryEnvironmentId,
       connectedEnvironmentIds,
-      excludedEnvironmentIds,
+      excludedEnvironmentIds: excludedIds,
       environmentLabelById,
       threads,
       delegatedUnderParent,
@@ -1496,6 +1506,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       routeDraftThread,
       routeThreadRef,
       chosenProjectScopeKeys,
+      isMobile,
+      setOpenMobile,
       setProjectScopeKeys,
       toggleProjectScopeKey,
       startThreadInProjectFolder,
@@ -2453,8 +2465,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       };
     }
     dragCarriedRef.current = carried;
-    const firstShelf = list?.querySelector(
-      '[data-testid="sidebar-working-header"], [data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]',
+    const spacingAnchor = list?.querySelector(
+      projectFolders !== null && projectFolders.length > 0
+        ? '[data-testid="sidebar-working-header"], [data-testid="sidebar-snoozed-header"], [data-testid="sidebar-settled-header"]'
+        : '[data-testid="sidebar-pinned-divider"]',
     );
     const scale = labelHeight / SIDEBAR_DRAG_LABEL_HEIGHT;
     // Match the sorting strategy's measured card height and fallback when the list has only slim rows.
@@ -2486,7 +2500,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         2 * labelHeight +
         hints * (36 * scale + 1) +
         cardGrowth -
-        (firstShelf ? Number.parseFloat(getComputedStyle(firstShelf).marginTop) : 0) -
+        (spacingAnchor ? Number.parseFloat(getComputedStyle(spacingAnchor).marginTop) : 0) -
         (viewport && dragScrollRef.current
           ? Math.max(
               0,
@@ -3804,7 +3818,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             scopeGroups={scopeGroups}
             primaryEnvironmentId={primaryEnvironmentId}
             connectedEnvironmentIds={connectedEnvironmentIds}
-            excludedEnvironmentIds={excludedEnvironmentIds}
+            excludedEnvironmentIds={excludedIds}
             environmentLabelById={environmentLabelById}
             environmentMachineById={environmentMachineById}
             threads={threads}
@@ -3813,6 +3827,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
             routeDraftThread={routeDraftThread}
             routeThreadRef={routeThreadRef}
             chosenProjectScopeKeys={chosenProjectScopeKeys}
+            isMobile={isMobile}
+            setOpenMobile={setOpenMobile}
             setProjectScopeKeys={setProjectScopeKeys}
             toggleProjectScopeKey={toggleProjectScopeKey}
             startThreadInProjectFolder={startThreadInProjectFolder}
@@ -4453,6 +4469,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               label={gt({ context: "sidebar section" })`Active`}
                               visible={from !== null}
                               isDropTarget={dragTargetSection === "active"}
+                              anchorBottom={!hasProjectFolders}
                             />,
                           );
                           break;
@@ -4479,6 +4496,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="working-shelf-header"
                               marker="working-header"
+                              className={cn(hasProjectFolders && "mt-auto")}
                               label={gt({ context: "sidebar section" })`Working`}
                               count={workingThreads.length}
                               toggle={{
@@ -4493,6 +4511,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="snoozed-shelf-header"
                               marker="snoozed-header"
+                              className={cn(
+                                hasProjectFolders && workingThreads.length === 0 && "mt-auto",
+                              )}
                               label={gt({ context: "sidebar section" })`Snoozed`}
                               count={snoozedThreads.length}
                               toggle={{
@@ -4507,6 +4528,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionHeader
                               key="settled-shelf-header"
                               marker="settled-header"
+                              className={cn(
+                                hasProjectFolders &&
+                                  workingThreads.length + snoozedThreads.length === 0 &&
+                                  "mt-auto",
+                              )}
                               label={gt({ context: "sidebar section" })`Settled`}
                               count={settledCount}
                               dragging={from !== null}

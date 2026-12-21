@@ -1611,4 +1611,32 @@ describe("sidebar pinned and unpinned thread layout", () => {
     expect(pinnedDivider.className).toContain("mt-auto");
     expect(settledHeader.className).not.toContain("mt-auto");
   });
+
+  it("keeps project folders at the top in boring sidebar mode", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+
+    const activeProject = project("demo");
+    const active = threadShell(activeProject.id, 1);
+    const settled = {
+      ...threadShell(activeProject.id, 2),
+      settledAt: "2026-01-01T00:00:00.000Z",
+    };
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([active, settled]);
+    vi.mocked(useThreadRouteTarget).mockReturnValue(null);
+
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+
+    const pinnedDivider = await screen.getByTestId("sidebar-pinned-divider").element();
+    const settledHeader = await screen.getByTestId("sidebar-settled-header").element();
+    expect(pinnedDivider.className).not.toContain("mt-auto");
+    expect(settledHeader.className).toContain("mt-auto");
+  });
 });
