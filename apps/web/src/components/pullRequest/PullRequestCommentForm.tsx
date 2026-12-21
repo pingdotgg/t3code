@@ -1,4 +1,5 @@
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { useAtomCommand } from "~/state/use-atom-command";
 import type { EnvironmentId, PullRequestDetailView, PullRequestRef } from "@t3tools/contracts";
 import { SendIcon } from "lucide-react";
@@ -77,16 +78,11 @@ export function PullRequestCommentForm({
     reportFailure: false,
   });
   const inlineConfirm = useInlineActionConfirm(reviewKey);
-  const followUpAction =
-    detail.state === "open" &&
-    detail.capabilities.actions.includes("close") &&
-    detail.viewerPermissions.actions.includes("close")
-      ? ("close" as const)
-      : detail.state === "closed" &&
-          detail.capabilities.actions.includes("reopen") &&
-          detail.viewerPermissions.actions.includes("reopen")
-        ? ("reopen" as const)
-        : null;
+  const followUpAction = canPerformPullRequestAction(detail, "close")
+    ? ("close" as const)
+    : canPerformPullRequestAction(detail, "reopen")
+      ? ("reopen" as const)
+      : null;
 
   const submit = async (action: "comment" | "close" | "reopen", text: string) => {
     const trimmed = trimCommentBody(text);

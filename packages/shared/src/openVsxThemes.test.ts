@@ -297,6 +297,14 @@ describe("Open VSX themes", () => {
     );
 
     const themes = await importOpenVsxThemeExtension(extension);
+    const webCrypto = globalThis.crypto;
+    vi.stubGlobal("crypto", {});
+    try {
+      checksum = checksum.toUpperCase();
+      expect(await importOpenVsxThemeExtension(extension)).toEqual(themes);
+    } finally {
+      vi.stubGlobal("crypto", webCrypto);
+    }
 
     expect(themes).toHaveLength(2);
     expect(new Set(themes.map((theme) => theme.id)).size).toBe(2);
@@ -321,7 +329,21 @@ describe("Open VSX themes", () => {
     expect(themeColorToHex(paired.colors.searchMatchBackground)).toBe("#bbddff");
     expect(themeColorToHex(paired.colors.searchMatchForeground)).toBe("#112233");
     const solo = themes.find((theme) => theme.id !== paired.id)!;
+    expect(solo.label).toBe("Demo 2");
     expect(themeColorToHex(solo.colors.input)).toBe("#334155");
+
+    packagedManifest.contributes.themes.push({
+      label: "Demo 2",
+      uiTheme: "vs-dark",
+      path: "./themes/demo.json",
+    });
+    await rebuildPackage();
+    const numberedThemes = await importOpenVsxThemeExtension(extension);
+    expect(numberedThemes.map((theme) => theme.label)).toEqual(["Demo", "Demo 3", "Demo 2"]);
+    expect(numberedThemes.slice(0, 2).map((theme) => theme.id)).toEqual(
+      themes.map((theme) => theme.id),
+    );
+    packagedManifest.contributes.themes.pop();
 
     packagedManifest.contributes.themes[0]!.label = "Renamed Dark";
     packagedManifest.contributes.themes[1]!.label = "Renamed Light";
