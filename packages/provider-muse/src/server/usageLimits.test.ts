@@ -1,7 +1,11 @@
 import { describe, expect, it } from "@effect/vitest";
 
 import type { MuseSubscriptionUsage } from "./protocol.ts";
-import { isMuseUsageLimitFailure, museUsageLimitResetAt } from "./usageLimits.ts";
+import {
+  isMuseUsageLimitFailure,
+  museUsageLimitResetAt,
+  museUsageToLimits,
+} from "./usageLimits.ts";
 
 const usage = {
   observedAtMs: 1791447762610,
@@ -33,5 +37,13 @@ describe("Muse usage limit failures", () => {
     expect(museUsageLimitResetAt(sessionOut, nowMs)).toBe("2026-10-08T13:19:17.000Z");
     const bothOut = { ...sessionOut, weekly: { ...usage.weekly, usedPercent: 100 } };
     expect(museUsageLimitResetAt(bothOut, nowMs)).toBe("2026-10-12T00:00:00.000Z");
+  });
+});
+
+describe("Muse usage as Limits", () => {
+  it("does not show the subscription tier id as the account label", () => {
+    // MSP documents SubscriptionUsage.tier as "the provider's subscription tier id, verbatim".
+    const report = museUsageToLimits({ ...usage, tier: "12345678901234567" });
+    expect(report.authLabel).toBeUndefined();
   });
 });
