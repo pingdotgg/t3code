@@ -25,6 +25,7 @@ import * as ServerConfig from "../config.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import type * as ServerSettings from "../serverSettings.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
@@ -84,6 +85,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   } as const;
 
   const setupCalls: Array<ProjectSetupScriptRunner.ProjectSetupScriptRunnerInput> = [];
+  const rescans: Array<string> = [];
   const base = McpToolkitSupport.makeMcpTestBaseLayer({
     prefix: "t3-launch-test-",
     name: "thread-launch",
@@ -92,6 +94,15 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     ...(options.serverSettings === undefined ? {} : { settings: options.serverSettings }),
   });
   const overrides = Layer.mergeAll(
+    Layer.effect(
+      ProviderRegistry.ProviderRegistry,
+      Effect.map(ProviderRegistry.ProviderRegistry, (service) =>
+        ProviderRegistry.ProviderRegistry.of({
+          ...service,
+          rescanWorkspace: (cwd) => Effect.sync(() => void rescans.push(cwd)),
+        }),
+      ),
+    ),
     Layer.effect(
       ProjectService.ProjectService,
       Effect.map(ProjectService.ProjectService, (service) =>
@@ -145,6 +156,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
   const layerLaunch = Layer.fresh(ThreadLaunch.layer).pipe(Layer.provideMerge(overrides));
   return {
     setupCalls,
+    rescans,
     layer: Layer.merge(layerLaunch, EffectOutbox.layer.pipe(Layer.provide(overrides))),
   };
 };
@@ -669,6 +681,48 @@ it.live(
         }).pipe(Effect.provide(fixture.layer));
       }),
     ),
+);
+
+it.live("rescans skills a setup script links into an existing worktree", () =>
+  withGitRepo("launch-existing-rescan-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const worktreePath = `${tmp}/wt`;
+      yield* git.execute({
+        operation: "launch-test",
+        cwd: repo,
+        args: ["worktree", "add", "-b", "t3/existing", worktreePath],
+      });
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        runSetup: (input) =>
+          Effect.succeed({
+            status: "started" as const,
+            scriptId: "setup",
+            scriptName: "Setup",
+            scriptCommand: "ln -s ../../skill-src/demo .agents/skills/demo",
+            terminalId: "setup-terminal",
+            cwd: input.worktreePath,
+            async: false,
+            ...(input.observeCompletion
+              ? { completion: Effect.succeed({ exitCode: 0, durationMs: 1 }) }
+              : {}),
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const launched = yield* launches.launch(
+          launchInput({
+            command: "launch:existing-rescan",
+            message: "Start",
+            workspace: { type: "existing_worktree", worktreePath, branch: "t3/existing" },
+          }),
+        );
+        yield* preparationSettled(launched.threadId);
+        assert.lengthOf(fixture.setupCalls, 1);
+        assert.deepStrictEqual(fixture.rescans, [worktreePath]);
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );
 
 const launchInExistingTaskFolder = <E>(
