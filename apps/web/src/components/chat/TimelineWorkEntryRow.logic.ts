@@ -99,9 +99,10 @@ export function sliceThoughtPreviewSource(text: string): string {
   );
 }
 
-/** Reads no further than the preview shows, so text cut from it cannot turn it around. */
+/** Reads only what the preview shows, so link targets and text cut from it cannot turn it around. */
 export function thoughtPreviewDirection(source: string): TextDirection | undefined {
-  return markdownProseDirection(source.slice(0, THOUGHT_PREVIEW_MAX_LENGTH), { flatten: true });
+  const shown = source.replace(/(?<=\])\([^()`\n]*\)/g, "").slice(0, THOUGHT_PREVIEW_MAX_LENGTH);
+  return markdownProseDirection(shown, { flatten: true });
 }
 
 const thoughtPreviews = new Map<string, MarkdownExtensions>();
