@@ -194,6 +194,33 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.advance("200 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
         Connection.expectWatchedPhases(box, { all: "connected", previousSocketClosed: true }),
+
+        // A returned browser tab keeps a socket that answers after 4 seconds, and replaces a dead
+        // one without the wait for the ping timeout.
+        Story.Host.setProbeBehavior(box, { mode: "ok", delay: "4 seconds" }),
+        Story.Network.wakeup("application-active"),
+        Story.settle(),
+        Story.advance("6 seconds"),
+        Story.Client.expectConnected(box, { generation: 3 }),
+        Story.Host.setProbeBehavior(box, { mode: "ok" }),
+        Story.Host.setSocketSilent(box, true),
+        Story.Network.wakeup("application-active"),
+        Story.settle(),
+        Story.advance("4 seconds"),
+        Story.Client.expectConnected(box, { generation: 3 }),
+        Story.Host.setSocketSilent(box, false),
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 4 }),
+
+        // A network change after the return has more reason to suspect the socket.
+        Story.Host.setSocketSilent(box, true),
+        Story.Network.wakeup("application-active"),
+        Story.settle(),
+        Story.Network.wakeup("network-changed"),
+        Story.settle(),
+        Story.Host.setSocketSilent(box, false),
+        Story.advance("1 second"),
+        Story.Client.awaitConnected(box, { minGeneration: 5 }),
       );
     },
   );
@@ -758,10 +785,12 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Connection.expectTransport(mobileBox, { socketCountUnchanged: true }),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
 
+        // A busy host can miss the probe while its other frames arrive.
         Story.Host.setProbeBehavior(mobileBox, { mode: "silent" }),
         Story.Network.wakeup("application-active"),
-        Story.settle(1),
-        Story.advance("14 seconds"),
+        Story.advance("3 seconds"),
+        Connection.pushDiscovery(mobileBox, { availableEditors: ["zed"] }),
+        Story.advance("11 seconds"),
         Story.Host.setProbeBehavior(mobileBox, { mode: "ok" }),
         Story.advance("2 seconds"),
         Story.Client.expectConnected(mobileBox, { generation: 1 }),
