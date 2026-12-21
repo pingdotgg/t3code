@@ -2219,6 +2219,11 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["Breakpoint 1 at 0x112d: file my app/main.c, line 2.", "my app/main.c"],
     ["Temporary breakpoint 2 at 0x112d: file /work/my app/main.c, line 2.", "/work/my app/main.c"],
+    ["Breakpoint 1 at 0x401530: file C:/work/my app/main.c, line 2.", "C:/work/my app/main.c"],
+    [
+      "Breakpoint 1 at 0x401530: file C:\\work\\my app\\main.c, line 2.",
+      "C:\\work\\my app\\main.c",
+    ],
   ])("opens the spaced source path of the gdb breakpoint %j at its line", (line, path) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line, "/work")).toEqual([
