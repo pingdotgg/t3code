@@ -1213,7 +1213,7 @@ export interface BranchNamingOptions {
 export const DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL = Duration.seconds(30);
 export const DEFAULT_PROVIDER_HEALTH_REFRESH_INTERVAL = Duration.minutes(5);
 /** How long a delegated task may show no progress before its parent is woken. Zero turns it off. */
-const DEFAULT_DELEGATED_TASK_STALL_THRESHOLD = Duration.minutes(15);
+const DEFAULT_DELEGATED_TASK_STALL_THRESHOLD = Duration.minutes(2);
 
 export const BackgroundActivityProfile = Schema.Literals([
   "balanced",

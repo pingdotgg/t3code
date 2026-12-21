@@ -1,4 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts";
+import * as Duration from "effect/Duration";
 
 import {
   deriveDelegatedTaskActivity,
@@ -35,6 +37,14 @@ describe("deriveDelegatedTaskActivity", () => {
       input: { work: [command] },
       state: "quiet",
       reason: "command",
+    },
+    {
+      name: "a silent turn after a finished command is quiet after two minutes by default",
+      input: {
+        lastProgressAtMs: NOW - 2 * MIN,
+        thresholdMs: Duration.toMillis(DEFAULT_SERVER_SETTINGS.delegatedTaskStallThreshold),
+      },
+      state: "quiet",
     },
     { name: "idle past the threshold with no work is quiet", input: {}, state: "quiet" },
     {

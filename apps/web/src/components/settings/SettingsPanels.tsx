@@ -1,4 +1,5 @@
 import { useDesktopForkNotice } from "../desktop/useDesktopForkNotice";
+import { delegatedTaskStallOptions } from "@t3tools/client-runtime/state/delegated-task-evidence";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 
 import { useAtomValue } from "@effect/atom-react";
@@ -2077,8 +2078,6 @@ function ScopedCompactIdleThreadsRow() {
   );
 }
 
-const STALL_THRESHOLD_PRESET_MINUTES = [0, 5, 15, 30, 60];
-
 function DelegatedTaskStallThresholdRow() {
   const setting = useSearchableSetting();
   const gt = useGT();
@@ -2086,9 +2085,7 @@ function DelegatedTaskStallThresholdRow() {
   const updateSettings = useUpdateScopedSettings();
   const mixed = useScopedSettingsMixed(["delegatedTaskStallThreshold"]);
   const minutes = Math.ceil(Duration.toMillis(settings.delegatedTaskStallThreshold) / 60_000);
-  const options = STALL_THRESHOLD_PRESET_MINUTES.includes(minutes)
-    ? STALL_THRESHOLD_PRESET_MINUTES
-    : [...STALL_THRESHOLD_PRESET_MINUTES, minutes].toSorted((a, b) => a - b);
+  const options = delegatedTaskStallOptions(minutes);
   const label = (value: number) =>
     value === 0
       ? gt({ context: "delegated task alert threshold" })`Off`

@@ -52,7 +52,7 @@ describe("parseWindowsProcessTable", () => {
 
 describe("process tree sampling", () => {
   const sample = (rows: ReturnType<typeof table>, nowMs: number, previous?: never) =>
-    advanceProcessSample(previous, processTree(rows, [100]), [100], nowMs);
+    advanceProcessSample(previous, processTree(rows, [100]), [], nowMs);
 
   it("keeps only the provider and its descendants", () => {
     const tree = processTree(table({ shell: "0:00.01", build: "0:00.00" }), [100]);
@@ -67,7 +67,7 @@ describe("process tree sampling", () => {
     const stalled = advanceProcessSample(
       first,
       processTree(table({ shell: "0:00.01", build: "0:00.00" }), [100]),
-      [100],
+      [],
       NOW + MIN,
     );
     assert.strictEqual(stalled.progressAtMs, undefined);
@@ -75,14 +75,14 @@ describe("process tree sampling", () => {
     const busy = advanceProcessSample(
       stalled,
       processTree(table({ shell: "0:00.01", build: "0:20.00" }), [100]),
-      [100],
+      [],
       NOW + 2 * MIN,
     );
     assert.strictEqual(busy.progressAtMs, NOW + 2 * MIN);
     const idleAgain = advanceProcessSample(
       busy,
       processTree(table({ shell: "0:00.01", build: "0:20.00" }), [100]),
-      [100],
+      [],
       NOW + 3 * MIN,
     );
     assert.strictEqual(idleAgain.progressAtMs, NOW + 2 * MIN);
@@ -93,22 +93,27 @@ describe("process tree sampling", () => {
     const next = advanceProcessSample(
       first,
       processTree(table({ shell: "0:00.01", build: "0:00.05" }), [100]),
-      [100],
+      [],
       NOW + MIN,
     );
     assert.strictEqual(next.progressAtMs, undefined);
   });
 
-  it("names a command that started after the first sample, not the provider's helpers", () => {
-    const helpersOnly = parseProcessTable(
-      ["  100 1 0:05.00 /usr/bin/provider", "  101 100 0:01.00 node mcp.js"].join("\n"),
-    );
-    const first = advanceProcessSample(undefined, processTree(helpersOnly, [100]), [100], NOW);
-    assert.strictEqual(first.command, undefined);
+  it("does not mistake a late provider helper for a command after a search exits", () => {
+    const provider = { pid: 100, ppid: 1, cpuMs: 10, command: "provider" };
+    const helper = { pid: 101, ppid: 100, cpuMs: 5, command: "helper --mcp" };
+    const first = advanceProcessSample(undefined, [provider], [], NOW);
+    const next = advanceProcessSample(first, [provider, helper], [], NOW + MIN);
+    assert.strictEqual(next.command, undefined);
+    assert.strictEqual(next.progressAtMs, undefined);
+  });
+
+  it("names the registered command even when it is already running at the first sample", () => {
+    const rows = table({ shell: "0:00.01", build: "0:00.00" });
     const running = advanceProcessSample(
-      first,
-      processTree(table({ shell: "0:00.01", build: "0:00.00" }), [100]),
-      [100],
+      undefined,
+      processTree(rows, [100]),
+      processTree(rows, [102]),
       NOW + MIN,
     );
     assert.deepStrictEqual(running.command, {

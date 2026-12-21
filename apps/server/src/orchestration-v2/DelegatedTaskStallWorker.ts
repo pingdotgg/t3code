@@ -49,9 +49,13 @@ function stallWakeText(
         ? ""
         : `, running for about ${minutes(nowMs - evaluation.lastWorkStartedAtMs)} minutes`;
     lines.push(`Last known work: ${evaluation.lastWork}${running}.`);
-  }
-  if (evaluation.outputTail !== undefined) {
-    lines.push(`Last output:\n${evaluation.outputTail}`);
+    if (evaluation.outputTail !== undefined) {
+      lines.push(`Last output:\n${evaluation.outputTail}`);
+    }
+  } else if (evaluation.reason === undefined) {
+    lines.push(
+      "The turn is still open. No running command, background work, or pending input was observed. The provider's current state is unknown.",
+    );
   }
   lines.push(
     "Nothing was cancelled or interrupted, and the task may still finish on its own. Inspect it with task_status or t3_thread_read, message the child with t3_thread_send, cancel it with task_cancel only if inspection shows it is stuck, or ask the user how to proceed. Elapsed time alone is not a reason to cancel.",

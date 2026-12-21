@@ -179,9 +179,14 @@ it.effect("wakes once per episode with backoff, caps at three, and cancels on re
 it.effect("cancels a queued wake when the task settles", () =>
   Effect.gen(function* () {
     const h = yield* makeHarness(task);
+    h.setEvaluation({ lastWork: undefined, lastWorkStartedAtMs: undefined });
     yield* h.at(15);
     yield* h.sweep;
     assert.equal(h.wakes().length, 1);
+    const wake = h.wakes()[0];
+    const text = wake?.type === "message.dispatch" ? wake.text : "";
+    assert.include(text, "No running command");
+    assert.notInclude(text, "still compiling");
 
     yield* Effect.gen(function* () {
       yield* DelegatedTaskStallWorker.makeSweep;

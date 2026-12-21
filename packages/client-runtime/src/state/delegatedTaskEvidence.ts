@@ -116,7 +116,7 @@ export function delegatedTaskStateText(
   }
 }
 
-const STALL_THRESHOLD_PRESET_MINUTES: ReadonlyArray<number> = [0, 5, 15, 30, 60];
+const STALL_THRESHOLD_PRESET_MINUTES: ReadonlyArray<number> = [0, 2, 5, 15, 30, 60];
 
 /** The shared threshold in minutes, or null when the environments enforce different thresholds. */
 export function delegatedTaskUniformStallMinutes(

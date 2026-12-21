@@ -144,8 +144,7 @@ const make = Effect.gen(function* () {
     if (output !== undefined) progress.push(output.atMs);
 
     const work: Array<DelegatedTaskWork> = [];
-    let lastWork: string | undefined;
-    let lastWorkStartedAtMs: number | undefined;
+    let outputTail: string | undefined;
     if (child.activeRunId !== null) {
       const { turnItems } = yield* projections.getThreadRecords(child.id, ["turnItems"], {
         turnItemRunId: child.activeRunId,
@@ -160,8 +159,11 @@ const make = Effect.gen(function* () {
         const startedMs = DateTime.toEpochMillis(item.startedAt ?? item.updatedAt);
         const label = truncate(item.input.trim());
         work.push({ reason: "command", label, sinceMs: startedMs });
-        lastWork = label;
-        lastWorkStartedAtMs = startedMs;
+        // The hub also retains finished commands. Never attach an earlier command's
+        // output to a quiet turn or to a different running command.
+        if (work.length === 1 && output?.itemId === item.id && output.tail !== "") {
+          outputTail = output.tail;
+        }
         progress.push(DateTime.toEpochMillis(item.updatedAt));
       }
     }
@@ -258,9 +260,10 @@ const make = Effect.gen(function* () {
       thresholdMs,
       open: holdsWork,
       childRunId: child.activeRunId ?? child.latestRunId,
-      lastWork,
-      lastWorkStartedAtMs,
-      outputTail: output?.tail === "" ? undefined : output?.tail,
+      lastWork: derived.reason === "command" ? derived.label : undefined,
+      lastWorkStartedAtMs:
+        derived.reason === "command" ? (work[0] ?? processEvidence?.command)?.sinceMs : undefined,
+      outputTail,
     } satisfies DelegatedTaskEvaluation;
   });
 

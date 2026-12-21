@@ -283,6 +283,23 @@ const OrchestratorMcpDelegatedTaskActivity = Schema.Struct({
     "active: recent progress. waiting: blocked on `reason` (`label` names it). quiet: no progress since `since` for longer than the stall threshold; inspect before acting.",
 });
 
+const delegatedTaskProgressFields = {
+  lastProgressAt: Schema.optional(IsoDateTime),
+  secondsSinceProgress: Schema.optional(NonNegativeInt).annotate({
+    description:
+      "Seconds since the last recorded event, output or process activity. A running turn can be quiet.",
+  }),
+  activity: Schema.optional(OrchestratorMcpDelegatedTaskActivity),
+};
+
+// Only a supervising thread receives its own open task's progress.
+const ThreadDelegatedTask = Schema.optional(
+  Schema.Struct({
+    taskId: NodeId,
+    ...delegatedTaskProgressFields,
+  }),
+);
+
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
   /** Null for a task that runs in a linked environment; see `remoteChild`. */
@@ -322,10 +339,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
-  lastProgressAt: Schema.optional(IsoDateTime).annotate({
-    description: "Latest evidence the child made progress: an event or command output.",
-  }),
-  activity: Schema.optional(OrchestratorMcpDelegatedTaskActivity),
+  ...delegatedTaskProgressFields,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -472,6 +486,7 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
 export const OrchestratorMcpThreadListItem = Schema.Struct({
+  delegatedTask: ThreadDelegatedTask,
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,
@@ -542,6 +557,7 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
+  delegatedTask: ThreadDelegatedTask,
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,

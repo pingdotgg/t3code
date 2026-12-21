@@ -1124,6 +1124,23 @@ const LIVE_LISTED_THREAD_STATUSES: ReadonlySet<OrchestratorMcpThreadListItem["st
   "waiting",
 ]);
 
+function taskProgressFields(task: OrchestrationV2Subagent, nowMs: number) {
+  return {
+    ...(task.lastProgressAt === undefined
+      ? {}
+      : {
+          lastProgressAt: DateTime.formatIso(task.lastProgressAt),
+          secondsSinceProgress: Math.max(
+            0,
+            Math.floor((nowMs - DateTime.toEpochMillis(task.lastProgressAt)) / 1000),
+          ),
+        }),
+    ...(task.activity === undefined
+      ? {}
+      : { activity: { ...task.activity, since: DateTime.formatIso(task.activity.since) } }),
+  };
+}
+
 function listItemFromShell(
   scope: McpInvocationScope,
   shell: OrchestrationV2ThreadShell,
@@ -1678,6 +1695,46 @@ const make = Effect.gen(function* () {
     loadThreadRecords(threadId, fields, {
       runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
     });
+
+  // One bounded parent lookup for the whole page. No child history or result acknowledgement.
+  const childProgress = Effect.fnUntraced(function* (
+    caller: ThreadId | undefined,
+    shells: ReadonlyArray<OrchestrationV2ThreadShell>,
+    nowMs: number,
+  ) {
+    const progress = new Map<
+      ThreadId,
+      NonNullable<OrchestratorMcpThreadListItem["delegatedTask"]>
+    >();
+    if (caller === undefined) return progress;
+    const children = new Set(
+      shells
+        .filter(
+          (shell) =>
+            shell.lineage.parentThreadId === caller &&
+            shell.lineage.relationshipToParent === "subagent" &&
+            LIVE_LISTED_THREAD_STATUSES.has(threadStatus(shell)),
+        )
+        .map((shell) => shell.id),
+    );
+    if (children.size === 0) return progress;
+    const { subagents } = yield* loadThreadRecords(caller, ["subagents"], {
+      subagentChildThreadIds: [...children],
+      subagentStatuses: ["pending", "running", "waiting"],
+    });
+    for (const task of subagents) {
+      if (
+        task.origin !== "app_owned" ||
+        task.threadId !== caller ||
+        task.childThreadId === null ||
+        !children.has(task.childThreadId) ||
+        !isOrchestrationV2WorkActive(task.status)
+      )
+        continue;
+      progress.set(task.childThreadId, { taskId: task.id, ...taskProgressFields(task, nowMs) });
+    }
+    return progress;
+  });
 
   // A dispatcher thread holds thousands of tasks, each with its full prompt; read only the ones named.
   const loadTasks = (threadId: ThreadId, taskIds: ReadonlyArray<NodeId>) =>
@@ -2389,20 +2446,9 @@ const make = Effect.gen(function* () {
           ? null
           : pendingTaskApproval(childControls, task.id, childRun),
       waitTimedOut,
-      // The stall worker keeps these current on the task row; a settled task has no activity.
-      ...(isTerminalTaskStatus(status) || task.lastProgressAt === undefined
+      ...(isTerminalTaskStatus(status)
         ? {}
-        : { lastProgressAt: DateTime.formatIso(task.lastProgressAt) }),
-      ...(isTerminalTaskStatus(status) || task.activity === undefined
-        ? {}
-        : {
-            activity: {
-              state: task.activity.state,
-              ...(task.activity.reason === undefined ? {} : { reason: task.activity.reason }),
-              ...(task.activity.label === undefined ? {} : { label: task.activity.label }),
-              since: DateTime.formatIso(task.activity.since),
-            },
-          }),
+        : taskProgressFields(task, yield* Clock.currentTimeMillis)),
     } satisfies OrchestratorMcpDelegateTaskResult;
     const response: OrchestratorMcpDelegateTaskResult =
       endsTaskWait(result) || task.completionDelivery?.state === "disposed"
@@ -4122,7 +4168,12 @@ const make = Effect.gen(function* () {
         counted = page;
       }
       const currentThreadId = parent?.thread.id ?? null;
-      const rows = page.map((shell) => listItemFromShell(scope, shell, nowMs));
+      const progress = yield* childProgress(parent?.thread.id, page, nowMs);
+      const rows = page.map((shell) => {
+        const row = listItemFromShell(scope, shell, nowMs);
+        const delegatedTask = progress.get(shell.id);
+        return delegatedTask === undefined ? row : { ...row, delegatedTask };
+      });
       const kept = threadListRowsWithinBudget({ projectId, currentThreadId, total }, rows);
       // A page cut short for size resumes at the first thread left out.
       const leftOut = page.at(kept);
@@ -4185,15 +4236,12 @@ const make = Effect.gen(function* () {
         input.afterPosition === undefined &&
         input.itemId === undefined &&
         (input.beforePosition === undefined || input.beforePosition >= timeline.totalItems);
-      const thread = threadDetail(
-        scope,
-        target,
-        runCount,
-        timeline.totalItems,
-        shell,
-        yield* Clock.currentTimeMillis,
-        firstPage,
-      );
+      const nowMs = yield* Clock.currentTimeMillis;
+      const delegatedTask = (yield* childProgress(parent?.thread.id, [shell], nowMs)).get(shell.id);
+      const thread = {
+        ...threadDetail(scope, target, runCount, timeline.totalItems, shell, nowMs, firstPage),
+        ...(delegatedTask === undefined ? {} : { delegatedTask }),
+      };
       const effectiveRunLimit = input.runLimit ?? (firstPage ? DEFAULT_THREAD_RUN_LIMIT : 0);
       const recentRuns =
         effectiveRunLimit === 0

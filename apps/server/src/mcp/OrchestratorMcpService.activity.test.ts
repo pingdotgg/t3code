@@ -11,6 +11,7 @@ import {
   type OrchestrationV2TurnItem,
   OrchestratorMcpThreadReadResult,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunAttemptId,
   RunId,
@@ -1449,6 +1450,77 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const records = dispatched.filter((command) => command.type === "secret_request.record");
         expect(records.map((command) => command.secretStatus)).toEqual(["pending", "cancelled"]);
         expect(records.every((command) => command.nodeId === originalRoot)).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("lists and reads quiet progress only for the caller's active delegated child", () =>
+    Effect.gen(function* () {
+      const progressAt = DateTime.subtract(yield* DateTime.now, { seconds: 202 });
+      const parent = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const child = makeShell({
+        threadId: childThreadId,
+        title: "Worker",
+        activeRunId,
+        lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: parentThreadId },
+      });
+      const caller = makeProjection(parent, {
+        subagents: [
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            childThreadId,
+            runId: null,
+            parentNodeId: NodeId.make("node:parent"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: parentInstanceId,
+            providerThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Check",
+            title: null,
+            model: null,
+            status: "running",
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            lastProgressAt: progressAt,
+            activity: { state: "quiet", since: progressAt },
+          },
+        ],
+      });
+      const worker = makeProjection(child);
+      const layer = layerService({
+        getThreadRecords: (id) => Effect.succeed(id === parentThreadId ? caller : worker),
+        getProjectThreadRecords: () => Effect.succeed(worker),
+        getThreadShell: () => Effect.succeed(child),
+        getRunCount: () => Effect.succeed(0),
+        getTimelinePage: () =>
+          Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+        listProjectThreads: () => Effect.succeed([parent, child]),
+        getShellSnapshot: () => Effect.succeed(makeShellSnapshot([parent, child])),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const progress = {
+          taskId,
+          lastProgressAt: DateTime.formatIso(progressAt),
+          secondsSinceProgress: 202,
+          activity: { state: "quiet", since: DateTime.formatIso(progressAt) },
+        };
+        const listed = yield* service.listThreads(makeScope(), {});
+        expect(listed.threads[0]).not.toHaveProperty("delegatedTask");
+        expect(listed.threads[1]).toMatchObject({ status: "running", delegatedTask: progress });
+        const detail = yield* service.readThread(makeScope(), { threadId: childThreadId });
+        expect((yield* encodeThreadRead(detail)).thread).toMatchObject({ delegatedTask: progress });
+        const other = makeScope();
+        const outside = yield* service.listThreads(
+          { ...other, thread: { ...other.thread!, threadId: childThreadId } },
+          {},
+        );
+        expect(outside.threads[1]).not.toHaveProperty("delegatedTask");
       }).pipe(Effect.provide(layer));
     }),
   );
