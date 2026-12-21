@@ -38,6 +38,7 @@ import {
   ProviderTurnId,
   RunId,
   RuntimeRequestId,
+  TANDEM_MESSAGE_ID_PREFIX,
   ThreadId,
   type OrchestrationV2ServerCommand,
   type OrchestrationV2StoredEvent,
@@ -1342,6 +1343,91 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService", (it) => {
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("sends as the user only from a run the Tandem pill started or steered", () =>
+    Effect.gen(function* () {
+      const senderId = ThreadId.make("thread:tandem-sender");
+      const targetId = ThreadId.make("thread:tandem-target");
+      const runId = RunId.make("run:tandem-sender");
+      const scope: McpInvocationScope = {
+        environmentId: EnvironmentId.make("environment:tandem"),
+        requestNamespace: "provider-session:tandem",
+        thread: {
+          threadId: senderId,
+          providerSessionId: "provider-session:tandem",
+          providerInstanceId: ProviderInstanceId.make("codex"),
+        },
+        client: undefined,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 1,
+      };
+      const sendAs = (trigger: { readonly id: string; readonly createdBy: "user" | "agent" }) =>
+        Effect.gen(function* () {
+          const sent = yield* Ref.make<ThreadManagementService.ThreadManagementSendInput[]>([]);
+          const sender = makeThreadProjection(senderId, {
+            runs: [makeRun({ id: runId, threadId: senderId, status: "running" })],
+            messages: [
+              makeMessage({
+                id: MessageId.make(trigger.id),
+                threadId: senderId,
+                runId,
+                role: "user",
+                createdBy: trigger.createdBy,
+                creationSource: "server",
+                text: "Tell the rollout thread to fix the waypoint",
+              }),
+            ],
+          });
+          const target = makeThreadProjection(targetId, { thread: { title: "Rollout" } });
+          yield* Effect.gen(function* () {
+            const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+            yield* service.sendToThread(scope, { threadId: targetId, message: "Fix it" });
+          }).pipe(
+            Effect.provide(
+              layerOrchestratorMcp({
+                wrapThreads: (real) =>
+                  ThreadManagementService.ThreadManagementService.of({
+                    ...real,
+                    getThreadRecords: (threadId) =>
+                      Effect.succeed(threadId === senderId ? sender : target),
+                    getProjectThreadRecords: () => Effect.succeed(target),
+                    getThreadShell: (threadId) => Effect.succeed(liveThreadShell(threadId)),
+                    sendToThread: (input) =>
+                      Ref.update(sent, (all) => [...all, input]).pipe(
+                        Effect.as({
+                          dispatch: emptyDispatchResult,
+                          message: makeMessage({
+                            id: input.messageId,
+                            threadId: targetId,
+                            text: input.text,
+                          }),
+                          run: makeRun({ id: RunId.make("run:tandem-target"), threadId: targetId }),
+                          turnItem: null,
+                          delivery: "started" as const,
+                        }),
+                      ),
+                  }),
+              }),
+            ),
+          );
+          const [input] = yield* Ref.get(sent);
+          return { createdBy: input?.createdBy, senderThreadId: input?.senderThreadId };
+        });
+
+      assert.deepEqual(yield* sendAs({ id: `${TANDEM_MESSAGE_ID_PREFIX}1`, createdBy: "user" }), {
+        createdBy: "user",
+        senderThreadId: senderId,
+      });
+      assert.deepEqual(yield* sendAs({ id: "message:ordinary", createdBy: "user" }), {
+        createdBy: "agent",
+        senderThreadId: senderId,
+      });
+      assert.deepEqual(yield* sendAs({ id: `${TANDEM_MESSAGE_ID_PREFIX}2`, createdBy: "agent" }), {
+        createdBy: "agent",
+        senderThreadId: senderId,
+      });
     }),
   );
 

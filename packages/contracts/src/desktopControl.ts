@@ -191,3 +191,9 @@ export const DesktopControlError = Schema.Union([
   DesktopCommandError,
 ]);
 export type DesktopControlError = typeof DesktopControlError.Type;
+
+/**
+ * Ids of messages the Tandem pill writes. MCP tools mint their own ids, so only the pill makes
+ * these, and a run that carries one is acting on the user's words.
+ */
+export const TANDEM_MESSAGE_ID_PREFIX = "desktop-pill:";

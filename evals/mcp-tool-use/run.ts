@@ -434,6 +434,14 @@ export const McpToolUseCase = Schema.Struct({
   prompt: Schema.String,
   /** Records for the context chips `prompt` links, projected as T3 sends them. */
   promptContext: Schema.optional(Schema.Struct({ records: Schema.Array(ComposerContextRecord) })),
+  /** Who sent `prompt` when it is not the user typing in this thread; T3 labels it the same way. */
+  promptSender: Schema.optional(
+    Schema.Struct({
+      createdBy: Schema.Literals(["user", "agent"]),
+      creationSource: Schema.Literals(["mcp", "server"]),
+      senderThreadId: Schema.String,
+    }),
+  ),
   expect: McpToolUseExpect,
   /**
    * The checks for `--arm raw`, when its right outcome differs, as when only T3 can watch a PR.
@@ -1333,10 +1341,18 @@ export const buildMessages = (sample: Sample) => {
     }
     if (turn.text) push(turn.role, text(turn.text));
   }
-  const userText =
+  const typedText =
     testCase.promptContext === undefined
       ? testCase.prompt
       : projectComposerContextForProvider({ text: testCase.prompt, ...testCase.promptContext });
+  const sender = testCase.promptSender;
+  const userText =
+    sender === undefined
+      ? typedText
+      : Contracts.withMessageSenderNote(
+          { ...sender, senderThreadId: Contracts.ThreadId.make(sender.senderThreadId) },
+          typedText,
+        );
   const scheduled = testCase.setup.precedingScheduledResponse;
   const prompt = withInlineContext(
     sideChatContext ?? (scheduled === undefined ? "" : scheduledResponseContext(scheduled)),

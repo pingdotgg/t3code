@@ -10,6 +10,7 @@ import {
   MessageId,
   type OrchestrationV2RunStatus,
   type RunId,
+  TANDEM_MESSAGE_ID_PREFIX,
   type ThreadId,
 } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
@@ -357,7 +358,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           projectId: shell.projectId,
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
-          messageId: MessageId.make(`desktop-pill:${id}`),
+          messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
           text: revises === true ? revisedFromPill(text, careful) : fromPill(text, careful),
           attachments: [],
           mode,
@@ -409,7 +410,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           group: { id: "tandem", name: "Tandem" },
           workspaceStrategy: { type: "root" },
           initialMessage: {
-            messageId: MessageId.make(`desktop-pill:${id}`),
+            messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
             text: fromPill(text, careful),
             attachments: [],
           },
@@ -457,9 +458,9 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
       yield* threads
         .sendToThread({
           projectId: shell.projectId,
-          commandId: CommandId.make(`desktop-pill:nudge:${id}`),
+          commandId: CommandId.make(`tandem-nudge:${id}`),
           threadId,
-          messageId: MessageId.make(`desktop-pill:nudge:${id}`),
+          messageId: MessageId.make(`tandem-nudge:${id}`),
           text: CLARIFY,
           attachments: [],
           mode: "auto",
