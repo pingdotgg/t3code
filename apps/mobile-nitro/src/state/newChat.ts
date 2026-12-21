@@ -1,3 +1,4 @@
+import { matchesEnvironment } from "@t3tools/client-runtime/state/thread-list-environments";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { managedRuntimeModeDenial } from "@t3tools/client-runtime/contract-labels";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
@@ -225,7 +226,10 @@ export function beginNewChat(): void {
         : undefined;
   appAtomRegistry.set(newChatDraftAtom, {
     ...freshDraft(),
-    ...(seed === undefined ? {} : seed),
+    ...(seed?.environmentId &&
+    matchesEnvironment(preferences.threadListFilters.environmentId, seed.environmentId)
+      ? seed
+      : {}),
   });
 }
 

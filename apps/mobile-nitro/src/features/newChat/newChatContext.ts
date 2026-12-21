@@ -1,3 +1,7 @@
+import {
+  availableEnvironmentFilter,
+  matchesEnvironment,
+} from "@t3tools/client-runtime/state/thread-list-environments";
 import { useAtomValue } from "@effect/atom-react";
 import { buildHomeProjectScopes } from "@t3tools/client-runtime/state/home-project-scopes";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
@@ -99,14 +103,16 @@ function useWorktreeRepositoryChoices(project: EnvironmentProject | null): {
 export function useNewChatContext(draft: NewChatDraft) {
   const m = useMessages();
   const useLastProject = useAtomValue(preferencesAtom, (p) => p.useLastProjectForNewThreads);
+  const filter = useAtomValue(preferencesAtom, (p) => p.threadListFilters.environmentId);
   const projectGroupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
   const targets = useAtomValue(newChatTargetsAtom);
   const allProjects = useAtomValue(environmentProjects.projectsAtom);
   const targetById = new Map(targets.map((entry) => [entry.environmentId, entry]));
+  const available = availableEnvironmentFilter(filter, new Set(targetById.keys()));
   const defaultTargets = [...catalog.entries.keys()].flatMap((id) => {
     const entry = targetById.get(id);
-    return entry !== undefined ? [entry] : [];
+    return entry !== undefined && matchesEnvironment(available, id) ? [entry] : [];
   });
   const target =
     (draft.environmentId !== null ? targetById.get(draft.environmentId) : undefined) ??
