@@ -1,0 +1,156 @@
+import { useAtomValue } from "@effect/atom-react";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import type { EnvironmentThread } from "@t3tools/client-runtime/state/shell";
+import {
+  resolveWorkflowOpening,
+  workflowOpeningHeadline,
+  workflowOpeningParentThreadId,
+} from "@t3tools/client-runtime/state/subagentRuntime";
+import type { ScopedThreadRef } from "@t3tools/contracts";
+import { Atom } from "effect/reactivity";
+import { msg } from "gt-i18n";
+import { Text, View } from "nitro-ui-renderer";
+import { useState } from "react";
+
+import { useMessages } from "../../i18n/messages.ts";
+import { environmentThreadDetails } from "../../state/threads.ts";
+import { Icon } from "../../ui/Icon.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
+import { useTheme } from "../../ui/theme.ts";
+import { MessageMarkdown } from "./MessageMarkdown.tsx";
+import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
+
+const FOLDED_SCRIPT_LINES = 10;
+const NO_THREAD_ATOM = Atom.make<EnvironmentThread | null>(null);
+
+/** Whether `messageId` is the workflow script that opens a coordinator thread. */
+export function useIsWorkflowOpeningMessage(ref: ScopedThreadRef, messageId: string): boolean {
+  return useAtomValue(environmentThreadDetails.threadAtom(ref), (thread) => {
+    if (thread === null) return false;
+    const { messages } = thread.projection;
+    return (
+      workflowOpeningParentThreadId({ thread: thread.projection.thread, messages }) !== null &&
+      messages.find((message) => message.role === "user")?.id === messageId
+    );
+  });
+}
+
+/** apps/mobile's useWorkflowOpening: a workflow coordinator thread's opening script and members. */
+function useWorkflowOpening(ref: ScopedThreadRef) {
+  const m = useMessages();
+  const threadAtom = environmentThreadDetails.threadAtom(ref);
+  // Selected as a primitive so an ordinary thread's updates never change the result.
+  const parentId = useAtomValue(threadAtom, (thread) =>
+    thread === null
+      ? null
+      : workflowOpeningParentThreadId({
+          thread: thread.projection.thread,
+          messages: thread.projection.messages,
+        }),
+  );
+  const projection = useAtomValue(threadAtom, (thread) =>
+    parentId === null ? null : (thread?.projection ?? null),
+  );
+  const parentSubagents = useAtomValue(
+    parentId === null
+      ? NO_THREAD_ATOM
+      : environmentThreadDetails.threadAtom(scopeThreadRef(ref.environmentId, parentId)),
+    (parent) => (parentId === null ? null : (parent?.projection.subagents ?? null)),
+  );
+  const coordinator =
+    parentSubagents?.find((subagent) => subagent.childThreadId === ref.threadId) ?? null;
+  const opening =
+    projection === null
+      ? null
+      : resolveWorkflowOpening(
+          {
+            thread: projection.thread,
+            messages: projection.messages,
+            parentSubagents,
+          },
+          m,
+        );
+  return opening === null ? null : { opening, coordinator };
+}
+
+/** apps/mobile's ThreadWorkflowOpening: the workflow's plan in place of its script message. */
+export function WorkflowOpening(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly onOpen: (threadId: ScopedThreadRef["threadId"], title: string) => void;
+}) {
+  const value = useWorkflowOpening(props.threadRef);
+  return value === null ? null : <WorkflowOpeningBlock {...props} value={value} />;
+}
+
+function WorkflowOpeningBlock(props: {
+  readonly threadRef: ScopedThreadRef;
+  readonly value: NonNullable<ReturnType<typeof useWorkflowOpening>>;
+  readonly onOpen: (threadId: ScopedThreadRef["threadId"], title: string) => void;
+}) {
+  const theme = useTheme();
+  const m = useMessages();
+  const { opening, coordinator } = props.value;
+  const headline = workflowOpeningHeadline(opening, m);
+  const [expanded, setExpanded] = useState(false);
+  const script = opening.script.trimEnd();
+  const lines = script.split("\n");
+  const canFold = lines.length > FOLDED_SCRIPT_LINES;
+  const shown = canFold && !expanded ? lines.slice(0, FOLDED_SCRIPT_LINES).join("\n") : script;
+  const longestFence = Math.max(2, ...(shown.match(/`+/g) ?? []).map((run) => run.length));
+  const fence = "`".repeat(longestFence + 1);
+  return (
+    <View layout={{ gap: 12, paddingLeft: 16, paddingRight: 16, paddingTop: 14, paddingBottom: 8 }}>
+      <View layout={{ flexDirection: "row", alignItems: "flex-start", gap: 8 }}>
+        <Icon name="point.3.connected.trianglepath.dotted" size={14} color={theme.icon} />
+        <View layout={{ flex: 1, gap: 2 }}>
+          <Text fontSize={11} fontWeight="medium" color={theme.muted} iosRenderer="label">
+            {m(msg("Workflow started"))}
+          </Text>
+          <Text
+            fontSize={15}
+            fontWeight="medium"
+            color={theme.foreground}
+            numberOfLines={1}
+            iosRenderer="label"
+          >
+            {headline.title}
+          </Text>
+          {headline.description ? (
+            <Text fontSize={13} color={theme.muted}>
+              {headline.description}
+            </Text>
+          ) : null}
+        </View>
+        {headline.agents ? (
+          <Text fontSize={11} color={theme.muted} iosRenderer="label">
+            {headline.agents}
+          </Text>
+        ) : null}
+      </View>
+      {coordinator !== null && opening.group !== null ? (
+        <ThreadWorkflowGroup
+          environmentId={props.threadRef.environmentId}
+          subagent={coordinator}
+          group={opening.group}
+          onOpen={props.onOpen}
+        />
+      ) : null}
+      <MessageMarkdown
+        threadRef={props.threadRef}
+        text={`${fence}javascript\n${shown}\n${fence}`}
+      />
+      {canFold ? (
+        <Pressable
+          onPress={() => setExpanded((value) => !value)}
+          layout={{ minHeight: 32, justifyContent: "center", alignSelf: "flex-start" }}
+        >
+          <Text fontSize={13} fontWeight="medium" color={theme.muted} iosRenderer="label">
+            {expanded
+              ? m(msg({ context: "collapses the workflow script" })`Show less`)
+              : m(msg("Show full script"))}
+          </Text>
+        </Pressable>
+      ) : null}
+    </View>
+  );
+}
