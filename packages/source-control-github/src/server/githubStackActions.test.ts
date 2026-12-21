@@ -200,6 +200,16 @@ it.effect("submits one atomic merge with the reviewed head and respects the merg
   }),
 );
 
+it.effect("surfaces GitHub's refusal reason when it rejects the stack merge", () =>
+  Effect.gen(function* () {
+    const reason = "Changes requested by a reviewer on PR #2.";
+    const api = fake([stack, { status: "failed", details: { message: reason } }]);
+    const error = yield* runGitHubStackAction(api.execute, input).pipe(Effect.flip);
+    expect(error._tag).toBe("GitHubStackMergeRejectedError");
+    expect(error.message).toContain(reason);
+  }),
+);
+
 it.effect("rejects stale reviewed heads below a selected middle layer", () =>
   Effect.gen(function* () {
     const api = fake([stack]);
