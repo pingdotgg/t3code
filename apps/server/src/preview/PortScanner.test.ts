@@ -2,6 +2,7 @@ import * as NodeNet from "node:net";
 
 import { it as effectIt } from "@effect/vitest";
 import { ThreadId, type DiscoveredLocalServer } from "@t3tools/contracts";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Duration from "effect/Duration";
@@ -436,6 +437,57 @@ effectIt.effect(
         { port: 8765, pid: 77 },
       ]);
     }).pipe(Effect.provide(layer));
+  },
+);
+
+effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
+  "walks a large real Linux process table for socket owners off the event loop",
+  () => {
+    let fdReadLinks = 0;
+    const fileSystem = Layer.effect(
+      FileSystem.FileSystem,
+      Effect.map(Effect.service(FileSystem.FileSystem), (real) =>
+        FileSystem.FileSystem.of({
+          ...real,
+          // Small hosts are padded with absent pids so the large-table path always runs.
+          readDirectory: (path, options) =>
+            real
+              .readDirectory(path, options)
+              .pipe(
+                Effect.map((entries) =>
+                  path === "/proc"
+                    ? [...entries, ...Array.from({ length: 200 }, (_, i) => String(99_999_000 + i))]
+                    : entries,
+                ),
+              ),
+          readLink: (path) => {
+            if (/^\/proc\/\d+\/fd\//.test(path)) fdReadLinks += 1;
+            return real.readLink(path);
+          },
+        }),
+      ),
+    ).pipe(Layer.provide(NodeServices.layer));
+    const layer = layerProbeFailure(() => lsofNotInstalled, globalThis.fetch, fileSystem);
+    return Effect.gen(function* () {
+      const port = yield* Effect.acquireRelease(
+        Effect.promise(
+          () =>
+            new Promise<{ readonly server: NodeNet.Server; readonly port: number }>((resolve) => {
+              const server = NodeNet.createServer();
+              server.listen(0, "127.0.0.1", () => {
+                const address = server.address();
+                resolve({ server, port: typeof address === "object" ? address!.port : 0 });
+              });
+            }),
+        ),
+        ({ server }) =>
+          Effect.promise(() => new Promise<void>((done) => server.close(() => done()))),
+      ).pipe(Effect.map(({ port }) => port));
+      const scanner = yield* ownedScanner([process.pid]);
+      const servers = yield* scanner.scan();
+      expect(servers.find((server) => server.port === port)?.pid).toBe(process.pid);
+      expect(fdReadLinks, "per-descriptor readLink jobs on the event loop").toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer));
   },
 );
 
