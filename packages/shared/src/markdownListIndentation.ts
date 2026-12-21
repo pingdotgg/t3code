@@ -200,6 +200,7 @@ function attachListItemIndentationNormalizer(this: MarkdownParser) {
       ) {
         return;
       }
+      if (node.children.length === 1 && node.children[0]?.type === "paragraph") return;
       if (
         node.type !== "listItem" ||
         !node.children.some((child) => isSameLineOverIndentedCode(child, node, source))
