@@ -383,6 +383,7 @@ export function keepsLeadingWhitespace(processor: object): boolean {
 /** Sits before plugins that split text without positions, and before list recovery. */
 export function remarkKeepLeadingWhitespace(this: object): Transformer<Root> {
   return (tree, file) => {
-    if (enabledProcessors.has(this)) keepLeadingWhitespace(tree, String(file));
+    if (enabledProcessors.has(this))
+      keepLeadingWhitespace(tree, String(file).replace(/^\uFEFF/, ""));
   };
 }

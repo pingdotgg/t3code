@@ -555,6 +555,12 @@ it("shows the spaces and tabs typed at the start of each line of a user message"
   expect(shown("   First line\nnext\n\n  New paragraph")).toBe(
     "   First line\nnext\n  New paragraph",
   );
+  expect(shown("\uFEFF   First line\nnext\n\n  New paragraph")).toBe(
+    "   First line\nnext\n  New paragraph",
+  );
+  expect(shown("\uFEFF\uFEFFFirst line\nnext\n\n  New paragraph")).toBe(
+    "\uFEFFFirst line\nnext\n  New paragraph",
+  );
   expect(shown("Plan\n\tTabbed\n \t Mixed")).toBe("Plan\n\tTabbed\n \t Mixed");
   expect(shown("Plan  \n   After a hard break\\\n   and an escaped one")).toBe(
     "Plan\n   After a hard break\n   and an escaped one",
