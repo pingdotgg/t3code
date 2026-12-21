@@ -4678,8 +4678,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         });
 
         const codexEncodedAudioBudget = 50 * 1024 * 1024;
-        // Codex caps each audio data URL at 50 MiB of base64, `data:<mime>;base64,` prefix included.
-        const codexAudioFileBudget = ((codexEncodedAudioBudget - 64) / 4) * 3;
+        // Codex caps each audio data URL at 50 MiB, `data:audio/wav;base64,` prefix included. Base64 comes
+        // in 4-character blocks, so reserving 24 gives the exact boundary for any 21-24 character prefix.
+        const codexAudioFileBudget = ((codexEncodedAudioBudget - 24) / 4) * 3;
 
         // A queued message can outlive the original file size.
         const nativeAudioBytes = Effect.fn("CodexAdapter.nativeAudioBytes")(

@@ -2847,7 +2847,6 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   const audioBudget = 50 * 1024 * 1024;
-  const audioFileBudget = ((audioBudget - 64) / 4) * 3;
   const mp3 = Buffer.alloc(417);
   mp3.writeUInt32BE(0xfffb9000);
   const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
@@ -2858,7 +2857,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
 
   it.effect.each([
-    { name: "mislabeled.wav", bytes: webp, wavSize: audioFileBudget, native: 1, noAudio: false },
+    // The largest PCM16 WAV whose data URL fits Codex's 52,428,800 characters, and the next one.
+    { name: "mislabeled.wav", bytes: webp, wavSize: 39_321_582, native: 1, noAudio: false },
+    { name: "url-limit.wav", bytes: webp, wavSize: 39_321_584, native: 0, noAudio: false },
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     {
