@@ -867,15 +867,16 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed(() => null));
     const startAt = Effect.fnUntraced(function* (
       branchName: string | null | undefined,
-      remoteOnly = false,
+      mode: "any" | "local" | "remote" = "any",
     ) {
       // Clients send `HEAD` when no base was chosen; as a name it would match `<remote>/HEAD`.
       if (!branchName || branchName === "HEAD") return null;
       const localRef = `refs/heads/${branchName}`;
-      const local = remoteOnly ? false : yield* git.hasCommit({ cwd, refName: localRef });
+      const local = mode === "remote" ? false : yield* git.hasCommit({ cwd, refName: localRef });
       if (
         !local &&
-        (primaryRemote === null ||
+        (mode === "local" ||
+          primaryRemote === null ||
           !(yield* git.remoteBranchExists({ cwd, remoteName: primaryRemote, refName: branchName })))
       ) {
         return null;
@@ -906,11 +907,11 @@ const make = Effect.gen(function* () {
         : baseBranch.startsWith("refs/heads/")
           ? yield* startAt(baseBranch.slice("refs/heads/".length))
           : primaryRemote !== null && baseBranch.startsWith(`refs/remotes/${primaryRemote}/`)
-            ? yield* startAt(baseBranch.slice(`refs/remotes/${primaryRemote}/`.length), true)
-            : ((yield* startAt(baseBranch)) ??
-              (primaryRemote !== null && baseBranch.startsWith(`${primaryRemote}/`)
-                ? yield* startAt(baseBranch.slice(primaryRemote.length + 1), true)
-                : null));
+            ? yield* startAt(baseBranch.slice(`refs/remotes/${primaryRemote}/`.length), "remote")
+            : primaryRemote !== null && baseBranch.startsWith(`${primaryRemote}/`)
+              ? ((yield* startAt(baseBranch, "local")) ??
+                (yield* startAt(baseBranch.slice(primaryRemote.length + 1), "remote")))
+              : yield* startAt(baseBranch);
     if (selected) return selected;
     const defaultBranch =
       (primaryRemote === null
