@@ -1,3 +1,5 @@
+import { VcsProcessExitError } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, describe, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -119,7 +121,7 @@ it.effect.each(["merge"] as const)(
         url: `https://${selectedHost}/acme/web/-/merge_requests/7`,
         mutatedHosts: [selectedHost],
       });
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
 it.effect(
@@ -351,7 +353,7 @@ it.effect(
       expect(
         yield* Effect.result(provider.rerunChecks({ ...reference, checks: [limited] })),
       ).toMatchObject({ _tag: "Failure", failure: { reason: "rate-limited" } });
-    }),
+    }).pipe(Effect.provide(NodeCrypto.layerDigest)),
 );
 
 describe("getChangeRequest base freshness", () => {
@@ -579,6 +581,41 @@ describe("merge request reads", () => {
       yield* forget();
       yield* checks(other);
       expect(calls.detail).toBe(5);
+    }),
+  );
+
+  it.effect("reports a merge request the host answers 404 for as not found", () =>
+    Effect.gen(function* () {
+      const provider = yield* make.pipe(
+        Effect.provide(
+          Layer.mock(GitLabPullRequestCli.GitLabPullRequestCli)({
+            getMergeRequestDetail: () =>
+              Effect.fail(
+                new GitLabCli.GitLabCliCommandError({
+                  operation: "execute",
+                  command: "glab",
+                  cwd: "/w",
+                  cause: new VcsProcessExitError({
+                    operation: "GitLabCli.execute",
+                    command: "glab",
+                    cwd: "/w",
+                    exitCode: 1,
+                    detail: "glab: 404 Not Found (HTTP 404)",
+                    failureKind: "not-found",
+                  }),
+                }),
+              ),
+            getProjectMergeCapabilities: () =>
+              Effect.succeed({ merge: true, squash: true, rebase: true }),
+            listMergeRequestStats: () => Effect.succeed([]),
+          }),
+        ),
+      );
+
+      expect(yield* Effect.result(provider.getChangeRequest(reference))).toMatchObject({
+        _tag: "Failure",
+        failure: { operation: "getChangeRequest", reason: "not-found" },
+      });
     }),
   );
 });

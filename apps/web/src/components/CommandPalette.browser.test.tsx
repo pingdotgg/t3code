@@ -45,7 +45,8 @@ vi.mock("../hooks/useHandleNewThread", async (original) => {
 vi.mock("../state/entities", async (original) => ({
   ...(await original<typeof import("../state/entities")>()),
   useProjects: () => entities.projects,
-  useVisibleThreadShells: () => entities.threads,
+  usePaletteThreadShells: () => entities.threads,
+  readVisibleThreadShells: () => entities.threads,
 }));
 
 function setup(state: Partial<typeof entities> = {}) {
@@ -154,7 +155,7 @@ describe("CommandPalette open intents", () => {
     openCommandPalette({ open: "new-thread-in" });
     await userEvent.fill(page.getByPlaceholder("Search..."), "li");
     await expect.element(page.getByRole("option", { name: /server/ })).not.toBeInTheDocument();
-    await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl+1");
+    await expect.element(page.getByRole("option", { name: /lima/ })).toMatchTextContent("Ctrl1");
     await userEvent.keyboard("{Control>}1{/Control}");
 
     await vi.waitFor(() =>

@@ -1,18 +1,23 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts";
+import { messageMatcher } from "@t3tools/shared/paletteSearch";
 import { countThreadSearchOccurrences } from "@t3tools/shared/threadSearch";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   attachThreadFindTimeline,
   closeThreadFind,
+  closeThreadFindIn,
   findForMessageMatch,
   openThreadFind,
   openThreadFindOnQuery,
   retainThreadFindForRoute,
   setThreadFindQuery,
+  setThreadFindSelection,
+  threadFindStoreOf,
   useThreadFindStore,
 } from "./threadFindStore";
+import { type ThreadPopout, useThreadPopoutStore } from "../../threadPopoutStore";
 
 const threadRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-1"));
 const otherRef = scopeThreadRef(EnvironmentId.make("env-1"), ThreadId.make("thread-2"));
@@ -61,10 +66,15 @@ describe("thread find store", () => {
     openThreadFind(threadKey);
     expect(navigate).toHaveBeenCalledTimes(1);
     setThreadFindQuery(threadKey, "needle");
+    setThreadFindSelection(sideChat.threadKey, "side");
     openThreadFind(threadKey);
     expect(readPosition).toHaveBeenLastCalledWith("needle");
     expect(useThreadFindStore.getState().start).toEqual({ entryId: "entry-9", occurrence: 1 });
     expect(sideChat.readPosition).not.toHaveBeenCalled();
+    openThreadFindOnQuery(threadKey, { query: "other" });
+    closeThreadFindIn(threadKey);
+    openThreadFind(sideChat.threadKey);
+    expect(useThreadFindStore.getState()).toMatchObject({ query: "side", seed: null });
     detachSideChat();
     detachMain();
   });
@@ -79,9 +89,41 @@ describe("thread find store", () => {
     retainThreadFindForRoute({ modalPage: false, threadRef: otherRef });
     expect(useThreadFindStore.getState()).toMatchObject({ threadKey: null, query: "" });
 
+    setThreadFindSelection("env-1:thread-2", "unrelated");
     openThreadFindOnQuery(threadKey, { query: "x" });
+    retainThreadFindForRoute({ modalPage: false, threadRef });
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, seed: null });
     retainThreadFindForRoute({ modalPage: false, threadRef: null });
     expect(useThreadFindStore.getState().threadKey).toBeNull();
+  });
+
+  it("gives a thread in its own window a find the main window's leaves alone", () => {
+    setup();
+    const popoutWindow = {} as Window;
+    const popoutKey = "env-1:thread-2";
+    const popout = { key: popoutKey, threadRef: otherRef, window: popoutWindow } as ThreadPopout;
+    useThreadPopoutStore.setState({ popouts: [popout] });
+    openThreadFindOnQuery(threadKey, { query: "main" });
+    setThreadFindSelection(popoutKey, "selected");
+    expect(threadFindStoreOf(popoutWindow).getState().threadKey).toBeNull();
+    openThreadFind(popoutKey);
+    expect(threadFindStoreOf(popoutWindow).getState()).toMatchObject({
+      query: "selected",
+      focusRequestId: 1,
+    });
+    setThreadFindSelection(popoutKey, "popout");
+    expect(useThreadFindStore.getState()).toMatchObject({ threadKey, query: "main" });
+    expect(threadFindStoreOf(popoutWindow).getState()).toMatchObject({
+      threadKey: popoutKey,
+      query: "popout",
+      focusRequestId: 1,
+    });
+
+    // The route is the main window's, so leaving its thread closes its find only.
+    retainThreadFindForRoute({ modalPage: false, threadRef: null });
+    expect(useThreadFindStore.getState().threadKey).toBeNull();
+    expect(threadFindStoreOf(popoutWindow).getState().query).toBe("popout");
+    useThreadPopoutStore.setState({ popouts: [] });
   });
 });
 
@@ -112,6 +154,18 @@ describe("findForMessageMatch", () => {
     const cut = "Please fix the sidebar…";
     expect(findForMessageMatch({ snippet: cut }, "fix configuracion").query).toBe("fix");
     expect(findForMessageMatch({ snippet: cut }, "fix sidebar").query).toBe("sidebar");
+  });
+
+  it("keeps touching hits of an unquoted query apart, so find keeps the query as typed", () => {
+    for (const [snippet, query, occurrences] of [
+      ["errorerror, then error.", "error", 3],
+      ["waiting...... done...", "...", 3],
+    ] as const) {
+      const match = messageMatcher(query)(snippet)!;
+      const find = findForMessageMatch({ snippet, quality: match.quality }, query);
+      expect(find.query).toBe(query);
+      expect(countThreadSearchOccurrences(snippet, find.query)).toBe(occurrences);
+    }
   });
 
   it("starts at the snippet's hit, which the message can hold earlier too", () => {

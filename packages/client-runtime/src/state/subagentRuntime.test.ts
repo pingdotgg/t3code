@@ -54,7 +54,7 @@ const groupsOf = (subagents: ReadonlyArray<ProjectedSubagent>) =>
 
 describe("projectedSubagentsToRuntime workflow expansion", () => {
   it("uses a settled member's wall-clock completion separately from its execution duration", () => {
-    const [, settled] = projectedSubagentsToRuntime([
+    const [, settled, stopped, failed, reused] = projectedSubagentsToRuntime([
       subagent({
         status: "completed",
         completedAt: at("2026-08-01T10:00:09.000Z"),
@@ -74,10 +74,16 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
               prompt: "Reply with exactly: A1",
               result: "A1",
             }),
+            member({ index: 2, state: "failed", stopped: true, result: "Stopped" }),
+            member({ index: 3, state: "failed", result: "Boom" }),
+            member({ index: 4, state: "completed", cached: true }),
           ],
         },
       }),
     ]);
+    expect([stopped?.status, stopped?.error]).toEqual(["cancelled", null]);
+    expect([failed?.status, failed?.error]).toEqual(["failed", "Boom"]);
+    expect([reused?.cached, failed?.cached, reused?.usage]).toEqual([true, undefined, null]);
     expect(settled?.status).toBe("completed");
     expect(settled?.completedAt).toBe("2026-08-01T10:00:04.432Z");
     expect(settled?.result).toBe("A1");
@@ -111,6 +117,45 @@ describe("projectedSubagentsToRuntime workflow expansion", () => {
       provider,
     });
     expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("xhigh");
+  });
+
+  it("labels a reported ID outside the catalog by its catalog selection", () => {
+    const provider = {
+      driver: ProviderDriverKind.make("antigravity"),
+      models: [
+        {
+          slug: "gemini-4-neon",
+          name: "Gemini Neon",
+          isCustom: false,
+          capabilities: {
+            optionDescriptors: [
+              {
+                id: "thought_level",
+                label: "Thinking",
+                type: "select" as const,
+                role: "reasoning" as const,
+                options: [{ id: "high", label: "High" }],
+              },
+            ],
+          },
+        },
+      ],
+    };
+    const modelSelection = {
+      instanceId: ProviderInstanceId.make("antigravity"),
+      model: "gemini-4-neon",
+      options: [{ id: "thought_level", value: "high" }],
+    };
+    const { modelLabel, modelSlug } = resolveSubagentMetadata({
+      model: "gemini-4-neon-high",
+      modelSelection,
+      provider,
+    });
+    expect([modelLabel, modelSlug]).toEqual(["Neon", "gemini-4-neon"]);
+    expect(formatSubagentEffort({ modelSlug, modelSelection, provider })).toBe("High");
+    expect(resolveSubagentMetadata({ model: "gemini-4-neon-high", provider }).modelSlug).toBe(
+      "gemini-4-neon-high",
+    );
   });
 
   it.each(["completed"] as const)(

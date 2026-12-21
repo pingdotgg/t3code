@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Git index stat data needs bigint lstat, which FileSystem lacks.
+// oxlint-disable effecttsgo/node-builtin-import -- Git index stat data needs bigint lstat, which FileSystem lacks.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
@@ -48,7 +48,6 @@ const CACHE_INDEX_CONFIG = [
   "core.sparseCheckout=false",
   // Private builds must not run the repository's hooks.
   "core.hooksPath=/dev/null",
-  "checkout.workers=0",
   "submodule.recurse=false",
 ].flatMap((setting) => ["-c", setting]);
 
@@ -285,6 +284,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
       try: async () => {
         const stats: Array<IndexEntryStat | undefined> = [];
         for (let start = 0; start < paths.length; start += STAT_BATCH) {
+          // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- one stat per tracked file; a fiber each is too slow here
           const batch = await Promise.all(
             paths.slice(start, start + STAT_BATCH).map((entryPath) =>
               NodeFSP.lstat(`${root}/${entryPath}`, { bigint: true }).then(
@@ -337,6 +337,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   ) {
     return yield* Effect.tryPromise({
       try: () =>
+        // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- one stat per tracked file; a fiber each is too slow here
         Promise.all(
           directories.map((directory) =>
             NodeFSP.lstat(directory === "" ? root : `${root}/${directory}`, { bigint: true }).then(
@@ -372,6 +373,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const root = path.join(entryDirectory, "files");
     yield* Effect.tryPromise({
       try: () =>
+        // oxlint-disable-next-line effecttsgo/promise-all-in-effect -- one stat per tracked file; a fiber each is too slow here
         Promise.all(
           list.map((directory) =>
             NodeFSP.utimes(directory === "" ? root : `${root}/${directory}`, 1_000_000, 1_000_000),
@@ -712,6 +714,7 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     worktreePath: string,
     // From before the worktree was checked out, so a `clear` during the checkout also counts.
     generationAtStart: number,
+    checkoutWorkers: string,
   ) {
     if (!(yield* gitSupported)) return;
     const target = yield* describe(worktreePath, "HEAD");
@@ -747,9 +750,20 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
     const stagingIndex = path.join(staging, "index");
     yield* fileSystem.makeDirectory(staging);
     const withIndex = (args: ReadonlyArray<string>) =>
-      git("build", worktreePath, [...CACHE_INDEX_CONFIG, `--work-tree=${stagingFiles}`, ...args], {
-        GIT_INDEX_FILE: stagingIndex,
-      });
+      git(
+        "build",
+        worktreePath,
+        [
+          ...CACHE_INDEX_CONFIG,
+          "-c",
+          `checkout.workers=${checkoutWorkers}`,
+          `--work-tree=${stagingFiles}`,
+          ...args,
+        ],
+        {
+          GIT_INDEX_FILE: stagingIndex,
+        },
+      );
 
     yield* Effect.gen(function* () {
       let built = false;
@@ -825,11 +839,11 @@ export const makeWorktreeCheckoutCache = Effect.fn("WorktreeCheckoutCache.make")
   });
 
   /** Caches the worktree's checkout in the background, so the next worktree can clone it. */
-  const schedule = (worktreePath: string, generationAtStart: number) =>
+  const schedule = (worktreePath: string, generationAtStart: number, checkoutWorkers: string) =>
     Effect.suspend(() => {
       if (pendingBuilds.has(worktreePath)) return Effect.void;
       pendingBuilds.add(worktreePath);
-      return build(worktreePath, generationAtStart).pipe(
+      return build(worktreePath, generationAtStart, checkoutWorkers).pipe(
         builds.withPermits(1),
         Effect.ignoreCause({ log: true }),
         Effect.ensuring(Effect.sync(() => pendingBuilds.delete(worktreePath))),

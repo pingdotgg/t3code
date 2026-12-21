@@ -1,11 +1,18 @@
 import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  comparePullRequestsByRecency,
+  mergePullRequestLists,
+  type EnvironmentPullRequestEntry,
+} from "@t3tools/client-runtime/pull-request-list-merge";
+import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
+import { pullRequestMergeReadinessTier } from "@t3tools/client-runtime/thread-pull-requests";
 import type {
   EnvironmentId,
   ProjectId,
   PullRequestAction,
   PullRequestListEntry,
 } from "@t3tools/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   pullRequestHostActions,
@@ -14,7 +21,6 @@ import {
   findProjectForRepository,
   matchesPullRequestFilters,
   matchesPullRequestQuery,
-  mergePullRequestLists,
   samePullRequestListCursors,
   pullRequestEntryKey,
   groupPullRequestsByInvolvement,
@@ -25,9 +31,10 @@ import {
   pullRequestAuthorChoices,
   rankPullRequestMatches,
   rankPullRequestsByMergeReadiness,
-  type EnvironmentPullRequestEntry,
+  sortPullRequestGroups,
   applyPullRequestOverrides,
   settlePullRequestOverrides,
+  isPullRequestSearchShortcut,
 } from "./pullRequestList.logic";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import { pullRequestGroups } from "./pullRequestListGroups.logic";
@@ -226,6 +233,90 @@ describe("default merge-readiness ranking", () => {
   });
 });
 
+describe("sorting a large list", () => {
+  const rows = Array.from({ length: 240 }, (_, index) =>
+    entry({
+      number: index + 1,
+      mergeability: index % 11 === 0 ? "conflicting" : "mergeable",
+      state: index % 13 === 0 ? "merged" : "open",
+      isDraft: index % 7 === 0,
+      checksState: index % 3 === 0 ? "passing" : "pending",
+      reviewDecision: index % 2 === 0 ? "approved" : "review-required",
+      additions: index % 5 === 0 ? 0 : index % 17,
+      deletions: index % 4,
+      createdAt: index % 9 === 0 ? "" : `2026-0${1 + (index % 6)}-0${1 + (index % 3)}T00:00:00Z`,
+      updatedAt: index % 10 === 0 ? "" : `2026-07-0${1 + (index % 4)}T00:00:00Z`,
+    }),
+  );
+  // Rows with no counts yet are measured when their number is a multiple of three: measured zero
+  // beats unknown.
+  const measured = (row: EnvironmentPullRequestEntry) =>
+    row.additions + row.deletions > 0 || row.number % 3 === 0;
+  const timestamp = (row: EnvironmentPullRequestEntry) =>
+    toSortableTimestamp(row.updatedAt) ?? toSortableTimestamp(row.createdAt) ?? 0;
+  const size = (row: EnvironmentPullRequestEntry) => row.additions + row.deletions;
+  const created = (row: EnvironmentPullRequestEntry) => toSortableTimestamp(row.createdAt);
+  const expected = {
+    ready: rows.toSorted(
+      (left, right) =>
+        pullRequestMergeReadinessTier(left) - pullRequestMergeReadinessTier(right) ||
+        Number(measured(right)) - Number(measured(left)) ||
+        size(left) - size(right) ||
+        comparePullRequestsByRecency(left, right),
+    ),
+    largest: rows.toSorted(
+      (left, right) =>
+        Number(measured(right)) - Number(measured(left)) ||
+        size(right) - size(left) ||
+        timestamp(right) - timestamp(left),
+    ),
+    smallest: rows.toSorted(
+      (left, right) =>
+        Number(measured(right)) - Number(measured(left)) ||
+        size(left) - size(right) ||
+        timestamp(right) - timestamp(left),
+    ),
+    newest: rows.toSorted(
+      (left, right) =>
+        Number(created(right) !== null) - Number(created(left) !== null) ||
+        (created(right) ?? 0) - (created(left) ?? 0) ||
+        timestamp(right) - timestamp(left),
+    ),
+    oldest: rows.toSorted(
+      (left, right) =>
+        Number(created(right) !== null) - Number(created(left) !== null) ||
+        (created(left) ?? 0) - (created(right) ?? 0) ||
+        timestamp(right) - timestamp(left),
+    ),
+  };
+
+  it("orders each sort like a pairwise comparison, reading each row's keys once", () => {
+    const parse = vi.spyOn(Date, "parse");
+    for (const sort of ["ready", "largest", "smallest", "newest", "oldest"] as const) {
+      let reads = 0;
+      parse.mockClear();
+      const [group] = sortPullRequestGroups(
+        [{ key: "others", label: "Others", entries: rows }],
+        sort,
+        "",
+        (row) => {
+          reads += 1;
+          return measured(row);
+        },
+      );
+      const parses = parse.mock.calls.length;
+      expect(group!.entries, sort).toHaveLength(rows.length);
+      expect(
+        group!.entries.every((row, index) => row === expected[sort][index]),
+        sort,
+      ).toBe(true);
+      expect(reads, sort).toBe(sort === "newest" || sort === "oldest" ? 0 : rows.length);
+      expect(parses, sort).toBeLessThanOrEqual(rows.length * 2);
+    }
+    parse.mockRestore();
+  });
+});
+
 describe("partitioning with the hosts' own priority reads", () => {
   const authoredRow = (number: number, updatedAt: string) =>
     entry({ number, updatedAt, author: { login: "Bilal", name: null, avatarUrl: null } });
@@ -284,6 +375,24 @@ describe("merging the environments' own listings", () => {
       [ENV_2, 2],
       [ENV_1, 1],
     ]);
+  });
+
+  it("puts unreadable times last and keeps equal times in arrival order", () => {
+    const merged = mergePullRequestLists([
+      [
+        ENV_1,
+        answer({
+          entries: [
+            entry({ number: 1, updatedAt: "not a date" }),
+            entry({ number: 2, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 3, updatedAt: "" }),
+            entry({ number: 4, updatedAt: "2026-07-01T00:00:00Z" }),
+            entry({ number: 5, updatedAt: "2026-08-01T00:00:00Z" }),
+          ],
+        }),
+      ],
+    ]);
+    expect(merged?.entries.map((row) => row.number)).toEqual([5, 2, 4, 1, 3]);
   });
 
   it.each([false])("merges worktree batches without duplicate rows (reversed: %s)", (reverse) => {
@@ -365,6 +474,26 @@ describe('who "I" am, per server', () => {
         (row) => row.number,
       ),
     ).toEqual([1]);
+  });
+
+  it("files each row under the account it was read as, two on one host", () => {
+    const groups = groupPullRequestsByInvolvement(
+      [
+        entry({
+          number: 1,
+          repository: "company/api",
+          viewer: "work-login",
+          author: { login: "work-login", name: null, avatarUrl: null },
+        }),
+        entry({ number: 2, author: byBilal }),
+        entry({ number: 3, repository: "company/web", viewer: "work-login", author: byBilal }),
+      ],
+      VIEWERS,
+    );
+    // The host's viewer is the personal login; the company's rows name their own.
+    expect(
+      groups.find((group) => group.key === "authored")?.entries.map((row) => row.number),
+    ).toEqual([1, 2]);
   });
 });
 
@@ -576,5 +705,26 @@ describe("filter picker choices", () => {
       ["julius", 4],
       ["juliana", 0],
     ]);
+  });
+
+  it("matches loaded authors typed without their accents", () => {
+    const authors = [{ actor: actor("rlefevre", "Ren\u00e9e"), count: 1, mergedCount: 0 }];
+
+    expect(pullRequestAuthorChoices(authors, [], "Renee")).toEqual(authors);
+  });
+});
+
+describe("isPullRequestSearchShortcut", () => {
+  const plain = { key: "f", code: "KeyF", shiftKey: false, altKey: false };
+  it.each([
+    ["Ctrl+F", { ...plain, metaKey: false, ctrlKey: true }, true],
+    ["Cmd+F on a Russian layout", { ...plain, key: "а", metaKey: true, ctrlKey: false }, true],
+    [
+      "Cmd on the Dvorak key that types u",
+      { ...plain, key: "u", metaKey: true, ctrlKey: false },
+      false,
+    ],
+  ] as const)("%s", (_, event, expected) => {
+    expect(isPullRequestSearchShortcut(event)).toBe(expected);
   });
 });

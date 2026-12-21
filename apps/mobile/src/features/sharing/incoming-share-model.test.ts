@@ -141,6 +141,58 @@ describe("incoming native shares", () => {
     expect(removeOwnedFile).not.toHaveBeenCalledWith(persistedUri);
   });
 
+  it("attaches a shared image labelled image/jpg as an image/jpeg image", async () => {
+    const persistedUri = "file:///documents/t3-composer-attachments/photo.jpg";
+
+    const draft = await buildIncomingShareDraft({
+      id: "share-jpg",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        { shareType: "image", value: "content://shared/photo.jpg", mimeType: "image/jpg" },
+      ],
+      resolvedPayloads: [],
+      fileReader: {
+        readBase64: async () => "YWJj",
+        persistFile: async () => persistedUri,
+        readSize: async () => 3,
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(draft.warnings).toEqual([]);
+    expect(draft.attachments).toEqual([
+      expect.objectContaining({ type: "image", mimeType: "image/jpeg", fileUri: persistedUri }),
+    ]);
+  });
+
+  it("compresses oversized shared images without metadata when resizeImages is false", async () => {
+    nativeImage.resize.mockClear();
+    const oversizedBase64 = "A".repeat(Math.ceil((PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1) / 3) * 4);
+    const persistedUri = "file:///documents/t3-composer-attachments/large.jpg";
+    const persistFile = vi.fn(async () => persistedUri);
+
+    const draft = await buildIncomingShareDraft({
+      id: "share-oversized-no-resize",
+      createdAt: "2026-07-15T10:00:00.000Z",
+      payloads: [
+        { shareType: "image", value: "content://shared/large.jpg", mimeType: "image/jpeg" },
+      ],
+      resolvedPayloads: [],
+      resizeImages: false,
+      fileReader: {
+        readBase64: async () => oversizedBase64,
+        persistFile,
+        readSize: async () => 3,
+        removeOwnedFile: async () => undefined,
+      },
+    });
+
+    expect(nativeImage.resize).not.toHaveBeenCalled();
+    expect(persistFile).toHaveBeenCalledWith("file:///cache/resized.png", "large.jpg");
+    expect(draft.attachments).toHaveLength(1);
+    expect(draft.warnings).toEqual([]);
+  });
+
   it("skips oversized images and releases the temporary native file", async () => {
     const image: SharePayload = {
       shareType: "image",

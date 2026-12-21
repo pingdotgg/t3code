@@ -1,4 +1,3 @@
-// @effect-diagnostics globalDate:off - scenario windows are wall-clock by nature.
 /**
  * Scenarios drive one flow on the device and return metrics. Cases in `cases.ts` name a
  * scenario and check its metrics, so one flow can serve several issues.
@@ -604,7 +603,7 @@ const waitForRow = Effect.fn("scenario.waitForRow")(function* (
     // A finished row can stay folded in the Working shelf; open it once if it is collapsed.
     const shelf = nodes.find((node) => /^\d+ working threads?$/.test(node.label ?? ""));
     const collapsed = (yield* ctx.device.state).homeList?.some(
-      (entry) => entry.type === "v2-working-shelf" && entry.expanded === false,
+      (entry) => entry.type === "list-working-shelf" && entry.expanded === false,
     );
     if (attempt === 10 && collapsed && shelf?.label)
       yield* ctx.device.press(`label="${shelf.label}"`);
@@ -614,5 +613,5 @@ const waitForRow = Effect.fn("scenario.waitForRow")(function* (
 });
 
 function shelfCount(state: ProbeState) {
-  return state.homeList?.find((entry) => entry.type === "v2-working-shelf")?.count ?? 0;
+  return state.homeList?.find((entry) => entry.type === "list-working-shelf")?.count ?? 0;
 }
