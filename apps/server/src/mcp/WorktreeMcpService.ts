@@ -282,7 +282,7 @@ const make = Effect.gen(function* () {
         startedFromOrigin = true;
       }
     }
-    if (
+    const missingProjectBase =
       projectIsRepository &&
       input.baseRef === undefined &&
       settings.defaultWorktreeBaseBranch !== null &&
@@ -291,7 +291,15 @@ const make = Effect.gen(function* () {
       (startFromOrigin ||
         !(yield* gitWorkflow
           .hasCommit({ cwd: projectCwd, refName: `refs/remotes/${baseRef}` })
-          .pipe(asOperationFailed("Unable to check the default base branch"))))
+          .pipe(asOperationFailed("Unable to check the default base branch"))));
+    if (
+      missingProjectBase &&
+      !(yield* taskFolders
+        .hasBaseBranch(taskPlan, baseRef, startFromOrigin)
+        .pipe(
+          withRepositoryHooksNow,
+          asOperationFailed("Unable to check the tracked repositories' base branch"),
+        ))
     ) {
       return yield* failure(
         "invalid_request",
@@ -328,7 +336,9 @@ const make = Effect.gen(function* () {
                     .create({
                       plan: taskPlan,
                       branch: input.branch,
-                      projectStart: { refName: worktreeBaseRef, baseRefName },
+                      projectStart: missingProjectBase
+                        ? null
+                        : { refName: worktreeBaseRef, baseRefName },
                       baseBranch: selectedBase,
                       startFromOrigin,
                       projectCommands: projectCommandsNow,

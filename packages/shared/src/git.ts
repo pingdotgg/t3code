@@ -135,6 +135,11 @@ export function deriveLocalBranchNameFromRemoteRef(
   return branchName.slice(firstSeparatorIndex + 1);
 }
 
+/** A tracked repository uses its own local branch or origin, regardless of the project's ref spelling. */
+export function trackedRepositoryBranch(baseRef: string): string {
+  return baseRef.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
+}
+
 export function buildTemporaryWorktreeBranchName(
   randomHex: (byteLength: number) => string,
 ): string {

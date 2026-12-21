@@ -27,6 +27,7 @@ import {
   flattenTemporaryWorktreeBranchName,
   isTemporaryWorktreeBranch,
   resolveBranchNameSuffix,
+  trackedRepositoryBranch,
 } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
@@ -155,6 +156,12 @@ export class TaskFolders extends Context.Service<
        */
       readonly discoveredOptional?: boolean | undefined;
     }) => Effect.Effect<TaskFolderPlan | null, TaskFolderError>;
+    /** Whether a selected repository can start from this base when the project root cannot. */
+    readonly hasBaseBranch: (
+      plan: TaskFolderPlan | null,
+      baseRef: string,
+      startFromOrigin: boolean,
+    ) => Effect.Effect<boolean, GitCommandError>;
     /**
      * Creates the folder and every worktree on one branch name, which is `branch` unless a
      * selected repository already has it. A failure removes what this call created.
@@ -162,8 +169,8 @@ export class TaskFolders extends Context.Service<
     readonly create: (input: {
       readonly plan: TaskFolderPlan;
       readonly branch: string;
-      /** Where the project folder's branch starts; unused when it is not a repository. */
-      readonly projectStart: { readonly refName: string; readonly baseRefName: string };
+      /** Null uses the project's own default when only a tracked repository has the base. */
+      readonly projectStart: { readonly refName: string; readonly baseRefName: string } | null;
       /**
        * The branch the thread starts from. A repository that has it starts there; one that does
        * not starts from its own default branch.
@@ -853,6 +860,21 @@ const make = Effect.gen(function* () {
     return desired + resolveBranchNameSuffix(taken, base).slice(base.length);
   };
 
+  const hasBaseBranch: TaskFolders["Service"]["hasBaseBranch"] = Effect.fn(
+    "TaskFolders.hasBaseBranch",
+  )(function* (plan, baseRef, startFromOrigin) {
+    const name = trackedRepositoryBranch(baseRef);
+    for (const { path: cwd } of plan?.repositories ?? []) {
+      if (yield* git.hasCommit({ cwd, refName: `refs/heads/${name}` })) return true;
+      if (startFromOrigin) {
+        if (yield* git.fetchWorktreeBaseCommit({ cwd, refName: name })) return true;
+      } else if (yield* git.remoteBranchExists({ cwd, remoteName: "origin", refName: name })) {
+        return true;
+      }
+    }
+    return false;
+  });
+
   /**
    * Where a repository's branch starts: `baseBranch` when the repository has it, else its
    * default branch. The remote commit of either when starting from origin.
@@ -891,7 +913,7 @@ const make = Effect.gen(function* () {
       const refName = local ? localRef : `refs/remotes/origin/${branchName}`;
       return { refName, baseRefName: refName };
     });
-    const wanted = baseBranch?.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");
+    const wanted = baseBranch === undefined ? undefined : trackedRepositoryBranch(baseBranch);
     const selected = yield* startAt(wanted);
     if (selected) return selected;
     const defaultBranch =
@@ -1475,14 +1497,19 @@ const make = Effect.gen(function* () {
           };
         }
         if (taskPlan.projectIsRepository) {
+          const projectStart =
+            input.projectStart ??
+            (yield* repositoryStart(taskPlan.projectRoot, input.startFromOrigin));
+          if (input.projectStart === null)
+            repositoriesStartedFromOrigin = projectStart.refName !== projectStart.baseRefName;
           yield* fileSystem.makeDirectory(path.dirname(empty.projectPath), { recursive: true });
           yield* git
             .createWorktree(
               {
                 cwd: taskPlan.projectRoot,
-                refName: input.projectStart.refName,
+                refName: projectStart.refName,
                 newRefName: branch,
-                baseRefName: input.projectStart.baseRefName,
+                baseRefName: projectStart.baseRefName,
                 path: empty.projectPath,
               },
               input.projectProgress === undefined ? {} : { progress: input.projectProgress },
@@ -2162,6 +2189,7 @@ const make = Effect.gen(function* () {
 
   return TaskFolders.of({
     plan,
+    hasBaseBranch,
     create,
     createForProjectFolder,
     addRepository,

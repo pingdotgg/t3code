@@ -60,6 +60,7 @@ const codexAdapter: ProviderAdapter.ProviderAdapter["Service"] = {
 
 interface LaunchFixtureOptions {
   readonly workspaceRoot: string;
+  readonly trackedFolders?: TaskFoldersTestState["trackedFolders"];
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly taskFolders?: Layer.Layer<TaskFolders.TaskFolders>;
   readonly generateBranchName?: TextGeneration.TextGeneration["Service"]["generateBranchName"];
@@ -76,7 +77,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     defaultModelSelection: modelSelection,
     defaultThreadEnvMode: null,
     scripts: [],
-    trackedFolders: [],
+    trackedFolders: options.trackedFolders ?? [],
     pinnedAt: null,
     archivedAt: null,
     createdAt: "2026-06-20T00:00:00.000Z",
@@ -126,7 +127,7 @@ const makeLaunchFixture = (options: LaunchFixtureOptions) => {
     options.taskFolders ??
       layerTaskFoldersWithGit({
         workspaceRoot: options.workspaceRoot,
-        trackedFolders: [],
+        trackedFolders: project.trackedFolders,
         thread: null,
       }).pipe(Layer.orDie),
     Layer.effect(
@@ -359,6 +360,71 @@ it.live(
         });
       }),
     ),
+);
+
+it.live("starts from a project base that only a selected repository has", () =>
+  withGitRepo("launch-selected-base-", ({ tmp, repo, git }) =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const api = path.join(tmp, "api");
+      const run = (cwd: string, ...args: string[]) =>
+        git
+          .execute({ operation: "launch-test", cwd, args })
+          .pipe(Effect.map((result) => result.stdout.trim()));
+      yield* run(repo, "clone", repo, api);
+      yield* run(api, "checkout", "-b", "release");
+      yield* run(
+        api,
+        "-c",
+        "user.name=Launch",
+        "-c",
+        "user.email=launch@example.test",
+        "commit",
+        "--allow-empty",
+        "-m",
+        "release work",
+      );
+      yield* run(api, "checkout", "main");
+      const fixture = makeLaunchFixture({
+        workspaceRoot: repo,
+        trackedFolders: [{ path: api, name: "api" }],
+        serverSettings: {
+          projectSettingsOverrides: { [projectId]: { defaultWorktreeBaseBranch: "release" } },
+        },
+      });
+      yield* Effect.gen(function* () {
+        const launches = yield* ThreadLaunch.ThreadLaunchService;
+        const workspace = {
+          type: "worktree",
+          baseRef: "release",
+          startFromOrigin: false,
+          repositories: [{ path: api }],
+        } as const;
+        const excluded = yield* launches
+          .checkWorktreeBase({
+            projectId,
+            workspaceStrategy: { ...workspace, repositories: [] },
+          })
+          .pipe(Effect.flip);
+        assert.equal(excluded._tag, "ThreadLaunchBaseRefError");
+        yield* launches.checkWorktreeBase({ projectId, workspaceStrategy: workspace });
+        const launched = yield* launches.launch(
+          launchInput({ command: "command:selected-base", message: "Start", workspace }),
+        );
+        const settled = yield* preparationSettled(launched.threadId);
+        assert.equal(settled.runs[0]?.status, "starting");
+        const checkout = settled.thread.worktreePath!;
+        assert.equal(
+          yield* run(checkout, "rev-parse", "HEAD"),
+          yield* run(repo, "rev-parse", "main"),
+        );
+        assert.equal(
+          yield* run(path.join(path.dirname(checkout), "api"), "rev-parse", "HEAD"),
+          yield* run(api, "rev-parse", "release"),
+        );
+      }).pipe(Effect.provide(fixture.layer));
+    }),
+  ),
 );
 
 it.live("a deleted project base cannot start a worktree from a stale remote ref or from HEAD", () =>
