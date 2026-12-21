@@ -9367,50 +9367,45 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
       }),
     );
 
-    it.effect("retries config reads that fail while another process replaces .git/config", () =>
+    it.effect("retries Git commands that fail while another process replaces .git/config", () =>
       Effect.gen(function* () {
         const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const remote = yield* makeTmpDir("git-remote-");
-        yield* git(remote, ["init", "--bare"]);
-        yield* git(cwd, ["remote", "add", "origin", remote]);
+        yield* initRepoWithCommit(cwd);
         yield* git(cwd, ["config", "t3.test", "read"]);
         const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
-        let remoteFailures = 0;
-        let configFailures = 0;
+        const configReadFailure =
+          "warning: unable to access '/repo/.git/config': Permission denied\n" +
+          "fatal: unknown error occurred while reading the configuration files\n";
+        const failures = new Map<string, number>();
         const spawner = ChildProcessSpawner.make((command) => {
           if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
-          const args = command.args.map(String);
-          if (args[0] === "remote" && remoteFailures++ === 0) {
-            return Effect.succeed(
-              makeFailedHandle(
-                "fatal: unable to read config file '/repo/.git/config': Permission denied\n",
-              ),
-            );
+          const key = command.args.map(String).join(" ");
+          if (key !== "config --get t3.test" && key !== "rev-parse --show-prefix") {
+            return delegate.spawn(command);
           }
-          if (args.join(" ") === "config --get t3.test" && configFailures++ === 0) {
-            return Effect.succeed(
-              makeFailedHandle(
-                "fatal: unable to read config file '/repo/.git/config': No such file or directory\n",
-              ),
-            );
-          }
-          return delegate.spawn(command);
+          const seen = failures.get(key) ?? 0;
+          failures.set(key, seen + 1);
+          return seen === 0
+            ? Effect.succeed(makeFailedHandle(configReadFailure))
+            : delegate.spawn(command);
         });
         const driver = yield* makeGitVcsDriverCore().pipe(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
           Effect.provide(layerServerConfig),
         );
 
-        const [remoteRead, configValue] = yield* Effect.all([
-          driver.resolveWorktreeBaseRemote({ cwd, refName: initialBranch }),
+        const [configValue, prefix] = yield* Effect.all([
           driver.readConfigValue(cwd, "t3.test"),
+          driver.execute({
+            operation: "test.showPrefix",
+            cwd,
+            args: ["rev-parse", "--show-prefix"],
+          }),
         ]).pipe(TestClock.withLive);
 
-        assert.deepEqual(remoteRead, { remoteName: "origin", branchName: initialBranch });
         assert.equal(configValue, "read");
-        assert.equal(remoteFailures, 2);
-        assert.equal(configFailures, 2);
+        assert.equal(prefix.exitCode, 0);
+        assert.deepEqual([...failures.values()], [2, 2]);
       }),
     );
 
