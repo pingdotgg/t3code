@@ -253,6 +253,20 @@ describe("scoped settings writes", () => {
     expect(persistClient).not.toHaveBeenCalled();
   });
 
+  it("reports a connected environment whose configuration has not arrived as missing the change", async () => {
+    const persistServer = vi.fn().mockResolvedValue({
+      _tag: "Success",
+      value: { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+    });
+    const result = await persistScopedSettingsPatch(
+      planScopedSettingsPatch(all, [laptop, loading, offline], { defaultAutoPull: true }),
+      persistServer,
+      vi.fn(),
+    );
+    expect(result.savedEnvironments.map(({ label }) => label)).toEqual([laptop.label]);
+    expect(result.failedEnvironments.map(({ label }) => label)).toEqual([loading.label]);
+  });
+
   describe("an environment that saves but drops keys it does not know", () => {
     const upgradedLaptop = (saved: Partial<ServerSettings>) =>
       vi.fn(async ({ environmentId }: { environmentId: EnvironmentId }) => ({
