@@ -333,6 +333,7 @@ describe("searches that find nothing", () => {
     ["rg nope | head", 1],
     ["rg nope\nfalse", 1],
     ["cd src && rg nope", 1],
+    ["grep -q root /etc/passwd # don't print matches\nfalse # don't ignore failure", 1],
     [`bash -lc 'rg nope; false'`, 1],
     [`bash -lc "rg \\"$(false)\\""`, 1],
   ] as const)("still treats %j exiting %i as failed", (input, exitCode) => {

@@ -410,6 +410,8 @@ function simpleCommandWords(command: string): string[] | null {
       started = true;
       continue;
     }
+    // A comment can hide quotes and newlines that end this command.
+    if (ch === "#" && !started) return null;
     // Lists, pipes, subshells, redirections, substitutions and background jobs
     // can give the exit code a meaning other than "this search found nothing".
     if ("|&;()<>`\n".includes(ch)) return null;
