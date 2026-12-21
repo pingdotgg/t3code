@@ -1154,6 +1154,31 @@ function sessionWorkEventSessionId(event: OpenCodeEvent): string | undefined {
   }
 }
 
+// Which pending running text must be published before this event's output: none for events
+// that emit nothing, one session's for its own part, message and todo updates, else all.
+function textFlushScope(event: OpenCodeEvent): { readonly sessionId?: string } | null {
+  switch (event.type) {
+    case "message.part.updated":
+      return { sessionId: event.properties.part.sessionID };
+    case "message.updated":
+    case "todo.updated":
+    case "session.compacted":
+      return { sessionId: event.properties.sessionID };
+    case "session.status":
+    case "session.idle":
+    case "session.error":
+    case "session.deleted":
+    case "permission.asked":
+    case "question.asked":
+    case "permission.replied":
+    case "question.replied":
+    case "question.rejected":
+      return {};
+    default:
+      return null;
+  }
+}
+
 function isMessageAbortedError(event: Extract<OpenCodeEvent, { type: "session.error" }>): boolean {
   return event.properties.error?.name === "MessageAbortedError";
 }
@@ -1837,8 +1862,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
         >();
         let textFlusher: object | null = null;
 
-        const flushPendingText = Effect.fnUntraced(function* () {
+        const flushPendingText = Effect.fnUntraced(function* (sessionId?: string) {
           for (const [turn, { state, part }] of Array.from(pendingText)) {
+            if (sessionId !== undefined && state.nativeSessionId !== sessionId) continue;
             if (pendingText.get(turn)?.part !== part) continue;
             pendingText.delete(turn);
             yield* emitTextPart(state, turn, part, false, true);
@@ -3510,8 +3536,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
               event.type === "session.error")
           )
             return;
-          if (event.type !== "message.part.delta" && pendingText.size > 0) {
-            yield* flushPendingText();
+          if (pendingText.size > 0) {
+            const flush = textFlushScope(event);
+            if (flush !== null) yield* flushPendingText(flush.sessionId);
           }
           switch (event.type) {
             case "server.connected":

@@ -937,8 +937,13 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
           delta: text,
         },
       });
+      // A build touching watched files interleaves notifications that emit nothing.
+      const watcher = {
+        type: "file.watcher.updated",
+        properties: { file: "/repo/src/index.ts", event: "change" },
+      };
       const burst = (count: number) =>
-        push(...Array.from({ length: count }, () => delta("chunk ")));
+        push(...Array.from({ length: count }, () => [delta("chunk "), watcher]).flat());
       const running = (text: string) =>
         harness.awaitEventOf(
           "turn_item.updated",
