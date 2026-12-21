@@ -993,11 +993,13 @@ function applyImageAttributes(
     applyImageAttributes(child, read, source);
     const next = node.children[index + 1];
     const end = child.position?.end.offset;
-    // Raw HTML has no position, only a Markdown image takes a list, and `\{` stays text.
-    if (child.tagName !== "img" || end === undefined || source[end] !== "{") return;
-    if (next?.type !== "text") return;
-    const attributes = read(next.value);
-    if (attributes === null) return;
+    // Raw HTML has no position, and only a Markdown image takes a list.
+    if (child.tagName !== "img" || end === undefined || next?.type !== "text") return;
+    // Read the source, so escapes and comments inside the list keep it text.
+    const attributes = read(source.slice(end));
+    if (attributes === null || !next.value.startsWith(source.slice(end, end + attributes.length))) {
+      return;
+    }
     const { length, ...size } = attributes;
     Object.assign(child.properties, size);
     next.value = next.value.slice(length);
