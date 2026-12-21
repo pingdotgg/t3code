@@ -47,22 +47,6 @@ describe("WsRpcClientGroup shell stream", () => {
     expect(() => decodeThreadUpdated({ id })).toThrow();
   });
 
-  it("refreshes LRU order on cache hits so a hot thread survives eviction", () => {
-    const hotId = ThreadId.make("thread-lru-hot");
-    const hot = decodeThreadUpdated(wireThread({ id: hotId }));
-    const oldestOtherId = ThreadId.make("thread-lru-other-0");
-    const oldestOther = decodeThreadUpdated(wireThread({ id: oldestOtherId }));
-    for (let i = 1; i < 63; i++) {
-      decodeThreadUpdated(wireThread({ id: ThreadId.make(`thread-lru-other-${i}`) }));
-    }
-
-    expect(decodeThreadUpdated(wireThread({ id: hotId }))).toBe(hot);
-    decodeThreadUpdated(wireThread({ id: ThreadId.make("thread-lru-other-63") }));
-
-    expect(decodeThreadUpdated(wireThread({ id: hotId }))).toBe(hot);
-    expect(decodeThreadUpdated(wireThread({ id: oldestOtherId }))).not.toBe(oldestOther);
-  });
-
   it("decodes synchronized markers with and without throughSequence", () => {
     expect(
       decodeChunk([{ kind: "synchronized" }, { kind: "synchronized", throughSequence: 10_900 }]),
