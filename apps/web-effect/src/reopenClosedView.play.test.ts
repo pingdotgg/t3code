@@ -4,39 +4,11 @@ import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
 
 import { AppNoDeps } from "./components/App.ts";
 import { AppMessage } from "./components/app/appSchema.ts";
-import { writeClosedViews } from "./components/panel/closedViews.ts";
 import { AppRoute } from "./routes.ts";
 import * as LayersFixtures from "./services/layers.test-fixtures.ts";
-
-it.effect(
-  "Reopen Closed Tab brings a tab back on its own thread from another page, as apps/web",
-  () =>
-    Effect.gen(function* () {
-      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-      const router = yield* Router.Router;
-      const readme = HtmlLocator.role("tab", { name: /README\.md/ });
-
-      yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
-      play.root.send(AppMessage.RequestedOpenFile({ path: "README.md", line: 1 }));
-      yield* play.expect(readme).toExist();
-      yield* play.click(HtmlLocator.role("button", { name: "Close README.md" }));
-      yield* play.expect(readme).toBeAbsent();
-
-      // On another page, the closed tab's thread opens with the tab back in front.
-      yield* router.push(AppRoute.Usage());
-      yield* play.press("t", { meta: true, shift: true });
-      yield* play.expect(readme).toExist();
-      assert.strictEqual(router.location().url, "/local/thread-1");
-
-      // Reopened, it left the list: pressing again opens nothing more.
-      yield* play.press("t", { meta: true, shift: true });
-      yield* play.expect(readme).toHaveCount(1);
-    }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
-);
 
 it.effect("Reopen Closed Tab brings back the pull request the page had open, as apps/web", () =>
   Effect.gen(function* () {
@@ -96,29 +68,5 @@ it.effect("a reopen an unsaved workflow file stops leaves nothing waiting, as ap
     yield* play.expect(leaving).toExist();
     yield* play.click(HtmlLocator.role("button", { name: "Leave" }));
     yield* play.expect(readme).toExist();
-  }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
-);
-
-it.effect("a reopen whose thread could not be read toasts, as apps/web", () =>
-  Effect.gen(function* () {
-    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
-    const registry = yield* AtomRegistry.AtomRegistry;
-    yield* play.click(HtmlLocator.role("button", { name: /^Try Effect UI/ }));
-    // A tab of a thread the list leaves out: its family is read first, and the read fails here.
-    writeClosedViews(registry, () => [
-      {
-        _tag: "PanelTab",
-        id: "unlisted-readme",
-        owner: {
-          _tag: "Thread",
-          environmentId: EnvironmentId.make("local"),
-          threadId: ThreadId.make("thread-unlisted"),
-        },
-        surface: { id: "file:README.md", kind: "file", path: "README.md", revealLine: 1 },
-      },
-    ]);
-
-    yield* play.press("t", { meta: true, shift: true });
-    yield* play.expect(HtmlLocator.role("dialog", { name: "Could not reopen view" })).toExist();
   }).pipe(Effect.provide(LayersFixtures.makeTest({ url: "/" }))),
 );

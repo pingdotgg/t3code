@@ -46,6 +46,7 @@ import { AppRoute } from "../src/routes.ts";
 import { HoverGroup } from "../src/ui/HoverGroup.ts";
 import { DEFAULT_LOCALE, loadLocale } from "../src/i18n/messages.ts";
 import { analyticsDevice, PageLocation } from "../src/services/connection/platform.ts";
+import * as DesktopPreviewHost from "../src/services/desktop/DesktopPreviewHost.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
 import {
@@ -149,6 +150,11 @@ export interface PlayAppOptions {
   readonly storage?: PageStorage;
   /** The desktop app's bridge members the story uses; a browser without it when omitted. */
   readonly desktop?: Partial<DesktopBridge>;
+  /**
+   * The desktop's preview host (its webviews, element picks, captures and favicons), over one
+   * that hosts nothing; a browser's when omitted. Its webviews need a DOM the test host lacks.
+   */
+  readonly desktopPreview?: Partial<DesktopPreviewHost.DesktopPreviewHost["Service"]>;
 }
 
 const originOf = (url: string) => {
@@ -255,7 +261,18 @@ const servers = (options: PlayAppOptions) =>
       layerMediaReader(fetch),
       layerSystemSpeech(options.systemVoices),
     );
+    const desktopPreview = options.desktopPreview;
     return Layers.layerOnPlatform(environments, browserPlatform).pipe(
+      Layer.merge(
+        desktopPreview === undefined
+          ? Layer.empty
+          : Layer.effect(
+              DesktopPreviewHost.DesktopPreviewHost,
+              Effect.map(DesktopPreviewHost.DesktopPreviewHost, (host) =>
+                DesktopPreviewHost.DesktopPreviewHost.of({ ...host, ...desktopPreview }),
+              ),
+            ).pipe(Layer.provide(DesktopPreviewHost.layerDisabled)),
+      ),
       Layer.merge(Layer.succeed(PlayDevice, platform)),
       Layer.merge(
         Layer.sync(PlayServers, () => {

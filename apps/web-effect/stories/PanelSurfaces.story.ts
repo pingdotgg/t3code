@@ -3,7 +3,7 @@ import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { it } from "@effect/vitest";
+import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import { AppNoDeps } from "../src/components/App.ts";
 import { AppRoute } from "../src/routes.ts";
 import { thread } from "../testkit/FakeServer.ts";
-import { makePlayApp } from "../testkit/PlayApp.ts";
+import { makePlayApp, PlayServers } from "../testkit/PlayApp.ts";
 
 const at = (iso: string) => DateTime.makeUnsafe(iso);
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
@@ -92,4 +92,87 @@ it.effect(
       yield* play.expect(page).toHaveCount(1);
       yield* play.expect(pixel).toBeAbsent();
     }).pipe(Effect.provide(surfacesApp)),
+);
+
+/** A tab the server holds for thread-1 with no page yet, sized as a laptop screen. */
+const blankTab = {
+  threadId: "thread-1",
+  tabId: "tab-held",
+  navStatus: { _tag: "Idle" as const },
+  viewport: { _tag: "freeform" as const, width: 1280, height: 720 },
+  canGoBack: false,
+  canGoForward: false,
+  runtime: "server" as const,
+  updatedAt: "2026-01-01T00:00:00.000Z",
+};
+
+it.effect(
+  "a server tab follows its page: a blank one offers local servers, Float waits for a page (#60451), a failed load names its error, and the device toolbar resizes it",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* openPanel;
+      const { primary } = yield* PlayServers;
+      // A blank tab offers the live local servers.
+      yield* play.expect(Locator.text("Local servers")).toExist();
+      const float = HtmlLocator.role("button", { name: "Float preview over chat" });
+      yield* play.expect(float).toBeDisabled();
+
+      const page = { url: "http://localhost:5173/", title: "App" };
+      primary.previews.push({
+        type: "navigated",
+        threadId: blankTab.threadId,
+        tabId: blankTab.tabId,
+        snapshot: { ...blankTab, navStatus: { _tag: "Success", ...page } },
+      });
+      yield* play.expect(float).toBeDisabled(false);
+
+      // An unreachable page names its error in words, with what to try under Details.
+      primary.previews.push({
+        type: "failed",
+        threadId: blankTab.threadId,
+        tabId: blankTab.tabId,
+        ...page,
+        code: -102,
+        description: "ERR_CONNECTION_REFUSED",
+      });
+      yield* play.expect(Locator.text("This site can’t be reached")).toExist();
+      yield* play.expect(Locator.text(": Connection refused.")).toExist();
+      const tips = Locator.text("Checking your connection");
+      yield* play.expect(tips).toBeAbsent();
+      yield* play.click(HtmlLocator.role("button", { name: "Details" }));
+      yield* play.expect(tips).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Hide details" }));
+      yield* play.expect(tips).toBeAbsent();
+
+      // The device toolbar's size fields resize the page, the ratio locked from its button.
+      yield* play.click(HtmlLocator.role("button", { name: "Preview menu" }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Show device toolbar" }));
+      const width = HtmlLocator.label("Viewport width");
+      yield* play.expect(width).toHaveValue("1280");
+      yield* play.type(width, "900");
+      yield* play.submit(width);
+      assert.deepStrictEqual(
+        primary.previews.resizes.map((resize) => resize.viewport),
+        [{ _tag: "freeform", width: 900, height: 720 }],
+      );
+      // Locked at the page's size now, 900 by 720.
+      yield* play.click(HtmlLocator.role("button", { name: "Lock viewport aspect ratio" }));
+      yield* play.type(width, "640");
+      yield* play.expect(HtmlLocator.label("Viewport height")).toHaveValue("512");
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makePlayApp({
+            url: "/local/thread-1",
+            primary: {
+              shell: {
+                threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+              },
+              previews: { sessions: [blankTab], localServers: [viteServer] },
+            },
+          }),
+          TestGlobalEvents.layer,
+        ),
+      ),
+    ),
 );
