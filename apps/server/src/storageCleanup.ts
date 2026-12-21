@@ -6,6 +6,7 @@ import {
   OrchestrationV2AppThreadJson,
   OrchestrationV2ProviderSessionJson,
   StorageCleanupReportEntry,
+  isDelegatedAppThread,
   trimAsciiWhitespace,
 } from "@t3tools/contracts";
 import * as Base64Url from "effect/encoding/Base64Url";
@@ -58,7 +59,10 @@ import { providerThreadLogPath } from "./provider/EventNdjsonLogger.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import { threadHasQueuedTurnStart } from "./orchestration-v2/ThreadSettlementService.ts";
-import { MAX_OVERDUE_ARM_MS } from "./orchestration-v2/usageLimitRecovery.ts";
+import {
+  MAX_OVERDUE_ARM_MS,
+  isSchedulerArmedLimitRecovery,
+} from "./orchestration-v2/usageLimitRecovery.ts";
 import * as WorktreeBranchSync from "./orchestration-v2/WorktreeBranchSync.ts";
 import { forkParked } from "./serverActivation.ts";
 import * as Settings from "./serverSettings.ts";
@@ -239,9 +243,13 @@ function heldForLimitRecovery(
   });
   if (!resetAt) return false;
   const resetMs = Date.parse(resetAt);
-  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt)
+  const delegated = isDelegatedAppThread(thread);
+  if (recovery?.runId === thread.latestRunId && recovery.resetAt === resetAt) {
+    if (delegated && isSchedulerArmedLimitRecovery(recovery)) return false;
     // An auto-resume holds until its continuation replaces the failed run.
     return recovery.autoResume || (recovery.snooze === true && resetMs > now);
+  }
+  if (delegated) return false;
   // The recovery worker arms this failure on a later tick; hold it until then.
   // Like the worker, skip a reset that had already passed when the run ended
   // or that is too overdue to arm.

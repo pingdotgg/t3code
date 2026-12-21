@@ -47,6 +47,8 @@ import { withTurnStartLease } from "./workspace/workspaceLease.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
+  CommandId,
+  EnvironmentId,
   EventId,
   ProjectId,
   ProviderDriverKind,
@@ -218,6 +220,40 @@ describe("V2 storage cleanup eligibility", () => {
       resetIn: DAY_MS,
       idle: true,
     },
+    {
+      name: "as a subagent not armed with auto-resume on",
+      delegated: "subagent" as const,
+      armed: false,
+      autoResumeSetting: true,
+      resetIn: DAY_MS,
+      idle: true,
+    },
+    {
+      name: "as a subagent with legacy scheduler-armed auto-resume",
+      delegated: "subagent" as const,
+      armed: true,
+      autoResume: true,
+      requestId: "limit-arm:legacy",
+      resetIn: DAY_MS,
+      idle: true,
+    },
+    {
+      name: "as a subagent with explicit per-thread auto-resume",
+      delegated: "subagent" as const,
+      armed: true,
+      autoResume: true,
+      requestId: "user-explicit-resume",
+      resetIn: DAY_MS,
+      idle: false,
+    },
+    {
+      name: "as a remote delegate not armed with auto-resume on",
+      delegated: "remote" as const,
+      armed: false,
+      autoResumeSetting: true,
+      resetIn: DAY_MS,
+      idle: true,
+    },
     ...(["missing", "expired"] as const).flatMap((providerReset) => [
       {
         name: `with the provider reset ${providerReset} and an armed retry`,
@@ -243,6 +279,8 @@ describe("V2 storage cleanup eligibility", () => {
       settled,
       settingsOff,
       providerReset,
+      delegated,
+      requestId,
       resetIn,
       idle,
     }: {
@@ -253,15 +291,36 @@ describe("V2 storage cleanup eligibility", () => {
       settled?: boolean;
       settingsOff?: boolean;
       providerReset?: "missing" | "expired";
+      delegated?: "subagent" | "remote";
+      requestId?: string;
       resetIn: number;
       idle: boolean;
     }) => {
       const runId = RunId.make("run-1");
       const resetAt = DateTime.formatIso(at(resetIn));
+      const base = candidateWithStatus("failed");
+      const parentId = ThreadId.make("parent-thread");
       expect(
         storageCleanupThreadIdle(
           {
-            ...candidateWithStatus("failed"),
+            ...base,
+            ...(delegated === "subagent"
+              ? {
+                  lineage: {
+                    parentThreadId: parentId,
+                    rootThreadId: parentId,
+                    relationshipToParent: "subagent" as const,
+                  },
+                }
+              : delegated === "remote"
+                ? {
+                    delegatedFrom: {
+                      environmentId: EnvironmentId.make("remote-env"),
+                      threadId: parentId,
+                      title: "Remote parent",
+                    },
+                  }
+                : {}),
             latestRunId: runId,
             lastErrorClass: "usage_limit",
             usageLimitResetAt:
@@ -271,7 +330,15 @@ describe("V2 storage cleanup eligibility", () => {
                   ? DateTime.formatIso(at(-11 * DAY_MS))
                   : resetAt,
             settledOverride: settled ? "settled" : null,
-            limitRecovery: armed ? { runId, resetAt, autoResume, snooze } : null,
+            limitRecovery: armed
+              ? {
+                  runId,
+                  resetAt,
+                  autoResume,
+                  snooze,
+                  ...(requestId === undefined ? {} : { requestId: CommandId.make(requestId) }),
+                }
+              : null,
           },
           NOW_MS,
           { autoResumeLimitedThreads: autoResumeSetting, snoozeLimitedThreads: !settingsOff },
