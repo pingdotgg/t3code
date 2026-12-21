@@ -13,6 +13,7 @@ import {
   deriveThreadTitleSeed,
   threadTitleTextFromPrompt,
 } from "@t3tools/client-runtime/operations";
+import { stripMessageMarker } from "@t3tools/client-runtime/user-message";
 import { splitsSurrogatePair } from "@t3tools/shared/assistantCitations";
 import { trimCutPrefix } from "@t3tools/shared/String";
 import { msg, plural, part } from "gt-react-native";
@@ -108,7 +109,8 @@ export function deriveUnsentThreadTitle(
   resolve: MessageResolver = m,
 ): string {
   if (input.text.trim().length > 0 || input.attachments.length === 0) {
-    return deriveThreadTitleFromPrompt(input.text, resolve);
+    // Delivery titles the chat by its words, so a dictated message's marker never shows.
+    return deriveThreadTitleFromPrompt(stripMessageMarker(input.text), resolve);
   }
   return resolve(
     msg`${plural(

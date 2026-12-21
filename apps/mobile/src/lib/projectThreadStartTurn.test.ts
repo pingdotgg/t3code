@@ -5,10 +5,16 @@ import { serializeComposerMessageForServer } from "./composerContext";
 
 import {
   buildProjectThreadStartTurnInput,
+  deriveUnsentThreadTitle,
   type ProjectThreadStartTurnSpec,
 } from "./projectThreadStartTurn";
 
 describe("project thread title", () => {
+  it("titles an unsent dictated chat by its words, as delivery will", () => {
+    const text = "[Voice message from Gerrit]\n\nCheck the login";
+    expect(deriveUnsentThreadTitle({ text, attachments: [] })).toBe("Check the login");
+  });
+
   it.each([
     {
       type: "image" as const,

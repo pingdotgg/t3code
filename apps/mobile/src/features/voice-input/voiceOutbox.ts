@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import { msg } from "gt-react-native";
 
 import { m } from "../../i18n/messages";
+import { composeVoiceText, fillVoiceMarker, removeVoiceMarkers, voiceMarker } from "./voiceMarkers";
 
 export const VOICE_SERVER_RECORDING_LIMIT_SECONDS = 30 * 60;
 const POLL_INTERVAL_MS = 1_000;
@@ -222,8 +223,11 @@ export type VoiceOutboxDependencies = {
   readonly getClient: (environmentId: string | undefined) => VoiceServerClient | null;
   /** Asks that environment for a fresh voice URL; getClient then hands out the renewed client. */
   readonly renewAccess: (environmentId: string | undefined) => Promise<void>;
-  /** Must resolve only once the text is durably part of the draft. */
-  readonly appendDraft: (ownerKey: string, text: string) => Promise<void>;
+  /**
+   * Puts a recording's words where its marker is in the draft, or after the draft when it has
+   * none; empty words only take the marker out. Resolves once the text is durably in the draft.
+   */
+  readonly placeDraft: (ownerKey: string, id: string, text: string) => Promise<void>;
   /** Without a composer listening the text simply stays in the draft. */
   readonly submitDraft: (ownerKey: string) => void;
   /** An open new-chat screen answers by moving to a thread, see holdThreadMessage. */
@@ -277,6 +281,8 @@ export type VoiceHandoffTarget = {
   readonly sendsThroughDraft: () => boolean;
   readonly readDraftText: () => string;
   readonly clearDraftText: () => void;
+  /** Puts the marker of a recording whose words go to the draft where they will land. */
+  readonly placeMarker?: (marker: string) => void;
   /** Asked when a recording is sent, since the agent may have started or finished meanwhile. */
   readonly steersActiveTurn?: () => boolean;
 };
@@ -285,11 +291,11 @@ const withTranscript = (prefixText: string, transcript: string) =>
   prefixText ? `${prefixText.trimEnd()}\n\n${transcript}` : transcript;
 
 /** The words of a recording and of the earlier ones it carries, in the order they were spoken. */
-const joinedWords = (item: VoiceOutboxItem, transcript: string) =>
-  [...(item.earlierIds ?? []).map((id) => item.earlierWords?.[id] ?? ""), transcript]
-    .map((words) => words.trim())
-    .filter(Boolean)
-    .join("\n\n");
+const spokenParts = (item: VoiceOutboxItem, transcript: string) =>
+  [
+    ...(item.earlierIds ?? []).map((id) => [id, item.earlierWords?.[id] ?? ""] as const),
+    [item.id, transcript] as const,
+  ] as const;
 
 /** A message's recording that has its words and waits for earlier ones it carries. */
 export const waitsForEarlier = (item: VoiceOutboxItem) =>
@@ -318,9 +324,20 @@ export const canDismissVoiceItem = (item: VoiceOutboxItem, progress: VoiceItemPr
     progress?.stage !== "unreachable"
   );
 
-/** Sent, and nothing else can finish it: the audio is not on the server or the phone holds the message. */
-export const needsPhone = (item: VoiceOutboxItem) =>
+/** Earlier recordings a message carries that failed: it waits for the user to retry or drop them. */
+export const failedEarlierOf = (
+  item: VoiceOutboxItem,
+  items: ReadonlyArray<VoiceOutboxItem>,
+): ReadonlyArray<VoiceOutboxItem> =>
+  items.filter((other) => other.joinedTo === item.id && other.phase === "failed");
+
+/**
+ * Sent, and nothing else can finish it: the audio is not on the server or the phone holds the
+ * message. A message that only waits for the user to settle a failed earlier recording does not.
+ */
+export const needsPhone = (item: VoiceOutboxItem, items: ReadonlyArray<VoiceOutboxItem> = []) =>
   isInFlight(item) &&
+  !(waitsForEarlier(item) && failedEarlierOf(item, items).length > 0) &&
   (item.heldMessage !== undefined ||
     (item.mode === "send" && (item.phase === "uploading" || isRelayed(item))));
 
@@ -450,7 +467,8 @@ export class VoiceOutbox {
           target.threadId === null || joinsEarlier || target.sendsThroughDraft()
             ? "draft"
             : disposition;
-        const prefixText = mode === "send" ? target.readDraftText() : "";
+        // Markers of recordings that failed stay behind in the draft: the service sends plain text.
+        const prefixText = mode === "send" ? removeVoiceMarkers(target.readDraftText()).trim() : "";
         void this.enqueue(async () => {
           const previewText = this.dependencies.live.getText();
           this.dependencies.live.stop();
@@ -473,6 +491,8 @@ export class VoiceOutbox {
           // The typed text may only leave the draft once it is stored with the recording.
           await this.persist(delivered);
           if (mode === "send") target.clearDraftText();
+          // Before the composer is asked to send: the message reads its words' place from the draft.
+          else target.placeMarker?.(voiceMarker(id!, previewText));
           await this.deliver(delivered);
           if (submitDraft) this.dependencies.startThread(target.ownerKey, id!, previewText);
           if (joinsEarlier) this.dependencies.submitDraft(target.ownerKey);
@@ -636,7 +656,6 @@ export class VoiceOutbox {
         item.transcript?.trim() ||
         (item.phase === "uploading" ? "" : item.previewText?.trim()) ||
         "";
-      const words = heard ? withTranscript(item.prefixText, heard) : item.prefixText;
       const carrier = this.carrierOf(item);
       const held = item.heldMessage;
       if (carrier) {
@@ -644,9 +663,25 @@ export class VoiceOutbox {
       } else if (held) {
         await this.settleHeldMessage(item, held);
         await this.releaseEarlier(item);
-        const left = held.sendsAlone ? heard : words;
-        if (left) await this.dependencies.appendDraft(held.draftKey, left);
-      } else if (words) await this.dependencies.appendDraft(item.ownerKey, words);
+        // Earlier recordings that finished gave their words to this one; the others go back to
+        // the draft, so their markers keep their words' place.
+        const heardSoFar = spokenParts(item, heard).filter(
+          ([partId]) => partId === item.id || item.earlierWords?.[partId] !== undefined,
+        );
+        const left = heardSoFar.reduce(
+          (text, [partId, words]) => this.withOwnWords(text, partId, words.trim()),
+          held.sendsAlone
+            ? ""
+            : removeVoiceMarkers(item.prefixText, new Set([item.id, ...(item.earlierIds ?? [])])),
+        );
+        if (left) await this.dependencies.placeDraft(held.draftKey, item.id, left);
+      } else {
+        await this.dependencies.placeDraft(
+          item.ownerKey,
+          item.id,
+          heard ? withTranscript(item.prefixText, heard) : item.prefixText,
+        );
+      }
       await this.dependencies
         .getClient(item.environmentId)
         ?.acknowledge(id)
@@ -675,9 +710,16 @@ export class VoiceOutbox {
 
   poll(): Promise<void> {
     return this.enqueue(async () => {
-      for (const listed of [...this.items.values()].filter(isInFlight)) {
-        // Its job is done; it only waits for the earlier recordings it carries.
-        if (waitsForEarlier(listed)) continue;
+      for (const { id } of [...this.items.values()].filter(isInFlight)) {
+        // Read again: an earlier recording finishing in this round stores its words on its carrier.
+        const listed = this.items.get(id);
+        if (!listed || !isInFlight(listed)) continue;
+        // Its job is done; it only waits for the earlier recordings it carries. Looking again
+        // costs nothing and finishes one whose last earlier recording landed before a crash.
+        if (waitsForEarlier(listed)) {
+          await this.finishWhenComplete(listed.id);
+          continue;
+        }
         const item = await this.settleAbandoned(listed);
         if (!item) continue;
         const client = this.dependencies.getClient(item.environmentId);
@@ -895,14 +937,13 @@ export class VoiceOutbox {
     const held = item.heldMessage;
     if (!transcript) {
       if (held?.sendsAlone) {
-        await this.releaseHeldMessage(held, item, item.prefixText);
+        await this.releaseHeldMessage(held, item, removeVoiceMarkers(item.prefixText).trim());
         await client.acknowledge(item.id);
         await this.forget(item.id);
         return;
       }
-      if (item.prefixText && !held) {
-        await this.dependencies.appendDraft(item.ownerKey, item.prefixText);
-      }
+      // Typed text returns to the draft; a dictation's marker goes, nothing will fill it.
+      if (!held) await this.dependencies.placeDraft(item.ownerKey, item.id, item.prefixText);
       this.report({ kind: "no-speech", audioMs: item.recordedMs ?? 0 });
       await this.persist({ ...item, prefixText: "", phase: "no-speech", remoteStatus: job.status });
       return;
@@ -911,11 +952,11 @@ export class VoiceOutbox {
       await this.releaseHeldMessage(
         held,
         item,
-        withTranscript(item.prefixText, transcript),
+        composeVoiceText(item.prefixText, [[item.id, transcript]]),
         voiceMessagePrefix(item.speaker ?? job.speaker),
       );
     } else if (item.mode === "draft") {
-      await this.dependencies.appendDraft(item.ownerKey, transcript);
+      await this.dependencies.placeDraft(item.ownerKey, item.id, transcript);
     } else if (item.threadEnvironmentId !== undefined && item.threadId !== null) {
       await this.dependencies.sendToThread({
         id: item.id,
@@ -961,16 +1002,16 @@ export class VoiceOutbox {
       (earlierId) => item.earlierWords?.[earlierId] === undefined && this.items.has(earlierId),
     );
     if (missing) return;
-    const words = joinedWords(item, item.transcript ?? "");
-    if (words) {
+    const parts = spokenParts(item, item.transcript ?? "");
+    if (parts.some(([, words]) => words.trim())) {
       await this.releaseHeldMessage(
         held,
         item,
-        withTranscript(item.prefixText, words),
+        composeVoiceText(item.prefixText, parts),
         voiceMessagePrefix(item.speaker),
       );
     } else if (held.sendsAlone) {
-      await this.releaseHeldMessage(held, item, item.prefixText);
+      await this.releaseHeldMessage(held, item, removeVoiceMarkers(item.prefixText).trim());
     } else {
       const { transcript: _, ...rest } = item;
       this.report({ kind: "no-speech", audioMs: item.recordedMs ?? 0 });
@@ -1049,13 +1090,23 @@ export class VoiceOutbox {
       await this.persist({ ...item, heldMessage: { ...held, releasing: true } });
     }
     const released = await this.dependencies.heldMessages.release(held, `${marker}${text}`);
-    if (!released && !held.releasing) await this.dependencies.appendDraft(held.draftKey, text);
+    if (!released && !held.releasing) {
+      await this.dependencies.placeDraft(held.draftKey, item.id, text);
+    }
   }
 
   /** Typed text and attachments still go out; a message that would stay empty goes away. */
   private async settleHeldMessage(item: VoiceOutboxItem, held: VoiceHeldMessage): Promise<void> {
-    if (held.sendsAlone) await this.releaseHeldMessage(held, item, item.prefixText);
-    else await this.dependencies.heldMessages.remove(held);
+    if (held.sendsAlone) {
+      await this.releaseHeldMessage(held, item, removeVoiceMarkers(item.prefixText).trim());
+    } else await this.dependencies.heldMessages.remove(held);
+  }
+
+  /** The recording's words in place of its marker, or after the text. */
+  private withOwnWords(text: string, id: string, words: string): string {
+    const filled = fillVoiceMarker(text, id, words);
+    if (filled) return filled.text.trim();
+    return words ? withTranscript(text.trim(), words) : text.trim();
   }
 
   private async deliver(item: VoiceOutboxItem): Promise<void> {
@@ -1314,7 +1365,7 @@ export class VoiceOutbox {
     return (
       this.backgroundedAt !== null &&
       this.dependencies.now() - this.backgroundedAt < BACKGROUND_POLL_LIMIT_MS &&
-      items.some(needsPhone)
+      items.some((item) => needsPhone(item, items))
     );
   }
 

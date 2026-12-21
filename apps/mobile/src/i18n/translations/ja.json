@@ -11884,7 +11884,6 @@
   "5ed58f4bd714f5b2": "タスクを送信トレイに保存できませんでした。",
   "b36dbdd5a03a16ad": "共有されたコンテンツのインポートが完了するまでお待ちください。",
   "f17482db1438abb7": ["The chat opens once this is done: ", ["reason"]],
-  "45a8779177c4d6ee": "The chat opens on the least busy machine once the words are in.",
   "00be5d769a7fcf34": "The chat opens once the words are in.",
   "e6c73e602ae27cbf": "プロジェクトの選択メニューを開きます",
   "55c1f1fbda09abfe": ["プロジェクト: ", ["project"]],
@@ -12719,6 +12718,8 @@
   "a98cd8345c509032": ["The microphone records again. About ", ["count"], " s are missing."],
   "7a9d1cd63446793a": "Recording problems",
   "8aa3e3ac3bbc5255": "環境で文字起こしするには T3 Code を更新してください。",
+  "ba719edc9deb0fe3": "Transcribing…",
+  "75202d4bc1c3c726": "Not transcribed",
   "69d3d1cf0f4bf63e": "The server no longer lets this phone reach its voice service.",
   "e7dcb7c9378e7c9a": "The recording could not be saved.",
   "3daa75592bb68ff1": "The transcription did not finish. Retry to check again.",
@@ -12754,7 +12755,7 @@
     ]
   ],
   "9ab417f1892385a3": "Uploading the recording",
-  "48ce64d45b086ded": "Transcribing on your computer, then this phone sends it",
+  "52e33357fd54996d": "Transcribing, then this phone sends it",
   "60fbd9ca94b40a70": [["title"], " の理由"],
   "5609160185fd6322": [
     {

@@ -36,6 +36,16 @@ import {
   type VoiceServerClient,
 } from "./voiceOutbox";
 import { voiceOutboxFileStore } from "./voiceOutboxStore";
+import { publishFailedVoiceMarkers } from "./voiceMarkerFailures";
+import {
+  collectVoiceMarkers,
+  fillVoiceMarker,
+  hasVoiceMarker,
+  removeVoiceMarkers,
+  voiceMarkersForDisplay,
+  withVoiceMarkers,
+  type VoiceMarkerFill,
+} from "./voiceMarkers";
 import { reportVoiceOutcome } from "../observability/problemAnalytics";
 import {
   threadVoiceStatus,
@@ -71,19 +81,44 @@ let deliveryKey: string | null = null;
 const serverListeners = new Set<() => void>();
 const draftSubmitListeners = new Set<(ownerKey: string) => void>();
 
+/** The language a dictation is transcribed in, which also decides how its words are spaced. */
+export function voiceDraftLanguage(): string {
+  return deviceLanguage();
+}
+
 function deviceLanguage(): string {
   const language = Intl.DateTimeFormat().resolvedOptions().locale.split("-")[0] ?? "";
   return /^[a-z]{2,3}$/.test(language) ? language : "auto";
 }
 
-/** Flushed before returning so the outbox can safely forget the recording. */
-async function appendDraftText(ownerKey: string, text: string): Promise<void> {
+const markerFillListeners = new Set<(ownerKey: string, fill: VoiceMarkerFill) => void>();
+
+/**
+ * Flushed before returning so the outbox can safely forget the recording. A composer showing the
+ * draft hears of a filled marker, so its cursor keeps its place in the text that moved.
+ */
+async function placeDraftText(ownerKey: string, id: string, text: string): Promise<void> {
   await flushComposerDrafts();
   const current = getComposerDraftSnapshot(ownerKey).text;
-  // A crash after the text landed retries this; the same words must not appear twice.
-  if (current.includes(text)) return;
-  setComposerDraftText(ownerKey, current ? `${current.trimEnd()}\n\n${text}` : text);
+  const fill = fillVoiceMarker(current, id, text);
+  if (fill) {
+    setComposerDraftText(ownerKey, fill.text);
+    for (const listener of markerFillListeners) listener(ownerKey, fill);
+  } else {
+    const words = text.trim();
+    // A crash after the text landed retries this; the same words must not appear twice.
+    if (!words || current.includes(words)) return;
+    setComposerDraftText(ownerKey, current.trim() ? `${current.trimEnd()}\n\n${words}` : words);
+  }
   await flushComposerDrafts();
+}
+
+/** Calls back when a recording's words took the place of its marker in this draft. */
+export function subscribeVoiceMarkerFills(
+  listener: (ownerKey: string, fill: VoiceMarkerFill) => void,
+): () => void {
+  markerFillListeners.add(listener);
+  return () => void markerFillListeners.delete(listener);
 }
 
 /** Opened per read: the recorder keeps growing the file, and a handle may cache its size. */
@@ -145,7 +180,7 @@ export const voiceOutbox = new VoiceOutbox({
     const id = environmentId ?? legacyEnvironmentId;
     if (id !== null) await lookUpVoiceAccess(EnvironmentId.make(id));
   },
-  appendDraft: appendDraftText,
+  placeDraft: placeDraftText,
   submitDraft: (ownerKey) => {
     for (const listener of draftSubmitListeners) listener(ownerKey);
   },
@@ -269,7 +304,27 @@ export function useVoiceThreadStart(
   }, [ownerKey]);
 }
 
-/** False when the transcript won the race: the draft then sends itself as usual. */
+const previewOf = (id: string) =>
+  voiceOutbox.getSnapshot().find((item) => item.id === id)?.previewText;
+
+/**
+ * What a waiting message shows until its words are in: the typed text with each recording's
+ * marker where its words will land, or the stand-in label when it is only recordings.
+ */
+function heldVoiceText(source: string): string {
+  if (!removeVoiceMarkers(source).trim()) {
+    const previews = collectVoiceMarkers(source)
+      .map((marker) => voicePreviewText(previewOf(marker.id)))
+      .filter(Boolean);
+    return previews.join("\n\n") || VOICE_MESSAGE_LABEL;
+  }
+  return voiceMarkersForDisplay(source);
+}
+
+/**
+ * False when the transcript won the race: the draft then sends itself as usual. The typed text
+ * may hold the recordings' markers; the message keeps their places and shows them until filled.
+ */
 export function holdVoiceThreadMessage(
   voiceId: string,
   draftKey: string,
@@ -277,20 +332,21 @@ export function holdVoiceThreadMessage(
   message: QueuedThreadMessage,
   earlierIds: ReadonlyArray<string> = [],
 ): Promise<boolean> {
+  const source = withVoiceMarkers(typedText, [...earlierIds, voiceId], previewOf);
   const held = {
     environmentId: String(message.environmentId),
     threadId: String(message.threadId),
     messageId: String(message.messageId),
     draftKey,
-    sendsAlone: typedText.length > 0 || message.attachments.length > 0,
+    sendsAlone: removeVoiceMarkers(source).trim().length > 0 || message.attachments.length > 0,
     steers: message.dispatchMode === "auto",
   };
   return voiceOutbox.holdThreadMessage(
     voiceId,
     held,
     scopedThreadKey(message.environmentId, message.threadId),
-    typedText,
-    () => enqueueThreadOutboxMessage(message),
+    source,
+    () => enqueueThreadOutboxMessage({ ...message, text: heldVoiceText(source) }),
     earlierIds,
   );
 }
@@ -315,13 +371,13 @@ export const usePendingVoice = (draftKey: string) =>
 /**
  * A message sent while dictations are still transcribing waits for all their words, in the order
  * spoken. One alone the service sends when it can carry all of it (`serviceMaySend`); several,
- * each on its own host, are held and sent by the phone.
+ * each on its own host, are held and sent by the phone. False when nothing was left to send.
  */
 export async function enqueueWithPendingVoice(
   draftKey: string,
   message: QueuedThreadMessage,
   options: { readonly serviceMaySend?: boolean } = {},
-): Promise<void> {
+): Promise<boolean> {
   // An earlier dictation landing in the draft meanwhile is read again with the draft.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const typed = attempt === 0 ? message.text : getComposerDraftSnapshot(draftKey).text.trim();
@@ -330,60 +386,66 @@ export async function enqueueWithPendingVoice(
       return enqueueWithOnePendingVoice(draftKey, { ...message, text: typed }, options);
     }
     const voiceId = pending.at(-1)!;
-    const earlierIds = pending.slice(0, -1);
-    const snapshot = voiceOutbox.getSnapshot();
-    const words =
-      pending
-        .map((id) => voicePreviewText(snapshot.find((item) => item.id === id)?.previewText))
-        .filter(Boolean)
-        .join("\n\n") || VOICE_MESSAGE_LABEL;
-    const held = {
-      ...message,
-      text: [typed, words].filter(Boolean).join("\n\n"),
-      awaitingVoiceId: voiceId,
-    };
-    if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held, earlierIds)) return;
+    const held = { ...message, awaitingVoiceId: voiceId };
+    if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held, pending.slice(0, -1))) {
+      return true;
+    }
   }
-  const draftText = getComposerDraftSnapshot(draftKey).text.trim();
-  return enqueueThreadOutboxMessage({ ...message, text: draftText });
+  return enqueueDraftText(draftKey, message);
 }
+
+/** The draft as it goes out now, unless nothing is left of it. */
+async function enqueueDraftText(draftKey: string, message: QueuedThreadMessage): Promise<boolean> {
+  const text = draftTextToSend(draftKey);
+  if (!text && message.attachments.length === 0) return false;
+  await enqueueThreadOutboxMessage({ ...message, text });
+  return true;
+}
+
+/** The draft as it goes out now: markers of recordings that did not make it are taken out. */
+const draftTextToSend = (draftKey: string) =>
+  removeVoiceMarkers(getComposerDraftSnapshot(draftKey).text).trim();
 
 async function enqueueWithOnePendingVoice(
   draftKey: string,
   message: QueuedThreadMessage,
   options: { readonly serviceMaySend?: boolean },
-): Promise<void> {
+): Promise<boolean> {
   const voiceId = voiceOutbox.pendingDraftItemIds(draftKey).at(-1) ?? null;
   if (voiceId === null) {
     // A message of only dictations whose words reached the draft after it was built.
-    const text = message.text || getComposerDraftSnapshot(draftKey).text.trim();
-    if (!text && message.attachments.length === 0) return;
-    return enqueueThreadOutboxMessage({ ...message, text });
+    const built = removeVoiceMarkers(message.text).trim();
+    const text = built || draftTextToSend(draftKey);
+    if (!text && message.attachments.length === 0) return false;
+    await enqueueThreadOutboxMessage({ ...message, text });
+    return true;
   }
+  const typed = removeVoiceMarkers(message.text, new Set([voiceId])).trim();
   if (
     options.serviceMaySend &&
     message.attachments.length === 0 &&
+    // The service puts the words after the text; words due in the middle are placed here.
+    endsWithMarkerOrHasNone(typed, voiceId) &&
     // Only the service of the thread's own environment can send into it.
     (voiceOutbox.getSnapshot().find((item) => item.id === voiceId)?.environmentId ??
       legacyEnvironmentId) === String(message.environmentId) &&
     (await voiceOutbox.sendThroughService(voiceId, {
       ownerKey: scopedThreadKey(message.environmentId, message.threadId),
       threadId: String(message.threadId),
-      prefixText: message.text,
+      prefixText: removeVoiceMarkers(typed).trim(),
       steers: message.dispatchMode === "auto",
     }))
   ) {
-    return;
+    return true;
   }
-  const preview = voiceOutbox.getSnapshot().find((item) => item.id === voiceId)?.previewText;
-  const words = voicePreviewText(preview) || VOICE_MESSAGE_LABEL;
-  const text = [message.text, words].filter(Boolean).join("\n\n");
-  const held = { ...message, text, awaitingVoiceId: voiceId };
-  if (await holdVoiceThreadMessage(voiceId, draftKey, message.text, held)) return;
+  const held = { ...message, awaitingVoiceId: voiceId };
+  if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held)) return true;
   // The transcript just landed in the draft, next to what the message was built from.
-  const draftText = getComposerDraftSnapshot(draftKey).text.trim();
-  return enqueueThreadOutboxMessage({ ...message, text: draftText });
+  return enqueueDraftText(draftKey, message);
 }
+
+const endsWithMarkerOrHasNone = (text: string, id: string) =>
+  !hasVoiceMarker(text, id) || collectVoiceMarkers(text).at(-1)?.end === text.length;
 
 const voiceAccessCommand = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-command:voice:access",
@@ -543,7 +605,15 @@ export function startVoiceOutbox(): void {
   if (started || !voiceUploadSupported) return;
   started = true;
   voiceOutbox.setForeground(AppState.currentState === "active");
-  voiceOutbox.subscribe(() => syncVoiceDelivery(false));
+  voiceOutbox.subscribe(() => {
+    syncVoiceDelivery(false);
+    publishFailedVoiceMarkers(
+      voiceOutbox
+        .getSnapshot()
+        .filter((item) => item.phase === "failed")
+        .map((item) => item.id),
+    );
+  });
   AppState.addEventListener("change", (state) => {
     voiceOutbox.setForeground(state === "active");
     if (state === "active") syncVoiceDelivery(true);

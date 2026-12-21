@@ -12564,7 +12564,6 @@
   "5ed58f4bd714f5b2": "Die Aufgabe konnte nicht im Postausgang gespeichert werden.",
   "b36dbdd5a03a16ad": "Warte, bis der Import der geteilten Inhalte abgeschlossen ist.",
   "f17482db1438abb7": ["Der Chat öffnet sich, sobald das erledigt ist: ", ["reason"]],
-  "45a8779177c4d6ee": "Der Chat öffnet sich auf dem am wenigsten ausgelasteten Rechner, sobald die Worte da sind.",
   "00be5d769a7fcf34": "Der Chat öffnet sich, sobald die Worte da sind.",
   "e6c73e602ae27cbf": "Öffnet die Projektauswahl",
   "55c1f1fbda09abfe": ["Projekt: ", ["project"]],
@@ -13484,6 +13483,8 @@
   "a98cd8345c509032": ["Das Mikrofon nimmt wieder auf. Etwa ", ["count"], " s fehlen."],
   "7a9d1cd63446793a": "Probleme bei Aufnahmen",
   "8aa3e3ac3bbc5255": "Aktualisiere T3 Code, um in einer Umgebung zu transkribieren.",
+  "ba719edc9deb0fe3": "Wird transkribiert…",
+  "75202d4bc1c3c726": "Nicht transkribiert",
   "69d3d1cf0f4bf63e": "Der Server lässt dieses Telefon nicht mehr an seinen Transkriptionsdienst.",
   "e7dcb7c9378e7c9a": "Die Aufnahme konnte nicht gespeichert werden.",
   "3daa75592bb68ff1": "Die Transkription wurde nicht abgeschlossen. Tippe auf Erneut versuchen, um nachzusehen.",
@@ -13519,7 +13520,7 @@
     ]
   ],
   "9ab417f1892385a3": "Die Aufnahme wird hochgeladen",
-  "48ce64d45b086ded": "Wird auf deinem Computer transkribiert, dann sendet dieses Handy sie",
+  "52e33357fd54996d": "Wird transkribiert, dann sendet dieses Handy sie",
   "60fbd9ca94b40a70": ["Begründung für ", ["title"]],
   "5609160185fd6322": [
     "gefragt",

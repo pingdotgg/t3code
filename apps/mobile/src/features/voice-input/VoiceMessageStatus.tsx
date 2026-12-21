@@ -8,7 +8,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import * as Dialog from "../../components/ui/Dialog";
 import { cn } from "../../lib/cn";
-import { canDismissVoiceItem, type VoiceOutboxItem } from "./voiceOutbox";
+import { canDismissVoiceItem, failedEarlierOf, type VoiceOutboxItem } from "./voiceOutbox";
 import {
   setVoiceSteering,
   useVoiceOutboxItems,
@@ -254,14 +254,17 @@ export function VoiceMessageStatus(props: {
   readonly offersQueue?: boolean;
 }) {
   const gt = useGT();
-  const item = useVoiceOutboxItems().find((candidate) => candidate.id === props.voiceId);
+  const items = useVoiceOutboxItems();
+  const item = items.find((candidate) => candidate.id === props.voiceId);
   if (!item) return null;
+  // The message waits for an earlier recording it carries that failed: that one needs the user.
+  const blocking = failedEarlierOf(item, items)[0] ?? item;
   const canQueue =
     props.offersQueue === true && voiceItemSteers(item) && canToggleVoiceSteering(item, false);
-  if (!canQueue) return <VoiceItemStatus compact item={item} />;
+  if (!canQueue) return <VoiceItemStatus compact item={blocking} />;
   return (
     <View className="min-w-0 shrink gap-1">
-      <VoiceItemStatus compact item={item} />
+      <VoiceItemStatus compact item={blocking} />
       <Pressable
         accessibilityHint={gt`Undo, keep this voice message in the queue`}
         accessibilityRole="button"

@@ -4,6 +4,8 @@ import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineToken
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { fileDisplayName } from "@t3tools/shared/path";
 import { composerContextEditorTokens, composerSkillLabels } from "../lib/composerContext";
+import { voiceMarkerChip, withVoiceMarkerTokens } from "../features/voice-input/voiceMarkerChips";
+import { useFailedVoiceMarkers } from "../features/voice-input/voiceMarkerFailures";
 import { useComposerModelTokens } from "./useComposerModelTokens";
 import { requireNativeView } from "expo";
 import { useGT, useMessages } from "gt-react-native";
@@ -191,9 +193,16 @@ export function ComposerEditor({
   const skillLabels = useMemo(() => composerSkillLabels(skills), [skills]);
   const { modelsBySource, modelTokens } = useComposerModelTokens(props.value, models);
   const chipTextColor = createNativeComposerTheme(theme).text;
+  const failedVoiceMarkers = useFailedVoiceMarkers();
   const tokensJson = useMemo(() => {
     return JSON.stringify(
-      composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens).map((token) => {
+      withVoiceMarkerTokens(
+        props.value,
+        composerContextEditorTokens(props.value, tokens, skillLabels, modelTokens),
+      ).map((token) => {
+        if (token.type === "voice") {
+          return voiceMarkerChip(token, theme, chipTextColor, messages, failedVoiceMarkers);
+        }
         const model = token.type === "model" ? modelsBySource.get(token.source) : undefined;
         const record =
           token.type === "context"
@@ -244,6 +253,7 @@ export function ComposerEditor({
     chipTextColor,
     messages,
     locale,
+    failedVoiceMarkers,
   ]);
   // Every render resolves against the snapshot history, so a render whose
   // (value, selection) lags the acknowledged native state is stamped behind
