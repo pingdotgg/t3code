@@ -703,7 +703,7 @@ function environmentConnectionAtoms<R, ER>(
                 Stream.map(([state, session]): EnvironmentConnection => [
                   state,
                   session,
-                  supervisor.target.label,
+                  supervisor.target?.label ?? "",
                 ]),
               ),
             ),
