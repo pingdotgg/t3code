@@ -86,7 +86,7 @@ export function useBrowserViewportResize(options: {
     [],
   );
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- synchronously cancels pending keyboard commit timers and active pointer drags on commit when the external source viewport changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the pending keyboard commit and releases an active pointer drag once the source viewport changes externally
   useLayoutEffect(() => {
     const pending = keyboardViewportRef.current;
     if (pending && !matchesSource(pending, sourceViewportKey)) {
@@ -100,7 +100,6 @@ export function useBrowserViewportResize(options: {
     if (pointerDrag && !matchesSource(pointerDrag, sourceViewportKey)) {
       dragCleanupRef.current?.();
       dragVersionRef.current += 1;
-      pointerDragRef.current = null;
       setDragViewport(null);
     }
   }, [sourceViewportKey]);
