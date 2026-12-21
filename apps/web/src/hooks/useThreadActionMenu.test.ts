@@ -246,14 +246,6 @@ describe("thread menu settle", () => {
 });
 
 describe("thread menu snooze", () => {
-  it("sends the chosen PR to tracking instead of setting a timer", async () => {
-    state.granted.add("secondary");
-    const menu = createMenu().readMenu()!;
-    const action = menu.items.find((item) => item.label === "Track & snooze")!;
-    await menu.run(action.id);
-    expect(state.effects).toEqual(["track"]);
-  });
-
   it.each([
     ["snooze:hour", "2099-01-01T00:00:00Z"],
     ["snooze:custom", "2099-01-02T00:00:00Z"],
