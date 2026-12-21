@@ -214,7 +214,8 @@ export function claudeUsageResponseToLimits(input: {
     weekly?.resetsAt &&
     weekly.usedPercent >= 100
   ) {
-    windows[windows.indexOf(session)] = { ...session, resetsAt: weekly.resetsAt };
+    const { windowDurationMins: _, ...unstartedSession } = session;
+    windows[windows.indexOf(session)] = { ...unstartedSession, resetsAt: weekly.resetsAt };
   }
   // The CLI's overage allowlist currently has one model; events refer to its first entry.
   let overageIncluded: string | undefined;

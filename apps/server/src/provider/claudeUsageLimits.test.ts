@@ -1,3 +1,4 @@
+import { paceOf, paceRemainingPercent } from "@t3tools/shared/usageLimits";
 import { describe, expect, it } from "vite-plus/test";
 
 import { claudeRateLimitEventToUpdate, claudeUsageResponseToLimits } from "./claudeUsageLimits.ts";
@@ -78,19 +79,30 @@ describe("claudeUsageResponseToLimits", () => {
         },
       }).limits.windows;
 
-    expect(windows(0)[0]).toEqual({
+    const unstartedSession = windows(0)[0]!;
+    expect(unstartedSession).toEqual({
+      id: "five_hour",
+      kind: "session",
+      label: "Session",
+      usedPercent: 0,
+      resetsAt: "2026-07-24T08:59:00.000Z",
+    });
+    for (const now of [
+      Date.parse("2026-07-20T08:59:00.000Z"),
+      Date.parse("2026-07-24T06:59:00.000Z"),
+    ]) {
+      expect(paceOf(unstartedSession, now)).toBeNull();
+      expect(paceRemainingPercent(unstartedSession, now)).toBeNull();
+    }
+    expect(windows(12)[0]).not.toHaveProperty("resetsAt");
+    expect(windows(0, "2026-07-18T14:39:00Z")[0]).toEqual({
       id: "five_hour",
       kind: "session",
       label: "Session",
       usedPercent: 0,
       windowDurationMins: 300,
-      resetsAt: "2026-07-24T08:59:00.000Z",
+      resetsAt: "2026-07-18T14:39:00.000Z",
     });
-    expect(windows(12)[0]).not.toHaveProperty("resetsAt");
-    expect(windows(0, "2026-07-18T14:39:00Z")[0]).toHaveProperty(
-      "resetsAt",
-      "2026-07-18T14:39:00.000Z",
-    );
   });
 
   it("leaves an unstarted session without a reset while weekly usage remains", () => {
