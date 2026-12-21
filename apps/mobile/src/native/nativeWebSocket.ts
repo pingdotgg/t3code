@@ -1,8 +1,5 @@
 import * as Layer from "effect/Layer";
 import * as Socket from "effect/socket/Socket";
-import { Platform } from "react-native";
-
-export const supportsHeaders = Platform.OS === "android";
 
 // The DOM declaration omits React Native's third constructor argument.
 const NativeWebSocket: new (

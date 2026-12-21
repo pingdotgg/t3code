@@ -18,7 +18,6 @@ interface NativeEvents {
 }
 
 export interface NativeModule {
-  connectWithHeaders?(url: string, headers: Readonly<Record<string, string>>): number;
   connect(url: string, protocols: ReadonlyArray<string>): number;
   sendText(id: number, text: string): void;
   sendBinary(id: number, bytes: Uint8Array): void;
@@ -48,20 +47,13 @@ export class Connection implements Socket.WebSocketLike {
   readonly #sockets: Sockets;
   readonly #listeners = new Map<EventType, Array<Listener>>();
 
-  constructor(sockets: Sockets, url: string, options?: Socket.WebSocketConstructorOptions) {
+  constructor(sockets: Sockets, url: string, protocols?: string | ReadonlyArray<string>) {
     this.url = url;
     this.#sockets = sockets;
-    if (typeof options === "object" && !Array.isArray(options)) {
-      if (!sockets.native.connectWithHeaders || options.protocols?.length) {
-        throw new TypeError("Unsupported native WebSocket options");
-      }
-      this.#id = sockets.native.connectWithHeaders(url, options.headers ?? {});
-    } else {
-      this.#id = sockets.native.connect(
-        url,
-        typeof options === "string" ? [options] : (options ?? []),
-      );
-    }
+    this.#id = sockets.native.connect(
+      url,
+      protocols === undefined ? [] : typeof protocols === "string" ? [protocols] : protocols,
+    );
     sockets.register(this.#id, this);
   }
 
@@ -184,14 +176,17 @@ function layerFromModule(native: NativeModule): Layer.Layer<Socket.WebSocketCons
         Effect.sync(() => new Sockets(native)),
         (sockets) => Effect.sync(() => sockets.dispose()),
       ),
-      (sockets) => (url, options) => new Connection(sockets, url, options),
+      (sockets) => (url, options) => {
+        if (options !== undefined && typeof options !== "string" && !Array.isArray(options)) {
+          throw new TypeError("WebSocket client options are not supported by the native WebSocket");
+        }
+        return new Connection(sockets, url, options);
+      },
     ),
   );
 }
 
 const native = requireOptionalNativeModule<NativeModule>("T3WebSocket");
-
-export const supportsHeaders = typeof native?.connectWithHeaders === "function";
 
 // A dev client built before this module shipped still has SocketRocket.
 export const layer: Layer.Layer<Socket.WebSocketConstructor> =
