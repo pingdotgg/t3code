@@ -27,6 +27,7 @@ it("reads visible prose and identifiers without link targets or fenced code", ()
   expect(readAloudText("> [!NOTE]\n> Check the logs.\n\n> [!TIP] Keep this.", true)).toBe(
     "Check the logs.\n[!TIP] Keep this.",
   );
+  expect(readAloudText("> \\[!NOTE\\]\n> Check the logs.", true)).toBe("[!NOTE].\nCheck the logs.");
 });
 
 it("skips unreferenced footnotes without shifting the source of the following words", () => {
@@ -617,6 +618,12 @@ it("reads a bare file path in prose as the chip it shows as, cued where the path
 it("reads a path that is a link's label as written, since the label shows as the link", () => {
   expect(readAloudText("[/tmp/a.ts](https://example.com) then /tmp/a.ts", false)).toBe(
     "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[`/tmp/a.ts`](https://example.com) then `/tmp/a.ts`", false)).toBe(
+    "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[see `/tmp/a.ts`][r] now\n\n[r]: https://example.com", false)).toBe(
+    "see /tmp/a.ts now.",
   );
   expect(readAloudText("[see /tmp/a.ts][r] now\n\n[r]: https://example.com", false)).toBe(
     "see /tmp/a.ts now.",
