@@ -417,6 +417,30 @@ export const layer: Layer.Layer<
         lastCaptures.set(cwd, { count: (lastCaptures.get(cwd)?.count ?? 0) + 1, timedOut });
       });
     const capturesSoFar = (cwd: string) => lastCaptures.get(cwd)?.count ?? 0;
+    const isTimeoutError = (error: unknown): boolean =>
+      typeof error === "object" &&
+      error !== null &&
+      "_tag" in error &&
+      (error._tag === "VcsProcessTimeoutError" || error._tag === "TimeoutError");
+    const recordCaptureTimeout = Effect.fn("CheckpointService.recordCaptureTimeout")(function* (
+      cwd: string,
+      postTurn = true,
+    ) {
+      const previous = yield* Cache.get(captureTimeouts, cwd);
+      yield* Cache.set(captureTimeouts, cwd, previous + 1);
+      yield* noteCapture(cwd, postTurn);
+    });
+    const shouldSkipRepeatedCapture = Effect.fn("CheckpointService.shouldSkipRepeatedCapture")(
+      function* (cwd: string, capturesBeforeLock: number) {
+        const lastCapture = lastCaptures.get(cwd);
+        return (
+          (lastCapture !== undefined &&
+            lastCapture.timedOut &&
+            lastCapture.count > capturesBeforeLock) ||
+          (yield* FiberMap.has(preparations, cwd))
+        );
+      },
+    );
     const withCaptureLock = Effect.fn("CheckpointService.withCaptureLock")(function* <A, E, R>(
       cwd: string,
       capturesBeforeLock: number | undefined,
@@ -791,13 +815,9 @@ export const layer: Layer.Layer<
 
           // Threads sharing a folder queue on its lock. One that waited out another's timeout
           // would only time out again while its own queued messages wait behind it.
-          const lastCapture = lastCaptures.get(input.scope.cwd);
           const skipRepeatedCapture =
             input.cleanHead === undefined &&
-            ((lastCapture !== undefined &&
-              lastCapture.timedOut &&
-              lastCapture.count > capturesBeforeLock) ||
-              (yield* FiberMap.has(preparations, input.scope.cwd)));
+            (yield* shouldSkipRepeatedCapture(input.scope.cwd, capturesBeforeLock));
           // `range` is undefined when the capture did not read the previous checkpoint itself.
           type Captured = {
             readonly status: "ready" | "missing" | "error";
@@ -1186,13 +1206,63 @@ export const layer: Layer.Layer<
       const start = yield* withWorkspaceLock(
         cwd,
         Effect.gen(function* () {
-          const cleanHead = yield* checkpointStore
-            .resolveCleanHead(cwd)
-            .pipe(Effect.orElseSucceed(() => null));
+          const checkpointRef = yield* checkpointRefFor({
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          });
+          if (yield* shouldSkipRepeatedCapture(cwd, capturesBeforeLock)) {
+            yield* Effect.logWarning(
+              "orchestration V2 checkpoint capture skipped after a capture timed out in its folder",
+              { scopeId: id, checkpointRef },
+            );
+            return {
+              changed: true as const,
+              cleanHead: null,
+              refOrdinal: input.ordinalWithinScope,
+              baselineCopyFailed: false as const,
+              timedOut: true as const,
+            };
+          }
+          const timedOutResult = {
+            changed: true as const,
+            cleanHead: null,
+            refOrdinal: input.ordinalWithinScope,
+            baselineCopyFailed: false as const,
+            timedOut: true as const,
+          };
+          type ProbeResult<A> =
+            | { readonly timedOut: true }
+            | { readonly timedOut: false; readonly value: A };
+          const handleProbeError =
+            <A>(fallback: A) =>
+            (error: unknown): Effect.Effect<ProbeResult<A>> =>
+              isTimeoutError(error)
+                ? recordCaptureTimeout(cwd).pipe(
+                    Effect.andThen(
+                      Effect.logWarning("orchestration V2 checkpoint capture failed", {
+                        scopeId: id,
+                        checkpointRef,
+                        cause: String(error),
+                      }),
+                    ),
+                    Effect.as<ProbeResult<A>>({ timedOut: true }),
+                  )
+                : Effect.succeed<ProbeResult<A>>({ timedOut: false, value: fallback });
+
+          const cleanHeadProbe = yield* checkpointStore.resolveCleanHead(cwd).pipe(
+            Effect.map((value) => ({ timedOut: false as const, value })),
+            Effect.catch(handleProbeError<string | null>(null)),
+          );
+          if (cleanHeadProbe.timedOut) return timedOutResult;
+          const cleanHead = cleanHeadProbe.value;
           const stored = repositoryStates.get(id);
           const known = stored?.ordinal === baselineOrdinal ? stored : undefined;
           const cleanAtStart = known?.cleanHead ?? null;
-          const unchanged = { changed: false as const, cleanHead };
+          const unchanged = {
+            changed: false as const,
+            cleanHead,
+            timedOut: false as const,
+          };
           if (cleanHead !== null && cleanAtStart === cleanHead) return unchanged;
           const baselineRef = yield* checkpointRefFor({
             scopeId: id,
@@ -1200,26 +1270,31 @@ export const layer: Layer.Layer<
           });
           // Uncommitted work the turn left alone is the baseline's snapshot again, so its ref is
           // copied instead of every file being staged: most repositories of a turn are untouched.
-          if (
-            cleanHead === null &&
-            cleanAtStart === null &&
-            (yield* checkpointStore
+          if (cleanHead === null && cleanAtStart === null) {
+            const copiedUnchangedProbe = yield* checkpointStore
               .copyCheckpointRefIfUnchanged({
                 cwd,
                 fromCheckpointRef: baselineRef,
-                toCheckpointRef: yield* checkpointRefFor({
-                  scopeId: id,
-                  ordinalWithinScope: input.ordinalWithinScope,
-                }),
+                toCheckpointRef: checkpointRef,
                 ...(input.excludePaths === undefined ? {} : { excludePaths: input.excludePaths }),
               })
-              .pipe(Effect.orElseSucceed(() => false)))
-          ) {
-            return unchanged;
+              .pipe(
+                Effect.map((value) => ({ timedOut: false as const, value })),
+                Effect.catch(handleProbeError(false)),
+              );
+            if (copiedUnchangedProbe.timedOut) return timedOutResult;
+            if (copiedUnchangedProbe.value) {
+              return unchanged;
+            }
           }
-          const baselineExists = yield* checkpointStore
+          const baselineExistsProbe = yield* checkpointStore
             .hasCheckpointRef({ cwd, checkpointRef: baselineRef })
-            .pipe(Effect.orElseSucceed(() => false));
+            .pipe(
+              Effect.map((value) => ({ timedOut: false as const, value })),
+              Effect.catch(handleProbeError(false)),
+            );
+          if (baselineExistsProbe.timedOut) return timedOutResult;
+          const baselineExists = baselineExistsProbe.value;
           if (!baselineExists) {
             // The turn started on a clean folder; its snapshot was left until one was needed.
             if (known !== undefined && cleanAtStart !== null) {
@@ -1236,7 +1311,11 @@ export const layer: Layer.Layer<
               return unchanged;
             }
           }
-          return { changed: true as const, cleanHead };
+          return {
+            changed: true as const,
+            cleanHead,
+            timedOut: false as const,
+          };
         }),
       );
       const settled = { ordinal: input.ordinalWithinScope, cleanHead: start.cleanHead };
@@ -1244,14 +1323,51 @@ export const layer: Layer.Layer<
         yield* noteRepositoryState(id, settled);
         return Option.none();
       }
-      const baseline = input.baselineRecorded
-        ? null
-        : yield* materializeBaselineCheckpoint({
-            scope: input.scope,
-            ordinalWithinScope: baselineOrdinal,
-            nodeId: input.nodeId,
-            capturedAt: input.baselineCapturedAt,
+      const baseline =
+        input.baselineRecorded || start.timedOut
+          ? null
+          : yield* materializeBaselineCheckpoint({
+              scope: input.scope,
+              ordinalWithinScope: baselineOrdinal,
+              nodeId: input.nodeId,
+              capturedAt: input.baselineCapturedAt,
+            });
+      if (start.timedOut) {
+        repositoryStates.delete(id);
+        return yield* Effect.gen(function* () {
+          const checkpointId = yield* checkpointIdForScopeOrdinal(idAllocator, {
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
           });
+          const parentCheckpointId =
+            input.ordinalWithinScope > 0
+              ? yield* checkpointIdForScopeOrdinal(idAllocator, {
+                  scopeId: id,
+                  ordinalWithinScope: baselineOrdinal,
+                })
+              : null;
+          const checkpointRef = yield* checkpointRefFor({
+            scopeId: id,
+            ordinalWithinScope: input.ordinalWithinScope,
+          });
+          return Option.some({
+            baseline,
+            checkpoint: makeCheckpoint({
+              id: checkpointId,
+              scope: input.scope,
+              runId: input.runId,
+              nodeId: input.nodeId,
+              parentCheckpointId,
+              ordinalWithinScope: input.ordinalWithinScope,
+              appRunOrdinal: null,
+              ref: checkpointRef,
+              status: "error",
+              files: [],
+              capturedAt: input.capturedAt,
+            }),
+          });
+        }).pipe(Effect.mapError((cause) => new CheckpointCaptureError({ scopeId: id, cause })));
+      }
       const { checkpoint, summaryFailed } = yield* captureSummarized({
         scope: input.scope,
         runId: input.runId,

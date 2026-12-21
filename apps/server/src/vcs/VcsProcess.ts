@@ -101,6 +101,8 @@ export const WORKSPACE_GIT_HARDENED_CONFIG_ARGS = [
   "core.fsmonitor=false",
   "-c",
   "core.untrackedCache=false",
+  "-c",
+  "core.preloadIndex=false",
 ] as const;
 
 // Caller operations are diagnostic strings; only known labels may become metric attributes.

@@ -4614,6 +4614,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
               "core.fsmonitor=false",
               "-c",
               "core.untrackedCache=keep",
+              "-c",
+              "core.preloadIndex=false",
               // The real index keeps its shared index until the swap, which may not happen.
               "-c",
               "splitIndex.sharedIndexExpire=never",

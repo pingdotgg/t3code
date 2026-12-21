@@ -1640,6 +1640,8 @@ describe("pullCurrentBranch", () => {
           "-c",
           "core.untrackedCache=false",
           "-c",
+          "core.preloadIndex=false",
+          "-c",
           "status.showUntrackedFiles=normal",
           "status",
           "--porcelain",

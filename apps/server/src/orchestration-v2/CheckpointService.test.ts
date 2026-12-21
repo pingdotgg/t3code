@@ -537,3 +537,112 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
     }).pipe(Effect.provide(layerTest));
   }),
 );
+
+it.effect(
+  "short-circuits repository probe timeouts and skips waiters queued on the same folder",
+  () =>
+    Effect.gen(function* () {
+      const firstScope = makeCheckpointScope(
+        ThreadId.make("thread:repo-timeout-1"),
+        CheckpointScopeId.make("scope:repo-timeout-1:repo"),
+        NOW,
+        {
+          kind: "manual",
+          cwd: "/workspace/slow-nfs-repo",
+          label: "slow-nfs-repo",
+          repositoryPath: "/workspace/slow-nfs-repo",
+        },
+      );
+      const secondScope = makeCheckpointScope(
+        ThreadId.make("thread:repo-timeout-2"),
+        CheckpointScopeId.make("scope:repo-timeout-2:repo"),
+        NOW,
+        {
+          kind: "manual",
+          cwd: "/workspace/slow-nfs-repo",
+          label: "slow-nfs-repo",
+          repositoryPath: "/workspace/slow-nfs-repo",
+        },
+      );
+      const probeStarted = yield* Deferred.make<void>();
+      const releaseTimeout = yield* Deferred.make<void>();
+      const calls = yield* Ref.make<Array<string>>([]);
+      const record = (name: string) => Ref.update(calls, (list) => [...list, name]);
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => record("isGitRepository").pipe(Effect.as(true)),
+              resolveCleanHead: (cwd) =>
+                record("resolveCleanHead").pipe(
+                  Effect.andThen(Deferred.succeed(probeStarted, undefined)),
+                  Effect.andThen(Deferred.await(releaseTimeout)),
+                  Effect.andThen(
+                    Effect.fail(
+                      new VcsProcessTimeoutError({
+                        operation: "GitVcsDriver.checkpoints.resolveCleanHead",
+                        command: "git",
+                        cwd,
+                        timeoutMs: 30_000,
+                      }),
+                    ),
+                  ),
+                ),
+              copyCheckpointRefIfUnchanged: () =>
+                record("copyCheckpointRefIfUnchanged").pipe(Effect.as(false)),
+              hasCheckpointRef: () => record("hasCheckpointRef").pipe(Effect.as(false)),
+              captureCheckpoint: () => record("captureCheckpoint").pipe(Effect.as(null)),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const firstFiber = yield* Effect.forkChild(
+          checkpoints.captureRepository({
+            scope: firstScope,
+            runId: firstScope.runId!,
+            nodeId: firstScope.nodeId!,
+            ordinalWithinScope: 1,
+            capturedAt: firstScope.createdAt,
+            baselineCapturedAt: firstScope.createdAt,
+            baselineRecorded: false,
+          }),
+        );
+        yield* Deferred.await(probeStarted);
+        const secondFiber = yield* Effect.forkChild(
+          checkpoints.captureRepository({
+            scope: secondScope,
+            runId: secondScope.runId!,
+            nodeId: secondScope.nodeId!,
+            ordinalWithinScope: 1,
+            capturedAt: secondScope.createdAt,
+            baselineCapturedAt: secondScope.createdAt,
+            baselineRecorded: false,
+          }),
+        );
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releaseTimeout, undefined);
+
+        const [first, second] = yield* Effect.all([
+          Fiber.join(firstFiber),
+          Fiber.join(secondFiber),
+        ]);
+        assert.isTrue(Option.isSome(first));
+        assert.isTrue(Option.isSome(second));
+        if (Option.isSome(first)) {
+          assert.equal(first.value.checkpoint.status, "error");
+          assert.isNull(first.value.baseline);
+        }
+        if (Option.isSome(second)) {
+          assert.equal(second.value.checkpoint.status, "error");
+          assert.isNull(second.value.baseline);
+        }
+        assert.deepEqual(yield* Ref.get(calls), ["resolveCleanHead"]);
+      }).pipe(Effect.provide(layerTest));
+    }),
+);

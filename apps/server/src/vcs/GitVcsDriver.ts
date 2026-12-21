@@ -1394,6 +1394,8 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     "-c",
     "core.fsmonitor=false",
     "-c",
+    "core.preloadIndex=false",
+    "-c",
     "sparse.expectFilesOutsideOfPatterns=false",
     "-c",
     "core.splitIndex=false",
