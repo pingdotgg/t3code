@@ -48,8 +48,7 @@ function projectEnvironmentPresentation(
 }
 
 export function useEnvironments() {
-  const catalog = useAtomValue(environmentCatalog.catalogValueAtom);
-  const networkStatus = useAtomValue(environmentCatalog.networkStatusValueAtom);
+  const isReady = useEnvironmentCatalogReady();
   const presentationById = useAtomValue(environmentPresentations.presentationsAtom);
 
   const environments = [...presentationById.entries()].map(([environmentId, presentation]) =>
@@ -57,8 +56,7 @@ export function useEnvironments() {
   );
 
   return {
-    isReady: catalog.isReady,
-    networkStatus,
+    isReady,
     environments,
     presentationById,
   };
@@ -132,6 +130,17 @@ export function useEnvironmentConnected(environmentId: EnvironmentId | null): bo
       ? NO_CONNECTION_PHASE_ATOM
       : environmentPresentations.connectionPhaseAtom(environmentId),
     (phase) => phase === "connected",
+  );
+}
+
+/** Whether `environmentId` is connected and its server config has loaded. Config updates do not re-render. */
+export function useEnvironmentConnectedWithConfig(environmentId: EnvironmentId | null): boolean {
+  return useAtomValue(
+    environmentId === null
+      ? NO_ENVIRONMENT_PRESENTATION_ATOM
+      : environmentPresentations.presentationAtom(environmentId),
+    (presentation) =>
+      presentation?.connection.phase === "connected" && presentation.serverConfig !== null,
   );
 }
 

@@ -783,33 +783,10 @@ const make = Effect.gen(function* () {
     });
     // Linked worktrees can sit deeper inside a plain folder, like <repository>/replay/<n>. Ask
     // the projects' Git for them rather than walking folders that may hold large non-git trees.
-    let registered: ReadonlyArray<string> | undefined;
-    const nestedWorktrees = Effect.fnUntraced(function* (folder: string, managedRoot: string) {
-      if (yield* fs.exists(path.join(folder, ".git"))) return [];
-      if (registered === undefined) {
-        const gitRoots = new Map<string, string>();
-        for (const { realPath } of resolvedProjects) {
-          const gitRoot = yield* gitRepositoryRoot(realPath);
-          if (gitRoot === null) continue;
-          const key = pathKey(gitRoot);
-          if (!gitRoots.has(key)) gitRoots.set(key, realPath);
-        }
-        registered = (yield* Effect.forEach(gitRoots.values(), (root) =>
-          git.listWorktreePaths(root).pipe(Effect.orElseSucceed((): string[] => [])),
-        )).flat();
-      }
-      // Locked registrations outlive their directory, whose path may since hold something else.
-      return yield* Effect.filter(
-        registered.filter(
-          (worktree) => inside(folder, worktree) && !inProject(worktree, managedRoot),
-        ),
-        (worktree) =>
-          Effect.gen(function* () {
-            if (pathKey(yield* fs.realPath(worktree)) !== pathKey(worktree)) return false;
-            return yield* isLinkedWorktree(worktree);
-          }).pipe(Effect.orElseSucceed(() => false)),
-      );
-    });
+    const steps: Array<
+      { readonly target: string } | { readonly folder: string; readonly managedRoot: string }
+    > = [];
+    const plainFolders: string[] = [];
     for (const root of roots) {
       // Worktrees can be <root>/<repository>/<branch> or explicitly <root>/<name>.
       for (const projectDirectory of yield* directories(root, root)) {
@@ -817,15 +794,53 @@ const make = Effect.gen(function* () {
           if (referenced.has(pathKey(projectDirectory))) return;
           const gitPath = path.join(projectDirectory, ".git");
           if (yield* fs.exists(gitPath)) {
-            if (yield* isLinkedWorktree(projectDirectory)) yield* report(projectDirectory);
+            if (yield* isLinkedWorktree(projectDirectory)) steps.push({ target: projectDirectory });
             return;
           }
-          for (const worktreePath of yield* directories(projectDirectory, root)) {
-            const nested = yield* nestedWorktrees(worktreePath, root);
-            for (const target of nested.length > 0 ? nested : [worktreePath]) yield* report(target);
+          for (const folder of yield* directories(projectDirectory, root)) {
+            if (yield* fs.exists(path.join(folder, ".git"))) {
+              steps.push({ target: folder });
+              continue;
+            }
+            plainFolders.push(folder);
+            steps.push({ folder, managedRoot: root });
           }
         }).pipe(Effect.orElseSucceed(() => undefined));
       }
+    }
+    // Only registrations inside a plain folder can matter, so Git probes just those.
+    let registered: ReadonlyArray<string> = [];
+    if (plainFolders.length > 0) {
+      const gitRoots = new Map<string, string>();
+      for (const { realPath } of resolvedProjects) {
+        const gitRoot = yield* gitRepositoryRoot(realPath);
+        if (gitRoot === null) continue;
+        const key = pathKey(gitRoot);
+        if (!gitRoots.has(key)) gitRoots.set(key, realPath);
+      }
+      const inPlainFolder = (worktree: string) =>
+        plainFolders.some((folder) => inside(folder, worktree));
+      registered = (yield* Effect.forEach(gitRoots.values(), (root) =>
+        git.listWorktreePaths(root, inPlainFolder).pipe(Effect.orElseSucceed((): string[] => [])),
+      )).flat();
+    }
+    for (const step of steps) {
+      if ("target" in step) {
+        yield* report(step.target);
+        continue;
+      }
+      // Locked registrations outlive their directory, whose path may since hold something else.
+      const nested = yield* Effect.filter(
+        registered.filter(
+          (worktree) => inside(step.folder, worktree) && !inProject(worktree, step.managedRoot),
+        ),
+        (worktree) =>
+          Effect.gen(function* () {
+            if (pathKey(yield* fs.realPath(worktree)) !== pathKey(worktree)) return false;
+            return yield* isLinkedWorktree(worktree);
+          }).pipe(Effect.orElseSucceed(() => false)),
+      );
+      for (const target of nested.length > 0 ? nested : [step.folder]) yield* report(target);
     }
     if (scratchRoot !== null)
       for (const folder of yield* directories(scratchRoot, null)) yield* report(folder, true);
@@ -1635,6 +1650,8 @@ const make = Effect.gen(function* () {
           FROM orchestration_v2_projection_threads t
           JOIN projection_projects p ON p.project_id = t.project_id
           WHERE t.deleted_at IS NOT NULL
+            AND CASE WHEN json_valid(t.payload_json)
+              THEN json_extract(t.payload_json, '$.worktreePath') END IS NOT NULL
         `.pipe(NodeSqliteClient.readOnly);
     // A deleted thread without a branch owns only a scratch folder; any other path is not its own.
     const deletedThreads = yield* Effect.filter(
@@ -2791,7 +2808,9 @@ const make = Effect.gen(function* () {
           const ordinalStart = ref.lastIndexOf("/") + 1;
           return (
             prefixes.has(ref.slice(0, ordinalStart)) &&
-            /^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart))
+            (/^(0|[1-9]\d*)$/.test(ref.slice(ordinalStart)) ||
+              (scopeIdByPrefix.has(ref.slice(0, ordinalStart)) &&
+                /^[1-9]\d*-start$/.test(ref.slice(ordinalStart))))
           );
         });
         if (refs.length > 0) {
@@ -3025,7 +3044,7 @@ const make = Effect.gen(function* () {
 
   const start = Effect.fn("StorageCleanup.start")(function* () {
     const changes = yield* settingsService.subscribeChanges;
-    const events = engine.streamDomainEvents;
+    const events = engine.streamReactorEvents("lifecycle");
     let lastSettings = yield* settingsService.getSettings.pipe(Effect.orDie);
     yield* forkParked(
       requestSweep.pipe(
