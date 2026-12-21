@@ -37,7 +37,11 @@ import {
   type ThreadSurface,
   useRightPanelStore,
 } from "../../rightPanelStore";
-import { useQuietThreadProjection, useQuietThreadShell } from "../../state/entities";
+import {
+  useQuietThreadProjection,
+  useQuietThreadShell,
+  waitForThreadShell,
+} from "../../state/entities";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import { useEnvironmentScope } from "../../state/session";
@@ -265,6 +269,8 @@ export default function SideThreadPane(props: {
     if (unarchiving) return;
     setUnarchiving(true);
     const result = await unarchiveThread(threadRef);
+    // The reply lands before the shell does; until then the pane still shows the button.
+    if (result._tag === "Success") await waitForThreadShell(threadRef);
     setUnarchiving(false);
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       const error = squashAtomCommandFailure(result);
