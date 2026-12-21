@@ -1,6 +1,5 @@
 import {
   ISSUE_SUMMARY_BATCH_LIMIT,
-  IssueDetail,
   IssueListResult,
   WS_METHODS,
   type EnvironmentId,
@@ -9,6 +8,7 @@ import {
   type IssueComment,
   type IssueCommentAudience,
   type IssueCommentsPage,
+  type IssueDetail,
   type IssueLabelCandidate,
   type IssueListEntry,
   type IssueListInput,
@@ -24,9 +24,7 @@ import * as Option from "effect/Option";
 import * as Request from "effect/Request";
 import * as RequestResolver from "effect/RequestResolver";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import { msg } from "gt-i18n";
 
-import { translatableMessage } from "../errors/translatable.ts";
 import {
   type AtomCommandResult,
   createAtomCommandScheduler,
@@ -34,24 +32,12 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
-import { createLinkedThreadRefreshesAtomFamily, loadedValue } from "./pullRequests.ts";
-import {
-  isSavedCopy,
-  markSavedCopies,
-  persistQuery,
-  type QueryPersistence,
-} from "./queryPersistence.ts";
+import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
+import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import {
-  currentSession,
-  type EnvironmentRpcInput,
-  EnvironmentRpcUnavailableError,
-  request,
-  requestGuarded,
-  requestInSession,
-} from "../rpc/client.ts";
+import { currentSession, request, requestInSession } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 
 type IssueTarget = { readonly environmentId: EnvironmentId; readonly input: IssueRef };
@@ -67,28 +53,17 @@ class IssueSummaryRequest extends Request.Class<
   | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
 > {}
 
-const savedList = markSavedCopies(persistQuery(IssueListResult));
-const savedDetail = markSavedCopies(persistQuery(IssueDetail));
+const savedList = persistQuery(IssueListResult);
 
 /** A cold start shows this until the trackers answer, so it must not continue from an old cursor. */
 export const issueListPersistence: QueryPersistence<IssueListResult> = {
-  load: savedList.load,
+  load: (environmentId, key) =>
+    Effect.map(
+      savedList.load(environmentId, key),
+      Option.map((list) => ({ ...list, saved: true })),
+    ),
   save: (environmentId, key, value) =>
     savedList.save(environmentId, key, { ...value, errors: [], nextCursors: {} }),
-};
-
-/**
- * These issues can hold notes that only the team may read, and not every server marks them. The
- * sidebar and a hover read details too, so the device keeps the details of none of them.
- */
-const TRACKERS_WITH_INTERNAL_NOTES: ReadonlySet<string> = new Set(["jira", "gitlab"]);
-
-export const issueDetailPersistence: QueryPersistence<IssueDetail> = {
-  load: savedDetail.load,
-  save: (environmentId, key, value) =>
-    TRACKERS_WITH_INTERNAL_NOTES.has(value.tracker)
-      ? Effect.void
-      : savedDetail.save(environmentId, key, value),
 };
 
 type IssueCommentDraft = {
@@ -396,7 +371,6 @@ export function createIssueEnvironmentAtoms<R, E>(
   type DetailRequest = ReturnType<typeof request<typeof WS_METHODS.issuesDetail>>;
   const detail = createEnvironmentQueryAtomFamily(runtime, {
     label: "environment-data:issues:detail",
-    persistence: issueDetailPersistence,
     onAnswer: (target: IssueTarget, issue: IssueDetail, registry) =>
       Effect.sync(() => {
         if (target.input.tracker !== "gitlab") return;
@@ -449,24 +423,6 @@ export function createIssueEnvironmentAtoms<R, E>(
       registry.refresh(detail(target));
       if (input.tracker === "gitlab") registry.refresh(summary(target));
     });
-  // The key of a saved copy can name another issue by now, as when a project moved to another
-  // workspace, so nothing is written while the device still shows its own copy.
-  type IssueWrite = "issues.comment" | "issues.update" | "issues.setState" | "issues.react";
-  const writeOnceAnswered =
-    <Tag extends IssueWrite>(tag: Tag) =>
-    (
-      input: EnvironmentRpcInput<Tag>,
-      registry: AtomRegistry.AtomRegistry,
-      environmentId: EnvironmentId,
-    ) => {
-      const shown = loadedValue<IssueDetail>(
-        registry,
-        detail({ environmentId, input: detailRef(input) }),
-      );
-      if (!Option.exists(shown, isSavedCopy)) return requestGuarded(tag, input);
-      const reason = translatableMessage(msg("Updating…"));
-      return Effect.fail(new EnvironmentRpcUnavailableError({ environmentId, ...reason }));
-    };
   const linkedThreadSignals = createLinkedThreadRefreshesAtomFamily(runtime);
   type ListRequest = ReturnType<typeof request<typeof WS_METHODS.issuesList>>;
   const listQuery = createEnvironmentQueryAtomFamily(runtime, {
@@ -561,7 +517,6 @@ export function createIssueEnvironmentAtoms<R, E>(
     comment: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:comment",
       tag: WS_METHODS.issuesComment,
-      execute: writeOnceAnswered(WS_METHODS.issuesComment),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSuccess: refreshDetail,
@@ -569,7 +524,6 @@ export function createIssueEnvironmentAtoms<R, E>(
     update: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:update",
       tag: WS_METHODS.issuesUpdate,
-      execute: writeOnceAnswered(WS_METHODS.issuesUpdate),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSuccess: refreshDetail,
@@ -577,7 +531,6 @@ export function createIssueEnvironmentAtoms<R, E>(
     setState: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:set-state",
       tag: WS_METHODS.issuesSetState,
-      execute: writeOnceAnswered(WS_METHODS.issuesSetState),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSuccess: refreshDetail,
@@ -585,7 +538,6 @@ export function createIssueEnvironmentAtoms<R, E>(
     react: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:issues:react",
       tag: WS_METHODS.issuesReact,
-      execute: writeOnceAnswered(WS_METHODS.issuesReact),
       scheduler: commandScheduler,
       concurrency: serialPerEnvironment,
       onSuccess: refreshDetail,

@@ -269,8 +269,8 @@ describe("IssuesPage selection", () => {
     using setupState = setup();
     state.search = { who: "all", status: "open" };
     const page = issuePage("7", "First issue", "next");
-    const savedCopy = { ...page, savedCopy: true };
-    setupState.registry.set(answers, [[environmentId, savedCopy]]);
+    const saved = { ...page, saved: true };
+    setupState.registry.set(answers, [[environmentId, saved]]);
     const detailAtom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(
       AsyncResult.initial(true),
     );

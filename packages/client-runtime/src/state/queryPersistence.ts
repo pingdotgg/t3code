@@ -47,23 +47,3 @@ export function persistQuery<A, I>(schema: Schema.Codec<A, I>): QueryPersistence
     ),
   };
 }
-
-/**
- * Marks what `persistence` loads. Until the host answers, the copy can be of something that changed
- * since or that is gone, so a reader that would act on it has to know. An answer has no mark.
- */
-export function markSavedCopies<A extends object>(
-  persistence: QueryPersistence<A>,
-): QueryPersistence<A> {
-  return {
-    ...persistence,
-    load: (environmentId, key) =>
-      Effect.map(
-        persistence.load(environmentId, key),
-        Option.map((value) => ({ ...value, savedCopy: true })),
-      ),
-  };
-}
-
-export const isSavedCopy = (value: object | undefined) =>
-  value !== undefined && "savedCopy" in value;

@@ -246,7 +246,7 @@ export function pullRequestHostAnswer<A>(reader: Atom.Atom<A>): Atom.Atom<A> {
   return (uneditedReaders.get(reader) ?? reader) as Atom.Atom<A>;
 }
 
-export function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) {
+function loadedValue<A>(registry: AtomRegistry.AtomRegistry, atom: Atom.Atom<unknown>) {
   return Option.flatMap(registry.getNodes().get(atom)?.valueOption() ?? Option.none(), (result) =>
     AsyncResult.value(result as AsyncResult.AsyncResult<A, unknown>),
   );

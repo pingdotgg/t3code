@@ -1,35 +1,24 @@
 import {
   EnvironmentId,
-  IssueDetail as IssueDetailSchema,
   IssueTrackerKind,
   ProjectId,
   type IssueComment,
   type IssueCommentsPage,
-  type IssueDetail,
   type IssueListEntry,
   type IssueListResult,
-  WS_METHODS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
-import * as Latch from "effect/Latch";
 import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { describe, expect, it } from "@effect/vitest";
-import { makeAtomRuntime } from "../../testkit/story/Runner.ts";
-import * as Story from "../../testkit/story/Story.ts";
 import {
   createIssueCommentPager,
-  createIssueEnvironmentAtoms,
   createMergedIssueListAtoms,
-  issueDetailPersistence,
   issueListPersistence,
   mergeIssueListPage,
   type IssueListTarget,
 } from "./issues.ts";
 import { EnvironmentQueryStore } from "./queryPersistence.ts";
-import { awaitAtomResult, queryPersistenceKey } from "./runtime.ts";
 
 function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListEntry {
   return {
@@ -52,8 +41,6 @@ function entry(overrides: Partial<IssueListEntry> & { key: string }): IssueListE
     ...overrides,
   };
 }
-
-const encodeIssueDetail = Schema.encodeSync(IssueDetailSchema);
 
 describe("mergeIssueListPage", () => {
   it("keeps rows from scopes the page did not continue and orders by update", () => {
@@ -182,39 +169,8 @@ describe("createMergedIssueListAtoms", () => {
   });
 });
 
-describe("saved issues", () => {
-  const issue: IssueDetail = {
-    ...entry({ key: "1" }),
-    writable: true,
-    capabilities: {
-      create: true,
-      edit: true,
-      comment: true,
-      labels: true,
-      assignees: true,
-      reactions: true,
-      templates: true,
-      linkedPullRequests: true,
-      events: true,
-      search: true,
-    },
-    viewerPermissions: {
-      setState: true,
-      comment: true,
-      edit: true,
-      labels: true,
-      assignees: true,
-    },
-    states: [],
-    viewer: null,
-    body: "Body",
-    comments: [],
-    commentsCursor: null,
-    events: [],
-    linkedPullRequests: [],
-  };
-
-  it.effect("cannot be continued or edited, because the tracker may have newer ones", () => {
+describe("issueListPersistence", () => {
+  it.effect("keeps the rows, marked as saved, but no cursor to continue from", () => {
     const records = new Map<string, string>();
     const environmentId = EnvironmentId.make("one");
     const list: IssueListResult = {
@@ -226,84 +182,14 @@ describe("saved issues", () => {
     };
     return Effect.gen(function* () {
       yield* issueListPersistence.save(environmentId, "list", list);
-      yield* issueDetailPersistence.save(environmentId, "issue", issue);
       expect(yield* issueListPersistence.load(environmentId, "list")).toEqual(
-        Option.some({ ...list, errors: [], nextCursors: {}, savedCopy: true }),
+        Option.some({ ...list, errors: [], nextCursors: {}, saved: true }),
       );
-      expect(yield* issueDetailPersistence.load(environmentId, "issue")).toEqual(
-        Option.some({ ...issue, savedCopy: true }),
-      );
-      // Their comments can be internal notes, and a read in the background saves as well.
-      for (const tracker of ["jira", "gitlab"].map((kind) => IssueTrackerKind.make(kind))) {
-        yield* issueDetailPersistence.save(environmentId, tracker, { ...issue, tracker });
-        expect(yield* issueDetailPersistence.load(environmentId, tracker)).toEqual(Option.none());
-      }
     }).pipe(
       Effect.provideService(EnvironmentQueryStore, {
         load: (_, key) => Effect.sync(() => Option.fromUndefinedOr(records.get(key))),
         save: (_, key, payload) => Effect.sync(() => void records.set(key, payload)),
       }),
-    );
-  });
-
-  it.effect("are not written to until the tracker answers", () => {
-    const { projectId, tracker, host: trackerHost, scope, key } = issue;
-    const input = { projectId, tracker, host: trackerHost, scope, key };
-    const host = Story.Host.define("saved-issue", {
-      label: "Host",
-      httpBaseUrl: "https://host.example.test",
-      capabilities: { repositoryIdentity: true, issues: true },
-    });
-    const { environmentId } = host;
-    const answered = Latch.makeUnsafe();
-    let reactions = 0;
-    return Story.make({ name: "saved-issue-writes", hosts: [host] })(
-      Story.Host.configure(host, "hold the issue and count its reactions", (server) => {
-        server.setRpcHandler(WS_METHODS.issuesDetail, ({ socket, request }) =>
-          Effect.andThen(
-            answered.await,
-            Effect.sync(() => socket.sendExitSuccess(request.id, encodeIssueDetail(issue))),
-          ),
-        );
-        server.setRpcHandler(WS_METHODS.issuesReact, ({ socket, request }) =>
-          Effect.sync(() => {
-            reactions += 1;
-            socket.sendExitSuccess(request.id, null);
-          }),
-        );
-      }),
-      Story.Client.registerBearer(host),
-      Story.Client.awaitConnected(host),
-      Story.do("react to the saved copy and to the answer", (state) =>
-        Effect.gen(function* () {
-          const registry = state.atomRegistry;
-          const issues = createIssueEnvironmentAtoms(yield* makeAtomRuntime(state));
-          yield* issueDetailPersistence
-            .save(
-              environmentId,
-              queryPersistenceKey("environment-data:issues:detail", input),
-              issue,
-            )
-            .pipe(Effect.provide(state.runtimeContext()));
-          const detail = issues.detail({ environmentId, input });
-          const react = issues.react
-            .run(registry, { environmentId, input: { ...input, content: "heart", reacted: true } })
-            .pipe(Effect.isSuccess);
-
-          yield* AtomRegistry.mount(registry, detail);
-          yield* AtomRegistry.toStream(registry, detail).pipe(
-            Stream.filter((result) => Option.isSome(AsyncResult.value(result))),
-            Stream.runHead,
-          );
-          expect(yield* react).toBe(false);
-          expect(reactions).toBe(0);
-
-          answered.openUnsafe();
-          yield* awaitAtomResult(registry, detail);
-          expect(yield* react).toBe(true);
-          expect(reactions).toBe(1);
-        }),
-      ),
     );
   });
 });
