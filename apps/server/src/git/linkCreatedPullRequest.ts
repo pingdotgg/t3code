@@ -20,15 +20,20 @@ export interface CreatedPullRequestKey {
   readonly url: string;
 }
 
+function isLinkable(result: Pick<GitRunStackedActionResult, "pr">): result is {
+  readonly pr: GitRunStackedActionResult["pr"] & { readonly number: number; readonly url: string };
+} {
+  const { status, number, url } = result.pr;
+  return (status === "created" || status === "opened_existing") && number !== undefined && !!url;
+}
+
 export function createdPullRequestKey(
   result: Pick<GitRunStackedActionResult, "pr">,
   /** Of the repository the action ran in, which a tracked repository does not share with its project. */
   identity: RepositoryIdentity | null | undefined,
 ): CreatedPullRequestKey | null {
-  const { status, number, url } = result.pr;
-  if ((status !== "created" && status !== "opened_existing") || number === undefined || !url) {
-    return null;
-  }
+  if (!isLinkable(result)) return null;
+  const { number, url } = result.pr;
   const parsed = sourceControlDefinitions.parseChangeRequestUrl(url)?.link;
   if (parsed !== undefined) {
     return {
@@ -72,10 +77,7 @@ export const linkCreatedPullRequest: <E>(input: {
     readonly result: Pick<GitRunStackedActionResult, "pr">;
     readonly commandId: Effect.Effect<CommandId, E>;
   }) {
-    const { status, number, url } = input.result.pr;
-    if ((status !== "created" && status !== "opened_existing") || number === undefined || !url) {
-      return;
-    }
+    if (!isLinkable(input.result)) return;
     const engine = yield* Orchestrator.OrchestratorV2;
     const thread = yield* engine
       .getThreadShell(input.threadId)
