@@ -291,7 +291,7 @@ export function resolveComposerCommandSelection(input: {
   if (item.type === "path") {
     replacement = `${serializeComposerFileLink(item.path)}${trailingBoundary(draftMessage, trigger.rangeEnd)}`;
   } else if (item.type === "skill") {
-    replacement = `$${item.skill.name} `;
+    replacement = `$${item.skill.name}${trailingBoundary(draftMessage, trigger.rangeEnd)}`;
   } else if (item.type === "slash-command") {
     replacement = `/${item.command} `;
   } else if (item.type === "provider-slash-command") {

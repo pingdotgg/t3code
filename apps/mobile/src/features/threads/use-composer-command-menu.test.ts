@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { ProviderDriverKind, ProviderInstanceId, type ServerProvider } from "@t3tools/contracts";
-import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
+import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 
 vi.mock("react-native", () => ({ Alert: { alert: vi.fn() } }));
 
@@ -24,6 +24,7 @@ vi.mock("../../state/server", () => ({
   },
 }));
 
+import { collectComposerModelTokens } from "../../lib/composerContext";
 import type { ModelOption } from "../../lib/modelOptions";
 import {
   buildComposerModelItems,
@@ -86,6 +87,24 @@ describe("mobile slash commands", () => {
     expect(build(false)).toEqual(["pcmd:clear"]);
     expect(build(true, false)).toEqual([]);
   });
+});
+
+it("inserts a skill right before a closing ** without breaking it or the skill", () => {
+  const { text } = resolveComposerCommandSelection({
+    draftMessage: "**use $rev**",
+    trigger: { rangeStart: 6, rangeEnd: 10 },
+    item: {
+      id: "skill:review",
+      type: "skill",
+      skill: { name: "review", path: "/skills/review", enabled: true },
+      label: "skill:review",
+      description: "",
+    },
+  });
+  expect(text).toBe("**use $review**");
+  expect(collectComposerInlineTokens(text).map((token) => [token.type, token.value])).toEqual([
+    ["skill", "review"],
+  ]);
 });
 
 describe("mobile model mentions", () => {
@@ -167,7 +186,8 @@ describe("mobile model mentions", () => {
       item,
     });
     expect(text).toBe("**use model:traex/gpt-6.1**");
-    expect(collectComposerModelMentions(text).map((mention) => mention.model)).toEqual(["gpt-6.1"]);
+    const tokens = collectComposerModelTokens(text, new Set(["model:traex/gpt-6.1"]));
+    expect(tokens.map((token) => token.source)).toEqual(["model:traex/gpt-6.1"]);
   });
 
   it.each([

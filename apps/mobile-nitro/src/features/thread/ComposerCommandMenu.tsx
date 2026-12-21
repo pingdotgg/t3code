@@ -480,7 +480,7 @@ function replacementFor(item: CommandItem, trailing = " "): string {
     case "path":
       return `${serializeComposerFileLink(item.path)}${trailing}`;
     case "skill":
-      return `$${item.skill.name} `;
+      return `$${item.skill.name}${trailing}`;
     case "provider-slash-command":
       return `/${item.command.name} `;
     case "model":
@@ -937,7 +937,7 @@ function MenuPopover(props: {
       trigger,
       replacementFor(
         item,
-        item.type === "path" || item.type === "model"
+        item.type === "path" || item.type === "model" || item.type === "skill"
           ? trailingBoundary(readComposerDraft(props.draftKey).text, trigger.rangeEnd)
           : undefined,
       ),

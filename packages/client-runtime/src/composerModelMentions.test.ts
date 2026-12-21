@@ -4,6 +4,7 @@ import {
   collectComposerModelMentions,
   formatComposerModelMention,
   rankComposerModelMentions,
+  endsComposerModelMention,
 } from "./composerModelMentions.ts";
 
 const models = [
@@ -107,5 +108,21 @@ describe("collectComposerModelMentions", () => {
     })();
     expect(mentions.map(({ instanceId, model }) => `${instanceId}/${model}`)).toEqual(expected);
     expect(rescans).toBeLessThanOrEqual(expected.length * 4);
+  });
+
+  it.each([
+    ["model:codex/gpt-6.1 now", true],
+    ["**use model:codex/gpt-6.1**", true],
+    ["*use model:codex/gpt-6.1*.", true],
+    ["~~use model:codex/gpt-6.1~~ now", true],
+    ["model:codex/gpt-6.1", false],
+  ])("treats %s as a finished reference: %s", (text, finished) => {
+    const [mention] = collectComposerModelMentions(text);
+    expect(mention?.model).toBe("gpt-6.1");
+    expect(endsComposerModelMention(text, mention!.end)).toBe(finished);
+  });
+
+  it("does not treat a marker run that runs into a word as a closer", () => {
+    expect(endsComposerModelMention("b**x", 1)).toBe(false);
   });
 });

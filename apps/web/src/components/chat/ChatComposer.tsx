@@ -2783,7 +2783,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         });
         return;
       }
-      const replacement = `$${item.skill.name} `;
+      const replacement = `$${item.skill.name}${trailingBoundary(snapshot.value, trigger.rangeEnd)}`;
       const replacementRangeEnd = extendReplacementRangeForTrailingSpace(
         snapshot.value,
         trigger.rangeEnd,

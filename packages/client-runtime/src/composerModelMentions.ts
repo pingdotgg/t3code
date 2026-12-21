@@ -78,6 +78,15 @@ function trimModelSlug(slug: string): string {
   return slug.slice(0, end);
 }
 
+// Whitespace, or a closing `*`/`~` run not followed by a word, as in `**use model:codex/gpt-5.4**`.
+const COMPLETE_MENTION_END = /\s|[*~]+(?![*~\p{L}\p{N}])/uy;
+
+/** Like `$skill`, a typed reference waits for this so `gpt-6` cannot chip on the way to `gpt-6.1`. */
+export function endsComposerModelMention(text: string, end: number): boolean {
+  COMPLETE_MENTION_END.lastIndex = end;
+  return COMPLETE_MENTION_END.test(text);
+}
+
 /** Finds the `model:<instance>/<model>` references that `formatComposerModelMention` writes. */
 export function collectComposerModelMentions(
   text: string,
