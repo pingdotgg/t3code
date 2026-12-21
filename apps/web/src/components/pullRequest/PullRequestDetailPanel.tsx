@@ -128,7 +128,6 @@ import { PullRequestDetailCrumbs } from "./PullRequestDetailCrumbs";
 import { PullRequestTitleEditor } from "./PullRequestTitleEditor";
 import { PullRequestActivityUnavailableState } from "./PullRequestActivityUnavailableState";
 import { SourceControlAppAccessNotice } from "../SourceControlAppAccessNotice";
-import { lazyPanel } from "../../lib/lazyPanel";
 import { DiffPanelLoadingState } from "../DiffPanelShell";
 import { PullRequestsUnavailableState } from "./PullRequestsUnavailableState";
 import type { PullRequestAgentSelectionInput } from "./PullRequestCodeTab";
@@ -325,7 +324,8 @@ const TABS: ReadonlyArray<{ value: PullRequestDetailTab; label: string | Msg }> 
 ];
 
 // Defer the diff viewer's worker pool until Code is approached.
-const PullRequestCodeTab = lazyPanel(() => import("./PullRequestCodeTab"));
+const loadCodeTab = () => import("./PullRequestCodeTab");
+const PullRequestCodeTab = lazy(loadCodeTab);
 const PullRequestArtifactsTab = lazy(() => import("./PullRequestArtifactsTab"));
 
 function reportCheckoutCommandError(error: Error, m: MessageResolver) {
@@ -578,7 +578,7 @@ export function PullRequestDetailPanel({
   const openFileInCode = (path: string) => {
     selectCodeCommit(null);
     setCodeRevealRequest((previous) => ({ path, nonce: (previous?.nonce ?? 0) + 1 }));
-    PullRequestCodeTab.preload();
+    void loadCodeTab();
     selectTab("code");
   };
   // Cached activity can predate a linked comment, so a miss waits for one host read. `after` is
@@ -596,7 +596,7 @@ export function PullRequestDetailPanel({
     if (next === null) return settleReveal(revealUrl);
     if (next === "code") {
       selectCodeCommit(pullRequestLinkCommit(revealUrl));
-      PullRequestCodeTab.preload();
+      void loadCodeTab();
     }
     selectTab(next);
     // These name a tab, not a place in it.
@@ -628,7 +628,7 @@ export function PullRequestDetailPanel({
   const handleTabIntent = (item: PullRequestDetailTab) => {
     if (pullRequestTabUsesActivity(item)) setActivityIntentKey(pullRequestKey);
     if (item !== "code") return;
-    PullRequestCodeTab.preload();
+    void loadCodeTab();
     setCodeIntentKey(pullRequestKey);
   };
   // Each tab restores the condensed state its own scrolling left behind.
@@ -2503,11 +2503,7 @@ export function PullRequestDetailPanel({
             ) : null}
             {mountedTabs.has("code") ? (
               <div className={cn("absolute inset-0", tab !== "code" && "invisible")}>
-                <PullRequestCodeTab.Ready
-                  // Until activity lists the commits, a linked commit would open the whole PR diff.
-                  pending={
-                    selectedCodeCommitOid !== null && activityPending && activityError === null
-                  }
+                <Suspense
                   fallback={
                     // Loading placeholders hold panel focus until the tab's scroller replaces them.
                     <div tabIndex={-1} data-workspace-focus-default className="h-full outline-none">
@@ -2544,7 +2540,7 @@ export function PullRequestDetailPanel({
                     revealUrl={tab === "code" ? revealUrl : undefined}
                     onRevealSettled={settleReveal}
                   />
-                </PullRequestCodeTab.Ready>
+                </Suspense>
               </div>
             ) : null}
           </PullRequestMarkdownContext>
