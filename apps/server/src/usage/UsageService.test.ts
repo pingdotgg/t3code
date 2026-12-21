@@ -3998,4 +3998,405 @@ describe("UsageService", () => {
         );
       }),
   );
+  it.effect(
+    "recovers paused Codex sample history from a pre-upgrade legacy shared home across sibling denial and migration without reading disabled archives",
+    () =>
+      Effect.gen(function* () {
+        const { home, settings } = yield* setup;
+        yield* TestClock.setTime(Date.parse("2026-08-01T10:00:00Z"));
+        const codexHome = NodePath.join(home, "codex");
+        const codexId = ProviderInstanceId.make("codex");
+        const siblingId = ProviderInstanceId.make("codex-sibling");
+        const primary: ProviderInstanceConfig = {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          usageAccess: "allowed",
+          config: { homePath: codexHome },
+        };
+        const sibling: ProviderInstanceConfig = {
+          driver: ProviderDriverKind.make("codex"),
+          enabled: true,
+          usageAccess: "allowed",
+          config: { homePath: codexHome },
+        };
+        const initSettings = {
+          ...settings,
+          providerInstances: {
+            [codexId]: primary,
+            [siblingId]: sibling,
+          },
+        };
+        const rollout = (sessionId: string, outputTokens: number) =>
+          [
+            { type: "session_meta", payload: { id: sessionId } },
+            { type: "turn_context", payload: { model: "gpt-6-astra" } },
+            {
+              type: "event_msg",
+              timestamp: "2026-08-01T10:00:00Z",
+              payload: {
+                type: "token_count",
+                info: { last_token_usage: { input_tokens: 0, output_tokens: outputTokens } },
+              },
+            },
+          ]
+            .map((line) => encodeUnknownJsonString(line))
+            .join("\n") + "\n";
+        const sessionsDir = NodePath.resolve(codexHome, "sessions");
+        const archivedDir = NodePath.resolve(codexHome, "archived_sessions");
+        yield* Effect.promise(() => NodeFSP.mkdir(archivedDir, { recursive: true }));
+
+        yield* Effect.gen(function* () {
+          const receipts = yield* CodexSampleUsage.CodexSampleUsage.pipe(
+            Effect.provide(CodexSampleUsage.layer),
+          );
+          yield* receipts.record({
+            instanceId: codexId,
+            nativeThreadId: "t-primary",
+            nativeTurnId: "turn",
+            model: "gpt-6-astra",
+            serviceTier: undefined,
+            response: {
+              responseId: "r-primary",
+              inputTokens: 100,
+              cachedInputTokens: 0,
+              outputTokens: 5,
+            },
+          });
+          yield* receipts.record({
+            instanceId: siblingId,
+            nativeThreadId: "t-sibling",
+            nativeTurnId: "turn",
+            model: "gpt-6-astra",
+            serviceTier: undefined,
+            response: {
+              responseId: "r-sibling",
+              inputTokens: 100,
+              cachedInputTokens: 0,
+              outputTokens: 13,
+            },
+          });
+          const service = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* service.readSummary(WINDOW)), 18);
+          yield* service.awaitPersisted;
+
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const cacheFile = NodePath.join(stateDir, SCAN_CACHE_FILE_NAME);
+          const siblingSampleDir = CodexSampleUsage.instanceDirectory(
+            NodePath,
+            stateDir,
+            siblingId,
+          );
+          const rewritePreUpgrade = Effect.promise(async () => {
+            const doc = decodeUnknownJsonString(
+              await NodeFSP.readFile(cacheFile, "utf8"),
+            ) as Record<string, unknown>;
+            const sources = doc.sources as Record<string, Record<string, unknown>>;
+            const siblingEntry = Object.values(sources).find((s) => {
+              const td = s.transcriptDirs as Record<string, string> | undefined;
+              return td !== undefined && Object.hasOwn(td, siblingSampleDir);
+            })!;
+            const td = siblingEntry.transcriptDirs as Record<string, string>;
+            doc.sources = {
+              [`codex\0${sessionsDir}`]: {
+                dir: siblingEntry.dir,
+                volumeId: siblingEntry.volumeId,
+                transcriptDirs: {
+                  [sessionsDir]: td[sessionsDir],
+                  [archivedDir]: td[archivedDir],
+                  [siblingSampleDir]: td[siblingSampleDir],
+                },
+              },
+            };
+            await NodeFSP.writeFile(cacheFile, encodeUnknownJsonString(doc));
+            await NodeFSP.rm(`${cacheFile}.changes`, { force: true });
+          });
+
+          // 1. Pre-upgrade legacy cache with only sibling sample root; sibling denied, primary paused.
+          yield* rewritePreUpgrade;
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(NodePath.join(archivedDir, "late.jsonl"), rollout("late", 80)),
+          );
+          const cfg = yield* ServerSettings.ServerSettingsService;
+          yield* cfg.updateSettings({
+            providerInstances: {
+              [codexId]: { ...primary, enabled: false, usageAccess: "allowed" },
+              [siblingId]: { ...sibling, enabled: false, usageAccess: "denied" },
+            },
+          });
+          const deniedRestart = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* deniedRestart.readSummary(WINDOW)), 5);
+
+          // 2. Sibling migrates legacy key while primary is paused, then sibling is denied across restart.
+          yield* Effect.promise(() =>
+            NodeFSP.rm(NodePath.join(archivedDir, "late.jsonl"), { force: true }),
+          );
+          yield* rewritePreUpgrade;
+          yield* cfg.updateSettings({
+            providerInstances: {
+              [codexId]: { ...primary, enabled: false, usageAccess: "allowed" },
+              [siblingId]: { ...sibling, enabled: true, usageAccess: "allowed" },
+            },
+          });
+          const migrated = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* migrated.readSummary(WINDOW)), 18);
+          yield* migrated.awaitPersisted;
+
+          yield* cfg.updateSettings({
+            providerInstances: {
+              [codexId]: { ...primary, enabled: false, usageAccess: "allowed" },
+              [siblingId]: { ...sibling, enabled: false, usageAccess: "denied" },
+            },
+          });
+          yield* Effect.promise(() =>
+            NodeFSP.writeFile(
+              NodePath.join(archivedDir, "late-after-migrate.jsonl"),
+              rollout("late-after-migrate", 80),
+            ),
+          );
+          assert.strictEqual(totalOutputTokens(yield* migrated.readSummary(WINDOW)), 5);
+          const afterMigrateRestart = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* afterMigrateRestart.readSummary(WINDOW)), 5);
+        }).pipe(
+          Effect.provide(
+            layerService({ prefix: "legacy-shared-codex", home, settings: initSettings }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "keeps retained freshness scoped to covered scan windows across narrow scans, missing roots, and restarts",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, home, settings } = yield* setup;
+        const t1 = Date.parse("2026-08-01T12:00:00Z");
+        const t2 = Date.parse("2026-08-02T12:00:00Z");
+        const t3 = Date.parse("2026-08-10T10:00:00Z");
+        const t4 = Date.parse("2026-08-10T12:00:00Z");
+        const t5 = Date.parse("2026-08-10T14:00:00Z");
+        const t6 = Date.parse("2026-08-10T16:00:00Z");
+        const wideWindow: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-08-01"),
+          untilDay: UsageDay.make("2026-08-10"),
+        };
+        const narrowWindow: UsageSummaryInput = {
+          timeZone: "UTC",
+          sinceDay: UsageDay.make("2026-08-10"),
+          untilDay: UsageDay.make("2026-08-10"),
+        };
+        const claudeId = ProviderInstanceId.make("claudeAgent");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 10));
+          await NodeFSP.utimes(transcript, t1 / 1000, t1 / 1000);
+        });
+        yield* TestClock.setTime(t1);
+        const envALayer = layerService({ prefix: "narrow-freshness-a", home, settings });
+        const envBLayer = layerService({ prefix: "narrow-freshness-b", home, settings });
+
+        // Environment A caches 10 tokens on Aug 1.
+        const summaryA1 = yield* Effect.gen(function* () {
+          const svc = yield* UsageService.make;
+          const s = yield* svc.readSummary(wideWindow);
+          yield* svc.awaitPersisted;
+          return s;
+        }).pipe(Effect.scoped, Effect.provide(envALayer));
+        assert.strictEqual(totalOutputTokens(summaryA1), 10);
+
+        // Transcript grows to 20 tokens on Aug 2; Environment B scans wide on Aug 10.
+        yield* Effect.promise(async () => {
+          await NodeFSP.appendFile(transcript, claudeLine(2, 10));
+          await NodeFSP.utimes(transcript, t2 / 1000, t2 / 1000);
+        });
+        yield* TestClock.setTime(t3);
+        const summaryB = yield* Effect.gen(function* () {
+          const svc = yield* UsageService.make;
+          return yield* svc.readSummary(wideWindow);
+        }).pipe(Effect.scoped, Effect.provide(envBLayer));
+        assert.strictEqual(totalOutputTokens(summaryB), 20);
+
+        // Environment A scans only Aug 10 at t4, pauses, and is read across a restart.
+        yield* TestClock.setTime(t4);
+        const {
+          inMemoryWide,
+          inMemoryNarrow,
+          restartedWide,
+          restartedNarrow,
+          afterWideScan,
+          afterMissingRootWide,
+          afterMissingRootNarrow,
+        } = yield* Effect.gen(function* () {
+          const svc = yield* UsageService.make;
+          yield* svc.readSummary(narrowWindow);
+          yield* svc.awaitPersisted;
+          const cfg = yield* ServerSettings.ServerSettingsService;
+          const setEnabled = (enabled: boolean) =>
+            Effect.flatMap(cfg.getSettings, (cur) =>
+              cfg.updateSettings({
+                providerInstances: {
+                  ...cur.providerInstances,
+                  [claudeId]: {
+                    ...cur.providerInstances[claudeId]!,
+                    enabled,
+                    usageAccess: "allowed",
+                  },
+                },
+              }),
+            );
+          yield* setEnabled(false);
+          const inMemoryWide = yield* svc.readSummary(wideWindow);
+          const inMemoryNarrow = yield* svc.readSummary(narrowWindow);
+
+          const restarted = yield* UsageService.make;
+          const restartedWide = yield* restarted.readSummary(wideWindow);
+          const restartedNarrow = yield* restarted.readSummary(narrowWindow);
+
+          // Re-enable and run a full wider scan at t5: wider freshness now advances and persists.
+          yield* setEnabled(true);
+          yield* TestClock.setTime(t5);
+          yield* restarted.readSummary(wideWindow);
+          yield* restarted.awaitPersisted;
+          yield* setEnabled(false);
+          const restartedAfterWide = yield* UsageService.make;
+          const afterWideScan = yield* restartedAfterWide.readSummary(wideWindow);
+
+          // Remove the root and run a narrow scan at t6: missing-root branch keeps wide freshness at t5.
+          yield* Effect.promise(() =>
+            NodeFSP.rm(NodePath.join(home, "claude", "projects"), { recursive: true, force: true }),
+          );
+          yield* setEnabled(true);
+          yield* TestClock.setTime(t6);
+          yield* restartedAfterWide.readSummary(narrowWindow);
+          yield* restartedAfterWide.awaitPersisted;
+          yield* setEnabled(false);
+          const restartedAfterMissing = yield* UsageService.make;
+          const afterMissingRootWide = yield* restartedAfterMissing.readSummary(wideWindow);
+          const afterMissingRootNarrow = yield* restartedAfterMissing.readSummary(narrowWindow);
+          return {
+            inMemoryWide,
+            inMemoryNarrow,
+            restartedWide,
+            restartedNarrow,
+            afterWideScan,
+            afterMissingRootWide,
+            afterMissingRootNarrow,
+          };
+        }).pipe(Effect.scoped, Effect.provide(envALayer));
+
+        assert.strictEqual(Date.parse(inMemoryWide.readAt), t1);
+        assert.strictEqual(Date.parse(restartedWide.readAt), t1);
+        assert.strictEqual(Date.parse(inMemoryNarrow.readAt), t4);
+        assert.strictEqual(Date.parse(restartedNarrow.readAt), t4);
+        assert.strictEqual(Date.parse(afterWideScan.readAt), t5);
+        assert.strictEqual(totalOutputTokens(afterWideScan), 20);
+        assert.strictEqual(Date.parse(afterMissingRootWide.readAt), t5);
+        assert.strictEqual(Date.parse(afterMissingRootNarrow.readAt), t6);
+
+        for (const summaryA of [inMemoryWide, restartedWide]) {
+          const merged = mergeUsage(
+            [
+              { environmentId: EnvironmentId.make("env-a"), label: "A", summary: summaryA },
+              { environmentId: EnvironmentId.make("env-b"), label: "B", summary: summaryB },
+            ],
+            summaryB.contractVersion,
+          );
+          assert.strictEqual(merged.outputTokens, 20);
+        }
+      }),
+  );
+
+  it.effect(
+    "reuses cached summaries under maxStaleMs with active Codex and an older paused Claude source while preserving exported readAt",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, home, settings } = yield* setup;
+        const t0 = Date.parse("2026-08-01T10:00:00Z");
+        yield* TestClock.setTime(t0);
+        yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+        const codexSessions = NodePath.join(home, "codex", "sessions");
+        const codexRollout = NodePath.join(codexSessions, "r.jsonl");
+        const codexEvent = (timestamp: string, outputTokens: number) =>
+          encodeUnknownJsonString({
+            type: "event_msg",
+            timestamp,
+            payload: {
+              type: "token_count",
+              info: { last_token_usage: { input_tokens: 10, output_tokens: outputTokens } },
+            },
+          }) + "\n";
+        yield* Effect.promise(async () => {
+          await NodeFSP.mkdir(codexSessions, { recursive: true });
+          await NodeFSP.writeFile(
+            codexRollout,
+            [
+              encodeUnknownJsonString({ type: "session_meta", payload: { id: "codex-1" } }),
+              encodeUnknownJsonString({ type: "turn_context", payload: { model: "gpt-6-astra" } }),
+            ].join("\n") +
+              "\n" +
+              codexEvent("2026-08-01T10:00:00Z", 7),
+          );
+        });
+        let fsCalls = 0;
+        const baseLayer = layerService({ prefix: "max-stale-retained-claude", home, settings });
+        const wrappedFs = Layer.effect(
+          FileSystem.FileSystem,
+          Effect.map(FileSystem.FileSystem, (fs) => ({
+            ...fs,
+            realPath: (target) =>
+              Effect.sync(() => {
+                fsCalls += 1;
+              }).pipe(Effect.andThen(fs.realPath(target))),
+            exists: (target) =>
+              Effect.sync(() => {
+                fsCalls += 1;
+              }).pipe(Effect.andThen(fs.exists(target))),
+            readDirectory: (target) =>
+              Effect.sync(() => {
+                fsCalls += 1;
+              }).pipe(Effect.andThen(fs.readDirectory(target))),
+          })),
+        ).pipe(Layer.provide(NodeServices.layer));
+
+        yield* Effect.gen(function* () {
+          const svc = yield* UsageService.make;
+          assert.strictEqual(totalOutputTokens(yield* svc.readSummary(WINDOW)), 12);
+          const cfg = yield* ServerSettings.ServerSettingsService;
+          const cur = yield* cfg.getSettings;
+          const claudeId = ProviderInstanceId.make("claudeAgent");
+          yield* cfg.updateSettings({
+            providerInstances: {
+              ...cur.providerInstances,
+              [claudeId]: {
+                ...cur.providerInstances[claudeId]!,
+                enabled: false,
+                usageAccess: "allowed",
+              },
+            },
+          });
+
+          // Pause Claude past maxStaleMs; first read scans active Codex, second after 5s hits summaryCache.
+          yield* TestClock.adjust("120 seconds");
+          const first = yield* svc.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+          assert.strictEqual(totalOutputTokens(first), 12);
+          assert.strictEqual(Date.parse(first.readAt), t0);
+
+          yield* TestClock.adjust("5 seconds");
+          fsCalls = 0;
+          const second = yield* svc.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+          assert.strictEqual(fsCalls, 0);
+          assert.strictEqual(totalOutputTokens(second), 12);
+          assert.strictEqual(Date.parse(second.readAt), t0);
+
+          // Once active Codex exceeds maxStaleMs, the next read rescans Codex and sees new usage.
+          yield* Effect.promise(() =>
+            NodeFSP.appendFile(codexRollout, codexEvent("2026-08-01T10:03:00Z", 8)),
+          );
+          yield* TestClock.adjust("65 seconds");
+          const expired = yield* svc.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+          assert.isAbove(fsCalls, 0);
+          assert.strictEqual(totalOutputTokens(expired), 20);
+          assert.strictEqual(Date.parse(expired.readAt), t0);
+        }).pipe(Effect.scoped, Effect.provide(Layer.merge(baseLayer, wrappedFs)));
+      }),
+  );
 });
