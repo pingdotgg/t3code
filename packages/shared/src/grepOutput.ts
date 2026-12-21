@@ -79,9 +79,10 @@ export function parseGrepOutput(
         !(
           file === undefined &&
           ripgrepFormat !== "heading" &&
-          /^Found \d+ (?:match(?:es)?|files?)\S*:\d+:/i.test(line)
-        ) &&
-        !RIPGREP_NUMBERED_LINE.test(lines[index + 1] ?? ""))
+          !/^Found \d+ (?:matches|match|files|file)(?:\s|:|$)/i.test(trimmed) &&
+          (/^Found \d+ (?:matches|match|files|file)[^\s:]+:\d+:/i.test(line) ||
+            RIPGREP_NUMBERED_LINE.test(lines[index + 1] ?? ""))
+        ))
     )
       continue;
     const heading = FILE_HEADING.exec(trimmed);
