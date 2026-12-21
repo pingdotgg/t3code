@@ -381,6 +381,11 @@ const TSC_SPACED_LOCATION_PATTERN =
 // webpack and Rspack leave a spaced module path unquoted: `ERROR in ./my dir/a.js 5:0-30`.
 const WEBPACK_SPACED_MODULE_PATTERN =
   /^(?:ERROR|WARNING) in ((?=\S*[\\/])(?:[A-Za-z]:)?[^\s:"`<>]+(?: +[^\s:"`<>]+)+?)(?= \d+:\d+(?:-\d+(?::\d+)?)?\s*$)/du;
+// Node heads an uncaught error with the script and line alone on the row, unquoted, e.g.
+// `/w/my dir/a.js:1`. The space must sit in a folder name, and no later word may start another path
+// or quote one.
+const NODE_ERROR_HEADER_PATTERN =
+  /^\/(?=[^: ]* [^:]*\/)(?![^:]* \/)[^:'"`<>\r\n]*\.[cm]?[jt]sx?:\d+$/u;
 // Its error summary names the file as `Found 1 error in a b.ts:3`, or `  2  a b.ts:3` in a table.
 const TSC_SUMMARY_LOCATION_PATTERN =
   /(?<=^Found 1 error in |^Found \d+ errors in the same file, starting at: |^ *\d+  )(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+:\d+$/u;
@@ -1151,6 +1156,10 @@ function extractUnframedLinks(
     (webpackModule ? { 0: line.slice(...webpackModule), index: webpackModule[0] } : null) ??
     (rustPanic ? { 0: line.slice(...rustPanic), index: rustPanic[0] } : null) ??
     (vitestFrame ? { 0: line.slice(...vitestFrame), index: vitestFrame[0] } : null) ??
+    // A header under a spaced terminal folder is already one link through that folder.
+    (continues || (folder && /\s/u.test(folder) && line.startsWith(`${folder}/`))
+      ? null
+      : NODE_ERROR_HEADER_PATTERN.exec(line)) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     RUBOCOP_SPACED_LOCATION_PATTERN.exec(line) ??
@@ -1184,7 +1193,7 @@ function extractUnframedLinks(
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, flawfinder, cpplint, Docutils, pydocstyle,
   // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
-  // pdb or webpack path or a Go frame may instead separate a build prefix or other paths, so its bare
+  // pdb, webpack or Node path or a Go frame may instead separate a build prefix or other paths, so its bare
   // paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
