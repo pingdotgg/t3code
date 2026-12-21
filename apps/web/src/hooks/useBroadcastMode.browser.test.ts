@@ -47,6 +47,8 @@ it("masks pasted and streamed credentials without editing the underlying message
   await expectMasked("demo@example.org", authKey);
   text.data = ` key%3D${authKey}`;
   await expectMasked("demo@example.org", authKey);
+  text.data = " aq.password=example1234";
+  await expectMasked("demo@example.org", "password=example1234", "aq.password");
   const suffix = document.createElement("strong");
   suffix.textContent = "example.org";
   editor.replaceChildren("demo@", suffix);
