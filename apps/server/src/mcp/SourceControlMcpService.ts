@@ -226,7 +226,10 @@ export const make = Effect.gen(function* () {
                   }).pipe(
                     Effect.provideService(Orchestrator.OrchestratorV2, engine),
                     Effect.provideService(Projects.ProjectService, projects),
-                    Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
+                    Effect.provideService(
+                      RepositoryIdentityResolver.RepositoryIdentityResolver,
+                      identities,
+                    ),
                   ),
                 progressReporter: {
                   publish: (event) =>
@@ -237,9 +240,13 @@ export const make = Effect.gen(function* () {
             yield* linkCreatedPullRequest({ cwd, threadId: thread.id, result, commandId }).pipe(
               Effect.provideService(Orchestrator.OrchestratorV2, engine),
               Effect.provideService(Projects.ProjectService, projects),
-                    Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, identities),
+              Effect.provideService(
+                RepositoryIdentityResolver.RepositoryIdentityResolver,
+                identities,
+              ),
             );
             yield* refreshPushedPullRequests({ cwd, threadId: thread.id }, result).pipe(
+              Effect.provideService(SecureRandom.SecureRandom, random),
               Effect.provideService(Orchestrator.OrchestratorV2, engine),
               Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
               Effect.provideService(PullRequests.PullRequestService, pullRequests),

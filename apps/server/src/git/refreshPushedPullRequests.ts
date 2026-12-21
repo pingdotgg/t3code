@@ -1,4 +1,9 @@
-import type { GitRunStackedActionInput, GitRunStackedActionResult } from "@t3tools/contracts";
+import {
+  CommandId,
+  type GitRunStackedActionInput,
+  type GitRunStackedActionResult,
+} from "@t3tools/contracts";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 
 import * as OrchestratorV2 from "../orchestration-v2/Orchestrator.ts";
@@ -16,6 +21,15 @@ export const refreshPushedPullRequests = Effect.fn("refreshPushedPullRequests")(
       const engine = yield* OrchestratorV2.OrchestratorV2;
       const thread = yield* engine.getThreadShell(input.threadId);
       if (thread !== null) {
+        if (thread.pullRequests?.some((link) => link.watch !== undefined)) {
+          const random = yield* SecureRandom.SecureRandom;
+          yield* engine.dispatch({
+            type: "thread.pull-request-watch.checks-reopen",
+            commandId: CommandId.make(`server:pr-action-push-checks:${yield* random.uuidV4()}`),
+            threadId: input.threadId,
+            afterPush: true,
+          });
+        }
         yield* pullRequests.refreshAfterTurn(thread.projectId, { pushed: true });
         return;
       }

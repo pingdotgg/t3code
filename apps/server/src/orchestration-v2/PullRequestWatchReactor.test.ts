@@ -25,6 +25,7 @@ import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import { refreshPushedPullRequests } from "../git/refreshPushedPullRequests.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "./EffectWorker.ts";
@@ -38,6 +39,7 @@ import * as PullRequestWatchReactor from "./PullRequestWatchReactor.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 import * as ProjectionReplay from "../../testkit/ProjectionReplay.ts";
 import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import { pullRequestServiceTestLayer } from "../../testkit/PullRequestFixtures.ts";
 
 const modelSelection = {
   instanceId: ProviderInstanceId.make("codex"),
@@ -1264,7 +1266,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
     return { threadId, key, watch, snapshotSyncedAt };
   });
 
-  it.effect("holds a wake queued before a push until the watch reads the new head", () =>
+  it.effect("holds a wake queued before a git action push until the watch reads the new head", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const eventSink = yield* EventSink.EventSinkV2;
@@ -1307,14 +1309,21 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           effects: [],
         });
       });
-      const read = (headSha: string, wake?: string, checksPendingBefore?: boolean) =>
-        orchestrator.dispatch({
+      const read = Effect.fnUntraced(function* (
+        headSha: string,
+        wake?: string,
+        checksPendingBefore?: boolean,
+      ) {
+        const pushedAtBefore = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]
+          ?.watch?.pushedAt;
+        return yield* orchestrator.dispatch({
           type: "thread.pull-request-watch.sync",
           commandId: CommandId.make(`${threadId}-read-${wake ?? headSha}`),
           threadId,
           ...key,
           startedAt: watch.startedAt,
           watch: { ...watch, headSha, checksPending: false, wakes: 1 },
+          ...(pushedAtBefore === undefined ? {} : { pushedAtBefore }),
           ...(checksPendingBefore === undefined ? {} : { checksPendingBefore }),
           ...(wake === undefined
             ? {}
@@ -1330,17 +1339,27 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
                 },
               }),
         });
+      });
 
       yield* send("work");
       yield* read("aaaaaaaaaa", "wake");
       yield* send("later");
       assert.equal((yield* runOf("wake"))?.status, "queued");
       // The agent pushes and ends its turn before the watch reads the new head.
-      yield* orchestrator.dispatch({
-        type: "thread.pull-request-watch.checks-reopen",
-        commandId: CommandId.make(`${threadId}-push`),
-        threadId,
-      });
+      yield* refreshPushedPullRequests(
+        { cwd: "/workspace/watch", threadId },
+        { push: { status: "pushed", branch: "feature", upstreamBranch: "origin/feature" } },
+      ).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            pullRequestServiceTestLayer({ refreshAfterTurn: () => Effect.void }),
+            NodeCrypto.layer,
+          ),
+        ),
+      );
+      const afterPush = (yield* orchestrator.getThreadShell(threadId))?.pullRequests?.[0]?.watch;
+      assert.isUndefined(afterPush?.checksPending);
+      assert.isDefined(afterPush?.pushedAt);
       const laterId = (yield* runOf("later"))!.id;
       const beforeEnd = yield* eventSink.latestSequence({ threadId });
       yield* end("work");

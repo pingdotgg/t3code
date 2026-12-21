@@ -4887,6 +4887,7 @@ const layerWsRpc = (
                       ).pipe(
                         Effect.andThen(
                           refreshPushedPullRequests(input, result).pipe(
+                            Effect.provideService(SecureRandom.SecureRandom, random),
                             Effect.provideService(Orchestrator.OrchestratorV2, orchestrationEngine),
                             Effect.provideService(ProjectStore.ProjectStoreV2, projectStore),
                             Effect.provideService(
