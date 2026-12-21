@@ -1,5 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
@@ -258,6 +260,51 @@ describe("ForgejoIssueTracker", () => {
     }),
   );
 
+  it.effect("fetches comments and linked pull requests concurrently in getIssue", () =>
+    Effect.gen(function* () {
+      const commentsStarted = yield* Deferred.make<void>();
+      const pullStarted = yield* Deferred.make<void>();
+      const release = yield* Deferred.make<void>();
+      const api = yield* ForgejoIssueTracker.make.pipe(
+        Effect.provide(
+          Layer.mock(ForgejoCli.ForgejoCli)({
+            api: (input) => {
+              const [route] = input.path.split("?");
+              const result = answer(input.path);
+              const output = TestSourceControlHost.processOutput(result.stdout, {
+                stderr: result.stderr ?? "",
+              });
+              const started =
+                route === "repos/acme/web/issues/42/comments"
+                  ? commentsStarted
+                  : route === "repos/acme/web/pulls/50"
+                    ? pullStarted
+                    : undefined;
+              if (started) {
+                return Deferred.succeed(started, undefined).pipe(
+                  Effect.andThen(Deferred.await(release)),
+                  Effect.as(output),
+                );
+              }
+              return Effect.succeed(output);
+            },
+          }),
+        ),
+      );
+
+      const detailFiber = yield* Effect.forkChild(api.getIssue(TARGET), {
+        startImmediately: true,
+      });
+
+      yield* Effect.all([Deferred.await(commentsStarted), Deferred.await(pullStarted)], {
+        concurrency: "unbounded",
+      });
+      yield* Deferred.succeed(release, undefined);
+
+      yield* Fiber.join(detailFiber);
+    }),
+  );
+
   it.effect("joins the issue, timeline and conversation into the neutral issue shape", () =>
     Effect.gen(function* () {
       const hosts = new Set<string | undefined>();
@@ -473,6 +520,23 @@ describe("ForgejoIssueTracker", () => {
       expect(
         (yield* shortLastPage.listIssues({ ...pagedBase, cursor: "2" })).nextCursor,
       ).toBeNull();
+
+      const labels = [...ISSUE.labels, { id: 4, name: "p1", color: "ffffff" }];
+      const matching = [44, 43, 45].map((number) => ({ ...ISSUE, number, labels }));
+      let firstIssueOpen = true;
+      const limitedApi = yield* tracker(() => ({
+        stdout: encode([ISSUE, ...matching.slice(firstIssueOpen ? 0 : 1)]),
+      }));
+      const query = { ...pagedBase, labels: ["bug", "p1"], limit: 1 };
+      const first = yield* limitedApi.listIssues(query);
+      expect(first.items.map((item) => item.key)).toEqual(["44"]);
+      const resume = { ...query, cursor: first.nextCursor ?? undefined };
+      const second = yield* limitedApi.listIssues(resume);
+      expect(second.items.map((item) => item.key)).toEqual(["43"]);
+      firstIssueOpen = false;
+      const afterClose = yield* limitedApi.listIssues({ ...resume, limit: 2 });
+      expect(afterClose.items.map((item) => item.key)).toEqual(["43", "45"]);
+      expect(afterClose.nextCursor).toBeNull();
     }),
   );
 

@@ -112,10 +112,11 @@ function AudioChip(props: AudioPreviewProps) {
   const gt = useGT();
   const audio = useRef<HTMLAudioElement | null>(null);
   const onUnmount = useContext(AudioPreviewUnmountContext);
-  const [loadedSource, setLoadedSource] = useState<string | null>(null);
-  const src = loadedSource ?? props.src;
-  const [playing, setPlaying] = useState(false);
-  const [ready, setReady] = useState(false);
+  const [playingSrc, setPlayingSrc] = useState<string | null>(null);
+  const playing = playingSrc !== null;
+  const src = playingSrc ?? props.src;
+  const [readySrc, setReadySrc] = useState<string | null>(null);
+  const ready = readySrc === src;
   const [duration, setDuration] = useState(0);
   const [elapsed, setElapsed] = useState(0);
   const audioRef = useStableCallback((element: HTMLAudioElement | null) => {
@@ -138,10 +139,13 @@ function AudioChip(props: AudioPreviewProps) {
     const element = audio.current;
     if (!element) return;
     if (!element.paused) element.pause();
-    else
+    else {
+      if (src) setPlayingSrc(src);
       void element.play().catch((error: unknown) => {
+        if (element.paused) setPlayingSrc(null);
         if (!(error instanceof DOMException && error.name === "AbortError")) props.onError?.();
       });
+    }
   };
   const player =
     props.src && !props.failed ? (
@@ -152,27 +156,25 @@ function AudioChip(props: AudioPreviewProps) {
         src={src}
         aria-label={props.name}
         onLoadedMetadata={(event) => {
-          setLoadedSource(src);
-          setReady(true);
+          setReadySrc(src);
           const value = event.currentTarget.duration;
           setDuration(Number.isFinite(value) ? value : 0);
         }}
-        onLoadedData={() => setReady(true)}
-        onCanPlay={() => setReady(true)}
+        onLoadedData={() => setReadySrc(src)}
+        onCanPlay={() => setReadySrc(src)}
         onDurationChange={(event) => {
           const value = event.currentTarget.duration;
           setDuration(Number.isFinite(value) ? value : 0);
         }}
         onTimeUpdate={(event) => setElapsed(event.currentTarget.currentTime)}
-        onPlay={() => setPlaying(true)}
-        onPause={() => setPlaying(false)}
-        onEnded={() => setPlaying(false)}
+        onPlay={() => setPlayingSrc(src)}
+        onPause={() => setPlayingSrc(null)}
+        onEnded={() => setPlayingSrc(null)}
         onError={() => {
           if (src === props.src) props.onError?.();
           else {
-            setPlaying(false);
-            setReady(false);
-            setLoadedSource(null);
+            setPlayingSrc(null);
+            setReadySrc(null);
           }
         }}
       />
@@ -245,6 +247,17 @@ function AudioChip(props: AudioPreviewProps) {
             value={position}
             disabled={!ready}
             className="absolute inset-0 m-0 w-full cursor-pointer opacity-0"
+            onKeyDown={(event) => {
+              const player = audio.current;
+              if (!player || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+                return;
+              const delta = event.key === "ArrowRight" ? 5 : event.key === "ArrowLeft" ? -5 : 0;
+              if (!delta) return;
+              event.preventDefault();
+              // Step from the shown position: a finished recording shows its start.
+              player.currentTime = Math.max(0, Math.min(total, position + delta));
+              setElapsed(player.currentTime);
+            }}
             onChange={(event) => {
               if (!audio.current) return;
               audio.current.currentTime = event.target.valueAsNumber;
