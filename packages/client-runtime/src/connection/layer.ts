@@ -127,81 +127,105 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
  */
 export type CloudAdoptionStatus = "pending" | "unauthenticated" | "settled" | "unavailable";
 
+export interface CloudAdoptionState {
+  readonly status: CloudAdoptionStatus;
+  readonly accountId: string | null;
+}
+
+export const INITIAL_CLOUD_ADOPTION_STATE: CloudAdoptionState = {
+  status: "pending",
+  accountId: null,
+};
+
 export class CloudEnvironmentAdoption extends Context.Service<
   CloudEnvironmentAdoption,
   {
-    readonly status: SubscriptionRef.SubscriptionRef<CloudAdoptionStatus>;
+    readonly state: SubscriptionRef.SubscriptionRef<CloudAdoptionState>;
   }
 >()("@t3tools/client-runtime/connection/layer/CloudEnvironmentAdoption") {}
 
-const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
-  function* (adoptionStatus?: SubscriptionRef.SubscriptionRef<CloudAdoptionStatus>) {
-    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-    const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    let asked = false;
-    const scope = yield* Effect.scope;
-    const setStatus = (next: CloudAdoptionStatus) =>
-      adoptionStatus === undefined ? Effect.void : SubscriptionRef.set(adoptionStatus, next);
-    yield* SubscriptionRef.changes(discovery.state).pipe(
-      Stream.runForEach(
-        Effect.fnUntraced(function* (current) {
-          if (!asked) {
-            // The first state replays what discovery holds. Discovery lists only on request, and
-            // nothing else asks before a settings page opens, so ask once this subscription is live.
-            asked = true;
-            yield* discovery.refresh.pipe(Effect.forkIn(scope));
-            return;
-          }
-          const generation = current.relayGeneration;
-          const nextStatus: CloudAdoptionStatus = current.refreshing
-            ? "pending"
-            : current.listed && generation !== undefined
-              ? "settled"
+const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(function* (
+  adoptionState?: SubscriptionRef.SubscriptionRef<CloudAdoptionState>,
+) {
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
+  let asked = false;
+  const scope = yield* Effect.scope;
+  const setAdoption = (next: CloudAdoptionState) =>
+    adoptionState === undefined ? Effect.void : SubscriptionRef.set(adoptionState, next);
+  yield* SubscriptionRef.changes(discovery.state).pipe(
+    Stream.runForEach(
+      Effect.fnUntraced(function* (current) {
+        if (!asked) {
+          // The first state replays what discovery holds. Discovery lists only on request, and
+          // nothing else asks before a settings page opens, so ask once this subscription is live.
+          asked = true;
+          yield* discovery.refresh.pipe(Effect.forkIn(scope));
+          return;
+        }
+        const accountId = current.accountId ?? null;
+        const generation = current.relayGeneration;
+        if (!current.listed || generation === undefined) {
+          yield* setAdoption({
+            status: current.refreshing
+              ? "pending"
               : current.unauthenticated
                 ? "unauthenticated"
                 : current.offline || Option.isSome(current.error)
                   ? "unavailable"
-                  : "pending";
-          if (!current.listed || generation === undefined) {
-            yield* setStatus(nextStatus);
-            return;
+                  : "pending",
+            accountId,
+          });
+          return;
+        }
+        if ((yield* registry.relayGeneration) !== generation) {
+          return;
+        }
+        const saved = yield* SubscriptionRef.get(registry.entries);
+        let registrationFailed = false;
+        for (const { environment, availability, status } of current.environments.values()) {
+          const environmentId = environment.environmentId;
+          // A machine saved over another route gets no T3 Connect route. An incompatible host
+          // is saved when a later health check accepts it.
+          const descriptor = Option.getOrUndefined(status)?.descriptor;
+          if (
+            saved.has(environmentId) ||
+            availability === "checking" ||
+            (descriptor !== undefined &&
+              orchestrationProtocolCompatibilityError(descriptor) !== null)
+          ) {
+            continue;
           }
-          const saved = yield* SubscriptionRef.get(registry.entries);
-          for (const { environment, availability, status } of current.environments.values()) {
-            const environmentId = environment.environmentId;
-            // A machine saved over another route gets no T3 Connect route. An incompatible host
-            // is saved when a later health check accepts it.
-            const descriptor = Option.getOrUndefined(status)?.descriptor;
-            if (
-              saved.has(environmentId) ||
-              availability === "checking" ||
-              (descriptor !== undefined &&
-                orchestrationProtocolCompatibilityError(descriptor) !== null)
-            ) {
-              continue;
-            }
-            yield* registry
-              .register(
-                new RelayConnectionRegistration({
-                  target: new RelayConnectionTarget({ environmentId, label: environment.label }),
-                }),
-                { adopt: generation },
-              )
-              .pipe(
-                Effect.catch((error) =>
-                  Effect.logWarning("Could not save a discovered T3 Connect environment.", {
-                    environmentId,
-                    error,
-                  }),
-                ),
-              );
-          }
-          yield* setStatus(nextStatus);
-        }),
-      ),
-    );
-  },
-);
+          const save = registry.register(
+            new RelayConnectionRegistration({
+              target: new RelayConnectionTarget({ environmentId, label: environment.label }),
+            }),
+            { adopt: generation },
+          );
+          const failed = yield* (
+            current.refreshing ? save : save.pipe(Effect.retry({ times: 1 }))
+          ).pipe(
+            Effect.as(false),
+            Effect.catch((error) =>
+              Effect.logWarning("Could not save a discovered T3 Connect environment.", {
+                environmentId,
+                error,
+              }).pipe(Effect.as(true)),
+            ),
+          );
+          if (failed) registrationFailed = true;
+        }
+        if ((yield* registry.relayGeneration) !== generation) {
+          return;
+        }
+        yield* setAdoption({
+          status: current.refreshing ? "pending" : registrationFailed ? "unavailable" : "settled",
+          accountId,
+        });
+      }),
+    ),
+  );
+});
 
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
@@ -231,8 +255,8 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   ).pipe(Layer.provide(layerRegistry));
   const layerCloudAdoption = Layer.effect(
     CloudEnvironmentAdoption,
-    SubscriptionRef.make<CloudAdoptionStatus>("pending").pipe(
-      Effect.map((status) => CloudEnvironmentAdoption.of({ status })),
+    SubscriptionRef.make<CloudAdoptionState>(INITIAL_CLOUD_ADOPTION_STATE).pipe(
+      Effect.map((state) => CloudEnvironmentAdoption.of({ state })),
     ),
   );
   const layerConnectionServices = Layer.mergeAll(
@@ -266,7 +290,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
       );
       yield* Deferred.await(platformApplied).pipe(
         Effect.timeoutOption("10 seconds"),
-        Effect.andThen(adoptDiscoveredEnvironments(cloudAdoption.status)),
+        Effect.andThen(adoptDiscoveredEnvironments(cloudAdoption.state)),
         Effect.forkScoped,
       );
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),

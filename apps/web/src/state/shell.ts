@@ -8,7 +8,7 @@ import {
   managedRelaySessionAtom,
   type ManagedRelayAuthBootstrapState,
 } from "@t3tools/client-runtime/relay";
-import { createCloudAdoptionStatusAtom } from "@t3tools/client-runtime/state/relay";
+import { createCloudAdoptionStateAtom } from "@t3tools/client-runtime/state/relay";
 import {
   createEnvironmentShellAtoms,
   createEnvironmentSnapshotAtom,
@@ -104,19 +104,32 @@ export const allEnvironmentShellsBootstrappedAtom = Atom.make((get) => {
 
 export type EmptyCatalogCloudDiscoveryState = "pending" | "settled" | "unavailable";
 
-export const cloudAdoptionStatusAtom = createCloudAdoptionStatusAtom(connectionAtomRuntime);
+export const cloudAdoptionStateAtom = createCloudAdoptionStateAtom(connectionAtomRuntime);
 
 export function resolveEmptyCatalogCloudDiscoveryState(
   auth: ManagedRelayAuthBootstrapState | "signed-in",
-  adoption: Connection.CloudAdoptionStatus,
+  sessionAccountId: string | null,
+  adoption: Connection.CloudAdoptionState,
 ): EmptyCatalogCloudDiscoveryState {
-  if (adoption === "unavailable") return "unavailable";
-  if (auth === "pending") return "pending";
   if (auth === "unavailable") return "unavailable";
   if (auth === "signed-in") {
-    return adoption === "settled" ? "settled" : "pending";
+    if (sessionAccountId === null || adoption.accountId !== sessionAccountId) {
+      return "pending";
+    }
+    if (adoption.status === "settled") return "settled";
+    if (adoption.status === "unavailable") return "unavailable";
+    return "pending";
   }
-  return adoption === "settled" || adoption === "unauthenticated" ? "settled" : "pending";
+  if (auth === "pending") {
+    return adoption.accountId === null && adoption.status === "unavailable"
+      ? "unavailable"
+      : "pending";
+  }
+  if (adoption.accountId !== null) return "pending";
+  if (adoption.status === "unavailable") return "unavailable";
+  return adoption.status === "settled" || adoption.status === "unauthenticated"
+    ? "settled"
+    : "pending";
 }
 
 const emptyCatalogCloudDiscoveryAtom = Atom.make((get) => {
@@ -127,7 +140,11 @@ const emptyCatalogCloudDiscoveryAtom = Atom.make((get) => {
       : hasCloudPublicConfig()
         ? get(managedRelayAuthBootstrapAtom)
         : "signed-out";
-  return resolveEmptyCatalogCloudDiscoveryState(auth, get(cloudAdoptionStatusAtom));
+  return resolveEmptyCatalogCloudDiscoveryState(
+    auth,
+    session?.accountId ?? null,
+    get(cloudAdoptionStateAtom),
+  );
 }).pipe(Atom.withLabel("web-empty-catalog-cloud-discovery"));
 
 // Catalog can precede primary or cloud discovery; an empty catalog proves absence only once

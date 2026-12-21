@@ -50,18 +50,18 @@ export function createRelayEnvironmentDiscoveryAtoms<R, E>(
   };
 }
 
-export function createCloudAdoptionStatusAtom<R, E>(
+export function createCloudAdoptionStateAtom<R, E>(
   runtime: Atom.AtomRuntime<Connection.CloudEnvironmentAdoption | R, E>,
 ) {
-  const statusAtom = runtime.atom(
+  const stateAtom = runtime.atom(
     Stream.unwrap(
       Connection.CloudEnvironmentAdoption.pipe(
-        Effect.map((adoption) => SubscriptionRef.changes(adoption.status)),
+        Effect.map((adoption) => SubscriptionRef.changes(adoption.state)),
       ),
     ),
-    { initialValue: "pending" as Connection.CloudAdoptionStatus },
+    { initialValue: Connection.INITIAL_CLOUD_ADOPTION_STATE },
   );
   return Atom.make((get) =>
-    AsyncResult.getOrElse(get(statusAtom), () => "pending" as Connection.CloudAdoptionStatus),
-  ).pipe(Atom.withLabel("cloud-environment-adoption-status"));
+    AsyncResult.getOrElse(get(stateAtom), () => Connection.INITIAL_CLOUD_ADOPTION_STATE),
+  ).pipe(Atom.withLabel("cloud-environment-adoption-state"));
 }

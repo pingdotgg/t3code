@@ -46,6 +46,7 @@ export interface RelayEnvironmentDiscoveryState {
   readonly error: Option.Option<ConnectionAttemptError>;
   // Captured when the refresh starts, before reading credentials or listing.
   readonly relayGeneration?: number;
+  readonly accountId?: string | null;
 }
 
 export class RelayEnvironmentDiscovery extends Context.Service<
@@ -264,11 +265,16 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
   const refresh = refreshLock.withPermits(1)(
     Effect.gen(function* () {
       yield* Ref.set(hasRefreshed, true);
+      const sessionIdentity = yield* session.identity;
+      const listingAccountId = Option.isSome(sessionIdentity)
+        ? sessionIdentity.value.accountId
+        : null;
       if ((yield* connectivity.status) === "offline") {
         yield* SubscriptionRef.update(state, (current) => ({
           ...current,
           refreshing: false,
           offline: true,
+          accountId: listingAccountId,
         }));
         return;
       }
@@ -284,6 +290,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         offline: false,
         unauthenticated: false,
         error: Option.none(),
+        accountId: listingAccountId,
         ...(listingRelayGeneration === undefined
           ? {}
           : { relayGeneration: listingRelayGeneration }),
@@ -342,6 +349,7 @@ export const make = Effect.fn("RelayEnvironmentDiscovery.make")(function* (
         ...current,
         environments: next,
         listed: true,
+        accountId: listingAccountId ?? Option.getOrNull(accountId),
       }));
 
       yield* Effect.forEach(
