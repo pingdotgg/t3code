@@ -641,6 +641,23 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceEntries", (it) => {
             yield* git(cwd, ["config", "-f", "switch.conf", "core.ignoreCase", ignoreCase]);
             expect(yield* search).toEqual(expected);
           }
+
+          // A linked checkout, as a worktree thread has, reads the listing through its `.git` file.
+          const linked = path.join(cwd, ".worktrees/z");
+          const searchLinked = searchWorkspaceEntries({
+            cwd: linked,
+            query: "src/linked.ts",
+            limit: 10,
+          }).pipe(Effect.map((result) => result.entries.map((entry) => entry.path)));
+          const before = listings;
+          expect(yield* searchLinked).toEqual([]);
+          expect(yield* searchLinked).toEqual([]);
+          expect(listings).toBe(before + 1);
+          yield* git(linked, ["worktree", "add", ".worktrees/n"]);
+          yield* writeTextFile(linked, ".worktrees/n/src/linked.ts");
+          expect(yield* searchLinked).toEqual([".worktrees/n/src/linked.ts"]);
+          expect(yield* searchLinked).toEqual([".worktrees/n/src/linked.ts"]);
+          expect(listings).toBe(before + 2);
         }).pipe(Effect.provide(workspaceEntriesLayer));
       }),
     );
