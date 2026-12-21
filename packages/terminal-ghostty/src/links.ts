@@ -138,6 +138,10 @@ const RUST_PANIC_LOCATION_PATTERN = new RegExp(
   String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):$`,
   "du",
 );
+// Vitest names an error frame's source relative to its root, after the function if any, e.g.
+// ` ❯ tests/my dir/a.test.ts:3:13` and ` ❯ helper tests/my dir/util.ts:2:9`.
+const VITEST_FRAME_LOCATION_PATTERN =
+  /^\s+❯ (?:[^\s/:]+ )?((?=[^\s:]*\/)(?=[^:]* )[^\s:"`<>](?:[^\s:"`<>]| (?! ))*:\d+:\d+)$/du;
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 // The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
@@ -1113,6 +1117,10 @@ function extractUnframedLinks(
     ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
     : undefined;
   const rustPanic = continues ? undefined : RUST_PANIC_LOCATION_PATTERN.exec(line)?.indices?.[1];
+  const vitestFrame =
+    continues || !line.includes("❯ ")
+      ? undefined
+      : VITEST_FRAME_LOCATION_PATTERN.exec(line)?.indices?.[1];
   const webpackModule = continues
     ? undefined
     : WEBPACK_SPACED_MODULE_PATTERN.exec(line)?.indices?.[1];
@@ -1127,6 +1135,7 @@ function extractUnframedLinks(
     (luaLocation ? { 0: line.slice(...luaLocation), index: luaLocation[0] } : null) ??
     (webpackModule ? { 0: line.slice(...webpackModule), index: webpackModule[0] } : null) ??
     (rustPanic ? { 0: line.slice(...rustPanic), index: rustPanic[0] } : null) ??
+    (vitestFrame ? { 0: line.slice(...vitestFrame), index: vitestFrame[0] } : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     RUBOCOP_SPACED_LOCATION_PATTERN.exec(line) ??
