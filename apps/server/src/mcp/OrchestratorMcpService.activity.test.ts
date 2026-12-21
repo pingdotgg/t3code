@@ -1549,4 +1549,46 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
       }).pipe(Effect.provide(layer));
     }),
   );
+
+  it.effect("readThread reports when the user last opened the thread", () =>
+    Effect.gen(function* () {
+      const visitedId = ThreadId.make("thread-mcp-orchestrator-visited");
+      const unvisitedId = ThreadId.make("thread-mcp-orchestrator-unvisited");
+      const visitedAt = DateTime.makeUnsafe("2026-08-04T11:59:30.000Z");
+      const parentShell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const shellFor = (threadId: ThreadId) =>
+        makeShell({ threadId, title: "Read me", status: "completed" });
+      const projectionFor = (threadId: ThreadId) => {
+        const base = makeProjection(shellFor(threadId), { runs: [] });
+        return {
+          ...base,
+          thread: { ...base.thread, lastVisitedAt: threadId === visitedId ? visitedAt : null },
+        };
+      };
+      const layer = layerService({
+        getThreadRecords: (threadId) =>
+          Effect.succeed(
+            threadId === parentThreadId
+              ? makeProjection(parentShell, {
+                  runs: [makeRun({ id: RunId.make("run-parent"), ordinal: 1, status: "running" })],
+                })
+              : projectionFor(threadId),
+          ),
+        getProjectThreadRecords: (input) => Effect.succeed(projectionFor(input.threadId)),
+        getThreadShell: (threadId) =>
+          Effect.succeed(threadId === parentThreadId ? parentShell : shellFor(threadId)),
+        getTimelinePage: () =>
+          Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+        getRunCount: () => Effect.succeed(0),
+      });
+
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const visited = yield* service.readThread(makeScope(), { threadId: visitedId });
+        expect(visited.thread.lastVisitedAt).toBe("2026-08-04T11:59:30.000Z");
+        const unvisited = yield* service.readThread(makeScope(), { threadId: unvisitedId });
+        expect(unvisited.thread.lastVisitedAt).toBeNull();
+      }).pipe(Effect.provide(layer));
+    }),
+  );
 });
