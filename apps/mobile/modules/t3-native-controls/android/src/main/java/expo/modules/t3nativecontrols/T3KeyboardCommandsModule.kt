@@ -71,15 +71,19 @@ class JumpModifierTracker(private val report: (held: Boolean) -> Boolean) {
   private var reported = false
 
   fun onKeyEvent(event: KeyEvent) {
-    val ctrlKey = event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
-    val ctrlAlone = event.isCtrlPressed && !event.isShiftPressed && !event.isAltPressed && !event.isMetaPressed
+    val down = event.action == KeyEvent.ACTION_DOWN
+    val ctrlKey =
+      event.keyCode == KeyEvent.KEYCODE_CTRL_LEFT || event.keyCode == KeyEvent.KEYCODE_CTRL_RIGHT
+    val ctrlAlone =
+      event.isCtrlPressed && !event.isShiftPressed && !event.isAltPressed && !event.isMetaPressed
+    val digit = event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9
     when {
-      event.action == KeyEvent.ACTION_DOWN && ctrlKey && ctrlAlone -> {
+      down && ctrlKey && ctrlAlone -> {
         if (!reported) reported = report(true)
       }
       // A digit keeps the hints for the next jump; any other key makes this another shortcut.
-      event.action == KeyEvent.ACTION_DOWN && ctrlAlone && event.keyCode in KeyEvent.KEYCODE_1..KeyEvent.KEYCODE_9 -> {}
-      else -> if (event.action == KeyEvent.ACTION_DOWN || ctrlKey) release()
+      down && ctrlAlone && digit -> {}
+      down || ctrlKey -> release()
     }
   }
 
