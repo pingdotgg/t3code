@@ -283,6 +283,125 @@ function fenceAt(text: string, lineStart: number, lineEnd: number) {
   return end - start >= 3 ? { char, start, end } : null;
 }
 
+type OpenFence = { char: number; len: number };
+
+function isEscaped(text: string, at: number): boolean {
+  let slashes = 0;
+  while (at - 1 - slashes >= 0 && text.charCodeAt(at - 1 - slashes) === 92) slashes++;
+  return (slashes & 1) === 1;
+}
+
+function indexCodeClosers(text: string): Map<number, number> {
+  const codeClosers = new Map<number, number>();
+  if (!text.includes("`")) return codeClosers;
+  const laterRuns = new Map<number, number>();
+  const runs = Array.from(text.matchAll(SNIPPET_BACKTICKS));
+  for (let i = runs.length - 1; i >= 0; i--) {
+    const found = runs[i]!;
+    if (found[0].startsWith("\n")) laterRuns.clear();
+    else {
+      const closer = laterRuns.get(found[0].length);
+      if (closer !== undefined) codeClosers.set(found.index, closer);
+      laterRuns.set(found[0].length, found.index);
+    }
+  }
+  return codeClosers;
+}
+
+function scanFences(
+  text: string,
+  rangeStart: number,
+  rangeEnd: number,
+  initialFence: OpenFence | null,
+  initialCommentUntil: number,
+  edits?: Array<{ at: number; stop: number; inner?: number; replacement?: string }>,
+  segments?: Array<[number, number]>,
+): { fence: OpenFence | null; commentUntil: number } {
+  let openFence = initialFence;
+  let commentUntil = initialCommentUntil;
+  let segStart = openFence === null ? rangeStart : rangeEnd;
+  let nextCommentOpen = -2;
+  let nextCommentClose = -2;
+  for (let lineStart = rangeStart; lineStart < rangeEnd;) {
+    const nl = text.indexOf("\n", lineStart);
+    const lineEnd = nl === -1 || nl > rangeEnd ? rangeEnd : nl;
+    const cur = lineEnd < rangeEnd ? lineEnd + 1 : rangeEnd;
+    if (openFence !== null) {
+      const close = fenceAt(text, lineStart, lineEnd);
+      if (
+        close !== null &&
+        close.char === openFence.char &&
+        close.end - close.start >= openFence.len &&
+        !/[^\t\r ]/.test(text.slice(close.end, lineEnd))
+      ) {
+        edits?.push({ at: close.start - rangeStart, stop: close.end - rangeStart });
+        openFence = null;
+        segStart = cur;
+      }
+      lineStart = cur;
+      continue;
+    }
+    if (lineStart >= commentUntil) {
+      const open = fenceAt(text, lineStart, lineEnd);
+      const nextTick = open?.char === 96 ? text.indexOf("`", open.end) : -1;
+      if (open !== null && (nextTick === -1 || nextTick >= lineEnd)) {
+        if (segStart < lineStart) segments?.push([segStart - rangeStart, lineStart - rangeStart]);
+        edits?.push({ at: open.start - rangeStart, stop: open.end - rangeStart });
+        openFence = { char: open.char, len: open.end - open.start };
+        lineStart = cur;
+        continue;
+      }
+    }
+    const scanFrom = Math.max(lineStart, commentUntil);
+    if (nextCommentClose !== -1 && scanFrom < lineEnd) {
+      if (nextCommentOpen !== -1 && nextCommentOpen < scanFrom) {
+        nextCommentOpen = text.indexOf("<!--", scanFrom);
+      }
+      if (nextCommentOpen !== -1 && nextCommentOpen < lineEnd) {
+        let nextTick = text.indexOf("`", scanFrom);
+        const lineClosers =
+          nextTick !== -1 && nextTick < lineEnd
+            ? indexCodeClosers(text.slice(scanFrom, lineEnd))
+            : undefined;
+        let pos = scanFrom;
+        while (pos < lineEnd) {
+          if (nextCommentOpen !== -1 && nextCommentOpen < pos) {
+            nextCommentOpen = text.indexOf("<!--", pos);
+          }
+          if (nextCommentOpen === -1 || nextCommentOpen >= lineEnd) break;
+          if (lineClosers !== undefined && nextTick !== -1 && nextTick < pos) {
+            nextTick = text.indexOf("`", pos);
+          }
+          if (lineClosers !== undefined && nextTick !== -1 && nextTick < nextCommentOpen) {
+            let tickEnd = nextTick + 1;
+            while (tickEnd < lineEnd && text.charCodeAt(tickEnd) === 96) tickEnd++;
+            const closer = lineClosers.get(nextTick - scanFrom);
+            pos = closer !== undefined ? scanFrom + closer + (tickEnd - nextTick) : tickEnd;
+            continue;
+          }
+          pos = nextCommentOpen;
+          if (!isEscaped(text, pos)) {
+            if (nextCommentClose < pos + 4) {
+              nextCommentClose = text.indexOf("-->", pos + 4);
+              if (nextCommentClose === -1) break;
+            }
+            commentUntil = nextCommentClose + 3;
+            if (commentUntil >= lineEnd) break;
+            pos = commentUntil;
+          } else {
+            pos += 4;
+          }
+        }
+      }
+    }
+    lineStart = cur;
+  }
+  if (openFence === null && segStart < rangeEnd) {
+    segments?.push([segStart - rangeStart, rangeEnd - rangeStart]);
+  }
+  return { fence: openFence, commentUntil };
+}
+
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
 const ATTACHED = /^[\p{Mark}\p{Emoji_Modifier}\u200d]/u;
@@ -317,67 +436,25 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const context = text.slice(from, to);
   const edits: Array<{ at: number; stop: number; inner?: number; replacement?: string }> = [];
   const segments: Array<[number, number]> = [];
-  if (context.includes("```") || context.includes("~~~")) {
-    let segStart = 0;
-    for (let lineStart = 0; lineStart < context.length;) {
-      const nl = context.indexOf("\n", lineStart);
-      const lineEnd = nl === -1 ? context.length : nl;
-      const open = fenceAt(context, lineStart, lineEnd);
-      const nextTick = open?.char === 96 ? context.indexOf("`", open.end) : -1;
-      let cur = lineEnd < context.length ? lineEnd + 1 : context.length;
-      if (open !== null && (nextTick === -1 || nextTick >= lineEnd)) {
-        if (segStart < lineStart) segments.push([segStart, lineStart]);
-        edits.push({ at: open.start, stop: open.end });
-        while (cur < context.length) {
-          const cnl = context.indexOf("\n", cur);
-          const cend = cnl === -1 ? context.length : cnl;
-          const close = fenceAt(context, cur, cend);
-          cur = cend < context.length ? cend + 1 : context.length;
-          if (
-            close !== null &&
-            close.char === open.char &&
-            close.end - close.start >= open.end - open.start &&
-            !/[^\t\r ]/.test(context.slice(close.end, cend))
-          ) {
-            edits.push({ at: close.start, stop: close.end });
-            break;
-          }
-        }
-        segStart = cur;
-      }
-      lineStart = cur;
-    }
-    if (segStart < context.length) segments.push([segStart, context.length]);
+  const initialState =
+    from >= 3 &&
+    (text.lastIndexOf("```", from - 3) !== -1 || text.lastIndexOf("~~~", from - 3) !== -1)
+      ? scanFences(text, 0, from, null, 0)
+      : { fence: null, commentUntil: 0 };
+  if (initialState.fence !== null || context.includes("```") || context.includes("~~~")) {
+    scanFences(text, from, to, initialState.fence, initialState.commentUntil, edits, segments);
   } else {
     segments.push([0, context.length]);
   }
-  const isEscaped = (at: number) => {
-    let slashes = 0;
-    while (at - 1 - slashes >= 0 && context.charCodeAt(at - 1 - slashes) === 92) slashes++;
-    return (slashes & 1) === 1;
-  };
   const hideTag = (at: number, stop: number, tag: string) =>
     edits.push(SNIPPET_BREAK_TAG.test(tag) ? { at, stop, replacement: " " } : { at, stop });
   const scriptTailRe = new RegExp(SNIPPET_SCRIPT_TAIL.source, "iuy");
+  let nextCommentClose = -2;
   for (const [segStart, segEnd] of segments) {
     const seg =
       segStart === 0 && segEnd === context.length ? context : context.slice(segStart, segEnd);
-    const codeClosers = new Map<number, number>();
-    if (seg.includes("`")) {
-      const laterRuns = new Map<number, number>();
-      const runs = Array.from(seg.matchAll(SNIPPET_BACKTICKS));
-      for (let i = runs.length - 1; i >= 0; i--) {
-        const found = runs[i]!;
-        if (found[0].startsWith("\n")) laterRuns.clear();
-        else {
-          const closer = laterRuns.get(found[0].length);
-          if (closer !== undefined) codeClosers.set(found.index, closer);
-          laterRuns.set(found[0].length, found.index);
-        }
-      }
-    }
+    const codeClosers = indexCodeClosers(seg);
     const pendingSingle = new Map<string, Array<{ at: number; stop: number }>>();
-    let nextCommentClose = -2;
     let opener: number | undefined;
     const marksRe = new RegExp(SNIPPET_MARKS.source, "g");
     for (let found = marksRe.exec(seg); found !== null; found = marksRe.exec(seg)) {
@@ -398,18 +475,18 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
           marksRe.lastIndex = closer + mark.length;
         }
       } else if (mark.startsWith("<")) {
-        if (isEscaped(absAt)) {
+        if (isEscaped(context, absAt)) {
           marksRe.lastIndex = at + 1;
           continue;
         }
         const closingTag = found[1]?.toLowerCase();
         const openingTag = found[2]?.toLowerCase();
         if (mark === "<!--") {
-          if (nextCommentClose !== -1 && nextCommentClose < at + 4) {
-            nextCommentClose = seg.indexOf("-->", at + 4);
+          if (nextCommentClose !== -1 && nextCommentClose < from + absAt + 4) {
+            nextCommentClose = text.indexOf("-->", from + absAt + 4);
           }
           if (nextCommentClose !== -1) {
-            const stop = nextCommentClose + 3;
+            const stop = Math.min(seg.length, nextCommentClose + 3 - from - segStart);
             edits.push({ at: absAt, stop: segStart + stop });
             if (/\n[^\S\n]*\n/.test(seg.slice(at + 4, stop))) {
               opener = undefined;
