@@ -3,7 +3,7 @@ import { useComposerMenuState } from "../chat/useComposerMenuState";
 
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts";
-import { useEnvironmentsWithScope } from "../../state/session";
+import { useEnvironmentsDenyingScope, useEnvironmentsWithScope } from "../../state/session";
 import { mapAtomCommandResult, settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { planProjectRemoval } from "@t3tools/client-runtime/state/projects";
@@ -285,6 +285,8 @@ function ProjectDetail({
   const canEditGroup = group.memberProjects.every((member) =>
     editableIds.has(member.environmentId),
   );
+  const deniedIds = useEnvironmentsDenyingScope(allMembers, AuthOrchestrationOperateScope);
+  const editDenied = group.memberProjects.some((member) => deniedIds.has(member.environmentId));
   const filePickerProject =
     group.memberProjects.find(
       (member) => environmentById.get(member.environmentId)?.serverConfig != null,
@@ -566,7 +568,7 @@ function ProjectDetail({
           </AlertDescription>
         </Alert>
         <SettingsSection id="project-overview" title={gt`Project`} hideTitle>
-          {!canEditGroup ? (
+          {editDenied ? (
             <p className="px-3 py-2 text-sm text-muted-foreground sm:px-4">
               {group.memberProjects.length > 1
                 ? gt`Shared settings require permission to change every checkout in this group.`

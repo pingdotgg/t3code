@@ -70,25 +70,50 @@ export function sessionHasScope(
   return result._tag !== "Failure" && session !== null && sessionGrantsScope(session, scope);
 }
 
-const environmentsWithScopeAtom = Atom.family((key: string) => {
-  const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
-  const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
-  const statesAtom = environmentSessionStatesAtom(idsKey);
-  return Atom.make((get) => {
-    const states = get(statesAtom);
-    return new Set(ids.filter((_, index) => sessionHasScope(states[index]!, scope)));
-  }).pipe(Atom.withLabel(`web-environments-with-scope:${key}`));
-});
+const environmentScopeFilterAtom = (
+  label: string,
+  matches: (
+    result: AsyncResult.AsyncResult<AuthSessionState, unknown>,
+    scope: AuthEnvironmentScope,
+  ) => boolean,
+) =>
+  Atom.family((key: string) => {
+    const [scope, idsKey = ""] = key.split(/\n(.*)/s) as [AuthEnvironmentScope, string?];
+    const ids = idsKey === "" ? [] : (idsKey.split("\n") as EnvironmentId[]);
+    const statesAtom = environmentSessionStatesAtom(idsKey);
+    return Atom.make((get) => {
+      const states = get(statesAtom);
+      return new Set(ids.filter((_, index) => matches(states[index]!, scope)));
+    }).pipe(Atom.withLabel(`${label}:${key}`));
+  });
+
+const environmentsWithScopeAtom = environmentScopeFilterAtom(
+  "web-environments-with-scope",
+  sessionHasScope,
+);
+const environmentsDenyingScopeAtom = environmentScopeFilterAtom(
+  "web-environments-denying-scope",
+  sessionDeniesScope,
+);
+
+const environmentScopeKey = (
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+) => `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`;
 
 export function useEnvironmentsWithScope(
   environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
   scope: AuthEnvironmentScope,
 ): ReadonlySet<EnvironmentId> {
-  return useAtomValue(
-    environmentsWithScopeAtom(
-      `${scope}\n${environmentIdsKey(environments.map(({ environmentId }) => environmentId))}`,
-    ),
-  );
+  return useAtomValue(environmentsWithScopeAtom(environmentScopeKey(environments, scope)));
+}
+
+/** Unlike the complement of `useEnvironmentsWithScope`, omits environments still loading. */
+export function useEnvironmentsDenyingScope(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  scope: AuthEnvironmentScope,
+): ReadonlySet<EnvironmentId> {
+  return useAtomValue(environmentsDenyingScopeAtom(environmentScopeKey(environments, scope)));
 }
 
 export function readEnvironmentScope(
