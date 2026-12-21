@@ -10675,8 +10675,6 @@
   "5f0a36b3db7db055": "Open files",
   "e24e37b097fc521a": ["Open in ", ["editor"]],
   "c20515b04d978265": ["Failed to update ", ["name"], " supervision"],
-  "5ad15ffd0c7f0367": [["name"], " is supervising"],
-  "26f07f81c0cd8d86": [["name"], " supervision paused"],
   "47e1eb6a256b000a": ["Pause ", ["name"], " supervision"],
   "70249ee06d111daf": ["Resume ", ["name"], " supervision"],
   "0470729a34dd357e": [
@@ -11153,6 +11151,7 @@
   "8d3ea5354aa06b55": "Thread group",
   "be9c6f9e4e9bd781": "Turn into project",
   "662e3aee2fab6995": "Auto-settle behavior",
+  "ccb62b5ad369476c": "Merge & settle when checks pass",
   "bbe4734145957eba": "Bot supervision",
   "a65290b28738cfdc": "Could not update group",
   "fd27cb192580730f": [

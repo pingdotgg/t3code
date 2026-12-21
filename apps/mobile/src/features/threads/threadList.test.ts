@@ -108,6 +108,14 @@ describe("layoutThreadListRowMenuActions", () => {
         "group:ungroup",
       ),
     };
+    const autoMerge: MenuAction = {
+      id: "auto-merge-settle",
+      title: "Merge & settle when checks pass",
+      subactions: actions(
+        "auto-merge-settle:https://github.com/acme/web/pull/1",
+        "auto-merge-settle:https://github.com/acme/web/pull/2",
+      ),
+    };
     const actionsBySlot = {
       pin: { id: "unpin", title: "Unpin" },
       rename: { id: "rename", title: "Rename" },
@@ -127,6 +135,7 @@ describe("layoutThreadListRowMenuActions", () => {
       "copy-thread-id": { id: "copy-thread-id", title: "Copy thread ID" },
       arrange,
       "auto-settle": autoSettle,
+      "auto-merge-settle": autoMerge,
       bot: { id: "bot:pause", title: "Pause bot supervision" },
     };
     const menu = layoutThreadListRowMenuActions({ actionsBySlot });
@@ -146,6 +155,7 @@ describe("layoutThreadListRowMenuActions", () => {
       "new-thread-on-branch",
       "continue-elsewhere",
       "select",
+      "auto-merge-settle",
       "bot:pause",
     ]);
     expect(menu[2]?.subactions?.map((action) => action.id)).toEqual([
@@ -164,6 +174,8 @@ describe("layoutThreadListRowMenuActions", () => {
       [
         "archive",
         "arrange",
+        "auto-merge-settle:https://github.com/acme/web/pull/1",
+        "auto-merge-settle:https://github.com/acme/web/pull/2",
         "auto-settle:disabled",
         "auto-settle:enabled",
         "bot:pause",
