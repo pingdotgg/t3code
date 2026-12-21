@@ -644,7 +644,7 @@ function DesktopControlRow() {
             serverScoped
             {...searchableSetting("desktop-control-careful-voice")}
             settingKeys={["desktopControlCarefulVoice"]}
-            description={gt`When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, the rest is sent with it as one request.`}
+            description={gt`When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, Tandem stays quiet and waits for the rest, then acts on all of it.`}
             control={
               <ScopedSwitch
                 settingKeys={["desktopControlCarefulVoice"]}

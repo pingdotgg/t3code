@@ -257,7 +257,7 @@ function LabsSettings() {
           title={m(msg("Tandem: wait for finished sentences"))}
           footer={m(
             msg(
-              'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, the rest is sent with it as one request.',
+              'When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after "um", "and" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, Tandem stays quiet and waits for the rest, then acts on all of it.',
             ),
           )}
         >

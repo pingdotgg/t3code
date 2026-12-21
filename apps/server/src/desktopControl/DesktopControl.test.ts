@@ -143,6 +143,42 @@ describe("DesktopControl", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect("an agent waiting for the rest of a request shows nothing under the pill", () =>
+    Effect.gen(function* () {
+      const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();
+      const runs = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly status: OrchestrationV2RunStatus;
+      }>();
+      const answers = yield* Queue.unbounded<{
+        readonly threadId: ThreadId;
+        readonly text: string;
+      }>();
+      const { statuses, replies, layer } = setup({ prompts, runs, answers, carefulVoice: true });
+      const session = ThreadId.make("thread-new");
+      yield* Effect.gen(function* () {
+        yield* DesktopControl.DesktopControl;
+        yield* Queue.offer(prompts, { kind: "prompt", text: "Open the local" });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(answers, { threadId: session, text: "…" });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* TestClock.adjust("200 millis");
+        expect(replies).toEqual([]);
+        expect(statuses.at(-1)).toEqual({ working: false, text: "" });
+
+        // The rest arrives; a real answer ends with the usual word.
+        yield* Queue.offer(prompts, { kind: "prompt", text: "model on the Mac mini link." });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(answers, { threadId: session, text: "Done." });
+        yield* Effect.yieldNow;
+        yield* Queue.offer(runs, { threadId: session, status: "completed" });
+        yield* TestClock.adjust("200 millis");
+        expect(statuses.at(-1)).toEqual({ working: false, text: "Done" });
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
   it.effect("sends a request the pill resent whole as a revision of the session's last one", () =>
     Effect.gen(function* () {
       const prompts = yield* Queue.unbounded<DesktopControl.PillEvent>();

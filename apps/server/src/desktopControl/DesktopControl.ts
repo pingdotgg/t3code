@@ -279,14 +279,24 @@ export class Turns extends Context.Service<
   }
 >()("t3/desktopControl/DesktopControl/Turns") {}
 
+/** What the agent replies, with careful voice on, while it waits for the rest of a request. */
+const WAITING_REPLY = "…";
+const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
+
 // The agent sees only the text, so it says where the request came from and what to reach for.
-const fromPill = (text: string) =>
-  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act. Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.]\n\n${text}`;
+// Speech can arrive in pieces; with careful voice on, an unfinished piece gets no answer at all.
+const fromPill = (text: string, patient: boolean) =>
+  `[Said or typed in the Tandem pill on my Mac, about what's on my screen. Look with desktop_observe and act with desktop_act.${
+    patient
+      ? ` What I say can reach you in pieces, so act and answer only once you have the full context. If this looks unfinished (cut off mid-sentence, or not enough to act on yet), don't act and don't ask me to go on: reply with only "${WAITING_REPLY}" and wait. The rest comes in my next message; then act on all of it together.`
+      : ""
+  } Your reply is shown under the pill: when you did what I asked, reply only "Done." and don't describe it. Answer in a sentence or two only when I asked a question or you need something from me.]\n\n${text}`;
 
 // Orchestration cannot take back a sent message, so the agent is told which request this replaces.
-const revisedFromPill = (text: string) =>
+const revisedFromPill = (text: string, patient: boolean) =>
   fromPill(
     `[This replaces my last message from the pill, which was sent before I finished. Act on this one.]\n\n${text}`,
+    patient,
   );
 
 const makeTurns = Effect.fn("Turns.make")(function* () {
@@ -300,6 +310,10 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     threads.getThreadShell(threadId).pipe(Effect.orElseSucceed(() => null));
   const couldNot = (what: string) => () =>
     unavailable(`TruHub could not ${what} the request from the pill.`);
+  const patient = settings.getSettings.pipe(
+    Effect.map((current) => current.desktopControlCarefulVoice),
+    Effect.orElseSucceed(() => false),
+  );
   // Pill threads work in the background: snoozed, so they never notify. Each message wakes one.
   const snooze = Effect.fn("Turns.snooze")(function* (threadId: ThreadId) {
     yield* threads
@@ -328,6 +342,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
     send: Effect.fn("Turns.send")(function* (threadId, text, revises) {
       const shell = yield* shellOf(threadId);
       if (shell === null) return yield* couldNot("send")();
+      const careful = yield* patient;
       const dispatch = Effect.fn("Turns.dispatch")(function* (mode: "auto" | "restart") {
         const id = yield* random.uuidV4();
         yield* threads.sendToThread({
@@ -335,7 +350,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
           messageId: MessageId.make(`desktop-pill:${id}`),
-          text: revises === true ? revisedFromPill(text) : fromPill(text),
+          text: revises === true ? revisedFromPill(text, careful) : fromPill(text, careful),
           attachments: [],
           mode,
           createdBy: "user",
@@ -369,6 +384,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
         );
       }
       const id = yield* random.uuidV4();
+      const careful = yield* patient;
       const launched = yield* launches
         .launch({
           commandId: CommandId.make(`desktop-pill:${id}`),
@@ -383,7 +399,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           workspaceStrategy: { type: "root" },
           initialMessage: {
             messageId: MessageId.make(`desktop-pill:${id}`),
-            text: fromPill(text),
+            text: fromPill(text, careful),
             attachments: [],
           },
           createdBy: "user",
@@ -591,12 +607,16 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
     if ((yield* Ref.getAndSet(shown, key)) === key || !(yield* wanted)) return;
     yield* helper.status(working, text).pipe(Effect.ignore);
   });
+  // A turn that only waited for the rest of the request ends with nothing on the pill, not "Done".
+  const waiting = yield* Ref.make(new Set<ThreadId>());
   yield* turns.runs.pipe(
     Stream.runForEach(({ threadId, status }) =>
       Effect.gen(function* () {
         if (threadId !== (yield* Ref.get(owner))) return;
         const word = FINISHED[status];
-        yield* word === undefined ? show(true, "Thinking") : show(false, word);
+        if (word === undefined) return yield* show(true, "Thinking");
+        const quiet = word === "Done" && (yield* Ref.get(waiting)).has(threadId);
+        yield* show(false, quiet ? "" : word);
       }),
     ),
     Effect.forkScoped,
@@ -609,6 +629,15 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
   // only the latest of each short window reaches the helper, which waits behind a running batch.
   const answered = yield* Ref.make("");
   yield* turns.answers.pipe(
+    Stream.tap(({ threadId, text }) =>
+      Ref.update(waiting, (all) => {
+        if (isWaiting(text) === all.has(threadId)) return all;
+        const next = new Set(all);
+        if (isWaiting(text)) next.add(threadId);
+        else next.delete(threadId);
+        return next;
+      }),
+    ),
     Stream.filterEffect(({ threadId }) =>
       Ref.get(session).pipe(Effect.map((current) => current === threadId)),
     ),

@@ -2568,7 +2568,7 @@
   "c873e51e3965beb2": "Desktop control",
   "095c4015d3514e26": "Your agents can see this Mac's screen, use it with their own cursor, and draw on it to show you things, without asking first. Screenshots go to the thread's model provider. On the Mac, press Escape twice, the Stop button or Control-Option-Escape to stop an agent. Set up clicking by description in Settings on web or desktop.",
   "3f0f5349ac4aa1ed": "Tandem: wait for finished sentences",
-  "ccb0836072adf72d": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, the rest is sent with it as one request.",
+  "a8552247175fa51a": "When you talk to the pill, it sends only finished sentences, after you pause. It waits longer after \"um\", \"and\" or a comma. Press Return or the send button to send right away. If a request goes out before you finish, Tandem stays quiet and waits for the rest, then acts on all of it.",
   "bfe8496c33b2169d": "Фоновое сжатие",
   "6bcab932555ed08c": "Отчёты отправляются команде T3. Запрошенный вами отчёт сначала показывается вам в карточке с обзором последних ходов. Чтобы добавить текст сообщений из ходов, к которым относится отчёт, включите в ней «Включить переписку».",
   "e16a9dad2a2b646f": "Подключите окружение, чтобы попробовать его бета-функции.",
