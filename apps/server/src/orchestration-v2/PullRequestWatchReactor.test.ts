@@ -983,6 +983,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         const events = yield* Queue.unbounded<void>();
         const following = yield* Deferred.make<void>();
         const detailReads = yield* Queue.unbounded<void>();
+        let holdRead: Effect.Effect<void> = Effect.void;
         let sharingReads = false;
         let feedSharedReads = false;
         let feedLanes: readonly [boolean, boolean] = [false, false];
@@ -993,6 +994,7 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
           layerWatchSource({
             detail: () =>
               Queue.offer(detailReads, undefined).pipe(
+                Effect.andThen(holdRead),
                 Effect.as({
                   ...watchedPullRequestDetail({
                     projectId,
@@ -1121,15 +1123,25 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         yield* reactor.sweep;
         assert.isFalse((yield* watch)?.checksPending);
 
-        // Only the agent saw the description check running between two green sweeps.
+        // A sweep that saw a pending job will sync without waking the agent.
         yield* worker.drain();
         const before = (yield* wakes).length;
+        const green = checks;
+        const release = yield* Deferred.make<void>();
+        holdRead = Deferred.await(release);
+        checks = [...green, { name: "bot", status: "pending", description: null, url: null }];
+        yield* Queue.clear(detailReads);
+        yield* Queue.offer(events, undefined);
+        yield* Queue.take(detailReads);
+        // Only the agent sees the short description rerun while that sweep is in flight.
+        checks = green;
         yield* orchestrator.dispatch({
           type: "thread.pull-request-watch.checks-reopen",
           commandId: CommandId.make("pr-watch-observed-rerun"),
           threadId,
           observed: { ...key, headSha, pending: ["description"] },
         });
+        yield* Deferred.succeed(release, undefined);
         yield* reactor.sweep;
         yield* reactor.sweep;
         yield* worker.drain();

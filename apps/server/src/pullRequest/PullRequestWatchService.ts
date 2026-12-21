@@ -1,6 +1,8 @@
 import {
   CommandId,
   ThreadId,
+  type OrchestrationV2ThreadShell,
+  type PullRequestDetail,
   type PullRequestChecksState,
   type PullRequestUnavailableError,
   type PullRequestWatchUntil,
@@ -24,6 +26,7 @@ import {
 } from "./pullRequestTarget.ts";
 import { sourceControlDefinitions } from "../sourceControl/sourceControlDefinitions.ts";
 import {
+  normalizeThreadPullRequestKey,
   threadPullRequestKeyOf,
   threadPullRequestKeysEqual,
   threadPullRequestsOf,
@@ -59,6 +62,11 @@ export class PullRequestWatchThreadNotFoundError extends Schema.TaggedError<Pull
 export class PullRequestWatchService extends Context.Service<
   PullRequestWatchService,
   {
+    readonly observeChecks: (
+      thread: OrchestrationV2ThreadShell,
+      target: ResolvedTarget,
+      detail: PullRequestDetail,
+    ) => Effect.Effect<void>;
     readonly setWatching: (input: {
       readonly threadId: ThreadId;
       readonly target: PullRequestTarget;
@@ -266,7 +274,34 @@ const make = Effect.gen(function* () {
     };
   }, Effect.scoped);
 
-  return PullRequestWatchService.of({ setWatching });
+  // A check triggered by a PR edit can finish before the next watch sweep.
+  const observeChecks = Effect.fn("PullRequestWatchService.observeChecks")(
+    function* (
+      thread: OrchestrationV2ThreadShell,
+      target: ResolvedTarget,
+      detail: PullRequestDetail,
+    ) {
+      if (!detail.headSha || detail.state !== "open") return;
+      const watch = threadPullRequestsOf(thread).find((link) =>
+        threadPullRequestKeysEqual(link, target),
+      )?.watch;
+      if (watch?.until !== "merged" || watch.passedChecks.length === 0) return;
+      const pending = detail.checks
+        .filter((check) => check.status === "pending" && !check.placeholder)
+        .map((check) => check.name);
+      if (pending.length === 0) return;
+      const uuid = yield* random.uuidV4();
+      yield* engine.dispatch({
+        type: "thread.pull-request-watch.checks-reopen",
+        commandId: CommandId.make(`server:pr-watch-observed:${thread.id}:${uuid}`),
+        threadId: thread.id,
+        observed: { ...normalizeThreadPullRequestKey(target), headSha: detail.headSha, pending },
+      });
+    },
+    Effect.catchCause((cause) => Effect.logWarning("recording pending checks failed", cause)),
+  );
+
+  return PullRequestWatchService.of({ setWatching, observeChecks });
 });
 
 export const layer = Layer.effect(PullRequestWatchService, make);

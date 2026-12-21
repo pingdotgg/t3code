@@ -1073,9 +1073,13 @@ function syncedPullRequestWatch(
   if (command.watch === null) return undefined;
   // Only the agent sets `until`, so a read in flight keeps what the watch has now.
   const watch = withUntil(command.watch, existing?.until ?? "checks");
-  // A push cleared the answer while this read was in flight, so its answer is the old head's.
+  // A push or rerun cleared the answer while this read was in flight.
   if (command.checksPendingBefore === undefined || existing?.checksPending !== undefined) {
     return watch;
+  }
+  // The agent may have seen a short rerun that this older read never saw.
+  if (existing?.owedChecks?.length && existing.headSha === watch.headSha) {
+    return withoutChecksAnswer({ ...watch, owedChecks: existing.owedChecks });
   }
   return withoutChecksAnswer(watch);
 }
