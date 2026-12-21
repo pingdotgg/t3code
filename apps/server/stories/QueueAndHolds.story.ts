@@ -231,6 +231,113 @@ describe("Spec: Queue and Holds", () => {
     },
   );
 
+  it.effect.each(["elapsed", "unknown"] as const)(
+    "Send now on another provider handles a limited sibling with an %s reset",
+    (resetKind) => {
+      const story = Story.make({
+        name: `queue-limit-sibling-${resetKind}`,
+        defaultModel: codexModel,
+        providers: { codex: { driver: "codex" }, codex_alt: { driver: "codex" } },
+      });
+      const t1 = Thread.ref(`limit-sibling-${resetKind}`);
+      const elapsed = resetKind === "elapsed";
+      return story(
+        Story.when(Thread.create(t1, { modelSelection: codexModel })),
+        Story.when(Thread.send(t1, "limited")),
+        Story.turnStarts(t1, "limited", { provider: story.providers.codex }),
+        Story.when(
+          Thread.queue(t1, "send-on-alt", { modelSelection: codexModel }),
+          Thread.queue(t1, "sibling-codex", { modelSelection: codexModel }),
+        ),
+        Story.emit(
+          Provider.turnFailed(t1, {
+            message: "Usage limit reached",
+            class: "usage_limit",
+            code: "usage_limit",
+            ...(elapsed ? { resetInMs: 60 * 60_000 } : {}),
+          }),
+        ),
+        ...(elapsed ? [Story.advance("61 minutes")] : []),
+        Story.when(Thread.setModel(t1, altModel)),
+        Story.when(Thread.startQueued(t1, 0)),
+        ...(elapsed
+          ? []
+          : [
+              Story.call(story.providers.codex.unloadThread, { threadId: t1 }),
+              Story.succeed(story.providers.codex.unloadThread),
+            ]),
+        Story.call(story.providers.codex_alt.startTurn, { threadId: t1, text: /send-on-alt/ }),
+        Story.succeed(story.providers.codex_alt.startTurn),
+        Story.emit(Provider.turnRunning(t1)),
+        Story.emit(Provider.turnCompleted(t1)),
+        ...(elapsed
+          ? [
+              Story.call(story.providers.codex_alt.unloadThread, { threadId: t1 }),
+              Story.succeed(story.providers.codex_alt.unloadThread),
+              Story.call(story.providers.codex.startTurn, { threadId: t1, text: /sibling-codex/ }),
+              Story.succeed(story.providers.codex.startTurn),
+              Story.emit(Provider.turnRunning(t1)),
+              Story.emit(Provider.turnCompleted(t1)),
+              Story.runs(t1, ["failed", "completed", "completed"]),
+            ]
+          : [Story.runs(t1, ["failed", "completed", "queued:held"])]),
+      );
+    },
+  );
+
+  it.effect(
+    "promotes queued slash commands and compaction skips while Stop is in flight but rejects steers",
+    () => {
+      const story = Story.make({ name: "queue-promote-during-stop" });
+      const tSlash = Thread.ref("slash-during-stop");
+      const tCompact = Thread.ref("compact-during-stop");
+      return story(
+        Story.runningTurn(tSlash, "active"),
+        Story.when(Thread.queue(tSlash, "ordinary"), Thread.queue(tSlash, "/review changes")),
+        Story.when(Thread.stop(tSlash)),
+        Story.call(Provider.interruptTurn, { threadId: tSlash }),
+        Story.when(Thread.promoteQueued(tSlash, 0)),
+        Story.rejected("OrchestratorDispatchError", /is stopping and cannot be steered/),
+        Story.when(Thread.promoteQueued(tSlash, 1)),
+        Story.projection(tSlash, (p) => {
+          const texts = p.runs
+            .filter((run) => run.status === "queued")
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            )
+            .map((run) => p.messages.find((m) => m.id === run.userMessageId)?.text);
+          assert.deepEqual(texts, ["/review changes", "ordinary"]);
+        }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(tSlash)),
+
+        Story.runningTurn(tCompact, "seed"),
+        Story.emit(Provider.turnCompleted(tCompact)),
+        Story.when(Thread.send(tCompact, "/compact")),
+        Story.call(Provider.compactThread, { threadId: tCompact }),
+        Story.succeed(Provider.compactThread),
+        Story.emit(Provider.turnRunning(tCompact)),
+        Story.when(Thread.queue(tCompact, "first"), Thread.queue(tCompact, "second")),
+        Story.when(Thread.stop(tCompact)),
+        Story.call(Provider.interruptTurn, { threadId: tCompact }),
+        Story.when(Thread.promoteQueued(tCompact, 1)),
+        Story.projection(tCompact, (p) => {
+          const texts = p.runs
+            .filter((run) => run.status === "queued")
+            .toSorted(
+              (left, right) =>
+                (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+            )
+            .map((run) => p.messages.find((m) => m.id === run.userMessageId)?.text);
+          assert.deepEqual(texts, ["second", "first"]);
+        }),
+        Story.succeed(Provider.interruptTurn),
+        Story.emit(Provider.turnInterrupted(tCompact)),
+      );
+    },
+  );
+
   it.effect("places held queued messages after a continuation that started first", () => {
     const story = Story.make({ name: "queue-continuation-order" });
     const t1 = Thread.ref("continuation-order");

@@ -13627,17 +13627,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const target = projection.runs.find((run) => run.id === command.targetRunId);
-    if (
-      target === undefined ||
-      !isLiveRun(target) ||
-      (yield* stopReachedRun(command, command.threadId, target.id))
-    ) {
+    if (target === undefined || !isLiveRun(target)) {
       return yield* new OrchestratorDispatchError({
         commandId: command.commandId,
         commandType: command.type,
         cause: `Target run ${command.targetRunId} is no longer active. The message stays queued.`,
       });
     }
+    const targetStopping = yield* stopReachedRun(command, command.threadId, target.id);
     const selection = queuedRunModelSelection(projection, queuedRun);
     const modelSelection =
       command.unattended !== true && target.providerInstanceId !== selection.instanceId
@@ -13696,7 +13693,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         effects,
         projection,
         queuedRunId: queuedRun.id,
-        targetRunId: target.id,
+        targetRunId: targetStopping ? undefined : target.id,
         reason: "Skipped compaction to send a queued message",
         now,
       });
@@ -13745,7 +13742,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const stops =
         goalCommand !== null &&
         goalCommandStopsActiveRun(goalCommand, goal?.status ?? null) &&
-        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage));
+        (targetMessage === undefined || !isNativeMaintenanceCommand(targetMessage)) &&
+        !targetStopping;
       const alreadyFirst =
         queuedRunsInDeliveryOrder(projection).find(
           (run) => !isAutomaticCompletionRun(projection, run),
@@ -13781,6 +13779,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         targetRunId: stops ? target.id : undefined,
         reason: "Stopped to apply /goal",
         now,
+      });
+    }
+    if (targetStopping) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Target run ${target.id} is stopping and cannot be steered.`,
       });
     }
     if (
@@ -18530,9 +18535,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }
         // A manual start only honors a usage limit on the latest executed run.
         const latest = latestExecutedRun(runs);
-        let limitedSiblingProvider:
-          | { readonly instanceId: ModelSelection["instanceId"]; readonly resetAt: string | null }
-          | undefined;
+        let limitedSiblingProviderId: ModelSelection["instanceId"] | undefined;
         if (
           latest?.status === "failed" &&
           (latest.providerInstanceId === nextInstanceId ||
@@ -18561,10 +18564,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 cause: "Continue the limited thread before resuming its queue.",
               });
             }
-            limitedSiblingProvider = {
-              instanceId: latest.providerInstanceId,
-              resetAt: latestRootProviderFailure(latest, failure.turnItems)?.resetAt ?? null,
-            };
+            const resetAt = latestRootProviderFailure(latest, failure.turnItems)?.resetAt;
+            if (resetAt == null || !Number.isFinite(Date.parse(resetAt))) {
+              limitedSiblingProviderId = latest.providerInstanceId;
+            }
           }
         }
         if (
@@ -18597,12 +18600,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         const now = yield* DateTime.now;
-        const holdLimitedSibling =
-          limitedSiblingProvider !== undefined &&
-          !(
-            limitedSiblingProvider.resetAt != null &&
-            Date.parse(limitedSiblingProvider.resetAt) > DateTime.toEpochMillis(now)
-          );
         // A turn-end capture can defer the start; the selected message stays next in line.
         const messageOrder =
           selectedRun === undefined
@@ -18627,8 +18624,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             selectedRun !== undefined &&
             run !== selectedRun &&
             runInstanceId !== nextInstanceId &&
-            (run.queueHeld === true ||
-              (holdLimitedSibling && runInstanceId === limitedSiblingProvider?.instanceId));
+            (run.queueHeld === true || runInstanceId === limitedSiblingProviderId);
           yield* emit(
             events,
             command,
