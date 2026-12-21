@@ -328,6 +328,8 @@ export function markdownHtmlContent(
     readonly inTableCell?: boolean;
     /** `markdownHtmlTags(content)`, when the caller already has it. */
     readonly tags?: readonly RegExpExecArray[];
+    /** Whether text at an offset in `content` is a raw anchor's, which is never a file link. */
+    readonly insideAnchor?: (offset: number) => boolean;
   } = {},
 ): string {
   const tags = options.tags ?? markdownHtmlTags(content);
@@ -342,9 +344,14 @@ export function markdownHtmlContent(
     if (part) result.push(part);
   };
   let end = 0;
+  const prose = (text: string) =>
+    anchors.open > 0
+      ? labelOutput(escapeLinkLabel(text), anchors)
+      : text && options.insideAnchor?.(end)
+        ? unlinkedPaths(text)
+        : text;
   for (const match of tags) {
-    const text = content.slice(end, match.index);
-    append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+    append(prose(content.slice(end, match.index)));
     let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
     if (replacement === ")" && RUBY_TAG.test(match[0]))
       replacement = readingEnd(content, match.index + match[0].length, options.following);
@@ -363,8 +370,7 @@ export function markdownHtmlContent(
     );
     end = match.index + match[0].length;
   }
-  const text = content.slice(end);
-  append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
+  append(prose(content.slice(end)));
   return result.join("");
 }
 
@@ -501,7 +507,7 @@ export function markdownWithHtml(markdown: string): string {
           const escaped = escapeLinkLabel(text);
           const content = anchors?.open ? labelOutput(escaped, anchors) : escaped;
           if (content !== text) edits.push({ start, end, content });
-        } else if (insideAnchor?.(child)) {
+        } else if (anchorScan?.insideAnchor(child)) {
           // The text of an anchor that is no Markdown link here is still a link's label to Read
           // aloud and on web, so the file link pass must not link a path in it: an escaped
           // separator shows the same and no longer starts a path.
@@ -522,6 +528,7 @@ export function markdownWithHtml(markdown: string): string {
         inTableCell,
         following,
         tags: childTags.get(child),
+        insideAnchor: anchorScan && ((offset) => anchorScan.insideAnchorAt(child, offset)),
       });
       if (start === undefined || end === undefined) continue;
       // Text before an outermost link is never edited, so this edit cannot overlap another.
@@ -531,9 +538,7 @@ export function markdownWithHtml(markdown: string): string {
     }
   };
   const root = parse(markdown);
-  const insideAnchor = /<a[\s/>]/i.test(markdown)
-    ? scanRawHtmlAnchors("html")(root).insideAnchor
-    : undefined;
+  const anchorScan = /<a[\s/>]/i.test(markdown) ? scanRawHtmlAnchors("html")(root) : undefined;
   visit(root, false, false);
   return applyMarkdownEdits(markdown, edits);
 }

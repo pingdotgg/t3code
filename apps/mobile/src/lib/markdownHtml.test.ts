@@ -53,7 +53,7 @@ describe("HTML in native Markdown", () => {
     }
   });
 
-  it("links the same paths around raw anchors as Read aloud names as files", () => {
+  it("links the same paths around raw anchors as Read aloud names as files", async () => {
     const native = (markdown: string) =>
       markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
     // A Markdown link closes the raw anchor it sits in, so the path after it is prose.
@@ -71,6 +71,24 @@ describe("HTML in native Markdown", () => {
     expect(native('<div><a href="x">\n\nfirst /tmp/a.ts\n\n</a></div>\n\n/tmp/b.ts')).toBe(
       "\n\n\n\nfirst \\/tmp/a.ts\n\n\n\n\n\n[/tmp/b.ts](</tmp/b.ts>)",
     );
+    // So does one opened in the HTML block that holds the first path, here after a short comment.
+    for (const comment of ["<!-->", "<!--->"]) {
+      const open = `${comment}<a href="x">/tmp/a.ts\n\n/tmp/b.ts`;
+      expect(native(open)).toBe("\\/tmp/a.ts\n\n\\/tmp/b.ts");
+      // The native parser shows both paths as written and links neither.
+      const nodes: Array<{ type?: string; content?: string }> = [];
+      const collect = (node: Awaited<ReturnType<typeof parseMarkdown>>) => {
+        nodes.push(node);
+        node.children?.forEach(collect);
+      };
+      collect(await parseMarkdown(native(open)));
+      expect(nodes.filter(({ type }) => type === "Link")).toEqual([]);
+      expect(nodes.filter(({ type }) => type === "Text").map(({ content }) => content)).toEqual([
+        "/tmp/a.ts",
+        "/tmp/b.ts",
+      ]);
+      expect(native(`<div>/tmp/a.ts ${comment}</div>`)).toBe("\n\n[/tmp/a.ts](</tmp/a.ts>) \n\n");
+    }
     // An `<a>` that never closes is text, so the path after it is prose.
     expect(native("Use <a> for /tmp/a.ts")).toBe("Use  for [/tmp/a.ts](</tmp/a.ts>)");
   });

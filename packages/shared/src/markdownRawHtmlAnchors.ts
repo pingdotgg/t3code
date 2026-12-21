@@ -28,10 +28,19 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
       for (const anchor of anchors.splice(outer)) if (anchor) bare.add(anchor);
     };
     let rawTextTag: string | undefined;
+    // The anchor text sits in: `null` for an attributed one or raw text, `undefined` for none.
+    const enclosing = () => (rawTextTag || anchors.includes(null) ? null : anchors.at(-1));
+    // Per HTML node, the anchor its text sits in from each offset on.
+    const runsAt = new Map<
+      RawHtmlAnchorNode,
+      Array<{ offset: number; anchor: (typeof anchors)[0] | undefined }>
+    >();
     const visit = (node: RawHtmlAnchorNode) => {
       if (node.type === rawType && typeof node.value === "string") {
         const tags = new RegExp(RAW_HTML_TAG_PATTERN);
         let offset = 0;
+        const runs = rawType === "html" ? [{ offset, anchor: enclosing() }] : undefined;
+        if (runs) runsAt.set(node, runs);
         while (rawTextTag !== "plaintext") {
           // Raw text ends at its closing tag even inside comment-looking text.
           const matcher = rawTextTag ? new RegExp(`</${rawTextTag}\\s*>`, "gi") : tags;
@@ -42,6 +51,7 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
           offset = matcher.lastIndex;
           if (rawTextTag) {
             rawTextTag = undefined;
+            runs?.push({ offset, anchor: enclosing() });
             continue;
           }
           if (tag.startsWith("<!--")) continue;
@@ -61,9 +71,10 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
             const anchor = anchors.pop();
             if (anchor && nested.has(anchor)) anchors.pop();
           }
+          runs?.push({ offset, anchor: enclosing() });
         }
       } else if (rawType === "html" && node.type === "text" && (rawTextTag || anchors.length > 0)) {
-        anchorAt.set(node, rawTextTag || anchors.includes(null) ? null : anchors.at(-1)!);
+        anchorAt.set(node, enclosing()!);
       }
       // Markdown links render as anchors: they close raw ones, including any opened in their label.
       // The linker skips their labels.
@@ -84,6 +95,11 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
       bare,
       insideAnchor: (node: RawHtmlAnchorNode) =>
         anchorAt.has(node) && !bare.has(anchorAt.get(node)!),
+      /** The same for text at `offset` in the value of an HTML node. */
+      insideAnchorAt: (node: RawHtmlAnchorNode, offset: number) => {
+        const anchor = runsAt.get(node)?.findLast((run) => run.offset <= offset)?.anchor;
+        return anchor !== undefined && !bare.has(anchor!);
+      },
     };
   };
 }
