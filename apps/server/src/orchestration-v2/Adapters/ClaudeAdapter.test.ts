@@ -4781,6 +4781,37 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 
+  // regression: #61662 a failed Claude command records its exit code
+  it.effect("records the exit code of a failed Claude Bash command", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("List a missing folder");
+      const id = "bash-failed-call";
+      yield* h.claude.emitAndWait(
+        F.assistantToolUse({ id, name: "Bash", input: { command: "ls src/does-not-exist" } }),
+      );
+      const text = "Exit code 2\nls: cannot access 'src/does-not-exist': No such file or directory";
+      yield* h.claude.emitAndWait(
+        F.toolResult(
+          { toolUseId: id, isError: true, content: text },
+          { toolUseResult: `Error: ${text}` },
+        ),
+      );
+      yield* h.finishTurn("Failed");
+
+      const item = h.harness
+        .eventsOf("turn_item.updated")
+        .map((e) => e.turnItem)
+        .findLast((i) => i.nativeItemRef?.nativeId === id);
+      assert.deepInclude(item, {
+        type: "command_execution",
+        status: "failed",
+        input: "ls src/does-not-exist",
+        exitCode: 2,
+      });
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
   it.effect("renders an MCP tool's ui:// resource as an app and serves listTools / callTool", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;

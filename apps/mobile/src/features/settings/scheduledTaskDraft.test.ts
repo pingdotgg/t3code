@@ -64,6 +64,25 @@ describe("scheduleDraftForTask", () => {
       scheduleFromDraft({ ...draft, filters: [{ id: "f1", path: "", op: "exists", value: "" }] }),
     ).toBeNull();
   });
+
+  it("keeps untouched legacy filter paths when editing other fields, but rejects submitting them", () => {
+    const draft = scheduleDraftForTask({
+      schedule: {
+        type: "webhook",
+        signature: null,
+        filters: [{ path: "body.action.", op: "exists" }],
+      },
+    });
+    expect(scheduleFromDraft(draft)).not.toHaveProperty("filters");
+    expect(scheduleFromDraft(draft, true)).toBeNull();
+    expect(
+      scheduleFromDraft({
+        ...draft,
+        filters: [...draft.filters, { id: "f2", path: "body.repo", op: "exists", value: "" }],
+      }),
+    ).toBeNull();
+    expect(scheduleFromDraft({ ...draft, filters: [] })).toMatchObject({ filters: [] });
+  });
 });
 
 describe("scheduleFromDraft", () => {
