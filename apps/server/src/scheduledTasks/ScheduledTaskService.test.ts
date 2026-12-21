@@ -310,7 +310,11 @@ it.effect(
     }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
-const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "interval" = "once") =>
+const restartAfterInterruptedRun = (
+  accepted: boolean,
+  schedule: "once" | "interval" = "once",
+  savedNext?: string,
+) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const runAt = "2026-09-09T12:00:00.000Z";
@@ -319,7 +323,7 @@ const restartAfterInterruptedRun = (accepted: boolean, schedule: "once" | "inter
       sql,
       {
         id: "once-interrupted",
-        next: runAt,
+        next: savedNext ?? runAt,
         enabled: 1,
         status: "running",
         scheduleJson:
@@ -396,7 +400,70 @@ it.effect("a restart does not resend an interval run with an accepted receipt", 
     assert.deepEqual(launches, []);
     // The next run stays on the hourly cadence of the slot that was due.
     assert.equal(row?.next_run_at, "2026-09-09T13:00:00.000Z");
+
+    // Editing the interval while dispatch is in flight saves a new, future slot.
+    const saved = "2026-09-09T13:00:30.000Z";
+    const edited = yield* restartAfterInterruptedRun(true, "interval", saved);
+    assert.deepEqual(edited.launches, []);
+    assert.equal(edited.row?.next_run_at, saved);
   }),
+);
+
+it.effect("a server stop before a one-time run is dispatched still sends it after restart", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const runAt = "2026-09-09T12:00:00.000Z";
+    yield* insertRow(
+      sql,
+      {
+        id: "once-stopped",
+        next: runAt,
+        enabled: 1,
+        status: "never",
+        scheduleJson: `{"type":"once","runAt":"${runAt}"}`,
+      },
+      runAt,
+    );
+    yield* TestClock.setTime(Date.parse(runAt));
+    const dispatching = yield* Deferred.make<void>();
+    // Closing the layer is what SIGTERM does to the server.
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          makeScheduledTaskServiceLayer({
+            sql,
+            decorateLaunch: (real) => ({
+              ...real,
+              launch: () =>
+                Deferred.succeed(dispatching, undefined).pipe(Effect.andThen(Effect.never)),
+            }),
+          }),
+        );
+        yield* TestClock.adjust("6 seconds");
+        yield* Deferred.await(dispatching);
+      }),
+    );
+
+    const launches = yield* Ref.make<ReadonlyArray<string>>([]);
+    yield* Effect.scoped(
+      Effect.gen(function* () {
+        yield* Layer.build(
+          makeScheduledTaskServiceLayer({
+            sql,
+            decorateLaunch: (real) => ({
+              ...real,
+              launch: (input) =>
+                Ref.update(launches, (all) => [...all, input.initialMessage?.text ?? ""]).pipe(
+                  Effect.as(makeStubLaunchResult(ThreadId.make("thread:once-stopped"), input)),
+                ),
+            }),
+          }),
+        );
+        yield* TestClock.adjust("6 seconds");
+      }),
+    );
+    assert.deepEqual(yield* Ref.get(launches), ["Run task"]);
+  }).pipe(Effect.provide(SqlitePersistence.layerMemory)),
 );
 
 const restartAfterInterruptedFixedTimeRun = (options: {
