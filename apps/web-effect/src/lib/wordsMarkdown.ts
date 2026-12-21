@@ -1,3 +1,4 @@
+import { githubHeadingSlug, splitMarkdownBlocks } from "@t3tools/shared/markdownStreamBlocks";
 import { Command, Component, Mount, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { changeRequestReferenceAutolinker } from "@t3tools/client-runtime/pull-request-references";
@@ -97,10 +98,8 @@ import { collectFindRuns } from "./findRuns.ts";
 import { drawAlerts } from "./markdown/alerts.ts";
 import { preserveBareAnchorPlaceholders } from "./markdown/bareAnchors.ts";
 import { drawMath } from "./markdown/math.ts";
-import { splitMarkdownBlocks } from "./markdown/streamBlocks.ts";
 import {
   assignHeadingIds,
-  githubHeadingSlug,
   headingSlugText,
   listenForFragmentLinks,
   renderedMarkdownFragmentId,

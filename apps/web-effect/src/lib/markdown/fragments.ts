@@ -1,6 +1,8 @@
 // apps/web's markdownFragments: headings carry GitHub's ids, and a `#heading` link scrolls to its
 // heading without touching the URL.
 
+import { githubHeadingSlug } from "@t3tools/shared/markdownStreamBlocks";
+
 export const SANITIZED_FRAGMENT_PREFIX = "user-content-";
 
 export function decodeMarkdownFragmentId(href: string): string {
@@ -27,15 +29,6 @@ export function legacyMarkdownFragmentId(id: string): string {
  */
 export function renderedMarkdownFragmentId(id: string): string {
   return id.startsWith(SANITIZED_FRAGMENT_PREFIX) ? id.slice(SANITIZED_FRAGMENT_PREFIX.length) : id;
-}
-
-// GitHub keeps Ruby's \p{Word} (UTS #18 \w), spaces and hyphens.
-export function githubHeadingSlug(text: string): string {
-  return text
-    .trim()
-    .toLowerCase()
-    .replace(/[^\p{Alphabetic}\p{M}\p{Nd}\p{Pc}\p{Join_Control} -]/gu, "")
-    .replace(/ /g, "-");
 }
 
 /**
