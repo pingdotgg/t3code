@@ -933,60 +933,32 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
     }),
   );
 
-  const seedFalcons = Effect.fn(function* (project: ProjectId) {
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* createProject(project);
-    const id = (name: string) => ThreadId.make(`thread:falcon-${name}`);
-    yield* Effect.forEach(
-      [
-        ...Array.from({ length: 12 }, (_, index) =>
-          thread(id(`fix-${index}`), project, {
-            title: `Fix auth falcon ${index % 3}`,
-            settledAt: at(10),
-            ...(index % 4 === 0 ? { createdBy: "agent" as const } : {}),
-          }),
-        ),
-        message(id("fix-1"), "falcon-1", "user", "fix it", { minute: 4 }),
-        message(id("fix-4"), "falcon-4", "user", "fix it", { minute: 2 }),
-        thread(id("other"), project, { title: "Falcon feathers", settledAt: at(10) }),
-      ],
-      projections.apply,
-      { discard: true },
-    );
-    return id;
-  });
-
-  it.effect("reads older settled candidates once while typing against an unchanged database", () =>
-    Effect.gen(function* () {
-      const search = yield* ThreadSearch.ThreadSearch;
-      const project = ProjectId.make("project:falcon-typing");
-      const id = yield* seedFalcons(project);
-      const before = DateTime.formatIso(at(30));
-      const traced = traceSqlRouting();
-      // Typing in one project, then again across every project: each scope reads once.
-      for (const scope of [{ projectIds: [project] }, {}]) {
-        for (const query of ["f", "fi", "fix", "fix ", "fix a", "fix auth", "falcon 1"]) {
-          const input = { query, before, messageThreadIds: [id("other")], ...scope };
-          const typed = yield* traced.trace(search.searchOlderSettled(input));
-          const fresh = yield* (yield* ThreadSearch.make).searchOlderSettled(input);
-          assert.deepEqual(typed, fresh, `typed and fresh results differ for "${query}"`);
-        }
-      }
-      const extracts = traced.queries.filter(({ query }) =>
-        /json_extract\(\s*threads\.payload_json,\s*'\$\.title'/.test(query),
-      ).length;
-      assert.equal(extracts, 2, "re-extracted older settled candidates for an unchanged database");
-    }),
-  );
-
-  it.effect("reused candidates rank as a fresh read and follow every change", () =>
+  it.effect("reads older settled candidates once while typing and follows every change", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const search = yield* ThreadSearch.ThreadSearch;
       const sql = yield* SqlClient.SqlClient;
-      const project = ProjectId.make("project:falcon-parity");
-      const id = yield* seedFalcons(project);
+      const project = ProjectId.make("project:falcon");
+      yield* createProject(project);
+      const id = (name: string) => ThreadId.make(`thread:falcon-${name}`);
+      yield* Effect.forEach(
+        [
+          ...Array.from({ length: 12 }, (_, index) =>
+            thread(id(`fix-${index}`), project, {
+              title: `Fix auth falcon ${index % 3}`,
+              settledAt: at(10),
+              ...(index % 4 === 0 ? { createdBy: "agent" as const } : {}),
+            }),
+          ),
+          message(id("fix-1"), "falcon-1", "user", "fix it", { minute: 4 }),
+          message(id("fix-4"), "falcon-4", "user", "fix it", { minute: 2 }),
+          thread(id("other"), project, { title: "Falcon feathers", settledAt: at(10) }),
+        ],
+        projections.apply,
+        { discard: true },
+      );
       const before = DateTime.formatIso(at(30));
+      const traced = traceSqlRouting();
       const run = (
         query: string,
         options: {
@@ -997,11 +969,21 @@ it.layer(layerTest)("ThreadSearch.searchOlderSettled", (it) => {
       ) =>
         Effect.gen(function* () {
           const input = { query, before, messageThreadIds: [id("other")], ...options };
-          const warm = yield* search.searchOlderSettled(input);
+          const warm = yield* traced.trace(search.searchOlderSettled(input));
           const fresh = yield* (yield* ThreadSearch.make).searchOlderSettled(input);
           assert.deepEqual(warm, fresh, `warm and fresh results differ for "${query}"`);
           return warm;
         });
+      // Typing in one project, then across every project: each scope reads its candidates once.
+      for (const scope of [{ projectIds: [project] }, {}]) {
+        for (const query of ["f", "fi", "fix", "fix ", "fix a", "fix auth", "falcon 1"]) {
+          yield* run(query, scope);
+        }
+      }
+      const extracts = traced.queries.filter(({ query }) =>
+        /json_extract\(\s*threads\.payload_json,\s*'\$\.title'/.test(query),
+      ).length;
+      assert.equal(extracts, 2, "re-extracted older settled candidates for an unchanged database");
       assert.include(yield* run("fix auth", { projectIds: [project] }), id("fix-1"));
       // Scope (an empty one too), label and cut each read their own candidates.
       assert.deepEqual(yield* run("falcon", { projectIds: [] }), []);
