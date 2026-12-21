@@ -1,3 +1,4 @@
+import { ProviderInstanceId } from "@t3tools/contracts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
@@ -68,7 +69,7 @@ it.effect(
 );
 
 it.effect(
-  "a provider page shows the server's latest status check, and a link naming an instance opens it",
+  "a provider page shows the server's latest status check, and a link opens an installable instance naming its machine",
   () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
@@ -81,11 +82,19 @@ it.effect(
           ),
         )
         .toExist();
+      // Not installed, it names the machine that would run it, in that name's direction.
+      yield* play.expect(Locator.text("Device that runs this provider.")).toExist();
+      yield* play
+        .expect(
+          Locator.and(Locator.attr("dir", "rtl"), Locator.text("جهاز المختبر", { exact: true })),
+        )
+        .toHaveCount(3);
     }).pipe(
       Effect.provide(
         providersApp(
           `/settings/providers?environmentId=${PRIMARY_ENVIRONMENT_ID}&instanceId=claudeAgent`,
           {
+            label: "جهاز المختبر",
             serverConfig: {
               providers: [
                 provider({
@@ -97,11 +106,155 @@ it.effect(
                   message: "Codex CLI went missing.",
                   models: [],
                 }),
-                claude,
+                provider({
+                  instanceId: "claudeAgent",
+                  displayName: "Claude",
+                  installed: false,
+                  setup: { canAuthenticate: false, canInstall: true },
+                }),
               ],
             },
           },
         ),
+      ),
+    ),
+);
+
+it.effect(
+  "a provider saves a variable and a custom model, refusing a built-in or an option without an id, and favorites a model",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const host = (yield* PlayServers).primary.host;
+      const instance = () =>
+        host.serverConfig.settings.providerInstances[ProviderInstanceId.make("codex")];
+      yield* play.click(HtmlLocator.role("button", { name: "Add variable" }));
+      yield* play.type(HtmlLocator.label("Environment variable name 1"), "OPENAI_BASE_URL");
+      yield* play.type(
+        HtmlLocator.label("Environment variable value 1"),
+        "https://proxy.example.com",
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Save variable" }));
+      yield* play
+        .expect(HtmlLocator.label("Environment variable name 1"))
+        .toHaveValue("OPENAI_BASE_URL");
+      assert.strictEqual(instance()?.environment?.[0]?.name, "OPENAI_BASE_URL");
+
+      const add = Locator.inside(
+        HtmlLocator.role("group", { name: "Add custom model" }),
+        HtmlLocator.role("button", { name: "Add" }),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Add custom model" }));
+      yield* play.type(HtmlLocator.label("Model ID"), "gpt-5");
+      yield* play.click(add);
+      yield* play.expect(Locator.text("That model is already built in.")).toExist();
+      yield* play.expect(HtmlLocator.label("Model ID")).toHaveAttribute("aria-invalid", "true");
+      yield* play.type(HtmlLocator.label("Model ID"), "gpt-5-experimental");
+      yield* play.expect(Locator.text("That model is already built in.")).toBeAbsent();
+      yield* play.click(add);
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Remove gpt-5-experimental" }))
+        .toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Edit gpt-5-experimental" }));
+      yield* play.type(
+        Locator.attr("id", "custom-model-name-gpt-5-experimental"),
+        "GPT Experimental",
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Custom option" }));
+      yield* play.click(Locator.text("Save"));
+      yield* play.expect(Locator.text("Option 1 needs an id.")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Remove option 1" }));
+      yield* play.click(Locator.text("Save"));
+      yield* play.expect(Locator.text("GPT Experimental")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Add GPT-5 to favorites" }));
+      yield* play
+        .expect(HtmlLocator.role("button", { name: "Remove GPT-5 from favorites" }))
+        .toExist();
+    }).pipe(Effect.provide(providersApp("/settings/providers"))),
+);
+
+it.effect(
+  "a provider updates, signs in through a terminal, adds a usage hub and an HTTP source (#51636)",
+  () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.click(HtmlLocator.role("button", { name: "Update now" }));
+      yield* play.expect(Locator.text("v0.51.0")).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Select Claude" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Sign in" }));
+      yield* play.expect(Locator.text("Complete sign-in in the terminal below.")).toExist();
+      yield* play.expect(HtmlLocator.label("Provider sign-in terminal")).toExist();
+      assert.deepStrictEqual(
+        (yield* PlayServers).primary.providerAuth.starts.map(({ instanceId }) => instanceId),
+        ["claudeAgent"],
+      );
+
+      yield* play.click(HtmlLocator.role("button", { name: "Add hub" }));
+      yield* play.type(HtmlLocator.label("Hub URL"), "https://hub.example.com");
+      yield* play.type(HtmlLocator.label("Management key"), "secret");
+      yield* play.click(
+        Locator.inside(Locator.attr("data-slot", "dialog-footer"), Locator.text("Add hub")),
+      );
+      yield* play.expect(Locator.text("https://hub.example.com")).toExist();
+
+      // Browsers without URL.parse still take the address.
+      yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const parse = URL.parse;
+          Reflect.deleteProperty(URL, "parse");
+          return parse;
+        }),
+        (parse) => Effect.sync(() => Object.assign(URL, { parse })),
+      );
+      yield* play.click(HtmlLocator.role("button", { name: "Add HTTP source" }));
+      yield* play.type(HtmlLocator.label("Endpoint URL"), "https://quota.example.com");
+      yield* play
+        .expect(
+          Locator.inside(
+            Locator.attr("data-slot", "dialog-footer"),
+            HtmlLocator.role("button", { name: "Add source" }),
+          ),
+        )
+        .toBeDisabled(false);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        providersApp("/settings/providers", {
+          providerAuth: {
+            interactions: {
+              claudeAgent: {
+                type: "terminal",
+                id: "claude-login",
+                output: "Opening the sign-in page…",
+              },
+            },
+          },
+          serverConfig: {
+            providers: [
+              provider({
+                ...CODEX_ENCODED,
+                version: "0.50.0",
+                versionAdvisory: {
+                  status: "behind_latest",
+                  currentVersion: "0.50.0",
+                  latestVersion: "0.51.0",
+                  updateCommand: "npm install -g @openai/codex@0.51.0",
+                  canUpdate: true,
+                  checkedAt: null,
+                  message: null,
+                },
+              }),
+              provider({
+                instanceId: "claudeAgent",
+                displayName: "Claude",
+                auth: { status: "unauthenticated" },
+                setup: { canAuthenticate: true, canInstall: false },
+              }),
+            ],
+          },
+        }),
       ),
     ),
 );

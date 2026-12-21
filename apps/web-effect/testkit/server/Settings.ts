@@ -56,6 +56,26 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   const providerRefreshes = answer(host, WS_METHODS.serverRefreshProviders, () => ({
     providers: host.serverConfig.providers,
   }));
+  // An update installs the version the provider's advisory names, as the server's updater does.
+  const providerUpdates = answer(host, WS_METHODS.serverUpdateProvider, ({ instanceId }) => {
+    const providers = host.serverConfig.providers.map((provider) => {
+      const latest = provider.versionAdvisory?.latestVersion ?? null;
+      return provider.instanceId !== instanceId || latest === null || !provider.versionAdvisory
+        ? provider
+        : {
+            ...provider,
+            version: latest,
+            versionAdvisory: {
+              ...provider.versionAdvisory,
+              status: "current" as const,
+              currentVersion: latest,
+            },
+          };
+    });
+    host.serverConfig = { ...host.serverConfig, providers };
+    host.pushServerConfig({ version: 1, type: "providerStatuses", payload: { providers } });
+    return { providers };
+  });
   const runtimeModeLimitReads = answer(host, WS_METHODS.serverGetProviderRuntimeModeLimits, () => ({
     limits: options.runtimeModeLimits ?? [],
   }));
@@ -87,6 +107,7 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   return {
     settingsWrites,
     providerRefreshes,
+    providerUpdates,
     runtimeModeLimitReads,
     keybindingWrites,
     /** Later settings writes wait, each until `releaseWrite` lets the oldest one through. */

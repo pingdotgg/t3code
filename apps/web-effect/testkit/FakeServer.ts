@@ -18,6 +18,7 @@ import * as Guests from "./server/Guests.ts";
 import type { RoutedRequest, RouteReply, ServerContext } from "./server/Context.ts";
 import * as Diagnostics from "./server/Diagnostics.ts";
 import * as Issues from "./server/Issues.ts";
+import * as ProviderAuth from "./server/ProviderAuth.ts";
 import * as Projects from "./server/Projects.ts";
 import * as Workflows from "./server/Workflows.ts";
 import * as Previews from "./server/Previews.ts";
@@ -74,6 +75,7 @@ export interface FakeServerOptions {
   readonly projects?: Projects.ProjectsOptions;
   readonly access?: Access.AccessOptions;
   readonly tools?: Tools.ToolsOptions;
+  readonly providerAuth?: ProviderAuth.ProviderAuthOptions;
   readonly diagnostics?: Diagnostics.DiagnosticsOptions;
   readonly connections?: Connections.ConnectionsOptions;
   readonly previews?: Previews.PreviewsOptions;
@@ -209,6 +211,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     projects: Projects.install(ctx, shell, options.projects),
     access: Access.install(ctx, options.access),
     tools: Tools.install(ctx, options.tools),
+    providerAuth: ProviderAuth.install(ctx, options.providerAuth),
     connections: Connections.install(ctx, options.connections),
     previews: Previews.install(ctx, options.previews),
     guests: Guests.install(ctx, shell, threads),
