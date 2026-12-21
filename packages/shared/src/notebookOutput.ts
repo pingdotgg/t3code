@@ -75,33 +75,18 @@ function dropCanceledEscapes(text: string): string {
   }
 }
 
-const SIMPLE_SGR_FALLBACK = /[\b\u0080-\u009f]/u;
-
-function hasOnlySimpleSgrEscapes(text: string): boolean {
-  if (SIMPLE_SGR_FALLBACK.test(text)) return false;
-  for (let at = text.indexOf("\u001b"); at !== -1; at = text.indexOf("\u001b", at)) {
-    if (text.charCodeAt(++at) !== 0x5b) return false;
-    let code = text.charCodeAt(++at);
-    while ((code >= 0x30 && code <= 0x39) || code === 0x3b) {
-      code = text.charCodeAt(++at);
-    }
-    if (code !== 0x6d) return false;
-    at += 1;
-  }
-  return true;
-}
+// Anything but colors and styles (SGR). Every cleanup below leaves text without these unchanged.
+const COMPLEX_CONTROL = /[\b\u0080-\u009f]|\u001b(?!\[[\d;]*m)/u;
 
 const stripEscStrings = (text: string) =>
   dropCanceledEscapes(replaceEscStrings(text, (before) => beforeCanceledEscapes(before, true)));
 
 // Drops control strings and unfinished escapes canceled by a later ESC.
 export const notebookStripEscStrings = (text: string) =>
-  hasOnlySimpleSgrEscapes(text) ? text : stripEscStrings(text);
+  COMPLEX_CONTROL.test(text) ? stripEscStrings(text) : text;
 
 export const notebookPlainText = (text: string) =>
-  terminalOutputPlainText(
-    hasOnlySimpleSgrEscapes(text) ? text : stripEscStrings(stripSavedOsc(text)),
-  );
+  terminalOutputPlainText(COMPLEX_CONTROL.test(text) ? stripEscStrings(stripSavedOsc(text)) : text);
 
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;
@@ -118,7 +103,7 @@ export function notebookStreamText(
   text: string,
   stripControls: (text: string) => string = terminalOutputPlainText,
 ): string {
-  if (hasOnlySimpleSgrEscapes(text)) return terminalOutputCollapseRedraws(stripControls(text));
+  if (!COMPLEX_CONTROL.test(text)) return terminalOutputCollapseRedraws(stripControls(text));
   // A payload that spans lines joins its first row, where replay hides it like any other.
   text = replaceEscStrings(
     stripSavedOsc(text),
