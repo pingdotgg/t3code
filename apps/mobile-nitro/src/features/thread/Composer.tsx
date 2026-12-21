@@ -117,6 +117,7 @@ import {
   clearComposerDraft,
   composerDraftContext,
   freshSessionAtom,
+  keepUnsentMessage,
   queuedEditDraftKey,
   readComposerDraft,
   restoreComposerDraft,
@@ -1291,7 +1292,14 @@ export const Composer = memo(function Composer(props: {
       }
       references = uploaded.references;
     }
-    const release = takeDraftAttachments(draftKey, environmentId, sending);
+    const releaseAttachments = takeDraftAttachments(draftKey, environmentId, sending);
+    // Only a message can wait. The outbox keeps a new chat, and a side chat fails at once.
+    const messageSent =
+      props.onSend || sideChat ? () => {} : keepUnsentMessage(draftKey, text, records);
+    const release = () => {
+      messageSent();
+      releaseAttachments();
+    };
     const settle = (failure: string | null, restoreReviewComments?: () => void) => {
       release();
       if (failure === null) {
@@ -1402,6 +1410,7 @@ export const Composer = memo(function Composer(props: {
       ...(freshContext ? { freshContext: true } : {}),
       ...(compactFirst ? { compactFirst: true } : {}),
       modelSelection: picks.selection,
+      onSent: messageSent,
     });
     const failure =
       result === null
