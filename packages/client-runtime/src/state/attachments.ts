@@ -17,6 +17,7 @@ import type { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 
 import { ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import type { IndirectUploadRoute } from "../connection/routes.ts";
 import { translatableDetail } from "../errors/translatable.ts";
 import { isLostTransportCause } from "../rpc/client.ts";
 import { createCheckHttpOriginCommand } from "./connections.ts";
@@ -281,6 +282,32 @@ export function fileAttachmentTooLargeMessage(
             )}`,
           );
   return resolve(msg`'${{ name }}' exceeds the ${{ size }} attachment limit.`);
+}
+
+/** Says how to attach the file when only the route, not the server or the app, refuses its size. */
+export function uploadTooLargeMessage(
+  file: { readonly name: string; readonly sizeBytes: number },
+  maxUploadBytes: number,
+  indirectRoute: IndirectUploadRoute | null,
+  resolve: M = mSource,
+): string {
+  if (
+    indirectRoute === null ||
+    maxUploadBytes !== PROVIDER_SEND_TURN_MAX_FILE_BYTES ||
+    file.sizeBytes > PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES
+  ) {
+    return fileAttachmentTooLargeMessage(file.name, maxUploadBytes, resolve);
+  }
+  const { name } = file;
+  const limit = maxUploadBytes / (1024 * 1024);
+  const directLimit = PROVIDER_SEND_TURN_MAX_DIRECT_FILE_BYTES / (1024 * 1024 * 1024);
+  return indirectRoute === "t3-connect"
+    ? resolve(
+        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit over T3 Connect. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
+      )
+    : resolve(
+        msg`'${{ name }}' exceeds the ${{ limit }} MB attachment limit on this connection. Connect over LAN or Tailscale to attach files up to ${{ directLimit }} GB.`,
+      );
 }
 
 /**
