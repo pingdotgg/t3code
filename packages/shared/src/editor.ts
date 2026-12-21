@@ -73,6 +73,52 @@ const isEditorCommand = Effect.fn("editor.isEditorCommand")(
   Effect.catchCause(() => Effect.succeed(false)),
 );
 
+// macOS ships `/usr/bin/xed` as a shim that only works while an Xcode app is the selected
+// developer directory (Linux Mint's text editor is also `xed`), so launch the app's own xed.
+const resolveSelectedXcodeXed = Effect.fn("editor.resolveSelectedXcodeXed")(
+  function* (env: NodeJS.ProcessEnv) {
+    const xcodeSelect = yield* resolveCommandPath("xcode-select", { env });
+    if (xcodeSelect === null) return Option.none<string>();
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const handle = yield* spawner.spawn(
+      ChildProcess.make(xcodeSelect, ["-p"], {
+        stdin: "ignore",
+        stderr: "ignore",
+        forceKillAfter: "1 second",
+      }),
+    );
+    const [output, exitCode] = yield* Effect.all(
+      [
+        handle.stdout.pipe(
+          Stream.decodeText(),
+          Stream.runFold(
+            () => "",
+            (text, chunk) => text + chunk,
+          ),
+        ),
+        handle.exitCode,
+      ],
+      { concurrency: "unbounded" },
+    );
+    const developerDir = output.trim();
+    if (exitCode !== 0 || !/\.app\/Contents\/Developer\/?$/.test(developerDir)) {
+      return Option.none<string>();
+    }
+    const xed = (yield* Path.Path).join(developerDir, "usr/bin/xed");
+    const exists = yield* (yield* FileSystem.FileSystem)
+      .exists(xed)
+      .pipe(Effect.orElseSucceed(() => false));
+    return exists ? Option.some(xed) : Option.none<string>();
+  },
+  Effect.scoped,
+  (probe) =>
+    Effect.timeoutOrElse(probe, {
+      duration: "2 seconds",
+      orElse: () => Effect.succeed(Option.none<string>()),
+    }),
+  Effect.catchCause(() => Effect.succeed(Option.none<string>())),
+);
+
 // The IDE launcher's `bin` sits beside or in `resources/app`; only Kiro's router needs `ide`.
 const isIdeLauncher = Effect.fn("editor.isIdeLauncher")(function* (command: string) {
   const fs = yield* FileSystem.FileSystem;
@@ -109,6 +155,10 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   if (editor.commands === null) return Option.none();
   const baseArgs = "baseArgs" in editor ? editor.baseArgs : [];
   const platform = yield* HostProcess.Platform;
+  if (editor.id === "xcode") {
+    if (platform !== "darwin") return Option.none();
+    return Option.map(yield* resolveSelectedXcodeXed(env), (command) => ({ command, baseArgs }));
+  }
   // Prefer Zed's macOS bundle because OpenZFS also installs a zed executable.
   const preferBundle = platform === "darwin" && editor.id === "zed";
   const preferZeditor = platform === "linux" && editor.id === "zed";
@@ -117,8 +167,6 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
   // killed probe leaves the archive behind. A launcher in the IDE's install layout is not run.
   const isWsl =
     platform === "linux" && (env.WSL_DISTRO_NAME !== undefined || env.WSL_INTEROP !== undefined);
-  // `xed` is also Linux Mint's text editor, so Xcode is only offered where Xcode's tools exist.
-  if (editor.id === "xcode" && platform !== "darwin") return Option.none();
   if (platform === "win32" && editor.id === "zed") {
     const isStable = (resolved: string) => !isPrereleaseZedPath(resolved);
     let firstCommand: string | undefined;
@@ -143,7 +191,11 @@ export const resolveEditorCommand = Effect.fn("editor.resolveEditorCommand")(fun
         const ide = yield* isIdeLauncher(resolved);
         return Option.some({ command: resolved, baseArgs: ide ? [] : baseArgs });
       }
-      if (platform === "win32" && editor.launchStyle === "line-column") {
+      // Android Studio keeps IntelliJ's launcher layout: studio.bat beside studio64.exe.
+      if (
+        platform === "win32" &&
+        (editor.launchStyle === "line-column" || editor.id === "android-studio")
+      ) {
         const launcher = yield* resolveJetBrainsWindowsLauncher(command, env);
         if (launcher !== null) return Option.some({ command: launcher, baseArgs });
         continue;

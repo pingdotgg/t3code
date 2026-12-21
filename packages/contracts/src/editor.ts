@@ -145,15 +145,15 @@ export const EDITORS = [
     launchStyle: "line-column",
     jetbrainsProductCode: "WS",
   },
+  { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
+  // Below file-manager so they are never chosen as the default editor while a file manager exists.
   {
     id: "android-studio",
     label: "Android Studio",
-    // Windows ships its launcher as studio64.exe; commands[0] stays the macOS bundle name.
-    commands: ["studio", "studio64"],
+    commands: ["studio"],
     launchStyle: "direct-path",
   },
   { id: "xcode", label: "Xcode", commands: ["xed"], launchStyle: "direct-path" },
-  { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 

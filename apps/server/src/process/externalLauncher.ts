@@ -145,7 +145,7 @@ function parseTargetPathAndPosition(target: string): Option.Option<TargetPathAnd
   });
 }
 
-// Without a position, `a.js:12` is a diagnostic suffix unless that literal path exists.
+// Without a position, `a.js:12` is a diagnostic suffix unless that literal name exists.
 const stripDiagnosticSuffix = Effect.fn("externalLauncher.stripDiagnosticSuffix")(function* (
   target: string,
 ) {
@@ -181,8 +181,7 @@ function resolveCommandEditorArgs(
 
   switch (editor.launchStyle) {
     case "direct-path":
-      // Only Zed reads `path:line:col`; other direct-path editors get the target with any suffix already resolved.
-      return [editor.id === "zed" ? positionedTarget : target];
+      return [positionedTarget];
     case "goto":
       // An existing folder wins over a position: `build:2026` is a legal folder name.
       // Without a window flag, VS Code's window settings may replace the user's last active window.
@@ -604,10 +603,10 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
         Effect.map((info) => info.type === "Directory"),
         Effect.orElseSucceed(() => false),
       ));
+    // Only Zed reads `path:line:col`; other direct-path editors get the bare path.
+    const barePath = editorDef.launchStyle === "direct-path" && editorDef.id !== "zed";
     const commandTarget =
-      editorDef.launchStyle === "direct-path" && editorDef.id !== "zed" && position === undefined
-        ? yield* stripDiagnosticSuffix(target)
-        : target;
+      barePath && position === undefined ? yield* stripDiagnosticSuffix(target) : target;
     return {
       editor: editorDef.id,
       target: input.cwd,
@@ -619,7 +618,7 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
           commandTarget,
           isDirectory,
           input.projectRoot,
-          position,
+          barePath ? {} : position,
         ),
       ],
     };
@@ -634,16 +633,8 @@ const resolveEditorLaunch = Effect.fn("resolveEditorLaunch")(function* (
     return yield* new ExternalLauncherUnsupportedEditorError({ editor: input.editor });
   }
   const hostTarget = yield* toHostDrivePath(target);
-  const parsedTarget =
-    position === undefined ? parseTargetPathAndPosition(hostTarget) : Option.none();
-  // Without a position, `a.js:12` is a diagnostic suffix unless that literal name exists.
   const fileManagerTarget =
-    Option.isSome(parsedTarget) &&
-    !(yield* (yield* FileSystem.FileSystem)
-      .exists(hostTarget)
-      .pipe(Effect.orElseSucceed(() => true)))
-      ? parsedTarget.value.path
-      : hostTarget;
+    position === undefined ? yield* stripDiagnosticSuffix(hostTarget) : hostTarget;
 
   if (input.reveal === true) {
     // Explorer answers /select of a missing path by opening its default folder, not the parent.

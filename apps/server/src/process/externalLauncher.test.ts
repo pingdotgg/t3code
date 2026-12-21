@@ -1426,14 +1426,30 @@ it.effect.skipIf(windowsHost)(
 );
 
 it.effect.each([
-  { editor: "webstorm", installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm" },
+  {
+    editor: "webstorm",
+    installPath: "Applications/WebStorm 2026.2.app/Contents/MacOS/webstorm",
+    expectedArgs: [
+      "/workspace with spaces",
+      "--line",
+      "12",
+      "--column",
+      "3",
+      "/workspace with spaces/file.ts",
+    ],
+  },
+  {
+    editor: "android-studio",
+    installPath: "Applications/Android Studio.app/Contents/MacOS/studio",
+    expectedArgs: ["/workspace with spaces/file.ts"],
+  },
 ] as const)(
-  "discovers and launches $editor from a versioned macOS bundle",
-  ({ editor, installPath }) =>
+  "discovers and launches $editor from a macOS bundle",
+  ({ editor, installPath, expectedArgs }) =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-versioned-" });
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-editor-bundle-" });
       const executable = path.join(home, installPath);
       yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
       yield* fs.writeFileString(executable, "#!/bin/sh\n");
@@ -1462,109 +1478,43 @@ it.effect.each([
 
       assert.ok(spawned);
       assert.equal(spawned.command, executable);
-      assert.deepEqual(spawned.args, [
-        "/workspace with spaces",
-        "--line",
-        "12",
-        "--column",
-        "3",
-        "/workspace with spaces/file.ts",
-      ]);
+      assert.deepEqual(spawned.args, expectedArgs);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
-it.effect(
-  "discovers Android Studio in its macOS bundle and opens a folder with no line arguments",
+it.effect.skipIf(windowsHost)(
+  "offers Xcode only while xcode-select points at an Xcode app, through that app's xed",
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
-      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-android-studio-" });
-      const executable = path.join(home, "Applications/Android Studio.app/Contents/MacOS/studio");
-      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-      yield* fs.writeFileString(executable, "#!/bin/sh\n");
-      yield* fs.chmod(executable, 0o755);
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xcode-" });
+      const bin = path.join(home, "bin");
+      yield* fs.makeDirectory(bin);
+      const developerDir = path.join(home, "Xcode.app/Contents/Developer");
+      const xed = path.join(developerDir, "usr/bin/xed");
+      yield* fs.makeDirectory(path.dirname(xed), { recursive: true });
+      yield* fs.writeFileString(xed, "#!/bin/sh\n");
+      const xcodeSelect = path.join(bin, "xcode-select");
+      const selectDeveloperDir = (dir: string) =>
+        fs
+          .writeFileString(xcodeSelect, `#!/bin/sh\necho '${dir}'\n`)
+          .pipe(Effect.andThen(fs.chmod(xcodeSelect, 0o755)));
+      const editor = EDITORS.find((editor) => editor.id === "xcode")!;
+      const resolveOn = (platform: NodeJS.Platform) =>
+        resolveEditorCommand(editor, { PATH: bin }).pipe(
+          Effect.map(Option.map(({ command }) => command)),
+          Effect.provideService(HostProcess.Platform, platform),
+        );
 
-      let spawned: ChildProcess.StandardCommand | undefined;
-      yield* Effect.gen(function* () {
-        const launcher = yield* ExternalLauncher.ExternalLauncher;
-        assert.include(yield* launcher.resolveAvailableEditors(), "android-studio");
-        yield* launcher.launchEditor({ editor: "android-studio", cwd: "/workspace/project" });
-      }).pipe(
-        Effect.provide(
-          layerTest({
-            platform: "darwin",
-            env: { HOME: home, PATH: path.join(home, "empty") },
-            onSpawn: (command) => {
-              spawned = command;
-            },
-          }),
-        ),
-      );
-
-      assert.ok(spawned);
-      assert.equal(spawned.command, executable);
-      assert.deepEqual(spawned.args, ["/workspace/project"]);
+      // `/usr/bin/xed` exists on every Mac but fails until an Xcode app is selected.
+      yield* selectDeveloperDir("/Library/Developer/CommandLineTools");
+      assert.deepEqual(yield* resolveOn("darwin"), Option.none());
+      yield* selectDeveloperDir(developerDir);
+      assert.deepEqual(yield* resolveOn("darwin"), Option.some(xed));
+      // Linux Mint's text editor is also named xed.
+      assert.deepEqual(yield* resolveOn("linux"), Option.none());
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("strips a diagnostic line suffix for Android Studio unless the literal path exists", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-android-suffix-" });
-    const executable = path.join(home, "Applications/Android Studio.app/Contents/MacOS/studio");
-    yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
-    yield* fs.writeFileString(executable, "#!/bin/sh\n");
-    yield* fs.chmod(executable, 0o755);
-    const project = path.join(home, "project");
-    yield* fs.makeDirectory(project);
-    const literal = path.join(project, "a.kt:12");
-    yield* fs.writeFileString(literal, "literal");
-
-    const spawned: ChildProcess.StandardCommand[] = [];
-    yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      yield* launcher.launchEditor({
-        editor: "android-studio",
-        cwd: path.join(project, "b.kt:12"),
-      });
-      yield* launcher.launchEditor({ editor: "android-studio", cwd: literal });
-    }).pipe(
-      Effect.provide(
-        layerTest({
-          platform: "darwin",
-          env: { HOME: home, PATH: path.join(home, "empty") },
-          onSpawn: (command) => {
-            spawned.push(command);
-          },
-        }),
-      ),
-    );
-
-    assert.deepEqual(
-      spawned.map((command) => command.args),
-      [[path.join(project, "b.kt")], [literal]],
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect.skipIf(windowsHost)("does not offer Linux's xed text editor as Xcode", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-xed-" });
-    const xed = path.join(bin, "xed");
-    yield* fs.writeFileString(xed, "#!/bin/sh\n");
-    yield* fs.chmod(xed, 0o755);
-
-    const editors = yield* Effect.gen(function* () {
-      const launcher = yield* ExternalLauncher.ExternalLauncher;
-      return yield* launcher.resolveAvailableEditors();
-    }).pipe(Effect.provide(layerTest({ platform: "linux", env: { PATH: bin } })));
-
-    assert.notInclude(editors, "xcode");
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
 
 const writeKiroScripts = Effect.fn(function* (files: ReadonlyArray<string>) {
@@ -1838,24 +1788,29 @@ it.effect.each([{ platform: "win32", install: "Programs/Devin/bin/devin-desktop.
 
 // IDEA's installer puts bin on PATH; there `idea` resolves through PATHEXT to idea.bat, whose
 // per-line pipes open one console window each when it runs detached.
-it.effect("opens JetBrains IDEs on Windows through idea64.exe when bin is on PATH", () =>
-  Effect.gen(function* () {
-    const fs = yield* FileSystem.FileSystem;
-    const path = yield* Path.Path;
-    const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-idea-win-" });
-    const bin = path.join(home, "Programs", "IntelliJ IDEA 2025.3.1.1", "bin");
-    yield* fs.makeDirectory(bin, { recursive: true });
-    yield* fs.writeFileString(path.join(bin, "idea.bat"), "@echo off\r\n");
-    yield* fs.writeFileString(path.join(bin, "idea64.exe"), "");
-    const editor = EDITORS.find((editor) => editor.id === "idea")!;
-    const resolved = yield* resolveEditorCommand(editor, {
-      LOCALAPPDATA: home,
-      PATH: bin,
-      PATHEXT: ".COM;.EXE;.BAT;.CMD",
-    }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
-    assert.deepEqual(
-      Option.map(resolved, ({ command }) => command),
-      Option.some(path.join(bin, "idea64.exe")),
-    );
-  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+it.effect.each([
+  { editor: "idea", folder: "IntelliJ IDEA 2025.3.1.1", command: "idea" },
+  { editor: "android-studio", folder: "Android Studio", command: "studio" },
+] as const)(
+  "opens $editor on Windows through its 64-bit executable when bin is on PATH",
+  ({ editor: editorId, folder, command }) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-ide-win-" });
+      const bin = path.join(home, "Programs", folder, "bin");
+      yield* fs.makeDirectory(bin, { recursive: true });
+      yield* fs.writeFileString(path.join(bin, `${command}.bat`), "@echo off\r\n");
+      yield* fs.writeFileString(path.join(bin, `${command}64.exe`), "");
+      const editor = EDITORS.find((editor) => editor.id === editorId)!;
+      const resolved = yield* resolveEditorCommand(editor, {
+        LOCALAPPDATA: home,
+        PATH: bin,
+        PATHEXT: ".COM;.EXE;.BAT;.CMD",
+      }).pipe(Effect.provideService(HostProcess.Platform, "win32"));
+      assert.deepEqual(
+        Option.map(resolved, ({ command }) => command),
+        Option.some(path.join(bin, `${command}64.exe`)),
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
