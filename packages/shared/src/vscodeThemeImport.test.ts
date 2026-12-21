@@ -280,6 +280,15 @@ describe("VS Code theme import", () => {
         make("Light SOLAR", "light"),
       ]).map((theme) => theme.label),
     ).toEqual(["Solar", "Light SOLAR"]);
+
+    // Variants whose CSS conflicts stay unpaired and keep their positions.
+    expect(
+      pairVsCodeThemes([
+        { ...make("Nord Dark", "dark"), css: ".app { color: red; }" },
+        make("Other", "dark"),
+        { ...make("nord Light", "light"), css: ".app { color: green; }" },
+      ]).map((theme) => theme.label),
+    ).toEqual(["Nord Dark", "Other", "nord Light"]);
   });
 
   it("tells same-named variants apart by their file names", () => {

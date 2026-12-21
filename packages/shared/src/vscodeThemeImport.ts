@@ -538,6 +538,10 @@ export function pairVsCodeThemes(
     groups.set(key, group);
   });
 
+  // A theme carries one stylesheet for both modes, so conflicting CSS stays as two themes.
+  const cssCompatible = (a: ThemeDefinition, b: ThemeDefinition) =>
+    !a.css || !b.css || a.css === b.css;
+
   // Exact spellings pair first; a lone variant then pairs across letter case only when
   // exactly one opposite lone variant folds to the same name.
   const lone = new Map<string, Array<[string, Group]>>();
@@ -550,7 +554,9 @@ export function pairVsCodeThemes(
   for (const entries of lone.values()) {
     const [first, second] = entries;
     if (!first || !second || entries.length !== 2) continue;
-    if (first[1].light.length === second[1].light.length) continue;
+    const [a] = [...first[1].light, ...first[1].dark];
+    const [b] = [...second[1].light, ...second[1].dark];
+    if (!a || !b || a.appearance === b.appearance || !cssCompatible(a, b)) continue;
     first[1].light.push(...second[1].light);
     first[1].dark.push(...second[1].dark);
     groups.delete(second[0]);
@@ -560,13 +566,12 @@ export function pairVsCodeThemes(
   for (const [key, group] of groups) {
     const [light] = group.light;
     const [dark] = group.dark;
-    // A theme carries one stylesheet for both modes, so conflicting CSS stays as two themes.
     if (
       light &&
       dark &&
       group.light.length === 1 &&
       group.dark.length === 1 &&
-      (!light.css || !dark.css || light.css === dark.css)
+      cssCompatible(light, dark)
     ) {
       try {
         const generatedId = themeIdFromName(key);
