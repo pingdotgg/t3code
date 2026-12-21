@@ -3897,7 +3897,7 @@ it.effect("a full server takes back the slot of the longest idle agent tab nobod
       // A session at its own limit couldn't use a freed slot, so nothing closes for it.
       const agentLimit = yield* open("agent-3").pipe(Effect.flip);
       expect(agentLimit).toMatchObject({ reason: "tabLimit" });
-      expect("tabHolders" in agentLimit ? agentLimit.tabHolders : undefined).toBeUndefined();
+      expect(agentLimit).not.toHaveProperty("tabHolders");
       expect(releasedDesktopTabs).toEqual([]);
       // Tabs a desktop window shows keep their slots however long they sit idle.
       for (const tabId of opened) shownDesktopTabs.add(tabId);

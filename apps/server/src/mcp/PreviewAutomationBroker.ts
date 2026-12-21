@@ -170,15 +170,15 @@ const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope)
   `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`;
 
 const isPreviewTabId = Schema.is(PreviewTabId);
-const decodeControlReason = Schema.decodeUnknownOption(PreviewAutomationControlReason);
 const decodeControlDetail = Schema.decodeUnknownOption(
-  Schema.Struct({
-    reason: PreviewAutomationControlReason,
-    tabHolders: Schema.optional(
-      Schema.Array(PreviewAutomationTabHolder).check(Schema.isMaxLength(16)),
-    ),
-    remainingTabHolderThreads: Schema.optional(PositiveInt),
-  }),
+  Schema.Union([
+    PreviewAutomationControlReason,
+    Schema.Struct({
+      reason: PreviewAutomationControlReason,
+      tabHolders: Schema.optional(Schema.Array(PreviewAutomationTabHolder)),
+      remainingTabHolderThreads: Schema.optional(PositiveInt),
+    }),
+  ]),
 );
 
 const readResultTabId = (result: unknown): PreviewTabId | null | undefined => {
@@ -298,18 +298,12 @@ const classifyResponseError = (
       });
     }
     case "PreviewAutomationControlInterruptedError": {
-      const simpleReason = decodeControlReason(error.detail);
-      const structured = Option.isNone(simpleReason)
-        ? decodeControlDetail(error.detail)
-        : Option.none();
-      const reason = Option.isSome(simpleReason)
-        ? simpleReason.value
-        : Option.isSome(structured)
-          ? structured.value.reason
-          : undefined;
+      const detail = Option.getOrUndefined(decodeControlDetail(error.detail));
+      const reason = typeof detail === "string" ? detail : detail?.reason;
+      // Only the server browser counts tabs across threads; ignore holder lists from other clients.
       const holders =
-        context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID && Option.isSome(structured)
-          ? structured.value
+        typeof detail === "object" && context.clientId === SERVER_BROWSER_AUTOMATION_CLIENT_ID
+          ? detail
           : undefined;
       return new PreviewAutomationControlInterruptedError({
         ...context,
