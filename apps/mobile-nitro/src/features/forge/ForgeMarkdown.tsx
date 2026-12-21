@@ -38,6 +38,7 @@ import { useTheme } from "../../ui/theme.ts";
 import type { ImageGalleryItem } from "../files/FilePreviews.tsx";
 import { VideoFilePreview } from "../files/VideoFilePreview.tsx";
 import { Markdown, type MarkdownImage } from "../markdown/Markdown.tsx";
+import { forgeMarkdownWithHtml } from "../markdown/markdownHtml.ts";
 import { useTimelineEmbedWidth } from "../thread/embedWidth.ts";
 import { openThreadPullRequest } from "../thread/git/threadGit.ts";
 import { displaySize } from "../thread/ViewedImages.tsx";
@@ -367,7 +368,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
         return (
           <Markdown
             key={segment.id}
-            text={segment.text}
+            text={forgeMarkdownWithHtml(segment.text)}
             onLinkPress={onLinkPress}
             onTaskListItemPress={props.onTaskListItemPress}
             renderImage={renderImage}
@@ -412,7 +413,7 @@ export const ForgeMarkdown = memo(function ForgeMarkdown(props: {
   if (segments.length === 1 && segments[0]?.kind === "markdown") {
     return (
       <Markdown
-        text={segments[0].text}
+        text={forgeMarkdownWithHtml(segments[0].text)}
         onLinkPress={onLinkPress}
         onTaskListItemPress={props.onTaskListItemPress}
         renderImage={renderImage}

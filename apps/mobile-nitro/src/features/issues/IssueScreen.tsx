@@ -45,6 +45,7 @@ import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { copyText, shareUrl } from "../../ui/uikit.ts";
 import { ForgeChangeRequest, ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
+import { hasVisibleForgeMarkdown } from "../markdown/markdownHtml.ts";
 import { CommentComposer, LabelPills, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
 import { ReactionPills } from "../forge/ReactionPills.tsx";
 import {
@@ -601,7 +602,7 @@ function CommentRow(props: Rows["comment"]) {
             {formatCompactRelativeTime(comment.createdAt, m, props.nowMs)}
           </Text>
         </View>
-        {comment.body.trim() === "" ? null : <ForgeMarkdown text={comment.body} />}
+        {!hasVisibleForgeMarkdown(comment.body) ? null : <ForgeMarkdown text={comment.body} />}
         {comment.reactions !== undefined ? (
           <Reactions
             reactions={comment.reactions}
