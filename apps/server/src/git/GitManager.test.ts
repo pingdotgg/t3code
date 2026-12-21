@@ -1400,6 +1400,68 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect("checks an open branch PR without git until a refresh or another remote", () =>
+    Effect.gen(function* () {
+      const repoDir = yield* makeTempDir("t3code-git-manager-");
+      yield* initRepo(repoDir);
+      const remoteDir = yield* createBareRemote();
+      yield* runGit(repoDir, ["remote", "add", "origin", remoteDir]);
+      yield* runGit(repoDir, ["checkout", "-b", "feature/open"]);
+      yield* runGit(repoDir, ["push", "-u", "origin", "feature/open"]);
+      const pointOriginAt = (owner: string) =>
+        configureVisibleRemoteUrlWithLocalRewrite(
+          repoDir,
+          "origin",
+          `git@github.com:${owner}/web.git`,
+          remoteDir,
+        );
+      yield* pointOriginAt("old");
+      const pullRequest: FakeChangeRequest = {
+        number: 1,
+        title: "Open",
+        url: "https://github.com/old/web/pull/1",
+        baseRefName: "main",
+        headRefName: "feature/open",
+        state: "open",
+        updatedAt: "2026-04-01T15:00:00Z",
+      };
+      const gitCommands: string[] = [];
+      const { manager, providerCalls } = yield* makeManager({
+        gitCommands,
+        providerScenario: { prListOtherwise: [pullRequest] },
+      });
+      const lookup = Effect.fnUntraced(function* (
+        waits: "61 seconds" | "5 minutes",
+        options?: { readonly refresh?: boolean; readonly background?: boolean },
+      ) {
+        yield* TestClock.adjust(waits);
+        const asked = listed(providerCalls).length;
+        gitCommands.length = 0;
+        yield* manager
+          .branchPullRequest({ cwd: repoDir, branch: "feature/open" }, options)
+          .pipe(Effect.provideService(GitVcsDriver.BackgroundGitWork, options?.background ?? true));
+        return { asks: listed(providerCalls).length - asked, git: gitCommands.length };
+      });
+
+      yield* lookup("61 seconds");
+      expect(yield* lookup("61 seconds")).toEqual({ asks: 1, git: 0 });
+      expect(yield* lookup("61 seconds")).toEqual({ asks: 1, git: 0 });
+      // The upstream and the remote URL are read again every 5 minutes, outside the lookup.
+      const outside = yield* lookup("5 minutes");
+      const refreshed = yield* lookup("61 seconds", { refresh: true });
+      expect(refreshed.git).toBeGreaterThan(outside.git);
+      expect((yield* lookup("61 seconds", { background: false })).git).toBeGreaterThan(0);
+      expect(yield* lookup("61 seconds")).toEqual({ asks: 1, git: 0 });
+      yield* pointOriginAt("new");
+      const repointed = yield* lookup("5 minutes");
+      expect(repointed.asks).toBe(1);
+      expect(repointed.git).toBeGreaterThan(outside.git);
+      expect(yield* lookup("5 minutes")).toEqual(outside);
+      expect(yield* lookup("5 minutes")).toEqual(outside);
+      expect((yield* lookup("5 minutes")).git).toBeGreaterThan(outside.git);
+    }),
+  );
+
   function makeRepointedLookup(
     prListGate?: FakeProviderScenario["prListGate"],
     defaultBranchRead?: Deferred.Deferred<void>,

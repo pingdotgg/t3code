@@ -4,6 +4,7 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -548,10 +549,19 @@ const HEAD_LOOKUPS_PER_DOCUMENT = 50;
 /** Git reads stagger background lookups by ~300ms; gather batches before spending quota. */
 const HEAD_LOOKUP_BATCH_WINDOW = "50 millis";
 const BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW = "500 millis";
+/** A recheck skips its Git reads, so it waits for the lookups of its sweep that still read. */
+const RECHECK_BATCH_WINDOW = "2 seconds";
+/** Set by the lookup that opens a batch. */
+const BatchWindow = Context.Reference<Duration.Input>(
+  "@t3tools/source-control-github/server/GitHubSourceControlProvider/BatchWindow",
+  { defaultValue: () => BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW },
+);
 /** For heads matching 100 PRs each, 50 lookups approached GitHub's ~10s limit; 25 took ~7s. */
 const BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT = 25;
 const HEAD_LOOKUP_MAX_RESPONSE_BYTES = 16_000_000;
 const OWNER_HEAD_SCAN_LIMIT = 100;
+// As many checkouts as GitManager keeps lookups for.
+const LISTED_REPOSITORIES_CAPACITY = 2_048;
 
 function trimmed(value: string): string | null {
   const text = value.trim();
@@ -700,9 +710,10 @@ export const make = Effect.gen(function* () {
   );
   const backgroundHeadResolver = headResolver.pipe(
     RequestResolver.batchN(BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT),
-    RequestResolver.setDelay(BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW),
+    RequestResolver.setDelayEffect(Effect.flatMap(BatchWindow, Effect.sleep)),
   );
 
+  const listedRepositories = new Map<string, GitHubRepositoryLocator>();
   const listByHead = Effect.fn("GitHubSourceControlProvider.listByHead")(function* (input: {
     readonly cwd: string;
     readonly headSelector: string;
@@ -711,9 +722,15 @@ export const make = Effect.gen(function* () {
     readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
     readonly host?: string | undefined;
     readonly repository?: string | undefined;
+    readonly recheck?: boolean | undefined;
     readonly allowReserve: boolean;
   }) {
-    const base = yield* resolveRepository(input);
+    const checkout = [input.host, input.context?.remoteUrl, input.cwd].join("\0");
+    const base =
+      (input.recheck ? listedRepositories.get(checkout) : undefined) ??
+      (yield* resolveRepository(input));
+    if (listedRepositories.size >= LISTED_REPOSITORIES_CAPACITY) listedRepositories.clear();
+    listedRepositories.set(checkout, base);
     const locator =
       input.repository === undefined
         ? base
@@ -1228,8 +1245,13 @@ export const make = Effect.gen(function* () {
               host: contextHost(input.context),
               context: input.context,
               repository: input.repository,
+              recheck: input.recheck,
               allowReserve,
             }),
+          ),
+          Effect.provideService(
+            BatchWindow,
+            input.recheck ? RECHECK_BATCH_WINDOW : BACKGROUND_HEAD_LOOKUP_BATCH_WINDOW,
           ),
           Effect.map((records) => records.map(toChangeRequest)),
           Effect.mapError(

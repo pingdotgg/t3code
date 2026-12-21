@@ -437,6 +437,37 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
     }).pipe(Effect.provide(layer));
   });
 
+  it.effect(
+    "a recheck skips the remotes and shares a request with a lookup that still reads",
+    () => {
+      let origin = "git@github.com:acme/web.git";
+      const { layer, graphqlCalls } = harness({
+        get remotes() {
+          return remotesOutput(["origin", origin]);
+        },
+        graphql: ({ head }) => ({ pullRequests: { nodes: [node(1, String(head))] } }),
+      });
+      return Effect.gen(function* () {
+        const gh = yield* GitHubSourceControlProvider.make;
+        const list = (headSelector: string, recheck: boolean) =>
+          gh
+            .listChangeRequests({ cwd: "/repo", headSelector, state: "open", recheck })
+            .pipe(Effect.forkChild);
+        yield* list("known", false);
+        yield* TestClock.adjust("500 millis");
+        origin = "git@github.com:other/web.git";
+        yield* list("known", true);
+        yield* TestClock.adjust("1900 millis");
+        yield* list("slow", false);
+        yield* TestClock.adjust("100 millis");
+        assert.deepStrictEqual(
+          graphqlCalls.map(({ lookups }) => lookups.map(({ owner, head }) => `${owner}:${head}`)),
+          [["acme:known"], ["acme:known", "other:slow"]],
+        );
+      }).pipe(Effect.provide(layer));
+    },
+  );
+
   it.effect("maps API failures onto the errors callers handle", () => {
     let signedIn = false;
     const { layer } = harness({

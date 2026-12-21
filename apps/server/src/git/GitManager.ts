@@ -338,6 +338,8 @@ const PR_LOOKUP_FAILURE_BASE_TTL = Duration.seconds(20);
 const PR_LOOKUP_FAILURE_MAX_TTL = Duration.minutes(15);
 const PR_LOOKUP_CACHE_CAPACITY = 2_048;
 const PR_LOOKUP_GIT_STATE_TTL = Duration.minutes(5);
+// How late a change outside T3 can show, like a new remote or another gh default repository.
+const OPEN_PR_LOOKUP_GIT_TTL = Duration.minutes(15);
 // Turn end looks up the PR ~0.5 s after local status; older reads are read again.
 const LOCAL_STATUS_GIT_READS_HANDOFF_TTL = Duration.seconds(5);
 const SETTLED_PR_LOOKUP_RECHECK_INTERVAL = Duration.minutes(15);
@@ -1793,6 +1795,29 @@ export const make = Effect.gen(function* () {
         ? Effect.void
         : PubSub.publish(pullRequestStateChanges, key);
     });
+  // What a lookup that found an open pull request read from Git, so the next ones ask only the
+  // host. The key holds the upstream and the epoch; a refresh or another remote URL drops it.
+  interface OpenPrLookup {
+    readonly readAtMs: number;
+    readonly headContext: BranchHeadContext;
+    readonly provider: SourceControlProvider.SourceControlProvider["Service"];
+  }
+  const openPrLookups = new Map<string, OpenPrLookup>();
+  const takeOpenPrLookup = (key: string, nowMs: number) => {
+    const lookup = openPrLookups.get(key);
+    openPrLookups.delete(key);
+    return lookup !== undefined &&
+      nowMs - lookup.readAtMs < Duration.toMillis(OPEN_PR_LOOKUP_GIT_TTL)
+      ? lookup
+      : undefined;
+  };
+  const rememberOpenPrLookup = (key: string, lookup: OpenPrLookup) => {
+    if (openPrLookups.size >= PR_LOOKUP_CACHE_CAPACITY) {
+      const oldestKey = openPrLookups.keys().next().value;
+      if (oldestKey !== undefined) openPrLookups.delete(oldestKey);
+    }
+    openPrLookups.set(key, lookup);
+  };
   const prLookupCache = yield* Cache.makeWith(
     (key: string) => {
       const [
@@ -1813,11 +1838,19 @@ export const make = Effect.gen(function* () {
       return withActivePrLookupGitReads(
         cwd,
         Effect.gen(function* () {
-          const { headContext, lookup } = yield* resolveLookupHeadContext(cwd, details);
+          const now = yield* Clock.currentTimeMillis;
+          const remembered = takeOpenPrLookup(key, now);
+          // Only background checks skip the reads. Where a person waits, nothing changes.
+          const known = (yield* GitVcsDriver.BackgroundGitWork) ? remembered : undefined;
+          const { headContext, lookup } =
+            known === undefined
+              ? yield* resolveLookupHeadContext(cwd, details)
+              : { headContext: known.headContext, lookup: true };
           if (!lookup) {
             return { latest: null, headContext };
           }
           if (
+            known === undefined &&
             details.localBranchExists &&
             (details.upstreamRef === null || headContext.remoteName === null) &&
             (yield* isUnpublishedBranch(cwd, headContext))
@@ -1828,8 +1861,19 @@ export const make = Effect.gen(function* () {
           if (isActivePrLookupGitReads(shared, cwd)) {
             shared.queriedProvider = true;
           }
-          const latest = yield* findLatestPrForHeadContext(cwd, headContext, details.defaultBranch);
+          const provider =
+            known?.provider ?? (yield* branchChangeRequestProvider(cwd, headContext.remoteName));
+          const latest = yield* findLatestPrForHeadContext(
+            cwd,
+            headContext,
+            details.defaultBranch,
+            provider,
+            known !== undefined,
+          );
           if (latest !== null) yield* noteLookupState(latest);
+          if (latest?.state === "open") {
+            rememberOpenPrLookup(key, { readAtMs: known?.readAtMs ?? now, headContext, provider });
+          }
           return { latest, headContext };
         }),
       );
@@ -2674,10 +2718,11 @@ export const make = Effect.gen(function* () {
     cwd: string,
     headContext: BranchHeadContext,
     defaultBranch: string | null,
+    provider: SourceControlProvider.SourceControlProvider["Service"],
+    recheck: boolean,
   ) {
     const parsedByNumber = new Map<number, PullRequestInfo>();
 
-    const provider = yield* branchChangeRequestProvider(cwd, headContext.remoteName);
     const probe = headBranchProbe(
       provider,
       headContext.headSelectors,
@@ -2693,6 +2738,7 @@ export const make = Effect.gen(function* () {
         headSelector,
         state: "all",
         limit: probe.limit,
+        recheck,
       });
       const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);
       pageWasFull ||= pullRequests.length >= probe.limit;
@@ -4048,10 +4094,29 @@ export const make = Effect.gen(function* () {
       if (Exit.isSuccess(cached) ? Option.isSome(cached.value) : options.retryFailure === true)
         yield* Cache.invalidate(prLookupCache, cacheKey);
     }
-    let cached = yield* getPrLookup(cacheKey);
+    if (options.freshGitState) {
+      // A lookup that is still running puts back what it took, so it has to end first.
+      yield* Effect.exit(Cache.getOption(prLookupCache, cacheKey));
+      openPrLookups.delete(cacheKey);
+    }
     // Lookup may use a fork instead of the saved upstream; verify the remote actually queried.
     const identityRemoteName = (headContext: BranchHeadContext) =>
       headContext.remoteName ?? remoteName ?? undefined;
+    const hasSameIdentity = (headContext: BranchHeadContext, identity: typeof currentIdentity) =>
+      headContext.headRemoteUrlKey === identity.headRemoteUrlKey &&
+      headContext.targetRemoteUrlKey === identity.targetRemoteUrlKey;
+    const known = openPrLookups.get(cacheKey)?.headContext;
+    if (known !== undefined) {
+      const identity = yield* resolvePrLookupRepositoryIdentity(
+        cacheCwd,
+        branch,
+        identityRemoteName(known),
+        false,
+      );
+      // The host must not be asked about the old repository first.
+      if (!hasSameIdentity(known, identity)) openPrLookups.delete(cacheKey);
+    }
+    let cached = yield* getPrLookup(cacheKey);
     const currentIdentity = yield* resolvePrLookupRepositoryIdentity(
       cacheCwd,
       branch,
@@ -4063,9 +4128,6 @@ export const make = Effect.gen(function* () {
         (headContext.headRemoteUrlKey !== null && identity.headRemoteUrlKey === null) ||
         (headContext.targetRemoteUrlKey !== null && identity.targetRemoteUrlKey === null)
       );
-    const hasSameIdentity = (headContext: BranchHeadContext, identity: typeof currentIdentity) =>
-      headContext.headRemoteUrlKey === identity.headRemoteUrlKey &&
-      headContext.targetRemoteUrlKey === identity.targetRemoteUrlKey;
     if (!canVerifyIdentity(cached.headContext, currentIdentity)) {
       return yield* new GitManagerError({
         operation: "branchPullRequest",
@@ -4074,6 +4136,7 @@ export const make = Effect.gen(function* () {
       });
     }
     if (!hasSameIdentity(cached.headContext, currentIdentity)) {
+      openPrLookups.delete(cacheKey);
       yield* Cache.invalidate(prLookupCache, cacheKey);
       cached = yield* withPrLookupGitReads(getPrLookup(cacheKey), cacheCwd);
       const refreshedIdentity = yield* Effect.provideService(
