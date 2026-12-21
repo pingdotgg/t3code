@@ -322,6 +322,8 @@ export class WorkflowStore extends Context.Service<
     ) => Effect.Effect<number>;
     /** Takes back the start of a step that something outside it cut off: it was no try. */
     readonly stepCutOff: (runId: string, name: string) => Effect.Effect<void>;
+    /** Forgets the step's earlier tries, so its next start counts as its first. */
+    readonly stepTriesReset: (runId: string, name: string) => Effect.Effect<void>;
     readonly stepEnded: (
       runId: string,
       name: string,
@@ -1150,6 +1152,12 @@ export const make = Effect.gen(function* () {
         `,
       );
     }),
+    stepTriesReset: Effect.fn("WorkflowStore.stepTriesReset")(function* (runId, name) {
+      yield* write(
+        runId,
+        sql`UPDATE workflow_steps SET attempts = 0 WHERE run_id = ${runId} AND name = ${name}`,
+      );
+    }),
     stepEnded: Effect.fn("WorkflowStore.stepEnded")(function* (runId, name, status, detail) {
       const at = yield* now;
       yield* write(
@@ -1377,9 +1385,10 @@ export const make = Effect.gen(function* () {
         ),
       );
     }, Effect.orDie),
+    // CROSS JOIN starts from the few unfinished runs: SQLite would otherwise read every cancelled run.
     orphans: sql<RunRow>`
       SELECT c.* FROM workflow_runs c
-      JOIN workflow_runs p ON p.run_id = c.parent_run_id
+      CROSS JOIN workflow_runs p ON p.run_id = c.parent_run_id
       WHERE c.ended_at IS NULL AND p.status = 'cancelled'
     `.pipe(Effect.orDie),
     unfinished: sql<{ workflow: string; version: number | bigint }>`

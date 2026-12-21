@@ -1101,42 +1101,65 @@ it.effect("re-reads checks after a rerun instead of serving the failed ones", ()
   }),
 );
 
-it.effect("refuses a merge or review whose head moved past expectedHeadSha and pins the host", () =>
-  Effect.gen(function* () {
-    const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
-    const pinned: Array<string | undefined> = [];
-    const reviewed: Array<string | undefined> = [];
-    const service = yield* makeService({
-      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
-      providers: [
-        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
-          getChangeRequest: () => Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
-          getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
-          runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
-          submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
-        }),
-      ],
-    });
-    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
-    const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
-    const unseen = yield* Effect.flip(
-      service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
-    );
-    assert.include(unseen.message, head);
-    yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
-    assert.deepStrictEqual(reviewed, [head]);
-    const refused = yield* Effect.flip(
-      service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c4" }),
-    );
-    assert.include(refused.message, head);
-    const tooShort = yield* Effect.flip(
-      service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c" }),
-    );
-    assert.include(tooShort.message, head);
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
-    yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
-    assert.deepStrictEqual(pinned, [head, head]);
-  }),
+it.effect.each([
+  { source: "the permission read", withPermissions: true },
+  { source: "a read of the change request", withPermissions: false },
+])(
+  "refuses a merge or review whose head moved past expectedHeadSha and pins the host, from $source",
+  ({ withPermissions }) =>
+    Effect.gen(function* () {
+      const head = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
+      const pinned: Array<string | undefined> = [];
+      const reviewed: Array<string | undefined> = [];
+      const service = yield* makeService({
+        projects: [
+          project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" }),
+        ],
+        providers: [
+          fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+            // The other read of the head dies as unused.
+            ...(withPermissions
+              ? {
+                  getViewerPermissions: () =>
+                    Effect.succeed({
+                      actions: ["merge"],
+                      comment: true,
+                      resolve: true,
+                      verdicts: ["approve"],
+                      requestReviewers: true,
+                      headSha: head,
+                    }),
+                }
+              : {
+                  getChangeRequest: () =>
+                    Effect.succeed({ ...hostedChangeRequest("Body"), headSha: head }),
+                }),
+            getChangeRequestSummary: () => Effect.succeed(changeRequest(1, "2026-09-03T00:00:00Z")),
+            runAction: (input) => Effect.sync(() => void pinned.push(input.expectedHeadSha)),
+            submitReview: (input) => Effect.sync(() => void reviewed.push(input.expectedHeadSha)),
+          }),
+        ],
+      });
+      const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+      const approval = { ...reference, verdict: "approve" as const, body: "", comments: [] };
+      const unseen = yield* Effect.flip(
+        service.submitReview({ ...approval, expectedHeadSha: "0a1b2c4" }),
+      );
+      assert.include(unseen.message, head);
+      yield* service.submitReview({ ...approval, expectedHeadSha: "0a1b2c3d4" });
+      assert.deepStrictEqual(reviewed, [head]);
+      const refused = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c4" }),
+      );
+      assert.include(refused.message, head);
+      const tooShort = yield* Effect.flip(
+        service.runAction({ ...reference, action: "merge", expectedHeadSha: "0a1b2c" }),
+      );
+      assert.include(tooShort.message, head);
+      yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: head });
+      yield* service.runAction({ ...reference, action: "merge", expectedHeadSha: "0A1B2C3D4" });
+      assert.deepStrictEqual(pinned, [head, head]);
+    }),
 );
 
 it.effect("publishes a merge for immediate settlement only after host confirmation", () =>
@@ -1343,12 +1366,22 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
   Effect.gen(function* () {
     let listCalls = 0;
     let actionCalls = 0;
+    const headSha = "0a1b2c3d4e5f60718293a4b5c6d7e8f901234567";
     const service = yield* makeService({
       projects: [
         project({ id: "p1", title: "cloud", workspaceRoot: "/cloud", repository: "acme/web" }),
       ],
       providers: [
         fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getViewerPermissions: () =>
+            Effect.succeed({
+              actions: ["close", "merge"],
+              comment: true,
+              resolve: true,
+              verdicts: [],
+              requestReviewers: true,
+              headSha,
+            }),
           listChangeRequests: () =>
             Effect.sync(() => {
               listCalls += 1;
@@ -1376,13 +1409,13 @@ it.effect("stops new reads only for shared rate limits and leaves manual actions
     const scoped = yield* service.list({ state: "closed", involvement: "all" });
     const first = yield* service.list({ state: "open", involvement: "all" });
     const paused = yield* service.list({ state: "open", involvement: "authored" });
-    yield* service.runAction({
-      projectId: "p1" as ProjectId,
-      repository: "acme/web",
-      number: 1,
-      action: "close",
-    });
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    yield* service.runAction({ ...reference, action: "close" });
+    const pinned = yield* Effect.flip(
+      service.runAction({ ...reference, action: "merge", expectedHeadSha: headSha }),
+    );
 
+    assert.include(pinned.message, "paused due to a rate limit");
     assert.lengthOf(scoped.errors, 1);
     assert.strictEqual(listCalls, 2);
     assert.strictEqual(actionCalls, 1);
@@ -2659,6 +2692,114 @@ it.effect("does not reuse an expired revision when the host omits a newly viewed
     yield* service.invalidate({ reference });
     assert.deepStrictEqual((yield* service.filesViewed(reference)).files, [
       { path: "alpha.ts", state: "viewed" },
+    ]);
+  }),
+);
+
+const makePartialViewedFixture = (omitted: ReadonlySet<string> = new Set()) =>
+  Effect.gen(function* () {
+    const revisions = new Map([
+      ["a.ts", "rev-a1"],
+      ["b.ts", "rev-b1"],
+    ]);
+    let apiCalls = 0;
+    const service = yield* makeService({
+      projects: [
+        project({
+          id: "p1",
+          title: "on gitlab",
+          workspaceRoot: "/a",
+          repository: "group/project",
+          provider: SourceControlProviderKind.make("gitlab"),
+        }),
+      ],
+      providers: [
+        {
+          ...environmentViewedProvider(revisions, omitted),
+          getFileRevisions: (input) =>
+            Effect.sync(() => {
+              apiCalls += 1;
+              return {
+                revisions: new Map(
+                  input.paths.flatMap((filePath) =>
+                    omitted.has(filePath)
+                      ? []
+                      : [[filePath, revisions.get(filePath) ?? ""] as const],
+                  ),
+                ),
+              };
+            }),
+        },
+      ],
+    });
+    const reference = GITLAB_REFERENCE;
+    const flushRefresh = Effect.yieldNow.pipe(Effect.andThen(Effect.yieldNow));
+    const readFilesViewed = () =>
+      service.invalidate({ reference, filesViewedOnly: true }).pipe(
+        Effect.andThen(service.filesViewed(reference)),
+        Effect.tap(() => flushRefresh),
+      );
+    return { service, reference, revisions, readFilesViewed, calls: () => apiCalls };
+  });
+
+it.effect("stops refetching viewed-file revisions after unticking on a partial provider", () =>
+  Effect.gen(function* () {
+    const { service, reference, revisions, readFilesViewed, calls } =
+      yield* makePartialViewedFixture();
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "a.ts", viewed: true }] });
+    yield* TestClock.adjust("10 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: true }] });
+    yield* TestClock.adjust("5 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: false }] });
+    assert.strictEqual(calls(), 2);
+
+    yield* TestClock.adjust("50 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 3);
+
+    for (let i = 0; i < 5; i += 1) {
+      yield* TestClock.adjust("5 seconds");
+      yield* readFilesViewed();
+    }
+    assert.strictEqual(calls(), 3);
+
+    revisions.set("a.ts", "rev-a2");
+    yield* TestClock.adjust("36 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+    assert.deepStrictEqual((yield* readFilesViewed()).files, [
+      { path: "a.ts", state: "dismissed" },
+    ]);
+  }),
+);
+
+it.effect("keeps retrying a still-ticked file omitted by a partial revision refresh", () =>
+  Effect.gen(function* () {
+    const omitted = new Set<string>();
+    const { service, reference, revisions, readFilesViewed, calls } =
+      yield* makePartialViewedFixture(omitted);
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "a.ts", viewed: true }] });
+    yield* TestClock.adjust("10 seconds");
+    yield* service.setFilesViewed({ ...reference, files: [{ path: "b.ts", viewed: true }] });
+    assert.strictEqual(calls(), 2);
+
+    omitted.add("b.ts");
+    yield* TestClock.adjust("55 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 3);
+
+    omitted.clear();
+    revisions.set("b.ts", "rev-b2");
+    yield* TestClock.adjust("10 seconds");
+    yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+
+    yield* TestClock.adjust("10 seconds");
+    const afterRefresh = yield* readFilesViewed();
+    assert.strictEqual(calls(), 4);
+    assert.deepStrictEqual(afterRefresh.files, [
+      { path: "a.ts", state: "viewed" },
+      { path: "b.ts", state: "dismissed" },
     ]);
   }),
 );

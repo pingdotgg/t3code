@@ -2,12 +2,14 @@ import { Persistence } from "@t3tools/client-runtime/platform";
 import { EnvironmentQueryStore } from "@t3tools/client-runtime/state/query-persistence";
 import type { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 
-import { t3Platform } from "../platform/native.ts";
+import { t3Platform, toArrayBuffer } from "../platform/native.ts";
 import { onLiveThreadShellDrawn } from "../platform/startupTrace.ts";
 import { isListScrolling, waitForScrollIdle } from "../ui/uikit.ts";
 import { cachePaths, makeNitroEnvironmentCacheStore } from "./environmentCacheStore.ts";
+import { createImageStore } from "./imageStore.ts";
 import { createEnvironmentQueryStore } from "./queryCache.ts";
 
 const waitUntilScrollIdle = Effect.suspend(() =>
@@ -33,6 +35,17 @@ const sharedQueryStore = createEnvironmentQueryStore({
 
 export const queryStoreLayer = Layer.succeed(EnvironmentQueryStore, sharedQueryStore.store);
 
+export const imageStore = createImageStore({
+  readFile: (path) => t3Platform().readCacheFileBytes(path),
+  writeFile: (path, bytes) => t3Platform().writeCacheFileBytes(path, bytes),
+  removeFiles: (path) => t3Platform().removeCacheFiles(path),
+  filesSize: (path) => t3Platform().cacheFilesSize(path),
+  fileName: (key) =>
+    Hex.encode(
+      new Uint8Array(t3Platform().digest("SHA-256", toArrayBuffer(new TextEncoder().encode(key)))),
+    ),
+});
+
 /** Bytes the environment's cached files take on disk; 0 when it has none or the read fails. */
 export const environmentCacheSize = (environmentId: EnvironmentId): Promise<number> =>
   t3Platform()
@@ -44,6 +57,9 @@ export const layer = Layer.sync(Persistence.EnvironmentCacheStore, () =>
     getBackend: () => t3Platform(),
     waitUntilIdle: waitUntilScrollIdle,
     waitForLaunch: waitForLaunchSettled,
-    onClearEnvironment: (environmentId) => sharedQueryStore.clearEnvironment(environmentId),
+    onClearEnvironment: (environmentId) => {
+      sharedQueryStore.clearEnvironment(environmentId);
+      return imageStore.clearEnvironment(environmentId);
+    },
   }),
 );

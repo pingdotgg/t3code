@@ -267,7 +267,7 @@ export function makeNitroEnvironmentCacheStore(options: {
   readonly getBackend: () => NitroCacheFileBackend;
   readonly waitUntilIdle: Effect.Effect<void>;
   readonly waitForLaunch: Effect.Effect<void>;
-  readonly onClearEnvironment?: (environmentId: EnvironmentId) => void;
+  readonly onClearEnvironment?: (environmentId: EnvironmentId) => Promise<void>;
   readonly threadSaveDelayMs?: number;
 }) {
   const { getBackend, waitUntilIdle, waitForLaunch, onClearEnvironment } = options;
@@ -457,10 +457,10 @@ export function makeNitroEnvironmentCacheStore(options: {
     saveVcsRefs: Effect.fn("NitroCache.saveVcsRefs")(() => Effect.void),
     removeVcsRefs: Effect.fn("NitroCache.removeVcsRefs")(() => Effect.void),
     clearVcsRefs: Effect.fn("NitroCache.clearVcsRefs")(() => Effect.void),
-    clear: Effect.fn("NitroCache.clear")((environmentId) => {
+    clear: Effect.fn("NitroCache.clear")(function* (environmentId) {
       threadWriteOrder.clearEnvironment(environmentId);
-      onClearEnvironment?.(environmentId);
-      return removeFile(cachePaths.environment(environmentId), "clear-environment").pipe(
+      if (onClearEnvironment) yield* Effect.promise(() => onClearEnvironment(environmentId));
+      yield* removeFile(cachePaths.environment(environmentId), "clear-environment").pipe(
         Effect.uninterruptible,
         threadIO,
       );

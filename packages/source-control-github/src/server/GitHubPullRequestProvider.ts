@@ -718,22 +718,27 @@ export const make = Effect.gen(function* () {
         .getReviewThreadComments(input, mode)
         .pipe(Effect.mapError(fail("getReviewThreadComments"))),
 
+    admitsRead: ({ host, repository }) => policy.admitsRead(host, repository),
+
     getViewerPermissions: (input) => {
       const lightAccess = cli
         .getViewerAccess({ ...input, allowReserve: true })
-        .pipe(Effect.map((access) => gitHubViewerPermissions(access)));
+        .pipe(
+          Effect.map((access) => ({ ...gitHubViewerPermissions(access), headSha: access.headSha })),
+        );
       if (input.includeUpdateBranch === false) {
         return lightAccess.pipe(Effect.mapError(fail("getViewerPermissions")));
       }
       return cli.getPullRequestDetail(input).pipe(
         Effect.provideService(SourceControlRateLimit.Interactive, true),
-        Effect.map((pullRequest) =>
-          gitHubViewerPermissions({
+        Effect.map((pullRequest) => ({
+          ...gitHubViewerPermissions({
             ...pullRequest.viewerAccess,
             canUpdateBranch:
               pullRequest.state === "open" && pullRequest.comparison?.viewerCanUpdate === true,
           }),
-        ),
+          headSha: pullRequest.headSha,
+        })),
         Effect.catchIf(
           (error) =>
             error._tag !== "GitHubApiRateLimitError" &&
