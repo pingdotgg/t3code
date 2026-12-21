@@ -1353,7 +1353,7 @@ it.effect(
       yield* writeFile(
         path.join(geminiHome, "antigravity-cli", "history.jsonl"),
         [
-          record({ conversationId: cliId, workspace, display: "CLI chat" }),
+          record({ conversationId: cliId, workspace: workspaceUri, display: "CLI chat" }),
           record({ conversationId: cliId, workspace, display: "CLI chat duplicate" }),
           record({ conversationId: appId, workspace, display: "App chat clone" }),
           "not-json",

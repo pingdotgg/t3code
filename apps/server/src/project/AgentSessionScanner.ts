@@ -620,7 +620,7 @@ function deriveTitle(source: AgentSessionSource, text: string): string | undefin
 }
 
 // Antigravity wraps the user's prompt in `<USER_REQUEST>...</USER_REQUEST>` along with metadata.
-const ANTIGRAVITY_USER_REQUEST = /<USER_REQUEST>([\s\S]*?)<\/USER_REQUEST>/;
+const ANTIGRAVITY_USER_REQUEST = /<USER_REQUEST(?:\s[^>]*)?>([\s\S]*?)<\/USER_REQUEST>/;
 
 function antigravityVisibleText(record: DecodedTranscriptRecord): {
   readonly role: "user" | "assistant";
@@ -2132,6 +2132,7 @@ export const make = Effect.gen(function* () {
       const dbPath = path.join(storeDir, "conversation_summaries.db");
       const dbStats = yield* statOption(dbPath);
       if (Option.isNone(dbStats) || dbStats.value.type !== "File") continue;
+      const rowLimit = Math.max(operationsRemaining, 0);
       const rows = yield* Effect.try({
         try: () => {
           const database = new NodeSqlite.DatabaseSync(dbPath, { readOnly: true });
@@ -2141,7 +2142,7 @@ export const make = Effect.gen(function* () {
               .prepare(
                 "SELECT conversation_id, title, workspace_uris, parent_conversation_id FROM conversation_summaries ORDER BY rowid DESC LIMIT ?",
               )
-              .all(Math.max(operationsRemaining, 0)) as Array<{
+              .all(rowLimit + 1) as Array<{
               conversation_id?: unknown;
               title?: unknown;
               workspace_uris?: unknown;
@@ -2153,6 +2154,7 @@ export const make = Effect.gen(function* () {
         },
         catch: () => null,
       }).pipe(Effect.orElseSucceed(() => []));
+      if (rows.length > rowLimit) truncated = true;
       for (const row of rows) {
         if (operationsRemaining <= 0) {
           truncated = true;
@@ -2171,16 +2173,15 @@ export const make = Effect.gen(function* () {
         if (typeof row.workspace_uris === "string" && row.workspace_uris.trim().length > 0) {
           try {
             const parsed = JSON.parse(row.workspace_uris) as unknown;
-            if (Array.isArray(parsed)) {
-              for (const uri of parsed) {
-                if (typeof uri === "string") {
-                  cwd = parseFileUriPath(uri);
-                  if (cwd !== null) break;
-                }
+            const uris = Array.isArray(parsed) ? parsed : [parsed];
+            for (const uri of uris) {
+              if (typeof uri === "string") {
+                cwd = parseFileUriPath(uri);
+                if (cwd !== null) break;
               }
             }
           } catch {
-            // Skip malformed workspace_uris
+            cwd = parseFileUriPath(row.workspace_uris.trim());
           }
         }
         if (cwd === null) continue;
@@ -2221,7 +2222,8 @@ export const make = Effect.gen(function* () {
           };
           const conversationId =
             typeof entry.conversationId === "string" ? entry.conversationId.trim() : "";
-          const cwd = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
+          const workspace = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
+          const cwd = parseFileUriPath(workspace) ?? workspace;
           if (conversationId.length === 0 || cwd.length === 0) continue;
           const title =
             typeof entry.display === "string" && entry.display.trim().length > 0

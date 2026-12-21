@@ -1184,7 +1184,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         ],
       ]);
       yield* writeSummaries("antigravity-ide", [
-        ["55555555-5555-4555-8555-555555555555", "IDE chat", JSON.stringify([workspaceUri]), null],
+        ["55555555-5555-4555-8555-555555555555", "IDE chat", JSON.stringify(workspaceUri), null],
       ]);
       yield* writeAntigravityTranscript(
         "antigravity",
@@ -2877,7 +2877,7 @@ describe("parseAgentSessionTranscript", () => {
         status: "done",
         created_at: "2026-08-24T12:00:00.000Z",
         content:
-          "<system>meta</system>\n<USER_REQUEST>\nFix the login bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>",
+          '<system>meta</system>\n<USER_REQUEST sender="user" timestamp="2026-08-24T12:00:00Z">\nFix the login bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>ignored</ADDITIONAL_METADATA>',
       },
       {
         step_index: 1,
