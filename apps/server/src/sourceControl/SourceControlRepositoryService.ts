@@ -23,7 +23,6 @@ import {
   type SourceControlRepositoryCloneUrls,
   type SourceControlRepositoryInfo,
   type SourceControlRepositoryLookupInput,
-  type SourceControlRepositoryValidationError,
 } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
@@ -101,21 +100,6 @@ const SSH_FALLBACK_ENV = {
 // Well inside the tracker's stall window, at about the pace git itself reports.
 const LFS_DOWNLOAD_POLL_INTERVAL = Duration.seconds(2);
 
-const repositoryValidationDetails: Record<SourceControlRepositoryValidationError, string> = {
-  "name-already-exists":
-    "This repository name is already in use. Choose a different name and try again.",
-  "name-invalid": "This repository name is invalid. Choose a different name and try again.",
-  "name-reserved": "This repository name is reserved. Choose a different name and try again.",
-};
-
-function repositoryErrorDetail(cause: unknown) {
-  if (!isSourceControlProviderError(cause)) return undefined;
-  if (cause.reason === "invalid" && cause.validationError) {
-    return repositoryValidationDetails[cause.validationError];
-  }
-  return SourceControlProvider.userFacingSourceControlDetail(cause.cause);
-}
-
 function mapRepositoryError(operation: string, provider: SourceControlProviderKind) {
   return Effect.mapError((cause: unknown) =>
     isSourceControlRepositoryError(cause)
@@ -124,7 +108,9 @@ function mapRepositoryError(operation: string, provider: SourceControlProviderKi
           operation,
           provider,
           detail:
-            repositoryErrorDetail(cause) ?? "The source control operation could not be completed.",
+            (isSourceControlProviderError(cause)
+              ? SourceControlProvider.userFacingSourceControlDetail(cause.cause)
+              : undefined) ?? "The source control operation could not be completed.",
           cause,
         }),
   );

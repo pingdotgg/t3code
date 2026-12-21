@@ -646,64 +646,14 @@ describe("GitHubSourceControlProvider writes", () => {
     }).pipe(Effect.provide(layer));
   });
 
-  it.effect("explains a repository name GitHub refuses", () => {
-    let githubErrors = ["Repository creation failed.", "name already exists on this account"];
-    const { layer } = harness({
-      remotes: "",
-      api: {
-        rest: (input) =>
-          input.path === "user"
-            ? Effect.succeed(restResponse({ login: "me" }))
-            : Effect.fail(
-                new GitHubRequestPolicy.GitHubApiResponseError({
-                  host: "github.com",
-                  operation: "createRepository",
-                  status: 422,
-                  githubErrors,
-                }),
-              ),
-      },
-    });
-    return Effect.gen(function* () {
-      const gh = yield* GitHubSourceControlProvider.make;
-      const create = gh
-        .createRepository({ cwd: "/repo", repository: "me/taken", visibility: "private" })
-        .pipe(Effect.flip);
-      const taken = yield* create;
-      assert.strictEqual(taken.reason, "invalid");
-      assert.strictEqual(
-        userFacingSourceControlDetail(taken.cause),
-        "This repository name is already in use. Choose a different name and try again.",
-      );
-      githubErrors = ["Repository creation failed.", "name invalid"];
-      assert.strictEqual(
-        userFacingSourceControlDetail((yield* create).cause),
-        "GitHub rejected this repository name. Choose a different name and try again.",
-      );
-      githubErrors = ["Repository creation failed.", "visibility can't be private"];
-      assert.isUndefined(userFacingSourceControlDetail((yield* create).cause));
-    }).pipe(Effect.provide(layer));
-  });
-
-  it.effect("uses GitHub's repository name field and code even when the message differs", () =>
+  it.effect("explains a repository name GitHub refuses", () =>
     Effect.gen(function* () {
+      let errors: ReadonlyArray<unknown> = [];
       const http = HttpClient.make((request) =>
         Effect.succeed(
           HttpClientResponse.fromWeb(
             request,
-            Response.json(
-              {
-                errors: [
-                  {
-                    field: "description",
-                    code: "custom",
-                    message: "name already exists on this account",
-                  },
-                  { field: "name", code: "invalid", message: "Validation failed" },
-                ],
-              },
-              { status: 422 },
-            ),
+            Response.json({ message: "Repository creation failed.", errors }, { status: 422 }),
           ),
         ),
       );
@@ -711,11 +661,38 @@ describe("GitHubSourceControlProvider writes", () => {
       const gh = yield* GitHubSourceControlProvider.make.pipe(
         Effect.provideService(GitHubRest.GitHubRest, api),
       );
-      const error = yield* Effect.flip(
-        gh.createRepository({ cwd: "/repo", repository: "notes", visibility: "private" }),
+      const create = gh
+        .createRepository({ cwd: "/repo", repository: "notes", visibility: "private" })
+        .pipe(Effect.flip);
+
+      errors = [
+        {
+          resource: "Repository",
+          field: "name",
+          code: "custom",
+          message: "name already exists on this account",
+        },
+      ];
+      const taken = yield* create;
+      assert.strictEqual(taken.reason, "invalid");
+      assert.strictEqual(
+        userFacingSourceControlDetail(taken.cause),
+        "This repository name is already in use. Choose a different name and try again.",
       );
-      assert.strictEqual(error.reason, "invalid");
-      assert.strictEqual(error.validationError, "name-invalid");
+
+      errors = [
+        { field: "description", code: "custom", message: "name already exists on this account" },
+        { field: "name", code: "invalid", message: "Validation failed" },
+      ];
+      assert.strictEqual(
+        userFacingSourceControlDetail((yield* create).cause),
+        "This repository name is invalid. Choose a different name and try again.",
+      );
+
+      errors = [{ field: "visibility", code: "invalid" }];
+      const other = yield* create;
+      assert.strictEqual(other.reason, "invalid");
+      assert.isUndefined(userFacingSourceControlDetail(other.cause));
     }).pipe(Effect.provide(harness({ remotes: "" }).layer)),
   );
 

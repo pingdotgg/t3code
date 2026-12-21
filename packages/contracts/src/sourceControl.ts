@@ -190,14 +190,6 @@ export const SourceControlFailureReason = Schema.Literals([
 ]);
 export type SourceControlFailureReason = typeof SourceControlFailureReason.Type;
 
-export const SourceControlRepositoryValidationError = Schema.Literals([
-  "name-already-exists",
-  "name-invalid",
-  "name-reserved",
-]);
-export type SourceControlRepositoryValidationError =
-  typeof SourceControlRepositoryValidationError.Type;
-
 export class SourceControlProviderError extends Schema.TaggedError<SourceControlProviderError>()(
   "SourceControlProviderError",
   {
@@ -208,7 +200,6 @@ export class SourceControlProviderError extends Schema.TaggedError<SourceControl
     repository: Schema.optional(Schema.String),
     reference: Schema.optional(Schema.String),
     reason: Schema.optional(SourceControlFailureReason),
-    validationError: Schema.optional(SourceControlRepositoryValidationError),
     detail: Schema.String,
     cause: Schema.optional(Schema.Defect()),
   },

@@ -27,7 +27,6 @@ import {
   type ChangeRequest,
   type SourceControlProviderDiscoveryItem,
   type SourceControlRepositoryCloneUrls,
-  type SourceControlRepositoryValidationError,
 } from "@t3tools/contracts";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -352,8 +351,8 @@ class GitHubFailure extends Schema.TaggedError<GitHubFailure>()("GitHubFailure",
   cause: Schema.Defect(),
 }) {}
 
-class GitHubRepositoryLookupError extends Schema.TaggedError<GitHubRepositoryLookupError>()(
-  "GitHubRepositoryLookupError",
+class GitHubRepositoryError extends Schema.TaggedError<GitHubRepositoryError>()(
+  "GitHubRepositoryError",
   {
     userFacingDetail: Schema.String,
     cause: Schema.optional(Schema.Defect()),
@@ -393,30 +392,29 @@ const REPOSITORY_NOT_FOUND = "Repository not found. Check the owner and name and
 const repositoryUnreadable = (locator: GitHubRepositoryLocator) =>
   `GitHub could not find the repository ${locator.owner}/${locator.name} on ${locator.host}, or the credential cannot see it.`;
 const isGitHubApiNotFoundError = Schema.is(GitHubRequestPolicy.GitHubApiNotFoundError);
-const isGitHubApiResponseError = Schema.is(GitHubRequestPolicy.GitHubApiResponseError);
 
-function repositoryValidationError(
-  cause: unknown,
-): SourceControlRepositoryValidationError | undefined {
-  if (
-    !isGitHubApiResponseError(cause) ||
-    cause.operation !== "createRepository" ||
-    cause.status !== 422
-  )
-    return undefined;
-  for (const error of cause.validationErrors ?? cause.githubErrors ?? []) {
-    if (typeof error !== "string" && error.field !== undefined) {
-      if (error.field !== "name") continue;
-      if (error.code === "already_exists") return "name-already-exists";
-      if (error.code === "invalid") return "name-invalid";
-      if (error.code === "reserved") return "name-reserved";
+const REPOSITORY_NAME_TAKEN =
+  "This repository name is already in use. Choose a different name and try again.";
+const REPOSITORY_NAME_INVALID =
+  "This repository name is invalid. Choose a different name and try again.";
+const REPOSITORY_NAME_RESERVED =
+  "This repository name is reserved. Choose a different name and try again.";
+
+function repositoryNameRefusal(error: GitHubRequestPolicy.GitHubApiResponseError) {
+  if (error.operation !== "createRepository" || error.status !== 422) return undefined;
+  for (const refusal of error.validationErrors ?? []) {
+    if (typeof refusal !== "string" && refusal.field !== undefined) {
+      if (refusal.field !== "name") continue;
+      if (refusal.code === "already_exists") return REPOSITORY_NAME_TAKEN;
+      if (refusal.code === "invalid") return REPOSITORY_NAME_INVALID;
+      if (refusal.code === "reserved") return REPOSITORY_NAME_RESERVED;
     }
-    // GitHub also reports name conflicts as a custom error with only the message identifying it.
-    const message = typeof error === "string" ? error : error.message;
+    // GitHub reports a taken name as a "custom" error that only its message identifies.
+    const message = typeof refusal === "string" ? refusal : refusal.message;
     if (!message) continue;
-    if (/^name already exists on this account\.?$/i.test(message)) return "name-already-exists";
-    if (/^name (?:is )?invalid\.?$/i.test(message)) return "name-invalid";
-    if (/^name (?:is )?reserved\.?$/i.test(message)) return "name-reserved";
+    if (/^name already exists on this account\.?$/i.test(message)) return REPOSITORY_NAME_TAKEN;
+    if (/^name (?:is )?invalid\.?$/i.test(message)) return REPOSITORY_NAME_INVALID;
+    if (/^name (?:is )?reserved\.?$/i.test(message)) return REPOSITORY_NAME_RESERVED;
   }
   return undefined;
 }
@@ -464,7 +462,15 @@ function fromGitHubApiError(
         error,
         "not-found",
       );
-    case "GitHubApiResponseError":
+    case "GitHubApiResponseError": {
+      const nameRefusal = repositoryNameRefusal(error);
+      if (nameRefusal !== undefined) {
+        return failure(
+          nameRefusal,
+          new GitHubRepositoryError({ userFacingDetail: nameRefusal, cause: error }),
+          "invalid",
+        );
+      }
       return failure(
         error.message.trim() || "GitHub request failed.",
         error,
@@ -475,6 +481,7 @@ function fromGitHubApiError(
             ? "invalid"
             : undefined,
       );
+    }
     case "GitHubApiRequestError":
       return failure(error.message.trim() || "GitHub request failed.", error, "unreachable");
     case "GitHubCliFailedError":
@@ -1112,9 +1119,6 @@ export const make = Effect.gen(function* () {
               ),
             }),
         ...(error.reason === undefined ? {} : { reason: error.reason }),
-        ...(operation === "createRepository" && error.reason === "invalid"
-          ? { validationError: repositoryValidationError(error.cause) }
-          : {}),
         detail: error.detail,
         cause: error.cause,
       });
@@ -1339,10 +1343,7 @@ export const make = Effect.gen(function* () {
             : null);
         if (locator === null) {
           const detail = "Repositories are named owner/name.";
-          return yield* failure(
-            detail,
-            new GitHubRepositoryLookupError({ userFacingDetail: detail }),
-          );
+          return yield* failure(detail, new GitHubRepositoryError({ userFacingDetail: detail }));
         }
         return repositoryCloneUrls(
           yield* readRepository(locator).pipe(
@@ -1353,7 +1354,7 @@ export const make = Effect.gen(function* () {
               );
               return failure(
                 detail,
-                new GitHubRepositoryLookupError({ userFacingDetail: detail, cause: error.cause }),
+                new GitHubRepositoryError({ userFacingDetail: detail, cause: error.cause }),
               );
             }),
           ),
