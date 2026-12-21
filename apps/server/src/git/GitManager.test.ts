@@ -15,6 +15,7 @@ import { describe, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
@@ -715,7 +716,7 @@ function makeManager(input?: {
   seed?: Effect.Effect<
     void,
     ProjectionStore.ProjectionStoreV2Error | ProjectStore.ProjectStoreV2Error,
-    ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2
+    ProjectionStore.ProjectionStoreV2 | ProjectStore.ProjectStoreV2 | SqlClient.SqlClient
   >;
 }) {
   const { service: fakeProvider, calls: providerCalls } = createFakeSourceControlProvider(
@@ -2712,6 +2713,73 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
     }),
   );
 
+  it.effect.each([
+    { initialBranch: "main", expectedBranch: "feature/initial-commit" },
+    { initialBranch: "feature/initial-commit", expectedBranch: "feature/initial-commit-2" },
+  ])(
+    "creates a feature branch and initial commit from unborn $initialBranch",
+    ({ initialBranch, expectedBranch }) =>
+      Effect.gen(function* () {
+        const repoDir = yield* makeTempDir("t3code-git-manager-");
+        yield* runGit(repoDir, ["init", "-b", initialBranch]);
+        yield* runGit(repoDir, ["config", "user.name", "Test User"]);
+        yield* runGit(repoDir, ["config", "user.email", "test@example.com"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "staged.txt"), "staged\n");
+        yield* runGit(repoDir, ["add", "staged.txt"]);
+        NodeFS.writeFileSync(NodePath.join(repoDir, "README.md"), "hello unborn\n");
+
+        const { manager } = yield* makeManager();
+        const result = yield* runStackedAction(manager, {
+          cwd: repoDir,
+          action: "commit",
+          featureBranch: true,
+          commitMessage: "Initial commit",
+        });
+
+        expect(result.branch).toEqual({ status: "created", name: expectedBranch });
+        expect(result.commit.status).toBe("created");
+        expect((yield* runGit(repoDir, ["symbolic-ref", "--short", "HEAD"])).stdout.trim()).toBe(
+          expectedBranch,
+        );
+        expect((yield* runGit(repoDir, ["log", "-1", "--format=%s"])).stdout.trim()).toBe(
+          "Initial commit",
+        );
+        expect((yield* runGit(repoDir, ["branch", "--list", initialBranch])).stdout.trim()).toBe(
+          "",
+        );
+        expect((yield* runGit(repoDir, ["status", "--porcelain"])).stdout.trim()).toBe("");
+      }),
+  );
+
+  it.effect("does not create a feature branch when an unborn repository gains a commit first", () =>
+    Effect.gen(function* () {
+      const cwd = yield* makeTempDir("t3code-git-manager-");
+      yield* runGit(cwd, ["init", "-b", "main"]);
+      yield* runGit(cwd, ["config", "user.name", "Test User"]);
+      yield* runGit(cwd, ["config", "user.email", "test@example.com"]);
+      NodeFS.writeFileSync(NodePath.join(cwd, "README.md"), "pending change\n");
+      const { manager } = yield* makeManager();
+
+      const error = yield* runStackedAction(
+        manager,
+        { cwd, action: "commit", featureBranch: true, commitMessage: "Initial commit" },
+        {
+          beforeCheckout: Effect.sync(() => {
+            NodeChildProcess.execFileSync(
+              "git",
+              ["commit", "--allow-empty", "-m", "External initial commit"],
+              { cwd, stdio: "ignore" },
+            );
+          }),
+        },
+      ).pipe(Effect.flip);
+
+      expect(error.message).toContain(`main is no longer checked out at ${cwd}`);
+      expect((yield* runGit(cwd, ["branch", "--list", "feature/*"])).stdout.trim()).toBe("");
+      expect((yield* runGit(cwd, ["symbolic-ref", "--short", "HEAD"])).stdout.trim()).toBe("main");
+    }),
+  );
+
   it.effect("does not create a feature branch after a branch switch moves the checkout", () =>
     Effect.gen(function* () {
       const cwd = yield* makeTempDir("t3code-git-manager-");
@@ -3378,6 +3446,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               output: "abandoned output",
               exitCode: 0,
             },
+            {
+              ...itemBase(8, completedRun.id),
+              type: "reasoning" as const,
+              text: "Unreadable reasoning",
+              streaming: false,
+            },
           ];
           for (const payload of items) {
             yield* store.apply({
@@ -3389,6 +3463,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
               payload,
             });
           }
+          // The digest decodes only history rows, so a bad tool or reasoning body cannot drop it.
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`
+            UPDATE orchestration_v2_projection_turn_items SET payload_json = '{}'
+            WHERE turn_item_id = ${itemBase(8, completedRun.id).id}
+          `.pipe(Effect.orDie);
         }),
       });
 

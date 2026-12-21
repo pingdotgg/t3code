@@ -68,7 +68,8 @@ export const ForgejoPullRequest = Schema.Struct({
   changed_files: Schema.optional(Schema.NullOr(Schema.Int)),
   comments: Schema.optional(Schema.Int),
   labels: Schema.NullOr(Schema.Array(ForgejoLabel)),
-  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(ForgejoUser))),
+  // Forgejo emits null entries in requested_reviewers when a reviewer account cannot be resolved.
+  requested_reviewers: Schema.optional(Schema.NullOr(Schema.Array(Schema.NullOr(ForgejoUser)))),
 });
 export const ForgejoTimelineEvent = Schema.Struct({ type: Schema.String });
 
@@ -168,7 +169,9 @@ export function forgejoChangeRequest(pr: typeof ForgejoPullRequest.Type) {
     updatedAt: toIsoUtc(pr.updated_at),
     closedAt: pr.closed_at === null ? null : toIsoUtc(pr.closed_at),
     mergedAt: pr.merged_at === null ? null : toIsoUtc(pr.merged_at),
-    reviewRequestLogins: (pr.requested_reviewers ?? []).map((user) => user.login),
+    reviewRequestLogins: (pr.requested_reviewers ?? []).flatMap((user) =>
+      user === null ? [] : [user.login],
+    ),
     labels: (pr.labels ?? []).map((label) => ({
       name: label.name,
       color: label.color ?? null,
