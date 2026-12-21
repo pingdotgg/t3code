@@ -787,6 +787,17 @@ describe("document preview contents", () => {
     expect(result.pages[0]!.html).toBe("<strong><p>Quarterly results</p></strong>");
   });
 
+  it("leaves the code of an ODT script field out of the preview", async () => {
+    // Writer saves Insert > Field > Script with its code inline, and shows only a field mark, not the code.
+    const archive = new JSZip().file(
+      "content.xml",
+      '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0"><office:body><office:text><text:p>Total <text:script script:language="JavaScript">alert(1)</text:script>end.</text:p><text:p><text:script script:language="JavaScript">alert(2)</text:script></text:p><text:p>Below</text:p></office:text></office:body></office:document-content>',
+    );
+    const result = await openDocument(archive, "odt");
+    if (result.type !== "document") throw new Error("Expected document");
+    expect(result.pages[0]!.html).toBe("<p>Total end.</p><p><br></p><p>Below</p>");
+  });
+
   it("keeps the prefix and suffix of ODT list numbers, as in 1) and (i)", async () => {
     // LibreOffice saves a Word list numbered "1)" or "(i)" with the brackets as the level's prefix and suffix.
     const archive = new JSZip().file(
