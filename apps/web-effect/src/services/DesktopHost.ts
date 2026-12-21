@@ -20,7 +20,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { desktopBridge } from "../lib/desktop.ts";
+import { DesktopBridgeRef } from "../lib/desktop.ts";
 
 export class DesktopHostUnavailableError extends Schema.TaggedError<DesktopHostUnavailableError>()(
   "DesktopHostUnavailableError",
@@ -259,7 +259,12 @@ export function updateActionError(result: DesktopUpdateActionResult): string | n
   return message.length > 0 ? message : null;
 }
 
-export const layer = Layer.sync(DesktopHost, () => makeFor(desktopBridge));
+export const layer = Layer.effect(
+  DesktopHost,
+  Effect.gen(function* () {
+    return makeFor(yield* DesktopBridgeRef);
+  }),
+);
 
 /** For tests: a fake bridge, or none for the browser build. */
 export const layerFor = (bridge: DesktopBridge | undefined) =>

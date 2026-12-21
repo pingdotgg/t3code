@@ -7,6 +7,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   ThreadId,
 } from "@t3tools/contracts";
+import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestFiles, TestMediaQueries } from "effect/ui/html/testing";
 import { AppNoDeps } from "../src/components/App.ts";
@@ -690,10 +691,7 @@ it.effect.each([
             ...(desktop
               ? {
                   desktop: {
-                    getLocalEnvironmentEnabled: () => true,
-                    getLocalEnvironmentBootstraps: () => [],
-                    onSnapShotEvent: () => () => {},
-                    listPendingSnapShots: async () => [],
+                    ...DESKTOP_WINDOW,
                   },
                 }
               : {}),

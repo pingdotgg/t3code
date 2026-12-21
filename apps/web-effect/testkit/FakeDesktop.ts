@@ -1,9 +1,39 @@
-import type { DesktopBridge } from "@t3tools/contracts";
+import type { DesktopBridge, DesktopUpdateState } from "@t3tools/contracts";
 
 /** A bridge member the test did not fake; calling it fails the test that reached it. */
 const unfaked = (name: string) => (): never => {
   throw new Error(`DesktopBridge.${name} is not faked in this test`);
 };
+
+/** A desktop with no update in flight, as the app finds it after a quiet check. */
+export const IDLE_UPDATE_STATE: DesktopUpdateState = {
+  enabled: true,
+  status: "idle",
+  channel: "latest",
+  currentVersion: "1.0.0",
+  hostArch: "arm64",
+  appArch: "arm64",
+  runningUnderArm64Translation: false,
+  availableVersion: null,
+  downloadedVersion: null,
+  releaseNotes: [],
+  omittedReleaseCount: 0,
+  downloadPercent: null,
+  checkedAt: null,
+  message: null,
+  errorContext: null,
+  canRetry: false,
+};
+
+/** The members every desktop window reads as the app starts: its local backend and updater. */
+export const DESKTOP_WINDOW = {
+  getLocalEnvironmentEnabled: () => true,
+  getLocalEnvironmentBootstraps: () => [],
+  onSnapShotEvent: () => () => {},
+  listPendingSnapShots: async () => [],
+  getUpdateState: async () => IDLE_UPDATE_STATE,
+  onUpdateState: () => () => {},
+} satisfies Partial<DesktopBridge>;
 
 /**
  * A whole desktop bridge whose members throw until faked. `overrides` replaces top-level members;

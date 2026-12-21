@@ -1,5 +1,7 @@
 import {
+  type ChatGptTransferredProfile,
   type ProviderAuthInteraction,
+  type ProviderAuthMethod,
   type ProviderAuthState,
   ProviderInstanceId,
   WS_METHODS,
@@ -12,7 +14,30 @@ import type { ServerContext } from "./Context.ts";
 export interface ProviderAuthOptions {
   /** What a provider's sign-in asks of the user, by instance id; none start unless set. */
   readonly interactions?: Readonly<Record<string, ProviderAuthInteraction>>;
+  /** The ways a provider can sign in, such as saved ChatGPT profiles, by instance id; none unless set. */
+  readonly methods?: Readonly<Record<string, ReadonlyArray<ProviderAuthMethod>>>;
+  /**
+   * The ChatGPT account this server signs in to for another machine: a handoff's sign-in waits on
+   * the instance's interaction, then the user finishes it as this account. None unless set.
+   */
+  readonly chatGptAccount?: string;
 }
+
+const transferredProfile = (email: string): ChatGptTransferredProfile => ({
+  registration: { clientId: "oaiapp_fake" },
+  credentials: {
+    clientId: "oaiapp_fake",
+    accessToken: "fake-access-token",
+    refreshToken: null,
+    idToken: "fake-id-token",
+    issuer: "https://auth.openai.com",
+    expiresAt: 0,
+    earliestRefreshAt: null,
+    scopes: [],
+    subject: email,
+    email,
+  },
+});
 
 const idle = (instanceId: string): ProviderAuthState => ({
   instanceId: ProviderInstanceId.make(instanceId),
@@ -30,11 +55,16 @@ const idle = (instanceId: string): ProviderAuthState => ({
  */
 export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) => {
   const states = new Map<string, ProviderAuthState>();
-  const stateOf = (instanceId: string) => states.get(instanceId) ?? idle(instanceId);
+  const withMethods = (state: ProviderAuthState): ProviderAuthState => {
+    const methods = options.methods?.[state.instanceId];
+    return methods === undefined ? state : { ...state, methods };
+  };
+  const stateOf = (instanceId: string) => states.get(instanceId) ?? withMethods(idle(instanceId));
   const stream = subscription(ctx.host, WS_METHODS.providerAuthSubscribe, ({ instanceId }) => [
     stateOf(instanceId),
   ]);
-  const set = (state: ProviderAuthState) => {
+  const set = (next: ProviderAuthState) => {
+    const state = withMethods(next);
     states.set(state.instanceId, state);
     stream.push([state], (payload) => payload.instanceId === state.instanceId);
     return state;
@@ -57,11 +87,15 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
     set({ ...idle(instanceId), phase: "cancelled" }),
   );
   // A pasted code or a callback finishes the flow: the provider is signed in and ready.
-  const signedIn = (instanceId: string) => {
+  const signedIn = (instanceId: string, email?: string) => {
     const { host } = ctx;
     const providers = host.serverConfig.providers.map((provider) =>
       provider.instanceId === instanceId
-        ? { ...provider, status: "ready" as const, auth: { status: "authenticated" as const } }
+        ? {
+            ...provider,
+            status: "ready" as const,
+            auth: { status: "authenticated" as const, ...(email === undefined ? {} : { email }) },
+          }
         : provider,
     );
     host.serverConfig = { ...host.serverConfig, providers };
@@ -74,7 +108,39 @@ export const install = (ctx: ServerContext, options: ProviderAuthOptions = {}) =
   const completions = answer(ctx.host, WS_METHODS.providerAuthComplete, ({ instanceId }) =>
     signedIn(instanceId),
   );
-  return { starts, responses, completions, current: stateOf };
+  // A saved profile reconnects with the app registration it was signed in with.
+  answer(ctx.host, WS_METHODS.chatGptReconnectProfile, ({ instanceId, methodId }) => {
+    const method = options.methods?.[instanceId]?.find((entry) => entry.id === methodId);
+    return method === undefined
+      ? null
+      : {
+          clientId: "oaiapp_fake",
+          ...(method.accountEmail === undefined ? {} : { email: method.accountEmail }),
+        };
+  });
+  const imports = answer(ctx.host, WS_METHODS.chatGptImportProfile, ({ instanceId, profile }) =>
+    signedIn(instanceId, profile.credentials.email ?? undefined),
+  );
+  const handoffs = subscription(ctx.host, WS_METHODS.chatGptHandoffSubscribe, ({ instanceId }) => {
+    const interaction = options.interactions?.[instanceId];
+    if (options.chatGptAccount === undefined || interaction === undefined) {
+      ctx.miss(`a ChatGPT handoff for ${instanceId}, which the story gave no account`);
+      return [];
+    }
+    return [
+      {
+        phase: "auth" as const,
+        state: {
+          ...idle(instanceId),
+          phase: "waiting" as const,
+          flowId: "flow-handoff",
+          interaction,
+        },
+      },
+      { phase: "finished" as const, profile: transferredProfile(options.chatGptAccount) },
+    ];
+  });
+  return { starts, responses, completions, imports, handoffs, current: stateOf };
 };
 
 export type FakeProviderAuth = ReturnType<typeof install>;

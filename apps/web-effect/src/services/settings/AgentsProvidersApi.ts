@@ -24,7 +24,7 @@ import * as Stream from "effect/Stream";
 import { msg } from "gt-i18n";
 
 import * as Environments from "../Environments.ts";
-import { desktopBridge } from "../../lib/desktop.ts";
+import { DesktopBridgeRef } from "../../lib/desktop.ts";
 import { openInNewTab } from "../../lib/openInNewTab.ts";
 import { isLoopbackHost } from "@t3tools/shared/preview";
 import * as ServerConfig from "../ServerConfig.ts";
@@ -296,6 +296,7 @@ function projectInstallState(state: ProviderInstallState): AgentsInstallState {
 }
 
 export const make = Effect.gen(function* () {
+  const desktopBridge = yield* DesktopBridgeRef;
   const rpc = yield* T3Rpc.T3Rpc;
   const environments = yield* Environments.Environments;
   const serverConfig = makeAgentsServerConfig((yield* ServerConfig.ServerConfig).config);

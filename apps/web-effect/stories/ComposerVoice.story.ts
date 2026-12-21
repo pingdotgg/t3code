@@ -1,4 +1,5 @@
 import { CloudSpeechError, ThreadId } from "@t3tools/contracts";
+import { DESKTOP_WINDOW } from "../testkit/FakeDesktop.ts";
 import { Component, Router } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay, TestMediaQueries } from "effect/ui/html/testing";
@@ -819,10 +820,7 @@ it.effect.each([
           ...(desktop
             ? {
                 desktop: {
-                  getLocalEnvironmentEnabled: () => true,
-                  getLocalEnvironmentBootstraps: () => [],
-                  onSnapShotEvent: () => () => {},
-                  listPendingSnapShots: async () => [],
+                  ...DESKTOP_WINDOW,
                 },
               }
             : {}),
