@@ -124,6 +124,12 @@ const CRYSTAL_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ +from )(?! )(?:${BARE_CHAR}|[ /])+\.cr:\d+:\d+(?= in ')`,
   "u",
 );
+// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`.
+// Only a path with a space is read here; any other keeps its usual link.
+const RUST_PANIC_LOCATION_PATTERN = new RegExp(
+  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):$`,
+  "du",
+);
 // psql names a `-f` or `\i` script as given, e.g. `psql:setup.sql:2: ERROR:  syntax error`.
 // The path runs to the line, spaces included.
 const PSQL_LOCATION_PATTERN = new RegExp(
@@ -1015,6 +1021,7 @@ function extractUnframedLinks(
   const luaLocation = line.includes(".lua:")
     ? LUA_SPACED_LOCATION_PATTERN.exec(line)?.indices?.[1]
     : undefined;
+  const rustPanic = continues ? undefined : RUST_PANIC_LOCATION_PATTERN.exec(line)?.indices?.[1];
   const webpackModule = continues
     ? undefined
     : WEBPACK_SPACED_MODULE_PATTERN.exec(line)?.indices?.[1];
@@ -1028,6 +1035,7 @@ function extractUnframedLinks(
     (line.includes(": line ") ? BASH_SPACED_SCRIPT_PATTERN.exec(line) : null) ??
     (luaLocation ? { 0: line.slice(...luaLocation), index: luaLocation[0] } : null) ??
     (webpackModule ? { 0: line.slice(...webpackModule), index: webpackModule[0] } : null) ??
+    (rustPanic ? { 0: line.slice(...rustPanic), index: rustPanic[0] } : null) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
