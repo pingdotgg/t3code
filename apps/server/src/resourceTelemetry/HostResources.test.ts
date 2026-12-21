@@ -576,11 +576,23 @@ describe("host mount parsers", () => {
     expect(
       HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.t3", "/home/theo/.t3/worktrees"]),
     ).toEqual([
+      { mount: "/", isT3Storage: false, virtualDisk: true },
+      { mount: "/work", isT3Storage: true, virtualDisk: true },
+      { mount: "/run/media/theo/My Drive", isT3Storage: false, virtualDisk: true },
+      { mount: "/mnt/btrfs", isT3Storage: false, virtualDisk: true },
+      { mount: "/mnt/c", isT3Storage: false },
+    ]);
+  });
+
+  it("leaves Linux disks unflagged when no WSL drive is mounted", () => {
+    const mountInfo = [
+      "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/ubuntu--vg-root rw",
+      "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
+    ].join("\n");
+
+    expect(HostResources.parseLinuxMounts(mountInfo, ["/work/.t3"])).toEqual([
       { mount: "/", isT3Storage: false },
       { mount: "/work", isT3Storage: true },
-      { mount: "/run/media/theo/My Drive", isT3Storage: false },
-      { mount: "/mnt/btrfs", isT3Storage: false },
-      { mount: "/mnt/c", isT3Storage: false },
     ]);
   });
 

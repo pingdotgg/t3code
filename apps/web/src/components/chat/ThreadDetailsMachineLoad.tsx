@@ -68,7 +68,7 @@ function DiskTooltip({
 
   let summaryHeadline: string;
   let summaryDetail: string;
-  if (diskCount > 1) {
+  if (diskCount > 1 && !storage.disksOverlap) {
     summaryHeadline = gt`${{ free: totalFree }} free across ${plural(
       { count: diskCount },
       {

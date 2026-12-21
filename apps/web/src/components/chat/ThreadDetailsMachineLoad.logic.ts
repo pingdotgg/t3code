@@ -23,6 +23,7 @@ interface HostDiskEntry {
   readonly totalBytes: number;
   readonly usedPercent: number;
   readonly isT3Storage: boolean;
+  readonly virtualDisk: boolean;
 }
 
 export interface HostStorageSummary {
@@ -36,6 +37,9 @@ export interface HostStorageSummary {
   readonly primarySource: "t3" | "disks";
   /** All mounted local disks reported by the server, sorted with T3 storage first. */
   readonly disks: ReadonlyArray<HostDiskEntry>;
+  /** A listed disk is stored on another listed one (WSL 2), so the disks cannot be added together. */
+  readonly disksOverlap: boolean;
+  /** Totals over the disks that hold their own capacity. */
   readonly totalAllBytes: number;
   readonly freeAllBytes: number;
   readonly usedAllBytes: number;
@@ -46,14 +50,10 @@ export function summarizeHostStorage(
   snapshot: Pick<HostResourcesSnapshot, "diskFreeBytes" | "diskTotalBytes" | "disks">,
 ): HostStorageSummary | null {
   const disks: Array<HostDiskEntry> = [];
-  let totalAllBytes = 0;
-  let freeAllBytes = 0;
   for (const entry of snapshot.disks ?? []) {
     if (entry.totalBytes <= 0) continue;
     const freeBytes = Math.min(entry.totalBytes, Math.max(0, entry.freeBytes));
     const usedBytes = entry.totalBytes - freeBytes;
-    totalAllBytes += entry.totalBytes;
-    freeAllBytes += freeBytes;
     disks.push({
       mount: entry.mount,
       displayName: formatHostDiskName(entry),
@@ -62,7 +62,17 @@ export function summarizeHostStorage(
       totalBytes: entry.totalBytes,
       usedPercent: percentUsed(usedBytes, entry.totalBytes),
       isT3Storage: entry.isT3Storage === true,
+      virtualDisk: entry.virtualDisk === true,
     });
+  }
+  const hostDisks = disks.filter((disk) => !disk.virtualDisk);
+  const disksOverlap = hostDisks.length > 0 && hostDisks.length < disks.length;
+  const countedDisks = hostDisks.length > 0 ? hostDisks : disks;
+  let totalAllBytes = 0;
+  let freeAllBytes = 0;
+  for (const disk of countedDisks) {
+    totalAllBytes += disk.totalBytes;
+    freeAllBytes += disk.freeBytes;
   }
   const usedAllBytes = Math.max(0, totalAllBytes - freeAllBytes);
   const allUsedPercent = percentUsed(usedAllBytes, totalAllBytes);
@@ -81,6 +91,7 @@ export function summarizeHostStorage(
       },
       primarySource: "t3",
       disks,
+      disksOverlap,
       totalAllBytes,
       freeAllBytes,
       usedAllBytes,
@@ -98,6 +109,7 @@ export function summarizeHostStorage(
       },
       primarySource: "disks",
       disks,
+      disksOverlap,
       totalAllBytes,
       freeAllBytes,
       usedAllBytes,

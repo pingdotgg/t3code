@@ -377,6 +377,7 @@ export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
   readonly isT3Storage: boolean;
+  readonly virtualDisk?: boolean;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -510,13 +511,13 @@ export function parseLinuxMounts(
     if (deepest !== null) t3Keys.add(deepest.key);
   }
 
+  const isWslDrive = (entry: RawLinuxMount) =>
+    entry.fsType === "9p" &&
+    entry.superOptions.includes("aname=drvfs") &&
+    entry.superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option));
   const kept = new Map<string, RawLinuxMount>();
   for (const entry of visible) {
-    const isWslDrive =
-      entry.fsType === "9p" &&
-      entry.superOptions.includes("aname=drvfs") &&
-      entry.superOptions.some((option) => /^path=[A-Za-z]:\\?$/.test(option));
-    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !isWslDrive) continue;
+    if (!LINUX_STORAGE_FS_TYPES.has(entry.fsType) && !isWslDrive(entry)) continue;
     if (/^\/dev\/(?:loop|zram|ram|sr)\d*/.test(entry.source)) continue;
     if (entry.options.includes("ro") && entry.mount !== "/") continue;
     const isT3 = t3Keys.has(entry.key);
@@ -533,9 +534,14 @@ export function parseLinuxMounts(
     }
   }
 
-  return [...kept.values()].map((entry) => ({
+  // WSL 2 keeps its Linux disks as .vhdx files on a Windows drive, so their capacity overlaps the
+  // drvfs drives listed next to them.
+  const keptMounts = [...kept.values()];
+  const hasWslDrive = keptMounts.some(isWslDrive);
+  return keptMounts.map((entry) => ({
     mount: entry.mount,
     isT3Storage: t3Keys.has(entry.key),
+    ...(hasWslDrive && !isWslDrive(entry) ? { virtualDisk: true } : {}),
   }));
 }
 
@@ -1015,6 +1021,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         freeBytes: stats.free,
         totalBytes: stats.total,
         ...(entry.isT3Storage ? { isT3Storage: true } : {}),
+        ...(entry.virtualDisk ? { virtualDisk: true } : {}),
       });
     }
     disks.sort((left, right) => {
