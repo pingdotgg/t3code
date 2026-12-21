@@ -4,6 +4,10 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import { pastedSecretReference } from "@t3tools/client-runtime/secret-request";
+import {
+  deriveLogicalProjectKeyFromSettings,
+  selectProjectGroupingSettings,
+} from "@t3tools/client-runtime/state/project-grouping";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { EnvironmentId, ProjectId, ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -15,6 +19,7 @@ import {
   cancelPreparingComposerImages,
 } from "../components/chat/preparingComposerImages";
 import { composerTargetKey, DraftId, useComposerDraftStore } from "../composerDraftStore";
+import { getClientSettings } from "../hooks/useSettings";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { readPendingWorkspaceDefault } from "./draftWorkspaceDefaults";
 import { moveDraftToProject } from "./moveDraftToProject";
@@ -91,15 +96,30 @@ describe("moveDraftToProject", () => {
 
   it("moves a draft holding only an image that is still preparing", () => {
     const store = useComposerDraftStore.getState();
-    const targetKey = composerTargetKey(draftId);
+    const destinationDraftId = DraftId.make("draft-2");
+    store.setLogicalProjectDraftThreadId(
+      deriveLogicalProjectKeyFromSettings(
+        added,
+        selectProjectGroupingSettings(getClientSettings()),
+      ),
+      addedRef,
+      destinationDraftId,
+    );
     const file = new File(["image"], "screenshot.png", { type: "image/png" });
-    addPreparingComposerImages(targetKey, [{ id: "prep-1", name: file.name, file, hidden: false }]);
+    const targetKeys = [composerTargetKey(draftId), composerTargetKey(destinationDraftId)];
+    for (const [index, targetKey] of targetKeys.entries()) {
+      addPreparingComposerImages(targetKey, [
+        { id: `prep-${index}`, name: file.name, file, hidden: false },
+      ]);
+    }
     try {
       expect(moveDraftToProject(draftId, added)).toBe(true);
       expect(store.getDraftSessionByProjectRef(addedRef)?.draftId).toBe(draftId);
       expect(store.getDraftSessionByProjectRef(currentRef)).toBeNull();
+      // The destination's own draft is displaced, but its pending image keeps it alive.
+      expect(store.getDraftSession(destinationDraftId)).not.toBeNull();
     } finally {
-      cancelPreparingComposerImages(targetKey);
+      for (const targetKey of targetKeys) cancelPreparingComposerImages(targetKey);
     }
   });
 
