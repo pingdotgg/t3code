@@ -119,6 +119,11 @@ vi.mock("../../../../packages/client-runtime/src/connection/driver.ts", async (i
 });
 
 // Null runs the real compression; a test sets it to hold an image in preparation.
+const softwareKeyboard = vi.hoisted(() => ({ open: false }));
+vi.mock(import("~/hooks/useSoftwareKeyboardOpen"), async (original) => ({
+  ...(await original()),
+  useSoftwareKeyboardOpen: () => softwareKeyboard.open,
+}));
 const compression = vi.hoisted(() => ({ gate: null as Promise<void> | null }));
 vi.mock(import("~/lib/imageCompression"), async (original) => {
   const actual = await original();
@@ -1535,4 +1540,54 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+it("tapping Send on a touch tablet keeps the focused composer ready for the next message", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  const thread = threadWithHistory("thread-62162", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  const realMatchMedia = window.matchMedia.bind(window);
+  using _touchOnly = vi.spyOn(window, "matchMedia").mockImplementation((query) => {
+    if (query === "(any-pointer: fine)" || query === "(pointer: coarse)") {
+      return {
+        matches: query === "(pointer: coarse)",
+        media: query,
+        onchange: null,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        addListener: () => {},
+        removeListener: () => {},
+        dispatchEvent: () => false,
+      } as MediaQueryList;
+    }
+    return realMatchMedia(query);
+  });
+  softwareKeyboard.open = true;
+  using _keyboard = { [Symbol.dispose]: () => void (softwareKeyboard.open = false) };
+  await page.viewport(1032, 1376);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await insertText("first message");
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(dispatchedCommands().map((sent) => sent.type)).toContain("message.dispatch"),
+  );
+
+  await expect.element(editor).toHaveFocus();
 });
