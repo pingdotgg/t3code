@@ -120,11 +120,11 @@ const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((?! )((?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
   "du",
 );
-// rustc points at a Rust source as given after an arrow, e.g. ` --> src/main.rs:2:18`, and Ruff
-// at a Python one the same way, e.g. ` --> my dir/a.py:1:8`.
+// rustc points at a source as given after an arrow, e.g. ` --> src/main.rs:2:18`, and so does every
+// tool that prints diagnostics in its style, such as Ruff's ` --> my dir/a.py:1:8`.
 // The path runs to the line and column that end the row, spaces included.
-const RUSTC_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:rs|pyi?):\d+:\d+$`,
+const ARROW_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+:\d+$`,
   "u",
 );
 // Crystal names each stack frame's source after `from` and before the method, e.g.
@@ -1282,10 +1282,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("@")
       ? null
       : D_EXCEPTION_LOCATION_PATTERN.exec(separatedLine);
-  const rustcFile =
+  const arrowFile =
     continues || !separatedLine.includes("--> ")
       ? null
-      : RUSTC_LOCATION_PATTERN.exec(separatedLine);
+      : ARROW_LOCATION_PATTERN.exec(separatedLine);
   const sqlfluffFile =
     continues || !separatedLine.startsWith("== [")
       ? undefined
@@ -1344,7 +1344,7 @@ function extractUnframedLinks(
       ...(gdbFrameFile ? [gdbFrameFile] : []),
       ...(valgrindFrameFile ? [valgrindFrameFile] : []),
       ...(dExceptionFile ? [dExceptionFile] : []),
-      ...(rustcFile ? [rustcFile] : []),
+      ...(arrowFile ? [arrowFile] : []),
       ...(sqlfluffFile ? [{ 0: line.slice(...sqlfluffFile), index: sqlfluffFile[0] }] : []),
       ...(crystalFile ? [crystalFile] : []),
       ...(psqlFile ? [psqlFile] : []),
