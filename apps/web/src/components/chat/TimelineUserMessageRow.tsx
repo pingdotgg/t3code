@@ -14,8 +14,8 @@ import {
   type ScheduledTaskId,
   ThreadId,
 } from "@t3tools/contracts";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
+  agentSenderRef,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
@@ -683,12 +683,7 @@ function UserTimelineRow({
   const m = useMessages();
   const { onImageExpand, onFileOpen } = ctx;
   const coarsePointer = useMediaQuery({ pointer: "coarse" });
-  // A linked environment's agent sent it from a thread there.
-  const senderRef =
-    row.message.linkedSender ??
-    (row.message.senderThreadId === undefined
-      ? null
-      : scopeThreadRef(ctx.activeThreadEnvironmentId, row.message.senderThreadId));
+  const senderRef = agentSenderRef(ctx.activeThreadEnvironmentId, row.message);
   const resources = selectMessageImageResources(row.message.attachments);
   const previewUrls = useAssetUrls(ctx.activeThreadEnvironmentId, resources);
   const [projectPreviews] = useState(createMessageAttachmentPreviewProjector);

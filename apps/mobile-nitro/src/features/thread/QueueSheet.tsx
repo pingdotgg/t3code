@@ -3,6 +3,7 @@ import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-m
 import { queuedRunEditBlockedReason } from "@t3tools/client-runtime/queued-run-edit";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  agentSenderRef,
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -30,9 +31,11 @@ import * as Cause from "effect/Cause";
 import { Atom } from "effect/reactivity";
 import { msg, plural, part } from "gt-i18n";
 import { useEffect, useRef, useState } from "react";
+import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 import { renderRoot, Text, View, ViewController } from "nitro-ui-renderer";
 
 import { m as mNow, useMessages } from "../../i18n/messages.ts";
+import type { DetailRoutes } from "../../routes.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
 import { useEnvironmentScope, useScheduledTaskTitle } from "../../state/server.ts";
 import {
@@ -53,13 +56,20 @@ import { MenuOverlay } from "../../ui/MenuButton.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
+import { AgentSender } from "./AgentSender.tsx";
+import { openThreadLink } from "./MessageMarkdown.tsx";
 import { useMissingWorkspace } from "./useThreadWorkspace.ts";
 
 type QueueTarget = { readonly environmentId: EnvironmentId; readonly threadId: ThreadId };
 
 type QueueAction = "steer" | "edit" | "moveUp" | "moveDown" | "remove";
 
-const targetAtom = Atom.make<QueueTarget | null>(null).pipe(Atom.keepAlive);
+type QueueSheetTarget = {
+  readonly target: QueueTarget;
+  readonly onOpen: (sender: QueueTarget) => void;
+};
+
+const targetAtom = Atom.make<QueueSheetTarget | null>(null).pipe(Atom.keepAlive);
 
 function QueuedAutomationSender(props: {
   readonly environmentId: EnvironmentId;
@@ -98,11 +108,11 @@ function queuedDisplayText(text: string): string {
 
 function QueueContent() {
   const target = useAtomValue(targetAtom);
-  return target === null ? null : <ThreadQueue target={target} />;
+  return target === null ? null : <ThreadQueue {...target} />;
 }
 
 /** apps/mobile's ThreadQueueSheet: the thread's queued messages, to send now, edit or remove. */
-function ThreadQueue(props: { readonly target: QueueTarget }) {
+function ThreadQueue(props: QueueSheetTarget) {
   const theme = useTheme();
   const m = useMessages();
   const { target } = props;
@@ -263,6 +273,16 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
           (attachments.length > 0 ? m(msg("Attachments")) : m(msg("Queued message")));
         return (
           <View key={run.id}>
+            {attribution === "agent" ? (
+              <AgentSender
+                sender={agentSenderRef(target.environmentId, message ?? undefined)}
+                linkedTitle={message?.linkedSender?.title}
+                onOpen={(sender) => {
+                  uikit().dismissSheet();
+                  props.onOpen(sender);
+                }}
+              />
+            ) : null}
             <View layout={{ flexDirection: "row", alignItems: "center" }}>
               <Pressable
                 onPress={() => void act(run.id, "edit")}
@@ -390,7 +410,7 @@ const uikit = () => (native ??= new T3UIKit());
 let sheet: ViewController | undefined;
 
 /** Opens the native "Queued" sheet for a thread. Its React root is created once and reused. */
-export function openQueueSheet(target: QueueTarget): void {
+function openQueueSheet(target: QueueSheetTarget): void {
   appAtomRegistry.set(targetAtom, target);
   if (sheet === undefined) {
     sheet = new ViewController();
@@ -414,10 +434,18 @@ export function openQueueSheet(target: QueueTarget): void {
 export function QueuedPill(props: { readonly target: QueueTarget; readonly count: number }) {
   const theme = useTheme();
   const m = useMessages();
+  const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   if (props.count === 0) return null;
   return (
     <View layout={{ alignItems: "center" }}>
-      <Pressable onPress={() => openQueueSheet(props.target)}>
+      <Pressable
+        onPress={() =>
+          openQueueSheet({
+            target: props.target,
+            onOpen: (sender) => openThreadLink(navigation, props.target, sender),
+          })
+        }
+      >
         <GlassSurface
           cornerRadius={22}
           interactive

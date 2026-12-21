@@ -1,17 +1,18 @@
-import { type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { StackActions, type StaticScreenProps, useNavigation } from "@react-navigation/native";
+import { useEnvironmentPresentation } from "../../state/presentation";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomValue } from "@effect/atom-react";
 import {
   makeQueuedRunsAtom,
   queuedRunEditBlockedReason,
 } from "@t3tools/client-runtime/queued-run-edit";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
+  agentSenderRef,
   resolveUserMessagePresentation,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
@@ -97,12 +98,11 @@ function QueuedRunSender(props: {
 }) {
   const gt = useGT();
   const { attribution, scheduledTaskId } = resolveUserMessagePresentation(props.message);
-  const senderThreadId = attribution === "agent" ? props.message.senderThreadId : undefined;
-  // A linked environment's agent sent it from a thread there.
-  const linkedSender = attribution === "agent" ? props.message.linkedSender : undefined;
-  const senderShell = useQuietThreadShell(
-    linkedSender ?? (senderThreadId ? scopeThreadRef(props.environmentId, senderThreadId) : null),
-  );
+  const navigation = useNavigation();
+  const ref = attribution === "agent" ? agentSenderRef(props.environmentId, props.message) : null;
+  const senderShell = useQuietThreadShell(ref);
+  const linkedSender = props.message.linkedSender;
+  const { presentation } = useEnvironmentPresentation(linkedSender?.environmentId ?? null);
   const tasks = useEnvironmentQuery(
     scheduledTaskId
       ? serverEnvironment.scheduledTasksLive({ environmentId: props.environmentId, input: {} })
@@ -124,7 +124,7 @@ function QueuedRunSender(props: {
           ? { icon: null, label: gt`Sent by T3 Code` }
           : null;
   if (sender === null) return null;
-  return (
+  const content = (
     <View className="flex-row items-center gap-1">
       {sender.icon ? (
         <SymbolView
@@ -142,6 +142,23 @@ function QueuedRunSender(props: {
         {sender.label}
       </Text>
     </View>
+  );
+  if (!ref || (linkedSender && !presentation)) return content;
+  return (
+    <Pressable
+      accessibilityRole="link"
+      className="min-h-[44px] android:min-h-[48px] self-start justify-center"
+      onPress={() => {
+        navigation.dispatch(
+          StackActions.replace("Thread", {
+            environmentId: ref.environmentId,
+            threadId: ref.threadId,
+          }),
+        );
+      }}
+    >
+      {content}
+    </Pressable>
   );
 }
 
@@ -338,6 +355,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         });
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
+        const agent = message && resolveUserMessagePresentation(message).attribution === "agent";
         return (
           <View key={run.id} className="flex-row items-center bg-sheet">
             <QueueRowSwipeable
@@ -346,6 +364,11 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               onRemove={() => void act(run.id, "remove")}
             >
               <View className="mx-5 flex-row items-center border-b border-border">
+                {agent ? (
+                  <View className="max-w-[40%] pe-2">
+                    <QueuedRunSender environmentId={target.environmentId} message={message} />
+                  </View>
+                ) : null}
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
                   shouldOpenOnLongPress
@@ -403,7 +426,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                       onPressPreview={setPreviewFile}
                     />
                     <View className="min-w-0 flex-1 gap-0.5">
-                      {message ? (
+                      {message && !agent ? (
                         <QueuedRunSender environmentId={target.environmentId} message={message} />
                       ) : null}
                       <Text

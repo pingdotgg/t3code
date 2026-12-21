@@ -80,6 +80,7 @@ import {
   IDLE_COMPACTING_LABELS,
   fileQuotePreview,
   resolveUserMessageFileCards,
+  agentSenderRef,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -1817,21 +1818,13 @@ function AgentMessageFoldHeader(props: {
   );
   const gt = useGT();
   const label = senderShellTitle || props.senderTitle?.trim() || gt`Agent`;
-  return (
-    <Pressable
-      accessibilityRole="button"
-      accessibilityLabel={gt`${{ label }}: ${{ summary: props.summary }}`}
-      accessibilityHint={
-        props.expanded ? gt`Double tap to hide the message.` : gt`Double tap to show the message.`
-      }
-      accessibilityState={{ expanded: props.expanded }}
-      hitSlop={4}
-      className="min-h-10 flex-row items-center gap-1.5 px-3.5 py-2"
-      onPress={() => {
-        void Haptics.selectionAsync();
-        props.onToggle();
-      }}
-    >
+  const openSender = useOpenSenderThread(
+    props.environmentId,
+    props.senderThreadId,
+    props.senderTitle !== undefined,
+  );
+  const sender = (
+    <>
       <SymbolView
         name="bubble.left.and.bubble.right"
         size={14}
@@ -1841,21 +1834,60 @@ function AgentMessageFoldHeader(props: {
       />
       <Text
         numberOfLines={1}
-        className="max-w-[50%] shrink-0 font-t3-medium text-sm text-user-bubble-foreground-muted"
+        className="shrink font-t3-medium text-sm text-user-bubble-foreground-muted"
       >
         {label}
       </Text>
-      <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
-        {props.summary}
-      </Text>
-      <ThreadDisclosureChevron
-        expanded={props.expanded}
-        collapsedDirection="down"
-        size={11}
-        tintColor={props.iconSubtleColor}
-      />
-    </Pressable>
+    </>
   );
+  return (
+    <View className="flex-row items-center px-3.5">
+      {openSender ? (
+        <Pressable
+          accessibilityRole="link"
+          onPress={openSender}
+          className="min-h-[44px] android:min-h-[48px] max-w-[50%] flex-row items-center gap-1.5"
+        >
+          {sender}
+        </Pressable>
+      ) : null}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={gt`${{ label }}: ${{ summary: props.summary }}`}
+        accessibilityHint={
+          props.expanded ? gt`Double tap to hide the message.` : gt`Double tap to show the message.`
+        }
+        accessibilityState={{ expanded: props.expanded }}
+        className="min-h-[44px] android:min-h-[48px] shrink flex-row items-center gap-1.5 py-2 ps-1.5"
+        onPress={() => {
+          void Haptics.selectionAsync();
+          props.onToggle();
+        }}
+      >
+        {!openSender ? sender : null}
+        <Text numberOfLines={1} className="min-w-0 shrink text-sm text-user-bubble-foreground">
+          {props.summary}
+        </Text>
+        <ThreadDisclosureChevron
+          expanded={props.expanded}
+          collapsedDirection="down"
+          size={11}
+          tintColor={props.iconSubtleColor}
+        />
+      </Pressable>
+    </View>
+  );
+}
+
+function useOpenSenderThread(
+  environmentId: EnvironmentId,
+  threadId: ThreadId | undefined,
+  linked = false,
+) {
+  const openLinkedThread = useOpenLinkedThread();
+  const { presentation } = useEnvironmentPresentation(linked ? environmentId : null);
+  if (!threadId || (linked && !presentation)) return null;
+  return () => openLinkedThread({ environmentId, threadId });
 }
 
 function OpenSenderThreadButton(props: {
@@ -1864,20 +1896,10 @@ function OpenSenderThreadButton(props: {
   /** In a linked environment, shown only when this client is connected to it. */
   readonly linked?: boolean;
 }) {
-  const openLinkedThread = useOpenLinkedThread();
-  const linkedEnvironment = useEnvironmentPresentation(props.linked ? props.environmentId : null);
-  if (props.linked && linkedEnvironment.presentation === null) return null;
+  const openSender = useOpenSenderThread(props.environmentId, props.senderThreadId, props.linked);
+  if (!openSender) return null;
   return (
-    <Pressable
-      accessibilityRole="link"
-      hitSlop={6}
-      onPress={() =>
-        openLinkedThread({
-          environmentId: String(props.environmentId),
-          threadId: String(props.senderThreadId),
-        })
-      }
-    >
+    <Pressable accessibilityRole="link" hitSlop={6} onPress={openSender}>
       <Text className="font-t3-medium text-xs text-foreground-secondary">
         <T>Open thread</T>
       </Text>
@@ -2772,12 +2794,7 @@ function renderFeedEntry(
       const enterAnimated = isFreshTimestamp(message.createdAt);
       const bubbleContentMaxWidth = props.userBubbleMaxWidth - USER_BUBBLE_HORIZONTAL_PADDING * 2;
       const foldRowId = presentation.attribution === "agent" ? `agent:${message.id}` : null;
-      // A linked environment's agent sent it from a thread there.
-      const senderRef =
-        message.linkedSender ??
-        (message.senderThreadId
-          ? scopeThreadRef(props.environmentId, message.senderThreadId)
-          : null);
+      const senderRef = agentSenderRef(props.environmentId, message);
       const foldExpanded = foldRowId !== null && (props.expandedWorkRows[foldRowId] ?? false);
       const bubbleBodyVisible = foldRowId === null || foldExpanded;
       const intentBadge = entry.userMessageGrouping.continuesSteer

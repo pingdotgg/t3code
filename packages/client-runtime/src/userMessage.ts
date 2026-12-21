@@ -2,7 +2,11 @@ import {
   type ChatAttachment,
   type ChatFileAttachment,
   type ComposerContextRecord,
+  type EnvironmentId,
   type GuestMessageAttribution,
+  type OrchestrationV2LinkedSender,
+  type ScopedThreadRef,
+  type ThreadId,
   type OrchestrationMessageContext,
   type OrchestrationV2Actor,
   type OrchestrationV2CreationSource,
@@ -22,6 +26,19 @@ import { isFileQuoteReviewComment } from "@t3tools/shared/reviewCommentFormat";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { videoMimeType } from "@t3tools/shared/video";
 import { msg } from "gt-i18n";
+
+export function agentSenderRef(
+  environmentId: EnvironmentId,
+  message:
+    | {
+        readonly linkedSender?: OrchestrationV2LinkedSender | undefined;
+        readonly senderThreadId?: ThreadId | undefined;
+      }
+    | undefined,
+): ScopedThreadRef | null {
+  if (message?.linkedSender) return message.linkedSender;
+  return message?.senderThreadId ? { environmentId, threadId: message.senderThreadId } : null;
+}
 
 /** The working row while T3 Code's own compaction runs. */
 export const IDLE_COMPACTING_LABELS = {

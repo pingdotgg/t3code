@@ -15,6 +15,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-subagents";
 import {
   resolveUserMessageFileCards,
+  agentSenderRef,
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
   withoutVoiceReferences,
@@ -100,7 +101,8 @@ import {
 } from "./AssistantCitationSheet.tsx";
 import { ForkButton } from "./ForkButton.tsx";
 import { GuestBubbleTint, GuestMessageName } from "./guestMessageStyle.tsx";
-import { MessageMarkdown, useThreadLinkPress } from "./MessageMarkdown.tsx";
+import { AgentSender } from "./AgentSender.tsx";
+import { MessageMarkdown, openThreadLink, useThreadLinkPress } from "./MessageMarkdown.tsx";
 import { useLinkedThreadReach } from "./ThreadAgentsScreen.tsx";
 import { useThreadInspectorPreviewOpener } from "./threadInspectorContext.ts";
 import {
@@ -784,7 +786,13 @@ const UserMessage = memo(function UserMessage(props: {
   return (
     <View>
       <View layout={USER_OUTER_LAYOUT}>
-        {presentation.attribution === "t3code" ? (
+        {presentation.attribution === "agent" ? (
+          <AgentSender
+            sender={agentSenderRef(threadRef.environmentId, message)}
+            linkedTitle={message.linkedSender?.title}
+            onOpen={(sender) => openThreadLink(navigation, threadRef, sender)}
+          />
+        ) : presentation.attribution === "t3code" ? (
           <Text
             fontSize={11}
             fontWeight="medium"
