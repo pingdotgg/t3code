@@ -70,8 +70,8 @@ const MAKE_FILE = String.raw`(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+`;
 const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: \*{3} )|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`, and
 // a script run by its absolute path as such, which runs to ` line`, spaces included, as does a Carp
-// frame's `called at /my app/t.pl line 3`. A spaced path stops before the next ` at /` or ` at X:\`.
-const PERL_LOCATION = String.raw`(?<=\bat )(?:${BARE_CHAR}+|(?:\/|[A-Za-z]:[\\/])(?:${BARE_CHAR}|[\\/]| (?!at (?:\/|[A-Za-z]:[\\/])))+)\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`;
+// frame's `called at /my app/t.pl line 3`. A spaced path stops before the script's own ` at `.
+const PERL_LOCATION = String.raw`(?<=\bat )(?:${BARE_CHAR}+|(?:\/|[A-Za-z]:[\\/])(?:${BARE_CHAR}|[\\/]| (?!at ))+)\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`;
 // GNU sed names a `-f` script as given, e.g. `sed: file fix.sed line 2: unknown option to s`.
 // The path runs to the line, spaces included.
 const SED_LOCATION = String.raw`(?<=^sed: file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+:)`;

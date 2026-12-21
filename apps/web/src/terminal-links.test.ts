@@ -347,6 +347,15 @@ describe("extractTerminalLinks", () => {
     },
   );
 
+  it("ends an absolute path a Perl message names before the script's ` at `", () => {
+    const line = "nothing listening at /var/run/app.sock at t.pl line 3.";
+    const start = line.indexOf("t.pl");
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "/var/run/app.sock", start: 21, end: 38 },
+      { kind: "path", text: "t.pl:3", start, end: start + 4 },
+    ]);
+  });
+
   it.each([
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
