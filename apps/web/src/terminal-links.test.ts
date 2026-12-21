@@ -284,7 +284,9 @@ describe("extractTerminalLinks", () => {
     ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
     ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
     ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
-  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    ["Makefile:5: warning: overriding recipe for target 'all'", "Makefile:5"],
+    ["rules.mk:2: warning: ignoring old recipe for target 'build'", "rules.mk:2"],
+  ])("opens the makefile of the GNU Make diagnostic %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
@@ -619,6 +621,7 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["compilation error: file bad.xsl line 4 element bogus", "bad.xsl:4", 24, 31],
     ["runtime error: file bad.xsl line 3 element value-of", "bad.xsl:3", 20, 27],
+    ["compilation error: file my dir/bad.xsl line 4 element bogus", "my dir/bad.xsl:4", 24, 38],
   ])("opens the stylesheet of the xsltproc error %j at its line", (line, text, start, end) => {
     expect(extractTerminalLinks(line)).toEqual([{ kind: "path", text, start, end }]);
   });
@@ -652,6 +655,38 @@ describe("extractTerminalLinks", () => {
     expect(
       extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
     ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    ["> /w/my dir/p.py(2)<module>()", "/w/my dir/p.py", 2],
+    ["> /w/my dir/q.py(2)C()->None", "/w/my dir/q.py", 2],
+    ["  /w/my script.py(4)<module>()", "/w/my script.py", 4],
+    ["> C:\\my dir\\w.pyw(3)main()", "C:\\my dir\\w.pyw", 3],
+  ])("opens the spaced script of the pdb frame %j at its line", (line, path, row) => {
+    const text = `${path}(${row})`;
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end, fallback }) => ({
+        text,
+        start,
+        end,
+        fallback: fallback?.text,
+      })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length, fallback: `${path}:${row}` }]);
+  });
+
+  it.each([
+    [
+      '  /w/my dir/l.py:2:10 - error: Type "Literal[\'a\']" is not assignable to declared type "int"',
+      "/w/my dir/l.py:2:10",
+    ],
+    [
+      '  /w/my dir/l.py:1:8 - warning: Import "yaml" could not be resolved from source',
+      "/w/my dir/l.py:1:8",
+    ],
+  ])("opens the spaced file of the pyright diagnostic %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length }]);
   });
 
   it.each([
@@ -756,6 +791,11 @@ describe("extractTerminalLinks", () => {
     ],
     ["Error 26 in doc.tex line 3: You ought to remove spaces in front of punctuation.", "doc.tex"],
     ["Message 46 in doc.tex line 3: Use \\( ... \\) instead of $ ... $.", "doc.tex"],
+    [
+      "Warning 26 in my dir/doc.tex line 3: You ought to remove spaces in front of punctuation.",
+      "my dir/doc.tex",
+    ],
+    ["Warning 1 in /w/my dir/doc.tex line 4: Command terminated with space.", "/w/my dir/doc.tex"],
   ])("opens the LaTeX file of the ChkTeX message %j at its line", (line, path) => {
     const row = /line (\d+)/u.exec(line)?.[1];
     expect(extractTerminalLinks(line)).toEqual([
@@ -766,6 +806,15 @@ describe("extractTerminalLinks", () => {
         end: line.indexOf(path) + path.length,
       },
     ]);
+  });
+
+  it.each([
+    ["  from my dir/r.cr:2:3 in 'f'", "my dir/r.cr:2:3"],
+    ["  from /w/my dir/r.cr:2:3 in 'f'", "/w/my dir/r.cr:2:3"],
+  ])("opens the spaced source of the Crystal stack frame %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 7, end: 7 + text.length }]);
   });
 
   it.each([
@@ -925,6 +974,24 @@ describe("extractTerminalLinks", () => {
   ])(
     "opens the spaced file of the SWIG message %j, with its bare paths as fallbacks",
     (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it.each([
+    ["my dir/u.c:4:7", ["dir/u.c:4:7"]],
+    ["./my dir/u.c:4:7", ["./my", "dir/u.c:4:7"]],
+    ["/tmp/my dir/u.c:4:7", ["/tmp/my", "dir/u.c:4:7"]],
+  ])(
+    "opens the spaced source of the UBSan error %j, with its bare paths as fallbacks",
+    (text, inner) => {
+      const line = `${text}: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented`;
       expect(
         extractTerminalLinks(line).map((link) => [
           link.text,
@@ -1355,6 +1422,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     "Makefile:2: warning: overriding recipe",
+    "Makefile:2: warning: overriding recipe for target 'all",
     "see Makefile:2: *** missing separator",
     "make[1]: *** [Makefile:2: all] Error 1",
   ])("leaves the makefile in %j unlinked", (line) => {

@@ -4,6 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import * as Schema from "effect/Schema";
 
+import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
 
 /** id is CGWindowNumber on macOS or HWND on Windows, matching the capture backend. */
@@ -102,15 +103,16 @@ function run() {
 
 function runMacLookup(): Promise<string> {
   return new Promise((resolve, reject) => {
-    NodeChildProcess.execFile(
+    const child = NodeChildProcess.execFile(
       "/usr/bin/osascript",
-      ["-l", "JavaScript", "-e", MAC_LOOKUP_SCRIPT],
+      JXA_STDIN_ARGS,
       { timeout: MAC_LOOKUP_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(stdout);
       },
     );
+    sendJxaScript(child.stdin, MAC_LOOKUP_SCRIPT);
   });
 }
 

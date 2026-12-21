@@ -2088,7 +2088,7 @@ function xml(
     ) {
       const mark =
         node.name === "checkbox"
-          ? (node.attrs["current-state"] ?? node.attrs.state) === "checked"
+          ? node.attrs["current-state"] === "checked"
             ? "☒"
             : "☐"
           : XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
@@ -2096,7 +2096,7 @@ function xml(
             : "○";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box, text or date field its current value; a cleared field shows nothing.
+    // A list box shows its selected options, a fixed label its text, and a value field its current value; a cleared field shows nothing.
     if (
       extension === ".odt" &&
       (node.name === "option" ||
@@ -2105,7 +2105,10 @@ function xml(
         node.name === "text" ||
         node.name === "textarea" ||
         node.name === "formatted-text" ||
-        node.name === "date") &&
+        node.name === "date" ||
+        node.name === "time" ||
+        node.name === "number" ||
+        node.name === "fixed-text") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
@@ -2117,7 +2120,11 @@ function xml(
           odtListOptions.set(parent, prev ? `${prev}, ${label}` : label);
       } else if (node.name !== "option" && node.attrs.id) {
         const choice =
-          node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
+          node.name === "listbox"
+            ? odtListOptions.get(node)
+            : node.name === "fixed-text"
+              ? node.attrs.label?.trim()
+              : node.attrs["current-value"]?.trim();
         // Writer saves a cleared date field as the zero date.
         if (choice && !(node.name === "date" && choice === "0000-00-00"))
           odtControls.set(node.attrs.id, choice);
