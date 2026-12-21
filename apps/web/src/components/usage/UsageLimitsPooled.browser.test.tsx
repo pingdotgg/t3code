@@ -80,7 +80,7 @@ it.each([
   );
 
   const popoverBadge = async (segment: RegExp, left: string) => {
-    await screen.getByRole("button", { name: segment }).first().click();
+    await screen.getByRole("button", { name: segment }).first().hover();
     // The outgoing segment's panel stays mounted while the shared popover moves.
     const panel = () => page.getByRole("dialog").query()?.querySelector("[data-current]");
     await expect.poll(() => panel()?.textContent).toContain(left);
