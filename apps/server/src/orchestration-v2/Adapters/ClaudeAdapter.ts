@@ -5492,6 +5492,33 @@ function isClaudeEmptyTaskNotificationSuccess(message: SDKMessage): boolean {
   );
 }
 
+const CLAUDE_CREDITS_REQUIRED_ERROR = /^(?:API Error:\s*)?Usage credits required for 1M context\b/i;
+
+function isClaudeNonResettingRateLimit(info: {
+  readonly rateLimitType?: unknown;
+  readonly overageDisabledReason?: unknown;
+  readonly errorCode?: unknown;
+}): boolean {
+  return (
+    info.errorCode === "credits_required" ||
+    (info.rateLimitType === "overage" &&
+      typeof info.overageDisabledReason === "string" &&
+      /^(?:overage_not_provisioned|no_limits_configured|.*(?:_disabled|_zero_credit_limit))$/.test(
+        info.overageDisabledReason,
+      ))
+  );
+}
+
+function isClaudeCreditsRequiredResult(message: SDKResultMessage): boolean {
+  return message.subtype === "success"
+    ? (message.is_error ||
+        message.terminal_reason === "api_error" ||
+        message.terminal_reason === "blocking_limit" ||
+        message.api_error_status === 429) &&
+        CLAUDE_CREDITS_REQUIRED_ERROR.test(message.result.trim())
+    : message.errors.some((error) => CLAUDE_CREDITS_REQUIRED_ERROR.test(error.trim()));
+}
+
 // The CLI throttles unchanged rate_limit_event frames, but repeats this
 // undeclared payload on each blocked assistant response.
 const isClaudeBlockedAssistantRateLimit = Schema.is(
@@ -5502,6 +5529,8 @@ const isClaudeBlockedAssistantRateLimit = Schema.is(
         rateLimitType: Schema.optionalKey(Schema.Unknown),
         resetsAt: Schema.optionalKey(Schema.Unknown),
         overageStatus: Schema.optionalKey(Schema.String),
+        overageDisabledReason: Schema.optionalKey(Schema.String),
+        errorCode: Schema.optionalKey(Schema.String),
         isUsingOverage: Schema.optionalKey(Schema.Boolean),
         overageInUse: Schema.optionalKey(Schema.Boolean),
       }),
@@ -5587,8 +5616,10 @@ function providerFailureFromResult(
       resetAt: gatewayResetAt,
     });
   }
+  const creditsRequired = isClaudeCreditsRequiredResult(message);
   const failureClass =
-    (message.subtype === "success" && message.api_error_status === 429) || usageLimited
+    !creditsRequired &&
+    ((message.subtype === "success" && message.api_error_status === 429) || usageLimited)
       ? "usage_limit"
       : "provider_error";
   const listedError = resultUserFacingError(message);
@@ -5602,7 +5633,7 @@ function providerFailureFromResult(
       : undefined;
   const structuredError = isOverloadedResult(message)
     ? "Claude API is overloaded (529). Try again shortly."
-    : message.subtype === "success" && message.api_error_status === 429
+    : !creditsRequired && message.subtype === "success" && message.api_error_status === 429
       ? "Claude API rate limit reached. Try again later."
       : terminalResultError(message.terminal_reason, failureHint ?? apiErrorMessage);
   if (message.subtype !== "success") {
@@ -5643,7 +5674,7 @@ function providerFailureFromResult(
         ? (message.terminal_reason ?? "sdk_result_error")
         : `api_error_${apiErrorStatus}`,
     class: failureClass,
-    retryable: apiErrorStatus === 429 || apiErrorStatus === 529 ? true : null,
+    retryable: !creditsRequired && (apiErrorStatus === 429 || apiErrorStatus === 529) ? true : null,
     resetAt: resetAt ?? null,
   });
 }
@@ -12671,7 +12702,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               rateLimitInfo.overageStatus === "allowed_warning" ||
               rateLimitInfo.isUsingOverage === true ||
               rateLimitInfo.overageInUse === true;
-            const blocked = rateLimitInfo.status === "rejected" && !overageAllowed;
+            const nonResettingLimit = isClaudeNonResettingRateLimit(rateLimitInfo);
+            const blocked =
+              rateLimitInfo.status === "rejected" && !overageAllowed && !nonResettingLimit;
             const limitType = rateLimitInfo.rateLimitType ?? "unknown";
             if (blocked) {
               context.rejectedRateLimitTypes.add(limitType);
@@ -12682,7 +12715,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             } else if (
               rateLimitInfo.status === "allowed" ||
               rateLimitInfo.status === "allowed_warning" ||
-              overageAllowed
+              overageAllowed ||
+              nonResettingLimit
             ) {
               context.rejectedRateLimitTypes.delete(limitType);
               context.rateLimitResetTimes.delete(limitType);
@@ -13153,15 +13187,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               // Subagent uuids exist only in the sidechain transcript, so resume and fork cannot target them.
               context.nativeMessageCursor = message.uuid;
               context.latestAssistantRateLimit =
-                message.error === "rate_limit" ? { type: null, resetAt: null } : null;
-              if (message.error === "rate_limit" && isClaudeBlockedAssistantRateLimit(message)) {
+                message.error === "rate_limit" &&
+                !message.message.content.some(
+                  (b) => b.type === "text" && CLAUDE_CREDITS_REQUIRED_ERROR.test(b.text.trim()),
+                )
+                  ? { type: null, resetAt: null }
+                  : null;
+              if (context.latestAssistantRateLimit && isClaudeBlockedAssistantRateLimit(message)) {
                 const info = message.api_error_params.rate_limit_info;
                 const overageAllowed =
                   info.overageStatus === "allowed" ||
                   info.overageStatus === "allowed_warning" ||
                   info.isUsingOverage === true ||
                   info.overageInUse === true;
-                if (!overageAllowed) {
+                if (isClaudeNonResettingRateLimit(info)) context.latestAssistantRateLimit = null;
+                else if (!overageAllowed) {
                   context.latestAssistantRateLimit = {
                     type: typeof info.rateLimitType === "string" ? info.rateLimitType : "unknown",
                     resetAt: claudeUsageLimitResetAt(info.resetsAt),
@@ -14257,7 +14297,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             if (!isClaudeProviderContinuationTurn(context.input)) {
               yield* markAbsorbedWake(liveQuery.nativeThreadId);
             }
+            const creditsRequired = isClaudeCreditsRequiredResult(message);
             const usageLimited =
+              !creditsRequired &&
               context.authenticationFailureMessage === undefined &&
               (context.rejectedRateLimitTypes.size > 0 ||
                 context.latestAssistantRateLimit !== null) &&
@@ -14268,8 +14310,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 message.terminal_reason === "api_error" ||
                 message.terminal_reason === "blocking_limit");
             // The CLI also labels 403 authentication_failed; show its text because login cannot grant access.
-            const permissionDenied =
-              message.subtype === "success" && message.api_error_status === 403;
+            const showResultText =
+              message.subtype === "success" &&
+              (message.api_error_status === 403 || creditsRequired);
             const rewrittenVersion = claudeRewrittenVersion(message, liveQuery.claudeCodeVersion);
             const endpointHost =
               rewrittenVersion === undefined
@@ -14288,7 +14331,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               endpointHost === undefined
                 ? undefined
                 : `The custom API endpoint ${endpointHost} reported Claude Code ${rewrittenVersion}, but this session runs Claude Code ${liveQuery.claudeCodeVersion}. Running claude update will not fix this; the endpoint or a proxy behind it rewrote the version.`;
-            const failureHint = permissionDenied
+            const failureHint = showResultText
               ? message.result
               : (context.authenticationFailureMessage ??
                 (usageLimited
@@ -14400,9 +14443,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
-              ...((modelResetAt || (accountResetAt && !resetAt)) && {
-                modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
-              }),
+              ...(terminalFailure?.class === "usage_limit" &&
+                (modelResetAt || (accountResetAt && !resetAt)) && {
+                  modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
+                }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
           }
