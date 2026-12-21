@@ -37,6 +37,8 @@ import {
   scoreThreadSearch,
   type ThreadSearchSubject,
 } from "@t3tools/shared/paletteSearch";
+import { scriptNumber } from "@t3tools/shared/markdownClipboard";
+import { CHAT_MARKDOWN_SANITIZE_SCHEMA } from "@t3tools/shared/markdownHast";
 import { threadSearchPullRequests } from "@t3tools/shared/threadPullRequests";
 import {
   unaccentedMessageSearchText,
@@ -262,7 +264,11 @@ function buildMessageSearch(
 
 // Result rows show one line, so the match must sit near the start to be seen.
 const SNIPPET_LEAD = 24;
-const SNIPPET_MARKS = /`+|\*\*|\n[^\S\n]*\n/g;
+const SNIPPET_MARKS =
+  /`+|\*\*|\n[^\S\n]*\n|<!--[\s\S]*?-->|<\/([A-Za-z][A-Za-z0-9-]*)\s*>|<([A-Za-z][A-Za-z0-9-]*)(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*(?:\s*=\s*(?:[^\s"'=<>`]+|'[^']*'|"[^"]*"))?)*\s*\/?>/g;
+const SNIPPET_HTML_TAGS = new Set(CHAT_MARKDOWN_SANITIZE_SCHEMA.tagNames ?? []);
+const SNIPPET_BREAK_TAG =
+  /^(?:blockquote|br|dd|details|div|dl|dt|h[1-6]|hr|li|ol|p|pre|section|summary|t(?:able|body|d|foot|h|head|r)|ul)$/;
 
 const isLowSurrogate = (code: number) => code >= 0xdc00 && code <= 0xdfff;
 // Marks, joiners, presentation selectors and skin tones draw on the character before them.
@@ -285,7 +291,7 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
 function sliceWithoutMarks(text: string, start: number, end: number): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
-  if (!excerpt.includes("*") && !excerpt.includes("`")) return excerpt;
+  if (!/[*`<>]/.test(excerpt)) return excerpt;
   // A missed blank line only widens the context; the scan below finds every paragraph break.
   const from = Math.max(0, text.lastIndexOf("\n\n", start), text.lastIndexOf("\n\r\n", start));
   const breaks = [text.indexOf("\n\n", end - 1), text.indexOf("\n\r\n", end - 1)];
@@ -294,6 +300,8 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   const marks = Array.from(context.matchAll(SNIPPET_MARKS), (found) => ({
     at: found.index,
     mark: found[0],
+    closingTag: found[1]?.toLowerCase(),
+    openingTag: found[2]?.toLowerCase(),
   }));
   const codeClosers = new Map<number, number>();
   const laterRuns = new Map<string, number>();
@@ -308,11 +316,18 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
     }
   }
   const hidden = new Set<number>();
+  const replacements = new Map<number, string>();
+  const pendingSingle = new Map<string, number[]>();
+  const hideTag = (i: number, tag: string) =>
+    SNIPPET_BREAK_TAG.test(tag) ? (hidden.add(i), replacements.set(i, " ")) : hidden.add(i);
+  const isEscaped = (at: number) =>
+    context[at - 1] === "\\" && ((context.slice(0, at).match(/\\+$/)?.[0].length ?? 0) & 1) === 1;
   let opener: number | undefined;
   for (let index = 0; index < marks.length; index++) {
-    const { at, mark } = marks[index]!;
+    const { at, mark, closingTag, openingTag } = marks[index]!;
     if (mark.startsWith("\n")) {
       opener = undefined;
+      pendingSingle.clear();
     } else if (mark.startsWith("`")) {
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
@@ -324,6 +339,29 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
       ) {
         // A fence may run to the end of a block; an unmatched inline mark is literal text.
         hidden.add(index);
+        while (index + 1 < marks.length && !marks[index + 1]!.mark.startsWith("\n")) index++;
+      }
+    } else if (mark.startsWith("<")) {
+      if (isEscaped(at)) continue;
+      if (mark.startsWith("<!--")) hidden.add(index);
+      else if (closingTag && SNIPPET_HTML_TAGS.has(closingTag)) {
+        const open = closingTag.length === 1 ? pendingSingle.get(closingTag)?.pop() : undefined;
+        if (open !== undefined) hideTag(open, closingTag);
+        hideTag(index, closingTag);
+      } else if (openingTag && SNIPPET_HTML_TAGS.has(openingTag)) {
+        if (openingTag.length === 1 && !/\s+[A-Za-z_:]/.test(mark)) {
+          pendingSingle.set(openingTag, [...(pendingSingle.get(openingTag) ?? []), index]);
+          continue;
+        }
+        const next = marks[index + 1];
+        const script =
+          !mark.endsWith("/>") && next?.closingTag === openingTag && !isEscaped(next.at)
+            ? scriptNumber(openingTag, context.slice(at + mark.length, next.at))
+            : null;
+        if (script !== null) {
+          replacements.set(index, script);
+          hidden.add(index).add(++index);
+        } else hideTag(index, openingTag);
       }
     } else if (opener !== undefined && /\S/.test(context[at - 1] ?? " ")) {
       hidden.add(opener).add(index);
@@ -337,10 +375,21 @@ function sliceWithoutMarks(text: string, start: number, end: number): string {
   let shown = "";
   for (const index of Array.from(hidden).sort((a, b) => a - b)) {
     const { at, mark } = marks[index]!;
+    const replacement = replacements.get(index);
+    const inner = at + mark.length;
+    const stop = replacement && replacement !== " " ? marks[index + 1]!.at : inner;
     if (at >= last) break;
-    if (at + mark.length <= cursor) continue;
+    if (stop <= cursor) continue;
     shown += context.slice(cursor, Math.max(cursor, at));
-    cursor = at + mark.length;
+    if (replacement)
+      shown +=
+        replacement === " "
+          ? " "
+          : replacement.slice(
+              Math.max(0, cursor - inner),
+              Math.max(0, Math.min(stop, last) - inner),
+            );
+    cursor = stop;
   }
   return shown + context.slice(cursor, last);
 }
