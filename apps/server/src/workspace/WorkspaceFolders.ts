@@ -26,6 +26,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
@@ -83,6 +84,10 @@ export class WorkspaceFolders extends Context.Service<
 >()("t3/workspace/WorkspaceFolders") {}
 
 const DETECTION_CONCURRENCY = 8;
+// Every scan in the process shares Node's 4 libuv workers. A folder macOS privacy protection
+// guards holds one for about 5 s per call, so at most 2 probes run at once, leaving the rest free.
+const probePermits = Semaphore.makeUnsafe(2);
+const probe = probePermits.withPermits(1);
 // What `ProjectTrackedFolder.name` allows.
 const FOLDER_NAME_MAX = 128;
 const boundedName = (name: string) => {
@@ -173,9 +178,11 @@ export const parseGitmodulesPaths = (text: string): ReadonlyArray<string> => {
 // Only a regular file is read: a FIFO with no writer would block the read forever.
 const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   const fileSystem = yield* FileSystem.FileSystem;
-  return yield* fileSystem.stat(filePath).pipe(
-    Effect.filterOrFail((info) => info.type === "File"),
-    Effect.flatMap(() => fileSystem.readFileString(filePath)),
+  return yield* probe(
+    fileSystem.stat(filePath).pipe(
+      Effect.filterOrFail((info) => info.type === "File"),
+      Effect.flatMap(() => fileSystem.readFileString(filePath)),
+    ),
   );
 });
 
@@ -198,11 +205,11 @@ const folderProbes = Effect.gen(function* () {
   const path = yield* Path.Path;
 
   const exists = (target: string) =>
-    fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
+    probe(fileSystem.exists(target)).pipe(Effect.orElseSucceed(() => false));
 
   // Sandboxes and containment checks work on what a path resolves to, not on a symlink's name.
   const realPath = (target: string) =>
-    fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+    probe(fileSystem.realPath(target)).pipe(Effect.orElseSucceed(() => target));
 
   // A repository is a folder with its own `.git`; a folder deeper inside one is plain files.
   // Untraced: it runs once per folder inside the calling operation's span.
@@ -214,7 +221,7 @@ const folderProbes = Effect.gen(function* () {
   });
 
   const stat = (target: string) =>
-    fileSystem.stat(target).pipe(Effect.orElseSucceed(() => undefined));
+    probe(fileSystem.stat(target)).pipe(Effect.orElseSucceed(() => undefined));
   const gitEntry = (folder: string) => stat(path.join(folder, ".git"));
   // A T3 project can start below a Git root, where its own scan cannot see the .gitmodules file.
   const isDeclaredSubmodule = Effect.fnUntraced(function* (folder: string) {
@@ -237,7 +244,7 @@ const folderProbes = Effect.gen(function* () {
     if (info?.type === "Directory") return true;
     // Git itself only reads gitfiles up to 1 MiB.
     if (info?.type !== "File" || info.size > 1024n * 1024n) return false;
-    const target = yield* fileSystem.readFileString(path.join(folder, ".git")).pipe(
+    const target = yield* probe(fileSystem.readFileString(path.join(folder, ".git"))).pipe(
       Effect.map(parseGitfileTarget),
       Effect.orElseSucceed(() => undefined),
     );
@@ -261,15 +268,19 @@ const folderProbes = Effect.gen(function* () {
 
   // Node may lstat an entry of unknown type. If it vanished, retry by name so siblings survive.
   const readEntries = (folder: string) =>
-    fileSystem
-      .readDirectoryEntries(folder)
-      .pipe(
-        Effect.catchReason("PlatformError", "NotFound", () =>
-          fileSystem
-            .readDirectory(folder)
-            .pipe(Effect.map((names) => names.map((name) => ({ name, type: "Unknown" as const })))),
+    probe(
+      fileSystem
+        .readDirectoryEntries(folder)
+        .pipe(
+          Effect.catchReason("PlatformError", "NotFound", () =>
+            fileSystem
+              .readDirectory(folder)
+              .pipe(
+                Effect.map((names) => names.map((name) => ({ name, type: "Unknown" as const }))),
+              ),
+          ),
         ),
-      );
+    );
 
   const childFolders = (folder: string) =>
     readEntries(folder).pipe(
