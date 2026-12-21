@@ -652,6 +652,38 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ["> /w/my dir/p.py(2)<module>()", "/w/my dir/p.py", 2],
+    ["> /w/my dir/q.py(2)C()->None", "/w/my dir/q.py", 2],
+    ["  /w/my script.py(4)<module>()", "/w/my script.py", 4],
+    ["> C:\\my dir\\w.pyw(3)main()", "C:\\my dir\\w.pyw", 3],
+  ])("opens the spaced script of the pdb frame %j at its line", (line, path, row) => {
+    const text = `${path}(${row})`;
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end, fallback }) => ({
+        text,
+        start,
+        end,
+        fallback: fallback?.text,
+      })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length, fallback: `${path}:${row}` }]);
+  });
+
+  it.each([
+    [
+      '  /w/my dir/l.py:2:10 - error: Type "Literal[\'a\']" is not assignable to declared type "int"',
+      "/w/my dir/l.py:2:10",
+    ],
+    [
+      '  /w/my dir/l.py:1:8 - warning: Import "yaml" could not be resolved from source',
+      "/w/my dir/l.py:1:8",
+    ],
+  ])("opens the spaced file of the pyright diagnostic %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 2, end: 2 + text.length }]);
+  });
+
+  it.each([
     [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
@@ -936,6 +968,24 @@ describe("extractTerminalLinks", () => {
   ])(
     "opens the spaced file of the SWIG message %j, with its bare paths as fallbacks",
     (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, 0, inner]]);
+    },
+  );
+
+  it.each([
+    ["my dir/u.c:4:7", ["dir/u.c:4:7"]],
+    ["./my dir/u.c:4:7", ["./my", "dir/u.c:4:7"]],
+    ["/tmp/my dir/u.c:4:7", ["/tmp/my", "dir/u.c:4:7"]],
+  ])(
+    "opens the spaced source of the UBSan error %j, with its bare paths as fallbacks",
+    (text, inner) => {
+      const line = `${text}: runtime error: signed integer overflow: 2147483647 + 1 cannot be represented`;
       expect(
         extractTerminalLinks(line).map((link) => [
           link.text,
