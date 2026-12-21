@@ -398,7 +398,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   const intent = yield* Ref.make(initialIntent);
   const signals = yield* Queue.unbounded<SupervisorSignal>();
   const resetRetryState = yield* Ref.make(false);
-  const probeUnanswered = yield* Ref.make(false);
+  const probeUnanswered = yield* Ref.make<{ readonly resume?: PreparedConnection } | undefined>(
+    undefined,
+  );
   const state = yield* SubscriptionRef.make<SupervisorConnectionState>(
     !initialIntent.desired
       ? availableState(initialIntent, 0)
@@ -899,6 +901,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
 
   // Wakes can reset the backoff while the previous dial is still silent.
   let retryingSetup = false;
+  let resumeAfterClose: PreparedConnection | undefined;
   const establishConnection = Effect.fnUntraced(function* (
     attempt: number,
     nextGeneration: number,
@@ -919,6 +922,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           : { cooledDownRouteIds: plan.cooledDownRouteIds }),
         ...(plan.priority === undefined ? {} : { priority: plan.priority }),
         retry: retryingSetup,
+        ...(resumeAfterClose ? { replacing: resumeAfterClose } : {}),
         silentRouteOffset: Math.max(0, attempt - 1),
       },
     );
@@ -1360,7 +1364,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       if (probeTimeout === undefined) {
         continue;
       }
-      yield* Ref.set(probeUnanswered, true);
+      yield* Ref.set(probeUnanswered, {});
       // Scoped to the attempt, so a monitor that ends the attempt does not wait
       // the second a dead socket takes to acknowledge the probe's interrupt.
       let probe = yield* Effect.forkScoped(lease.session.probe);
@@ -1400,7 +1404,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (signal._tag !== "Wakeup") return;
-        if (isResume(signal)) yield* Deferred.succeed(resumed, yield* Clock.monotonicTimeNanos);
+        if (isResume(signal)) {
+          yield* Ref.set(probeUnanswered, { resume: lease.prepared });
+          yield* Deferred.succeed(resumed, yield* Clock.monotonicTimeNanos);
+        }
         const failed = replacementStatus(replacement) === "failed";
         if (failed) yield* dropReplacement;
         const dialNow =
@@ -1509,7 +1516,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (probeEvent._tag === "ProbeCompleted") {
           if (silentSocket) yield* Fiber.interrupt(silentSocket);
           if (Exit.isSuccess(probeEvent.exit)) {
-            yield* Ref.set(probeUnanswered, false);
+            yield* Ref.set(probeUnanswered, undefined);
             yield* cancelLosingReplacement;
             if (resuming) yield* confirmResume;
           }
@@ -1885,7 +1892,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       );
       retryingSetup = !outcome.established;
       replacing = false;
-      const failedProbe = yield* Ref.getAndSet(probeUnanswered, false);
+      resumeAfterClose = undefined;
+      const failedProbe = yield* Ref.getAndSet(probeUnanswered, undefined);
       if (outcome.established) {
         // A session came up, so no earlier failure describes the connection.
         // Losing a live session is not a failed connection either, for example
@@ -1930,6 +1938,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       }
 
       if (failedProbe) {
+        // A socket can close during the short resume probe's head start.
+        // The next attempt still needs the pooled HTTP checks for that route.
+        if (!replacement) resumeAfterClose = failedProbe.resume;
         resetRetryLadder();
         yield* setState(connectingState(yield* Ref.get(intent), generation, 1, latestFailure));
         continue;

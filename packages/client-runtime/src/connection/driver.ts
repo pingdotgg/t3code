@@ -77,6 +77,7 @@ export const ConnectionRouteOrder = Context.Reference<RouteOrder>(
 );
 
 const ROUTE_CHECK_TIMEOUT_MS = 2_500;
+const RESUME_HOST_CHECK_INTERVAL_MS = 300;
 // Preferred direct routes share one head start, so a relay connection does not
 // wait the full probe timeout for a LAN the device has already left. A route
 // that misses it connects over relay, then upgrades with a second reconnect.
@@ -465,18 +466,30 @@ export const make = Effect.gen(function* () {
 
   // The HTTP pool can keep a silent connection across a network change. A
   // second public request can open a fresh one while the first is stuck.
-  const checkResumeHost = (previous: PreparedConnection) =>
-    Effect.raceAll(
-      [0, 300, 600].map((delay) =>
-        checkHost(previous).pipe(
-          Effect.delay(delay),
-          Effect.filterOrFail((check) => check !== "silent"),
+  const checkResumeHost = Effect.fn("ConnectionDriver.checkResumeHost")(
+    function* (previous: PreparedConnection, hasAlternative: boolean) {
+      const check = checkHost(previous);
+      const first = yield* Effect.forkChild(check);
+      // A stale pooled connection can also fail immediately. Try a fresh one
+      // before switching routes, without keeping a working alternative waiting.
+      if (hasAlternative) {
+        const early = yield* Fiber.join(first).pipe(
+          Effect.timeoutOption(RESUME_HOST_CHECK_INTERVAL_MS),
+        );
+        if (Option.isSome(early)) return early.value === "silent" ? yield* check : early.value;
+      }
+      const second = hasAlternative
+        ? check
+        : check.pipe(Effect.delay(RESUME_HOST_CHECK_INTERVAL_MS));
+      return yield* Effect.raceAll(
+        [Fiber.join(first), second, second.pipe(Effect.delay(RESUME_HOST_CHECK_INTERVAL_MS))].map(
+          (probe) => probe.pipe(Effect.filterOrFail((result) => result !== "silent")),
         ),
-      ),
-    ).pipe(
-      Effect.timeout("1 second"),
-      Effect.orElseSucceed(() => "silent" as const),
-    );
+      );
+    },
+    Effect.timeout("1 second"),
+    Effect.orElseSucceed(() => "silent" as const),
+  );
 
   const probeDirectBearerHandshakeFailure = (
     prepared: PreparedConnection,
@@ -526,7 +539,9 @@ export const make = Effect.gen(function* () {
     // The route race needs HTTP even when the upgrade itself needs no ticket.
     // Keep this lazy so a single header-capable route still opens directly.
     const socketFirst = previous && (yield* remote.canResumeWithUpgrade(previous));
-    const check = previous ? yield* Effect.cached(checkResumeHost(previous)) : undefined;
+    const check = previous
+      ? yield* Effect.cached(checkResumeHost(previous, usableRoutes(entry).length > 1))
+      : undefined;
     const resumeCheck = (route: ConnectionRoute) =>
       previous &&
       connectionRouteId(route.target) === connectionRouteId(previous.target) &&
