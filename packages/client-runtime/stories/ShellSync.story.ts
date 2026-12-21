@@ -127,6 +127,19 @@ describe("Spec: Environment Shell Synchronization", () => {
           expect([...state.knownRemovedThreadIds]).toEqual(["thread-1"]);
         }),
 
+        // A reconnect snapshot at the same sequence preserves known removals.
+        Shell.reconnect(box, { minGeneration: 2 }),
+        Shell.acceptSub(box, { match: { afterSequence: 54 } }),
+        Shell.push(
+          box,
+          Shell.snapshot(54, { threads: [{ ...v2ThreadShell, id: ThreadId.make("thread-0") }] }),
+          Shell.synced(),
+        ),
+        Shell.expectLive(box, { sequence: 54, removedAt: [] }),
+        Shell.expectState(box, "a same-sequence reconnect keeps the removal", (state) => {
+          expect([...state.knownRemovedThreadIds]).toEqual(["thread-1"]);
+        }),
+
         // An authoritative snapshot rewinds the cursor, bumps generation, and clears removedAt.
         Shell.push(
           box,

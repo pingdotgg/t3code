@@ -704,8 +704,13 @@ export const makeEnvironmentShellState = Effect.fn("EnvironmentShellState.make")
         previousSequence !== undefined &&
         (nextSnapshot.snapshotSequence < previousSequence ||
           (bootstrap && nextSnapshot.snapshotSequence === previousSequence));
+      // A reconnect snapshot at the same sequence did not roll back server history.
+      const historyRewound =
+        authoritative &&
+        previousSequence !== undefined &&
+        nextSnapshot.snapshotSequence < previousSequence;
       let knownRemovedThreadIds = next.knownRemovedThreadIds;
-      if (rewound) {
+      if (historyRewound) {
         knownRemovedThreadIds = EMPTY_SHELL_STATE.knownRemovedThreadIds;
       } else if (authoritative && knownRemovedThreadIds.size > 0) {
         const remaining = new Set(knownRemovedThreadIds);
