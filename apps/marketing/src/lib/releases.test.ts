@@ -36,7 +36,7 @@ describe("fetchLatestRelease", () => {
     await expect(fetchLatestRelease("stable")).resolves.toEqual(release);
   });
 
-  it("fetches a fresh release when the page reloads in a tab with a cached one", async () => {
+  it("keeps the refreshed release across channel switches when the first cache write fails", async () => {
     vi.resetModules();
     const cached = { tag_name: "v1.0.0", html_url: "", published_at: "", assets: [] };
     const fresh = {
@@ -47,18 +47,27 @@ describe("fetchLatestRelease", () => {
         { name: "T3-Code-1.0.1-x64.exe", browser_download_url: "https://example.com/1.0.1.exe" },
       ],
     };
+    const nightly = { ...fresh, tag_name: "v1.0.2-nightly.1" };
     const storage = new Map([["t3code-stable-release", JSON.stringify(cached)]]);
     vi.stubGlobal("sessionStorage", {
       getItem: (key: string) => storage.get(key) ?? null,
-      setItem: (key: string, value: string) => storage.set(key, value),
+      setItem: vi
+        .fn((key: string, value: string) => storage.set(key, value))
+        .mockImplementationOnce(() => {
+          throw new DOMException("Storage full", "QuotaExceededError");
+        }),
     });
     vi.stubGlobal("performance", { getEntriesByType: () => [{ type: "reload" }] });
-    const fetchMock = vi.fn(async () => Response.json(fresh));
+    const fetchMock = vi.fn(async (url: string) =>
+      Response.json(url.endsWith("/latest") ? fresh : [nightly]),
+    );
     vi.stubGlobal("fetch", fetchMock);
     const { fetchLatestRelease: fetchAfterReload } = await import("./releases");
 
     await expect(fetchAfterReload("stable")).resolves.toEqual(fresh);
+    await expect(fetchAfterReload("nightly")).resolves.toEqual(nightly);
     await expect(fetchAfterReload("stable")).resolves.toEqual(fresh);
-    expect(fetchMock).toHaveBeenCalledTimes(1);
+    await expect(fetchAfterReload("stable")).resolves.toEqual(fresh);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 });

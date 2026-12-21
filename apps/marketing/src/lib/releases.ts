@@ -64,11 +64,11 @@ export async function fetchLatestRelease(channel: ReleaseChannel = "stable"): Pr
   if (cached) return JSON.parse(cached);
 
   const data = channel === "nightly" ? await fetchNightly() : await fetchStable();
-  revalidatedChannels.add(channel);
 
   if (data?.assets) {
     try {
       sessionStorage.setItem(key, JSON.stringify(data));
+      revalidatedChannels.add(channel);
     } catch {}
   }
 
