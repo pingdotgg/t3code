@@ -825,6 +825,7 @@ export async function importOpenVsxThemeExtension(
   if (!expectedChecksum || !/^[a-f\d]{64}$/i.test(expectedChecksum)) {
     throw localizedError(resolve, msg("That Open VSX theme has an invalid checksum."));
   }
+  // Web Crypto is absent on plain-http remote origins and React Native.
   const subtle = (globalThis as { crypto?: { subtle?: SubtleCrypto } }).crypto?.subtle;
   signal?.throwIfAborted();
   const actualDigest =
