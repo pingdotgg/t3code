@@ -152,6 +152,9 @@ const isPlatformError = (value: unknown): value is PlatformError.PlatformError =
 export const isSecretAlreadyExistsError = (error: SecretStoreError): boolean =>
   "cause" in error && isPlatformError(error.cause) && error.cause.reason._tag === "AlreadyExists";
 
+/** The folder inside the secrets directory that holds secret files delivered to commands. */
+export const SECRET_FILES_DIRECTORY = "files";
+
 export class ServerSecretStore extends Context.Service<
   ServerSecretStore,
   {
@@ -190,7 +193,11 @@ export const make = Effect.gen(function* () {
   if (yield* HostProcess.isWindows) {
     const acl = yield* WindowsSecretAcl;
     const restricted = yield* Effect.try({
-      try: () => acl.restrictToCurrentUser(serverConfig.secretsDir),
+      try: () =>
+        acl.restrictToCurrentUser(serverConfig.secretsDir, {
+          directory: path.join(serverConfig.secretsDir, SECRET_FILES_DIRECTORY),
+          readersOf: path.dirname(serverConfig.secretsDir),
+        }),
       catch: (cause) =>
         new SecretStoreSecureError({
           resource: `secrets directory ${serverConfig.secretsDir}`,

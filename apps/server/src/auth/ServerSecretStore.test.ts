@@ -152,7 +152,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
-    "closes the store to other Windows accounts and hands a delivery over for reading only",
+    "closes the store to other Windows accounts and keeps a delivery handed over across starts",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -170,41 +170,69 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
             ),
           ).toSorted();
 
+        // Stands in for a provider's sandbox account: DefaultAccount exists on every machine and
+        // icacls only grants to an account it can resolve.
+        const ownSid = /S-1-5-21-[\d-]+/.exec(
+          NodeChildProcess.execFileSync("whoami", ["/user", "/fo", "csv", "/nh"], {
+            encoding: "utf8",
+          }),
+        )?.[0];
+        assert.isDefined(ownSid);
+        const sandbox = `${ownSid?.replace(/-\d+$/, "")}-503`;
+        // Read-only for the sandbox account, and nothing for a built-in group.
+        const assertHandedOver = (target: string) => {
+          assert.include(icacls(target, "/findsid", `*${sandbox}`), target, target);
+          assert.lengthOf(icacls(target).match(/:\(R\)/g) ?? [], 1, target);
+          assert.notInclude(grantees(target), "BUILTIN\\Users", target);
+        };
+
         // What an earlier build left behind: a store and a delivery under grants inherited from
-        // a parent that another account can read, one of them with inheritance blocked.
+        // a state directory that a sandbox account and a built-in group may modify, one of them
+        // with inheritance blocked.
+        const stateDir = path.dirname(secretsDir);
         const saved = path.join(secretsDir, "session-signing-key.bin");
         const delivered = path.join(secretsDir, "files", "delivered");
         yield* fileSystem.makeDirectory(path.dirname(delivered), { recursive: true });
         yield* fileSystem.writeFileString(saved, "saved");
         yield* fileSystem.writeFileString(delivered, "delivered");
-        icacls(path.dirname(secretsDir), "/grant", "*S-1-5-32-545:(OI)(CI)M");
+        icacls(stateDir, "/grant", "*S-1-5-32-545:(OI)(CI)M", `*${sandbox}:(OI)(CI)M`);
         icacls(saved, "/inheritance:d");
         assert.include(grantees(delivered), "BUILTIN\\Users");
 
-        yield* Effect.gen(function* () {
-          const secretStore = yield* ServerSecretStore.ServerSecretStore;
-          yield* secretStore.set("created-after", new TextEncoder().encode("new"));
-          const created = path.join(secretsDir, "created-after.bin");
-          const deliveredAfter = path.join(secretsDir, "files", "delivered-after");
-          yield* fileSystem.writeFileString(deliveredAfter, "new");
-
+        const created = path.join(secretsDir, "created-after.bin");
+        const deliveredAfter = path.join(secretsDir, "files", "delivered-after");
+        const assertClosed = () => {
           const allowed = grantees(secretsDir);
           assert.lengthOf(allowed, 2);
           assert.include(allowed, "NT AUTHORITY\\SYSTEM");
-          for (const target of [saved, delivered, created, deliveredAfter]) {
+          for (const target of [saved, created, path.dirname(delivered)]) {
             assert.deepEqual(grantees(target), allowed, target);
           }
-          assert.equal(yield* fileSystem.readFileString(saved), "saved");
+        };
+        const start = <A, E>(effect: Effect.Effect<A, E, ServerSecretStore.ServerSecretStore>) =>
+          effect.pipe(Effect.provide(ServerSecretStore.layer));
 
-          // A delivery handed to the agent's commands never opens to a built-in group, and
-          // nothing else in the store opens up.
-          const acl = yield* WindowsSecretAcl;
-          acl.allowReadersOf(deliveredAfter, path.dirname(secretsDir));
-          assert.deepEqual(grantees(deliveredAfter), allowed);
-          assert.equal(yield* fileSystem.readFileString(deliveredAfter), "new");
-          assert.deepEqual(grantees(created), allowed);
-          assert.deepEqual(grantees(path.dirname(deliveredAfter)), allowed);
-        }).pipe(Effect.provide(ServerSecretStore.layer));
+        yield* start(
+          Effect.gen(function* () {
+            const secretStore = yield* ServerSecretStore.ServerSecretStore;
+            yield* secretStore.set("created-after", new TextEncoder().encode("new"));
+            assertClosed();
+            assert.equal(yield* fileSystem.readFileString(saved), "saved");
+            assertHandedOver(delivered);
+
+            yield* fileSystem.writeFileString(deliveredAfter, "new");
+            assert.notInclude(icacls(deliveredAfter, "/findsid", `*${sandbox}`), deliveredAfter);
+            (yield* WindowsSecretAcl).allowReadersOf(deliveredAfter, stateDir);
+            assertHandedOver(deliveredAfter);
+          }),
+        );
+
+        // A restart, or a CLI command against the same home, leaves a command that already
+        // holds a delivery's path able to read it.
+        yield* start(Effect.void.pipe(Effect.andThen(ServerSecretStore.ServerSecretStore)));
+        assertClosed();
+        assertHandedOver(deliveredAfter);
+        assert.equal(yield* fileSystem.readFileString(deliveredAfter), "new");
       }).pipe(Effect.provide(layerServerConfig())),
   );
 });

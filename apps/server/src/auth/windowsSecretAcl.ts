@@ -10,14 +10,23 @@ const requireForKoffi = NodeModule.createRequire(import.meta.url);
 
 type KoffiModule = Pick<typeof import("koffi"), "load" | "sizeof" | "decode">;
 
+interface WindowsSecretDeliveries {
+  /** Where delivered secret files are written. */
+  readonly directory: string;
+  /** The directory whose readers a delivery is handed to. */
+  readonly readersOf: string;
+}
+
 export interface WindowsSecretAclService {
   /**
-   * Makes the current user the owner of the directory and of everything already inside, replaces
-   * its access list with one that grants only the current user and SYSTEM, and makes everything
-   * inside inherit it. Returns `false` when the volume keeps no
-   * access lists. Throws when a native call fails.
+   * Makes the current user the owner of `directory` and everything inside, grants only that user
+   * and SYSTEM, and makes the contents inherit it; a file in `deliveries.directory` gets what
+   * `allowReadersOf` gives it. `false`: the volume keeps no access lists. Throws on failure.
    */
-  readonly restrictToCurrentUser: (directory: string) => boolean;
+  readonly restrictToCurrentUser: (
+    directory: string,
+    deliveries: WindowsSecretDeliveries,
+  ) => boolean;
   /**
    * Lets the machine or domain accounts whose grants on `directory` reach the files in it read
    * `file`, next to the current user and SYSTEM. Does nothing on a volume that keeps no access lists. Throws when a
@@ -259,23 +268,31 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
     }
   };
 
+  const handOffDacl = (directory: string) =>
+    `D:${readOnlyFileEntries(readDacl(directory))}(A;;FA;;;${currentUserSid()})(A;;FA;;;SY)`;
+
   // An entry's own grants and a blocked inheritance both outlive a change to the parent, so each
-  // one is reset to an empty list that inherits. A junction or symlink is left alone: resetting
-  // it would rewrite whatever it points at.
-  const inheritBelow = (directory: string): void => {
+  // one is reset to an empty list that inherits. A delivery keeps its hand-off instead, or the
+  // command holding its path would lose the file at every start. A junction or symlink is left
+  // alone: resetting it would rewrite whatever it points at.
+  const inheritBelow = (directory: string, deliveries: WindowsSecretDeliveries): void => {
+    const delivered = NodePath.relative(directory, deliveries.directory) === "";
     for (const entry of NodeFS.readdirSync(directory, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) continue;
       const target = NodePath.join(directory, entry.name);
-      const status = setDacl(target, "D:", UNPROTECTED_DACL_SECURITY_INFORMATION);
+      const status =
+        delivered && entry.isFile()
+          ? setDacl(target, handOffDacl(deliveries.readersOf), PROTECTED_DACL_SECURITY_INFORMATION)
+          : setDacl(target, "D:", UNPROTECTED_DACL_SECURITY_INFORMATION);
       // Another process may remove a temporary file between the listing and the call.
       if (status === ERROR_FILE_NOT_FOUND || status === ERROR_PATH_NOT_FOUND) continue;
       if (status !== 0) throw failed("SetNamedSecurityInfoW", status);
-      if (entry.isDirectory()) inheritBelow(target);
+      if (entry.isDirectory()) inheritBelow(target, deliveries);
     }
   };
 
   return {
-    restrictToCurrentUser: (directory) => {
+    restrictToCurrentUser: (directory, deliveries) => {
       if (!volumeKeepsAcls(directory)) return false;
       const status = setDacl(
         directory,
@@ -283,16 +300,12 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
         PROTECTED_DACL_SECURITY_INFORMATION,
       );
       if (status !== 0) throw failed("SetNamedSecurityInfoW", status);
-      inheritBelow(directory);
+      inheritBelow(directory, deliveries);
       return true;
     },
     allowReadersOf: (file, directory) => {
       if (!volumeKeepsAcls(file)) return;
-      const status = setDacl(
-        file,
-        `D:${readOnlyFileEntries(readDacl(directory))}(A;;FA;;;${currentUserSid()})(A;;FA;;;SY)`,
-        PROTECTED_DACL_SECURITY_INFORMATION,
-      );
+      const status = setDacl(file, handOffDacl(directory), PROTECTED_DACL_SECURITY_INFORMATION);
       if (status !== 0) throw failed("SetNamedSecurityInfoW", status);
     },
   };

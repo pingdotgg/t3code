@@ -114,7 +114,10 @@ const make = Effect.gen(function* () {
   const isWindows = yield* HostProcess.isWindows;
   const windowsAcl = yield* WindowsSecretAcl;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
-  const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
+  const filesDir =
+    store.directory === undefined
+      ? undefined
+      : path.join(store.directory, ServerSecretStore.SECRET_FILES_DIRECTORY);
 
   const mac = yield* Mac.Mac;
   // Keyed by the salt's hex text, as refs saved by earlier versions were.
