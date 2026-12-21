@@ -6665,9 +6665,7 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const homePath = yield* fileSystem.makeTempDirectoryScoped();
-      const asked = yield* Queue.unbounded<void>();
-      const noAnswer = Effect.andThen(Queue.offer(asked, undefined), Effect.never);
-      let answer: Effect.Effect<void> = noAnswer;
+      let answer: Effect.Effect<void> = Effect.never;
       let gatewayEnabled = true;
       const h = yield* makeClaudeHarness({
         promptSuggestions: true,
@@ -6685,24 +6683,13 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: value,
           },
         });
-      // Without an answer the message goes out anyway, and the next turn switches again.
-      const unanswered = yield* h.startTurn("Review this change.", agent).pipe(Effect.forkScoped);
-      yield* Queue.take(asked);
-      yield* TestClock.adjust("10 seconds");
-      yield* Fiber.join(unanswered);
+      // The first message of a new process does not wait for Claude's answer to the switch.
+      // Without one, the next turn switches again.
+      yield* h.startTurn("Review this change.", agent);
       assertSwitchedTo("false");
       yield* h.finishTurn();
       answer = Effect.void;
       yield* h.startTurn("Run the tests.");
-      assertSwitchedTo("");
-      yield* h.finishTurn();
-      // After a Stop during the switch too, because Claude can have applied it.
-      answer = noAnswer;
-      const stopped = yield* h.startTurn("Check the build.", agent).pipe(Effect.forkScoped);
-      yield* Queue.take(asked);
-      yield* Fiber.interrupt(stopped);
-      answer = Effect.void;
-      yield* h.startTurn("Run them once more.");
       assertSwitchedTo("");
       yield* h.finishTurn();
       // An opt-out in Claude's own settings counts from the next message on.

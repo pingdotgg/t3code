@@ -15663,7 +15663,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             value = readEnv(name) ?? "";
           }
           if (value === live.suggestionSwitch) return;
-          // Claude can apply it late, or after a Stop. Without its answer the next turn switches again.
+          // Claude reads the switch before the message that follows, so nothing waits for its answer.
+          // Until that comes, or if it never does, the next turn switches again.
           live.suggestionSwitch = null;
           yield* live.query
             .applyFlagSettings({
@@ -15678,6 +15679,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   cause,
                 }),
               ),
+              Effect.forkIn(sessionScope, { startImmediately: true }),
             );
         });
         const applySelectionLive = (
