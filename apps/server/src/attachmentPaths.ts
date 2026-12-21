@@ -73,8 +73,16 @@ function textSidecars(path: string): [string, ...string[]] {
       `${base}-v4.txt`,
       ...v3,
     ];
-  if (extension === ".ods" || extension === ".xlsx")
-    return [`${base}-v7.txt`, `${base}-v6.txt`, `${base}-v5.txt`, `${base}-v4.txt`, ...v3];
+  if (extension === ".ods" || extension === ".xlsx") {
+    const v7: [string, ...string[]] = [
+      `${base}-v7.txt`,
+      `${base}-v6.txt`,
+      `${base}-v5.txt`,
+      `${base}-v4.txt`,
+      ...v3,
+    ];
+    return extension === ".xlsx" ? [`${base}-v8.txt`, ...v7] : v7;
+  }
   if (
     extension === ".epub" ||
     extension === ".rtf" ||
