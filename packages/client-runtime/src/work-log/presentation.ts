@@ -127,7 +127,7 @@ export function providerErrorPresentation(
             msg`${plural(
               { attempt: counts.attempt },
               {
-                one: part`Provider recovered (${{ progress: counts.progress }} retries)`,
+                one: part`Provider recovered (${{ progress: counts.progress }} retry)`,
                 other: part`Provider recovered (${{ progress: counts.progress }} retries)`,
               },
             )}`,
@@ -138,7 +138,7 @@ export function providerErrorPresentation(
                 msg`${plural(
                   { attempt: counts.attempt },
                   {
-                    one: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
+                    one: part`Usage limit reached after ${{ progress: counts.progress }} retry`,
                     other: part`Usage limit reached after ${{ progress: counts.progress }} retries`,
                   },
                 )}`,
@@ -147,7 +147,7 @@ export function providerErrorPresentation(
                 msg`${plural(
                   { attempt: counts.attempt },
                   {
-                    one: part`Provider error after ${{ progress: counts.progress }} retries`,
+                    one: part`Provider error after ${{ progress: counts.progress }} retry`,
                     other: part`Provider error after ${{ progress: counts.progress }} retries`,
                   },
                 )}`,
