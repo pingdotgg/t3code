@@ -18,9 +18,11 @@ import { routineSpan } from "@t3tools/shared/observability";
 import { fromLenientJson } from "@t3tools/shared/schemaJson";
 import { T3_PROJECT_FILE_NAME } from "@t3tools/contracts";
 import { parseT3ProjectFile } from "@t3tools/shared/t3ProjectFile";
+import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -179,6 +181,14 @@ const readRegularFile = Effect.fnUntraced(function* (filePath: string) {
   );
 });
 
+/** The submodule paths a `.gitmodules` file declares; fails when it cannot be read. */
+const readDeclaredSubmodules = (fileSystem: FileSystem.FileSystem) => (filePath: string) =>
+  readRegularFile(filePath).pipe(
+    Effect.map(parseGitmodulesPaths),
+    Effect.provideService(FileSystem.FileSystem, fileSystem),
+  );
+type DeclaredSubmodules = ReturnType<typeof readDeclaredSubmodules>;
+
 // Dot-folders (`.venv`, `.cache`) are never looked inside. `includeHidden` keeps them as candidates
 // so the caller can offer one that owns its own `.git` (`.github`, `.docs`).
 const folderNames = (
@@ -192,9 +202,10 @@ const folderNames = (
     )
     .toSorted();
 // Built once per operation: the probes share the caller's file system and path services.
-const folderProbes = Effect.gen(function* () {
+const folderProbes = Effect.fnUntraced(function* (declaredSubmodules?: DeclaredSubmodules) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const declared = declaredSubmodules ?? readDeclaredSubmodules(fileSystem);
 
   const exists = (target: string) =>
     fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false));
@@ -202,6 +213,9 @@ const folderProbes = Effect.gen(function* () {
   // Sandboxes and containment checks work on what a path resolves to, not on a symlink's name.
   const realPath = (target: string) =>
     fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
+
+  const stat = (target: string) =>
+    fileSystem.stat(target).pipe(Effect.orElseSucceed(() => undefined));
 
   // A repository is a folder with its own `.git`; a folder deeper inside one is plain files.
   // Untraced: it runs once per folder inside the calling operation's span.
@@ -214,10 +228,7 @@ const folderProbes = Effect.gen(function* () {
 
   // A linked worktree and a submodule keep `.git` as a file; both follow another repository.
   const gitEntryType = (folder: string) =>
-    fileSystem.stat(path.join(folder, ".git")).pipe(
-      Effect.map((info) => info.type),
-      Effect.orElseSucceed(() => undefined),
-    );
+    stat(path.join(folder, ".git")).pipe(Effect.map((info) => info?.type));
   const ownsHistory = (folder: string) =>
     gitEntryType(folder).pipe(Effect.map((type) => type === "Directory"));
 
@@ -233,21 +244,16 @@ const folderProbes = Effect.gen(function* () {
         ),
       );
 
-  const childFolders = (folder: string) =>
-    readEntries(folder).pipe(
-      Effect.map((entries) => folderNames(entries).map((name) => path.join(folder, name))),
-      Effect.orElseSucceed(() => []),
-    );
-
   return {
     exists,
     realPath,
+    stat,
     classify,
     folderNames,
     gitEntryType,
     ownsHistory,
     readEntries,
-    childFolders,
+    declared,
   };
 });
 
@@ -282,7 +288,14 @@ const readCodeWorkspaceFolders = Effect.fn("WorkspaceFolders.readCodeWorkspaceFo
 const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   input: WorkspaceScanFoldersInput,
   limit: number = PROJECT_TRACKED_FOLDERS_MAX,
-  options?: { readonly routine?: boolean },
+  options?: {
+    readonly routine?: boolean;
+    // Discovery only: folders it drops anyway, and its shared `.gitmodules` reads.
+    readonly discovery?: {
+      readonly ignored: ReadonlyArray<string>;
+      readonly declaredSubmodules: DeclaredSubmodules;
+    };
+  },
 ): Effect.fn.Return<
   WorkspaceScanFoldersResult,
   WorkspaceFoldersError,
@@ -292,16 +305,19 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
     yield* Effect.annotateCurrentSpan(routineSpan);
   }
   const path = yield* Path.Path;
+  const discovery = options?.discovery;
   const {
     exists,
     realPath,
+    stat,
     classify,
     folderNames,
     gitEntryType,
     ownsHistory,
     readEntries,
-    childFolders,
-  } = yield* folderProbes;
+    declared,
+  } = yield* folderProbes(discovery?.declaredSubmodules);
+  const ignored = discovery?.ignored ?? [];
   const root = path.resolve(
     expandHomePath(input.workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
   );
@@ -329,28 +345,81 @@ const scanFolders = Effect.fn("WorkspaceFolders.scan")(function* (
   // history are offered. A plain child is looked into once: wrappers keep repositories under
   // folders such as `src` or `packages`. Mix clones git dependencies into `deps`.
   const isMixProject = entries.some(({ name }) => name === "mix.exs");
-  const children = yield* Effect.forEach(
-    folderNames(entries, true).filter((name) => !isMixProject || name !== "deps"),
+  const eligible = folderNames(entries, true).filter((name) => !isMixProject || name !== "deps");
+  const linkCandidates = (
+    folder: string,
+    listing: ReadonlyArray<FileSystem.DirectoryEntry>,
+    names: ReadonlyArray<string>,
+  ) => {
+    const candidates = new Set(names);
+    return listing
+      .filter(
+        ({ name, type }) => (type === "SymbolicLink" || type === "Unknown") && candidates.has(name),
+      )
+      .map(({ name }) => path.join(folder, name));
+  };
+  const isIgnored = (folder: string) => ignored.some((entry) => isWithinRoot(path, folder, entry));
+  const nestedRepositories = (folders: ReadonlyArray<string>) =>
+    Effect.filter(folders, ownsHistory, { concurrency: DETECTION_CONCURRENCY }).pipe(
+      Effect.map((nested) =>
+        nested.map((nestedPath) => ({
+          path: nestedPath,
+          name: boundedName(path.basename(nestedPath)),
+        })),
+      ),
+    );
+  const staged = yield* Effect.forEach(
+    eligible,
     (name) => {
       const folderPath = path.join(root, name);
       return Effect.gen(function* () {
         const gitType = yield* gitEntryType(folderPath);
         if (gitType === "Directory") return [{ path: folderPath, name: boundedName(name) }];
         if (gitType !== undefined || name.startsWith(".")) return [];
-        const nested = yield* Effect.filter(yield* childFolders(folderPath), ownsHistory, {
-          concurrency: DETECTION_CONCURRENCY,
-        });
-        return nested.map((nestedPath) => ({
-          path: nestedPath,
-          name: boundedName(path.basename(nestedPath)),
-        }));
+        const listing = yield* readEntries(folderPath).pipe(Effect.orElseSucceed(() => []));
+        const names = folderNames(listing);
+        const nested = names.map((nestedName) => path.join(folderPath, nestedName));
+        if (ignored.length === 0) return yield* nestedRepositories(nested);
+        return { wrapper: folderPath, nested, links: linkCandidates(folderPath, listing, names) };
       });
     },
     { concurrency: DETECTION_CONCURRENCY },
   );
+  // A folder link in or into an ignored folder is another spelling of a folder the scan dedupes
+  // by sort order, so skipping ignored folders could change which spelling is kept.
+  const realIgnored = yield* Effect.forEach(ignored, realPath);
+  const overlapsIgnored = Effect.fnUntraced(function* (link: string) {
+    if ((yield* stat(link))?.type !== "Directory") return false;
+    if (isIgnored(link)) return true;
+    const real = yield* realPath(link);
+    return realIgnored.some(
+      (entry) => isWithinRoot(path, real, entry) || isWithinRoot(path, entry, real),
+    );
+  });
+  const links = [
+    ...linkCandidates(root, entries, eligible),
+    ...staged.flatMap((child) => (Array.isArray(child) ? [] : child.links)),
+  ];
+  const prunable =
+    ignored.length > 0 &&
+    !(yield* Effect.forEach(links, overlapsIgnored, { concurrency: DETECTION_CONCURRENCY })).some(
+      Boolean,
+    );
+  const children = yield* Effect.forEach(
+    staged,
+    (child) =>
+      Array.isArray(child)
+        ? Effect.succeed(child)
+        : !prunable
+          ? nestedRepositories(child.nested)
+          : isIgnored(child.wrapper)
+            ? Effect.succeed([])
+            : nestedRepositories(child.nested.filter((folder) => !isIgnored(folder))),
+    { concurrency: DETECTION_CONCURRENCY },
+  );
   const submodules = new Set(
-    parseGitmodulesPaths(
-      yield* readRegularFile(path.join(root, ".gitmodules")).pipe(Effect.orElseSucceed(() => "")),
+    yield* declared(path.join(root, ".gitmodules")).pipe(
+      Effect.orElseSucceed((): ReadonlyArray<string> => []),
     ),
   );
   const realRoot = yield* realPath(root);
@@ -407,7 +476,14 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover", {
 ): Effect.fn.Return<ReadonlyArray<ProjectTrackedFolder>, never, FileSystem.FileSystem | Path.Path> {
   const discovered = yield* Effect.gen(function* () {
     const path = yield* Path.Path;
-    const { realPath, ownsHistory } = yield* folderProbes;
+    const fileSystem = yield* FileSystem.FileSystem;
+    // One discovery reads each `.gitmodules` once; a failed read is tried again.
+    const declarations = yield* Cache.makeWith(readDeclaredSubmodules(fileSystem), {
+      capacity: 64,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    });
+    const declaredSubmodules: DeclaredSubmodules = (filePath) => Cache.get(declarations, filePath);
+    const { realPath, ownsHistory } = yield* folderProbes(declaredSubmodules);
     const root = path.resolve(
       expandHomePath(workspaceRoot.trim(), yield* HostProcess.HomeDirectory),
     );
@@ -423,6 +499,7 @@ export const discoverFolders = Effect.fn("WorkspaceFolders.discover", {
     // Uncapped: the folders outside the project are dropped below, and must not use up the room.
     const scan = yield* scanFolders({ workspaceRoot }, Number.POSITIVE_INFINITY, {
       routine: true,
+      discovery: { ignored, declaredSubmodules },
     }).pipe(Effect.option);
     if (Option.isNone(scan)) return [];
     const realRoot = yield* realPath(root);
@@ -509,7 +586,7 @@ const make = Effect.gen(function* () {
   const taskFolders = yield* TaskFolderStore.TaskFolderStore;
   const git = yield* GitVcsDriver.GitVcsDriver;
 
-  const { exists, realPath, classify } = yield* folderProbes;
+  const { exists, realPath, classify } = yield* folderProbes();
 
   const readProject = Effect.fn("WorkspaceFolders.readProject")(function* (projectId: ProjectId) {
     const row = yield* projects.get(projectId).pipe(

@@ -2361,6 +2361,7 @@ it.effect("on-demand clients get provider config without workspace snapshots", (
         ),
         refresh: () => Effect.sync(() => registryProviders),
         refreshWorkspaceSnapshot: () => Effect.sync(() => registryProviders),
+        rescanWorkspace: () => Effect.void,
       }),
       overrideService(ProjectService.ProjectService, {
         workspaceScanDirectory: (cwd) => Effect.succeed(cwd),
