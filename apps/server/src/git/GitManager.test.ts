@@ -4190,8 +4190,8 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
       });
       expect(created(unlisted.providerCalls)).toHaveLength(1);
 
-      // A host with no draft conversion, such as Forgejo, returns the PR it opened and why it
-      // is not a draft, instead of failing after the PR exists.
+      // A host with no draft conversion returns the PR it opened and why it is not a draft,
+      // instead of failing after the PR exists.
       const noDrafts = yield* makeManager({
         providerScenario: { prListSequence: [[], [open]], createsDraftChangeRequests: false },
         pullRequests: {
@@ -4217,6 +4217,63 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         number: 7,
         url: open.url,
         notDrafted: expect.stringContaining("This host cannot draft a change request."),
+      });
+
+      // A host claiming draft creation that still opens a non-draft PR falls through to draftOpened
+      // and surfaces notDrafted instead of staying silent.
+      const nonDraftCreated = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [{ ...open, isDraft: false }]],
+          createsDraftChangeRequests: true,
+        },
+        pullRequests: {
+          runAction: () =>
+            Effect.fail(
+              new PullRequestOperationError({
+                operation: "runAction",
+                detail: "This Forgejo server does not treat the WIP title prefix as a draft.",
+              }),
+            ),
+        },
+      });
+      expect(
+        yield* nonDraftCreated.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          draft: true,
+        }),
+      ).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        isDraft: false,
+        notDrafted: expect.stringContaining("does not treat the WIP title prefix as a draft"),
+      });
+
+      const repairedDraft = yield* makeManager({
+        providerScenario: {
+          prListSequence: [[], [{ ...open, isDraft: false }]],
+          createsDraftChangeRequests: true,
+        },
+        pullRequests: {
+          runAction: () => Effect.undefined,
+        },
+      });
+      expect(
+        yield* repairedDraft.manager.createPullRequest({
+          cwd: repoDir,
+          projectId: ProjectId.make("project-1"),
+          title: "Feature",
+          body: "Body",
+          draft: true,
+        }),
+      ).toMatchObject({
+        status: "created",
+        number: 7,
+        url: open.url,
+        isDraft: true,
       });
       expect(created(noDrafts.providerCalls)).toHaveLength(1);
 
