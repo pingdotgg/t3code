@@ -70,7 +70,7 @@ const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[
 const SEVERITY = String.raw`:? (?:Error|Warning|Deprecation|Fatal|Hint|Note): `;
 const COMPILER_POSITION = String.raw`\(\d+(?:, ?\d+)?\)(?=:\s+(?:(?:fatal )?error|warning) [A-Z]+\d+:|${SEVERITY})`;
 const LOCATION =
-  /(?:\.[\p{L}\p{N}_-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
+  /(?:\.[\p{L}\p{N}_-]+|(?<=^|[\\/[])\w+file)(:\d+(?::\d+)?(?=[:\s,)\]]|-\d+: |$)|\(\d+(?:, ?\d+)?\)(?=[: <\w])|\[\d+\](?=: ))/iu;
 const WORD_LOCATION =
   /(?:,|:| on)? line \d+\b|: \d+: |: syntax error in line \d+|: SyntaxError: | \d+:\d+(?:-\d+(?::\d+)?)?\s*$/u;
 const PATH_NAME = /^(?:[A-Za-z]:[\\/])?[^:"'`<>|\r\n]+$/u;
@@ -139,7 +139,8 @@ function diagnosticPath(line: string): LinkCandidate | undefined {
     const position = location[1];
     const end = location.index + location[0].length;
     const before = line.slice(0, end - position.length);
-    const after = line.slice(end);
+    // A diagnostic range like :2:7-9 opens at the first column.
+    const after = line.slice(end).replace(/^-\d+(?=: )/u, "");
     const start = diagnosticStart(before, after);
     const name = before.slice(start);
     if (!validDiagnosticPath(name) || /^\d+(?:\.\d+)+$/u.test(name)) return;
@@ -481,6 +482,12 @@ type LinkCandidate = Pick<RegExpExecArray, 0 | "index" | "groups">;
 // apostrophe inside a word opens nothing. `\"` pairs with `\"`, as inside a JSON string, and
 // also closes a plain quote: the last separator of `"C:\My Folder\"`.
 function* quotedPathCandidates(line: string): Generator<LinkCandidate> {
+  if (line.includes("[")) {
+    for (const match of line.matchAll(/(?<!\S)\[(?<path>[^ [\]\r\n][^[\]\r\n]*)\](?!\S)/gu)) {
+      const path = match.groups?.path;
+      if (path && FILE_NAME.test(path) && QUOTED_PATH_CONTENT_PATTERN.test(path)) yield match;
+    }
+  }
   const openers = new Map<string, { index: number; escaped: boolean }>();
   for (const { 0: quote, index } of line.matchAll(/["'`]/gu)) {
     let runStart = index;
