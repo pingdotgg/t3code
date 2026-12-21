@@ -2,6 +2,19 @@
 
 All notable changes to **mncode** are documented in this file.
 
+## [0.1.17-pr.16076.77] - 2026-12-21
+
+- **Control Plane:** pending decisions come first in a simpler page split into Inbox, Audit log, Usage, Agents and Memory. Each tab loads its data when you first open it.
+- **Delegation budget:** your own message now starts a fresh budget, including a message you send into a running turn. Messages from agents, schedules, automations and MCP apps do not.
+- **Approvals and memory:** approvals and notes report what actually happened, an expired approval leaves the inbox, and a note is saved even when its mirror file cannot be written.
+- **Bots:** a slow bot lookup no longer hides a newer link, and the bot list shows that it is loading instead of claiming there are no bots (web and mobile).
+- **Pages stay still while they load:** the worst layout shift across 49 pages at phone and desktop widths went from 0.317 to 0.025 on a slow, uncached connection. Settings, Welcome, Continuity, Bots and Projects wait for the data they depend on instead of drawing a guess first.
+- **Faster first visit:** 11% fewer bytes (2.51 MB to 2.23 MB), from Brotli files made at build time and dialogs that load when opened.
+- **Interface details:** long project and machine names no longer crush titles, double taps on controls no longer zoom the page, the command palette opens at once, and dialogs follow the visible phone height.
+- **Markdown:** unfinished HTML comments and stray surrogate characters no longer crash a message.
+- **Dependencies:** updated within their current major versions. TypeScript 7, Electron 45, Babel 8 and React Native 0.89 are left for their own releases.
+- **CI:** the slowest server tests start first, shared tests skip isolation, and the TLA+ models are now really checked (the step used to skip itself because the checker was never installed). Two new models cover thread continuity and account failover.
+
 ## [0.1.17-pr.16076.76] - 2026-12-21
 
 - Synced `upstream/main` (`b720a66cc7`, 1,118 commits since `29c2c3181f`), including upstream SQLite migrations `165`–`173` (`173_RemoteResultIndex`) with zero collisions against `mncode_migrations` IDs `1`–`12`.

@@ -1,7 +1,7 @@
 <h1 align="center">mncode</h1>
 
 <p align="center">
-  <strong>mncode</strong> (<code>v0.1.17-pr.16076.75</code>) is an unofficial fork of the MIT-licensed
+  <strong>mncode</strong> (<code>v0.1.17-pr.16076.77</code>) is an unofficial fork of the MIT-licensed
   <a href="https://github.com/pingdotgg/t3code">T3 Code</a> source code that adds the
   <strong>Agent Control Plane</strong>, <strong>Bots</strong>, <strong>OpenConnect</strong>
   (100% Cloudflare-native open-source relay &amp; Passkey/OAuth auth with zero Clerk),
@@ -33,7 +33,7 @@ Governed, observable agent operations (`Settings → Control plane`) alongside s
 
 - **Thread-tree usage observatory:** see uncached input, cache reads and writes, output and estimated USD across a thread and its delegates. Check the counts of complete, partial and unmetered turns before comparing totals. Reasoning is part of output. Stretch budgets use measured usage on interrupted and cancelled runs, with legacy estimates reserved for completed and failed runs.
 - **Focused reads and resumptions:** rule 1.8 is on by default in curated and strict modes across providers. It asks agents to search first, reuse results and resume from verified work. Restarts can include the next plan step and last error. Pi keeps a short excerpt of long bash output when it has a full log path.
-- **Provider quota pools &amp; stretch budgets:** ADR-0032 side-effect failover guards, durable cross-thread stretch budgets, stuck-loop detection, and 1-click Continue tokens.
+- **Provider quota pools &amp; stretch budgets:** ADR-0032 side-effect failover guards, durable cross-thread stretch budgets, stuck-loop detection, and 1-click Continue tokens. Your own message starts a fresh budget.
 - **Named agent profiles &amp; curated/strict agent rules:** `@explorer`, `@reviewer`, Persona Pack, and configurable curated/strict agent rules across Web, Desktop, and Mobile settings with explicit provider governance capabilities and fail-closed Claude/Codex sandboxing.
 - **Fail-closed MCP governance &amp; approvals:** deterministic policy engine, SHA-256 single-use approval replay executor, and redacted audit trail (`mcp_audit`, `mcp_approvals`).
 - **Provenance-gated FTS5 memory:** secret-checked agent memory entries with 1-click Undo/Restore.
