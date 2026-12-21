@@ -1,5 +1,6 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
 import type { SourceControlProviderKind } from "@t3tools/contracts";
+import { readPairingAppLink } from "@t3tools/shared/remote";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
 
@@ -192,9 +193,8 @@ export function parseAppLink(href: string): AppLink | null {
   const routeOnly = trimmed.split(/[?#]/)[0] ?? "";
   if (IGNORED_LIFECYCLE_LINK.test(routeOnly)) return null;
 
-  const isCustomScheme = APP_SCHEME.test(trimmed);
   let rest: string;
-  if (isCustomScheme) {
+  if (APP_SCHEME.test(trimmed)) {
     rest = trimmed.replace(APP_SCHEME, "");
   } else if (HOSTED_UNIVERSAL_LINK.test(trimmed)) {
     rest = trimmed.replace(/^https:\/\/app\.t3\.codes\/?/i, "");
@@ -319,8 +319,7 @@ export function parseAppLink(href: string): AppLink | null {
       );
     }
     case "pair": {
-      if (!isCustomScheme || segments.length !== 1) return null;
-      const pairingUrl = query.get("pairingUrl")?.trim();
+      const pairingUrl = readPairingAppLink(trimmed);
       return pairingUrl
         ? { kind: "settings", screen: { name: "AddEnvironment", pairingUrl } }
         : null;

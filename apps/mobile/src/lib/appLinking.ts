@@ -17,6 +17,11 @@ export function shouldHandleAppLink(url: string, cloudConfigured: boolean): bool
   );
 }
 
+/** `t3code://pair?pairingUrl=…`, the app link `t3 pair` prints, opens the pairing form. */
+export function pairingAppLinkPath(path: string): string {
+  return path.replace(/^\/?pair\/?(?=[?#]|$)/, "connections/new");
+}
+
 /**
  * Reads the initial app URL and, on Android, clears the native launch intent once a
  * handled link is consumed so an in-process JS reload cannot reopen it.

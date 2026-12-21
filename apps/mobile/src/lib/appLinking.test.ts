@@ -8,6 +8,7 @@ import {
   findLinkedRoute,
   findStackRoute,
   restoreDraftLinkState,
+  pairingAppLinkPath,
   shouldHandleAppLink,
   takeCachedAndroidNotificationPath,
   updateLinkedRoute,
@@ -27,6 +28,15 @@ describe("shouldHandleAppLink", () => {
 
   it.each(["t3code://expo-sharing/anything"])("ignores lifecycle URL %s", (url) => {
     expect(shouldHandleAppLink(url, true)).toBe(false);
+  });
+});
+
+describe("pairingAppLinkPath", () => {
+  it("opens pair links on the pairing form and leaves other paths alone", () => {
+    expect(pairingAppLinkPath("pair?pairingUrl=x")).toBe("connections/new?pairingUrl=x");
+    expect(pairingAppLinkPath("/pair/?pairingUrl=x")).toBe("connections/new?pairingUrl=x");
+    expect(pairingAppLinkPath("pair/other?pairingUrl=x")).toBe("pair/other?pairingUrl=x");
+    expect(pairingAppLinkPath("pairing?pairingUrl=x")).toBe("pairing?pairingUrl=x");
   });
 });
 
