@@ -55,6 +55,7 @@ import {
   ClockIcon,
   FolderGit2Icon,
   GitBranchIcon,
+  MessagesSquareIcon,
   PinIcon,
   PinOffIcon,
   SquarePenIcon,
@@ -1636,6 +1637,55 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
         {runningSubagents}
       </SharedTooltipTrigger>
     ) : null;
+  // Side chats have no row of their own, so their parent's row shows the ones at work or done unseen.
+  const runningSideChats = thread.runningSideChatCount ?? 0;
+  const unseenCompletedSideChats = thread.unseenCompletedSideChatCount ?? 0;
+  const runningSideChatsLabel = gt`${plural(
+    { count: runningSideChats },
+    {
+      one: part`${{ count: runningSideChats }} side chat running`,
+      other: part`${{ count: runningSideChats }} side chats running`,
+    },
+  )}`;
+  const doneSideChatsLabel = gt`${plural(
+    { count: unseenCompletedSideChats },
+    {
+      one: part`${{ count: unseenCompletedSideChats }} side chat done`,
+      other: part`${{ count: unseenCompletedSideChats }} side chats done`,
+    },
+  )}`;
+  const sideChatsLabel =
+    runningSideChats > 0 && unseenCompletedSideChats > 0
+      ? `${runningSideChatsLabel} · ${doneSideChatsLabel}`
+      : runningSideChats > 0
+        ? runningSideChatsLabel
+        : doneSideChatsLabel;
+  const sideChatsBadge =
+    runningSideChats > 0 || unseenCompletedSideChats > 0 ? (
+      <SharedTooltipTrigger
+        render={
+          <span
+            role="img"
+            aria-label={sideChatsLabel}
+            className="inline-flex shrink-0 items-center gap-1 text-secondary-label text-xs"
+          />
+        }
+        side="top"
+        label={sideChatsLabel}
+      >
+        <MessagesSquareIcon
+          aria-hidden
+          className={cn(
+            "size-3.5 shrink-0",
+            runningSideChats > 0 ? "text-icon-muted" : "text-success",
+          )}
+        />
+        {runningSideChats > 0 ? runningSideChats : unseenCompletedSideChats}
+        {runningSideChats > 0 && unseenCompletedSideChats > 0 ? (
+          <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-success" />
+        ) : null}
+      </SharedTooltipTrigger>
+    ) : null;
   // The status takes the time's place, wherever the layout puts the time.
   const statusNode = pendingSync ? (
     <PendingSyncLabel />
@@ -1693,7 +1743,14 @@ export const SidebarThreadRow = memo(function SidebarThreadRow(props: SidebarThr
       case "terminals":
         return runningTerminalIds.length > 0 ? terminalStatusIcon : null;
       case "subagents":
-        return subagentsBadge;
+        return subagentsBadge && sideChatsBadge ? (
+          <>
+            {subagentsBadge}
+            {sideChatsBadge}
+          </>
+        ) : (
+          (subagentsBadge ?? sideChatsBadge)
+        );
       case "pullRequest":
         return prBadge;
       case "issues":

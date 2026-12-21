@@ -121,6 +121,7 @@ function useSampleChipContent(): ThreadRowItemContent {
       nameLabel: null,
     },
     subagents: 2,
+    sideChats: 0,
     timeLabel: formatCompactRelativeTime(
       new Date(SAMPLE_NOW - 3 * HOUR).toISOString(),
       m,

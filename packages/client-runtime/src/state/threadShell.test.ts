@@ -1367,3 +1367,144 @@ describe("runningSubagentCount", () => {
     registry.dispose();
   });
 });
+
+describe("runningSideChatCount", () => {
+  it("counts the side chats at work under a thread, apart from the thread's own status", () => {
+    const { registry, snapshotAtom, threads } = makeHarness();
+    const root = v2ThreadShell;
+    const rootRunId = RunId.make("root-run");
+    const runningRoot = {
+      ...root,
+      latestRunId: rootRunId,
+      activeRunId: rootRunId,
+      activityRunStatus: "running" as const,
+      status: "running" as const,
+    };
+    const sideChat = (id: string) => ({
+      ...root,
+      id: ThreadId.make(id),
+      latestRunId: RunId.make(`${id}-run`),
+      activityRunStatus: "running" as const,
+      status: "running" as const,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+    });
+    const first = sideChat("side-chat-1");
+    const second = sideChat("side-chat-2");
+    const finished = { ...second, activityRunStatus: null, status: "completed" as const };
+    const asking = {
+      ...second,
+      pendingRuntimeRequest: {
+        id: RuntimeRequestId.make("ask"),
+        createdAt: v2Now,
+        kind: "command" as const,
+      },
+    };
+    const ref = { environmentId, threadId: root.id };
+    const disposeLive = registry.mount(threads.threadShellAtom(ref));
+    const disposeQuiet = registry.mount(threads.quietThreadShellAtom(ref));
+    const disposeNavigation = registry.mount(threads.navigationThreadShellsAtom);
+    const read = (snapshotThreads: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: snapshotThreads });
+      const live = registry.get(threads.threadShellAtom(ref));
+      const quiet = registry.get(threads.quietThreadShellAtom(ref));
+      const listed = registry.get(threads.navigationThreadShellsAtom);
+      expect(quiet?.runningSideChatCount).toBe(live?.runningSideChatCount);
+      expect(listed.map((thread) => [thread.id, thread.runningSideChatCount])).toEqual([
+        [root.id, live?.runningSideChatCount],
+      ]);
+      return {
+        count: live?.runningSideChatCount,
+        status: live ? resolveThreadListStatus(live) : null,
+        shell: live,
+      };
+    };
+
+    expect(read([root])).toMatchObject({ count: 0, status: "ready" });
+    expect(read([root, first])).toMatchObject({ count: 1, status: "ready" });
+    expect(read([runningRoot, first])).toMatchObject({ count: 1, status: "working" });
+    expect(read([root, first, second])).toMatchObject({ count: 2, status: "ready" });
+    expect(read([root, first, finished])).toMatchObject({ count: 1, status: "ready" });
+    expect(read([root, first, { ...second, archivedAt: v2Now }])).toMatchObject({ count: 1 });
+
+    // A side chat that asks the user shows as the request on its parent, not as running.
+    expect(read([root, first, asking])).toMatchObject({ count: 1, status: "approval" });
+    expect(read([root, asking])).toMatchObject({ count: 0, status: "approval" });
+
+    // A streaming tick of a side chat leaves the parent's row as it is.
+    const before = read([root, first]).shell;
+    expect(read([root, { ...first, itemCount: 5, visibleItemCount: 5 }]).shell).toBe(before);
+
+    disposeNavigation();
+    disposeQuiet();
+    disposeLive();
+    registry.dispose();
+  });
+});
+
+describe("unseenCompletedSideChatCount", () => {
+  it("counts completed side chats finished after lastVisitedAt", () => {
+    const { registry, snapshotAtom, threads } = makeHarness();
+    const root = v2ThreadShell;
+    const visitedBefore = DateTime.makeUnsafe("2026-04-01T10:00:00.000Z");
+    const completedAfter = DateTime.makeUnsafe("2026-04-01T10:05:00.000Z");
+    const visitedAfter = DateTime.makeUnsafe("2026-04-01T10:06:00.000Z");
+    const makeSideChat = (
+      id: string,
+      overrides: Partial<OrchestrationV2ThreadShell> = {},
+    ): OrchestrationV2ThreadShell => ({
+      ...root,
+      id: ThreadId.make(id),
+      latestRunId: RunId.make(`${id}-run`),
+      activityRunStatus: null,
+      status: "completed" as const,
+      latestRunCompletedAt: completedAfter,
+      lastVisitedAt: visitedBefore,
+      lineage: {
+        ...root.lineage,
+        parentThreadId: root.id,
+        relationshipToParent: "fork" as const,
+        sideChat: true,
+      },
+      ...overrides,
+    });
+    const unseenDone = makeSideChat("side-done-1");
+    const seenDone = makeSideChat("side-done-2", { lastVisitedAt: visitedAfter });
+    const running = makeSideChat("side-running", {
+      activityRunStatus: "running",
+      status: "running",
+      latestRunCompletedAt: null,
+    });
+    const interrupted = makeSideChat("side-interrupted", { status: "interrupted" });
+    const archived = makeSideChat("side-archived", { archivedAt: v2Now });
+    const ref = { environmentId, threadId: root.id };
+    const disposeLive = registry.mount(threads.threadShellAtom(ref));
+    const disposeQuiet = registry.mount(threads.quietThreadShellAtom(ref));
+    const read = (snapshotThreads: ReadonlyArray<OrchestrationV2ThreadShell>) => {
+      registry.set(snapshotAtom(environmentId), { ...v2ShellSnapshot, threads: snapshotThreads });
+      const live = registry.get(threads.threadShellAtom(ref));
+      const quiet = registry.get(threads.quietThreadShellAtom(ref));
+      expect(quiet?.unseenCompletedSideChatCount).toBe(live?.unseenCompletedSideChatCount);
+      return {
+        running: live?.runningSideChatCount,
+        unseenDone: live?.unseenCompletedSideChatCount,
+      };
+    };
+
+    expect(read([root])).toEqual({ running: 0, unseenDone: 0 });
+    expect(read([root, running])).toEqual({ running: 1, unseenDone: 0 });
+    expect(read([root, unseenDone])).toEqual({ running: 0, unseenDone: 1 });
+    expect(read([root, seenDone])).toEqual({ running: 0, unseenDone: 0 });
+    expect(read([root, interrupted])).toEqual({ running: 0, unseenDone: 0 });
+    expect(read([root, archived])).toEqual({ running: 0, unseenDone: 0 });
+    expect(read([root, running, unseenDone, seenDone])).toEqual({ running: 1, unseenDone: 1 });
+
+    disposeQuiet();
+    disposeLive();
+    registry.dispose();
+  });
+});

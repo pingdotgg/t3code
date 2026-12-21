@@ -1482,6 +1482,7 @@ describe("sidebar thread card layout", () => {
         assistantMessageId: null,
       },
       pendingBackgroundTasks: [],
+      runningSideChatCount: 2,
     });
 
     vi.mocked(useProjects).mockReturnValue([proj]);
@@ -1527,6 +1528,12 @@ describe("sidebar thread card layout", () => {
     expect(badge).not.toBeNull();
     expect(badge?.textContent).toBe("4");
     expect(withoutBadgeRow.querySelector('[role="img"][aria-label*="subagent"]')).toBeNull();
+
+    const sideChatsBadge = withoutBadgeRow.querySelector(
+      '[role="img"][aria-label="2 side chats running"]',
+    );
+    expect(sideChatsBadge?.textContent).toBe("2");
+    expect(withBadgeRow.querySelector('[role="img"][aria-label*="side chat"]')).toBeNull();
   });
 });
 

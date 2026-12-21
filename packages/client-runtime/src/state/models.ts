@@ -231,6 +231,10 @@ export interface EnvironmentThreadShell {
     NonNullable<OrchestrationV2ThreadShell["pendingBackgroundTasks"]>[number]
   >;
   readonly runningSubagentCount?: number;
+  /** Side chats at work under this thread. They have no list row, so its row shows them. */
+  readonly runningSideChatCount?: number;
+  /** Side chats under this thread that finished after the user last visited them. */
+  readonly unseenCompletedSideChatCount?: number;
   readonly providerInstanceHistory: ReadonlyArray<ProviderInstanceId>;
   readonly goal: OrchestrationV2ProviderGoal | null;
   readonly itemCount: number;

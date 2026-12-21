@@ -83,6 +83,12 @@ const INLINE_ROW_LAYOUT = {
   alignItems: "center" as const,
   gap: 4,
 };
+// Running subagents and side chats share one item, spaced like items on the line.
+const CHILD_WORK_ROW_LAYOUT = {
+  flexDirection: "row" as const,
+  alignItems: "center" as const,
+  gap: 8,
+};
 const PROVIDER_ROW_LAYOUT = {
   flexDirection: "row" as const,
   alignItems: "center" as const,
@@ -206,6 +212,8 @@ export interface ThreadRowItemContent {
     readonly nameLabel: string | null;
   } | null;
   readonly subagents: number;
+  /** Side chats at work under the thread, drawn with the running subagents. */
+  readonly sideChats: number;
   readonly timeLabel: string;
 }
 
@@ -439,13 +447,40 @@ export function renderThreadRowToken(
       );
     }
     case "subagents": {
-      if (content.subagents <= 0) return null;
+      if (content.subagents <= 0 && content.sideChats <= 0) return null;
       return (
-        <View layout={INLINE_ROW_LAYOUT}>
-          <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
-          <Text fontSize={13} lineHeight={METADATA_LINE_HEIGHT} color={tertiary} style={dimStyle}>
-            {String(content.subagents)}
-          </Text>
+        <View layout={CHILD_WORK_ROW_LAYOUT}>
+          {content.subagents > 0 ? (
+            <View layout={INLINE_ROW_LAYOUT}>
+              <Icon name="robot" size={12} color={tertiary} opacity={opacity} />
+              <Text
+                fontSize={13}
+                lineHeight={METADATA_LINE_HEIGHT}
+                color={tertiary}
+                style={dimStyle}
+              >
+                {String(content.subagents)}
+              </Text>
+            </View>
+          ) : null}
+          {content.sideChats > 0 ? (
+            <View layout={INLINE_ROW_LAYOUT}>
+              <Icon
+                name="bubble.left.and.bubble.right"
+                size={12}
+                color={tertiary}
+                opacity={opacity}
+              />
+              <Text
+                fontSize={13}
+                lineHeight={METADATA_LINE_HEIGHT}
+                color={tertiary}
+                style={dimStyle}
+              >
+                {String(content.sideChats)}
+              </Text>
+            </View>
+          ) : null}
         </View>
       );
     }

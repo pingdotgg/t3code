@@ -1277,6 +1277,7 @@ export const ThreadListPendingRow = memo(function ThreadListPendingRow(props: {
     environmentMachine: props.environmentMachine,
     agents: null,
     subagents: 0,
+    sideChats: 0,
     timeLabel: "",
     metrics,
     tone: {
@@ -2308,6 +2309,7 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         }
       : null,
     subagents: thread.runningSubagentCount ?? 0,
+    sideChats: thread.runningSideChatCount ?? 0,
     timeLabel,
     metrics,
     tone: {
@@ -2874,6 +2876,8 @@ export interface ThreadRowItemContent {
   } | null;
   /** Subagents the thread is running. */
   readonly subagents: number;
+  /** Side chats at work under the thread, drawn with the running subagents. */
+  readonly sideChats: number;
   readonly timeLabel: string;
   readonly metrics: ThreadRowMetrics;
   readonly tone: {
@@ -3098,10 +3102,24 @@ export function threadRowItemNode(
         </View>
       ) : null;
     case "subagents":
-      return content.subagents > 0 ? (
-        <View className="flex-row items-center gap-1">
-          <SymbolView name="robot" size={12} tintColorClassName={tone.icon} />
-          <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
+      return content.subagents > 0 || content.sideChats > 0 ? (
+        <View className="flex-row items-center gap-2">
+          {content.subagents > 0 ? (
+            <View className="flex-row items-center gap-1">
+              <SymbolView name="robot" size={12} tintColorClassName={tone.icon} />
+              <Text className={cn("font-mono text-xs", tone.text)}>{content.subagents}</Text>
+            </View>
+          ) : null}
+          {content.sideChats > 0 ? (
+            <View className="flex-row items-center gap-1">
+              <SymbolView
+                name="bubble.left.and.bubble.right"
+                size={12}
+                tintColorClassName={tone.icon}
+              />
+              <Text className={cn("font-mono text-xs", tone.text)}>{content.sideChats}</Text>
+            </View>
+          ) : null}
         </View>
       ) : null;
     case "time":
