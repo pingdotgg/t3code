@@ -4,7 +4,6 @@ import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
 import { editorIconOptions } from "./components/editorIcons";
-import { subscribeRenderedAppearance } from "./hooks/useTheme";
 
 const ICON_PIXELS = 32;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -65,66 +64,94 @@ async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
   }
 }
 
-const cache = new Map<string, ReadonlyMap<EditorId, string>>();
+const MAX_CACHED_ICON_SETS = 8;
+const iconCache = new Map<string, ReadonlyMap<EditorId, string>>();
 const listeners = new Set<() => void>();
-let inkKey: string | undefined;
-let watch: [() => void, MutationObserver] | undefined;
-const readInkKey = () => {
+let observedInk: string | undefined;
+let rootObserver: MutationObserver | undefined;
+
+// Theme previews, palettes and contrast all paint through the root's class, style and
+// data-theme-id, so the rendered ink (not the saved light/dark mode) keys the cache.
+function readInk(): string {
   if (typeof document === "undefined") return "light";
-  const s = getComputedStyle(document.documentElement);
-  return `${document.documentElement.classList.contains("dark") ? "dark" : "light"}|${s.getPropertyValue("--foreground")}|${s.getPropertyValue("--muted-foreground")}|${s.getPropertyValue("--background")}|${s.getPropertyValue("--appearance-contrast-base")}|${s.getPropertyValue("--appearance-contrast-boost")}`;
-};
-const sync = () => {
-  const next = readInkKey();
-  if (next === inkKey) return;
-  inkKey = next;
-  for (const l of listeners) l();
-};
-const subscribe = (listener: () => void) => {
+  const root = document.documentElement;
+  const style = getComputedStyle(root);
+  return [
+    root.classList.contains("dark") ? "dark" : "light",
+    ...[
+      "--foreground",
+      "--muted-foreground",
+      "--background",
+      "--appearance-contrast-base",
+      "--appearance-contrast-boost",
+    ].map((variable) => style.getPropertyValue(variable)),
+  ].join("|");
+}
+
+function notify() {
+  for (const listener of listeners) listener();
+}
+
+function syncInk() {
+  const ink = readInk();
+  if (ink === observedInk) return;
+  observedInk = ink;
+  notify();
+}
+
+function subscribe(listener: () => void) {
   listeners.add(listener);
-  if (!watch && typeof document !== "undefined") {
-    const obs = new MutationObserver(sync);
-    obs.observe(document.documentElement, { attributeFilter: ["class", "style", "data-theme-id"] });
-    watch = [subscribeRenderedAppearance(sync), obs];
-    inkKey = readInkKey();
+  if (rootObserver === undefined && typeof document !== "undefined") {
+    rootObserver = new MutationObserver(syncInk);
+    rootObserver.observe(document.documentElement, {
+      attributeFilter: ["class", "style", "data-theme-id"],
+    });
+    observedInk = readInk();
   }
   return () => {
     listeners.delete(listener);
-    if (listeners.size || !watch) return;
-    watch[0]();
-    watch[1].disconnect();
-    watch = inkKey = undefined;
+    if (listeners.size > 0) return;
+    rootObserver?.disconnect();
+    rootObserver = undefined;
+    observedInk = undefined;
   };
-};
-const setCache = (key: string, value: ReadonlyMap<EditorId, string>) => {
-  cache.delete(key);
-  cache.set(key, value);
-  while (cache.size > 8) cache.delete(cache.keys().next().value ?? "");
-  return value;
-};
-const getSnapshot = (editorsKey: string) => {
-  if (!editorsKey) return NO_ICONS;
-  const activeInk = inkKey ?? readInkKey();
-  const key = `${activeInk}|${editorsKey}`;
-  const hit = cache.get(key);
-  if (hit) return setCache(key, hit);
-  setCache(key, NO_ICONS);
+}
+
+function cacheIcons(key: string, icons: ReadonlyMap<EditorId, string>) {
+  iconCache.delete(key);
+  iconCache.set(key, icons);
+  for (const oldest of iconCache.keys()) {
+    if (iconCache.size <= MAX_CACHED_ICON_SETS) break;
+    iconCache.delete(oldest);
+  }
+  return icons;
+}
+
+function getIcons(editorsKey: string): ReadonlyMap<EditorId, string> {
+  if (editorsKey === "") return NO_ICONS;
+  const ink = observedInk ?? readInk();
+  const key = `${ink}|${editorsKey}`;
+  const cached = iconCache.get(key);
+  if (cached !== undefined) return cacheIcons(key, cached);
+  cacheIcons(key, NO_ICONS);
+  // Render outside the reading component's render pass.
   void Promise.resolve().then(async () => {
-    const dropStale = () => {
-      if (cache.get(key) === NO_ICONS) cache.delete(key);
-    };
     const icons = new Map<EditorId, string>();
     for (const editor of editorsKey.split(",") as EditorId[]) {
-      if (readInkKey() !== activeInk) return dropStale();
+      // A theme switch mid-render would mix inks; the new key renders its own set.
+      if (readInk() !== ink) break;
       const icon = await rasterizeEditorIcon(editor);
       if (icon !== null) icons.set(editor, icon);
     }
-    if (readInkKey() !== activeInk) return dropStale();
-    setCache(key, icons.size ? icons : NO_ICONS);
-    if (icons.size) for (const l of listeners) l();
+    if (readInk() !== ink) {
+      if (iconCache.get(key) === NO_ICONS) iconCache.delete(key);
+      return;
+    }
+    cacheIcons(key, icons.size > 0 ? icons : NO_ICONS);
+    if (icons.size > 0) notify();
   });
   return NO_ICONS;
-};
+}
 
 /** PNG data URLs of editor logos for context menus; empty until rendered. */
 export function useEditorMenuIcons(
@@ -133,7 +160,7 @@ export function useEditorMenuIcons(
   const editorsKey = editors.join(",");
   return useSyncExternalStore(
     subscribe,
-    () => getSnapshot(editorsKey),
+    () => getIcons(editorsKey),
     () => NO_ICONS,
   );
 }
