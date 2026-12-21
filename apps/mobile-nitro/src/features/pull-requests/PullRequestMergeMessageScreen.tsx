@@ -1,7 +1,13 @@
 import { useAtomRefresh, useAtomValue } from "@effect/atom-react";
+import {
+  pullRequestMergeMessageDraft,
+  pullRequestMergeMessageDraftState,
+  type PullRequestMergeMessageAction,
+  type PullRequestMergeMessageDraft,
+} from "@t3tools/client-runtime/pull-request-merge-message";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestMergeMessage } from "@t3tools/contracts";
 import { msg } from "gt-i18n";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { type StackNavigationProp, useNavigation, useRoute } from "nitro-ui-navigation";
 import { Text, TextInput, View } from "nitro-ui-renderer";
@@ -39,24 +45,23 @@ export function PullRequestMergeMessageScreen() {
   });
   // Each opening asks the host again, even while another editor holds an older answer.
   useEffect(() => refreshOnOpen(), []);
-  const [draft, setDraft] = useState<PullRequestMergeMessage | null>(null);
+  const [draft, setDraft] = useState<PullRequestMergeMessageDraft | null>(null);
   if (
     draft === null &&
     result._tag === "Success" &&
     !result.waiting &&
     result.timestamp >= openedAt
   )
-    setDraft(result.value);
-  const [sending, setSending] = useState<"merge" | "enable-auto-merge" | null>(null);
+    setDraft(pullRequestMergeMessageDraft(result.value, params.shownHeadSha));
+  const [sending, setSending] = useState<PullRequestMergeMessageAction | null>(null);
   const busy = sending !== null;
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const title = draft?.title.trim() ?? "";
-  const newerHead =
-    draft !== null && params.shownHeadSha !== undefined && draft.headSha !== params.shownHeadSha;
-  const canSubmit = draft !== null && title !== "" && !newerHead && !busy;
+  const latestHeadSha = AsyncResult.getOrElse(result, () => null)?.headSha;
+  const draftState = pullRequestMergeMessageDraftState(draft, latestHeadSha, m);
+  const canSubmit = draftState.canSubmit && !busy;
   const autoMergeOnly = !params.actions.includes("merge");
-  const submit = (action: "merge" | "enable-auto-merge") => {
+  const submit = (action: PullRequestMergeMessageAction) => {
     if (draft === null || !canSubmit || inFlight.current) return;
     inFlight.current = true;
     dismissKeyboard();
@@ -72,7 +77,7 @@ export function PullRequestMergeMessageScreen() {
           action,
           mergeMethod: params.mergeMethod,
           expectedHeadSha: draft.headSha,
-          commitMessage: { title, body: draft.body },
+          commitMessage: { title: draft.title.trim(), body: draft.body },
         },
       },
       { reportFailure: false },
@@ -83,6 +88,8 @@ export function PullRequestMergeMessageScreen() {
       const failure = commandError(response);
       if (failure !== null) {
         setError(failure);
+        // A refused merge usually means new commits, so ask which head the host has now.
+        refresh();
         return;
       }
       if (navigation.isFocused()) navigation.goBack();
@@ -110,10 +117,24 @@ export function PullRequestMergeMessageScreen() {
             ? m(msg("Auto-merge writes this message when the checks pass."))
             : m(msg("The merge writes this message in place of the host's default."))}
         </Text>
-        {newerHead ? (
-          <Text key="newer-head" fontSize={14} color={theme.warningForeground} numberOfLines={0}>
-            {m(msg("New commits arrived since you opened this page. Refresh to review them."))}
-          </Text>
+        {draftState.hasNewCommits && latestHeadSha !== undefined ? (
+          <View key="new-commits" layout={{ gap: 8 }}>
+            <Text fontSize={14} color={theme.warningForeground} numberOfLines={0}>
+              {m(
+                msg(
+                  "New commits arrived since you opened this page. Review them before you include them.",
+                ),
+              )}
+            </Text>
+            <PrimaryButton
+              tone="secondary"
+              label={m(msg("Include new commits"))}
+              enabled={!busy}
+              onPress={() =>
+                setDraft((current) => current && { ...current, headSha: latestHeadSha })
+              }
+            />
+          </View>
         ) : null}
         {draft === null ? (
           loadError === null ? (
@@ -135,10 +156,7 @@ export function PullRequestMergeMessageScreen() {
             >
               <TextInput
                 defaultValue={draft.title}
-                onBeforeTextChange={(edit) => {
-                  const next = edit.proposedText.replace(/[\r\n]+/g, " ");
-                  return next.length > 1024 ? edit.text : next;
-                }}
+                onBeforeTextChange={(edit) => edit.proposedText.replace(/[\r\n]+/g, " ")}
                 onTextChanged={(change) =>
                   setDraft((current) => current && { ...current, title: change.text })
                 }
@@ -160,9 +178,6 @@ export function PullRequestMergeMessageScreen() {
                 multiline
                 defaultValue={draft.body}
                 placeholder={m(msg("Optional"))}
-                onBeforeTextChange={(edit) =>
-                  edit.proposedText.length > 65_536 ? edit.text : edit.proposedText
-                }
                 onTextChanged={(change) =>
                   setDraft((current) => current && { ...current, body: change.text })
                 }
@@ -188,7 +203,7 @@ export function PullRequestMergeMessageScreen() {
             onPress={() => submit(action)}
           />
         ))}
-        <ErrorText key="error" message={error ?? loadError} />
+        <ErrorText key="error" message={draftState.error ?? error ?? loadError} />
       </ScrollPage>
     </View>
   );

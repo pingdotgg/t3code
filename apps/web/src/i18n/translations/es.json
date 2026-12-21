@@ -12905,8 +12905,11 @@
   "628db5ee2c9d1bcf": "La fusión automática escribe este mensaje cuando pasen las comprobaciones.",
   "31afeb65bfe3c1e7": "La fusión escribe este mensaje en lugar del predeterminado del host.",
   "ad53132a711e68f4": "Cargando el mensaje predeterminado…",
-  "eb5f7449624b4e5e": "Llegaron commits nuevos desde que abriste esta página. Actualiza para revisarlos.",
   "2a40bf07ff456445": "Título",
   "f4af8a836f23d4ff": "Descripción extendida",
-  "a88a09dc67e9f67c": "Actualiza este servidor para fusionar con un mensaje de commit editado."
+  "a88a09dc67e9f67c": "Actualiza este servidor para fusionar con un mensaje de commit editado.",
+  "1e1bb8966372cb3b": "Llegaron commits nuevos desde que abriste esta página. Revísalos antes de incluirlos.",
+  "bb88d6e6efed356b": ["Acorta el título a ", ["max"], " caracteres o menos."],
+  "55fe864ab2467dcd": ["Acorta la descripción a ", ["max"], " caracteres o menos."],
+  "9539ecc421eef298": "Incluir commits nuevos"
 }

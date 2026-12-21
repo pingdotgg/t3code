@@ -13692,8 +13692,11 @@
   "628db5ee2c9d1bcf": "Automatyczne scalanie zapisze ten komunikat, gdy testy przejdą.",
   "31afeb65bfe3c1e7": "Scalenie zapisze ten komunikat zamiast domyślnego komunikatu hosta.",
   "ad53132a711e68f4": "Wczytywanie domyślnego komunikatu…",
-  "eb5f7449624b4e5e": "Od otwarcia tej strony pojawiły się nowe commity. Odśwież, aby je przejrzeć.",
   "2a40bf07ff456445": "Tytuł",
   "f4af8a836f23d4ff": "Rozszerzony opis",
-  "a88a09dc67e9f67c": "Zaktualizuj ten serwer, aby scalić z edytowanym komunikatem commita."
+  "a88a09dc67e9f67c": "Zaktualizuj ten serwer, aby scalić z edytowanym komunikatem commita.",
+  "1e1bb8966372cb3b": "Od otwarcia tej strony pojawiły się nowe commity. Przejrzyj je przed uwzględnieniem.",
+  "bb88d6e6efed356b": ["Skróć tytuł do maksymalnie ", ["max"], " znaków."],
+  "55fe864ab2467dcd": ["Skróć opis do maksymalnie ", ["max"], " znaków."],
+  "9539ecc421eef298": "Uwzględnij nowe commity"
 }

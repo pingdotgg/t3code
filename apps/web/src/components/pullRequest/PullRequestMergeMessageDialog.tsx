@@ -1,15 +1,21 @@
+import {
+  pullRequestMergeMessageDraft,
+  pullRequestMergeMessageDraftState,
+  type PullRequestMergeMessageAction,
+  type PullRequestMergeMessageDraft,
+} from "@t3tools/client-runtime/pull-request-merge-message";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   PullRequestCommitMessage,
   PullRequestMessageMergeMethod,
   PullRequestRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/pullRequest";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useId, useState } from "react";
 
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useEnvironmentQuery } from "~/state/query";
-import { Alert, AlertDescription } from "../ui/alert";
+import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import {
   Dialog,
@@ -25,10 +31,6 @@ import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { Textarea } from "../ui/textarea";
 
-export type MergeMessageAction = "merge" | "enable-auto-merge";
-
-type Draft = { readonly title: string; readonly body: string; readonly headSha: string };
-
 /** Mounted only while open, so each opening reads the host's message for the current head. */
 export function PullRequestMergeMessageDialog({
   environmentId,
@@ -43,26 +45,30 @@ export function PullRequestMergeMessageDialog({
   reference: PullRequestRef;
   mergeMethod: PullRequestMessageMergeMethod;
   /** The first is the default; a PR that can merge now may also wait for its checks instead. */
-  actions: ReadonlyArray<{ readonly action: MergeMessageAction; readonly label: string }>;
+  actions: ReadonlyArray<{
+    readonly action: PullRequestMergeMessageAction;
+    readonly label: string;
+  }>;
   shownHeadSha: string | undefined;
   onClose: () => void;
   onSubmit: (
-    action: MergeMessageAction,
+    action: PullRequestMergeMessageAction,
     message: PullRequestCommitMessage,
     headSha: string,
   ) => Promise<boolean>;
 }) {
   const gt = useGT();
   const id = useId();
+  const resolve = useMessages();
   const query = useEnvironmentQuery(
     pullRequestEnvironment.mergeMessage({
       environmentId,
       input: { ...reference, mergeMethod },
     }),
-    useMessages(),
+    resolve,
   );
-  const [draft, setDraft] = useState<Draft | null>(null);
-  const [sending, setSending] = useState<MergeMessageAction | null>(null);
+  const [draft, setDraft] = useState<PullRequestMergeMessageDraft | null>(null);
+  const [sending, setSending] = useState<PullRequestMergeMessageAction | null>(null);
   const [openedAt] = useState(Date.now);
   const refreshOnOpen = useEffectEvent(() => {
     if (!query.isPending && query.dataUpdatedAt < openedAt) query.refresh();
@@ -70,17 +76,21 @@ export function PullRequestMergeMessageDialog({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each opening asks the host again, even while another editor holds an older answer
   useEffect(() => refreshOnOpen(), []);
   if (draft === null && query.data !== null && !query.isPending && query.dataUpdatedAt >= openedAt)
-    setDraft(query.data);
-  const title = draft?.title.trim() ?? "";
-  const newerHead = draft !== null && shownHeadSha !== undefined && draft.headSha !== shownHeadSha;
-  const canSubmit = draft !== null && title !== "" && !newerHead && sending === null;
-  const send = (action: MergeMessageAction) => {
-    if (!canSubmit) return;
+    setDraft(pullRequestMergeMessageDraft(query.data, shownHeadSha));
+  const latestHeadSha = query.data?.headSha;
+  const draftState = pullRequestMergeMessageDraftState(draft, latestHeadSha, resolve);
+  const canSubmit = draftState.canSubmit && sending === null;
+  const send = (action: PullRequestMergeMessageAction) => {
+    if (draft === null || !canSubmit) return;
     setSending(action);
-    void onSubmit(action, { title, body: draft.body }, draft.headSha).then((sent) => {
-      setSending(null);
-      if (sent) onClose();
-    });
+    void onSubmit(action, { title: draft.title.trim(), body: draft.body }, draft.headSha).then(
+      (sent) => {
+        setSending(null);
+        if (sent) onClose();
+        // A refused merge usually means new commits, so ask which head the host has now.
+        else query.refresh();
+      },
+    );
   };
 
   return (
@@ -125,11 +135,30 @@ export function PullRequestMergeMessageDialog({
               )
             ) : (
               <div className="flex flex-col gap-4">
-                {newerHead ? (
+                {draftState.hasNewCommits && latestHeadSha !== undefined ? (
                   <Alert variant="warning">
                     <AlertDescription>
-                      <T>New commits arrived since you opened this page. Refresh to review them.</T>
+                      <T>
+                        New commits arrived since you opened this page. Review them before you
+                        include them.
+                      </T>
                     </AlertDescription>
+                    <AlertAction>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={sending !== null}
+                        onClick={() => setDraft({ ...draft, headSha: latestHeadSha })}
+                      >
+                        <T>Include new commits</T>
+                      </Button>
+                    </AlertAction>
+                  </Alert>
+                ) : null}
+                {draftState.error !== null ? (
+                  <Alert variant="error">
+                    <AlertDescription>{draftState.error}</AlertDescription>
                   </Alert>
                 ) : null}
                 <div className="flex flex-col gap-2">
@@ -139,8 +168,7 @@ export function PullRequestMergeMessageDialog({
                   <Input
                     id={`${id}-title`}
                     value={draft.title}
-                    maxLength={1024}
-                    aria-invalid={title === "" || undefined}
+                    aria-invalid={draft.title.trim() === "" || undefined}
                     disabled={sending !== null}
                     onChange={(event) =>
                       setDraft({ ...draft, title: event.target.value.replace(/[\r\n]+/g, " ") })
@@ -155,7 +183,6 @@ export function PullRequestMergeMessageDialog({
                     id={`${id}-body`}
                     value={draft.body}
                     rows={8}
-                    maxLength={65_536}
                     disabled={sending !== null}
                     placeholder={gt`Optional`}
                     onChange={(event) => setDraft({ ...draft, body: event.target.value })}

@@ -168,6 +168,7 @@ interface HarnessOptions {
   readonly pullRequests?: Partial<PullRequestService.PullRequestService["Service"]>;
   readonly git?: Partial<GitManager.GitManager["Service"]>;
   readonly managedPolicy?: Parameters<typeof ServerSettings.layerTest>[1];
+  readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
 }
 
 const NO_GUIDE: PullRequestReviewGuideResult = { guide: null, run: null, currentHeadSha: "head-1" };
@@ -313,7 +314,7 @@ const makeHarness = Effect.fn("makePullRequestsToolkitHarness")(function* (
       }),
     ),
     NodeServices.layer,
-    ServerSettings.layerTest({}, options.managedPolicy),
+    ServerSettings.layerTest(options.settings ?? {}, options.managedPolicy),
     Layer.succeed(
       ThreadManagement.ThreadManagementService,
       ThreadManagement.ThreadManagementService.of({
@@ -1336,6 +1337,39 @@ it.layer(layerBaseSupport)("pull requests toolkit", (it) => {
           },
         ]);
       }),
+    );
+
+    it.effect.each([
+      { removeAgentCreditsOnMerge: true, body: "Why.\n\nCo-authored-by: Ada <ada@example.com>" },
+      {
+        removeAgentCreditsOnMerge: false,
+        body: "Why.\n\nCo-authored-by: Ada <ada@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+      },
+    ])(
+      "an agent's commit message follows the agent credits setting ($removeAgentCreditsOnMerge)",
+      ({ removeAgentCreditsOnMerge, body }) =>
+        Effect.gen(function* () {
+          const actions: Array<PullRequestActionInput> = [];
+          const harness = yield* makeHarness({
+            thread: branchThread,
+            settings: { removeAgentCreditsOnMerge },
+            pullRequests: {
+              runAction: (input) => Effect.sync(() => void actions.push(input)),
+              summary: () => Effect.succeed(makeSummary({ state: "merged" })),
+            },
+          });
+          yield* harness.call("pull_request_merge", {
+            expectedHeadSha: "abc123",
+            method: "squash",
+            commitMessage: {
+              title: "Ship it",
+              body: "Why.\n\nCo-authored-by: Ada <ada@example.com>\nCo-authored-by: Claude <noreply@anthropic.com>",
+            },
+          });
+          expect(actions.map((action) => action.commitMessage)).toEqual([
+            { title: "Ship it", body },
+          ]);
+        }),
     );
 
     it.effect("a stack merge pins every open layer up to the PR", () =>

@@ -7938,7 +7938,6 @@
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "dbbcf7a83420a072": "La fusion automatique écrit ce message quand les vérifications réussissent.",
   "7a3e5ffca654808d": "La fusion écrit ce message à la place de celui de l'hôte par défaut.",
-  "adfaeb2835e59f90": "De nouveaux commits sont arrivés depuis l'ouverture de cette page. Actualisez pour les examiner.",
   "53cd2cfbc47f3754": "Chargement du message par défaut…",
   "fe61fc4ebc5c45c6": "Titre",
   "5cb570b80eb2de14": "Description détaillée",
@@ -7946,5 +7945,9 @@
   "e90e33bd3672ccf6": "Titre du commit",
   "087be4f220cd9c0d": "Activation…",
   "6918728f87efdcf5": "Fusion…",
-  "a88a09dc67e9f67c": "Mettez à jour ce serveur pour fusionner avec un message de commit modifié."
+  "a88a09dc67e9f67c": "Mettez à jour ce serveur pour fusionner avec un message de commit modifié.",
+  "ded7a26c1e199b80": "De nouveaux commits sont arrivés depuis l'ouverture de cette page. Examinez-les avant de les inclure.",
+  "bb88d6e6efed356b": ["Raccourcissez le titre à ", ["max"], " caractères maximum."],
+  "55fe864ab2467dcd": ["Raccourcissez la description à ", ["max"], " caractères maximum."],
+  "bda381c4c7eaa90e": "Inclure les nouveaux commits"
 }

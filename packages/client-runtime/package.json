@@ -241,6 +241,7 @@
     "./pull-request-markdown": "./src/pullRequestMarkdown.ts",
     "./pull-request-checks": "./src/pullRequestChecks.ts",
     "./pull-request-actions": "./src/pullRequestActions.ts",
+    "./pull-request-merge-message": "./src/pullRequestMergeMessage.ts",
     "./pull-request-editing": "./src/pullRequestEditing.ts",
     "./pull-request-reactions": "./src/pullRequestReactions.ts",
     "./pull-request-activity-filter": "./src/pullRequestActivityFilter.ts",

@@ -912,12 +912,15 @@ export type PullRequestStackHead = typeof PullRequestStackHead.Type;
 export const PullRequestMessageMergeMethod = Schema.Literals(["merge", "squash"]);
 export type PullRequestMessageMergeMethod = typeof PullRequestMessageMergeMethod.Type;
 
+export const PULL_REQUEST_COMMIT_TITLE_MAX_LENGTH = 1024;
+export const PULL_REQUEST_COMMIT_BODY_MAX_LENGTH = 65_536;
+
 export const PullRequestCommitMessage = Schema.Struct({
-  title: TrimmedNonEmptyString.check(Schema.isMaxLength(1024)).check(
-    Schema.isPattern(/^[^\r\n]*$/),
-  ),
+  title: TrimmedNonEmptyString.check(
+    Schema.isMaxLength(PULL_REQUEST_COMMIT_TITLE_MAX_LENGTH),
+  ).check(Schema.isPattern(/^[^\r\n]*$/)),
   // Preserve whitespace because it affects Markdown formatting; empty means no body.
-  body: Schema.String.check(Schema.isMaxLength(65_536)),
+  body: Schema.String.check(Schema.isMaxLength(PULL_REQUEST_COMMIT_BODY_MAX_LENGTH)),
 });
 export type PullRequestCommitMessage = typeof PullRequestCommitMessage.Type;
 

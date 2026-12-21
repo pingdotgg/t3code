@@ -1,9 +1,15 @@
+import {
+  pullRequestMergeMessageDraft,
+  pullRequestMergeMessageDraftState,
+  type PullRequestMergeMessageAction,
+  type PullRequestMergeMessageDraft,
+} from "@t3tools/client-runtime/pull-request-merge-message";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { useAtomRefresh } from "@effect/atom-react";
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import type { PullRequestMergeMessage, PullRequestMessageMergeMethod } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { PullRequestMessageMergeMethod } from "@t3tools/contracts/pullRequest";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react-native";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { View } from "react-native";
@@ -19,7 +25,7 @@ import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff"
 
 export type PullRequestMergeMessageParams = PullRequestParams & {
   /** One button each: a PR that can merge now may also wait for its checks instead. */
-  readonly actions: ReadonlyArray<"merge" | "enable-auto-merge">;
+  readonly actions: ReadonlyArray<PullRequestMergeMessageAction>;
   readonly mergeMethod: PullRequestMessageMergeMethod;
   /** The head the merge controls showed; a message read for another head is not sent. */
   readonly shownHeadSha?: string;
@@ -42,7 +48,7 @@ export function PullRequestMergeMessageScreen({
   const runAction = useAtomCommand(composerPullRequests.runAction, { reportFailure: false });
   const refreshDetail = useAtomRefresh(composerPullRequests.detail(target));
   const refreshActivity = useAtomRefresh(composerPullRequests.activity(target));
-  const [draft, setDraft] = useState<PullRequestMergeMessage | null>(null);
+  const [draft, setDraft] = useState<PullRequestMergeMessageDraft | null>(null);
   const [openedAt] = useState(Date.now);
   const refreshOnOpen = useEffectEvent(() => {
     if (!query.isPending && (query.successResult?.timestamp ?? 0) < openedAt) query.refresh();
@@ -50,17 +56,16 @@ export function PullRequestMergeMessageScreen({
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each opening asks the host again, even while another editor holds an older answer
   useEffect(() => refreshOnOpen(), []);
   if (draft === null && query.successResult !== null && query.successResult.timestamp >= openedAt)
-    setDraft(query.successResult.value);
-  const [sending, setSending] = useState<"merge" | "enable-auto-merge" | null>(null);
+    setDraft(pullRequestMergeMessageDraft(query.successResult.value, params.shownHeadSha));
+  const [sending, setSending] = useState<PullRequestMergeMessageAction | null>(null);
   const busy = sending !== null;
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
-  const title = draft?.title.trim() ?? "";
-  const newerHead =
-    draft !== null && params.shownHeadSha !== undefined && draft.headSha !== params.shownHeadSha;
-  const canSubmit = draft !== null && title !== "" && !newerHead && !busy;
+  const latestHeadSha = query.data?.headSha;
+  const draftState = pullRequestMergeMessageDraftState(draft, latestHeadSha, m);
+  const canSubmit = draftState.canSubmit && !busy;
   const autoMergeOnly = !params.actions.includes("merge");
-  const submit = async (action: "merge" | "enable-auto-merge") => {
+  const submit = async (action: PullRequestMergeMessageAction) => {
     if (draft === null || !canSubmit || inFlight.current) return;
     inFlight.current = true;
     setSending(action);
@@ -72,10 +77,14 @@ export function PullRequestMergeMessageScreen({
         action,
         mergeMethod: params.mergeMethod,
         expectedHeadSha: draft.headSha,
-        commitMessage: { title, body: draft.body },
+        commitMessage: { title: draft.title.trim(), body: draft.body },
       },
     });
-    if (!AsyncResult.isSuccess(response)) refreshDetail();
+    if (!AsyncResult.isSuccess(response)) {
+      refreshDetail();
+      // A refused merge usually means new commits, so ask which head the host has now.
+      query.refresh();
+    }
     refreshActivity();
     inFlight.current = false;
     setSending(null);
@@ -135,10 +144,17 @@ export function PullRequestMergeMessageScreen({
         )
       ) : (
         <>
-          {newerHead ? (
-            <Text className="text-sm text-warning-foreground">
-              {gt`New commits arrived since you opened this page. Refresh to review them.`}
-            </Text>
+          {draftState.hasNewCommits && latestHeadSha !== undefined ? (
+            <View className="gap-2">
+              <Text className="text-sm text-warning-foreground">
+                {gt`New commits arrived since you opened this page. Review them before you include them.`}
+              </Text>
+              <Button
+                label={gt`Include new commits`}
+                disabled={busy}
+                onPress={() => setDraft({ ...draft, headSha: latestHeadSha })}
+              />
+            </View>
           ) : null}
           <View className="gap-2">
             <Text className="text-sm font-t3-medium text-foreground">
@@ -147,7 +163,6 @@ export function PullRequestMergeMessageScreen({
             <TextInput
               accessibilityLabel={gt`Commit title`}
               value={draft.title}
-              maxLength={1024}
               editable={!busy}
               onChangeText={(text) => setDraft({ ...draft, title: text.replace(/[\r\n]+/g, " ") })}
               className="min-h-12 rounded-[20px] bg-grouped-card px-4 text-base text-foreground"
@@ -161,7 +176,6 @@ export function PullRequestMergeMessageScreen({
               multiline
               accessibilityLabel={gt`Extended description`}
               value={draft.body}
-              maxLength={65_536}
               editable={!busy}
               placeholder={gt`Optional`}
               placeholderTextColorClassName="accent-foreground-muted"
@@ -172,9 +186,9 @@ export function PullRequestMergeMessageScreen({
           </View>
         </>
       )}
-      {error ? (
+      {(draftState.error ?? error) ? (
         <Text selectable className="text-sm text-danger-foreground">
-          {error}
+          {draftState.error ?? error}
         </Text>
       ) : null}
     </PullRequestSheetContent>

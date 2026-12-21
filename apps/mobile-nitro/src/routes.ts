@@ -1,3 +1,4 @@
+import type { PullRequestMergeMessageAction } from "@t3tools/client-runtime/pull-request-merge-message";
 import type { ScheduledTaskTemplate } from "@t3tools/client-runtime/scheduled-task-templates";
 import type { IssueCandidatesTarget } from "@t3tools/client-runtime/state/issues";
 import type { DefaultBranchConfirmableAction } from "@t3tools/client-runtime/state/vcs";
@@ -138,7 +139,7 @@ export type DetailRoutes = AddProjectRoutes & {
   /** The commit message a squash or merge commit writes, prefilled from the host. */
   PullRequestMergeMessage: DetailRoutes["PullRequest"] & {
     /** One button each: a PR that can merge now may also wait for its checks instead. */
-    readonly actions: ReadonlyArray<"merge" | "enable-auto-merge">;
+    readonly actions: ReadonlyArray<PullRequestMergeMessageAction>;
     readonly mergeMethod: PullRequestMessageMergeMethod;
     /** The head the merge controls showed; a message read for another head is not sent. */
     readonly shownHeadSha?: string;

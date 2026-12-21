@@ -13159,8 +13159,11 @@
   "628db5ee2c9d1bcf": "Auto-Merge schreibt diese Nachricht, wenn die Checks bestehen.",
   "31afeb65bfe3c1e7": "Der Merge schreibt diese Nachricht anstelle der Standardnachricht des Hosts.",
   "ad53132a711e68f4": "Standardnachricht wird geladen…",
-  "eb5f7449624b4e5e": "Seit dem Öffnen dieser Seite sind neue Commits eingegangen. Aktualisiere, um sie zu prüfen.",
   "2a40bf07ff456445": "Titel",
   "f4af8a836f23d4ff": "Erweiterte Beschreibung",
-  "a88a09dc67e9f67c": "Aktualisiere diesen Server, um mit einer bearbeiteten Commit-Nachricht zu mergen."
+  "a88a09dc67e9f67c": "Aktualisiere diesen Server, um mit einer bearbeiteten Commit-Nachricht zu mergen.",
+  "1e1bb8966372cb3b": "Seit dem Öffnen dieser Seite sind neue Commits eingegangen. Prüfe sie, bevor du sie einbeziehst.",
+  "bb88d6e6efed356b": ["Kürze den Titel auf höchstens ", ["max"], " Zeichen."],
+  "55fe864ab2467dcd": ["Kürze die Beschreibung auf höchstens ", ["max"], " Zeichen."],
+  "9539ecc421eef298": "Neue Commits einbeziehen"
 }

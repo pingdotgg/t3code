@@ -22,6 +22,7 @@ import {
   allowedPullRequestMergeMethods,
   canPerformPullRequestAction,
 } from "@t3tools/client-runtime/pull-request-actions";
+import { pullRequestMergeMessageScope } from "@t3tools/client-runtime/pull-request-merge-message";
 import {
   mergeUnavailableReason,
   MERGE_METHODS,
@@ -187,20 +188,14 @@ export function PullRequestMergeControls(props: {
     permissions.canWrite &&
     canPerformPullRequestAction(pr, autoAction);
 
-  const messageMethod = method === "merge" || method === "squash" ? method : null;
-  const messageActions =
-    pr.capabilities.mergeMessage !== true ||
-    serverConfig?.environment.capabilities.pullRequestMergeMessage !== true ||
-    pr.mergeQueue ||
-    stack.stack !== null ||
-    messageMethod === null
-      ? []
-      : [
-          ...(canMerge ? (["merge"] as const) : []),
-          ...(canAutoMerge && autoAction === "enable-auto-merge"
-            ? (["enable-auto-merge"] as const)
-            : []),
-        ];
+  const messageScope = pullRequestMergeMessageScope({
+    pr,
+    environmentSupported: serverConfig?.environment.capabilities.pullRequestMergeMessage,
+    method,
+    hasStack: stack.stack !== null,
+    canMerge,
+    canEnableAutoMerge: canAutoMerge && autoAction === "enable-auto-merge",
+  });
 
   const perform = async (
     action: "merge" | "enable-auto-merge" | "disable-auto-merge",
@@ -405,7 +400,7 @@ export function PullRequestMergeControls(props: {
                   state: id === method ? ("on" as const) : ("off" as const),
                   attributes: { disabled: !canMerge && !canAutoMerge },
                 })),
-                ...(messageActions.length > 0
+                ...(messageScope
                   ? [
                       {
                         id: "edit-commit-message",
@@ -430,11 +425,11 @@ export function PullRequestMergeControls(props: {
           if (selected) {
             setSelectedMethod(selected);
             void savePreferences({ pullRequestMergeMethod: selected });
-          } else if (id === "edit-commit-message" && messageActions.length > 0 && messageMethod) {
+          } else if (id === "edit-commit-message" && messageScope) {
             navigation.navigate("PullRequestMergeMessage", {
               ...props.params,
-              actions: messageActions,
-              mergeMethod: messageMethod,
+              actions: messageScope.actions,
+              mergeMethod: messageScope.method,
               ...(pr.headSha ? { shownHeadSha: pr.headSha } : {}),
             });
           } else if (id === autoAction && canAutoMerge) confirm(autoAction);

@@ -7426,7 +7426,6 @@
   "33a463528e3f883a": "Unused pairing links stop working too.",
   "dbbcf7a83420a072": "Auto-merge writes this message when the checks pass.",
   "7a3e5ffca654808d": "The merge writes this message in place of the host's default.",
-  "adfaeb2835e59f90": "New commits arrived since you opened this page. Refresh to review them.",
   "53cd2cfbc47f3754": "Loading the default message…",
   "fe61fc4ebc5c45c6": "Title",
   "5cb570b80eb2de14": "Extended description",
@@ -7434,5 +7433,9 @@
   "e90e33bd3672ccf6": "Commit title",
   "087be4f220cd9c0d": "Enabling…",
   "6918728f87efdcf5": "Merging…",
-  "a88a09dc67e9f67c": "Update this server to merge with an edited commit message."
+  "a88a09dc67e9f67c": "Update this server to merge with an edited commit message.",
+  "ded7a26c1e199b80": "New commits arrived since you opened this page. Review them before you include them.",
+  "bb88d6e6efed356b": ["Shorten the title to ", ["max"], " characters or fewer."],
+  "55fe864ab2467dcd": ["Shorten the description to ", ["max"], " characters or fewer."],
+  "bda381c4c7eaa90e": "Include new commits"
 }

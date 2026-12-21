@@ -60,9 +60,11 @@ import { msg, T, useGT, useMessages, Var, select, plural, part, type Msg } from 
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import type { MessageResolver } from "~/i18n/messages";
 import {
-  PullRequestMergeMessageDialog,
-  type MergeMessageAction,
-} from "./PullRequestMergeMessageDialog";
+  pullRequestMergeMessageScope,
+  type PullRequestMergeMessageAction,
+  type PullRequestMergeMessageScope,
+} from "@t3tools/client-runtime/pull-request-merge-message";
+import { PullRequestMergeMessageDialog } from "./PullRequestMergeMessageDialog";
 
 import { type DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { type PullRequestDetailTab, useRightPanelStore } from "~/rightPanelStore";
@@ -1087,13 +1089,11 @@ export function PullRequestDetailPanel({
     return finishAction(action, method, updateMethod);
   };
   // Captured at opening, so a refresh after a failed merge cannot close the editor and lose the text.
-  const [mergeMessageEdit, setMergeMessageEdit] = useState<{
-    readonly pullRequestKey: string;
-    readonly actions: ReadonlyArray<MergeMessageAction>;
-    readonly method: PullRequestMessageMergeMethod;
-  } | null>(null);
+  const [mergeMessageEdit, setMergeMessageEdit] = useState<
+    (PullRequestMergeMessageScope & { readonly pullRequestKey: string }) | null
+  >(null);
   const performWithMessage = async (
-    action: MergeMessageAction,
+    action: PullRequestMergeMessageAction,
     method: PullRequestMessageMergeMethod,
     commitMessage: PullRequestCommitMessage,
     headSha: string,
@@ -1695,32 +1695,20 @@ export function PullRequestDetailPanel({
     (primaryAction === "enable-auto-merge" || primaryAction === "auto-merge-armed") &&
     can("merge");
   const showsMergeMethods = !queue && can("merge") && allowedMergeMethods.length > 1;
-  const messageMergeMethod: PullRequestMessageMergeMethod | null =
-    selectedMergeMethod === "merge" || selectedMergeMethod === "squash"
-      ? selectedMergeMethod
-      : null;
-  const canMergeWithMessage = primaryAction === "merge" || showsMergeNow;
-  const canAutoMergeWithMessage =
-    !autoMergeArmed && (primaryAction === "enable-auto-merge" || showsAutoMerge);
-  // The primary action leads, so the dialog's default matches the header button.
-  const mergeMessageActions: ReadonlyArray<MergeMessageAction> =
-    detail?.capabilities.mergeMessage !== true ||
-    environmentConfigs.get(environmentId)?.environment.capabilities.pullRequestMergeMessage !==
-      true ||
-    queue ||
-    messageMergeMethod === null ||
-    mergeBlockedReason !== null ||
-    !canWriteSourceControl
-      ? []
-      : primaryAction === "enable-auto-merge"
-        ? [
-            ...(canAutoMergeWithMessage ? (["enable-auto-merge"] as const) : []),
-            ...(canMergeWithMessage ? (["merge"] as const) : []),
-          ]
-        : [
-            ...(canMergeWithMessage ? (["merge"] as const) : []),
-            ...(canAutoMergeWithMessage ? (["enable-auto-merge"] as const) : []),
-          ];
+  const mergeMessageScope = detail
+    ? pullRequestMergeMessageScope({
+        pr: detail,
+        environmentSupported:
+          environmentConfigs.get(environmentId)?.environment.capabilities.pullRequestMergeMessage,
+        method: selectedMergeMethod,
+        hasStack: stackOwnsMerge,
+        canMerge: canWriteSourceControl && canMergeSinglePullRequest && can("merge"),
+        canEnableAutoMerge:
+          canWriteSourceControl && canMergeSinglePullRequest && can("enable-auto-merge"),
+        // The dialog's default matches the header button.
+        autoMergeLeads: primaryAction === "enable-auto-merge",
+      })
+    : null;
   const statePresentation = detail
     ? resolvePullRequestState({ state: detail.state, isDraft: detail.isDraft }, resolve)
     : null;
@@ -1987,14 +1975,9 @@ export function PullRequestDetailPanel({
                 pendingAction={pendingAction}
                 perform={perform}
                 onEditMergeMessage={
-                  mergeMessageActions.length === 0 || messageMergeMethod === null
+                  mergeMessageScope === null
                     ? null
-                    : () =>
-                        setMergeMessageEdit({
-                          pullRequestKey,
-                          actions: mergeMessageActions,
-                          method: messageMergeMethod,
-                        })
+                    : () => setMergeMessageEdit({ ...mergeMessageScope, pullRequestKey })
                 }
                 openOnHostText={openOnHostText}
                 copyReference={copyReference}

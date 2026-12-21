@@ -794,6 +794,7 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
             detail: makeDetail({
               state: "open",
               isDraft: false,
+              autoMergeEnabled: false,
               capabilities: { ...detail.capabilities, actions: [action], stackActions: true },
               viewerPermissions: { ...detail.viewerPermissions, actions: [action] },
             }),
