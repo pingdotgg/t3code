@@ -216,6 +216,12 @@ const TERRAFORM_FILE_PATTERN = new RegExp(
   String.raw`(?<=^[│ ]*on )(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?= line \d+[,:])`,
   "u",
 );
+// ksh names a script as invoked, with the line in brackets, e.g. `./my dir/deploy.ksh[4]: foo: not found`.
+// The path runs to the line, spaces included.
+const KSH_SPACED_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?!\s)(?:[A-Za-z]:)?(?:${BARE_CHAR}|[\\/]|(?<!\\) )+\.\p{L}[\p{L}\p{N}]*\[\d+\](?=: )`,
+  "u",
+);
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
@@ -1028,6 +1034,10 @@ function extractUnframedLinks(
   const perlSpacedFile = separatedLine.includes(" line ")
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const kshSpacedFile =
+    continues || !separatedLine.includes("]: ")
+      ? null
+      : KSH_SPACED_LOCATION_PATTERN.exec(separatedLine);
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1071,6 +1081,9 @@ function extractUnframedLinks(
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
+    (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
+      ? kshSpacedFile
+      : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
@@ -1079,7 +1092,8 @@ function extractUnframedLinks(
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
   // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
-  // pdb or webpack path or a Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // pdb or webpack path or a Go frame may instead separate a build prefix or other paths, so its bare
+  // paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
