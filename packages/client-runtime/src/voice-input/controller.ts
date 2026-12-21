@@ -110,11 +110,12 @@ export interface VoiceRecorder {
 
 export type VoiceRecordingHandler = (
   uri: string,
-  options: { readonly signal: AbortSignal },
+  options: { readonly signal: AbortSignal; readonly durationMillis?: number },
 ) => Promise<void | "cancelled">;
 
 export type VoiceInputControllerDependencies = {
   readonly recorder: VoiceRecorder;
+  readonly recordingDurationMillis?: () => number | undefined;
   /** Chosen once per recording. A file attachment bypasses all transcription services. */
   readonly getRecordingHandler?: () => VoiceRecordingHandler | null;
   readonly canStart?: () => boolean;
@@ -656,9 +657,18 @@ export class VoiceInputController {
     const operationToken = this.operationToken;
     this.setState({ phase: "transcribing", error: null, errorAction: null });
 
+    let pendingRelease: Promise<void> | undefined;
     try {
+      let durationMillis: number | undefined;
+      if (this.recordingHandler && !alreadyStopped) {
+        // Native meters reset on stop. If unavailable, the WAV fallback carries its own duration.
+        try {
+          durationMillis = this.dependencies.recordingDurationMillis?.();
+        } catch {}
+      }
       if (!alreadyStopped) await this.dependencies.recorder.stop();
-      await this.releaseAudioSession();
+      if (this.recordingHandler) pendingRelease = this.releaseAudioSession();
+      else await this.releaseAudioSession();
       this.recordingUri = completedUri ?? this.dependencies.recorder.uri ?? this.recordingUri;
       this.rememberRecordingUri(this.recordingUri);
       if (!this.isCurrent(operationToken)) return;
@@ -670,6 +680,7 @@ export class VoiceInputController {
           return;
         }
         const result = await this.recordingHandler(recordingUri, {
+          ...(durationMillis === undefined ? {} : { durationMillis }),
           signal: this.transcriptionAbortController.signal,
         });
         if (!this.isCurrent(operationToken)) return;
@@ -795,7 +806,7 @@ export class VoiceInputController {
       }
     } finally {
       this.finishing = false;
-      await this.releaseResources();
+      await this.releaseResources(pendingRelease);
     }
   }
 
@@ -806,8 +817,9 @@ export class VoiceInputController {
     await this.releaseResources();
   }
 
-  private async releaseResources(): Promise<void> {
+  private async releaseResources(pendingRelease?: Promise<void>): Promise<void> {
     if (this.sessionToken) this.sessionToken.abandoned = true;
+    if (pendingRelease) await pendingRelease;
     this.transcriptionAbortController?.abort();
     this.postProcessingAbortController?.abort();
     this.rememberRecordingUri(this.recordingUri);
