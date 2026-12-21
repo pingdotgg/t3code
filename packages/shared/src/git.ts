@@ -381,13 +381,30 @@ function foldRefSearchText(value: string): string {
   return value.toLowerCase().replace(/ς/g, "σ");
 }
 
+export function refSearchMatches(name: string, query: string): boolean {
+  return refSearchMatcher(query)(name);
+}
+
+const ASCII_TEXT = /^[\x00-\x7f]*$/;
+
 // NFD makes composed and decomposed accents equal, but its mark reordering can split a
 // literal match (`café` in `café` + U+0327), so both comparisons count.
-export function refSearchMatches(name: string, query: string): boolean {
-  return (
-    foldRefSearchText(name).includes(foldRefSearchText(query)) ||
-    foldRefSearchText(name.normalize("NFD")).includes(foldRefSearchText(query.normalize("NFD")))
-  );
+export function refSearchMatcher(query: string): (name: string) => boolean {
+  const literal = foldRefSearchText(query);
+  const decomposed = foldRefSearchText(query.normalize("NFD"));
+  // An ASCII name is its own NFD form and has no final sigma, so only an ASCII fold can match it.
+  const asciiFolds = [...new Set([literal, decomposed])].filter((fold) => ASCII_TEXT.test(fold));
+  return (name) => {
+    if (ASCII_TEXT.test(name)) {
+      if (asciiFolds.length === 0) return false;
+      const lower = name.toLowerCase();
+      return asciiFolds.some((fold) => lower.includes(fold));
+    }
+    return (
+      foldRefSearchText(name).includes(literal) ||
+      foldRefSearchText(name.normalize("NFD")).includes(decomposed)
+    );
+  };
 }
 
 // Replace only Git-rejected whitespace; nonbreaking spaces are valid ref characters.
@@ -404,14 +421,17 @@ export function dedupeRemoteBranchesWithLocalMatches(
     ),
   );
 
-  return refs.filter((refName) => {
-    if (!refName.isRemote || refName.remoteName !== "origin") {
-      return true;
-    }
+  return refs.filter((refName) => !isOriginRefShadowedByLocal(refName, localBranchNames));
+}
 
-    const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
-    return localBranchName.length === 0 || !localBranchNames.has(localBranchName);
-  });
+// A checkout of origin's short name resolves to the local branch, so the remote ref is hidden.
+export function isOriginRefShadowedByLocal(
+  refName: VcsRef,
+  localBranchNames: ReadonlySet<string>,
+): boolean {
+  if (!refName.isRemote || refName.remoteName !== "origin") return false;
+  const localBranchName = deriveLocalBranchNameFromRemoteRef(refName.name);
+  return localBranchName.length > 0 && localBranchNames.has(localBranchName);
 }
 
 const EMPTY_GIT_STATUS_REMOTE: VcsStatusRemoteResult = {
