@@ -330,6 +330,7 @@ const SelfMessage = UiSchema.TaggedEnum({
   ReachedPopup: {},
   LeftSafePolygon: {},
   Dismissed: {},
+  EnteredTrigger: { id: Schema.String },
   HoveredTrigger: { hovered: Schema.Boolean, id: Schema.String },
   FocusedTrigger: { visible: Schema.Boolean, id: Schema.String },
   BlurredTrigger: {},
@@ -460,6 +461,8 @@ export const Self = Html.component({
     waiting: Schema.optional(Schema.Boolean),
     replaced: Schema.optional(Schema.Boolean),
     queued: Schema.optional(Schema.Boolean),
+    /** The pointer entered the trigger without moving yet, as when it appeared under a resting pointer. */
+    awaitingMove: Schema.optional(Schema.Boolean),
     instant: Schema.optional(Schema.NullOr(Schema.Literals(["focus", "delay", "dismiss"]))),
     placement: Schema.optional(Schema.NullOr(Positioning.Placement)),
   }),
@@ -480,19 +483,26 @@ export const Self = Html.component({
               replaced: false,
               inArea: false,
             }),
+    EnteredTrigger: ($, { id }) => $.evolve({ awaitingMove: true, self: id }),
     HoveredTrigger: ($, { hovered, id }) => {
       if (hovered) {
-        const next = $.evolve({ hovered: true, self: id });
+        const next = $.evolve({ hovered: true, awaitingMove: false, self: id });
         if ($.props.disabled === true) return next;
         if ($.model.open) return next.run(Command.interrupt(WaitBeforeClosingSelf));
         return next.run(claimSelf(id, OPEN_DELAY_MS));
       }
       if ($.model.open) {
-        return $.evolve({ hovered: false, waiting: false, traveling: true, inArea: true }).run(
-          travel(id, true),
-        );
+        return $.evolve({
+          hovered: false,
+          awaitingMove: false,
+          waiting: false,
+          traveling: true,
+          inArea: true,
+        }).run(travel(id, true));
       }
-      return $.evolve({ hovered: false, waiting: false }).run(Command.interrupt(ClaimHover));
+      return $.evolve({ hovered: false, awaitingMove: false, waiting: false }).run(
+        Command.interrupt(ClaimHover),
+      );
     },
     FocusedTrigger: ($, { visible, id }) => {
       if (!visible) return $.model;
@@ -594,8 +604,8 @@ export const Self = Html.component({
     const side = placement?.side ?? p.props.side ?? "top";
     const align = placement?.align ?? p.props.align ?? "center";
 
-    const trigger = p.part(["button", "a"], (b) =>
-      b
+    const trigger = p.part(["button", "a"], (b) => {
+      const node = b
         .attrs({
           "data-popup-open": flagAttr(shown),
           "data-trigger-disabled": flagAttr(p.props.disabled),
@@ -604,9 +614,7 @@ export const Self = Html.component({
           "data-hover-intent-trigger": tripId,
         })
         .on("pointerenter", ({ pointerType }) =>
-          pointerType === "touch"
-            ? undefined
-            : SelfMessage.HoveredTrigger({ hovered: true, id: tripId }),
+          pointerType === "touch" ? undefined : SelfMessage.EnteredTrigger({ id: tripId }),
         )
         .on("pointerleave", ({ pointerType }) =>
           pointerType === "touch"
@@ -618,8 +626,18 @@ export const Self = Html.component({
         .on("focus", ({ focusVisible }) =>
           SelfMessage.FocusedTrigger({ visible: focusVisible, id: tripId }),
         )
-        .on("blur", SelfMessage.BlurredTrigger()),
-    );
+        .on("blur", SelfMessage.BlurredTrigger());
+      // A trigger that appears under a resting pointer (Save in a popover opening beneath it)
+      // gets pointerenter without any move; it opens on the first move over it. The handler
+      // lives only until then, so a row around the trigger keeps its own pointermove.
+      return model.awaitingMove === true
+        ? node.on("pointermove", ({ pointerType }) =>
+            pointerType === "touch"
+              ? undefined
+              : SelfMessage.HoveredTrigger({ hovered: true, id: tripId }),
+          )
+        : node;
+    });
 
     const positioner = p.part("div", (b) => {
       const triggerSelector = attrSelector("data-tooltip-trigger", tripId);

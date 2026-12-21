@@ -648,16 +648,22 @@ it.effect("tooltips open on buttons, disabled buttons and links, keyed beside ea
     yield* play.expect(Locator.text("Row")).toExist();
     yield* play.expect(Locator.text("Save tip")).toBeAbsent();
 
+    // A trigger that appears under a resting pointer waits for the pointer to move, as apps/web.
     yield* play.fire(HtmlLocator.role("button", { name: "Save" }), "pointerenter");
+    yield* TestClock.adjust("1 second");
+    yield* play.expect(Locator.text("Save tip")).toBeAbsent();
+    yield* play.fire(HtmlLocator.role("button", { name: "Save" }), "pointermove");
     yield* TestClock.adjust("600 millis");
     yield* play.expect(Locator.text("Save tip")).toExist();
 
     // A disabled button keeps its pointer events, and inside the provider a neighbour opens at
     // once while another tooltip shows.
     yield* play.fire(Locator.testId("locked"), "pointerenter");
+    yield* play.fire(Locator.testId("locked"), "pointermove");
     yield* play.expect(Locator.text("Locked tip")).toExist();
 
     yield* play.fire(HtmlLocator.role("link", { name: "Docs" }), "pointerenter");
+    yield* play.fire(HtmlLocator.role("link", { name: "Docs" }), "pointermove");
     yield* TestClock.adjust("600 millis");
     yield* play.expect(Locator.text("Docs tip")).toExist();
   }).pipe(Effect.provide(testLayer)),
