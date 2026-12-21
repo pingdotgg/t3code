@@ -540,6 +540,15 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [" --> my dir/a.py:1:8", "my dir/a.py:1:8", 5],
+    [" --> /tmp/my dir/stubs/a.pyi:2:1", "/tmp/my dir/stubs/a.pyi:2:1", 5],
+  ])("opens the spaced file of the Ruff location %j at its position", (line, text, start) => {
+    expect(extractTerminalLinks(line, "/w")).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
     expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
   });
