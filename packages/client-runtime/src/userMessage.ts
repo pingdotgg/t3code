@@ -38,7 +38,7 @@ export const IDLE_COMPACTION_TITLES = {
 const LEGACY_AUTOMATION_PREFIX = /^\[Triggered by schedule task: [^\r\n]+\]\r?\n\r?\n/;
 const LEGACY_AUTOMATION_MESSAGE_ID = /^scheduled-task-message:(.+):\d+:(?:scheduled|manual)$/;
 
-/** Keep ordinary audio files and unknown attachment types in the queue's text preview. */
+/** Voice recordings among a message's attachments, with their durations. Other audio files stay plain files. */
 export function queuedVoiceRecordings<T extends ChatAttachment>(attachments: readonly T[]) {
   return attachments
     .filter((file): file is Extract<T, ChatFileAttachment> => file.type === "file")
