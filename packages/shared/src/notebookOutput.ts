@@ -28,10 +28,12 @@ function replaceEscStrings(
   return result + text.slice(cursor);
 }
 
-export const notebookPlainText = (
-  text: string,
-  stripControls: (text: string) => string = terminalOutputPlainText,
-) => stripControls(replaceEscStrings(stripSavedOsc(text), beforeCanceledEscapes));
+// Drops the string together with an unfinished escape before it, which the string canceled.
+export const notebookStripEscStrings = (text: string) =>
+  replaceEscStrings(text, beforeCanceledEscapes);
+
+export const notebookPlainText = (text: string) =>
+  terminalOutputPlainText(notebookStripEscStrings(stripSavedOsc(text)));
 
 const LINE_EDIT =
   /(?:\u001b\0*\[|\u009b)(?:[\d;\0]*[@CDGIKPXZ`ab]|[0\0]*J|\0*[su])|\u001b\0*[78c]|\u0008/u;

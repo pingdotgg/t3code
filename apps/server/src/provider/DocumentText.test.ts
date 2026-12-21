@@ -741,6 +741,8 @@ describe("DocumentText", () => {
       const path = NodePath.join(config.attachmentsDir, "cursor-shape.ipynb");
       // TERM=xterm-256color tput Ss 2 writes ESC [ 2 SP q.
       const cursorStyle = "\u001b[2 q";
+      // UTF-8 curly quotes read as latin-1 hold U+009D and U+009C, an 8-bit OSC and its end.
+      const misdecoded = Buffer.from("“blue”\nERROR: 42 failures\n“green”").toString("latin1");
       const outputs = [
         // A sixel image is a DCS payload that spans lines.
         {
@@ -768,7 +770,16 @@ describe("DocumentText", () => {
       ];
       NodeFS.writeFileSync(
         path,
-        JSON.stringify({ cells: [{ cell_type: "code", source: "build()", outputs }] }),
+        JSON.stringify({
+          cells: [
+            { cell_type: "code", source: "build()", outputs },
+            {
+              cell_type: "code",
+              source: "report()",
+              outputs: [{ output_type: "display_data", data: { "text/plain": misdecoded } }],
+            },
+          ],
+        }),
       );
       const previous = path + "-v9.txt";
       const current = extractedTextPath(path);
@@ -778,6 +789,7 @@ describe("DocumentText", () => {
       expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
       expect(yield* documents.ensure(path)).toBe(current);
       expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
+      expect(NodeFS.readFileSync(current, "utf8")).toContain("ERROR: 42 failures");
       expect(attachmentStoragePaths(path)).toContain(previous);
     }).pipe(Effect.provide(layer)),
   );
