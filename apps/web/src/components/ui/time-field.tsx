@@ -64,21 +64,25 @@ export function TimeField({
   const [draftQuery, setDraftQuery] = useState<string | null>(null);
   const [committedInvalid, setCommittedInvalid] = useState(false);
   const [prevNormalizedValue, setPrevNormalizedValue] = useState(normalizedValue);
-  // Mirror draftQuery synchronously with its base value so focus-out + blur never commit twice or overwrite external updates.
-  const draftQueryRef = useRef<{ readonly text: string; readonly baseValue: string } | null>(null);
+  const [valueRevision, setValueRevision] = useState(0);
+  // Mirror draftQuery synchronously with its revision so focus-out + blur never commit twice or overwrite external updates.
+  const draftQueryRef = useRef<{ readonly text: string; readonly revision: number } | null>(null);
   const selectOnMouseUpRef = useRef(false);
   const hasScrolledOnOpenRef = useRef(false);
 
+  let currentRevision = valueRevision;
   if (prevNormalizedValue !== normalizedValue) {
+    currentRevision = valueRevision + 1;
     setPrevNormalizedValue(normalizedValue);
-    if (normalizedValue !== "") {
+    setValueRevision(currentRevision);
+    if (!(normalizedValue === "" && committedInvalid)) {
       if (draftQuery !== null) setDraftQuery(null);
       if (committedInvalid) setCommittedInvalid(false);
     }
   }
 
   const setDraft = (next: string | null) => {
-    draftQueryRef.current = next === null ? null : { text: next, baseValue: normalizedValue };
+    draftQueryRef.current = next === null ? null : { text: next, revision: currentRevision };
     setDraftQuery(next);
     setCommittedInvalid(false);
   };
@@ -106,9 +110,8 @@ export function TimeField({
     const pending = draftQueryRef.current;
     if (pending === null) return;
     draftQueryRef.current = null;
-    if (pending.baseValue !== normalizedValue) {
+    if (pending.revision !== currentRevision) {
       setDraftQuery(null);
-      setCommittedInvalid(false);
       return;
     }
     const parsed = parseTimeInput(pending.text, parseOptions);
