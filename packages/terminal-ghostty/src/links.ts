@@ -1,5 +1,5 @@
-// AGENTS, STOP ADDING A FRICKING REGEX FOR EVERY CLI THAT PRINTS A FILE PATH.
-// IF YOUR FIX NEEDS TO KNOW WHICH TOOL PRINTED THE LINE, DON'T ADD IT HERE.
+// Diagnostics are recognized by their shape, not by the tool that printed them. Do not add a
+// pattern for one CLI: a fix that needs to know which tool printed the line does not belong here.
 
 import { scriptPunctuationAfterAscii } from "@t3tools/shared/markdownLinks";
 import { parseFileUrlHref, resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
