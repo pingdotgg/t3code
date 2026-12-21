@@ -25,6 +25,55 @@ export const ActorOther = Schema.Struct({
 })
 export interface ActorOther extends Schema.Struct.Type<typeof ActorOther.fields> {}
 
+/** A repository contains the content for a project. */
+export const PullRequestRowFieldsRepositoryRepository = Schema.Struct({
+  /** The repository's name with owner. */
+  nameWithOwner: Schema.String
+})
+export interface PullRequestRowFieldsRepositoryRepository extends Schema.Struct.Type<typeof PullRequestRowFieldsRepositoryRepository.fields> {}
+
+/**
+ * `fragment PullRequestRowFields on PullRequest`
+ *
+ * A repository pull request.
+ */
+export const PullRequestRowFields = Schema.Struct({
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID,
+  /** Identifies the pull request number. */
+  number: Shared.Int,
+  /** Identifies the pull request title. */
+  title: Schema.String,
+  /** The HTTP URL for this pull request. */
+  url: Shared.URI,
+  /** The actor who authored the comment. */
+  author: Schema.NullOr(Schema.Union([
+    AuthorUser,
+    ActorOther
+  ])),
+  /** Identifies the name of the head Ref associated with the pull request, even if the ref has been deleted. */
+  headRefName: Schema.String,
+  /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
+  baseRefName: Schema.String,
+  /** Identifies the state of the pull request. */
+  state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
+  /** Identifies if the pull request is a draft. */
+  isDraft: Schema.Boolean,
+  /** Whether or not the pull request can be merged based on the existence of merge conflicts. */
+  mergeable: GraphQL.enumLiterals(Shared.MergeableState.literals),
+  /** The current status of this pull request with respect to code review. */
+  reviewDecision: Schema.NullOr(GraphQL.enumLiterals(Shared.PullRequestReviewDecision.literals)),
+  /** Identifies the date and time when the object was created. */
+  createdAt: Shared.DateTime,
+  /** Identifies the date and time when the object was last updated. */
+  updatedAt: Shared.DateTime,
+  /** The date and time that the pull request was merged. */
+  mergedAt: Schema.NullOr(Shared.DateTime),
+  /** The repository associated with this node. */
+  repository: PullRequestRowFieldsRepositoryRepository
+})
+export interface PullRequestRowFields extends Schema.Struct.Type<typeof PullRequestRowFields.fields> {}
+
 /** Represents an object which can take actions on GitHub. Typically a User or Bot. */
 export const Actor = Schema.Struct({
   __typename: GraphQL.otherTypename<Shared.Typename.Actor>()([]),
@@ -50,13 +99,6 @@ export const PullRequestReviewConnection = Schema.Struct({
   nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestReview)))
 })
 export interface PullRequestReviewConnection extends Schema.Struct.Type<typeof PullRequestReviewConnection.fields> {}
-
-/** A repository contains the content for a project. */
-export const PullRequestRowRepositoryRepository = Schema.Struct({
-  /** The repository's name with owner. */
-  nameWithOwner: Schema.String
-})
-export interface PullRequestRowRepositoryRepository extends Schema.Struct.Type<typeof PullRequestRowRepositoryRepository.fields> {}
 
 /** A user is an individual's account on GitHub that owns repositories and can make new content. */
 export const RequestedReviewerUser = Schema.Struct({
@@ -116,6 +158,36 @@ export const LabelConnection = Schema.Struct({
 })
 export interface LabelConnection extends Schema.Struct.Type<typeof LabelConnection.fields> {}
 
+/**
+ * `fragment PullRequestRowPages on PullRequest`
+ *
+ * A repository pull request.
+ */
+export const PullRequestRowPages = Schema.Struct({
+  /** A list of latest reviews per user associated with the pull request that are not also pending review. */
+  latestReviews: Schema.NullOr(PullRequestReviewConnection),
+  /** A list of review requests associated with the pull request. */
+  reviewRequests: Schema.NullOr(ReviewRequestConnection),
+  /** A list of labels associated with the object. */
+  labels: Schema.NullOr(LabelConnection)
+})
+export interface PullRequestRowPages extends Schema.Struct.Type<typeof PullRequestRowPages.fields> {}
+
+/**
+ * `fragment PullRequestRow on PullRequest`
+ *
+ * A repository pull request.
+ */
+export const PullRequestRow = Schema.Struct({
+  ...PullRequestRowFields.fields,
+  ...PullRequestRowPages.fields,
+  /** The number of additions in this pull request. */
+  additions: Schema.optionalKey(Shared.Int),
+  /** The number of deletions in this pull request. */
+  deletions: Schema.optionalKey(Shared.Int)
+})
+export interface PullRequestRow extends Schema.Struct.Type<typeof PullRequestRow.fields> {}
+
 /** Represents the rollup for both the check runs and status for a commit. */
 export const StatusCheckRollup = Schema.Struct({
   /** The combined status for the commit. */
@@ -145,58 +217,15 @@ export const PullRequestCommitConnection = Schema.Struct({
 export interface PullRequestCommitConnection extends Schema.Struct.Type<typeof PullRequestCommitConnection.fields> {}
 
 /**
- * `fragment PullRequestRow on PullRequest`
+ * `fragment PullRequestRowChecks on PullRequest`
  *
  * A repository pull request.
  */
-export const PullRequestRow = Schema.Struct({
-  /** The Node ID of the PullRequest object */
-  id: Shared.ID,
-  /** Identifies the pull request number. */
-  number: Shared.Int,
-  /** Identifies the pull request title. */
-  title: Schema.String,
-  /** The HTTP URL for this pull request. */
-  url: Shared.URI,
-  /** The actor who authored the comment. */
-  author: Schema.NullOr(Schema.Union([
-    AuthorUser,
-    ActorOther
-  ])),
-  /** Identifies the name of the head Ref associated with the pull request, even if the ref has been deleted. */
-  headRefName: Schema.String,
-  /** Identifies the name of the base Ref associated with the pull request, even if the ref has been deleted. */
-  baseRefName: Schema.String,
-  /** Identifies the state of the pull request. */
-  state: GraphQL.enumLiterals(Shared.PullRequestState.literals),
-  /** Identifies if the pull request is a draft. */
-  isDraft: Schema.Boolean,
-  /** Whether or not the pull request can be merged based on the existence of merge conflicts. */
-  mergeable: GraphQL.enumLiterals(Shared.MergeableState.literals),
-  /** The current status of this pull request with respect to code review. */
-  reviewDecision: Schema.NullOr(GraphQL.enumLiterals(Shared.PullRequestReviewDecision.literals)),
-  /** A list of latest reviews per user associated with the pull request that are not also pending review. */
-  latestReviews: Schema.NullOr(PullRequestReviewConnection),
-  /** The number of additions in this pull request. */
-  additions: Schema.optionalKey(Shared.Int),
-  /** The number of deletions in this pull request. */
-  deletions: Schema.optionalKey(Shared.Int),
-  /** Identifies the date and time when the object was created. */
-  createdAt: Shared.DateTime,
-  /** Identifies the date and time when the object was last updated. */
-  updatedAt: Shared.DateTime,
-  /** The date and time that the pull request was merged. */
-  mergedAt: Schema.NullOr(Shared.DateTime),
-  /** The repository associated with this node. */
-  repository: PullRequestRowRepositoryRepository,
-  /** A list of review requests associated with the pull request. */
-  reviewRequests: Schema.NullOr(ReviewRequestConnection),
-  /** A list of labels associated with the object. */
-  labels: Schema.NullOr(LabelConnection),
+export const PullRequestRowChecks = Schema.Struct({
   /** A list of commits present in this pull request's head branch not present in the base branch. */
   commits: PullRequestCommitConnection
 })
-export interface PullRequestRow extends Schema.Struct.Type<typeof PullRequestRow.fields> {}
+export interface PullRequestRowChecks extends Schema.Struct.Type<typeof PullRequestRowChecks.fields> {}
 
 /** A stack of PullRequests */
 export const PullRequestStack = Schema.Struct({
@@ -217,17 +246,19 @@ export const PullRequestStackEntry = Schema.Struct({
 export interface PullRequestStackEntry extends Schema.Struct.Type<typeof PullRequestStackEntry.fields> {}
 
 /**
- * `fragment PullRequestRowStack on PullRequest`
+ * `fragment PullRequestRowDotCom on PullRequest`
  *
  * A repository pull request.
  */
-export const PullRequestRowStack = Schema.Struct({
+export const PullRequestRowDotCom = Schema.Struct({
+  /** Check and Status rollup information for the PR's head ref. */
+  statusCheckRollup: Schema.NullOr(StatusCheckRollup),
   /** The stack this Pull Request belongs to, or null if it is not part of a stack */
   stack: Schema.NullOr(PullRequestStack),
   /** The stack entry for this Pull Request, or null if it is not part of a stack */
   stackEntry: Schema.NullOr(PullRequestStackEntry)
 })
-export interface PullRequestRowStack extends Schema.Struct.Type<typeof PullRequestRowStack.fields> {}
+export interface PullRequestRowDotCom extends Schema.Struct.Type<typeof PullRequestRowDotCom.fields> {}
 
 /** Information about pagination in a connection. */
 export const PageInfo = Schema.Struct({
@@ -241,7 +272,8 @@ export interface PageInfo extends Schema.Struct.Type<typeof PageInfo.fields> {}
 /** A repository pull request. */
 export const PullRequestSearchSearchNodesPullRequest = Schema.Struct({
   __typename: Schema.Literal("PullRequest"),
-  ...PullRequestRow.fields
+  ...PullRequestRow.fields,
+  ...PullRequestRowChecks.fields
 })
 export interface PullRequestSearchSearchNodesPullRequest extends Schema.Struct.Type<typeof PullRequestSearchSearchNodesPullRequest.fields> {}
 
@@ -277,10 +309,13 @@ export const PullRequestSearch = GraphQL.query("PullRequestSearch", {
       { name: "stats", body: "Boolean!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "}}"] }
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "...PullRequestRowChecks}}"] }
     ],
     fragments: [
-      { name: "PullRequestRow", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision latestReviews(first:20){nodes{state isMinimized author{__typename login}}}additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")createdAt updatedAt mergedAt repository{nameWithOwner}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestRow", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPages additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
+      { name: "PullRequestRowChecks", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
+      { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
+      { name: "PullRequestRowPages", body: ["on PullRequest{latestReviews(first:20){nodes{state isMinimized author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -299,12 +334,19 @@ export declare namespace PullRequestSearch {
   export type Result = typeof PullRequestSearch.result.Type
 }
 
+/** A repository pull request. */
+export const PullRequestsNodesPullRequest = Schema.Struct({
+  ...PullRequestRow.fields,
+  ...PullRequestRowChecks.fields
+})
+export interface PullRequestsNodesPullRequest extends Schema.Struct.Type<typeof PullRequestsNodesPullRequest.fields> {}
+
 /** The connection type for PullRequest. */
 export const PullRequestConnection = Schema.Struct({
   /** Information to aid in pagination. */
   pageInfo: PageInfo,
   /** A list of nodes. */
-  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestRow)))
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(PullRequestsNodesPullRequest)))
 })
 export interface PullRequestConnection extends Schema.Struct.Type<typeof PullRequestConnection.fields> {}
 
@@ -327,10 +369,13 @@ export const PullRequestList = GraphQL.query("PullRequestList", {
       { name: "stats", body: "Boolean!" }
     ],
     selections: [
-      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequests(first:$", "first", " after:$", "after", " states:$", "states", " orderBy:{field:CREATED_AT direction:DESC}){pageInfo{hasNextPage endCursor}nodes{...", "PullRequestRow", "}}}"] }
+      { name: "repository", body: ["(owner:$", "owner", " name:$", "name", "){pullRequests(first:$", "first", " after:$", "after", " states:$", "states", " orderBy:{field:CREATED_AT direction:DESC}){pageInfo{hasNextPage endCursor}nodes{...", "PullRequestRow", "...PullRequestRowChecks}}}"] }
     ],
     fragments: [
-      { name: "PullRequestRow", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision latestReviews(first:20){nodes{state isMinimized author{__typename login}}}additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")createdAt updatedAt mergedAt repository{nameWithOwner}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] }
+      { name: "PullRequestRow", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPages additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
+      { name: "PullRequestRowChecks", body: ["on PullRequest{commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
+      { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
+      { name: "PullRequestRowPages", body: ["on PullRequest{latestReviews(first:20){nodes{state isMinimized author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -355,7 +400,7 @@ export declare namespace PullRequestList {
 export const PullRequestSearchWithStacksSearchNodesPullRequest = Schema.Struct({
   __typename: Schema.Literal("PullRequest"),
   ...PullRequestRow.fields,
-  ...PullRequestRowStack.fields
+  ...PullRequestRowDotCom.fields
 })
 export interface PullRequestSearchWithStacksSearchNodesPullRequest extends Schema.Struct.Type<typeof PullRequestSearchWithStacksSearchNodesPullRequest.fields> {}
 
@@ -385,11 +430,13 @@ export const PullRequestSearchWithStacks = GraphQL.query("PullRequestSearchWithS
       { name: "stats", body: "Boolean!" }
     ],
     selections: [
-      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "...PullRequestRowStack}}"] }
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...", "PullRequestRow", "...PullRequestRowDotCom}}"] }
     ],
     fragments: [
-      { name: "PullRequestRow", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision latestReviews(first:20){nodes{state isMinimized author{__typename login}}}additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")createdAt updatedAt mergedAt repository{nameWithOwner}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}commits(last:1){nodes{commit{statusCheckRollup{state}}}}}"] },
-      { name: "PullRequestRowStack", body: ["on PullRequest{stack{number size baseRefName}stackEntry{position}}"] }
+      { name: "PullRequestRow", body: ["on PullRequest{...PullRequestRowFields...PullRequestRowPages additions@include(if:$", "stats", ")deletions@include(if:$", "stats", ")}"] },
+      { name: "PullRequestRowDotCom", body: ["on PullRequest{statusCheckRollup{state}stack{number size baseRefName}stackEntry{position}}"] },
+      { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
+      { name: "PullRequestRowPages", body: ["on PullRequest{latestReviews(first:20){nodes{state isMinimized author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
     ]
   },
   variables: {
@@ -408,5 +455,89 @@ export declare namespace PullRequestSearchWithStacks {
   export type Result = typeof PullRequestSearchWithStacks.result.Type
 }
 
+/** A repository pull request. */
+export const PullRequestSearchMovedSearchNodesPullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  ...PullRequestRowFields.fields,
+  ...PullRequestRowDotCom.fields
+})
+export interface PullRequestSearchMovedSearchNodesPullRequest extends Schema.Struct.Type<typeof PullRequestSearchMovedSearchNodesPullRequest.fields> {}
+
+/**
+ * A list of results that matched against a search query. Regardless of the number
+ * of matches, a maximum of 1,000 results will be available across all types,
+ * potentially split across many pages.
+ */
+export const PullRequestSearchMovedSearchSearchResultItemConnection = Schema.Struct({
+  /** Information to aid in pagination. */
+  pageInfo: PageInfo,
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    PullRequestSearchMovedSearchNodesPullRequest,
+    SearchResultItemOther
+  ]))))
+})
+export interface PullRequestSearchMovedSearchSearchResultItemConnection extends Schema.Struct.Type<typeof PullRequestSearchMovedSearchSearchResultItemConnection.fields> {}
+
+/** A repository pull request. */
+export const MovedNodesPullRequest = Schema.Struct({
+  __typename: Schema.Literal("PullRequest"),
+  /** The Node ID of the PullRequest object */
+  id: Shared.ID,
+  /** Identifies the date and time when the object was last updated. */
+  updatedAt: Shared.DateTime,
+  ...PullRequestRowPages.fields
+})
+export interface MovedNodesPullRequest extends Schema.Struct.Type<typeof MovedNodesPullRequest.fields> {}
+
+/**
+ * A list of results that matched against a search query. Regardless of the number
+ * of matches, a maximum of 1,000 results will be available across all types,
+ * potentially split across many pages.
+ */
+export const MovedSearchResultItemConnection = Schema.Struct({
+  /** A list of nodes. */
+  nodes: Schema.NullOr(Schema.Array(Schema.NullOr(Schema.Union([
+    MovedNodesPullRequest,
+    SearchResultItemOther
+  ]))))
+})
+export interface MovedSearchResultItemConnection extends Schema.Struct.Type<typeof MovedSearchResultItemConnection.fields> {}
+
+/** `query PullRequestSearchMoved` */
+export const PullRequestSearchMoved = GraphQL.query("PullRequestSearchMoved", {
+  document: {
+    variables: [
+      { name: "q", body: "String!" },
+      { name: "first", body: "Int!" },
+      { name: "after", body: "String" }
+    ],
+    selections: [
+      { name: "search", body: ["(query:$", "q", " type:ISSUE first:$", "first", " after:$", "after", "){pageInfo{hasNextPage endCursor}nodes{__typename...PullRequestRowFields...PullRequestRowDotCom}}"] },
+      { alias: "moved", name: "search", body: ["(query:$", "q", " type:ISSUE first:49 after:$", "after", "){nodes{__typename...on PullRequest{id updatedAt...PullRequestRowPages}}}"] }
+    ],
+    fragments: [
+      { name: "PullRequestRowFields", body: ["on PullRequest{id number title url author{__typename login avatarUrl...on User{name}}headRefName baseRefName state isDraft mergeable reviewDecision createdAt updatedAt mergedAt repository{nameWithOwner}}"] },
+      { name: "PullRequestRowDotCom", body: ["on PullRequest{statusCheckRollup{state}stack{number size baseRefName}stackEntry{position}}"] },
+      { name: "PullRequestRowPages", body: ["on PullRequest{latestReviews(first:20){nodes{state isMinimized author{__typename login}}}reviewRequests(first:20){nodes{requestedReviewer{__typename...on User{login}...on Team{slug}}}}labels(first:20){nodes{name color description}}}"] }
+    ]
+  },
+  variables: {
+    q: Schema.String,
+    first: Shared.Int,
+    after: Schema.optional(Schema.NullOr(Schema.String))
+  },
+  result: Schema.Struct({
+    /** Perform a search across resources, returning a maximum of 1,000 results. */
+    search: PullRequestSearchMovedSearchSearchResultItemConnection,
+    /** Perform a search across resources, returning a maximum of 1,000 results. */
+    moved: MovedSearchResultItemConnection
+  })
+})
+export declare namespace PullRequestSearchMoved {
+  export type Variables = typeof PullRequestSearchMoved.variables.Type
+  export type Result = typeof PullRequestSearchMoved.result.Type
+}
+
 /** Every operation in pullRequestListings.graphql. */
-export const PullRequestListingsGraphQLGroup = GraphQLGroup.make(PullRequestSearch, PullRequestList, PullRequestSearchWithStacks)
+export const PullRequestListingsGraphQLGroup = GraphQLGroup.make(PullRequestSearch, PullRequestList, PullRequestSearchWithStacks, PullRequestSearchMoved)
