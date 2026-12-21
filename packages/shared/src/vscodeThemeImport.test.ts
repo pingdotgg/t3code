@@ -230,6 +230,70 @@ describe("VS Code theme import", () => {
     expect(pairLabels("- Custom", "- Custom")).toEqual(["- Custom", "- Custom"]);
   });
 
+  it("pairs non-Latin and cross-case names and keeps unpaired variants in import order", () => {
+    const make = (name: string, type: "light" | "dark", css?: string) => ({
+      ...parseVsCodeThemeFile({
+        name,
+        type,
+        colors: {
+          "editor.background": type === "dark" ? "#101014" : "#fdfdfd",
+          "editor.foreground": type === "dark" ? "#e6e6e6" : "#1f1f1f",
+        },
+      }),
+      ...(css ? { css } : {}),
+    });
+    const labels = (themes: Parameters<typeof pairVsCodeThemes>[0]) =>
+      pairVsCodeThemes(themes).map((theme) => theme.label);
+
+    const paired = pairVsCodeThemes([
+      make("Other", "dark"),
+      make("桜-dark", "dark"),
+      make("Москва Light", "light"),
+      make("桜-light", "light"),
+      make("москва Dark", "dark"),
+    ]);
+    expect(paired.map((theme) => theme.label)).toEqual(["Other", "桜", "Москва"]);
+    expect(new Set(paired.map((theme) => theme.id)).size).toBe(3);
+    for (const theme of paired.slice(1)) {
+      expect(getThemeColorsForMode(theme, "light")).not.toBeNull();
+      expect(getThemeColorsForMode(theme, "dark")).not.toBeNull();
+    }
+
+    expect(labels([make("*** Light", "light"), make("*** Dark", "dark")])).toEqual([
+      "*** Light",
+      "*** Dark",
+    ]);
+
+    // Conflicting stylesheets cannot share one theme; each variant stays where it was imported.
+    for (const base of ["海", "Nord"]) {
+      expect(
+        labels([
+          make(`${base} Dark`, "dark", ".app { color: red; }"),
+          make("Other", "light"),
+          make(`${base} Light`, "light", ".app { color: green; }"),
+        ]),
+      ).toEqual([`${base} Dark`, "Other", `${base} Light`]);
+    }
+    expect(
+      labels([
+        make("Nord Dark", "dark", ".app { color: red; }"),
+        make("Other", "light"),
+        make("nord Light", "light", ".app { color: green; }"),
+      ]),
+    ).toEqual(["Nord Dark", "Other", "nord Light"]);
+    // An exact pair wins; a third spelling neither joins nor breaks it.
+    expect(
+      labels([
+        make("Light SOLAR", "light"),
+        make("Solar Light", "light"),
+        make("Solar Dark", "dark"),
+      ]),
+    ).toEqual(["Light SOLAR", "Solar"]);
+    expect(
+      labels([make("海 Dark", "dark"), make("Other", "light"), make("Dark 海", "dark")]),
+    ).toEqual(["海 Dark", "Other", "Dark 海"]);
+  });
+
   it("tells same-named variants apart by their file names", () => {
     // Both Dracula theme files declare the same internal name.
     const css = ".app { outline: 1px solid red; }";

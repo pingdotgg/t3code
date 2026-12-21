@@ -612,7 +612,8 @@ function transformNativeMarkdown(
         const edit = {
           start: start + index,
           end: start + index + path.length,
-          content: `[${escaped}](<${escaped}>)`,
+          // A path in prose holds no escapes: `%20` in it is part of the file's name.
+          content: `[${escaped}](<${escaped.replaceAll("%", "%25")}>)`,
         };
         edits.push(edit);
         fileEdits.push(edit);

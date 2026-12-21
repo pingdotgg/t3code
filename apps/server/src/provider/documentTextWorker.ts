@@ -6,7 +6,23 @@ import * as NodeUtil from "node:util";
 import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
-import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import {
+  notebookOutputGroups,
+  notebookStripEscStrings,
+  notebookStreamText,
+} from "@t3tools/shared/notebookOutput";
+import {
+  RTF_CHARACTERS,
+  RTF_LIST_BULLETS,
+  RTF_TAB,
+  rtfCodePageDecoder,
+  rtfFontDecoder,
+  rtfStyleFlag,
+  symbolGlyph,
+  symbolText,
+  type RtfCharacterStyle,
+  type RtfDecoder,
+} from "@t3tools/shared/rtf";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
@@ -104,6 +120,7 @@ const DRAWING_PICTURE_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/picture",
   "http://purl.oclc.org/ooxml/drawingml/picture",
 ]);
+const WORD_RUN_PROPERTIES = new Set(["vertAlign", "rFonts", "cs", "rtl", "rStyle"]);
 const WORD_STYLE_ELEMENTS = new Set([
   "styles",
   "docDefaults",
@@ -116,6 +133,7 @@ const WORD_STYLE_ELEMENTS = new Set([
   "rPr",
   "rStyle",
   "vanish",
+  "vertAlign",
 ]);
 const WORD_NUMBERING_ELEMENTS = new Set([
   "numbering",
@@ -267,6 +285,9 @@ interface XmlNode {
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
+  wordFonts?: Partial<Record<"main" | "csFont" | "cs" | "rtl", boolean>> & {
+    style?: string | undefined;
+  };
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -303,12 +324,14 @@ interface XmlNode {
   odfSymbol?: boolean;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
+  odfControl?: boolean;
 }
 
 // ODF 1.3 Part 3 §6.1.2: paragraph character data turns TAB, CR and LF into spaces, collapses
 // space runs and trims the ends; only <text:s>, <text:tab> and <text:line-break> keep literal ones.
 function collapseOdfWhitespace(paragraph: XmlNode) {
   let afterSpace = true;
+  let afterHardSpace = false;
   let tail: { node: XmlNode; index: number; value: string } | undefined;
   const visit = (node: XmlNode) => {
     for (const [index, child] of node.children.entries()) {
@@ -321,14 +344,21 @@ function collapseOdfWhitespace(paragraph: XmlNode) {
         )
           visit(child);
         else {
+          afterHardSpace =
+            child.imageDescription === undefined && child.name !== "p" && child.name !== "h";
+          // An inline control's padding gives way to the hard space Writer saves beside it.
+          if (afterHardSpace && afterSpace && tail?.node.odfControl)
+            tail.node.children[tail.index] = tail.value.slice(0, -1);
           afterSpace = false;
           tail = undefined;
         }
         continue;
       }
       let value = child.replaceAll(/[ \t\r\n]+/g, " ");
-      if (afterSpace && value.startsWith(" ")) value = value.slice(1);
+      if ((afterSpace || (afterHardSpace && node.odfControl)) && value.startsWith(" "))
+        value = value.slice(1);
       if (value) {
+        afterHardSpace = false;
         afterSpace = value.endsWith(" ");
         tail = { node, index, value };
       }
@@ -365,6 +395,19 @@ function namespaceOf(tagName: string, scope: readonly XmlNode[]) {
   const colon = tagName.lastIndexOf(":");
   const binding = colon === -1 ? "xmlns" : `xmlns:${tagName.slice(0, colon)}`;
   return scope.findLast((node) => Object.hasOwn(node.attrs, binding))?.attrs[binding];
+}
+
+// Writer saves a form time field's value as a duration, such as PT9H5M12S, and midnight as P0D.
+function formatOdfFormTime(raw: string) {
+  if (raw === "P0D") return "00:00";
+  const time = /^PT(?=\d)(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.(\d+))?S)?$/.exec(raw);
+  if (!time) return raw;
+  const [, hours = "0", minutes = "0", seconds, fraction = ""] = time;
+  if (Number(hours) >= 24 || Number(minutes) >= 60 || Number(seconds ?? 0) >= 60) return raw;
+  const clock = `${hours.padStart(2, "0")}:${minutes.padStart(2, "0")}`;
+  if (seconds === undefined) return clock;
+  const digits = /^\d*[1-9]/.exec(fraction)?.[0] ?? "";
+  return `${clock}:${seconds.padStart(2, "0")}${digits ? `.${digits}` : ""}`;
 }
 
 function isDecorativePicture(node: XmlNode) {
@@ -888,6 +931,16 @@ function isMathmlAccent(script: XmlNode, override: string | undefined) {
   return MATHML_ACCENTS.has(symbol);
 }
 
+function isMathmlOverline(script: XmlNode, override: string | undefined) {
+  if (!isMathmlAccent(script, override)) return false;
+  // Check the whole mark so a bar with its own subscript doesn't lose that subscript.
+  const [mark, more] = text(script)
+    .filter((part) => !isMathBoundary(part) && (typeof part !== "string" || part.trim() !== ""))
+    .take(2)
+    .toArray();
+  return typeof mark === "string" && more === undefined && /^[¯‾ˉ\u0304\u0305]$/u.test(mark.trim());
+}
+
 function mathmlLimitOperator(base: XmlNode) {
   const token = mathmlToken(base);
   const [value] = token?.children ?? [];
@@ -955,7 +1008,14 @@ function formatMathmlExpression(
   let upperAccent = false;
   if (node.name === "munder" || node.name === "mover" || node.name === "munderover") {
     limitOperator = mathmlLimitOperator(left);
-    if (!limitOperator) return;
+    if (!limitOperator) {
+      // A trailing bar alone makes 0.1 overline(23) and 0.12 overline(3) both read as 0.123¯.
+      if (node.name === "mover" && isMathmlOverline(right, node.attrs.accent)) {
+        node.mathExpression = true;
+        node.children = ["overline(", left, ")"];
+      }
+      return;
+    }
     // Inline movable limits are scripts even if their marks would otherwise be accents.
     const base = mathmlToken(left);
     const movable =
@@ -1061,32 +1121,10 @@ function formatMathmlFence(node: XmlNode) {
   node.mathmlFenced = Boolean(open && close);
 }
 
-// Unicode equivalents of the printable Adobe Symbol encoding, indexed by byte.
-// Serif and sans ®©™ become the plain signs; other glyph pieces stay blank.
-// https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt
-const WORD_SYMBOL_ROWS = [
-  " !∀#∃%&∋()∗+,−./",
-  "0123456789:;<=>?",
-  "≅ΑΒΧΔΕΦΓΗΙϑΚΛΜΝΟ",
-  "ΠΘΡΣΤΥςΩΞΨΖ[∴]⊥_",
-  " αβχδεφγηιϕκλμνο",
-  "πθρστυϖωξψζ{|}∼",
-  "",
-  "",
-  "€ϒ′≤⁄∞ƒ♣♦♥♠↔←↑→↓",
-  "°±″≥×∝∂•÷≠≡≈…  ↵",
-  "ℵℑℜ℘⊗⊕∅∩∪⊃⊇⊄⊂⊆∈∉",
-  "∠∇®©™∏√⋅¬∧∨⇔⇐⇑⇒⇓",
-  "◊〈®©™∑",
-  " 〉∫⌠ ⌡",
-];
-
 function wordSymbolText(font: string | undefined, char: string | undefined) {
   // Word stores either the font byte itself or its F000-offset private-use form.
   if (font?.toLowerCase() !== "symbol" || !char || !/^(?:00|f0)[\da-f]{2}$/i.test(char)) return;
-  const byte = Number.parseInt(char.slice(2), 16);
-  const glyph = WORD_SYMBOL_ROWS[(byte >> 4) - 2]?.[byte & 15];
-  return glyph === " " && byte !== 0x20 ? undefined : glyph;
+  return symbolGlyph(0xf000 + Number.parseInt(char.slice(2), 16));
 }
 
 function isSpreadsheetElement(node: XmlNode) {
@@ -1258,6 +1296,7 @@ function xml(
   odfHiddenLayers?: Set<string>,
   partial = false,
   odfFormula?: (href: string) => XmlNode | undefined,
+  wordComplexScript?: WordComplexScript,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1319,6 +1358,24 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    const fonts = parent.wordFonts;
+    if (
+      (fonts?.main || fonts?.csFont) &&
+      name === "t" &&
+      WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, stack) ?? "")
+    ) {
+      const inherited = wordComplexScript?.(fonts.style, stack) ?? { cs: false, rtl: false };
+      const cs = fonts.cs ?? inherited.cs;
+      const rtl = fonts.rtl ?? inherited.rtl;
+      // A complex-script run draws with the cs font; when a style's setting is unknown, both must be Symbol.
+      node.odfSymbol = Boolean(
+        cs || rtl
+          ? fonts.csFont
+          : cs === false && rtl === false
+            ? fonts.main
+            : fonts.csFont && fonts.main,
+      );
+    }
     if (extension === ".docx" && name === "sym") {
       const namespace = namespaceOf(tag.name, stack);
       if (namespace && WORDPROCESSINGML_NAMESPACES.has(namespace)) {
@@ -1615,7 +1672,7 @@ function xml(
       extension === ".odt" &&
       node.name === "hidden-text" &&
       namespaceOf(tag.name, [...stack, node]) === ODF_TEXT_NS;
-    if (extension === ".docx" && node.name === "vertAlign" && parent.name === "rPr") {
+    if (extension === ".docx" && parent.name === "rPr" && WORD_RUN_PROPERTIES.has(node.name)) {
       const run = stack.at(-2);
       const scope = [...stack, node];
       const namespace = namespaceOf(tag.name, scope);
@@ -1629,7 +1686,18 @@ function xml(
         const value = Object.entries(tag.attributes).find(
           ([name]) => name.endsWith(":val") && namespaceOf(name, scope) === namespace,
         )?.[1];
-        if (value === "superscript" || value === "subscript") run.wordScript = value;
+        if (node.name !== "vertAlign") {
+          const f = (run.wordFonts ??= {});
+          if (node.name === "cs" || node.name === "rtl")
+            f[node.name] = value === undefined || Boolean(wordVanish({ val: value }));
+          else if (node.name === "rStyle") f.style = value?.trim() || undefined;
+          else {
+            const a = (k: string) => odfAttribute(tag.attributes, k, scope, namespace)?.trim();
+            const sym = (k: string, t = `${k}Theme`) => !a(t) && a(k)?.toLowerCase() === "symbol";
+            f.csFont = sym("cs", "cstheme");
+            f.main = sym(a("hint") === "eastAsia" ? "eastAsia" : "hAnsi");
+          }
+        } else if (value === "superscript" || value === "subscript") run.wordScript = value;
       }
     }
     if (
@@ -1671,12 +1739,7 @@ function xml(
         DRAWINGML_NAMESPACES.has(namespaceOf(tag.name, [...stack, node]) ?? "")
       )
         node.children = node.children.map((text) =>
-          typeof text === "string"
-            ? text.replace(
-                /[\uf020-\uf0ff]/gu,
-                (char) => wordSymbolText("Symbol", char.codePointAt(0)!.toString(16)) ?? char,
-              )
-            : text,
+          typeof text === "string" ? symbolText(text) : text,
         );
       if (
         parent.pptxScript &&
@@ -2066,23 +2129,36 @@ function xml(
       node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
       node.hasText = true;
     }
-    // Writer draws a form check box with its label; the control in the text names the box by id.
+    // Writer and Impress draw a form check box or radio button with its label; the draw:control names it by id.
     if (
-      extension === ".odt" &&
-      node.name === "checkbox" &&
+      (extension === ".odt" || extension === ".odp") &&
+      (node.name === "checkbox" || node.name === "radio") &&
       node.attrs.id &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
-      const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
+      const mark =
+        node.name === "checkbox"
+          ? node.attrs["current-state"] === "checked"
+            ? "☒"
+            : "☐"
+          : XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
+            ? "◉"
+            : "○";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
+    // A list box shows its selected options, a fixed label its text, and a value field its current value; a cleared field shows nothing.
     if (
-      extension === ".odt" &&
+      (extension === ".odt" || extension === ".odp") &&
       (node.name === "option" ||
         node.name === "listbox" ||
         node.name === "combobox" ||
-        node.name === "text") &&
+        node.name === "text" ||
+        node.name === "textarea" ||
+        node.name === "formatted-text" ||
+        node.name === "date" ||
+        node.name === "time" ||
+        node.name === "number" ||
+        node.name === "fixed-text") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
@@ -2094,8 +2170,14 @@ function xml(
           odtListOptions.set(parent, prev ? `${prev}, ${label}` : label);
       } else if (node.name !== "option" && node.attrs.id) {
         const choice =
-          node.name === "listbox" ? odtListOptions.get(node) : node.attrs["current-value"]?.trim();
-        if (choice) odtControls.set(node.attrs.id, choice);
+          node.name === "listbox"
+            ? odtListOptions.get(node)
+            : node.name === "fixed-text"
+              ? node.attrs.label?.trim()
+              : node.attrs["current-value"]?.trim();
+        // Writer saves a cleared date field as the zero date.
+        if (choice && !(node.name === "date" && choice === "0000-00-00"))
+          odtControls.set(node.attrs.id, node.name === "time" ? formatOdfFormTime(choice) : choice);
       }
     }
     const control = node.name === "control" && odtControls.get(node.attrs.control ?? "");
@@ -2105,7 +2187,13 @@ function xml(
       namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS
     ) {
       odtControlChars += control.length;
-      node.children.unshift(` ${control} `);
+      // An Impress control is a slide shape of its own, so it reads like a text box's paragraph.
+      node.children.unshift(
+        extension === ".odp"
+          ? { name: "p", attrs: {}, children: [control], hasText: true }
+          : ` ${control} `,
+      );
+      node.odfControl = true;
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
@@ -2177,11 +2265,7 @@ function xml(
     // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
     if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
       value = scriptNumber(value, node.epubScript);
-    if (node.odfSymbol)
-      value = value.replace(
-        /[\uf020-\uf0ff]/g,
-        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
-      );
+    if (node.odfSymbol) value = symbolText(value);
     // Keep whitespace in Word, DrawingML and math text runs (<w:t>, <a:t>, <m:t>).
     if (office && node.name !== "t" && /^[\t\n\r ]*$/.test(value)) return;
     node.children.push(value);
@@ -2435,11 +2519,7 @@ function* xstringText(node: XmlNode): Generator<string, void> {
   const shifted = script === "superscript" || script === "subscript";
   if (symbol || shifted) {
     let value = [...children(node)].flatMap((child) => [...xstringText(child)]).join("");
-    if (symbol)
-      value = value.replace(
-        /[\uf020-\uf0ff]/gu,
-        (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
-      );
+    if (symbol) value = symbolText(value);
     // Like Word runs, a raised or lowered run keeps its position only when it is a number.
     const number = value.trim();
     yield shifted && /^[\d+−\s-]+$/u.test(number)
@@ -2573,15 +2653,24 @@ function wordVanish(attrs: XmlNode["attrs"] | undefined): boolean | undefined {
 /** A character style can raise or lower a run, as LibreOffice's Superscript and Subscript do. */
 function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
   const scripts = new Map<string, "superscript" | "subscript">();
+  const entries = new Map<string, "superscript" | "subscript" | null | { to: string }>();
+  const attr = (n: XmlNode | undefined, k: string) => wordStyleChild(n, k)?.wordStyleAttrs?.val;
   for (const style of all(styles, "style")) {
-    const id = style.attrs.styleId;
-    const script = childNamed(childNamed(style, "rPr"), "vertAlign")?.attrs.val;
-    if (
-      id &&
-      style.attrs.type === "character" &&
-      (script === "superscript" || script === "subscript")
-    )
-      scripts.set(id, script);
+    const id = style.wordStyleAttrs?.styleId;
+    if (!id || style.wordStyleAttrs?.type !== "character") continue;
+    const align = attr(wordStyleChild(style, "rPr"), "vertAlign");
+    const to = align === "baseline" ? undefined : attr(style, "basedOn");
+    entries.set(id, align === "superscript" || align === "subscript" ? align : to ? { to } : null);
+  }
+  for (const [id] of entries) {
+    let cur = entries.get(id);
+    const seen = new Set<string>();
+    for (let key = id; cur && typeof cur === "object" && !seen.has(key);) {
+      seen.add(key);
+      cur = entries.get((key = cur.to));
+    }
+    for (const styleId of seen) entries.set(styleId, typeof cur === "string" ? cur : null);
+    if (typeof cur === "string") scripts.set(id, cur);
   }
   if (scripts.size) applyWordRunStyleScripts(root, scripts);
 }
@@ -2591,7 +2680,7 @@ function applyWordRunStyleScripts(
   scripts: ReadonlyMap<string, "superscript" | "subscript">,
 ) {
   const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
-  const styleId = childNamed(properties, "rStyle")?.attrs.val;
+  const styleId = node.name === "r" ? node.wordFonts?.style : undefined;
   const style = styleId ? scripts.get(styleId) : undefined;
   // A run with its own vertAlign was already read, and that value wins.
   const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
@@ -2606,6 +2695,80 @@ function applyWordRunStyleScripts(
       applyWordRunStyleScripts(child, scripts);
     }
   }
+}
+
+type WordComplexScript = (
+  style: string | undefined,
+  ancestors: readonly XmlNode[],
+) => { cs: boolean | undefined; rtl: boolean | undefined };
+
+/** The cs and rtl a run inherits from its character, paragraph and default styles; undefined is unknown. */
+function wordStyleComplexScript(styles: XmlNode): WordComplexScript {
+  const definitions = childNamed(styles, "styles");
+  if (!definitions) return () => ({ cs: undefined, rtl: undefined });
+  const flags = (rPr: XmlNode | undefined) => ({
+    cs: wordVanish(childNamed(rPr, "cs")?.attrs),
+    rtl: wordVanish(childNamed(rPr, "rtl")?.attrs),
+  });
+  const defined = new Map<string, ReturnType<typeof flags> & { basedOn: string | undefined }>();
+  let defaultParagraph: string | undefined;
+  let tableSets = false;
+  for (const style of children(definitions)) {
+    const { type = "paragraph", styleId } = style.attrs;
+    if (style.name !== "style") continue;
+    // Table styles also apply cs and rtl; leave runs in tables to the editor when one does.
+    if (type === "table")
+      tableSets ||= all(style, ["cs", "rtl"], ["rPrChange"]).some((n) => wordVanish(n.attrs));
+    if (!styleId || (type !== "paragraph" && type !== "character")) continue;
+    const basedOn = childNamed(style, "basedOn")?.attrs.val;
+    defined.set(`${type}:${styleId}`, { ...flags(childNamed(style, "rPr")), basedOn });
+    if (type === "paragraph" && ["true", "1", "on"].includes(style.attrs.default?.trim() ?? ""))
+      defaultParagraph = styleId;
+  }
+  const defaults = flags(
+    childNamed(childNamed(childNamed(definitions, "docDefaults"), "rPrDefault"), "rPr"),
+  );
+  // Each style's chain resolves once, so long basedOn chains stay linear in the document size.
+  const resolved = new Map<string, ReturnType<typeof flags>>();
+  const resolve = (type: string, id: string | undefined) => {
+    const chain = new Set<string>();
+    let result: ReturnType<typeof flags> = { cs: undefined, rtl: undefined };
+    for (let key = `${type}:${id}`; id !== undefined && !chain.has(key);) {
+      const cached = resolved.get(key);
+      if (cached) {
+        result = cached;
+        break;
+      }
+      const style = defined.get(key);
+      if (!style) break;
+      chain.add(key);
+      id = style.basedOn;
+      key = `${type}:${id}`;
+    }
+    for (const key of [...chain].toReversed()) {
+      const style = defined.get(key)!;
+      result = { cs: style.cs ?? result.cs, rtl: style.rtl ?? result.rtl };
+      resolved.set(key, result);
+    }
+    return result;
+  };
+  // pPr precedes a paragraph's runs, so the first run settles its style for the rest.
+  const paragraphStyles = new WeakMap<XmlNode, string | undefined>();
+  return (style, ancestors) => {
+    const owner = ancestors.findLast((ancestor) => ancestor.name === "p");
+    let paragraph = owner && paragraphStyles.get(owner);
+    if (!owner || !paragraphStyles.has(owner)) {
+      const named = childNamed(childNamed(owner, "pPr"), "pStyle")?.attrs.val;
+      paragraph = named && defined.has(`paragraph:${named}`) ? named : defaultParagraph;
+      if (owner) paragraphStyles.set(owner, paragraph);
+    }
+    const inTable = tableSets && ancestors.some((ancestor) => ancestor.name === "tbl");
+    const character = resolve("character", style);
+    const paragraphFlags = resolve("paragraph", paragraph);
+    const value = (key: "cs" | "rtl") =>
+      character[key] ?? paragraphFlags[key] ?? (inTable ? undefined : (defaults[key] ?? false));
+    return { cs: value("cs"), rtl: value("rtl") };
+  };
 }
 
 function wordStyleVisibility(styles: XmlNode): WordStyleRunHidden | undefined {
@@ -2692,7 +2855,7 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
       const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
-          ? Number(child.attrs["outline-level"]) || 1
+          ? Math.max(1, Number(child.attrs["outline-level"]) || 1)
           : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
@@ -3048,7 +3211,9 @@ function* notebook(source: string): Generator<TextPart, void> {
   function outputText(value: unknown, stream = false): string {
     // Notebook fragments can split a terminal escape sequence or a CRLF pair.
     const text = [...lines(value)].join("");
-    return stream ? notebookStreamText(text, stripNotebookControls) : stripNotebookControls(text);
+    return stream
+      ? notebookStreamText(text, stripNotebookControls)
+      : stripNotebookControls(notebookStripEscStrings(text));
   }
   function* cellOutputParts(outputs: readonly unknown[]): Generator<string, void> {
     let needsLineBreak = false;
@@ -3115,14 +3280,11 @@ function* notebook(source: string): Generator<TextPart, void> {
       } else if ("output_type" in output && output.output_type === "error") {
         const name = outputText("ename" in output ? output.ename : undefined);
         const value = outputText("evalue" in output ? output.evalue : undefined);
-        yield* line(
-          "evalue" in output && NOTEBOOK_OUTPUT_TEXT.test(name + value)
-            ? `${name}: ${value}`
-            : name + value,
-        );
+        const summary = [name, value].filter((part) => NOTEBOOK_OUTPUT_TEXT.test(part));
+        if (summary.length) yield* line(summary.join(": "));
         if ("traceback" in output)
           for (const frame of lines(output.traceback)) {
-            yield* line(stripNotebookControls(frame), true);
+            yield* line(stripNotebookControls(notebookStripEscStrings(frame)), true);
           }
       }
     }
@@ -3138,110 +3300,6 @@ function* notebook(source: string): Generator<TextPart, void> {
       outputs: cellOutputParts(Array.isArray(cell.outputs) ? cell.outputs : []),
     };
   }
-}
-
-const MAC_CYRILLIC = "x-mac-cyrillic";
-
-const FONT_CODE_PAGES = new Map([
-  [0, "windows-1252"],
-  [77, "macintosh"],
-  [89, MAC_CYRILLIC],
-  [128, "shift_jis"],
-  [129, "euc-kr"],
-  [134, "gbk"],
-  [136, "big5"],
-  [161, "windows-1253"],
-  [162, "windows-1254"],
-  [163, "windows-1258"],
-  [177, "windows-1255"],
-  [178, "windows-1256"],
-  [186, "windows-1257"],
-  [204, "windows-1251"],
-  [222, "windows-874"],
-  [238, "windows-1250"],
-  [255, "ibm866"],
-]);
-
-const RTF_CODE_PAGES = new Map([
-  [0, "windows-1252"],
-  [866, "ibm866"],
-  [874, "windows-874"],
-  [932, "shift_jis"],
-  [936, "gbk"],
-  [949, "euc-kr"],
-  [950, "big5"],
-  [10000, "macintosh"],
-  [10007, MAC_CYRILLIC],
-  [20866, "koi8-r"],
-  [21866, "koi8-u"],
-  [28591, "iso-8859-1"],
-  [28592, "iso-8859-2"],
-  [28593, "iso-8859-3"],
-  [28594, "iso-8859-4"],
-  [28595, "iso-8859-5"],
-  [28596, "iso-8859-6"],
-  [28597, "iso-8859-7"],
-  [28598, "iso-8859-8"],
-  [28599, "iso-8859-9"],
-  [28603, "iso-8859-13"],
-  [28605, "iso-8859-15"],
-  [54936, "gb18030"],
-  [65001, "utf-8"],
-]);
-
-type RtfDecoder = { readonly decode: (bytes: Uint8Array) => string };
-
-// TextDecoder has no IBM437 or IBM850 label. Bytes below 0x80 are ASCII in both;
-// the upper halves come from unicode.org/Public/MAPPINGS/VENDORS/MICSFT/PC/.
-const DOS_US =
-  "ÇüéâäàåçêëèïîìÄÅ" +
-  "ÉæÆôöòûùÿÖÜ¢£¥₧ƒ" +
-  "áíóúñÑªº¿⌐¬½¼¡«»" +
-  "░▒▓│┤╡╢╖╕╣║╗╝╜╛┐" +
-  "└┴┬├─┼╞╟╚╔╩╦╠═╬╧" +
-  "╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀" +
-  "αßΓπΣσµτΦΘΩδ∞φε∩" +
-  "≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\u00a0";
-const DOS_MULTILINGUAL =
-  "ÇüéâäàåçêëèïîìÄÅ" +
-  "ÉæÆôöòûùÿÖÜø£Ø×ƒ" +
-  "áíóúñÑªº¿®¬½¼¡«»" +
-  "░▒▓│┤ÁÂÀ©╣║╗╝¢¥┐" +
-  "└┴┬├─┼ãÃ╚╔╩╦╠═╬¤" +
-  "ðÐÊËÈıÍÎÏ┘┌█▄¦Ì▀" +
-  "ÓßÔÒõÕµþÞÚÛÙýÝ¯´" +
-  "\u00ad±‗¾¶§÷¸°¨·¹³²■\u00a0";
-
-function dosRtfDecoder(high: string): RtfDecoder {
-  return {
-    decode: (bytes) => {
-      let text = "";
-      for (const byte of bytes)
-        text += byte < 0x80 ? String.fromCharCode(byte) : high.charAt(byte - 0x80);
-      return text;
-    },
-  };
-}
-const dosUsDecoder = dosRtfDecoder(DOS_US);
-const dosMultilingualDecoder = dosRtfDecoder(DOS_MULTILINGUAL);
-
-function rtfDecoder(label: string): RtfDecoder {
-  // Each decode reads a text fragment that can begin with a literal U+FEFF.
-  const decoder = new TextDecoder(label, { ignoreBOM: true });
-  if (label !== MAC_CYRILLIC) return decoder;
-  // Microsoft CP10007 uses these three characters where the WHATWG decoder uses Mac OS 9 mappings.
-  return {
-    decode: (bytes) =>
-      decoder.decode(bytes).replaceAll("Ґ", "¢").replaceAll("ґ", "∂").replaceAll("€", "¤"),
-  };
-}
-
-function rtfCodePageDecoder(value: number): RtfDecoder | undefined {
-  if (value === 437) return dosUsDecoder;
-  if (value === 850) return dosMultilingualDecoder;
-  const label =
-    RTF_CODE_PAGES.get(value) ?? (value >= 1250 && value <= 1258 ? `windows-${value}` : undefined);
-  return label ? rtfDecoder(label) : undefined;
 }
 
 const MAX_RTF_DEPTH = 128;
@@ -3287,33 +3345,10 @@ function rtfUnicodeDestination(
 
 const RTF_NESTED_CELL_END = Symbol("rtf-nested-cell-end");
 const RTF_NON_WHITESPACE = /[\S\uFEFF]/u;
-const RTF_SYMBOLS = new Map([
-  ["endash", "–"],
-  ["emdash", characterEntities.mdash],
-  ["enspace", "\u2002"],
-  ["emspace", "\u2003"],
-  ["qmspace", "\u2005"],
-  ["lquote", "‘"],
-  ["rquote", "’"],
-  ["ldblquote", "“"],
-  ["rdblquote", "”"],
-  ["bullet", "•"],
-  ["zwbo", "\u200b"],
-  ["zwnbo", "\u2060"],
-  ["zwj", "\u200d"],
-  ["zwnj", "\u200c"],
-  ["ltrmark", "\u200e"],
-  ["rtlmark", "\u200f"],
-  ["~", "\u00a0"],
-  ["_", "\u2011"],
-  ["-", ""],
-]);
 // A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}` or
 // Word's `{\super\u8722\'2d3}`. Fallback text after \u is skipped by the \uc count in effect.
 const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
 const RTF_SCRIPT_END = /^(?:nosupersub|plain|up0|dn0)$/;
-// \pmartabq* and \pindtabq* are Word's margin- and indent-relative position tabs.
-const RTF_TAB = /^(?:tab|p(?:mar|ind)tabq[lcr])$/;
 const RTF_TEXT_CONTROL = /^(?:par|line|sect|page|column|tab|row|cell|nestcell)$/;
 const RTF_SCRIPT_TEXT = /^[\d+\u2212\s-]+$/u;
 
@@ -3338,7 +3373,7 @@ function isRtfScriptNumber(run: string, uc: number) {
       return RTF_SCRIPT_TEXT.test(text.trim());
     else if (control) {
       // Font and formatting controls print nothing, so only text-producing ones split the number.
-      if (text && (RTF_TEXT_CONTROL.test(control) || RTF_SYMBOLS.has(control))) return false;
+      if (text && (RTF_TEXT_CONTROL.test(control) || RTF_CHARACTERS.has(control))) return false;
     } else text += hex ? String.fromCharCode(Number.parseInt(hex, 16)) : raw;
   }
   return run[i] === "}" && RTF_SCRIPT_TEXT.test(text.trim());
@@ -3368,30 +3403,6 @@ function* rtf(source: string): Generator<TextPart, void> {
   }
 }
 
-interface RtfCharacterStyle {
-  basedOn?: number;
-  // null caches a chain with no setting. An explicit false overrides the enclosing style.
-  hiddenText?: boolean | null;
-  deleted?: boolean | null;
-}
-
-function rtfStyleFlag(
-  styles: Map<number, RtfCharacterStyle>,
-  id: number,
-  flag: "hiddenText" | "deleted",
-): boolean | null {
-  let style = styles.get(id);
-  if (!style || style[flag] !== undefined) return style?.[flag] ?? null;
-  const visited = new Set<RtfCharacterStyle>();
-  while (style && style[flag] === undefined && !visited.has(style)) {
-    visited.add(style);
-    style = style.basedOn === undefined ? undefined : styles.get(style.basedOn);
-  }
-  const value = style?.[flag] ?? null;
-  for (const entry of visited) entry[flag] = value;
-  return value;
-}
-
 function* rtfParts(
   source: string,
 ): Generator<
@@ -3413,6 +3424,7 @@ function* rtfParts(
     font: 0,
     fontTable: false,
     fontFile: false,
+    listText: false,
     stylesheet: false,
     definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: ansiDecoder,
@@ -3432,6 +3444,7 @@ function* rtfParts(
   const fontCodePages = new Map<number, RtfDecoder>();
   // LibreOffice writes Symbol-font text as U+F020 to U+F0FF, as Word and Writer store it.
   const symbolFonts = new Set<number>();
+  const symbolCharsetFonts = new Set<number>();
   let defaultFont = 0;
   const decoder = () =>
     fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
@@ -3445,16 +3458,22 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
-  // Only \cell emits a column separator inside a table.
+  // Only \cell and \row split a table, so encoded tabs and line breaks in a cell become spaces.
   const textCharacter = (code: number) => {
-    const char = state.inTable && code === 9 ? " " : String.fromCharCode(code);
+    const char =
+      state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
     return state.script ? scriptNumber(char, state.script) : char;
   };
   function* emitByte(byte: number): Generator<string, void> {
+    const bullet =
+      state.listText &&
+      symbolCharsetFonts.has(state.font) &&
+      !fontCodePages.has(state.font) &&
+      RTF_LIST_BULLETS.get(0xf000 + byte);
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
-    if ((!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
+    if (bullet || (!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
       yield* flushBytes();
-      yield textCharacter(byte);
+      yield bullet || textCharacter(byte);
       return;
     }
     // GB18030 spends up to 4 bytes per UTF-16 unit, so a full buffer decodes past MAX_OUTPUT.
@@ -3588,6 +3607,7 @@ function* rtfParts(
           if (state.fontTable) {
             fontCharsets.delete(value);
             fontCodePages.delete(value);
+            symbolCharsetFonts.delete(value);
             // The entry's name is its own text before ";", outside groups such as {\*\panose}.
             const entry = /^(?:\{[^{}]*\}|[^{};])*;/.exec(source.slice(i + 1, i + 400))?.[0] ?? "";
             const name = entry.replaceAll(/\{[^{}]*\}|\\[a-z]+-?\d* ?/gi, "").trim();
@@ -3595,13 +3615,16 @@ function* rtfParts(
             else symbolFonts.delete(value);
           }
         } else if (control === "fcharset" && state.fontTable) {
-          const codePage = FONT_CODE_PAGES.get(value);
+          const fontDecoder = rtfFontDecoder(value);
           if (value === 1) fontCharsets.delete(state.font);
-          else if (codePage) fontCharsets.set(state.font, rtfDecoder(codePage));
+          else if (fontDecoder) fontCharsets.set(state.font, fontDecoder);
+          if (!state.fontFile && value === 2) symbolCharsetFonts.add(state.font);
+          else if (!state.fontFile) symbolCharsetFonts.delete(state.font);
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
           const fontDecoder = rtfCodePageDecoder(value);
           if (fontDecoder) fontCodePages.set(state.font, fontDecoder);
         }
+        if (control === "listtext" || control === "pntext") state.listText = true;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
         else if (control === "pard") state.inTable = false;
@@ -3629,8 +3652,8 @@ function* rtfParts(
           state.script = false;
         }
         if (control === "mac") state.decoder = new TextDecoder("macintosh");
-        else if (control === "pc") state.decoder = dosUsDecoder;
-        else if (control === "pca") state.decoder = dosMultilingualDecoder;
+        else if (control === "pc") state.decoder = rtfCodePageDecoder(437)!;
+        else if (control === "pca") state.decoder = rtfCodePageDecoder(850)!;
         else if (control === "ansicpg") {
           const documentDecoder = rtfCodePageDecoder(value);
           if (!documentDecoder) throw new Error("Unsupported RTF code page");
@@ -3641,7 +3664,9 @@ function* rtfParts(
           state.uc = value;
         } else if (control === "u") {
           const code = value < 0 ? value + 65536 : value;
-          const glyph = symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16));
+          const glyph =
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+            (symbolFonts.has(state.font) && symbolGlyph(code));
           if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
@@ -3652,7 +3677,7 @@ function* rtfParts(
         else if (!state.skip && control === "row") yield "\n";
         else if (!state.skip && control === "cell") yield { columnGap: 1 };
         else if (!state.skip && control === "nestcell") yield RTF_NESTED_CELL_END;
-        else if (!hidden() && RTF_SYMBOLS.has(control)) yield RTF_SYMBOLS.get(control)!;
+        else if (!hidden() && RTF_CHARACTERS.has(control)) yield RTF_CHARACTERS.get(control)!;
       } else {
         i++;
         if (fallback) fallback--;
@@ -3668,7 +3693,7 @@ function* rtfParts(
           // A backslash before a line break is \par; TextEdit ends paragraphs this way.
           else if (!hidden() && (rest[0] === "\n" || rest[0] === "\r"))
             yield state.inTable ? " " : "\n";
-          else if (!hidden() && RTF_SYMBOLS.has(rest[0]!)) yield RTF_SYMBOLS.get(rest[0]!)!;
+          else if (!hidden() && RTF_CHARACTERS.has(rest[0]!)) yield RTF_CHARACTERS.get(rest[0]!)!;
         }
       }
     } else if (char !== "\n" && char !== "\r") {
@@ -3719,6 +3744,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     const notes: string[] = [];
     const skip = (name: string) =>
       notes.push(`\n[Skipped document part: ${name} (missing or invalid XML).]\n`);
+    let wordComplexScript: WordComplexScript | undefined;
     const read = (
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
@@ -3738,6 +3764,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfHiddenLayers,
           partial,
           odfFormula,
+          wordComplexScript,
         );
       } catch (error) {
         if (error instanceof Truncation) throw error;
@@ -3793,6 +3820,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .resolve(dir, relationTarget("styles") || "styles.xml")
         .slice(1);
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
+      if (styles) wordComplexScript = wordStyleComplexScript(styles);
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const numberingPath = NodePath.posix
         .resolve(dir, relationTarget("numbering") || "numbering.xml")
@@ -4022,7 +4050,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           let nextColumn = 0;
           let columnsTruncated = false;
           for (const cell of children(row).filter((node) => node.name === "c")) {
-            const letters = cell.attrs.r?.match(/^[A-Z]+/)?.[0];
+            const letters = cell.attrs.r?.match(/^[A-Za-z]+/)?.[0]?.toUpperCase();
             const column = letters
               ? [...letters].reduce((n, char) => n * 26 + char.charCodeAt(0) - 64, 0) - 1
               : nextColumn;
@@ -4115,7 +4143,8 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       }
     } else if (extension === ".epub") {
       const rootfileAttrs = all(read("META-INF/container.xml"), "rootfile").next().value?.attrs;
-      let rootfile = rootfileAttrs?.["full-path"];
+      const fullPath = rootfileAttrs?.["full-path"] ?? "";
+      let rootfile = fullPath.trim();
       if (!rootfile) {
         if (!notes.length) skip("EPUB package");
         yield* notes;
@@ -4124,14 +4153,24 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
       const mediaType = rootfileAttrs?.["media-type"]?.trim().toLowerCase();
       const hasLazyPackage = (name: string) =>
         (!mediaType || mediaType === "application/oebps-package+xml") && hasEpubTextPart(name);
-      try {
-        const decoded = decodeURIComponent(rootfile);
-        if (files.has(decoded) || hasLazyPackage(decoded)) rootfile = decoded;
-        else if (!has(rootfile) && !hasLazyPackage(rootfile)) {
-          const normalized = NodePath.posix.normalize(decoded);
-          if (files.has(normalized) || hasLazyPackage(normalized)) rootfile = normalized;
-        }
-      } catch {}
+      const hasPackage = (name: string) => has(name) || hasLazyPackage(name);
+      const resolvePackage = (name: string) => {
+        try {
+          const decoded = decodeURIComponent(name);
+          if (files.has(decoded) || hasLazyPackage(decoded)) return decoded;
+          if (!hasPackage(name)) {
+            const normalized = NodePath.posix.normalize(decoded);
+            if (files.has(normalized) || hasLazyPackage(normalized)) return normalized;
+          }
+        } catch {}
+        return name;
+      };
+      rootfile = resolvePackage(rootfile);
+      // The padding can belong to the ZIP entry name itself.
+      if (fullPath !== rootfile && !hasPackage(rootfile)) {
+        const literal = resolvePackage(fullPath);
+        if (hasPackage(literal)) rootfile = literal;
+      }
       if (hasLazyPackage(rootfile)) await loadEpubTextPart(rootfile);
       const packageXml = read(rootfile);
       const packageDir = NodePath.posix.dirname(rootfile);
