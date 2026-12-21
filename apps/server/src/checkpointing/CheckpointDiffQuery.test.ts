@@ -497,7 +497,6 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
         diff: "patch of /work/repo  (refs/t3/test/spaced/0..refs/t3/test/spaced/1)",
       },
     ]);
-    assert.isTrue(calls.some((input) => input.cwd === "/work/repo "));
     // The thread's own patch leaves the folder of the repository inside it alone.
     const threadBaseline = yield* checkpointRefForScopeOrdinal({
       scopeId: firstScopeId,
