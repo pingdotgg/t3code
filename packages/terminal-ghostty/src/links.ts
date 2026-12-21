@@ -267,6 +267,11 @@ const JSHINT_FILE_PATTERN = new RegExp(
   String.raw`^(?=[^:]*\/)(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: line \d+,)`,
   "u",
 );
+// An indented Ruby backtrace frame names its file as given, e.g. `\tfrom my dir/app.rb:3:in 'foo'`.
+const RUBY_FRAME_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^\s+from )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:e?rb|rake):\d+(?=:in [\x27\x60])`,
+  "u",
+);
 // Typst and Gleam name the file after a box arrow, e.g. `  ┌─ my dir/doc.typ:3:5`.
 // The path runs to the line at the end, spaces included.
 const BOX_ARROW_LOCATION_PATTERN = new RegExp(
@@ -1160,6 +1165,10 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
       ? null
       : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
+  const rubyFrameFile =
+    continues || !separatedLine.includes(":in ")
+      ? null
+      : RUBY_FRAME_LOCATION_PATTERN.exec(separatedLine);
   const boxArrowFile =
     continues || !separatedLine.includes("┌─ ")
       ? null
@@ -1232,6 +1241,7 @@ function extractUnframedLinks(
       : null) ??
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
+    (rubyFrameFile?.[0].includes(" ") ? rubyFrameFile : null) ??
     (boxArrowFile?.[0].includes(" ") ? boxArrowFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
