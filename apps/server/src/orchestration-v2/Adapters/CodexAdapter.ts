@@ -203,6 +203,11 @@ import {
 } from "@t3tools/provider-core/server/subagentProjection";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import {
+  buildCoordinatorBridgeAnchorNote,
+  isCoordinatorToolDenied,
+  splitCoordinatorPromptSections,
+} from "@t3tools/provider-core/server/coordinatorReadOnly";
 import { buildWorkspaceInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
@@ -873,6 +878,15 @@ function codexRuntimeModeTurnDefaults(runtimeMode: RuntimeMode): {
 const codexTurnPermissions = Effect.fnUntraced(function* (
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
 ) {
+  if (runtimePolicy.coordinatorReadOnly === true) {
+    return {
+      approvalPolicy: "untrusted" as const,
+      approvalsReviewer: "user" as const,
+      sandboxPolicy: {
+        type: "readOnly" as const,
+      },
+    };
+  }
   const runtimeModeDefaults = codexRuntimeModeTurnDefaults(runtimePolicy.runtimeMode);
   const approvalPolicy =
     runtimePolicy.approvalPolicy === undefined
@@ -1011,6 +1025,7 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
         { kind: "untrusted" as const, value: entry.text },
       ]),
     );
+    const isCoordinatorReadOnly = input.runtimePolicy.coordinatorReadOnly === true;
     const t3Context =
       input.hasT3Mcp === true
         ? buildCodexAdditionalContext(
@@ -1020,13 +1035,31 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
               agentFeedback: input.agentFeedback ?? "off",
             },
             {
-              browser: input.browserToolsAvailable ?? true,
-              device: input.deviceToolsAvailable ?? false,
-              nativeSubagents: input.subscriptionSharing !== true,
+              browser: !isCoordinatorReadOnly && (input.browserToolsAvailable ?? true),
+              device: !isCoordinatorReadOnly && (input.deviceToolsAvailable ?? false),
+              nativeSubagents: !isCoordinatorReadOnly && input.subscriptionSharing !== true,
               homeWidgets: input.homeWidgetsAvailable === true,
             },
           )
         : undefined;
+    const coordinatorPromptContext = isCoordinatorReadOnly
+      ? Object.fromEntries(
+          splitCoordinatorPromptSections().map((section, index) => [
+            `t3_code_coordinator_${String(index + 1).padStart(2, "0")}`,
+            { kind: "application" as const, value: section },
+          ]),
+        )
+      : undefined;
+    const turnText = input.codexInput
+      .flatMap((entry) => (entry.type === "text" ? [entry.text] : []))
+      .join("\n");
+    const bridgeAnchor = isCoordinatorReadOnly
+      ? buildCoordinatorBridgeAnchorNote(turnText)
+      : undefined;
+    const coordinatorBridgeContext =
+      bridgeAnchor === undefined
+        ? undefined
+        : { t3_code_coordinator_bridge: { kind: "application" as const, value: bridgeAnchor } };
     // Its own entry, so the folder list reaches the model without T3 Code's MCP tools too.
     const workspaceInstructions = buildWorkspaceInstructions(input.runtimePolicy);
     const workspaceContext =
@@ -1035,10 +1068,18 @@ export const buildCodexTurnStartParams = Effect.fn("CodexAdapter.buildCodexTurnS
         : { t3_code_workspace: { kind: "application" as const, value: workspaceInstructions } };
     const additionalContext =
       t3Context === undefined &&
+      coordinatorPromptContext === undefined &&
+      coordinatorBridgeContext === undefined &&
       workspaceContext === undefined &&
       Object.keys(appContext).length === 0
         ? undefined
-        : { ...t3Context, ...workspaceContext, ...appContext };
+        : {
+            ...t3Context,
+            ...coordinatorPromptContext,
+            ...coordinatorBridgeContext,
+            ...workspaceContext,
+            ...appContext,
+          };
     return yield* decodeCodexTurnStartParams({
       threadId: input.nativeThreadId,
       input: input.codexInput,
@@ -1830,6 +1871,7 @@ function codexThreadRuntimeParams(input: {
   readonly mcpServerNames?: CodexMcpServerNames;
   readonly modelSelection?: { readonly model: string };
   readonly runtimePolicy?: ProviderAdapter.ProviderAdapterRuntimePolicy;
+  readonly coordinatorReadOnly?: boolean;
   readonly reasoningEffort?: string | undefined;
   readonly backgroundCompaction: boolean;
   readonly lateBackgroundCompaction: boolean;
@@ -1839,6 +1881,8 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const coordinatorReadOnly =
+    input.coordinatorReadOnly ?? input.runtimePolicy?.coordinatorReadOnly === true;
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1876,6 +1920,8 @@ function codexThreadRuntimeParams(input: {
     ...(input.modelSelection === undefined ? {} : { model: input.modelSelection.model }),
     config: {
       ...CODEX_THREAD_CONFIG,
+      // Built-in web_search bypasses Codex approval callbacks, so Coordinator threads disable it in thread config.
+      ...(coordinatorReadOnly ? { web_search: "disabled" } : {}),
       ...(!input.backgroundCompaction
         ? {}
         : input.lateBackgroundCompaction && input.mcpServerNames?.defaultCompactLimit === true
@@ -2708,8 +2754,16 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // fails every turn once one names a stdio MCP server the config no longer defines.
         const loadedConfig = new Map<
           string,
-          { servers: ReadonlySet<string>; backgroundCompaction: boolean; hasT3Mcp: boolean }
+          {
+            servers: ReadonlySet<string>;
+            backgroundCompaction: boolean;
+            hasT3Mcp: boolean;
+            coordinatorReadOnly: boolean;
+          }
         >();
+        // Preserves a thread's latest known Coordinator read-only flag across idle unloads so
+        // internal helper resumes (mcpApps / rollback) keep web_search disabled until the next turn.
+        const threadCoordinatorReadOnly = new Map<string, boolean>();
         // Codex answers thread/archive for an archived thread with "no rollout found".
         const archivedThreads = new Set<string>();
         const recordLoad = (
@@ -2717,14 +2771,18 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           names: CodexMcpServerNames,
           backgroundCompaction: boolean,
           hasT3Mcp: boolean,
+          coordinatorReadOnly: boolean,
         ) => {
           const previous = loadedConfig.get(id);
+          const effectiveCoordinatorReadOnly = previous?.coordinatorReadOnly ?? coordinatorReadOnly;
           loadedConfig.set(id, {
             servers: new Set([...(previous?.servers ?? []), ...names.all]),
-            // An in-place resume cannot change async compaction.
+            // An in-place resume cannot change async compaction or Coordinator config overrides.
             backgroundCompaction: previous?.backgroundCompaction ?? backgroundCompaction,
             hasT3Mcp: previous?.hasT3Mcp ?? hasT3Mcp,
+            coordinatorReadOnly: effectiveCoordinatorReadOnly,
           });
+          threadCoordinatorReadOnly.set(id, effectiveCoordinatorReadOnly);
         };
         /** Codex acceptForSession covers only the exact command or patch, not future commands. */
         const sessionApprovals = new Map<
@@ -7036,6 +7094,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
+            if (context.input.runtimePolicy.coordinatorReadOnly === true) {
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.CommandExecutionRequestApprovalResponse;
+            }
             // T3's Full access policy is granular, under which Codex still asks before commands it
             // deems dangerous. Managed-network asks enforce the user's allowlist, so they still ask.
             if (
@@ -7119,6 +7182,11 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 payload,
               );
             }
+            if (context.input.runtimePolicy.coordinatorReadOnly === true) {
+              return {
+                decision: "decline",
+              } satisfies CodexSchema.FileChangeRequestApprovalResponse;
+            }
             const allowance = sessionAllowance(payload.threadId, context);
             if (allowance.has("file-change")) {
               return {
@@ -7191,6 +7259,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 `No active Codex turn context for permissions approval turn ${payload.turnId}.`,
                 payload,
               );
+            }
+
+            if (context.input.runtimePolicy.coordinatorReadOnly === true) {
+              return permissionsResponseFromDecision({
+                decision: "decline",
+                permissions: payload.permissions,
+              });
             }
 
             const requestKind = providerRequestKindFromPermissions(payload.permissions);
@@ -7278,7 +7353,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               : undefined;
             // T3 Code asks only when a person has to answer, so its own request is never
             // answered here: a turn's runtime mode alone does not say the thread is in Full access.
-            if (
+            const tool = persistableCodexMcpTool(payload);
+            const server = payload.serverName;
+            const isT3McpCall =
+              ownRequest === undefined &&
+              loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
+              (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
+              tool !== undefined &&
+              resolveT3McpToolId(tool) === tool;
+            if (context.input.runtimePolicy.coordinatorReadOnly === true) {
+              if (isT3McpCall) {
+                return acceptance;
+              }
+              if (ownRequest === undefined && tool !== undefined && isCoordinatorToolDenied(tool)) {
+                return toMcpElicitationResponse(payload, "decline");
+              }
+            } else if (
               ownRequest === undefined &&
               context.input.runtimePolicy.runtimeMode === "full-access"
             ) {
@@ -7290,21 +7380,14 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 ? payload.elicitationId
                 : `mcp-elicitation:${payload.serverName}`;
             const described = describeMcpElicitation(payload);
-            const tool = persistableCodexMcpTool(payload);
-            const server = payload.serverName;
-            const projectApproval: CodexMcpToolApproval | undefined =
-              ownRequest === undefined &&
-              loadedConfig.get(payload.threadId)?.hasT3Mcp === true &&
-              (server === CODEX_T3_MCP_SERVER || server === CODEX_T3_DIRECT_MCP_SERVER) &&
-              tool !== undefined &&
-              resolveT3McpToolId(tool) === tool
-                ? {
-                    projectId: context.input.appThread.projectId,
-                    instanceId: adapterOptions.instanceId,
-                    server,
-                    tool,
-                  }
-                : undefined;
+            const projectApproval: CodexMcpToolApproval | undefined = isT3McpCall
+              ? {
+                  projectId: context.input.appThread.projectId,
+                  instanceId: adapterOptions.instanceId,
+                  server,
+                  tool,
+                }
+              : undefined;
             if (projectApproval !== undefined) {
               const key = codexMcpToolApprovalKey(projectApproval);
               const remembered = yield* serverSettings.getSettings.pipe(
@@ -8948,6 +9031,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   mcpServerNames,
                   Object.hasOwn(params.config, "features.async_compaction"),
                   Object.hasOwn(params.config, `mcp_servers.${CODEX_T3_MCP_SERVER}`),
+                  params.config["web_search"] === "disabled",
                 );
               }),
             ),
@@ -9038,25 +9122,34 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             const mcpServerNames = config === undefined ? undefined : codexMcpServerNames(config);
             const pinned = loadedConfig.get(threadId);
             const asyncCompaction = yield* backgroundCompactionEnabled;
-            // Reloading without the server list would lose the user's disabled MCP overrides.
-            if (
-              pinned !== undefined &&
+            const coordinatorReadOnly = turnInput.runtimePolicy.coordinatorReadOnly === true;
+            const needsReloadForMcpOrCompaction =
               mcpServerNames !== undefined &&
+              pinned !== undefined &&
               (pinned.backgroundCompaction !== asyncCompaction ||
-                [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)))
-            ) {
-              // Only a fresh load drops the removed server's override or changes async compaction.
-              // Like withLoadedThread, resume with the thread's saved model and cwd.
+                [...pinned.servers].some((name) => !mcpServerNames.all.includes(name)));
+            const needsReloadForCoordinator =
+              pinned !== undefined && pinned.coordinatorReadOnly !== coordinatorReadOnly;
+            // Reloading without the server list would lose the user's disabled MCP overrides,
+            // except when Coordinator read-only config must change (e.g. disabling web_search).
+            if (needsReloadForMcpOrCompaction || needsReloadForCoordinator) {
+              const reloadServerNames = mcpServerNames ?? {
+                stdio: [],
+                all: [],
+                defaultCompactLimit: false,
+              };
+              // Only a fresh load drops the removed server's override or changes async compaction / Coordinator config.
               yield* unsubscribeNativeThread(threadId);
               loadedConfig.delete(threadId);
-              yield* resumeNativeThread(threadId, mcpServerNames, {
+              yield* resumeNativeThread(threadId, reloadServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
                   lateBackgroundCompaction: supportsCompactionThreshold,
                   threadId: turnInput.threadId,
                   mcpSession,
-                  mcpServerNames,
+                  mcpServerNames: reloadServerNames,
+                  runtimePolicy: turnInput.runtimePolicy,
                   reasoningEffort: codexReasoningEffort(models, turnInput.modelSelection),
                 }),
               }).pipe(withAppServerDeadline("thread/resume"));
@@ -9521,6 +9614,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       threadId: providerThread.appThreadId,
                       mcpSession,
                       mcpServerNames,
+                      ...(threadCoordinatorReadOnly.get(threadId) === true
+                        ? { coordinatorReadOnly: true }
+                        : {}),
                     }),
                   }),
                 ),
@@ -9736,6 +9832,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                           mcpServerNames,
                           backgroundCompaction,
                           mcpSession !== undefined,
+                          threadInput.runtimePolicy.coordinatorReadOnly === true,
                         );
                       }),
                     ),
@@ -9775,7 +9872,13 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               if (appThreadId != null) appThreadByNativeThread.set(nativeThreadId, appThreadId);
               const mcpServerNames = yield* readMcpServerNames(threadInput.runtimePolicy?.cwd);
               const asyncCompaction = yield* backgroundCompactionEnabled;
-              const resume = resumeNativeThread(nativeThreadId, mcpServerNames, {
+              const pinned = loadedConfig.get(nativeThreadId);
+              const reloadForCoordinatorPolicy =
+                pinned !== undefined &&
+                threadInput.runtimePolicy !== undefined &&
+                pinned.coordinatorReadOnly !==
+                  (threadInput.runtimePolicy.coordinatorReadOnly === true);
+              const resumeRequest = resumeNativeThread(nativeThreadId, mcpServerNames, {
                 excludeTurns: true,
                 ...codexThreadRuntimeParams({
                   backgroundCompaction: asyncCompaction,
@@ -9802,6 +9905,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   ? {}
                   : yield* codexLoadPermissions(threadInput.runtimePolicy)),
               });
+              const resume = reloadForCoordinatorPolicy
+                ? unsubscribeNativeThread(nativeThreadId).pipe(
+                    Effect.tap(() => Effect.sync(() => loadedConfig.delete(nativeThreadId))),
+                    Effect.andThen(resumeRequest),
+                  )
+                : resumeRequest;
               // Codex resumes an active goal's turns right after the response; own them before it.
               const previousRoot = rootProviderThreads.get(nativeThreadId);
               rootProviderThreads.set(nativeThreadId, threadInput.providerThread);
@@ -11120,6 +11229,9 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                     threadId: threadInput.providerThread.appThreadId,
                     mcpSession: yield* readMcpSession(threadInput.providerThread.appThreadId),
                     mcpServerNames,
+                    ...(threadCoordinatorReadOnly.get(threadId) === true
+                      ? { coordinatorReadOnly: true }
+                      : {}),
                   }),
                 });
               }
@@ -11219,6 +11331,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 mcpServerNames,
                 forkBackgroundCompaction,
                 mcpSession !== undefined,
+                threadInput.runtimePolicy?.coordinatorReadOnly === true,
               );
               let forkedThread = response.thread;
               if (boundary.rollbackTurnCount > 0) {

@@ -21,6 +21,7 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
+import { ANTIGRAVITY_COORDINATOR_PROFILE_SUBDIR } from "../antigravityCoordinatorProfile.ts";
 import { resolveAntigravityInstanceDirectories } from "../antigravityAuthSupport.ts";
 import {
   ANTIGRAVITY_CACHE_FILE_NAME,
@@ -221,7 +222,11 @@ const make = Effect.gen(function* () {
     const roots: Array<string> = [];
     for (const instance of instances) roots.push(...(yield* dataRoots(instance.environment)));
     for (const { instanceId } of instances) {
-      roots.push(path.join(yield* profileDirectory(instanceId), "antigravity-acp"));
+      const dir = yield* profileDirectory(instanceId);
+      roots.push(
+        path.join(dir, "antigravity-acp"),
+        path.join(dir, ANTIGRAVITY_COORDINATOR_PROFILE_SUBDIR, "antigravity-acp"),
+      );
     }
     const unreadProfiles = new Set<string>();
     for (const instanceId of unreadInstanceIds)
@@ -234,7 +239,12 @@ const make = Effect.gen(function* () {
     );
     for (const profile of profiles) {
       const profileDir = path.join(profilesDir, profile);
-      if (!unreadProfiles.has(profileDir)) roots.push(path.join(profileDir, "antigravity-acp"));
+      if (!unreadProfiles.has(profileDir)) {
+        roots.push(
+          path.join(profileDir, "antigravity-acp"),
+          path.join(profileDir, ANTIGRAVITY_COORDINATOR_PROFILE_SUBDIR, "antigravity-acp"),
+        );
+      }
     }
     const conversationDirs = new Set<string>();
     for (const root of roots) {

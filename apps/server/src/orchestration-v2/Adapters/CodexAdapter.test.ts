@@ -53,6 +53,10 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import {
+  COORDINATOR_BRIDGE_DIGEST_ANCHOR,
+  COORDINATOR_SESSION_PROMPT,
+} from "@t3tools/provider-core/server/coordinatorReadOnly";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
@@ -325,6 +329,175 @@ describe("CodexAdapter runtime policy", () => {
       });
       assert.isDefined(withT3.additionalContext?.["t3_code_runtime"]);
     }),
+  );
+
+  it.effect(
+    "locks Codex sandbox and approval policy to read-only and splits Coordinator prompt plus bridge anchor into bounded additionalContext entries",
+    () =>
+      Effect.gen(function* () {
+        const params = yield* CodexAdapter.buildCodexTurnStartParams({
+          nativeThreadId: "native-coordinator-lock",
+          codexInput: [{ type: "text", text: "Delegated task finished in child thread thr_1." }],
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/work/app",
+            coordinatorReadOnly: true,
+          },
+          modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+          hasT3Mcp: true,
+          browserToolsAvailable: true,
+        });
+
+        assert.equal(params.approvalPolicy, "untrusted");
+        assert.equal(params.approvalsReviewer, "user");
+        assert.deepEqual(params.sandboxPolicy, { type: "readOnly" });
+        const context = params.additionalContext ?? {};
+        const coordinatorEntries = Object.entries(context)
+          .filter(([key]) => /^t3_code_coordinator_\d+$/.test(key))
+          .toSorted(([left], [right]) => left.localeCompare(right));
+        assert.isAbove(coordinatorEntries.length, 0);
+        for (const [, entry] of coordinatorEntries) {
+          assert.isBelow(new TextEncoder().encode(entry.value).length, 4_000);
+        }
+        assert.equal(
+          coordinatorEntries.map(([, entry]) => entry.value).join("\n"),
+          COORDINATOR_SESSION_PROMPT,
+        );
+        assert.equal(
+          context["t3_code_coordinator_bridge"]?.value,
+          COORDINATOR_BRIDGE_DIGEST_ANCHOR,
+        );
+        assert.isUndefined(context["t3_code_tools"]);
+      }),
+  );
+
+  it.effect(
+    "auto-declines command, file-change, and permission approval requests on Codex Coordinator threads",
+    () =>
+      Effect.gen(function* () {
+        const decisions: Array<unknown> = [];
+        const { thread } = yield* openCodexHarness({
+          scenario: "coordinator-auto-decline",
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            coordinatorReadOnly: true,
+          },
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              Effect.gen(function* () {
+                decisions.push(
+                  yield* controller.sendServerRequest("item/commandExecution/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId: "cmd-1",
+                    command: "rm -rf /tmp/x",
+                    cwd: "/workspace",
+                    reason: null,
+                  }),
+                );
+                decisions.push(
+                  yield* controller.sendServerRequest("item/fileChange/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId: "patch-1",
+                    startedAtMs: 1,
+                    reason: null,
+                    grantRoot: null,
+                  }),
+                );
+                decisions.push(
+                  yield* controller.sendServerRequest("item/permissions/requestApproval", {
+                    threadId,
+                    turnId,
+                    itemId: "perm-1",
+                    reason: null,
+                    permissions: { fileSystem: { write: ["/workspace"] } },
+                  }),
+                );
+                yield* controller.completeTurn({ threadId, turnId, status: "completed" });
+              }),
+          },
+        });
+        const turn = yield* thread.startTurn("Check status.");
+        yield* turn.awaitTerminal();
+        assert.deepEqual(decisions, [
+          { decision: "decline" },
+          { decision: "decline" },
+          { permissions: {}, scope: "turn" },
+        ]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "disables built-in web_search in thread config for Codex Coordinator threads and reloads when coordinatorReadOnly changes",
+    () =>
+      Effect.gen(function* () {
+        const coordinatorHarness = yield* openCodexHarness({
+          scenario: "coordinator-web-search-disabled",
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            coordinatorReadOnly: true,
+          },
+        });
+        const coordStart = coordinatorHarness.controller
+          .requests()
+          .find((r) => r.method === "thread/start")?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(coordStart.config?.["web_search"], "disabled");
+
+        // Regular thread starts without web_search disabled; switching it to Coordinator
+        // must unsubscribe and reload via thread/resume with web_search: "disabled".
+        const regular = yield* openCodexHarness({
+          scenario: "regular-to-coordinator-reload",
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+          },
+        });
+        const regularStart = regular.controller.requests().find((r) => r.method === "thread/start")
+          ?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.isUndefined(regularStart.config?.["web_search"]);
+
+        // Transition via turn start (prepareNativeTurn reload check).
+        yield* regular.thread.turn("Switch to coordinator mode.", {
+          runtimePolicy: { coordinatorReadOnly: true },
+        });
+        const unsubscribesAfterTurn = regular.controller
+          .requests()
+          .filter((r) => r.method === "thread/unsubscribe");
+        const resumesAfterTurn = regular.controller
+          .requests()
+          .filter((r) => r.method === "thread/resume");
+        assert.equal(unsubscribesAfterTurn.length, 1);
+        assert.equal(resumesAfterTurn.length, 1);
+        const turnReloadParams = resumesAfterTurn[0]?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.equal(turnReloadParams.config?.["web_search"], "disabled");
+
+        // Transition back to regular via resumeThread must also unload & reload without web_search disabled.
+        yield* regular.thread.resume({
+          runtimePolicy: { coordinatorReadOnly: false },
+        });
+        const unsubscribesAfterResume = regular.controller
+          .requests()
+          .filter((r) => r.method === "thread/unsubscribe");
+        const resumesAfterResume = regular.controller
+          .requests()
+          .filter((r) => r.method === "thread/resume");
+        assert.equal(unsubscribesAfterResume.length, 2);
+        assert.equal(resumesAfterResume.length, 2);
+        const resumeBackParams = resumesAfterResume[1]?.params as {
+          readonly config?: Record<string, unknown>;
+        };
+        assert.isUndefined(resumeBackParams.config?.["web_search"]);
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 

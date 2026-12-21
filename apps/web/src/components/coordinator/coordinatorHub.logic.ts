@@ -131,14 +131,17 @@ export function isCoordinatorProviderEntry(
   return /coordinator/i.test(entry.instanceId) || /coordinator/i.test(entry.displayName);
 }
 
+function isNativeReadOnlyCoordinatorDriver(
+  driverKind: ProviderInstanceEntry["driverKind"] | undefined,
+): boolean {
+  return driverKind === "antigravity" || driverKind === "claudeAgent" || driverKind === "codex";
+}
+
 export function isHardReadOnlyCoordinatorProvider(
   entry: Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "driverKind"> | undefined,
 ): boolean {
   if (!entry) return false;
-  return (
-    (entry.driverKind === "antigravity" || entry.driverKind === "claudeAgent") &&
-    isCoordinatorProviderEntry(entry)
-  );
+  return isNativeReadOnlyCoordinatorDriver(entry.driverKind);
 }
 
 export function isCoordinatorThreadTitle(title: string): boolean {
@@ -230,9 +233,18 @@ export function resolveCoordinatorProviderCandidate(input: {
 } {
   const entries = providerInstanceEntriesFor(input.providers, input.settings, input.projectId);
   const selectable = entries.filter((entry) => entry.enabled && entry.isAvailable);
-  const coordinatorEntry =
-    selectable.find((entry) => isHardReadOnlyCoordinatorProvider(entry)) ??
+  const dedicatedCoordinatorEntry =
+    selectable.find(
+      (entry) => isCoordinatorProviderEntry(entry) && isHardReadOnlyCoordinatorProvider(entry),
+    ) ??
     selectable.find((entry) => isCoordinatorProviderEntry(entry)) ??
+    entries.find(
+      (entry) => isCoordinatorProviderEntry(entry) && isHardReadOnlyCoordinatorProvider(entry),
+    ) ??
+    null;
+  const coordinatorEntry =
+    dedicatedCoordinatorEntry ??
+    selectable.find((entry) => isHardReadOnlyCoordinatorProvider(entry)) ??
     entries.find((entry) => isHardReadOnlyCoordinatorProvider(entry)) ??
     null;
 
@@ -245,10 +257,17 @@ export function resolveCoordinatorProviderCandidate(input: {
     input.preferredInstanceId !== null
       ? selectable.find((entry) => entry.instanceId === input.preferredInstanceId)
       : undefined;
-  const readyCoordinator =
-    coordinatorEntry !== null && coordinatorEntry.enabled && coordinatorEntry.isAvailable
-      ? coordinatorEntry
+  const readyDedicatedCoordinator =
+    dedicatedCoordinatorEntry !== null &&
+    dedicatedCoordinatorEntry.enabled &&
+    dedicatedCoordinatorEntry.isAvailable
+      ? dedicatedCoordinatorEntry
       : undefined;
+  const projectHardReadOnlyEntry =
+    projectEntry !== undefined && isHardReadOnlyCoordinatorProvider(projectEntry)
+      ? projectEntry
+      : undefined;
+  const readyHardReadOnly = selectable.find((entry) => isHardReadOnlyCoordinatorProvider(entry));
   const antigravityFallback = selectable.find((entry) => entry.driverKind === "antigravity");
   const claudeFallback = selectable.find((entry) => entry.driverKind === "claudeAgent");
   const healthyFallback =
@@ -262,7 +281,9 @@ export function resolveCoordinatorProviderCandidate(input: {
     explicit ??
     coordinatorProjectEntry ??
     preferred ??
-    readyCoordinator ??
+    readyDedicatedCoordinator ??
+    projectHardReadOnlyEntry ??
+    readyHardReadOnly ??
     projectEntry ??
     antigravityFallback ??
     claudeFallback ??
@@ -296,7 +317,12 @@ export function isThreadInProjectMembers(
 
 type CoordinatorProviders = ReadonlyMap<
   string,
-  ReadonlyMap<string, Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "enabled">>
+  ReadonlyMap<
+    string,
+    Pick<ProviderInstanceEntry, "instanceId" | "displayName" | "enabled"> & {
+      readonly driverKind?: ProviderInstanceEntry["driverKind"];
+    }
+  >
 >;
 
 type CoordinatorProviderLookup = ReadonlyMap<
@@ -589,7 +615,14 @@ export function sidebarCoordinators(
 ) {
   const enabledEnvironments = new Set<string>();
   for (const [id, entries] of providers) {
-    if ([...entries.values()].some((entry) => entry.enabled && isCoordinatorProviderEntry(entry))) {
+    if (
+      [...entries.values()].some(
+        (entry) =>
+          entry.enabled &&
+          (isCoordinatorProviderEntry(entry) ||
+            isNativeReadOnlyCoordinatorDriver(entry.driverKind)),
+      )
+    ) {
       enabledEnvironments.add(id);
     }
   }

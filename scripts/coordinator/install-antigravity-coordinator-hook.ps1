@@ -1,3 +1,11 @@
+<#
+.SYNOPSIS
+    DEPRECATED (SHKinsem/t3code#29): Manual Antigravity Coordinator hook installer.
+.DESCRIPTION
+    T3 Code now enforces the Coordinator read-only lock and Antigravity hook isolation natively
+    per Coordinator thread on a single Antigravity provider instance (no duplicate instance or
+    manual hook installation needed). This script is retained solely for legacy environments.
+#>
 param(
     [string]$InstanceId = "",
     [string]$StateDir = "",

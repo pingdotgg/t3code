@@ -25,7 +25,6 @@ import {
   ChartNoAxesColumnIcon,
   CheckIcon,
   ChevronDownIcon,
-  CopyIcon,
   FileDiffIcon,
   GitBranchIcon,
   PanelBottomIcon,
@@ -42,7 +41,6 @@ import { useEffect, useState, type PointerEvent as ReactPointerEvent } from "rea
 import { useComposerDraftModelState } from "~/composerDraftStore";
 import { isElectron } from "~/env";
 import { useMediaQuery } from "~/hooks/useMediaQuery";
-import { useCopyToClipboard } from "~/hooks/useCopyToClipboard";
 import { useSidebarProjectGroups } from "~/hooks/useSidebarProjectGroups";
 import { draftModelSelectionApplies, threadHasStarted } from "~/lib/chatThreadActions";
 import { observeResize } from "~/lib/observeResize";
@@ -151,9 +149,6 @@ import {
 import { HubCloudEnvironment } from "../settings/ProjectCloudEnvSettings";
 import { CoordinatorRolloverControls } from "./CoordinatorRolloverControls";
 import { useCoordinatorTerminal } from "./useCoordinatorTerminal";
-
-const HOOK_INSTALL_COMMAND =
-  "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/coordinator/install-antigravity-coordinator-hook.ps1";
 
 function ProviderBadgeIcon(props: {
   readonly entry: ProviderInstanceEntry | undefined;
@@ -316,15 +311,6 @@ export function ProjectCoordinatorHubPage(props: {
     null,
   );
   const [softBannerDismissedKey, setSoftBannerDismissedKey] = useState<string | null>(null);
-
-  const { copyToClipboard, isCopied: isHookCommandCopied } = useCopyToClipboard({
-    onCopy: () => {
-      toastManager.add({
-        type: "success",
-        title: gt`Copied hook install command`,
-      });
-    },
-  });
 
   const providerEntriesByEnvironment = deriveProviderEntriesByEnvironment(
     [...providersByEnvironment.entries()].map(([environmentId, providers]) => {
@@ -1170,7 +1156,7 @@ export function ProjectCoordinatorHubPage(props: {
                         </span>
                       </span>
                     }
-                    label={gt`Running on a dedicated Coordinator provider instance with read-only tool lock.`}
+                    label={gt`Thread-level read-only tool lock is active for this Coordinator; regular threads and Workers keep full permissions.`}
                     side="bottom"
                   />
                 ) : (
@@ -1188,7 +1174,7 @@ export function ProjectCoordinatorHubPage(props: {
                         </span>
                       </Button>
                     }
-                    label={gt`Switch this Coordinator to a dedicated Antigravity Coordinator or Claude Coordinator instance in Settings → Providers for hard read-only isolation.`}
+                    label={gt`Switch this Coordinator to Antigravity, Claude, or Codex for T3 Code's built-in thread-level read-only lock.`}
                     side="bottom"
                   />
                 )
@@ -1273,20 +1259,13 @@ export function ProjectCoordinatorHubPage(props: {
                     <ShieldAlertIcon aria-hidden className="mt-0.5 size-3.5 shrink-0" />
                     <span className="min-w-0 flex-1 text-2xs leading-relaxed">
                       <T>
-                        Soft mode: add an Antigravity Coordinator instance in Providers and run the
-                        read-only hook installer for hard isolation.
+                        Soft mode: switch this Coordinator to Antigravity, Claude, or Codex for
+                        built-in thread-level hard read-only isolation (no extra provider instance
+                        or hook script required).
                       </T>
                     </span>
                   </div>
                   <div className="ml-auto flex shrink-0 items-center gap-1">
-                    <Button
-                      size="micro"
-                      variant="ghost-warning"
-                      onClick={() => copyToClipboard(HOOK_INSTALL_COMMAND)}
-                    >
-                      {isHookCommandCopied ? <CheckIcon aria-hidden /> : <CopyIcon aria-hidden />}
-                      <T>Copy command</T>
-                    </Button>
                     <Button
                       render={<Link to="/settings/providers" />}
                       size="micro"
@@ -1388,7 +1367,7 @@ export function ProjectCoordinatorHubPage(props: {
                       ) : (
                         <>
                           <ShieldAlertIcon aria-hidden />
-                          <T>Needs dedicated instance</T>
+                          <T>Soft mode</T>
                         </>
                       )}
                     </Badge>
@@ -1432,47 +1411,22 @@ export function ProjectCoordinatorHubPage(props: {
                   )}
 
                   {!setupIsHardReadOnly ? (
-                    <div className="flex flex-col gap-2 rounded-lg border border-border/60 bg-background/70 p-3 text-2xs text-muted-foreground">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <span>
-                          <T>
-                            1. Add an Antigravity provider named{" "}
-                            <strong className="font-medium text-foreground">
-                              Antigravity Coordinator
-                            </strong>
-                          </T>
-                        </span>
-                        <Button
-                          render={<Link to="/settings/providers" />}
-                          size="micro"
-                          variant="outline"
-                        >
-                          <SettingsIcon aria-hidden />
-                          <T>Open Providers</T>
-                        </Button>
-                      </div>
-                      <div className="flex flex-col gap-1.5">
-                        <span>
-                          <T>2. Run the read-only hook installer in PowerShell:</T>
-                        </span>
-                        <div className="flex items-center gap-1.5 rounded-md border border-border/60 bg-muted/40 px-2 py-1.5">
-                          <code className="min-w-0 flex-1 truncate font-mono text-3xs text-foreground">
-                            {HOOK_INSTALL_COMMAND}
-                          </code>
-                          <Button
-                            size="micro"
-                            variant="ghost"
-                            onClick={() => copyToClipboard(HOOK_INSTALL_COMMAND)}
-                          >
-                            {isHookCommandCopied ? (
-                              <CheckIcon aria-hidden className="text-success-foreground" />
-                            ) : (
-                              <CopyIcon aria-hidden />
-                            )}
-                            <T>Copy</T>
-                          </Button>
-                        </div>
-                      </div>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-background/70 p-3 text-2xs text-muted-foreground">
+                      <span className="min-w-0 flex-1">
+                        <T>
+                          Built-in thread-level hard read-only lock is supported on Antigravity,
+                          Claude, and Codex using your existing provider instance (no duplicate
+                          instance or hook script needed).
+                        </T>
+                      </span>
+                      <Button
+                        render={<Link to="/settings/providers" />}
+                        size="micro"
+                        variant="outline"
+                      >
+                        <SettingsIcon aria-hidden />
+                        <T>Open Providers</T>
+                      </Button>
                     </div>
                   ) : null}
 

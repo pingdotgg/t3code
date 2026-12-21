@@ -365,3 +365,83 @@ it.layer(
     }),
   );
 });
+
+it.effect(
+  "sets coordinatorReadOnly only on root Coordinator threads and never on regular or delegated child threads",
+  () =>
+    Effect.gen(function* () {
+      const policy = yield* RuntimePolicy.RuntimePolicyV2;
+      const now = yield* DateTime.now;
+      const singleAntigravitySelection = {
+        instanceId: antigravityInstanceId,
+        model: "gemini-3-pro",
+      } satisfies ModelSelection;
+      const legacyCoordinatorInstanceId = ProviderInstanceId.make("antigravity_anticoordinator");
+      const legacyCoordinatorSelection = {
+        instanceId: legacyCoordinatorInstanceId,
+        model: "gemini-3-pro",
+      } satisfies ModelSelection;
+
+      const regularThread = makeThread({ now, worktreePath: null });
+      const regularPolicy = yield* policy.resolve({
+        thread: regularThread,
+        modelSelection: singleAntigravitySelection,
+      });
+      assert.isUndefined(regularPolicy.coordinatorReadOnly);
+
+      const singleInstanceCoordinator = {
+        ...regularThread,
+        title: "[Coordinator] Demo",
+        providerInstanceId: antigravityInstanceId,
+        modelSelection: singleAntigravitySelection,
+      } satisfies OrchestrationV2AppThread;
+      const singleCoordPolicy = yield* policy.resolve({
+        thread: singleInstanceCoordinator,
+        modelSelection: singleAntigravitySelection,
+      });
+      assert.isTrue(singleCoordPolicy.coordinatorReadOnly);
+
+      const legacyCoordinator = {
+        ...regularThread,
+        title: "Planning thread",
+        providerInstanceId: legacyCoordinatorInstanceId,
+        modelSelection: legacyCoordinatorSelection,
+      } satisfies OrchestrationV2AppThread;
+      const legacyCoordPolicy = yield* policy.resolve({
+        thread: legacyCoordinator,
+        modelSelection: legacyCoordinatorSelection,
+      });
+      assert.isTrue(legacyCoordPolicy.coordinatorReadOnly);
+
+      const localChildWorker = {
+        ...singleInstanceCoordinator,
+        id: ThreadId.make("thread:child-worker"),
+        lineage: {
+          parentThreadId: singleInstanceCoordinator.id,
+          relationshipToParent: "subagent" as const,
+          rootThreadId: singleInstanceCoordinator.id,
+        },
+      } satisfies OrchestrationV2AppThread;
+      const localChildPolicy = yield* policy.resolve({
+        thread: localChildWorker,
+        modelSelection: legacyCoordinatorSelection,
+      });
+      assert.isUndefined(localChildPolicy.coordinatorReadOnly);
+
+      const remoteChildWorker = {
+        ...singleInstanceCoordinator,
+        id: ThreadId.make("thread:remote-child-worker"),
+        delegatedFrom: {
+          environmentId: "env-parent" as never,
+          threadId: singleInstanceCoordinator.id,
+          title: "[Coordinator] Demo",
+          projectId,
+        },
+      } satisfies OrchestrationV2AppThread;
+      const remoteChildPolicy = yield* policy.resolve({
+        thread: remoteChildWorker,
+        modelSelection: legacyCoordinatorSelection,
+      });
+      assert.isUndefined(remoteChildPolicy.coordinatorReadOnly);
+    }).pipe(Effect.provide(layerTest)),
+);

@@ -10,6 +10,7 @@ export interface AcpRuntimePolicy {
   readonly approvalPolicy?: unknown;
   readonly sandboxPolicy?: unknown;
   readonly workspace?: { readonly extraRoots: ReadonlyArray<string> } | undefined;
+  readonly coordinatorReadOnly?: boolean | undefined;
 }
 
 export type AcpPermissionDisposition = "allow" | "ask" | "deny";

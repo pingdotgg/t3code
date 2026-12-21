@@ -50,6 +50,11 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
+import {
+  CLAUDE_COORDINATOR_DISALLOWED_TOOLS,
+  COORDINATOR_BRIDGE_DIGEST_ANCHOR,
+  COORDINATOR_SESSION_PROMPT,
+} from "@t3tools/provider-core/server/coordinatorReadOnly";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import type * as McpProviderSession from "@t3tools/provider-core/server/mcpSession";
 import {
@@ -744,6 +749,78 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     );
     assert.deepEqual(queryPolicy, expected as ClaudeAdapter.ClaudeRuntimeQueryPolicy);
   });
+
+  it("enforces hard read-only Coordinator policy, disallowed tools, system prompt, and canUseTool lock on Claude", () => {
+    const queryPolicy = ClaudeAdapter.claudeRuntimeQueryPolicyForRuntimePolicy(
+      ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        cwd: "/workspace",
+        coordinatorReadOnly: true,
+      }),
+    );
+    assert.deepEqual(queryPolicy, {
+      permissionMode: "default",
+      disallowedTools: CLAUDE_COORDINATOR_DISALLOWED_TOOLS,
+      installPermissionCallback: true,
+      coordinatorReadOnly: true,
+    });
+  });
+
+  it.effect(
+    "blocks mutating, shell, web, and native subagent tools in Claude canUseTool while allowing reads and T3 MCP tools in Coordinator mode",
+    () =>
+      Effect.gen(function* () {
+        const h = yield* makeClaudeHarness({
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace",
+            coordinatorReadOnly: true,
+          },
+        });
+        yield* h.startTurn("Delegated task finished in child thread thr_1.");
+        yield* h.claude.emitAndWait(F.init());
+
+        const opened = h.claude.openedInputs().at(-1);
+        assert.equal(opened?.options.permissionMode, "default");
+        assert.deepEqual(opened?.options.disallowedTools, [...CLAUDE_COORDINATOR_DISALLOWED_TOOLS]);
+        const append =
+          typeof opened?.options.systemPrompt === "object" &&
+          opened.options.systemPrompt !== null &&
+          "append" in opened.options.systemPrompt
+            ? opened.options.systemPrompt.append
+            : undefined;
+        assert.include(append, COORDINATOR_SESSION_PROMPT);
+        const sentContent = h.claude.offers().at(-1)?.message.content;
+        const sentText = Array.isArray(sentContent)
+          ? sentContent.flatMap((block) => (block.type === "text" ? [block.text] : [])).join("\n")
+          : String(sentContent ?? "");
+        assert.include(sentText, COORDINATOR_BRIDGE_DIGEST_ANCHOR);
+
+        for (const denied of [
+          { toolName: "Write", toolInput: { file_path: "/workspace/a.ts", content: "x" } },
+          { toolName: "Edit", toolInput: { file_path: "/workspace/a.ts" } },
+          { toolName: "Bash", toolInput: { command: "echo hi" } },
+          { toolName: "WebSearch", toolInput: { query: "test" } },
+          { toolName: "WebFetch", toolInput: { url: "https://example.com" } },
+          { toolName: "Agent", toolInput: { prompt: "subagent" } },
+        ]) {
+          const result = yield* h.claude.requestToolPermission(denied);
+          assert.equal(result?.behavior, "deny");
+        }
+
+        for (const allowed of [
+          { toolName: "Read", toolInput: { file_path: "/workspace/README.md" } },
+          { toolName: "mcp__t3-code__delegate_task", toolInput: { task: "do work" } },
+        ]) {
+          const result = yield* h.claude.requestToolPermission(allowed);
+          assert.equal(result?.behavior, "allow");
+        }
+
+        yield* h.finishTurn("Coordinated.");
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
 
   const T3_MCP_SERVERS = {
     "t3-code": {

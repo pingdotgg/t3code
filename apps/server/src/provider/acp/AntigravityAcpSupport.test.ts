@@ -248,6 +248,73 @@ describe("Antigravity Auto", () => {
       }
     },
   );
+
+  it("enforces hard read-only Coordinator lock while allowing T3 MCP and lightweight read tools", () => {
+    const policy = {
+      runtimeMode: "full-access" as const,
+      cwd: "/workspace",
+      coordinatorReadOnly: true,
+    };
+    const makeRequest = (
+      toolCall: Partial<EffectAcpSchema.RequestPermissionRequest["toolCall"]>,
+      subject?: EffectAcpSchema.RequestPermissionRequest["subject"],
+    ): EffectAcpSchema.RequestPermissionRequest => ({
+      sessionId: "session-coord",
+      toolCall: { toolCallId: "call-1", title: "Tool call", ...toolCall },
+      ...(subject === undefined ? {} : { subject }),
+      options: [
+        { optionId: "allow", name: "Allow", kind: "allow_once" },
+        { optionId: "deny", name: "Deny", kind: "reject_once" },
+      ],
+    });
+
+    for (const denied of [
+      makeRequest({ title: "write_file", kind: "edit" }),
+      makeRequest({ title: "Run edit_file?", kind: "edit" }),
+      makeRequest({ title: "Run command", kind: "execute" }, { type: "command" }),
+      makeRequest({
+        title: "Run shell",
+        kind: "other",
+        rawInput: { CommandLine: "rm -rf /tmp/x" },
+      }),
+      makeRequest({ title: "search_web", kind: "search" }),
+      makeRequest({ title: "Run web_fetch?", kind: "fetch" }),
+      makeRequest({ title: "browser_open", kind: "other" }),
+      makeRequest({ title: "invoke_subagent", kind: "other" }),
+      makeRequest({ title: "run_workflow", kind: "other" }),
+      makeRequest({ title: "swarm", kind: "other" }),
+    ]) {
+      expect(antigravityPermissionDisposition(policy, denied)).toBe("deny");
+    }
+
+    for (const allowed of [
+      makeRequest({ title: "Read file", kind: "read" }),
+      makeRequest({ title: "Run mcp_t3-code_delegate_task?", kind: "execute" }),
+      makeRequest({
+        title: "MCP Tool delegate_task",
+        kind: "execute",
+        rawInput: { ServerName: "t3-code", ToolName: "delegate_task" },
+      }),
+      makeRequest({
+        title: "Run mcp_t3-code_tool_call?",
+        kind: "execute",
+        rawInput: { name: "t3_thread_read", arguments: {} },
+      }),
+    ]) {
+      expect(antigravityPermissionDisposition(policy, allowed)).toBe("allow");
+    }
+
+    expect(
+      antigravityPermissionDisposition(
+        policy,
+        makeRequest({
+          title: "MCP Tool notion_fetch",
+          kind: "other",
+          rawInput: { ServerName: "notion", ToolName: "notion_fetch" },
+        }),
+      ),
+    ).toBe("ask");
+  });
 });
 
 describe("applyAntigravityAcpModelSelection", () => {

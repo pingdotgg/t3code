@@ -35,6 +35,10 @@
       "types": "./src/server/collectStreamText.ts",
       "import": "./src/server/collectStreamText.ts"
     },
+    "./server/coordinatorReadOnly": {
+      "types": "./src/server/coordinatorReadOnly.ts",
+      "import": "./src/server/coordinatorReadOnly.ts"
+    },
     "./server/driver": {
       "types": "./src/server/driver.ts",
       "import": "./src/server/driver.ts"

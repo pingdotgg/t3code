@@ -29,11 +29,16 @@ import {
   type FakeAcpRuntimeController,
   type FakeAcpRuntimeOptions,
 } from "@t3tools/provider-acp/testing";
+import {
+  COORDINATOR_BRIDGE_DIGEST_ANCHOR,
+  COORDINATOR_SESSION_PROMPT,
+} from "@t3tools/provider-core/server/coordinatorReadOnly";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import { PULL_REQUEST_LINKING_INSTRUCTIONS } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as AdapterHarness from "@t3tools/provider-testing/adapterHarness";
 import { resolveSelfInvocation } from "@t3tools/shared/nodeRuntime";
 import {
@@ -66,6 +71,7 @@ import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import { normalizeAntigravitySessionUpdate } from "../../provider/acp/AntigravityProtocol.ts";
 import { ANTIGRAVITY_SIGN_IN_REQUIRED_MESSAGE } from "../../provider/antigravityAuthSupport.ts";
+import { resolveAntigravityCoordinatorProfileDirectory } from "../../provider/antigravityCoordinatorProfile.ts";
 import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
 import * as GitVcsDriver from "../../vcs/GitVcsDriver.ts";
 import * as EventSink from "../EventSink.ts";
@@ -3810,6 +3816,388 @@ describe("AntigravityAdapter forwarded child tool calls", () => {
             : [],
         );
         assert.deepEqual(rootReadStatuses, ["running", "completed"]);
+      }).pipe(Effect.provide(layerSession)),
+  );
+});
+
+describe("AntigravityAdapter Coordinator read-only enforcement", () => {
+  it.effect(
+    "merges Coordinator protocol into sessionSystemPromptAppend, locks mode to default, denies forbidden tools, and injects bridge anchor on worker wakeups",
+    () =>
+      Effect.gen(function* () {
+        const capturedRuntimeInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        const capturedPrompts: Array<string> = [];
+        const permissionOutcomes: Array<EffectAcpSchema.RequestPermissionResponse> = [];
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtimePolicy: { coordinatorReadOnly: true },
+          runtime: (_index, input) => {
+            capturedRuntimeInputs.push(input);
+            return {
+              modes: { ...agyModes(), currentModeId: "yolo" },
+              initializeResult: agyInit("1.6.0", {
+                agentCapabilities: {
+                  loadSession: true,
+                  sessionCapabilities: { resume: {} },
+                  promptCapabilities: { image: true, audio: false, embeddedContext: true },
+                  _meta: {
+                    antigravity: {
+                      systemPrompt: { append: true },
+                    },
+                  },
+                },
+              }),
+              onPrompt: (params, _opts, ctrl) =>
+                Effect.gen(function* () {
+                  const text = params.prompt
+                    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                    .join("\n");
+                  capturedPrompts.push(text);
+                  if (capturedPrompts.length === 1) {
+                    const options: Array<EffectAcpSchema.PermissionOption> = [
+                      { optionId: "allow_once", name: "Allow", kind: "allow_once" },
+                      { optionId: "reject_once", name: "Reject", kind: "reject_once" },
+                    ];
+                    permissionOutcomes.push(
+                      yield* ctrl.requestPermission({
+                        sessionId: SESSION_ID,
+                        toolCall: {
+                          toolCallId: "coord-deny-cmd",
+                          title: "run_command",
+                          kind: "execute",
+                          rawInput: { command: "rm -rf /tmp/x" },
+                        },
+                        options,
+                      }),
+                    );
+                    permissionOutcomes.push(
+                      yield* ctrl.requestPermission({
+                        sessionId: SESSION_ID,
+                        toolCall: {
+                          toolCallId: "coord-deny-web",
+                          title: "search_web",
+                          kind: "search",
+                          rawInput: { query: "latest release" },
+                        },
+                        options,
+                      }),
+                    );
+                    permissionOutcomes.push(
+                      yield* ctrl.requestPermission({
+                        sessionId: SESSION_ID,
+                        toolCall: {
+                          toolCallId: "coord-allow-t3",
+                          title: "Run mcp_t3-code_delegate_task?",
+                          kind: "other",
+                          rawInput: { task: "implement fix" },
+                        },
+                        options,
+                      }),
+                    );
+                  }
+                  yield* ctrl.emitSessionUpdate(u.msg("Delegated."));
+                  yield* ctrl.emitSessionUpdate(AGY_USAGE);
+                  return END_TURN;
+                }),
+            };
+          },
+        });
+
+        yield* agy.thread.turn("Plan the refactor.");
+        yield* agy.thread.turn("Delegated task finished in child thread thr_1.");
+
+        assert.equal(capturedRuntimeInputs.length, 1);
+        assert.equal(capturedRuntimeInputs[0]?.coordinatorReadOnly, true);
+        assert.include(
+          capturedRuntimeInputs[0]?.sessionSystemPromptAppend ?? "",
+          PULL_REQUEST_LINKING_INSTRUCTIONS,
+        );
+        assert.include(
+          capturedRuntimeInputs[0]?.sessionSystemPromptAppend ?? "",
+          COORDINATOR_SESSION_PROMPT,
+        );
+        assert.deepEqual(agy.controller().modeWrites(), ["default"]);
+        assert.deepEqual(permissionOutcomes, [
+          { outcome: { outcome: "selected", optionId: "reject_once" } },
+          { outcome: { outcome: "selected", optionId: "reject_once" } },
+          { outcome: { outcome: "selected", optionId: "allow_once" } },
+        ]);
+        // Native systemPrompt.append carries the Coordinator prompt, so turn 1 does not duplicate it inline.
+        assert.notInclude(capturedPrompts[0] ?? "", COORDINATOR_SESSION_PROMPT);
+        assert.notInclude(capturedPrompts[0] ?? "", COORDINATOR_BRIDGE_DIGEST_ANCHOR);
+        // Worker wakeup turn receives the bridge digest anchor.
+        assert.include(capturedPrompts[1] ?? "", COORDINATOR_BRIDGE_DIGEST_ANCHOR);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "falls back to inline runtime instructions for Coordinator prompt when agy does not advertise systemPrompt.append",
+    () =>
+      Effect.gen(function* () {
+        const capturedPrompts: Array<string> = [];
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtimePolicy: { coordinatorReadOnly: true },
+          runtime: {
+            onPrompt: (params, _opts, ctrl) =>
+              Effect.gen(function* () {
+                capturedPrompts.push(
+                  params.prompt
+                    .flatMap((block) => (block.type === "text" ? [block.text] : []))
+                    .join("\n"),
+                );
+                yield* ctrl.emitSessionUpdate(u.msg("Understood."));
+                yield* ctrl.emitSessionUpdate(AGY_USAGE);
+                return END_TURN;
+              }),
+          },
+        });
+
+        yield* agy.thread.turn("Coordinate the rollout.");
+        assert.include(capturedPrompts[0] ?? "", COORDINATOR_SESSION_PROMPT);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "maps Coordinator sub-profile directories for newSession, resumeSession, loadSession, and forkSession",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const mainProfileDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-agy-coord-session-map-",
+        });
+        const coordProfileDir = resolveAntigravityCoordinatorProfileDirectory(mainProfileDir, path);
+
+        const seedExecutedModel = (profileDir: string, sessionId: string, model: string) =>
+          Effect.gen(function* () {
+            const logsDir = path.join(
+              profileDir,
+              "antigravity-acp",
+              "brain",
+              sessionId,
+              ".system_generated",
+              "logs",
+            );
+            yield* fs.makeDirectory(logsDir, { recursive: true });
+            yield* fs.writeFileString(
+              path.join(logsDir, "transcript.jsonl"),
+              `${JSON.stringify({ step_index: 0, type: "PLANNER_RESPONSE", model })}\n`,
+            );
+          });
+
+        const makeStartResult = (
+          sessionId: string,
+        ): AcpSessionRuntime.AcpSessionRuntimeStartResult => ({
+          sessionId,
+          initializeResult: agyInit(),
+          sessionSetupResult: {
+            configOptions: agyConfigOptions(),
+            modes: agyModes(),
+            models: agyModels(),
+          },
+          modelConfigId: "model",
+        });
+
+        const flavor = makeAntigravityAcpAdapterFlavor({
+          instanceId: ProviderInstanceId.make("antigravity"),
+          selfInvocation: yield* resolveSelfInvocation(),
+          withProcess: (_stop, task) => task,
+          defaultModel: Effect.undefined,
+          profileDirectory: mainProfileDir,
+          makeRuntime: (runtimeInput) =>
+            Effect.gen(function* () {
+              const fake = yield* makeFakeAcpRuntime({
+                sessionId: "coord-started-1",
+                initializeResult: agyInit(),
+                configOptions: agyConfigOptions(),
+                modes: agyModes(),
+                models: agyModels(),
+                onNewSession: () => Effect.succeed(makeStartResult("coord-new-1")),
+                onResumeSession: (sessionId) => Effect.succeed(makeStartResult(sessionId)),
+                onLoadSession: (sessionId) => Effect.succeed(makeStartResult(sessionId)),
+                onForkSession: () => Effect.succeed(makeStartResult("coord-forked-1")),
+              });
+              yield* Effect.addFinalizer(() => fake.controller.close());
+              return fake.attach(runtimeInput);
+            }),
+          random: yield* SecureRandom.SecureRandom,
+          fileSystem: fs,
+          path,
+          host: yield* ProviderHost.ProviderHost,
+        });
+
+        const runtime = yield* flavor.makeRuntime({
+          cwd: "/workspace/project",
+          runtimePolicy: {
+            runtimeMode: "full-access",
+            interactionMode: "default",
+            cwd: "/workspace/project",
+            coordinatorReadOnly: true,
+          },
+          mcpServers: [],
+          clientCapabilities: {},
+          clientInfo: { name: "t3-test", version: "1.0.0" },
+          protocolLogging: {},
+          onTermination: () => Effect.void,
+        });
+
+        const started = yield* runtime.start();
+        const created = yield* runtime.newSession();
+        const resumed = yield* runtime.resumeSession("coord-resumed-1");
+        const loaded = yield* runtime.loadSession("coord-loaded-1");
+        const forked = yield* runtime.forkSession("coord-resumed-1");
+
+        const sessionIds = [
+          started.sessionId,
+          created.sessionId,
+          resumed.sessionId,
+          loaded.sessionId,
+          forked.sessionId,
+        ];
+        for (const sessionId of sessionIds) {
+          yield* seedExecutedModel(mainProfileDir, sessionId, "main-profile-model");
+          yield* seedExecutedModel(coordProfileDir, sessionId, `coord-model-${sessionId}`);
+        }
+
+        assert.isDefined(flavor.executedModel);
+        for (const sessionId of sessionIds) {
+          const observed = yield* flavor.executedModel!(sessionId);
+          assert.equal(observed, `coord-model-${sessionId}`);
+        }
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "restarts into Coordinator read-only runtime on resumeThread when a live regular thread is bound as Coordinator",
+    () =>
+      Effect.gen(function* () {
+        const capturedRuntimeInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: (index, input) => {
+            capturedRuntimeInputs.push(input);
+            if (index === 0) {
+              return { sessionId: "main-sess-1" };
+            }
+            return {
+              sessionId: "coord-sess-1",
+              onResumeSession: (sessionId) =>
+                Effect.fail(
+                  acpRequestError({
+                    code: -32602,
+                    message: `Session ${sessionId} does not exist in coordinator profile`,
+                  }),
+                ),
+              onNewSession: () =>
+                Effect.succeed({
+                  sessionId: "coord-sess-fresh",
+                  initializeResult: agyInit(),
+                  sessionSetupResult: {
+                    configOptions: agyConfigOptions(),
+                    modes: agyModes(),
+                    models: agyModels(),
+                  },
+                  modelConfigId: "model",
+                }),
+            };
+          },
+        });
+
+        assert.equal(capturedRuntimeInputs.length, 1);
+        assert.isUndefined(capturedRuntimeInputs[0]?.coordinatorReadOnly);
+
+        const coordinatorPolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace/project",
+          coordinatorReadOnly: true,
+        };
+
+        // Binding a live regular thread as Coordinator must restart into the read-only profile
+        // during resumeThread so missing native history surfaces as resume_failed recovery.
+        const resumeError = yield* Effect.flip(
+          agy.harness.session.resumeThread({
+            providerThread: agy.thread.currentProviderThread(),
+            modelSelection: agy.modelSelection,
+            runtimePolicy: coordinatorPolicy,
+          }),
+        );
+        assert.equal(resumeError._tag, "ProviderAdapterResumeThreadError");
+        assert.equal(capturedRuntimeInputs.length, 2);
+        assert.equal(capturedRuntimeInputs[1]?.coordinatorReadOnly, true);
+
+        // Recovery ensureThread reuses the freshly started Coordinator runtime via newSession.
+        const recovered = yield* agy.harness.session.ensureThread({
+          threadId: agy.threadId,
+          modelSelection: agy.modelSelection,
+          runtimePolicy: coordinatorPolicy,
+          existingProviderThread: agy.thread.currentProviderThread(),
+          forceNewNativeThread: true,
+        });
+        assert.equal(recovered.nativeThreadRef?.nativeId, "coord-sess-fresh");
+        assert.equal(capturedRuntimeInputs.length, 2);
+      }).pipe(Effect.provide(layerSession)),
+  );
+
+  it.effect(
+    "detects coordinatorReadOnly transition in ensureThread and does not commit runtimeCoordinatorReadOnly when replacement startup fails",
+    () =>
+      Effect.gen(function* () {
+        const capturedRuntimeInputs: Array<AntigravityAdapterRuntimeInput> = [];
+        const agy = yield* openAgyHarness({
+          runtimeMode: "full-access",
+          runtime: (index, input) => {
+            capturedRuntimeInputs.push(input);
+            if (index === 0) {
+              return { sessionId: "main-sess-1" };
+            }
+            if (index === 1) {
+              return {
+                sessionId: "coord-failed-start",
+                onStart: () =>
+                  Effect.fail(acpTransportError("Coordinator runtime startup failed.")),
+              };
+            }
+            return { sessionId: "coord-recovered-2" };
+          },
+        });
+
+        assert.equal(capturedRuntimeInputs.length, 1);
+        assert.isUndefined(capturedRuntimeInputs[0]?.coordinatorReadOnly);
+
+        const coordinatorPolicy: ProviderAdapter.ProviderAdapterRuntimePolicy = {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: "/workspace/project",
+          coordinatorReadOnly: true,
+        };
+
+        // First replacement attempt fails during startup; runtimeCoordinatorReadOnly must remain false.
+        const firstFailure = yield* Effect.flip(
+          agy.harness.session.ensureThread({
+            threadId: agy.threadId,
+            modelSelection: agy.modelSelection,
+            runtimePolicy: coordinatorPolicy,
+            existingProviderThread: agy.thread.currentProviderThread(),
+            forceNewNativeThread: true,
+          }),
+        );
+        assert.equal(firstFailure._tag, "ProviderAdapterEnsureThreadError");
+        assert.equal(capturedRuntimeInputs.length, 2);
+        assert.equal(capturedRuntimeInputs[1]?.coordinatorReadOnly, true);
+
+        // Next ensureThread (even without forceNewNativeThread) must still detect the uncommitted
+        // coordinatorReadOnly transition and spawn a replacement Coordinator runtime.
+        const replaced = yield* agy.harness.session.ensureThread({
+          threadId: agy.threadId,
+          modelSelection: agy.modelSelection,
+          runtimePolicy: coordinatorPolicy,
+          existingProviderThread: agy.thread.currentProviderThread(),
+        });
+        assert.equal(capturedRuntimeInputs.length, 3);
+        assert.equal(capturedRuntimeInputs[2]?.coordinatorReadOnly, true);
+        assert.equal(replaced.nativeThreadRef?.nativeId, "coord-recovered-2");
       }).pipe(Effect.provide(layerSession)),
   );
 });

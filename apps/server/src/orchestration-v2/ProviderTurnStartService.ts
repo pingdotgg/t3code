@@ -56,6 +56,7 @@ import { withTurnStartLease, withTurnStartReservation } from "../workspace/works
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import type * as ProjectService from "../project/ProjectService.ts";
 import * as ProjectContextService from "../project/ProjectContextService.ts";
+import { isCoordinatorThread } from "./CoordinatorRollover.ts";
 import * as CoordinatorRolloverService from "./CoordinatorRolloverService.ts";
 import * as ProjectSetupScriptRunner from "../project/ProjectSetupScriptRunner.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
@@ -1498,7 +1499,22 @@ export const layer: Layer.Layer<
         });
         return;
       }
-      const resolvedRuntimePolicy = resolvedPolicy.success;
+      const settingsForPolicy = yield* serverSettings.getSettings.pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      const coordinatorReadOnly =
+        resolvedPolicy.success.coordinatorReadOnly === true ||
+        isCoordinatorThread(
+          { ...projection.thread, modelSelection: run.modelSelection },
+          settingsForPolicy?.providerInstances[run.modelSelection.instanceId]?.displayName,
+        );
+      const resolvedRuntimePolicy =
+        coordinatorReadOnly && resolvedPolicy.success.coordinatorReadOnly !== true
+          ? ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+              ...resolvedPolicy.success,
+              coordinatorReadOnly: true,
+            })
+          : resolvedPolicy.success;
       if (!(yield* isCurrentAttemptInStatus("starting"))) return;
       const existingSessionProjection = projection.providerSessions.find(
         (candidate) => candidate.id === providerSessionId,

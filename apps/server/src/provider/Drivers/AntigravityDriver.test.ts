@@ -38,6 +38,10 @@ import * as ServerConfig from "../../config.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as AntigravityInstallation from "../AntigravityInstallation.ts";
 import {
+  ANTIGRAVITY_COORDINATOR_HOOK_FILENAME,
+  resolveAntigravityCoordinatorProfileDirectory,
+} from "../antigravityCoordinatorProfile.ts";
+import {
   ANTIGRAVITY_AUTH_STDOUT_PREFIX,
   resolveAntigravityInstanceDirectories,
 } from "../antigravityAuthSupport.ts";
@@ -631,6 +635,112 @@ it.layer(layerTest)("AntigravityDriver", (it) => {
               .map((request) => request.params?.value),
           ).toEqual(["default"]);
         }
+      }),
+  );
+
+  it.effect.skipIf(windowsHost)(
+    "isolates Coordinator sessions into a managed sub-profile with built-in hooks and shared OAuth credentials while leaving Worker sessions on the main profile",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const userHome = yield* fs.makeTempDirectoryScoped();
+        const workspace = yield* fs.makeTempDirectoryScoped();
+        const h = yield* makeHarness({
+          signedIn: true,
+          environment: [{ name: "HOME", value: userHome }],
+        });
+        h.controls.selected = yield* h.makeExecutable("runtime cli", { initialMode: "auto_edit" });
+        const modelSelection = { instanceId: h.instance.instanceId, model: "gemini-test-low" };
+
+        // 1. Regular Worker session on the single Antigravity instance uses main profile with no hooks.json.
+        const workerThreadId = ThreadId.make("thread-antigravity-worker");
+        const workerPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+        });
+        const workerSession = yield* h.instance.orchestrationAdapter.openSession({
+          threadId: workerThreadId,
+          providerSessionId: ProviderSessionId.make("provider-session-worker"),
+          modelSelection,
+          runtimePolicy: workerPolicy,
+        });
+        yield* workerSession.ensureThread({
+          threadId: workerThreadId,
+          modelSelection,
+          runtimePolicy: workerPolicy,
+        });
+        const workerLaunch = h.launches.at(-1);
+        expect(workerLaunch?.profileDirectory).toBe(h.profileDirectory);
+        expect(yield* fs.exists(path.join(h.profileDirectory, "config", "hooks.json"))).toBe(false);
+
+        // 2. Coordinator session on the SAME single Antigravity instance uses the isolated sub-profile.
+        const requestsBefore = (yield* h.readRequests).length;
+        const coordThreadId = ThreadId.make("thread-antigravity-coordinator");
+        const coordPolicy = ProviderAdapter.ProviderAdapterRuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: workspace,
+          coordinatorReadOnly: true,
+        });
+        const coordSession = yield* h.instance.orchestrationAdapter.openSession({
+          threadId: coordThreadId,
+          providerSessionId: ProviderSessionId.make("provider-session-coordinator"),
+          modelSelection,
+          runtimePolicy: coordPolicy,
+        });
+        yield* coordSession.ensureThread({
+          threadId: coordThreadId,
+          modelSelection,
+          runtimePolicy: coordPolicy,
+        });
+
+        const coordProfileDir = resolveAntigravityCoordinatorProfileDirectory(
+          h.profileDirectory,
+          path,
+        );
+        const coordLaunch = h.launches.at(-1);
+        expect(coordLaunch?.profileDirectory).toBe(coordProfileDir);
+        expect(coordLaunch?.args).toEqual([
+          "acp",
+          "--gemini-dir",
+          coordProfileDir,
+          "--app-data-dir",
+          "antigravity-acp",
+          "--log-file",
+          expect.stringMatching(
+            /coordinator-readonly[/\\]antigravity-acp[/\\]log[/\\]acp-server-t3-[^/\\]+\.log$/,
+          ),
+        ]);
+        // Main profile still has no hooks.json, while Coordinator sub-profile has managed hook + shared OAuth token.
+        expect(yield* fs.exists(path.join(h.profileDirectory, "config", "hooks.json"))).toBe(false);
+        expect(yield* fs.exists(path.join(coordProfileDir, "config", "hooks.json"))).toBe(true);
+        expect(
+          yield* fs.exists(
+            path.join(coordProfileDir, "config", ANTIGRAVITY_COORDINATOR_HOOK_FILENAME),
+          ),
+        ).toBe(true);
+        expect(
+          yield* fs.readFileString(
+            path.join(coordProfileDir, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        ).toBe(
+          yield* fs.readFileString(
+            path.join(h.profileDirectory, "antigravity-acp", "antigravity-oauth-token"),
+          ),
+        );
+
+        const coordRequests = (yield* h.readRequests).slice(requestsBefore);
+        expect(
+          coordRequests
+            .filter(
+              (request) =>
+                request.method === "session/set_config_option" &&
+                request.params?.configId === "mode",
+            )
+            .map((request) => request.params?.value),
+        ).toEqual(["default"]);
       }),
   );
 

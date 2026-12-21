@@ -261,6 +261,14 @@ import {
   T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
   t3CodeOrchestrationInstructions,
 } from "@t3tools/provider-core/server/orchestrationInstructions";
+import {
+  buildCoordinatorBridgeAnchorNote,
+  CLAUDE_COORDINATOR_DISALLOWED_TOOLS,
+  COORDINATOR_SESSION_PROMPT,
+  coordinatorDeniedToolReason,
+  isCoordinatorT3McpToolName,
+  isCoordinatorToolDenied,
+} from "@t3tools/provider-core/server/coordinatorReadOnly";
 import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import {
   mcpToolPresentation,
@@ -2744,6 +2752,7 @@ export function makeClaudeQueryOptions(input: {
    * CLAUDE_CODE_ENABLE_CFC=1. Claude Code still lets user and managed settings turn it off.
    */
   readonly claudeInChrome?: boolean;
+  readonly coordinatorReadOnly?: boolean;
 }): ClaudeAgentSdkQueryOptions {
   const compiledSelection = compileClaudeModelSelection(input.modelSelection, input.modelCatalog);
   const {
@@ -2834,23 +2843,34 @@ export function makeClaudeQueryOptions(input: {
           },
         } as ClaudeSdkSettings);
   const browserInstructions =
-    input.mcpServers !== undefined && input.browserToolsAvailable === true;
-  const deviceInstructions = input.mcpServers !== undefined && input.deviceToolsAvailable === true;
+    input.coordinatorReadOnly !== true &&
+    input.mcpServers !== undefined &&
+    input.browserToolsAvailable === true;
+  const deviceInstructions =
+    input.coordinatorReadOnly !== true &&
+    input.mcpServers !== undefined &&
+    input.deviceToolsAvailable === true;
   const environment =
-    input.claudeInChrome === true && browserInstructions && input.environment !== undefined
+    input.coordinatorReadOnly !== true &&
+    input.claudeInChrome === true &&
+    browserInstructions &&
+    input.environment !== undefined
       ? { ...input.environment, CLAUDE_CODE_ENABLE_CFC: "1" }
       : input.environment;
   const agentFeedback = input.mcpServers === undefined ? "off" : (input.agentFeedback ?? "off");
+  const effectivePermissionMode =
+    input.coordinatorReadOnly === true
+      ? (input.permissionMode ?? "default")
+      : ((launchArgPermissionMode as PermissionMode | null | undefined) ??
+        (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
+          ? "bypassPermissions"
+          : (input.permissionMode ?? "default")));
   const options: ClaudeAgentSdkQueryOptions = {
     model: compiledSelection.apiModelId,
     // T3 names threads; a supplied title skips Claude's redundant naming request.
     ...(input.title === undefined ? {} : { title: input.title }),
     tools: claudeAgentSdkQueryToolsForSdk(selectedTools),
-    permissionMode:
-      (launchArgPermissionMode as PermissionMode | null | undefined) ??
-      (launchArgSkipPermissions === null || launchArgSkipPermissions === "true"
-        ? "bypassPermissions"
-        : (input.permissionMode ?? "default")),
+    permissionMode: effectivePermissionMode,
     includePartialMessages: true,
     promptSuggestions: input.promptSuggestions === true,
     ...(compiledSelection.effort === undefined
@@ -2910,6 +2930,7 @@ export function makeClaudeQueryOptions(input: {
               (deviceInstructions
                 ? `\n${T3_CODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH}\n`
                 : "")),
+        ...(input.coordinatorReadOnly === true ? [COORDINATOR_SESSION_PROMPT] : []),
         ...launchAppendSystemPrompt,
       ].join("\n\n"),
     },
@@ -4098,8 +4119,10 @@ export interface ClaudeRuntimeQueryPolicy {
   readonly permissionMode: PermissionMode;
   readonly tools?: ClaudeAgentSdkQueryTools;
   readonly allowedTools?: ReadonlyArray<string>;
+  readonly disallowedTools?: ReadonlyArray<string>;
   readonly allowDangerouslySkipPermissions?: true;
   readonly installPermissionCallback: boolean;
+  readonly coordinatorReadOnly?: true;
 }
 
 const CLAUDE_BYPASS_FULLY_AVAILABLE: ClaudeBypassAvailability = {
@@ -4107,10 +4130,49 @@ const CLAUDE_BYPASS_FULLY_AVAILABLE: ClaudeBypassAvailability = {
   autoDisabled: false,
 };
 
+const CLAUDE_COORDINATOR_LIGHTWEIGHT_READ_TOOLS: ReadonlySet<string> = new Set([
+  "Read",
+  "Glob",
+  "Grep",
+  "LS",
+  "ListMcpResourcesTool",
+  "ReadMcpResourceTool",
+  "ToolSearch",
+]);
+
+function appendClaudeCoordinatorBridgeAnchor(
+  message: SDKUserMessage,
+  bridgeAnchor: string | undefined,
+): SDKUserMessage {
+  if (bridgeAnchor === undefined) return message;
+  const content = message.message.content;
+  if (typeof content === "string") {
+    return {
+      ...message,
+      message: { ...message.message, content: `${content}\n\n${bridgeAnchor}` },
+    };
+  }
+  return {
+    ...message,
+    message: {
+      ...message.message,
+      content: [...content, { type: "text" as const, text: bridgeAnchor }],
+    },
+  };
+}
+
 export function claudeRuntimeQueryPolicyForRuntimePolicy(
   runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
   availability: ClaudeBypassAvailability = CLAUDE_BYPASS_FULLY_AVAILABLE,
 ): ClaudeRuntimeQueryPolicy {
+  if (runtimePolicy.coordinatorReadOnly === true) {
+    return {
+      permissionMode: runtimePolicy.interactionMode === "plan" ? "plan" : "default",
+      disallowedTools: CLAUDE_COORDINATOR_DISALLOWED_TOOLS,
+      installPermissionCallback: true,
+      coordinatorReadOnly: true,
+    };
+  }
   const requestedMode = permissionModeForClaudeRuntimePolicy(runtimePolicy);
   const downgraded = requestedMode === "bypassPermissions" && availability.bypassDisabled;
   const permissionMode = downgraded
@@ -4258,8 +4320,10 @@ function claudeRuntimeQueryPolicyKey(policy: ClaudeRuntimeQueryPolicy): string {
     permissionMode: policy.permissionMode,
     tools: policy.tools,
     allowedTools: policy.allowedTools,
+    disallowedTools: policy.disallowedTools,
     allowDangerouslySkipPermissions: policy.allowDangerouslySkipPermissions,
     installPermissionCallback: policy.installPermissionCallback,
+    coordinatorReadOnly: policy.coordinatorReadOnly,
   });
 }
 
@@ -14649,6 +14713,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             } satisfies PermissionResult;
           }
 
+          if (context.input.runtimePolicy.coordinatorReadOnly === true) {
+            if (isCoordinatorToolDenied(toolName)) {
+              return {
+                behavior: "deny",
+                message: coordinatorDeniedToolReason(toolName),
+                toolUseID: callbackOptions.toolUseID,
+              } satisfies PermissionResult;
+            }
+            if (
+              isCoordinatorT3McpToolName(toolName) ||
+              CLAUDE_COORDINATOR_LIGHTWEIGHT_READ_TOOLS.has(toolName)
+            ) {
+              return {
+                behavior: "allow",
+                updatedInput: toolInput,
+                toolUseID: callbackOptions.toolUseID,
+              } satisfies PermissionResult;
+            }
+          }
+
           if (
             context.input.runtimePolicy.interactionMode === "plan" &&
             context.input.runtimePolicy.approvalPolicy === "never"
@@ -15552,6 +15636,10 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(mcpOverrides.allowedTools === undefined
               ? {}
               : { allowedTools: mcpOverrides.allowedTools }),
+            ...(queryPolicy.disallowedTools === undefined
+              ? {}
+              : { disallowedTools: queryPolicy.disallowedTools }),
+            ...(queryPolicy.coordinatorReadOnly === true ? { coordinatorReadOnly: true } : {}),
             ...(mcpOverrides.mcpServers === undefined
               ? {}
               : { mcpServers: mcpOverrides.mcpServers }),
@@ -16010,7 +16098,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                           pdfReservation,
                         );
                         appContextSent = withContext !== message;
-                        return withContext;
+                        const bridgeAnchor =
+                          turnInput.runtimePolicy.coordinatorReadOnly === true
+                            ? buildCoordinatorBridgeAnchorNote(turnInput.message.text)
+                            : undefined;
+                        return appendClaudeCoordinatorBridgeAnchor(withContext, bridgeAnchor);
                       }),
                       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
                       Effect.provideService(Path.Path, path),

@@ -84,6 +84,8 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
    * login Settings chose for its repository. Secret until the adapter hands them to a process.
    */
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
+  /** Thread-level hard read-only lock and orchestration protocol for Project Coordinator threads. */
+  coordinatorReadOnly: Schema.optional(Schema.Boolean),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
 

@@ -1,4 +1,7 @@
 #!/usr/bin/env node
+// DEPRECATED (SHKinsem/t3code#29): Superseded by T3 Code's built-in thread-level Coordinator
+// read-only guard and managed Antigravity sub-profile hook. Retained only for compatibility
+// with legacy manual `Antigravity Coordinator` hooks.json installations.
 "use strict";
 
 const crypto = require("node:crypto");

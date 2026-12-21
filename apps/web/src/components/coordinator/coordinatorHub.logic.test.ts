@@ -528,7 +528,7 @@ describe("resolveCoordinatorProviderCandidate", () => {
 });
 
 describe("coordinatorHub.logic", () => {
-  it("detects dedicated read-only Antigravity and Claude Coordinator provider instances", () => {
+  it("treats single-instance Antigravity, Claude, and Codex plus legacy Coordinator instances as hard read-only", () => {
     const antigravityCoordinator = {
       instanceId: ProviderInstanceId.make("antigravity-coordinator"),
       displayName: "Antigravity Coordinator",
@@ -549,22 +549,87 @@ describe("coordinatorHub.logic", () => {
       displayName: "Claude",
       driverKind: ProviderDriverKind.make("claudeAgent"),
     } as const;
-    const codexCoordinator = {
-      instanceId: ProviderInstanceId.make("codex-coordinator"),
-      displayName: "Codex Coordinator",
+    const regularCodex = {
+      instanceId: ProviderInstanceId.make("codex"),
+      displayName: "Codex",
       driverKind: ProviderDriverKind.make("codex"),
+    } as const;
+    const regularCursor = {
+      instanceId: ProviderInstanceId.make("cursor"),
+      displayName: "Cursor",
+      driverKind: ProviderDriverKind.make("cursor"),
     } as const;
 
     expect(isCoordinatorProviderEntry(antigravityCoordinator)).toBe(true);
+    expect(isCoordinatorProviderEntry(regularAntigravity)).toBe(false);
     expect(isHardReadOnlyCoordinatorProvider(antigravityCoordinator)).toBe(true);
-    expect(isHardReadOnlyCoordinatorProvider(regularAntigravity)).toBe(false);
+    expect(isHardReadOnlyCoordinatorProvider(regularAntigravity)).toBe(true);
     expect(isCoordinatorProviderEntry(claudeCoordinator)).toBe(true);
     expect(isHardReadOnlyCoordinatorProvider(claudeCoordinator)).toBe(true);
-    expect(isHardReadOnlyCoordinatorProvider(regularClaude)).toBe(false);
-    expect(isHardReadOnlyCoordinatorProvider(codexCoordinator)).toBe(false);
+    expect(isHardReadOnlyCoordinatorProvider(regularClaude)).toBe(true);
+    expect(isHardReadOnlyCoordinatorProvider(regularCodex)).toBe(true);
+    expect(isHardReadOnlyCoordinatorProvider(regularCursor)).toBe(false);
     expect(buildCoordinatorThreadTitle("Project FOC")).toBe("[Coordinator] Project FOC");
     expect(stripCoordinatorTitlePrefix("[Coordinator] Project FOC")).toBe("Project FOC");
     expect(stripCoordinatorTitlePrefix("Custom topic")).toBe("Custom topic");
+  });
+
+  it("enables empty-project Coordinator entry and hard read-only selection on a single Antigravity instance", () => {
+    const singleAntigravity = ProviderInstanceId.make("antigravity");
+    const result = resolveCoordinatorProviderCandidate({
+      projectId: PROJ,
+      preferredInstanceId: null,
+      settings: {
+        providerInstances: {
+          [singleAntigravity]: { driver: ProviderDriverKind.make("antigravity"), enabled: true },
+        },
+        projectSettingsOverrides: {},
+      },
+      providers: [
+        {
+          instanceId: singleAntigravity,
+          driver: ProviderDriverKind.make("antigravity"),
+          enabled: true,
+          installed: true,
+          version: null,
+          status: "ready",
+          auth: { status: "authenticated" },
+          checkedAt: "2026-01-01T00:00:00.000Z",
+          models: [
+            { slug: "gemini-3-pro", name: "Gemini 3 Pro", isCustom: false, capabilities: {} },
+          ],
+          slashCommands: [],
+          skills: [],
+        },
+      ],
+    });
+    expect(result.selectedEntry?.instanceId).toBe(singleAntigravity);
+    expect(result.isHardReadOnly).toBe(true);
+
+    const providers = new Map([
+      [
+        ENV as string,
+        new Map([
+          [
+            singleAntigravity as string,
+            {
+              instanceId: singleAntigravity,
+              displayName: "Antigravity",
+              enabled: true,
+              driverKind: ProviderDriverKind.make("antigravity"),
+            },
+          ],
+        ]),
+      ],
+    ]);
+    const emptyGroup = {
+      projectKey: "single-env-demo",
+      memberProjectRefs: [{ environmentId: ENV, projectId: PROJ }],
+      archived: false,
+    };
+    expect(
+      sidebarCoordinators([emptyGroup], [], {}, providers).byProject.get("single-env-demo"),
+    ).toEqual({ latest: null, threads: [] });
   });
 
   it("prefers explicit binding over auto-detected coordinator threads", () => {

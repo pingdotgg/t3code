@@ -29,6 +29,7 @@ import {
   makeAntigravityStdoutTransform,
 } from "../antigravityAuthSupport.ts";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
+import { isCoordinatorToolDenied } from "@t3tools/provider-core/server/coordinatorReadOnly";
 import {
   acpPermissionDisposition,
   unknownRecord,
@@ -274,10 +275,69 @@ function isAntigravityT3McpRequest(request: EffectAcpSchema.RequestPermissionReq
   return tool !== undefined && isAntigravityT3McpTool(tool, rawInput);
 }
 
+const ANTIGRAVITY_NAMED_TOOL_TITLE = /^(?:Run|Running|MCP Tool)\s+(?<tool>[A-Za-z0-9_.:-]+)\??$/i;
+
+function antigravityRequestToolCandidates(
+  request: EffectAcpSchema.RequestPermissionRequest,
+): ReadonlyArray<string> {
+  const candidates: Array<string> = [];
+  const title = request.toolCall.title?.trim() ?? "";
+  if (title.length > 0) {
+    candidates.push(title);
+    const named = ANTIGRAVITY_NAMED_TOOL_TITLE.exec(title)?.groups?.tool;
+    if (named !== undefined) candidates.push(named);
+  }
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (rawInput !== undefined) {
+    for (const key of ["ToolName", "toolName", "name", "tool"] as const) {
+      const value = rawInput[key];
+      if (typeof value === "string" && value.trim().length > 0) {
+        candidates.push(value.trim());
+      }
+    }
+  }
+  return candidates;
+}
+
+function isAntigravityCommandRequest(request: EffectAcpSchema.RequestPermissionRequest): boolean {
+  if (request.subject?.type === "command") return true;
+  const rawInput = unknownRecord(request.toolCall.rawInput);
+  if (rawInput === undefined) return false;
+  return (
+    typeof rawInput.CommandLine === "string" ||
+    typeof rawInput.command === "string" ||
+    typeof rawInput.command_line === "string" ||
+    typeof rawInput.commandLine === "string"
+  );
+}
+
 export function antigravityPermissionDisposition(
   policy: AcpRuntimePolicy,
   request: EffectAcpSchema.RequestPermissionRequest,
 ) {
+  if (policy.coordinatorReadOnly === true) {
+    if (isAntigravityT3McpRequest(request)) return "allow";
+    if (
+      isAntigravityCommandRequest(request) ||
+      antigravityRequestToolCandidates(request).some(isCoordinatorToolDenied)
+    ) {
+      return "deny";
+    }
+    const kind = request.toolCall.kind;
+    if (
+      kind === "edit" ||
+      kind === "delete" ||
+      kind === "move" ||
+      kind === "execute" ||
+      kind === "fetch"
+    ) {
+      return "deny";
+    }
+    if (kind === "read" || kind === "search" || kind === "think") {
+      return "allow";
+    }
+    return "ask";
+  }
   const disposition = acpPermissionDisposition(policy, request);
   if (disposition === "deny") return "deny";
   // T3 authorizes its own MCP server, so Auto and Auto-accept edits run it unasked, as Claude does.

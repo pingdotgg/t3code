@@ -6,6 +6,7 @@ import {
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import { isCoordinatorThread } from "../../../orchestration-v2/CoordinatorRollover.ts";
 import * as CoordinatorRolloverService from "../../../orchestration-v2/CoordinatorRolloverService.ts";
 import * as ProjectContextService from "../../../project/ProjectContextService.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
@@ -21,10 +22,7 @@ import { ProjectContextToolkit } from "./tools.ts";
 function deriveMemoryActor(caller: Caller): ProjectMemorySource {
   if (caller.caller !== undefined) {
     const thread = caller.caller;
-    const isCoordinator =
-      thread.title.trim().toLowerCase().startsWith("[coordinator]") ||
-      /coordinator/i.test(thread.modelSelection.instanceId);
-    const kind: ProjectMemorySource["kind"] = isCoordinator
+    const kind: ProjectMemorySource["kind"] = isCoordinatorThread(thread)
       ? "coordinator"
       : isDelegatedAppThread(thread)
         ? "subagent"
