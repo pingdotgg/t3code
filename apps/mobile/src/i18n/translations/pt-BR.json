@@ -2191,9 +2191,9 @@
   "db330a304b3c7a17": "Não conectado",
   "f642a2c310cf519a": "Limpo.",
   "cb3de01825167957": "Não foi possível limpar o cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Este dispositivo guarda em cache a lista de threads, as threads abertas e a configuração do servidor de cada ambiente em ",
+  "9e2624f11f648c4c": "This device caches each environment's thread list, opened threads, their images and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
+  "e82d9cb4f8739fb0": [
+    "Este dispositivo guarda em cache a lista de threads, as threads abertas, suas imagens e a configuração do servidor de cada ambiente em ",
     ["path"],
     ", para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O iOS também pode limpá-lo quando o armazenamento estiver baixo."
   ],
