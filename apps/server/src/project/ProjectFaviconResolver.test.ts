@@ -380,6 +380,17 @@ const close = "-->";`,
           path.join(tsxCwd, "public", "brand", "logo.svg"),
         );
 
+        const propCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          propCwd,
+          "app/root.tsx",
+          `export const Root = () => <Layout head=<link rel="icon" href="/brand.svg" /> />;`,
+        );
+        yield* writeTextFile(propCwd, "public/brand.svg", "<svg>brand</svg>");
+        expect(yield* resolver.resolvePath(propCwd)).toBe(
+          path.join(propCwd, "public", "brand.svg"),
+        );
+
         const htmlCwd = yield* makeTempDir;
         yield* writeTextFile(
           htmlCwd,

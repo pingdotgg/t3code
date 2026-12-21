@@ -319,6 +319,10 @@ function maskJsComments(source: string): { text: string; jsxTagStarts: Array<num
       const selfClosing = char === "/" && source[index + 1] === ">";
       if (char === "{") {
         openExpression();
+      } else if (char === "<" && source.slice(0, index).trimEnd().endsWith("=")) {
+        // An element can be an attribute value: `<Layout head=<link /> />`.
+        jsxTagStarts.push(index - removed);
+        stack.push({ kind: "tag", closing: false });
       } else if (selfClosing || (char === ">" && frame.closing)) {
         stack.pop();
         if (!selfClosing && stack.at(-1)!.kind === "children") stack.pop();
