@@ -14,7 +14,10 @@ import { markdownFileEmbedLabel, resolveMarkdownMediaPreview } from "./markdownM
 import { resolveMarkdownLinkPresentation } from "./markdownLinks";
 import { ENRICHED_INLINE_FILE_LINK_REGEX } from "./enrichedLinkPresentation";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { parseEnrichedMarkdown as parseMarkdown } from "./parseEnrichedMarkdown.test-support";
+import {
+  type EnrichedMarkdownAstNode,
+  parseEnrichedMarkdown as parseMarkdown,
+} from "./parseEnrichedMarkdown.test-support";
 
 describe("HTML in native Markdown", () => {
   it.each([
@@ -75,6 +78,24 @@ describe("HTML in native Markdown", () => {
     expect(result).toContain('```html\n<img src="literal.png">\n```');
     expect(result).toContain('`<img src="inline.png">`');
   });
+
+  it.each([
+    [
+      "Cache holds 10<sup>6</sup> entries and the formula is H<sub>2</sub>O.",
+      "Cache holds 10⁶ entries and the formula is H₂O.",
+    ],
+    ["<p>10<sup>-3</sup> and x<SUB>12</SUB></p>", "10⁻³ and x₁₂"],
+    ["[10<sup>6</sup> rows](https://example.com)", "10⁶ rows"],
+    ["Note<sup>a</sup> and `10<sup>6</sup>`", "Notea and 10<sup>6</sup>"],
+  ])(
+    "keeps raised and lowered numbers apart from their neighbors in %j",
+    async (markdown, text) => {
+      const native = markdownForNativeRendering(markdown, ENRICHED_INLINE_FILE_LINK_REGEX);
+      const collect = (node: EnrichedMarkdownAstNode): string =>
+        (node.content ?? "") + (node.children ?? []).map(collect).join("");
+      expect(collect(await parseMarkdown(native)).trim()).toBe(text);
+    },
+  );
 
   it("keeps <br> line breaks in a table cell without breaking the row", () => {
     const markdown =

@@ -17,6 +17,7 @@ import {
 } from "@t3tools/shared/markdownNativeAutolinks";
 import { isWindowsAbsolutePath, isWindowsDrivePath } from "@t3tools/shared/path";
 import { mathKind, mayContainMath, parseMarkdownWithMath } from "@t3tools/shared/markdownMath";
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { hasRightToLeftLetter, textDirection } from "@t3tools/shared/textDirection";
 
 const parser = unified().use(remarkParse).use(remarkGfm).use(remarkKeepWindowsProsePaths);
@@ -172,6 +173,14 @@ function anchorMarkdown(tags: readonly string[]): AnchorState {
 }
 
 const RUBY_TAG = /^<\/?(?:ruby|rt|rp)[\s/>]/i;
+const SCRIPT_OPEN_TAG = /^<(su[bp])(?:\s[^>]*)?>$/i;
+
+/** The native renderer drops <sup> and <sub>, so 10<sup>6</sup> keeps its 6 raised as 10⁶. */
+function scriptedText(open: string | undefined, close: string | undefined, text: string): string {
+  const tag = open && SCRIPT_OPEN_TAG.exec(open)?.[1];
+  if (!tag || !close || !new RegExp(`^</${tag}\\s*>$`, "i").test(close)) return text;
+  return scriptNumber(tag, text) ?? text;
+}
 
 /**
  * Brackets each `<rt>` reading of a `<ruby>` that has no `<rp>` fallback, so the reading stays
@@ -323,8 +332,10 @@ export function markdownHtmlContent(
     if (part) result.push(part);
   };
   let end = 0;
+  let previousTag: string | undefined;
   for (const match of tags) {
-    const text = content.slice(end, match.index);
+    const text = scriptedText(previousTag, match[0], content.slice(end, match.index));
+    previousTag = match[0];
     append(anchors.open > 0 ? labelOutput(escapeLinkLabel(text), anchors) : text);
     let replacement = htmlTagMarkdown(match[0], anchors, ruby, options);
     if (replacement === ")" && RUBY_TAG.test(match[0]))
@@ -437,16 +448,24 @@ export function markdownWithHtml(markdown: string): string {
     const ruby = phrasing
       ? rubyMarkdown(siblingTags.filter((tag) => RUBY_TAG.test(tag)))
       : undefined;
-    for (const child of children) {
+    for (const [index, child] of children.entries()) {
       const start = child.position?.start.offset;
       const end = child.position?.end.offset;
       const linkLabel = inLink || (anchors?.open ?? 0) > 0;
       if (child.type === "text") {
-        if (linkLabel && start !== undefined && end !== undefined) {
-          const escaped = escapeLinkLabel(source.slice(start, end));
-          const content = anchors?.open ? labelOutput(escaped, anchors) : escaped;
-          if (content !== source.slice(start, end)) edits.push({ start, end, content });
+        if (start === undefined || end === undefined) continue;
+        const raw = source.slice(start, end);
+        const [before, after] = [children[index - 1], children[index + 1]];
+        let content = scriptedText(
+          before?.type === "html" ? before.value : undefined,
+          after?.type === "html" ? after.value : undefined,
+          raw,
+        );
+        if (linkLabel) {
+          content = escapeLinkLabel(content);
+          if (anchors?.open) content = labelOutput(content, anchors);
         }
+        if (content !== raw) edits.push({ start, end, content });
         continue;
       }
       if (child.type !== "html") {
