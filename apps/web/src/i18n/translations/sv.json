@@ -23735,5 +23735,7 @@
         "other": ["för ", ["count"], " d sedan"]
       }
     ]
-  ]
+  ],
+  "945d51eefb352167": "En gäst har skickat ett meddelande till tråden. Läs det innan du snoozar tråden.",
+  "1e7db752035af50b": "Tråden håller fortfarande på att starta en omgång. Försök igen när den körs."
 }
