@@ -109,7 +109,10 @@ function diagnosticStart(before: string, after: string) {
     if (rooted && (after.startsWith(" on line ") || /[\\/]/u.test(before.slice(at + 4)))) {
       return rooted.index + rooted[0].length;
     }
-    if (at >= 0) return at + 4;
+    // `at my at work dir/a.jq, line 3` keeps a folder holding " at ", and the tail after the
+    // last one stays an alternative for when that is not a file.
+    const first = after.startsWith(",") ? before.indexOf(" at ") : -1;
+    if (at >= 0) return (first >= 0 ? first : at) + 4;
   }
   if (after.startsWith(" # ")) return before.indexOf(" ") + 1;
   return ROW_PREFIX.exec(before)?.[0].length ?? LABEL.exec(before)?.[0].length ?? 0;
