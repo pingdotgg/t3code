@@ -1090,7 +1090,12 @@ it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", ()
       yield* eventSink.write({
         events: [
           yield* makeThreadCreatedEvent({ idAllocator, threadId: firstThreadId, now }),
-          yield* makeThreadCreatedEvent({ idAllocator, threadId: secondThreadId, now }),
+          yield* makeThreadCreatedEvent({
+            idAllocator,
+            threadId: secondThreadId,
+            delegatedBy: firstThreadId,
+            now,
+          }),
         ],
       });
       const firstFiber = yield* manager
@@ -1119,6 +1124,9 @@ it.effect("ProviderSessionManagerV2 opens independent sessions concurrently", ()
         Fiber.join(secondFiber),
       ]);
       assert.notStrictEqual(firstRuntime, secondRuntime);
+      const sessions = yield* McpProviderSessions.McpProviderSessions;
+      assert.isNull((yield* sessions.read(firstThreadId))?.lineage?.parentThreadId);
+      assert.equal((yield* sessions.read(secondThreadId))?.lineage?.parentThreadId, firstThreadId);
       assert.equal((yield* Ref.get(state)).openCount, 2);
     });
 

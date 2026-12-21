@@ -1,3 +1,4 @@
+import { withoutThreadEnvironment } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import {
   ANTIGRAVITY_DEFAULT_MODEL,
@@ -769,7 +770,7 @@ export const AntigravityDriver: ProviderDriver<
         runtimeInput.cwd,
         threadEnvironment === undefined
           ? processEnvironment
-          : { ...processEnvironment, ...threadEnvironment },
+          : { ...withoutThreadEnvironment(processEnvironment), ...threadEnvironment },
         profileMcpLogFile,
       );
       const { makeAntigravityAcpRuntime } = yield* loadAcpSupport;

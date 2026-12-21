@@ -2173,7 +2173,7 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
           path.join(cwd, ".claude/settings.json"),
           '{"env":{"CLAUDE_CODE_ENABLE_CFC":"1"}}',
         );
-        const sharedEnv = { PATH: "/usr/bin" };
+        const sharedEnv = { PATH: "/usr/bin", T3CODE_PARENT_THREAD_ID: "stale" };
         const opened = (opts?: {
           readonly environment?: NodeJS.ProcessEnv;
           readonly launchArgs?: string;
@@ -2216,9 +2216,12 @@ describe("ClaudeAdapter approvals, permissions, settings restrictions & plan mod
         );
         assert.deepStrictEqual((yield* opened()).env, {
           PATH: "/usr/bin",
+          T3CODE_THREAD_ID: "thread-claude-test",
+          T3CODE_ROOT_THREAD_ID: "thread-claude-test",
+          T3CODE_SIDE_CHAT: "0",
           CLAUDE_CODE_ENABLE_CFC: "1",
         });
-        assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin" });
+        assert.deepStrictEqual(sharedEnv, { PATH: "/usr/bin", T3CODE_PARENT_THREAD_ID: "stale" });
 
         const reading = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();

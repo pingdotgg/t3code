@@ -10,6 +10,7 @@ import {
   ModelSelection,
   NodeId,
   OrchestrationV2AppThread,
+  type OrchestrationV2AppThreadLineage,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
   OrchestrationV2PendingBackgroundTask,
@@ -86,6 +87,28 @@ export const ProviderAdapterRuntimePolicy = Schema.Struct({
   environment: Schema.optional(Schema.Record(Schema.String, Schema.Redacted(Schema.String))),
 });
 export type ProviderAdapterRuntimePolicy = typeof ProviderAdapterRuntimePolicy.Type;
+
+export function isThreadEnvironmentKey(name: string) {
+  return /^T3CODE_(?:THREAD_ID|PARENT_THREAD_ID|ROOT_THREAD_ID|SIDE_CHAT)$/i.test(name);
+}
+
+export function withoutThreadEnvironment<T>(environment: Readonly<Record<string, T>>) {
+  return Object.fromEntries(
+    Object.entries(environment).filter(([name]) => !isThreadEnvironmentKey(name)),
+  );
+}
+
+export function threadEnvironment(
+  threadId: string,
+  lineage?: OrchestrationV2AppThreadLineage,
+): Record<string, string> {
+  return {
+    T3CODE_THREAD_ID: threadId,
+    ...(lineage?.parentThreadId == null ? {} : { T3CODE_PARENT_THREAD_ID: lineage.parentThreadId }),
+    T3CODE_ROOT_THREAD_ID: lineage?.rootThreadId ?? threadId,
+    T3CODE_SIDE_CHAT: lineage?.sideChat ? "1" : "0",
+  };
+}
 
 /** The policy's workspace variables as plain values, for a process's environment. */
 export function runtimePolicyEnvironment(

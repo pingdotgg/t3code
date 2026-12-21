@@ -3,8 +3,12 @@ import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- an aborted executable probe must not wait for the child to exit a stalled mount.
 import * as NodeChildProcess from "node:child_process";
 
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { ProjectionStoreV2 } from "../orchestration-v2/ProjectionStore.ts";
 import { withTerminalLease } from "../workspace/workspaceLease.ts";
 import {
+  ThreadId,
+  type OrchestrationV2AppThreadLineage,
   DEFAULT_TERMINAL_ID,
   DEFAULT_MAX_TERMINAL_BUFFER_BYTES,
   retainTerminalSnapshotHistory,
@@ -2057,7 +2061,7 @@ function createTerminalSpawnEnv(
   runtimeUnsetEnv: ReadonlyArray<string>,
   platform: NodeJS.Platform,
   home: string,
-  threadId: string,
+  threadEnv: Record<string, string>,
   browserCommand: string | undefined,
 ): NodeJS.ProcessEnv {
   const envName = (key: string) => (platform === "win32" ? key.toUpperCase() : key);
@@ -2079,6 +2083,7 @@ function createTerminalSpawnEnv(
   spawnEnv.TERM_PROGRAM_VERSION = packageJson.version;
   if (runtimeEnv) {
     for (const [key, value] of Object.entries(runtimeEnv)) {
+      if (ProviderAdapter.isThreadEnvironmentKey(key)) continue;
       const existingKey =
         platform === "win32"
           ? Object.keys(spawnEnv).find((candidate) => candidate.toLowerCase() === key.toLowerCase())
@@ -2090,7 +2095,7 @@ function createTerminalSpawnEnv(
       );
     }
   }
-  spawnEnv[PortScanner.AGENT_THREAD_ENV] = threadId;
+  Object.assign(spawnEnv, threadEnv);
   // A BROWSER the user or provider set, even an empty one, wins over T3's browser,
   // and so does a provider instance that removes BROWSER.
   if (
@@ -2138,6 +2143,7 @@ function normalizedRuntimeEnv(
 }
 
 interface TerminalManagerOptions {
+  resolveLineage?: (threadId: string) => Effect.Effect<OrchestrationV2AppThreadLineage | undefined>;
   logsDir: string;
   historyLineLimit?: number;
   historyByteLimit?: number;
@@ -2292,7 +2298,13 @@ export const make = Effect.fn("TerminalManager.make")(function* (
       ),
     ),
   );
+  const projections = yield* ProjectionStoreV2;
   return yield* makeWithOptions({
+    resolveLineage: (threadId) =>
+      projections.findThread(ThreadId.make(threadId)).pipe(
+        Effect.map((thread) => thread?.lineage),
+        Effect.orElseSucceed(() => undefined),
+      ),
     logsDir: terminalLogsDir,
     ptyAdapter,
     processTable: nativeTelemetry.processTable.pipe(
@@ -3655,13 +3667,14 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               withShellPreparationTimeout,
             );
+            const lineage = yield* options.resolveLineage?.(session.threadId) ?? Effect.undefined;
             const terminalEnv = createTerminalSpawnEnv(
               baseEnv,
               session.runtimeEnv,
               session.runtimeUnsetEnv,
               platform,
               yield* HostProcess.HomeDirectory,
-              session.threadId,
+              ProviderAdapter.threadEnvironment(session.threadId, lineage),
               options.browserCommand,
             );
             // Append managed install directories so agent commands resolve without shadowing user/system tools.

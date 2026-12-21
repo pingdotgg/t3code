@@ -1,3 +1,4 @@
+import { withoutThreadEnvironment } from "@t3tools/provider-core/server/ProviderAdapter";
 import { extractClaudeSubagentUpdate, isClaudeProvisionalSubagentTool } from "./claudeAcp.ts";
 import {
   normalizeDevinSessionUpdate,
@@ -167,7 +168,10 @@ function makeAcpRegistryRuntime(
               ? resolved.spawn
               : {
                   ...resolved.spawn,
-                  env: { ...resolved.spawn.env, ...processEnvironment },
+                  env: {
+                    ...withoutThreadEnvironment(resolved.spawn.env ?? {}),
+                    ...processEnvironment,
+                  },
                 },
           ...(options.settings.authMethodId ? { authMethodId: options.settings.authMethodId } : {}),
           customModels: readCustomModelEntries(options.settings.customModels).map(

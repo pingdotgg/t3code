@@ -286,7 +286,9 @@ function normalizeThreadRequest(frame: unknown, ignoredConfigKeys: ReadonlySet<s
       ([key]) =>
         key !== "mcp_servers" &&
         !key.startsWith("mcp_servers.") &&
-        key !== "shell_environment_policy.set.T3CODE_THREAD_ID",
+        !/^shell_environment_policy\.set\.T3CODE_(?:THREAD_ID|PARENT_THREAD_ID|ROOT_THREAD_ID|SIDE_CHAT)$/.test(
+          key,
+        ),
     ),
   );
   for (const key of ignoredConfigKeys) delete owned[key];

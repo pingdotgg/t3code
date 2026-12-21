@@ -1755,7 +1755,19 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
   it.effect("adds session MCP servers, stdio thread ids, user MCP servers and skill switches", () =>
     Effect.gen(function* () {
       const scenario = "launch-mcp-servers";
+      const threadEnv = {
+        T3CODE_THREAD_ID: `thread-${scenario}`,
+        T3CODE_PARENT_THREAD_ID: "parent",
+        T3CODE_ROOT_THREAD_ID: "root",
+        T3CODE_SIDE_CHAT: "1",
+      };
       yield* (yield* McpProviderSessions.McpProviderSessions).set({
+        lineage: {
+          parentThreadId: ThreadId.make("parent"),
+          rootThreadId: ThreadId.make("root"),
+          relationshipToParent: "fork",
+          sideChat: true,
+        },
         environmentId: EnvironmentId.make("environment-codex-mcp"),
         threadId: ThreadId.make(`thread-${scenario}`),
         providerSessionId: `provider-session-${scenario}`,
@@ -1834,18 +1846,20 @@ describe("CodexAdapter model, approvals, MCP & steering", () => {
       const startParams = controller.requests().find((request) => request.method === "thread/start")
         ?.params as { readonly config?: Record<string, unknown> };
       const config = startParams?.config ?? {};
-      assert.equal(config[T3_THREAD_ENV_KEY], `thread-${scenario}`);
-      assert.equal(config["mcp_servers.envprobe.env.T3CODE_THREAD_ID"], `thread-${scenario}`);
+      for (const [key, value] of Object.entries(threadEnv)) {
+        assert.equal(config[`shell_environment_policy.set.${key}`], value);
+        assert.equal(config[`mcp_servers.envprobe.env.${key}`], value);
+      }
       assert.equal(config["mcp_servers.envprobe.env.T3CODE_MCP_SERVER"], "1");
       assert.deepEqual(config["mcp_servers.shared"], {
         command: "node",
         args: ["shared.js"],
-        env: { SOURCE: "pilot", T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
+        env: { SOURCE: "pilot", ...threadEnv, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.managed"], {
         command: "node",
         args: [],
-        env: { T3CODE_THREAD_ID: `thread-${scenario}`, T3CODE_MCP_SERVER: "1" },
+        env: { ...threadEnv, T3CODE_MCP_SERVER: "1" },
       });
       assert.deepEqual(config["mcp_servers.switched"], {
         url: "https://example.com/mcp",

@@ -15726,8 +15726,12 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
               {
-                ...adapterOptions.environment,
+                ...ProviderAdapter.withoutThreadEnvironment(adapterOptions.environment),
                 ...ProviderAdapter.runtimePolicyEnvironment(turnInput.runtimePolicy),
+                ...ProviderAdapter.threadEnvironment(
+                  turnInput.threadId,
+                  turnInput.appThread.lineage,
+                ),
               },
               turnInput.appThread,
               turnInput.appThread.lineage.relationshipToParent === "subagent"

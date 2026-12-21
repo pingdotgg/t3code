@@ -872,10 +872,11 @@ export const layerWithOptions = (
             if (Option.getOrElse(backgroundWait, () => false)) {
               capabilities.add("background-wait");
             }
-            const subagent = yield* projectionStore.getThread(threadId).pipe(
-              Effect.map((thread) => thread.lineage.relationshipToParent === "subagent"),
-              Effect.orElseSucceed(() => false),
+            const lineage = yield* projectionStore.getThread(threadId).pipe(
+              Effect.map((thread) => thread.lineage),
+              Effect.orElseSucceed(() => undefined),
             );
+            const subagent = lineage?.relationshipToParent === "subagent";
             const existing = yield* mcpSessions.read(threadId);
             if (existing !== undefined) {
               // Reserve before async validation so release cannot revoke between validation and reservation.
@@ -910,6 +911,7 @@ export const layerWithOptions = (
                 yield* Effect.gen(function* () {
                   yield* mcpSessions.set({
                     ...existing,
+                    lineage,
                     mcpProject,
                     ...gatewaySignInRequiredFor(threadId),
                     tools: yield* routeThroughGateway(
@@ -949,6 +951,7 @@ export const layerWithOptions = (
             });
             yield* mcpSessions.set({
               ...credential.config,
+              lineage,
               subagent,
               mcpProject,
               ...gatewaySignInRequiredFor(threadId),

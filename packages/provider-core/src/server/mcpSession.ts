@@ -1,5 +1,6 @@
 import type {
   EnvironmentId,
+  OrchestrationV2AppThreadLineage,
   ProjectId,
   ProviderInstanceId,
   ResolvedMcpServer,
@@ -58,6 +59,7 @@ export const EMPTY_MCP_PROVIDER_SESSION_TOOLS: McpProviderSessionTools = {
 export interface McpProviderSessionConfig {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
+  readonly lineage?: OrchestrationV2AppThreadLineage | undefined;
   readonly subagent?: boolean;
   readonly providerSessionId: string;
   readonly providerInstanceId: ProviderInstanceId;

@@ -1874,6 +1874,10 @@ function codexThreadRuntimeParams(input: {
   readonly config: Readonly<Record<string, Schema.Json>>;
 } {
   const { mcpSession } = input;
+  const threadEnv =
+    input.threadId === null
+      ? null
+      : ProviderAdapter.threadEnvironment(input.threadId, mcpSession?.lineage);
   const t3Server =
     mcpSession === undefined
       ? undefined
@@ -1889,7 +1893,7 @@ function codexThreadRuntimeParams(input: {
       : {
           // Override only T3's servers so launch-argument MCP servers survive;
           // the user's servers go in the same way, one key each.
-          ...codexUserMcpServers(tools.servers, input.threadId),
+          ...codexUserMcpServers(tools.servers, threadEnv),
           [`mcp_servers.${CODEX_T3_MCP_SERVER}`]: {
             ...t3Server,
             disabled_tools: CODEX_DIRECT_ONLY_T3_TOOLS,
@@ -1920,16 +1924,16 @@ function codexThreadRuntimeParams(input: {
         ? {}
         : { model_reasoning_effort: input.reasoningEffort }),
       // One app-server serves many threads, so the id goes in per-thread shell config, not its env.
-      ...(input.threadId === null
+      ...(threadEnv === null
         ? {}
         : {
-            [`shell_environment_policy.set.${PortScanner.AGENT_THREAD_ENV}`]: input.threadId,
             // The workspace's own variables, such as the GitHub login for its repository. Protocol
             // logging redacts keys that end in a secret's name, as `GH_TOKEN` does.
             ...Object.fromEntries(
-              Object.entries(ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy)).map(
-                ([name, value]) => [`shell_environment_policy.set.${name}`, value],
-              ),
+              Object.entries({
+                ...ProviderAdapter.runtimePolicyEnvironment(input.runtimePolicy),
+                ...threadEnv,
+              }).map(([name, value]) => [`shell_environment_policy.set.${name}`, value]),
             ),
             // Codex starts the user's stdio MCP servers per thread, outside the shell policy.
             ...Object.fromEntries(
@@ -1937,7 +1941,10 @@ function codexThreadRuntimeParams(input: {
                 // Codex can apply overlapping parent and child overrides in either order.
                 .filter((name) => !Object.hasOwn(mcpServerConfig, `mcp_servers.${name}`))
                 .flatMap((name) => [
-                  [`mcp_servers.${name}.env.${PortScanner.AGENT_THREAD_ENV}`, input.threadId],
+                  ...Object.entries(threadEnv).map(([key, value]) => [
+                    `mcp_servers.${name}.env.${key}`,
+                    value,
+                  ]),
                   // Codex gives each one a process group of its own; this tells its ports apart.
                   [`mcp_servers.${name}.env.${PortScanner.AGENT_MCP_SERVER_ENV}`, "1"],
                 ]),
@@ -1971,7 +1978,7 @@ function codexThreadRuntimeParams(input: {
 /** The user's MCP servers as `mcp_servers.<name>` keys, which leave other servers alone. */
 function codexUserMcpServers(
   servers: ReadonlyArray<ResolvedMcpServer>,
-  threadId: ThreadId | null,
+  threadEnv: Record<string, string> | null,
 ): Record<string, Schema.Json> {
   return Object.fromEntries(
     servers.map((server) => [
@@ -1981,11 +1988,13 @@ function codexUserMcpServers(
             command: server.transport.command,
             args: [...server.transport.args],
             env: {
-              ...mcpServerVariableRecord(server.transport.env),
-              ...(threadId === null
+              ...ProviderAdapter.withoutThreadEnvironment(
+                mcpServerVariableRecord(server.transport.env),
+              ),
+              ...(threadEnv === null
                 ? {}
                 : {
-                    [PortScanner.AGENT_THREAD_ENV]: threadId,
+                    ...threadEnv,
                     [PortScanner.AGENT_MCP_SERVER_ENV]: "1",
                   }),
             },
@@ -2242,7 +2251,7 @@ export const openCodexAppServerClient: (
   const portDiscovery = yield* PortScanner.PortDiscovery;
   const scope = yield* Scope.Scope;
   const environment = {
-    ...codexAppServerEnvironment(input.environment),
+    ...ProviderAdapter.withoutThreadEnvironment(codexAppServerEnvironment(input.environment)),
     ...(input.settings.homePath ? { CODEX_HOME: input.settings.homePath } : {}),
   };
   const binaryPath = input.settings.binaryPath || "codex";
@@ -2256,6 +2265,7 @@ export const openCodexAppServerClient: (
     command: binaryPath,
     args,
     env: environment,
+    extendEnv: false,
     threadId: input.threadId,
   }).pipe(Effect.provideService(AgentScope, agentScope));
   // Finalizers run in reverse order: reap detached work after terminating the app-server.

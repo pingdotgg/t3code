@@ -1,3 +1,4 @@
+import { withoutThreadEnvironment } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveSelfInvocation, type SelfInvocation } from "@t3tools/shared/nodeRuntime";
 import { type ModelSelection, ProviderDriverKind } from "@t3tools/contracts";
@@ -508,7 +509,7 @@ function makeKiroAcpAdapterFlavor(options: KiroAdapterOptions): AcpAdapterFlavor
       return makeKiroAcpRuntime({
         ...runtimeInput,
         settings: options.settings,
-        environment: { ...options.environment, ...processEnvironment },
+        environment: { ...withoutThreadEnvironment(options.environment), ...processEnvironment },
       });
     });
   const stripSteeringNote = makeKiroSteeringNoteFilter();

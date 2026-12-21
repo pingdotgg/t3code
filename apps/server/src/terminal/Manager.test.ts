@@ -252,6 +252,7 @@ interface CreateManagerOptions {
   maxRetainedInactiveSessions?: number;
   historyByteLimit?: number;
   ptyAdapter?: FakePtyAdapter;
+  resolveLineage?: Parameters<typeof TerminalManager.makeWithOptions>[0]["resolveLineage"];
   resolveProviderInstanceEnvironment?: Parameters<
     typeof TerminalManager.makeWithOptions
   >[0]["resolveProviderInstanceEnvironment"];
@@ -286,6 +287,7 @@ const createManager = (
       const manager = yield* TerminalManager.makeWithOptions({
         logsDir,
         historyLineLimit,
+        ...(options.resolveLineage && { resolveLineage: options.resolveLineage }),
         ptyAdapter,
         ...(options.historyByteLimit !== undefined
           ? { historyByteLimit: options.historyByteLimit }
@@ -2244,10 +2246,20 @@ it.layer(
   it.effect("filters app runtime env variables from terminal sessions", () =>
     Effect.gen(function* () {
       const { manager, ptyAdapter } = yield* createManager(5, {
+        resolveLineage: (id) =>
+          id === "fork"
+            ? Effect.succeed({
+                parentThreadId: ThreadId.make("side"),
+                rootThreadId: ThreadId.make("root"),
+                relationshipToParent: "fork",
+                sideChatContextThreadId: ThreadId.make("root"),
+              })
+            : Effect.undefined,
         env: {
           PORT: "5173",
           T3CODE_PORT: "3773",
           T3CODE_THREAD_ID: "server-thread",
+          T3CODE_PARENT_THREAD_ID: "stale",
           VITE_DEV_SERVER_URL: "http://localhost:5173",
           TEST_TERMINAL_KEEP: "keep-me",
           TMUX: "/tmp/tmux-1000/default,1234,0",
@@ -2256,11 +2268,12 @@ it.layer(
           ZELLIJ_CONFIG_DIR: "/home/user/.config/zellij",
         },
       });
-      yield* manager.open(openInput());
+      yield* manager.open(openInput({ env: { T3CODE_PARENT_THREAD_ID: "stale" } }));
       yield* manager.open(
         openInput({
+          threadId: "fork",
           terminalId: "explicit",
-          env: { TMUX_PANE: "%9", T3CODE_THREAD_ID: "client-thread" },
+          env: { TMUX_PANE: "%9", T3CODE_THREAD_ID: "client-thread", T3CODE_SIDE_CHAT: "1" },
         }),
       );
       const spawnInput = ptyAdapter.spawnInputs[0];
@@ -2270,7 +2283,15 @@ it.layer(
       expect(spawnInput.env.PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_PORT).toBeUndefined();
       expect(spawnInput.env.T3CODE_THREAD_ID).toBe("thread-1");
-      expect(ptyAdapter.spawnInputs[1]?.env.T3CODE_THREAD_ID).toBe("thread-1");
+      expect(spawnInput.env.T3CODE_PARENT_THREAD_ID).toBeUndefined();
+      expect(spawnInput.env.T3CODE_ROOT_THREAD_ID).toBe("thread-1");
+      expect(spawnInput.env.T3CODE_SIDE_CHAT).toBe("0");
+      expect(ptyAdapter.spawnInputs[1]?.env).toMatchObject({
+        T3CODE_THREAD_ID: "fork",
+        T3CODE_PARENT_THREAD_ID: "side",
+        T3CODE_ROOT_THREAD_ID: "root",
+        T3CODE_SIDE_CHAT: "0",
+      });
       expect(spawnInput.env.VITE_DEV_SERVER_URL).toBeUndefined();
       expect(spawnInput.env.TEST_TERMINAL_KEEP).toBe("keep-me");
       expect(spawnInput.env.TMUX).toBeUndefined();
