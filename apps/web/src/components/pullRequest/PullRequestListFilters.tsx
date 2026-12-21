@@ -27,6 +27,7 @@ import {
 import { msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { type ElementType, useState } from "react";
 
+import { textDirection } from "~/textDirection";
 import { getSourceControlPresentationForKind } from "~/sourceControlPresentation";
 import { useDebouncedValue } from "~/state/queries";
 import { type EnvironmentQueryTarget, usePullRequestFilterOptions } from "~/state/pullRequests";
@@ -115,9 +116,13 @@ export function PullRequestSearchInput({
   label: string;
   placeholder: string;
   onChange: (value: string) => void;
-  onSubmit: (value: string) => void;
+  /** Returns true when it acted on the value instead of searching it, which empties the field. */
+  onSubmit: (value: string) => boolean | void;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const submit = (next: string) => {
+    if (onSubmit(next) === true) setDraft("");
+  };
   return (
     <InputGroup className="min-w-0 flex-1 **:[input]:h-9 sm:**:[input]:h-8">
       <InputGroupAddon>
@@ -134,12 +139,12 @@ export function PullRequestSearchInput({
           setDraft(event.currentTarget.value);
           onChange(event.currentTarget.value);
           if ((event.nativeEvent as InputEvent).inputType === "insertFromPaste") {
-            onSubmit(event.currentTarget.value);
+            submit(event.currentTarget.value);
           }
         }}
         onKeyDown={(event) => {
           const composing = event.nativeEvent.isComposing || event.keyCode === 229;
-          if (event.key === "Enter" && !composing) onSubmit(event.currentTarget.value);
+          if (event.key === "Enter" && !composing) submit(event.currentTarget.value);
           if (event.key !== "Escape" || event.defaultPrevented) return;
           if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
           if (!composing && !event.currentTarget.value) return;
@@ -489,7 +494,9 @@ function PullRequestLabelChoices({
                   className="size-2.5 shrink-0 rounded-full bg-muted-foreground"
                   {...(dot ? { style: { backgroundColor: dot } } : {})}
                 />
-                <span className="min-w-0 flex-1 truncate">{option.name}</span>
+                <span className="min-w-0 flex-1 truncate" dir={textDirection(option.name)}>
+                  {option.name}
+                </span>
                 {option.count > 0 ? (
                   <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
                     {option.count}
@@ -601,11 +608,12 @@ export function PullRequestFiltersMenu({
   const gt = useGT();
   const resolve = useMessages();
   const selectedLabels = (filters.labels ?? []).flatMap((group) => group);
+  const showsServerFilter = serverOptions.length > 2;
   const filterCount = [
     state !== "open",
     involvement !== "all",
     host,
-    server,
+    showsServerFilter && server,
     projectId,
     filters.draft,
     filters.review,
@@ -717,7 +725,7 @@ export function PullRequestFiltersMenu({
             />
           </>
         ) : null}
-        {serverOptions.length > 2 ? (
+        {showsServerFilter ? (
           <>
             <MenuSeparator />
             <PullRequestFilterRadioSubmenu

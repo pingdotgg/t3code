@@ -211,15 +211,6 @@ const makeHandler = Effect.gen(function* () {
       );
     };
 
-    // A handshake that fails is the provider's startup failure, which its adapter shows with a
-    // Sign in card (asking the gateway); a later call fails mid-turn, where only T3 can ask.
-    const handshake = body === undefined || isHandshake(body);
-    const signInRequired = Effect.sync(() => route.setSignInRequired(true)).pipe(
-      Effect.andThen(handshake ? Effect.void : notices.announce(scope.thread.threadId, name)),
-      Effect.as(
-        refuse(401, "mcp_sign_in_required", `Sign in to ${name} in T3 Code, then try again.`),
-      ),
-    );
     /**
      * Authorization as of now, checked right before anything goes upstream: the credential still
      * resolves to this session, the route is still current, and settings still allow it.
@@ -237,9 +228,28 @@ const makeHandler = Effect.gen(function* () {
     /** Runs `work` unless the route ends first; undefined when it did. */
     const whileRouted = <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.raceFirst(
-        work.pipe(Effect.map((value) => ({ value }))),
+        route.active.pipe(
+          Effect.flatMap((active) =>
+            active ? work.pipe(Effect.map((value) => ({ value }))) : Effect.undefined,
+          ),
+        ),
         route.ended.pipe(Effect.as(undefined)),
       );
+
+    const signInRequired = whileRouted(
+      Effect.gen(function* () {
+        route.setSignInRequired(true);
+        // Startup failures live in Settings. Only a failed call mid-turn needs a chat prompt.
+        if (body !== undefined && !isHandshake(body)) {
+          yield* notices.announce(scope.thread.threadId, name);
+        }
+        return refuse(
+          401,
+          "mcp_sign_in_required",
+          `Sign in to ${name} in T3 Code, then try again.`,
+        );
+      }),
+    ).pipe(Effect.map((result) => result?.value ?? revokedResponse));
 
     const token = yield* whileRouted(oauth.accessToken(upstream));
     if (token === undefined) return revokedResponse;
@@ -268,6 +278,7 @@ const makeHandler = Effect.gen(function* () {
       });
       return refuse(502, "mcp_upstream_redirect", `${name} answered with a redirect.`);
     }
+    if (!(yield* route.active)) return revokedResponse;
     const issued = response.headers[SESSION_HEADER];
     if (issued !== undefined && response.status < 300) route.claimSession(issued);
     if (response.status < 300) route.setSignInRequired(false);

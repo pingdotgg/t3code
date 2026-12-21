@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Names download files on the shared disk.
+// oxlint-disable effecttsgo/node-builtin-import -- Names download files on the shared disk.
 /** The manager owns the single debugger attachment; the relay shares it. */
 import {
   DesktopBrowserCommand,
@@ -78,7 +78,7 @@ const trackFrameSession = (
   },
   method: string,
   params: unknown,
-) => {
+): string | undefined => {
   if (method === "Target.attachedToTarget") {
     const { sessionId, targetInfo } = params as {
       readonly sessionId?: string;
@@ -86,18 +86,33 @@ const trackFrameSession = (
     };
     if (targetInfo?.type === "iframe" && targetInfo.targetId && sessionId) {
       tab.frameSessions.set(targetInfo.targetId, sessionId);
+      return sessionId;
     }
   } else if (method === "Target.detachedFromTarget") {
     const { sessionId } = params as { readonly sessionId?: string };
     for (const [frameId, frameSession] of tab.frameSessions) {
       if (frameSession === sessionId) tab.frameSessions.delete(frameId);
     }
-    if (sessionId === undefined) return;
+    if (sessionId === undefined) return undefined;
     const listeners = tab.frameDetachListeners.get(sessionId);
     tab.frameDetachListeners.delete(sessionId);
     for (const listener of listeners ?? []) listener();
   }
+  return undefined;
 };
+
+/**
+ * A worker has no frame to wait on, and target bookkeeping never waits on one. Playwright sets up
+ * every worker a page starts, and once a screenshot has taken Chromium's capture wake lock, each
+ * focus hold takes it again, so holding focus for these kept the display awake beside idle pages.
+ */
+const mayWaitOnFrame = (
+  frameSessions: ReadonlyMap<string, string>,
+  method: string,
+  sessionId: string | undefined,
+) =>
+  !method.startsWith("Target.") &&
+  (sessionId === undefined || [...frameSessions.values()].includes(sessionId));
 
 const watchFrameDetach =
   (tab: {
@@ -126,6 +141,7 @@ interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
+  navigation: number;
   screenshotTurn: object | null;
   /** Each keeps the guest painting while whoever queued it still waits, and focused while `held`. */
   readonly waitingScreenshots: Array<{
@@ -144,8 +160,14 @@ interface AttachedTab {
   /** The server's streamed viewer size, which the renderer gives the webview while it hides it. */
   viewerSize: { readonly width: number; readonly height: number } | null;
   focusUses: number;
-  /** Each pending command, by the extra session waiting on it; the main connection's have none. */
-  readonly focusPending: Map<object, string | undefined>;
+  /**
+   * Each pending command, by the extra session waiting on it (the main connection's have none)
+   * and the target session it was sent to.
+   */
+  readonly focusPending: Map<
+    object,
+    { readonly owner: string | undefined; readonly sessionId: string | undefined }
+  >;
   /** Screenshots Chromium was sent and has not answered; each keeps its wake lock until then. */
   readonly capturing: Set<object>;
   /** Each wait on the guest's next frame, as whether it still waits; the guest is prodded until none do. */
@@ -307,6 +329,13 @@ export const make = Effect.gen(function* () {
       }
     });
 
+  // Cross-site frames run their own FocusController and need the emulation too. A frame can detach
+  // without answering, so its reply must not gate the relay; its session keeps the order anyway.
+  const emulateFrameFocus = (tab: AttachedTab, sessionId: string, enabled: boolean) =>
+    void tab.debuggee.debugger
+      .sendCommand("Emulation.setFocusEmulationEnabled", { enabled }, sessionId)
+      .catch(() => undefined);
+
   /**
    * Chromium counts a focus-emulated guest as captured, so a guest the panel hides would
    * never throttle. Without it, a hidden guest paints no frames and focus() fires no focus
@@ -315,6 +344,7 @@ export const make = Effect.gen(function* () {
   const setFocusEmulation = (tab: AttachedTab, enabled: boolean) => {
     if (tab.focusEmulated === enabled) return;
     tab.focusEmulated = enabled;
+    for (const sessionId of tab.frameSessions.values()) emulateFrameFocus(tab, sessionId, enabled);
     // A guest that refuses it, or a debugger already gone, behaves as unfocused.
     const change: Promise<void> = tab.debuggee.debugger
       .sendCommand("Emulation.setFocusEmulationEnabled", { enabled })
@@ -448,9 +478,14 @@ export const make = Effect.gen(function* () {
   };
 
   /** A command may wait on the page's next frame, so the guest stays focused until it settles. */
-  const holdFocus = <A>(tab: AttachedTab, owner: string | undefined, work: () => Promise<A>) => {
+  const holdFocus = <A>(
+    tab: AttachedTab,
+    owner: string | undefined,
+    sessionId: string | undefined,
+    work: () => Promise<A>,
+  ) => {
     const pending = {};
-    tab.focusPending.set(pending, owner);
+    tab.focusPending.set(pending, { owner, sessionId });
     tab.focusUses += 1;
     setFocusEmulation(tab, true);
     releaseFocusWhenIdle(tab);
@@ -526,10 +561,18 @@ export const make = Effect.gen(function* () {
   const dropSessionHolds = (tab: AttachedTab, owner: string) => {
     leaveScreencast(tab, owner);
     for (const [pending, holder] of tab.focusPending) {
-      if (holder === owner) tab.focusPending.delete(pending);
+      if (holder.owner === owner) tab.focusPending.delete(pending);
     }
     releaseFocusWhenIdle(tab);
     syncPainting(tab);
+  };
+
+  /** Electron never answers a command sent to a target that went away, such as a removed iframe. */
+  const dropTargetHolds = (tab: AttachedTab, sessionId: string) => {
+    for (const [pending, holder] of tab.focusPending) {
+      if (holder.sessionId === sessionId) tab.focusPending.delete(pending);
+    }
+    releaseFocusWhenIdle(tab);
   };
 
   /**
@@ -574,12 +617,26 @@ export const make = Effect.gen(function* () {
       params: Record<string, unknown>,
       sessionId?: string,
       received?: () => void,
+      owner?: string,
     ) => {
-      // Asked again at each dispatch: an annotation can start while the input waits its turn.
-      const refuseAnnotated = () => {
+      const navigation = tab.navigation;
+      // A press can wait for host composition while the document or the requesting session
+      // changes. Its release still belongs to the delivered press, so only presses check the page.
+      const press = params["type"] === "mousePressed" || params["type"] === "touchStart";
+      const checkInput = () => {
         if (annotated(method)) throw new Error(ANNOTATING_MESSAGE);
+        if (
+          method.startsWith("Input.") &&
+          (tab.relay !== relay ||
+            (press && tab.navigation !== navigation) ||
+            (owner !== undefined && detachedOwners.has(owner)))
+        ) {
+          throw new Error(
+            "The preview changed before it took this input. Check the page before retrying.",
+          );
+        }
       };
-      refuseAnnotated();
+      checkInput();
       if (sessionId === undefined) {
         const blocked = tab.leave?.state === "blocked" ? tab.leave : null;
         if (blocked && method === "Page.handleJavaScriptDialog") {
@@ -610,7 +667,7 @@ export const make = Effect.gen(function* () {
             params,
             sessionId,
             routeMouse,
-            refuseAnnotated,
+            checkInput,
             routeKeys,
           ));
       if (method === "Network.clearBrowserCookies") await cookiesCleared?.();
@@ -654,7 +711,7 @@ export const make = Effect.gen(function* () {
             const sendUnlessStale = () =>
               stale()
                 ? Promise.reject(new Error("The page this screenshot was for has moved on."))
-                : send(method, params, sessionId, received);
+                : send(method, params, sessionId, received, owner);
             const run = () =>
               current === undefined || stale()
                 ? sendUnlessStale()
@@ -667,10 +724,12 @@ export const make = Effect.gen(function* () {
                 relay,
                 () => owner === undefined || !detachedOwners.has(owner),
                 (current, held) =>
-                  held ? holdFocus(tab, owner, () => forward(current)) : forward(current),
+                  held
+                    ? holdFocus(tab, owner, sessionId, () => forward(current))
+                    : forward(current),
               ).then((result) => flattenScreenshot(result, params))
             : method === "Page.startScreencast"
-              ? holdFocus(tab, owner, forward).then(
+              ? holdFocus(tab, owner, sessionId, forward).then(
                   (result) => {
                     if (stream) {
                       stream.pending -= 1;
@@ -699,7 +758,9 @@ export const make = Effect.gen(function* () {
                     throw cause;
                   },
                 )
-              : holdFocus(tab, owner, forward);
+              : mayWaitOnFrame(tab.frameSessions, method, sessionId)
+                ? holdFocus(tab, owner, sessionId, forward)
+                : forward();
         },
         sessionDetached: (owner) => {
           detachedOwners.add(owner);
@@ -817,6 +878,7 @@ export const make = Effect.gen(function* () {
       key,
       debuggee,
       relay: null,
+      navigation: 0,
       screenshotTurn: null,
       waitingScreenshots: [],
       downloadDirectory: null,
@@ -865,7 +927,14 @@ export const make = Effect.gen(function* () {
             return;
           }
         }
-        trackFrameSession(tab, method, params);
+        const attachedFrameSession = trackFrameSession(tab, method, params);
+        if (attachedFrameSession !== undefined && tab.focusEmulated) {
+          emulateFrameFocus(tab, attachedFrameSession, true);
+        }
+        if (method === "Target.detachedFromTarget") {
+          const detached = (params as { readonly sessionId?: unknown } | undefined)?.sessionId;
+          if (typeof detached === "string") dropTargetHolds(tab, detached);
+        }
         tab.relay?.event(method, params, sessionId);
       },
       leave: null,
@@ -876,7 +945,9 @@ export const make = Effect.gen(function* () {
           tab.leave.state = "blocked";
       },
       onNavigationStarted: (event) => {
-        if (!event.isMainFrame || tab.leave === null) return;
+        if (!event.isMainFrame) return;
+        if (!event.isSameDocument) tab.navigation++;
+        if (tab.leave === null) return;
         if (tab.leave.state === "blocked") {
           if (event.isSameDocument) return;
           tab.relay?.event("Page.javascriptDialogClosed", { result: true, userInput: "" }, "");
@@ -889,6 +960,8 @@ export const make = Effect.gen(function* () {
         // Before the next screenshot starts, so its own holds survive.
         tab.capturing.clear();
         dropFocusHolds(tab);
+        // A press taken after the navigation started still aimed at the document it replaced.
+        tab.navigation++;
         if (tab.screenshotTurn !== null) nextScreenshot(tab);
       },
       stopWaiting: null,

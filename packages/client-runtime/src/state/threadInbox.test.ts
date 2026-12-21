@@ -97,18 +97,19 @@ describe("createInboxReturnTracker", () => {
     expect(tracker.returnedAt(thread("a", false))).toBe(14_500);
   });
 
-  it.each([{ hasPendingApprovals: true }, { pinnedAt: "2026-06-01T00:00:01Z" }])(
-    "ends a grace immediately for attention or manual placement: %j",
-    (change) => {
-      const tracker = createInboxReturnTracker();
-      tracker.observe([thread("a", true)]);
-      tracker.observe([thread("a", false)]);
-      tracker.observe([{ ...thread("a", false), ...change }]);
-      expect(tracker.isWorking(thread("a", false))).toBe(false);
-      expect(tracker.returnedAt(thread("a", false))).toBe(10_000);
-      expect(vi.getTimerCount()).toBe(0);
-    },
-  );
+  it.each([
+    { hasPendingApprovals: true },
+    { runtime: thread("a", true).runtime, pendingGuestMessageCount: 1 },
+    { pinnedAt: "2026-06-01T00:00:01Z" },
+  ])("ends a grace immediately for attention or manual placement: %j", (change) => {
+    const tracker = createInboxReturnTracker();
+    tracker.observe([thread("a", true)]);
+    tracker.observe([thread("a", false)]);
+    tracker.observe([{ ...thread("a", false), ...change }]);
+    expect(tracker.isWorking(thread("a", false))).toBe(false);
+    expect(tracker.returnedAt(thread("a", false))).toBe(10_000);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it("keeps manual placement until the next return, even above a thread moved to the top", () => {
     const moved = {

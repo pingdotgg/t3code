@@ -2,7 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   resolveHandoffEndpoints,
-  resolveModelSwitchChange,
+  resolveModelSwitchLabel,
   type HandoffEndpoints,
 } from "@t3tools/client-runtime/handoff";
 import { resolveModelShortName } from "@t3tools/client-runtime/provider-clients";
@@ -13,7 +13,6 @@ import {
 } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   type EnvironmentId,
-  type ModelSelection,
   type OrchestrationV2ModelSwitch,
   type OrchestrationV2ProjectedTurnItem,
   type ProviderInstanceId,
@@ -31,6 +30,7 @@ import { serverEnvironment } from "../../state/server.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { Shimmer } from "../../ui/Shimmer.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { alert } from "../../ui/uikit.ts";
 import { ProviderIcon, ProviderInstanceIcon } from "../modelPicker/ProviderIcon.tsx";
@@ -56,6 +56,30 @@ function handoffEndpointsAtom(
   });
 }
 
+const DIVIDER_LABEL = { flexShrink: 1 } as const;
+
+/** A divider's label; while active it shimmers in medium weight, like apps/mobile's. */
+export function ContextDividerLabel(props: {
+  readonly label: string;
+  readonly color: string;
+  readonly active: boolean;
+}) {
+  const theme = useTheme();
+  if (!props.active) {
+    return (
+      <Text fontSize={12} color={props.color} numberOfLines={2} layout={DIVIDER_LABEL}>
+        {props.label}
+      </Text>
+    );
+  }
+  const copy = (color: string) => (
+    <Text fontSize={12} fontWeight="medium" color={color} numberOfLines={1} layout={DIVIDER_LABEL}>
+      {props.label}
+    </Text>
+  );
+  return <Shimmer active base={copy(theme.muted)} highlight={copy(theme.foreground)} />;
+}
+
 /** Shared horizontal rule divider with optional icon, label, and detail row. */
 export function ThreadContextDivider(props: {
   readonly label: string;
@@ -65,7 +89,7 @@ export function ThreadContextDivider(props: {
   readonly children?: ReactNode;
 }) {
   const theme = useTheme();
-  const color = props.failed ? theme.danger : props.active ? theme.working : theme.muted;
+  const color = props.failed ? theme.danger : theme.muted;
   return (
     <View
       layout={{
@@ -77,12 +101,12 @@ export function ThreadContextDivider(props: {
       }}
     >
       <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
-        {props.icon === undefined ? null : <Icon name={props.icon} size={12} color={color} />}
-        <Text fontSize={12} color={color} numberOfLines={2} layout={{ flexShrink: 1 }}>
-          {props.label}
-        </Text>
-        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.border }} />
+        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
+        {props.icon === undefined ? null : (
+          <Icon name={props.icon} size={12} color={theme.iconSubtle} />
+        )}
+        <ContextDividerLabel label={props.label} color={color} active={props.active === true} />
+        <View layout={{ flex: 1, height: 1 }} style={{ background: theme.separator }} />
       </View>
       {props.children === undefined ? null : (
         <View layout={{ alignItems: "center" }}>{props.children}</View>
@@ -159,30 +183,23 @@ export function ThreadMovedDivider(props: {
   );
 }
 
-/** A same-harness model or effort change. Shows only what changed. */
-export function ThreadModelSwitchDivider(props: {
+/** A same-harness model or effort change, under the message that made it. Shows only what changed. */
+export function ThreadModelSwitchNote(props: {
   readonly environmentId: EnvironmentId;
   readonly modelSwitch: OrchestrationV2ModelSwitch;
 }) {
+  const theme = useTheme();
   const providers = useAtomValue(serverEnvironment.providersValueAtom(props.environmentId)) ?? [];
-  const change = resolveModelSwitchChange(props.modelSwitch, providers);
-  if (change === null) return null;
-  const describe = (selection: ModelSelection, effort: string | undefined) => {
-    const provider = providers.find((candidate) => candidate.instanceId === selection.instanceId);
-    const model = provider?.models.find((candidate) => candidate.slug === selection.model);
-    const modelName =
-      (model ? resolveModelShortName(model, provider?.driver) : undefined) ??
-      model?.name ??
-      selection.model;
-    return [change.modelChanged ? modelName : null, effort].filter(Boolean).join(" ");
-  };
-  const { from, to } = props.modelSwitch;
+  const label = resolveModelSwitchLabel(props.modelSwitch, providers);
+  if (label === null) return null;
   return (
-    <ThreadContextDivider
-      label={`${describe(from, change.effort?.from)} → ${describe(to, change.effort?.to)}`}
-    />
+    <Text fontSize={12} color={theme.muted} textAlign="end" layout={MODEL_SWITCH_NOTE_LAYOUT}>
+      {label}
+    </Text>
   );
 }
+
+const MODEL_SWITCH_NOTE_LAYOUT = { marginRight: 2 } as const;
 
 /** A context handoff row in the feed, showing the models handed off between. */
 export function ThreadHandoffRow(props: {
