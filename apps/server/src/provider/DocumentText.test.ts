@@ -741,6 +741,24 @@ describe("DocumentText", () => {
             String.raw`{Angle }{\f5\u-3999\'3f}{ = 5}{\f1\u-3919\'b1}{2 \u-3999\'3f}{\f1\u-3968\'3f}{\f6\u-3999\'3f}{\f7\u-3999\'3f}\par }`,
           "Angle \u03b1 = 5\u00b12 \uf061\uf080\uf061\uf061",
         ],
+        [
+          "list-bullets",
+          String.raw`{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}{\f3\fcharset2 Symbol;}{\f10\fnil\fcharset2 Wingdings;}{\f11\fcharset0 Courier New;}{\f12\fcharset2\cpg1252 Symbol;}{\f13\fcharset2\fcharset0 Symbol;}{\f14\fcharset2{\*\fontfile\fcharset0 sym.ttf}Symbol;}{\f15\fcharset204\fcharset2 Symbol;}}` +
+            String.raw`{\listtext\pard\plain \rtlch\af3 \ltrch\dbch\af3 \u61623\'3f\tab}one\par` +
+            String.raw`{\listtext\pard\plain \u61607\'3f\tab}two\par` +
+            String.raw`{\listtext\pard\plain \f10 \u-3929\'3f\tab}three\par` +
+            String.raw`{\listtext\pard\plain \f3\loch\af3\hich\f3 \'b7\tab}four\par` +
+            String.raw`{\listtext\pard\plain \f10\loch\af10\hich\f10 \'a7\tab}five\par` +
+            String.raw`{\pntext\f3\'B7\tab}{\*\pn\pnlvlblt\pnf3\pnindent0{\pntxtb\'B7}}six\par` +
+            String.raw`{\pntext\f0 1.\tab}seven\par` +
+            String.raw`{\listtext\pard\plain \f11 o\tab}eight\par` +
+            String.raw`{\listtext\pard\plain \f12 \'b7\tab}nine\par` +
+            String.raw`{\listtext\pard\plain \f13 \'b7\tab}ten\par` +
+            String.raw`{\listtext\pard\plain \f14 \'b7\tab}{\listtext\pard\plain\v \f3 \'b7\tab}eleven\par` +
+            String.raw`{\listtext\pard\plain \f3 \u-3913\'b7\tab}twelve\par ` +
+            String.raw`body \u61623\'3f {\f3 \'b7} {\f15 \'cf\'f0\'e8\'e2\'e5\'f2}}`,
+          "\u2022\tone\n\u25aa\ttwo\n\u25aa\tthree\n\u2022\tfour\n\u25aa\tfive\n\u2022\tsix\n1.\tseven\no\teight\n\u00b7\tnine\n\u00b7\tten\n\u2022\televen\n\u2022\ttwelve\nbody \uf0b7 \u00b7 Привет",
+        ],
       ] as const;
 
       for (const [name, source, expected] of cases) {
@@ -759,6 +777,11 @@ describe("DocumentText", () => {
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
           NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12 \uf061\uf061");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
+        if (name === "list-bullets") {
+          const stale = path + "-v15.txt";
+          NodeFS.writeFileSync(stale, "\uf0b7\tone\n\u00a7\tfive");
           expect(attachmentStoragePaths(path)).toContain(stale);
         }
         // Text cached before drop-down choices were kept is extracted again.

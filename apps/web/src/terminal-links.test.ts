@@ -2630,6 +2630,20 @@ describe("extractTerminalLinks", () => {
       )[0]?.inner,
     ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
   });
+  it("links spaced Ruby backtrace frame paths", () => {
+    expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in 'foo'")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/app.rb:3",
+      start: 6,
+      end: 21,
+    });
+    expect(extractTerminalLinks("\tfrom my dir/app.rb:3:in `foo'")[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/app.rb:3",
+      start: 6,
+      end: 21,
+    });
+  });
   it("links spaced Typst and Gleam box-arrow locations", () => {
     expect(extractTerminalLinks("  ┌─ my dir/doc.typ:3:5")[0]).toMatchObject({
       kind: "path",

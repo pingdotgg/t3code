@@ -1,5 +1,9 @@
 import { useAtomValue } from "@effect/atom-react";
-import { type SavedViewIdentity, savedViewNameError } from "@t3tools/client-runtime/saved-views";
+import {
+  type SavedViewIdentity,
+  savedViewNameError,
+  savedViewSelection,
+} from "@t3tools/client-runtime/saved-views";
 import { msg, select } from "gt-i18n";
 import { useState } from "react";
 
@@ -43,10 +47,10 @@ export function SavedViewsChip<Scope extends object>(props: {
   const m = useMessages();
   const views = viewsOf(useAtomValue(preferencesAtom), props.list) as ReadonlyArray<View>;
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selectedView =
-    views.find((view) => view.id === selectedId) ??
-    views.find((view) => props.matches(view, props.scope));
-  const modified = selectedView !== undefined && !props.matches(selectedView, props.scope);
+  const { view: selectedView, modified } = savedViewSelection(views, selectedId, (view) =>
+    props.matches(view, props.scope),
+  );
+  if ((selectedView?.id ?? null) !== selectedId) setSelectedId(selectedView?.id ?? null);
   // apps/mobile's text prompt; an invalid name explains itself in an alert.
   const editName = async (view?: View) => {
     const list = props.list;
