@@ -3627,9 +3627,10 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
-  // Only \cell emits a column separator inside a table.
+  // Only \cell and \row split a table, so encoded tabs and line breaks in a cell become spaces.
   const textCharacter = (code: number) => {
-    const char = state.inTable && code === 9 ? " " : String.fromCharCode(code);
+    const char =
+      state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
     return state.script ? scriptNumber(char, state.script) : char;
   };
   function* emitByte(byte: number): Generator<string, void> {
