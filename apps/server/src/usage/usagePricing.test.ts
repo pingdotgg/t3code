@@ -382,6 +382,35 @@ describe("usage pricing", () => {
       expect(lookupRate(table, "explicit-bare")?.inputCostPerToken).toBe(9e-6);
       expect(lookupRate(table, "direct-model")?.inputCostPerToken).toBe(5e-6);
     }
+
+    // The maker's alias targets another reseller bare name, so its correction must reach `short` too.
+    const chained = parseRateTable({
+      "fireworks_ai/kimi-k3": rate(2e-6),
+      "fireworks_ai/kimi-latest": rate(5e-6),
+      "moonshot/kimi-latest": { alias_of: "kimi-k3" },
+      short: { alias_of: "kimi-latest" },
+    });
+    expect(lookupRate(chained, "kimi-latest")?.inputCostPerToken).toBe(2e-6);
+    expect(lookupRate(chained, "short")?.inputCostPerToken).toBe(2e-6);
+
+    // Reseller aliases still compete with each other for a new bare name, as before.
+    const resellerAliases = {
+      "fireworks_ai/kimi-k3": rate(2e-6),
+      "together_ai/kimi-k2": rate(5e-6),
+      "together_ai/kimi-latest": { alias_of: "together_ai/kimi-k2" },
+    };
+    expect(
+      lookupRate(
+        parseRateTable({ ...resellerAliases, "kimi-latest": { alias_of: "kimi-k3" } }),
+        "kimi-latest",
+      )?.inputCostPerToken,
+    ).toBe(2e-6);
+    expect(
+      lookupRate(
+        parseRateTable({ ...resellerAliases, "fireworks_ai/kimi-latest": { alias_of: "kimi-k3" } }),
+        "kimi-latest",
+      ),
+    ).toBeNull();
   });
 
   it("prices a bare name at the model maker's rate when a reseller marks it up", () => {
