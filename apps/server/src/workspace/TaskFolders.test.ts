@@ -960,6 +960,77 @@ it.live("starts each repository from the base branch where it has one", () =>
           yield* head(web, "refs/remotes/origin/published"),
         );
       }
+
+      // A local branch named origin/topic must win over stripping the origin/ prefix.
+      yield* run(web, "checkout", "-q", "-b", "origin/topic");
+      yield* run(web, "commit", "--allow-empty", "-m", "local-origin-topic");
+      yield* run(web, "checkout", "-q", "main");
+      const localOriginPrefixed = yield* create("local-prefixed", [{ path: web }], "origin/topic");
+      assert.equal(
+        yield* head(path.join(localOriginPrefixed.taskFolder.root, "web"), "HEAD"),
+        yield* head(web, "refs/heads/origin/topic"),
+      );
+
+      // A repository whose primary remote is not named origin still resolves remote-only bases
+      // and its remote default branch.
+      yield* run(tmp, "clone", "-q", "--bare", api, "api-upstream.git");
+      const upstreamRepo = path.join(tmp, "shop/upstream-api");
+      yield* run(
+        tmp,
+        "clone",
+        "-q",
+        "-o",
+        "upstream",
+        path.join(tmp, "api-upstream.git"),
+        upstreamRepo,
+      );
+      yield* run(upstreamRepo, "checkout", "-q", "-b", "wip");
+      yield* run(upstreamRepo, "commit", "--allow-empty", "-m", "wip-only");
+      state.trackedFolders = tracked(api, web, upstreamRepo);
+
+      for (const [label, baseBranch] of [
+        ["upstream-short", "release"],
+        ["upstream-prefixed", "upstream/release"],
+        ["upstream-full", "refs/remotes/upstream/release"],
+      ] as const) {
+        const result = yield* create(label, [{ path: upstreamRepo }], baseBranch, false);
+        assert.equal(
+          yield* head(path.join(result.taskFolder.root, "upstream-api"), "HEAD"),
+          yield* head(upstreamRepo, "refs/remotes/upstream/release"),
+        );
+      }
+      // Refreshing from a non-origin remote fetches a newer commit on the remote-only base.
+      const releaseV2 = yield* run(
+        api,
+        "commit-tree",
+        "-p",
+        "refs/heads/release",
+        "-m",
+        "release-v2",
+        "refs/heads/release^{tree}",
+      );
+      yield* run(
+        api,
+        "push",
+        "-q",
+        path.join(tmp, "api-upstream.git"),
+        `${releaseV2}:refs/heads/release`,
+      );
+      const upstreamFresh = yield* create(
+        "upstream-fresh",
+        [{ path: upstreamRepo }],
+        "release",
+        true,
+      );
+      assert.equal(
+        yield* head(path.join(upstreamFresh.taskFolder.root, "upstream-api"), "HEAD"),
+        releaseV2,
+      );
+      const upstreamDefault = yield* create("upstream-default", [{ path: upstreamRepo }], "HEAD");
+      assert.equal(
+        yield* head(path.join(upstreamDefault.taskFolder.root, "upstream-api"), "HEAD"),
+        yield* head(upstreamRepo, "refs/heads/main"),
+      );
     }),
   ),
 );
