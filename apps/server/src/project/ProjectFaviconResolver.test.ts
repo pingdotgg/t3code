@@ -351,6 +351,34 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
           (yield* Path.Path).join(commentedCwd, "public", "current.svg"),
         );
 
+        // `<!--` is an HTML comment only inside one string or template of a script.
+        const markerCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          markerCwd,
+          "app/root.tsx",
+          `const open = "<!--";
+const hydration = /<!--\\$-->/;
+export const Root = () => <head><meta content="<!--" /><link rel="icon" href="/brand.svg" /></head>;`,
+        );
+        yield* writeTextFile(markerCwd, "public/brand.svg", "<svg>brand</svg>");
+        expect(yield* resolver.resolvePath(markerCwd)).toBe(
+          (yield* Path.Path).join(markerCwd, "public", "brand.svg"),
+        );
+
+        const htmlStringCwd = yield* makeTempDir;
+        yield* writeTextFile(
+          htmlStringCwd,
+          "app/root.tsx",
+          `const head = '<!-- <link rel="icon" href="/old.svg"> --><meta charset="utf-8">';
+export const page = \`<!-- \${head} <link rel="icon" href="/old.svg"> -->
+<link rel="icon" href="/current.svg">\`;`,
+        );
+        yield* writeTextFile(htmlStringCwd, "public/old.svg", "<svg>old</svg>");
+        yield* writeTextFile(htmlStringCwd, "public/current.svg", "<svg>current</svg>");
+        expect(yield* resolver.resolvePath(htmlStringCwd)).toBe(
+          (yield* Path.Path).join(htmlStringCwd, "public", "current.svg"),
+        );
+
         const malformedCwd = yield* makeTempDir;
         yield* writeTextFile(malformedCwd, "index.html", '<link rel="icon" href="/100%.svg">');
         yield* writeTextFile(malformedCwd, "public/100%.svg", "<svg>100</svg>");

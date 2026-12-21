@@ -93,9 +93,12 @@ const ICON_SOURCE_FILES = [
 
 // A quote opens a value only right after `=`; the lookahead+backreference keeps it atomic so
 // backtracking cannot re-read the value as plain text.
+const LINK_TAG_SOURCE = String.raw`<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>`;
 // A comment (to `-->`, `--!>` or the end) hides the links inside it, as in a browser.
-const HTML_LINK_RE =
-  /<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>/gi;
+const HTML_COMMENT_SOURCE = String.raw`<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)`;
+const HTML_COMMENT_RE = new RegExp(HTML_COMMENT_SOURCE, "g");
+const HTML_LINK_RE = new RegExp(`${HTML_COMMENT_SOURCE}|${LINK_TAG_SOURCE}`, "gi");
+const JSX_LINK_RE = new RegExp(LINK_TAG_SOURCE, "gi");
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
@@ -220,7 +223,7 @@ export function decodeHtmlAttribute(value: string, html: boolean): string {
 
 type JsLexFrame =
   | { readonly kind: "code"; readonly closesOnBrace: boolean; depth: number }
-  | { readonly kind: "template" }
+  | { readonly kind: "template"; chunkStart: number; inHtmlComment: boolean }
   | { readonly kind: "tag"; readonly closing: boolean }
   | { readonly kind: "children" };
 
@@ -276,15 +279,41 @@ function maskJsComments(source: string): string {
     index = keptUntil = close === -1 ? source.length : next === "/" ? close : close + 2;
     return true;
   };
+  // An HTML comment hides links only within the string or template holding it: `<!--` cannot
+  // hide the code after that literal. Returns whether the text ends inside a comment, which a
+  // template carries past `${...}`.
+  const maskHtmlComments = (from: number, to: number, inComment = false): boolean => {
+    let text = source.slice(from, to);
+    if (!inComment && !text.includes("<!--")) return false;
+    if (inComment) {
+      const close = /--!?>/.exec(text);
+      inComment = close === null;
+      text = close === null ? " " : ` ${text.slice(close.index + close[0].length)}`;
+    }
+    text = text.replace(HTML_COMMENT_RE, (comment) => {
+      inComment = !/--!?>$/.test(comment);
+      return " ";
+    });
+    kept.push(source.slice(keptUntil, from), text);
+    keptUntil = to;
+    return inComment;
+  };
+  const skipQuoted = (javascript: boolean) => {
+    const end = quotedEnd(source, index, javascript);
+    if (end - 1 > index + 1) maskHtmlComments(index + 1, end - 1);
+    index = end;
+  };
 
   while (index < source.length) {
     const frame = stack.at(-1)!;
     const char = source[index]!;
     if (frame.kind === "template") {
       if (char === "`") {
+        maskHtmlComments(frame.chunkStart, index, frame.inHtmlComment);
         stack.pop();
         expressionNext = false;
       } else if (char === "$" && source[index + 1] === "{") {
+        frame.inHtmlComment = maskHtmlComments(frame.chunkStart, index, frame.inHtmlComment);
         openExpression();
         index++;
       } else if (char === "\\") {
@@ -303,7 +332,7 @@ function maskJsComments(source: string): string {
     } else if (frame.kind === "tag") {
       if (skipComment()) continue;
       if (char === '"' || char === "'") {
-        index = quotedEnd(source, index, false);
+        skipQuoted(false);
         continue;
       }
       const selfClosing = char === "/" && source[index + 1] === ">";
@@ -321,7 +350,7 @@ function maskJsComments(source: string): string {
     } else {
       if (skipComment()) continue;
       if (char === '"' || char === "'") {
-        index = quotedEnd(source, index, true);
+        skipQuoted(true);
         expressionNext = false;
         continue;
       }
@@ -345,11 +374,13 @@ function maskJsComments(source: string): string {
       }
       JSX_OPEN_RE.lastIndex = index;
       if (char === "`") {
-        stack.push({ kind: "template" });
+        stack.push({ kind: "template", chunkStart: index + 1, inHtmlComment: false });
       } else if (char === "<" && expressionNext && JSX_OPEN_RE.test(source)) {
         stack.push({ kind: "tag", closing: false });
       } else if (char === "}" && frame.closesOnBrace && frame.depth === 0) {
         stack.pop();
+        const outer = stack.at(-1)!;
+        if (outer.kind === "template") outer.chunkStart = index + 1;
         expressionNext = false;
       } else if (!/\s/.test(char)) {
         if (char === "{") frame.depth++;
@@ -369,7 +400,7 @@ function maskJsComments(source: string): string {
 
 function* extractIconHrefs(text: string, html: boolean): Generator<string> {
   const source = html ? text : maskJsComments(text);
-  for (const [tag] of source.matchAll(HTML_LINK_RE)) {
+  for (const [tag] of source.matchAll(html ? HTML_LINK_RE : JSX_LINK_RE)) {
     if (tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
     for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag
