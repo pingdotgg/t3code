@@ -154,17 +154,19 @@ function renumberFollowingItems(
 
     const line = value.slice(lineStart, lineEnd);
     const width = indentWidth(line);
+    const selected = lineStart < lifted.selectedEnd;
+    // A selected line moves away with its parent, so only a line left behind ends the list.
     if (
       line.trim() === "" ||
       width < baseWidth ||
-      (skipSelected && !line.startsWith(marker.indent))
+      (skipSelected && !selected && !line.startsWith(marker.indent))
     )
       break;
     while (parents.length && parents[parents.length - 1]!.column > width) parents.pop();
     if (width > baseWidth) {
       // A child the lifted item keeps short of its content column would take the padded
       // siblings as its own children. A selected child still moves with the lifted item.
-      const shift = lineStart < lifted.selectedEnd ? lifted.shift : 0;
+      const shift = selected ? lifted.shift : 0;
       if (width + shift < lifted.contentColumn) padding ??= "";
       if (!parents.length) continue;
       const indent = line.match(/^[ \t]*/)?.[0] ?? "";
@@ -198,7 +200,6 @@ function renumberFollowingItems(
       }
       continue;
     }
-    const selected = lineStart < lifted.selectedEnd;
     if (selected && skipSelected) continue;
     const parsed = parseListMarker(line);
     if (parsed?.marker.kind !== "ordered" || parsed.marker.delimiter !== marker.delimiter) break;
