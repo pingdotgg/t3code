@@ -6,8 +6,8 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import {
-  classifyOpenCodeCliVersion,
   makeOpenCodeRuntimeProbe,
+  probeOpenCodeBinary,
   probeOpenCodeRuntime,
 } from "./versionProbe.ts";
 import {
@@ -20,6 +20,14 @@ const noBinary = {
   runOpenCodeCommand: () => Effect.die("A configured server must not run the local binary"),
 } as unknown as OpenCodeRuntime.OpenCodeRuntime["Service"];
 
+const probeBinary = (result: OpenCodeRuntime.OpenCodeCommandResult) =>
+  probeOpenCodeBinary("opencode", undefined).pipe(
+    Effect.provideService(OpenCodeRuntime.OpenCodeRuntime, {
+      ...noBinary,
+      runOpenCodeCommand: () => Effect.succeed(result),
+    }),
+  );
+
 const probeServer = (serverUrl: string, serverPassword: string, http: HttpClient.HttpClient) =>
   probeOpenCodeRuntime({ binaryPath: "opencode", serverUrl, serverPassword }).pipe(
     Effect.provideService(HttpClient.HttpClient, http),
@@ -28,17 +36,34 @@ const probeServer = (serverUrl: string, serverPassword: string, http: HttpClient
 const SERVER_URL = "http://127.0.0.1:4096/";
 
 describe("OpenCode version probe", () => {
-  it("classifies the recorded `opencode --version` output of both versions", () => {
-    assert.deepStrictEqual(classifyOpenCodeCliVersion("1.18.32\n"), {
-      generation: "v1",
-      version: "1.18.32",
-    });
-    assert.deepStrictEqual(classifyOpenCodeCliVersion("opencode v2.0.18\n"), {
-      generation: "v2",
-      version: "2.0.18",
-    });
-    assert.isUndefined(classifyOpenCodeCliVersion("opencode dev build\n"));
-  });
+  it.effect.each([
+    {
+      result: { stdout: "1.18.32\n", stderr: "", code: 0 },
+      expected: { generation: "v1", version: "1.18.32" },
+    },
+    {
+      result: { stdout: "opencode v2.0.18\n", stderr: "", code: 0 },
+      expected: { generation: "v2", version: "2.0.18" },
+    },
+    {
+      result: { stdout: "", stderr: "opencode v2.0.18\n", code: 0 },
+      expected: { generation: "v2", version: "2.0.18" },
+    },
+  ])("detects OpenCode $expected.version from $result", ({ result, expected }) =>
+    Effect.gen(function* () {
+      assert.deepStrictEqual(yield* probeBinary(result), expected);
+    }),
+  );
+
+  it.effect.each([
+    { stdout: "launcher v2.4.0\n", stderr: "OpenCode is not installed\n", code: 1 },
+    { stdout: "opencode dev build\n", stderr: "", code: 0 },
+  ])("rejects an unusable OpenCode version result %j", (result) =>
+    Effect.gen(function* () {
+      const error = yield* Effect.flip(probeBinary(result));
+      assert.equal(error.operation, "probeOpenCodeBinary");
+    }),
+  );
 
   it.effect("finds 2.x at /api/info without falling through to its HTML /global/health", () =>
     Effect.gen(function* () {
