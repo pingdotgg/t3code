@@ -74,11 +74,22 @@ export function parseCustomUrlSchemeRule(text: string): ParsedCustomUrlSchemeRul
   return { ok: true, rule: { protocol, host, path, allowQuery, allowHash } };
 }
 
-const globMatches = (glob: string, value: string, flags = "") =>
-  glob === "" ||
-  new RegExp(`^${glob.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*")}$`, flags).test(
-    value,
-  );
+// Match literal runs in order without backtracking over untrusted URLs.
+function globMatches(glob: string, value: string) {
+  if (!glob) return true;
+  if (!glob.includes("*")) return glob === value;
+  const parts = glob.split("*");
+  const prefix = parts[0]!;
+  const suffix = parts.at(-1)!;
+  if (!value.startsWith(prefix) || !value.endsWith(suffix)) return false;
+  let offset = prefix.length;
+  for (const part of parts.slice(1, -1)) {
+    const index = value.indexOf(part, offset);
+    if (index < 0) return false;
+    offset = index + part.length;
+  }
+  return offset <= value.length - suffix.length;
+}
 
 const ruleMatches = (rule: CustomUrlSchemeRule, url: URL) =>
   url.protocol === rule.protocol &&
@@ -88,7 +99,7 @@ const ruleMatches = (rule: CustomUrlSchemeRule, url: URL) =>
   url.password === "" &&
   (rule.allowQuery || url.search === "") &&
   (rule.allowHash || url.hash === "") &&
-  globMatches(rule.host, url.host, "i") &&
+  globMatches(rule.host, url.host.toLowerCase()) &&
   globMatches(rule.path, url.pathname);
 
 /** The first valid rule that allows the URL. Invalid rules never match. */

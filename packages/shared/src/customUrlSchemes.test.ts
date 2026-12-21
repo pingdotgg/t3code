@@ -20,6 +20,14 @@ describe("custom URL scheme rules", () => {
     expect(allowed("myapp://open/thing", "myapp://open/thing")).toBe(true);
   });
 
+  it("matches repeated wildcards without reusing text or backtracking on a long host", () => {
+    expect(allowed("myapp://ab/path", "myapp://ab*b/*")).toBe(false);
+    expect(allowed("myapp://aXXbYYc/path", "myapp://a**b*c/*")).toBe(true);
+    expect(allowed(`myapp://${"a".repeat(5000)}/path`, `myapp://${"*a".repeat(24)}b/*`)).toBe(
+      false,
+    );
+  });
+
   it("rejects another host, path, or scheme", () => {
     expect(allowed("portfolio://evil/schema", "portfolio://ws/*")).toBe(false);
     expect(allowed("portfolio://ws", "portfolio://ws/*")).toBe(false);

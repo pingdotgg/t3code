@@ -17,7 +17,6 @@ import {
   markdownImageSizeKey,
   safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
-import { appLinkUrl } from "@t3tools/shared/appLinks";
 import { isCustomUrlSchemeAllowed } from "@t3tools/shared/customUrlSchemes";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
@@ -477,7 +476,7 @@ function safeUrl(value: string): string {
 const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
   parseThreadLinkHref(href, threadLinkOrigins(environmentId));
 
-function baseMarkdownUrlTransform(href: string) {
+function markdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
@@ -485,17 +484,6 @@ function baseMarkdownUrlTransform(href: string) {
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
-}
-
-/** A `scheme://` link the transform keeps on desktop; the anchor drops it unless a user rule allows it. */
-const isCustomSchemeCandidate = (href: string) => {
-  const url = isElectron ? URL.parse(href) : null;
-  return url !== null && appLinkUrl(href) !== null && url.href.startsWith(`${url.protocol}//`);
-};
-
-function markdownUrlTransform(href: string, key: string) {
-  const safe = baseMarkdownUrlTransform(href);
-  return safe === "" && key === "href" && isCustomSchemeCandidate(href) ? href : safe;
 }
 
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
@@ -1658,15 +1646,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
-    // Custom-scheme links stay inert text until one of the user's rules names them.
+    const candidate = node?.properties.dataCustomHref;
     const isCustomSchemeLink =
-      rawHref !== undefined &&
-      baseMarkdownUrlTransform(rawHref) === "" &&
-      isCustomSchemeCandidate(rawHref);
-    const href =
-      isCustomSchemeLink && !(rawHref && isCustomUrlSchemeAllowed(rawHref, customUrlSchemeRules))
-        ? undefined
-        : rawHref;
+      isElectron &&
+      typeof candidate === "string" &&
+      (!rawHref || /^(?:ircs?|xmpp|mailto):/i.test(rawHref)) &&
+      isCustomUrlSchemeAllowed(candidate, customUrlSchemeRules);
+    const href = isCustomSchemeLink ? candidate : rawHref;
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;

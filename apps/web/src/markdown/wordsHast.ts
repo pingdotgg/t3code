@@ -1,3 +1,5 @@
+import { appLinkUrl } from "@t3tools/shared/appLinks";
+import { isElectron } from "../env";
 import type { Element, ElementContent, Root, Text } from "hast";
 import {
   init as initWords,
@@ -1054,6 +1056,7 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       }
       continue;
     }
+    if (tagName === "a") delete props.dataCustomHref;
     if (tagName === "a" && props.dataFootnoteRef !== undefined) {
       // remark-rehype's footnote markup, before rehype-sanitize prefixes ids again.
       props.href = `#user-content-${String(props.href).slice(1)}`;
@@ -1084,6 +1087,10 @@ function transform(node: Root | Element, walk: Walk, inLink: boolean, inCode: bo
       const href = page ? resolveChangeRequestMediaUrl(props.href, page) : props.href;
       props.href = path ? driveFileUrl(path) : normalizeUri(href);
       if (child.position) props.href = restoreIpv6Host(props.href);
+      // Keep the URL inert through sanitization. Only the desktop chat anchor can activate it.
+      if (isElectron && /^[a-z][a-z0-9+.-]*:\/\//i.test(props.href) && appLinkUrl(props.href)) {
+        props.dataCustomHref = props.href;
+      }
     } else if (tagName === "img" && typeof props.src === "string") {
       const page = walk.options.extensions.changeRequest ?? walk.options.extensions.mediaPage;
       const src = page ? resolveChangeRequestMediaUrl(props.src, page) : props.src;

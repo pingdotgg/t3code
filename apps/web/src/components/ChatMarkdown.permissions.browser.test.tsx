@@ -100,6 +100,19 @@ vi.mock(import("../hooks/useFileMetadata"), async (original) => ({
       : { kind: path.includes("src") ? "directory" : "file" }) as never,
 }));
 vi.mock(import("./files/useFileDownload"), () => ({ useFileDownload: () => state.download }));
+vi.mock(import("../hooks/useSettings"), async (original) => {
+  const actual = await original();
+  type Settings = ReturnType<typeof actual.getClientSettings>;
+  function useClientSettings<T = Settings>(select?: (settings: Settings) => T): T {
+    const settings = {
+      ...actual.getClientSettings(),
+      customUrlSchemeRules: ["portfolio://ws/*", "irc://chat/*", "xmpp://chat/*"],
+    };
+    return select ? select(settings) : (settings as T);
+  }
+  return { ...actual, useClientSettings };
+});
+
 vi.mock(import("../env"), async (original) => ({ ...(await original()), isElectron: true }));
 // Desktop can forward this environment's ports: it runs on another machine.
 vi.mock(import("../state/portForwards"), async (original) => ({
@@ -187,6 +200,22 @@ function setup() {
   );
   return stack.move();
 }
+
+it("opens only matching custom links on trusted clicks through the desktop bridge", async () => {
+  using _setup = setup();
+  const urls = ["portfolio://ws/schema", "irc://chat/room", "xmpp://chat/room"];
+  await using screen = await renderMarkdown(
+    [...urls, "portfolio://other/schema", "javascript://ws/schema"]
+      .map((url, i) => `[link${i}](${url})`)
+      .join(" "),
+  );
+  const links = [...screen.container.querySelectorAll("a[href]")];
+  expect(links.map((link) => link.getAttribute("href"))).toEqual(urls);
+  screen.anchor().click();
+  expect(state.openExternal).not.toHaveBeenCalled();
+  for (const link of links) await userEvent.click(link);
+  expect(state.openExternal.mock.calls).toEqual(urls.map((url) => [url]));
+});
 
 async function renderMarkdown(text: string) {
   const screen = await render(<ChatMarkdown cwd="/work" threadRef={threadRef} text={text} />);

@@ -39,7 +39,6 @@ export function CustomUrlSchemeRulesSetting() {
   return (
     <SettingsRow
       {...searchableSetting("custom-url-scheme-rules")}
-      devicePreference
       description={gt`Chat links that start with another app's scheme, like myapp://open/thing, do nothing unless a rule allows them. * matches any text. Add ?* or #* to also allow a query or fragment. Remove a rule to forget its approval.`}
       status={error ?? undefined}
       resetAction={
