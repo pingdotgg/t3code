@@ -2236,6 +2236,12 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+  it("links spaced ShellCheck finding file paths under a folder at their line", () => {
+    const line = "In my dir/build.sh line 3:";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/build.sh:3", start: 3, end: 18 },
+    ]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
