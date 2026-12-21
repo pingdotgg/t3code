@@ -25,6 +25,7 @@ const sharedInputs = [
   "apps/mobile/deps/react-native-enriched-markdown-*",
   "apps/mobile/assets/link-icons",
   "apps/mobile/assets/file-icons",
+  "apps/mobile/assets/context-chip-icons",
 ];
 const platformInputs: Record<NativePlatform, ReadonlyArray<string>> = {
   ios: [`${app}/ios`],

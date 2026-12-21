@@ -85,6 +85,18 @@ describe("add project shared logic", () => {
         "https://source.tanstack.com/@TanStack/router/pull/3",
         "https://source.tanstack.com/@TanStack/router",
       ],
+      [
+        "https://source.tanstack.com/%40TanStack/router/tree/main",
+        "https://source.tanstack.com/@TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/tree/main",
+        "https://source.tanstack.com/TanStack/router",
+      ],
+      [
+        "https://source.tanstack.com/TanStack/router/settings",
+        "https://source.tanstack.com/TanStack/router/settings",
+      ],
     ] as const) {
       expect.soft(normalizePastedCloneUrl(pageUrl)).toBe(repositoryUrl);
     }

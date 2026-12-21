@@ -27,6 +27,11 @@ import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
 import type * as RpcSession from "../rpc/session.ts";
 import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
+import {
+  applyShellStreamEvent,
+  getShellArrayReplacementIndex,
+  type ShellStreamEvent,
+} from "./shellReducer.ts";
 import { createThreadFamilyAtoms, threadFamilyRead } from "./threadFamilies.ts";
 
 const row = (id: string, title = id) =>
@@ -39,7 +44,132 @@ const TARGET = new PrimaryConnectionTarget({
   wsBaseUrl: "wss://family.example.test",
 });
 
+function mountedStreamHarness() {
+  const runtime = Atom.runtime(
+    Layer.succeed(
+      EnvironmentRegistry.EnvironmentRegistry,
+      {} as unknown as EnvironmentRegistry.EnvironmentRegistry["Service"],
+    ),
+  );
+  const removedAt: ReadonlyMap<ThreadId, number> = new Map([[ThreadId.make("removed"), 9]]);
+  const stateFor = (snapshot: OrchestrationV2ShellSnapshot, removals = removedAt) =>
+    AsyncResult.success<EnvironmentShellState>({
+      ...EMPTY_SHELL_STATE,
+      status: "live",
+      generation: 1,
+      snapshot: Option.some(snapshot),
+      removedAt: removals,
+    });
+  let snapshot = {
+    schemaVersion: 1,
+    snapshotSequence: 9,
+    projects: [],
+    threads: [row("a"), row("b"), row("c")],
+    archivedThreads: [],
+    olderSettled: { before: "2026-10-01T00:00:00.000Z", asOfSequence: 4, counts: [] },
+  } as OrchestrationV2ShellSnapshot;
+  const shellState = Atom.make(stateFor(snapshot));
+  const families = createThreadFamilyAtoms(runtime, () => shellState);
+  const registry = AtomRegistry.make();
+  const atom = families.snapshotAtom(TARGET.environmentId);
+  registry.mount(atom);
+  const merged = () => registry.get(atom)!;
+  const page = Atom.make<ReadonlyArray<OrchestrationV2ThreadFamily>>([
+    { snapshotSequence: 5, threads: [row("b", "page copy"), row("old"), row("removed")] },
+    { snapshotSequence: 3, threads: [row("stale-search-row")] },
+  ]);
+  return {
+    registry,
+    page,
+    merged,
+    mount: () => families.mountRows(registry, TARGET.environmentId, "older-settled:page", page),
+    apply: (event: ShellStreamEvent, removals?: ReadonlyMap<ThreadId, number>) => {
+      snapshot = applyShellStreamEvent(snapshot, {
+        ...event,
+        sequence: snapshot.snapshotSequence + 1,
+      });
+      registry.set(shellState, stateFor(snapshot, removals));
+      return merged();
+    },
+    // The merge as `main` builds it: shell rows, then unseen rows of current, unremoved reads.
+    expected: (removals: ReadonlyMap<ThreadId, number> = removedAt) => {
+      const seen = new Set(snapshot.threads.map(({ id }) => id));
+      const extras = registry
+        .get(page)
+        .filter((read) => read.snapshotSequence >= 4)
+        .flatMap((read) =>
+          read.threads.filter((thread) => {
+            if (seen.has(thread.id)) return false;
+            if ((removals.get(thread.id) ?? -1) > read.snapshotSequence) return false;
+            seen.add(thread.id);
+            return true;
+          }),
+        );
+      return [...snapshot.threads, ...extras];
+    },
+  };
+}
+
+const patch = (id: string, title: string): ShellStreamEvent => ({
+  kind: "thread.patched",
+  sequence: 0,
+  location: "active",
+  threadId: ThreadId.make(id),
+  patch: { title },
+});
+
 describe("createThreadFamilyAtoms", () => {
+  it("keeps mounted rows equal to a full merge across streaming, structural and removal updates", () => {
+    const h = mountedStreamHarness();
+    const release = h.mount();
+    const check = (removals?: ReadonlyMap<ThreadId, number>) => {
+      const merged = h.merged().threads;
+      const expected = h.expected(removals);
+      expect(merged).toHaveLength(expected.length);
+      expected.forEach((thread, index) => expect(merged[index]).toBe(thread));
+    };
+    check();
+    const before = h.merged().threads;
+    const streamed = h.apply(patch("b", "shell b")).threads;
+    expect(streamed.map(({ title }) => title)).toEqual(["a", "shell b", "c", "old"]);
+    // Thread lists rescan only row 1 when the merge keeps the reducer's replacement record.
+    expect(getShellArrayReplacementIndex(before, streamed)).toBe(1);
+    check();
+    h.apply({ kind: "cursor", sequence: 0 });
+    check();
+    h.apply({
+      kind: "thread.updated",
+      sequence: 0,
+      location: "active",
+      thread: row("old", "live"),
+    });
+    check();
+    h.apply(patch("old", "live again"));
+    check();
+    h.apply({
+      kind: "thread.removed",
+      sequence: 0,
+      location: "active",
+      threadId: ThreadId.make("old"),
+    });
+    check();
+    const removals = new Map([
+      [ThreadId.make("removed"), 9],
+      [ThreadId.make("old"), 12],
+    ]);
+    h.apply(patch("a", "after removal"), removals);
+    check(removals);
+    h.registry.set(h.page, [
+      { snapshotSequence: 20, threads: [row("old", "reread"), row("fresh")] },
+    ]);
+    h.apply(patch("c", "after reread"), removals);
+    check(removals);
+    release();
+    h.apply(patch("a", "released"), removals);
+    expect(h.merged().threads.map(({ id }) => id)).toEqual(["a", "b", "c"]);
+    h.registry.dispose();
+  });
+
   it("merges mounted rows behind shell rows until released", () => {
     const runtime = Atom.runtime(
       Layer.succeed(
