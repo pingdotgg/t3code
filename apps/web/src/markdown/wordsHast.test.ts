@@ -3,6 +3,7 @@ import { toHtml } from "hast-util-to-html";
 import { describe, expect, it } from "vite-plus/test";
 import {
   escapeAsterisksOutsideMath,
+  isMarkdownCodeBlock,
   markdownMathRanges,
   markdownReferenceDefinitions,
   wordsHast,
@@ -359,6 +360,43 @@ describe("wordsHast", () => {
     expect(preText("<pre>\r\n$ npm install\r\n</pre>")).toBe("$ npm install\n");
     expect(preText("<pre>\n\nafter a blank line\n</pre>")).toBe("\nafter a blank line\n");
     expect(preText("<pre>  kept indent\n</pre>")).toBe("  kept indent\n");
+  });
+
+  it("tracks Markdown code block provenance across position stripping and sourcepos collisions", () => {
+    const collectPres = (markdown: string) => {
+      const hast = wordsHast(markdown, ASSISTANT);
+      const pres: Element[] = [];
+      const visit = (node: Element | ReturnType<typeof wordsHast>) => {
+        for (const child of node.children) {
+          if (child.type !== "element") continue;
+          if (child.tagName === "pre") pres.push(child);
+          else visit(child);
+        }
+      };
+      visit(hast);
+      return { hast, pres };
+    };
+
+    const recovered = collectPres(
+      "-      text\n\n      ```sh\n      echo hi\n      ```\n\n-      raw\n\n      <pre><code>y\n</code></pre>",
+    );
+    expect(recovered.pres.map((pre) => isMarkdownCodeBlock(pre))).toEqual([true, false]);
+    expect(toHtml(recovered.hast)).not.toContain('id="');
+
+    const colliding = collectPres(
+      '```\nx\n```\n\n<pre data-sourcepos="0-9"><code>y\n</code></pre>',
+    );
+    expect(colliding.pres.map((pre) => isMarkdownCodeBlock(pre))).toEqual([true, false]);
+
+    const rawFirst = collectPres(
+      '<pre data-sourcepos="47-56"><code>y\n</code></pre>\n\n```\nx\n```',
+    );
+    expect(rawFirst.pres.map((pre) => isMarkdownCodeBlock(pre))).toEqual([false, true]);
+
+    const commentSpoof = collectPres(
+      '<!--\n```\nx\n```\n-->\n<pre data-sourcepos="5-14"><code>y\n</code></pre>',
+    );
+    expect(commentSpoof.pres.map((pre) => isMarkdownCodeBlock(pre))).toEqual([false]);
   });
 
   it("shows raw HTML as its text when asked", () => {
