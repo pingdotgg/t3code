@@ -377,7 +377,8 @@ export interface DiscoveredMount {
   readonly mount: string;
   readonly label?: string;
   readonly isT3Storage: boolean;
-  readonly virtualDisk?: boolean;
+  /** A WSL 2 drvfs mount of a Windows drive, which stores the distro's root .vhdx. */
+  readonly wslDrive?: boolean;
 }
 
 const LINUX_STORAGE_FS_TYPES = new Set([
@@ -534,14 +535,10 @@ export function parseLinuxMounts(
     }
   }
 
-  // WSL 2 keeps the distro root as an ext4.vhdx on a Windows drive, so its capacity overlaps the
-  // drvfs drives listed next to it.
-  const keptMounts = [...kept.values()];
-  const hasWslDrive = keptMounts.some(isWslDrive);
-  return keptMounts.map((entry) => ({
+  return [...kept.values()].map((entry) => ({
     mount: entry.mount,
     isT3Storage: t3Keys.has(entry.key),
-    ...(hasWslDrive && entry.mount === "/" ? { virtualDisk: true } : {}),
+    ...(isWslDrive(entry) ? { wslDrive: true } : {}),
   }));
 }
 
@@ -1012,6 +1009,11 @@ const make = Effect.fn("makeHostResources")(function* () {
       );
     }).pipe(Effect.timeoutOption(platform === "win32" ? "2 seconds" : "1500 millis"));
     const disks: Array<HostDiskSnapshot> = [];
+    // WSL 2 keeps the distro root as an ext4.vhdx on a Windows drive, so the root overlaps a
+    // drvfs drive only when one of them is actually reported.
+    const reportsWslDrive = mounts.some(
+      (entry) => entry.wslDrive === true && (statsByPath.get(entry.mount)?.total ?? 0) > 0,
+    );
     for (const entry of mounts) {
       const stats = statsByPath.get(entry.mount) ?? null;
       if (stats === null || stats.total <= 0) continue;
@@ -1021,7 +1023,7 @@ const make = Effect.fn("makeHostResources")(function* () {
         freeBytes: stats.free,
         totalBytes: stats.total,
         ...(entry.isT3Storage ? { isT3Storage: true } : {}),
-        ...(entry.virtualDisk ? { virtualDisk: true } : {}),
+        ...(reportsWslDrive && entry.mount === "/" ? { virtualDisk: true } : {}),
       });
     }
     disks.sort((left, right) => {

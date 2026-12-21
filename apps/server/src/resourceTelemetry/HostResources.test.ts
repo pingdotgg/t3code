@@ -292,6 +292,47 @@ describe("HostResources.layer", () => {
     }).pipe(Effect.provide(layerConfig)),
   );
 
+  it.effect.each([
+    {
+      name: "marks the WSL 2 root as virtual when its Windows drive is reported",
+      cBlocks: 127,
+      virtual: true,
+    },
+    {
+      name: "leaves the WSL 2 root unmarked when its Windows drive is not reported",
+      cBlocks: 0,
+      virtual: false,
+    },
+  ])("$name", ({ cBlocks, virtual }) =>
+    Effect.gen(function* () {
+      const probes = makeHostProbes({
+        disksByPath: {
+          "/": { bavail: 946, blocks: 1007, bsize: 1024 },
+          "/work": { bavail: 400, blocks: 500, bsize: 1024 },
+          "/mnt/c": { bavail: 83, blocks: cBlocks, bsize: 1024 },
+        },
+      });
+      const mountInfo = [
+        "48 1 8:48 / / rw,relatime - ext4 /dev/sdd rw",
+        "67 48 8:64 / /work rw,relatime - ext4 /dev/sde rw",
+        "440 48 0:70 / /mnt/c rw,noatime - 9p drvfs rw,aname=drvfs;path=C:\\;symlinkroot=/mnt/",
+      ].join("\n");
+
+      const snapshot = yield* read.pipe(
+        Effect.provide(
+          linuxHost({ ...unlimitedCgroup, "/proc/self/mountinfo": [mountInfo] }, probes),
+        ),
+      );
+
+      expect(snapshot.disks?.find((disk) => disk.mount === "/")?.virtualDisk).toBe(
+        virtual ? true : undefined,
+      );
+      expect(snapshot.disks?.some((disk) => disk.mount === "/work" && disk.virtualDisk)).toBe(
+        false,
+      );
+    }).pipe(Effect.provide(layerConfig)),
+  );
+
   it.effect("bounds total in-flight native FS probes when realpath and statfs stall", () => {
     const probes = makeHostProbes({ hangRealPath: true, hangStatfs: true });
     return Effect.gen(function* () {
@@ -576,23 +617,11 @@ describe("host mount parsers", () => {
     expect(
       HostResources.parseLinuxMounts(mountInfo, ["/home/theo/.t3", "/home/theo/.t3/worktrees"]),
     ).toEqual([
-      { mount: "/", isT3Storage: false, virtualDisk: true },
+      { mount: "/", isT3Storage: false },
       { mount: "/work", isT3Storage: true },
       { mount: "/run/media/theo/My Drive", isT3Storage: false },
       { mount: "/mnt/btrfs", isT3Storage: false },
-      { mount: "/mnt/c", isT3Storage: false },
-    ]);
-  });
-
-  it("leaves the root unflagged when no WSL drive is mounted", () => {
-    const mountInfo = [
-      "48 1 252:0 / / rw,relatime - ext4 /dev/mapper/ubuntu--vg-root rw",
-      "67 48 252:4 / /work rw,noatime - xfs /dev/mapper/ubuntu--vg-work rw",
-    ].join("\n");
-
-    expect(HostResources.parseLinuxMounts(mountInfo, ["/work/.t3"])).toEqual([
-      { mount: "/", isT3Storage: false },
-      { mount: "/work", isT3Storage: true },
+      { mount: "/mnt/c", isT3Storage: false, wslDrive: true },
     ]);
   });
 
