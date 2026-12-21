@@ -76,7 +76,11 @@ export function parseGrepOutput(
       trimmed === "--" ||
       trimmed === "---" ||
       (SUMMARY_LINE.test(trimmed) &&
-        !PATH_LINE_TEXT.test(line) &&
+        !(
+          file === undefined &&
+          ripgrepFormat !== "heading" &&
+          /^Found \d+ (?:match(?:es)?|files?)\S*:\d+:/i.test(line)
+        ) &&
         !RIPGREP_NUMBERED_LINE.test(lines[index + 1] ?? ""))
     )
       continue;
