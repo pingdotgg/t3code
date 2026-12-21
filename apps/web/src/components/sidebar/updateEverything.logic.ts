@@ -22,6 +22,7 @@ import {
   resolveVersionMismatch,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
+import { isOfficialDesktopReleaseRepository } from "../desktopUpdate.logic";
 import {
   countUpdatedProviders,
   type ProviderUpdateRunOutcome,
@@ -93,12 +94,12 @@ export function shouldLookUpFleetRegistryRelease(input: {
   readonly localUpdateVersion: string | null;
   readonly appVersion: string;
   readonly hasManagedPolicy: boolean;
-  readonly officialReleaseRepository: boolean;
+  readonly desktopUpdateRepository: string | undefined;
 }): boolean {
   return (
     input.lookUpNewest &&
     input.localUpdateVersion !== null &&
-    input.officialReleaseRepository &&
+    isOfficialDesktopReleaseRepository(input.desktopUpdateRepository) &&
     cliReleaseChannelOf(input.appVersion) !== "preview" &&
     !input.hasManagedPolicy
   );

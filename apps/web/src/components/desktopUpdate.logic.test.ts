@@ -5,7 +5,6 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateActionError,
   installDesktopUpdate,
-  isOfficialDesktopReleaseRepository,
   resolveDesktopUpdateButtonAction,
 } from "./desktopUpdate.logic";
 
@@ -100,13 +99,5 @@ describe("desktop update button state", () => {
       downloadedVersion: "1.1.0",
     };
     expect(resolveDesktopUpdateButtonAction(state)).toBe("download");
-  });
-
-  it("distinguishes the official desktop release repository from custom forks", () => {
-    expect(isOfficialDesktopReleaseRepository(undefined)).toBe(true);
-    expect(isOfficialDesktopReleaseRepository("")).toBe(true);
-    expect(isOfficialDesktopReleaseRepository("pingdotgg/t3code")).toBe(true);
-    expect(isOfficialDesktopReleaseRepository("PingDotGG/t3code")).toBe(true);
-    expect(isOfficialDesktopReleaseRepository("kargnas/t3code")).toBe(false);
   });
 });

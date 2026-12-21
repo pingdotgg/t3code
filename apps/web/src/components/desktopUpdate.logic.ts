@@ -21,23 +21,24 @@ function isValidRepositorySegment(value: string | undefined): value is string {
   );
 }
 
-function resolveDesktopReleaseRepository(repository: string | undefined): string {
+function desktopReleaseRepositoryUrl(repository: string | undefined): string {
   const configuredRepository = repository?.trim() ?? "";
   const [owner, name, ...extra] = configuredRepository.split("/");
-  return isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
-    ? configuredRepository
-    : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
+  const releaseRepository =
+    isValidRepositorySegment(owner) && isValidRepositorySegment(name) && extra.length === 0
+      ? configuredRepository
+      : DEFAULT_DESKTOP_RELEASE_REPOSITORY;
+  return `https://github.com/${releaseRepository}/releases`;
 }
 
-function desktopReleaseRepositoryUrl(repository: string | undefined): string {
-  return `https://github.com/${resolveDesktopReleaseRepository(repository)}/releases`;
-}
-
+/** Empty means the official default; any non-empty custom or malformed value stays off npm. */
 export function isOfficialDesktopReleaseRepository(
   repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
 ): boolean {
+  const configuredRepository = repository?.trim() ?? "";
   return (
-    resolveDesktopReleaseRepository(repository).toLowerCase() === DEFAULT_DESKTOP_RELEASE_REPOSITORY
+    configuredRepository === "" ||
+    configuredRepository.toLowerCase() === DEFAULT_DESKTOP_RELEASE_REPOSITORY
   );
 }
 

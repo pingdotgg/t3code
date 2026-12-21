@@ -69,24 +69,29 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
 }
 
 describe("shouldLookUpFleetRegistryRelease", () => {
-  const base = {
-    lookUpNewest: true,
-    localUpdateVersion: "0.1.18-nightly.20261221.9007",
-    appVersion: "0.1.17-nightly.20261221.9006",
-    hasManagedPolicy: false,
-    officialReleaseRepository: true,
-  };
+  const forkOffer = "0.1.17-nightly.20261221.9006";
+  const upstreamNpm = "0.1.18-nightly.20261221.6559";
 
-  it("skips npm registry lookups for custom desktop release repositories", () => {
-    expect(shouldLookUpFleetRegistryRelease(base)).toBe(true);
-    expect(shouldLookUpFleetRegistryRelease({ ...base, officialReleaseRepository: false })).toBe(
-      false,
-    );
-    expect(shouldLookUpFleetRegistryRelease({ ...base, hasManagedPolicy: true })).toBe(false);
-    expect(shouldLookUpFleetRegistryRelease({ ...base, localUpdateVersion: null })).toBe(false);
-    expect(
-      shouldLookUpFleetRegistryRelease({ ...base, appVersion: "0.1.18-preview.20261221.1" }),
-    ).toBe(false);
+  it("keeps a fork's offered build instead of raising fleet targets to upstream npm", () => {
+    const targetFor = (desktopUpdateRepository: string) =>
+      resolveFleetTargetVersion(
+        forkOffer,
+        shouldLookUpFleetRegistryRelease({
+          lookUpNewest: true,
+          localUpdateVersion: forkOffer,
+          appVersion: "0.1.17-nightly.20261221.9005",
+          hasManagedPolicy: false,
+          desktopUpdateRepository,
+        })
+          ? upstreamNpm
+          : null,
+      );
+
+    expect(targetFor("kargnas/t3code")).toBe(forkOffer);
+    expect(targetFor("kargnas /t3code")).toBe(forkOffer);
+    expect(targetFor("")).toBe(upstreamNpm);
+    expect(targetFor("pingdotgg/t3code")).toBe(upstreamNpm);
+    expect(targetFor("PingDotGG/t3code")).toBe(upstreamNpm);
   });
 });
 

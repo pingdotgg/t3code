@@ -14,7 +14,6 @@ import { npmReleaseAtom } from "~/state/npmRelease";
 import { environmentUpdateStatesAtom, serverEnvironment } from "~/state/server";
 import { environmentSessionStatesAtom } from "~/state/session";
 import { useAtomCommand } from "~/state/use-atom-command";
-import { isOfficialDesktopReleaseRepository } from "../desktopUpdate.logic";
 import {
   getProviderUpdateRunOutcome,
   type ProviderUpdateRunOutcome,
@@ -97,7 +96,7 @@ export function useUpdateEverything(
       hasManagedPolicy: machines.some(
         (machine) => machine.serverConfig?.managedPolicy !== undefined,
       ),
-      officialReleaseRepository: isOfficialDesktopReleaseRepository(),
+      desktopUpdateRepository: import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
     })
       ? npmReleaseAtom(desktopUpdateChannelOf(APP_VERSION))
       : noRegistryLookupAtom,
