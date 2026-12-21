@@ -80,6 +80,60 @@ const INVALID_SIGNATURE_ERROR = errorPayload(
 const MEDIA_BUDGET_ERROR = errorPayload(
   "generating and executing: resolving message[47] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824",
 );
+// Gemini rejects a saved empty, corrupted, or malformed media item on every later prompt.
+const INVALID_MEDIA_JSON_ERROR = errorPayload(
+  `Agent execution terminated due to error.\u0012INVALID_ARGUMENT (code 400): Request failed.\u001aHTTP 400 Bad Request\n\n${JSON.stringify(
+    {
+      error: {
+        code: 400,
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            domain: "cloudcode-pa.googleapis.com",
+            metadata: { error_number: "2011" },
+            reason: "INVALID_MEDIA",
+          },
+        ],
+        message: "Media input rejected.",
+        status: "INVALID_ARGUMENT",
+      },
+    },
+  )}\n`,
+);
+const INVALID_MEDIA_GO_MAP_ERROR = errorPayload(
+  "Error 400, Message: Media input rejected., Status: INVALID_ARGUMENT, Details: [map[@type:type.googleapis.com/google.rpc.ErrorInfo domain:cloudcode-pa.googleapis.com metadata:map[error_number:2011] reason:INVALID_MEDIA]]",
+);
+const INVALID_MEDIA_STATUS_ERROR = errorPayload(
+  "INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
+);
+const GENERIC_INVALID_ARGUMENT_ERROR = errorPayload(
+  "INVALID_ARGUMENT (code 400): Request contains an invalid argument.",
+);
+const EMPTY_DETAILS_QUOTING_INVALID_MEDIA = errorPayload(
+  "Error 400, Message: Unknown field reason:INVALID_MEDIA, Status: INVALID_ARGUMENT, Details: []",
+);
+const SERVER_500_QUOTING_INVALID_MEDIA = errorPayload(
+  'INTERNAL (code 500): Upstream echoed {"reason":"INVALID_MEDIA"} while processing request.',
+);
+const VERIFICATION_403_QUOTING_INVALID_MEDIA = errorPayload(
+  `Verification Required\u0012PERMISSION_DENIED (code 403): Verify your account to continue ({"reason":"INVALID_MEDIA"}).\u001aHTTP 403 Forbidden\n\n${JSON.stringify(
+    {
+      error: {
+        code: 403,
+        details: [
+          {
+            "@type": "type.googleapis.com/google.rpc.ErrorInfo",
+            domain: "cloudcode-pa.googleapis.com",
+            metadata: { validation_url: VERIFICATION_URL },
+            reason: "VALIDATION_REQUIRED",
+          },
+        ],
+        message: 'Verify your account ({"reason":"INVALID_MEDIA"}).',
+        status: "PERMISSION_DENIED",
+      },
+    },
+  )}\n`,
+);
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
 );
@@ -503,14 +557,39 @@ describe("watchAntigravityPromptOutcome", () => {
         [MISSING_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
         [INVALID_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
         [MEDIA_BUDGET_ERROR, "INLINE_MEDIA_BUDGET_EXCEEDED"],
+        [INVALID_MEDIA_JSON_ERROR, "INVALID_MEDIA"],
+        [INVALID_MEDIA_GO_MAP_ERROR, "INVALID_MEDIA"],
+        [INVALID_MEDIA_STATUS_ERROR, "INVALID_MEDIA"],
       ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
           [ERROR_MESSAGE, error],
         ]);
         assert.equal(outcome?.failure.code, code);
+        assert.equal(outcome?.failure.class, "provider_error");
+        assert.equal(outcome?.failure.retryable, true);
         assert.equal(outcome?.threadDisposition, "broken");
       }
+      // Ordinary 400s, 500s, and 403 verification errors quoting INVALID_MEDIA stay reusable.
+      for (const [error, code] of [
+        [GENERIC_INVALID_ARGUMENT_ERROR, "INVALID_ARGUMENT"],
+        [EMPTY_DETAILS_QUOTING_INVALID_MEDIA, "INVALID_ARGUMENT"],
+        [SERVER_500_QUOTING_INVALID_MEDIA, "INTERNAL"],
+      ] as const) {
+        const outcome = yield* turn([
+          [USER_INPUT, input],
+          [ERROR_MESSAGE, error],
+        ]);
+        assert.equal(outcome?.failure.code, code);
+        assert.equal(outcome?.threadDisposition, "reusable");
+      }
+      const verify403Quoted = yield* turn([
+        [USER_INPUT, input],
+        [ERROR_MESSAGE, VERIFICATION_403_QUOTING_INVALID_MEDIA],
+      ]);
+      assert.equal(verify403Quoted?.failure.code, "VALIDATION_REQUIRED");
+      assert.equal(verify403Quoted?.failure.verificationUrl, VERIFICATION_URL);
+      assert.equal(verify403Quoted?.threadDisposition, "reusable");
       // A completed tool keeps its usage, and the turn still fails.
       assert.equal(
         (yield* turn(

@@ -65,6 +65,14 @@ const INVALID_THINKING_SIGNATURE =
 // The harness refuses a history whose inline media outgrew its request budget, before any model
 // call. The media sits in the native history, so every later prompt fails the same way.
 const INLINE_MEDIA_BUDGET_EXCEEDED = /\bmediaresolve: request inline media budget exceeded\b/;
+// Gemini rejects a saved empty, corrupted, or malformed media item (`reason: "INVALID_MEDIA"`).
+// Once written into the native history, every later prompt to that session fails the same way.
+const INVALID_MEDIA_MESSAGE =
+  /^Unable to process input: the file or media data is empty, corrupted, or malformed\./;
+const INVALID_MEDIA_GO_DETAILS =
+  /Status:\s*INVALID_ARGUMENT,\s*Details:\s*\[(?:[^[\]]|\[(?:[^[\]]|\[[^[\]]*\])*\])*map\[(?:[^[\]]|\[[^[\]]*\])*\breason:INVALID_MEDIA\b/;
+const INVALID_MEDIA_JSON_INFO =
+  /(?<!\\)"@type"\s*:\s*"type\.googleapis\.com\/google\.rpc\.ErrorInfo"(?:[^{}]|\{[^{}]*\})*(?<!\\)"reason"\s*:\s*"INVALID_MEDIA"|(?<!\\)"reason"\s*:\s*"INVALID_MEDIA"(?:[^{}]|\{[^{}]*\})*(?<!\\)"@type"\s*:\s*"type\.googleapis\.com\/google\.rpc\.ErrorInfo"/;
 const RESET_TIMESTAMP = /\bquotaResetTimeStamp"?\s*:\s*"?([^\s\]",}]+)/;
 const RESET_DELAY =
   /\bquotaResetDelay"?\s*:\s*"?((?:\d+(?:\.\d+)?(?:ns|us|µs|μs|ms|h|m|s))+)(?=[\s\]",}])/;
@@ -347,6 +355,26 @@ function turnFailure(
     );
   }
   const [, httpStatus, message, status] = apiError;
+  if (
+    httpStatus === "400" &&
+    status === "INVALID_ARGUMENT" &&
+    (INVALID_MEDIA_MESSAGE.test(message!.trim()) ||
+      INVALID_MEDIA_GO_DETAILS.test(text) ||
+      [...text.matchAll(ERROR_JSON_START)].some((match) =>
+        INVALID_MEDIA_JSON_INFO.test(balancedJsonObject(text, match.index) ?? ""),
+      ))
+  ) {
+    return {
+      failure: makeProviderFailure({
+        class: "provider_error",
+        message:
+          "Antigravity's saved conversation contains empty or corrupted media and can no longer be sent to the model. The next message starts a fresh Antigravity session with this thread's context.",
+        code: "INVALID_MEDIA",
+        retryable: true,
+      }),
+      threadDisposition: "broken",
+    };
+  }
   const rateLimited = httpStatus === "429" || status === "RESOURCE_EXHAUSTED";
   // A 404 before the model answered is an unknown or unentitled model; after, a transient edge error.
   const transientNotFound = httpStatus === "404" && step?.reachedModel === true;
