@@ -22,6 +22,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
@@ -33,6 +34,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as EnvironmentKeys from "../cloud/environmentKeys.ts";
 import {
+  AGENT_ACTIVITY_PENDING_REMOVALS_SECRET,
   PUBLISH_AGENT_ACTIVITY_SECRET,
   RELAY_ENVIRONMENT_CREDENTIAL_SECRET,
   RELAY_ISSUER_SECRET,
@@ -1032,6 +1034,40 @@ it.effect("sends a deleted thread's failed removal after a restart", () =>
     yield* TestClock.adjust("6 seconds");
     yield* again.relay.drain;
     assert.equal(again.publications.length, 0);
+  }),
+);
+
+it.effect("drops an unlinked link's failed removal instead of sending it after relinking", () =>
+  Effect.gen(function* () {
+    let relayReachable = true;
+    const { relay, secrets, currentShell, publications } = yield* makeTestRelay({
+      respond: () =>
+        relayReachable
+          ? Response.json({ ok: true, deliveries: [] })
+          : new Response("unavailable", { status: 503 }),
+    });
+    yield* relay.publishThread(THREAD_ID);
+    relayReachable = false;
+    yield* Ref.set(currentShell, null);
+    yield* relay.publishThread(THREAD_ID);
+    yield* TestClock.adjust("5 seconds");
+    yield* relay.drain;
+    assert.deepEqual(
+      publications.map((publication) => publication.state?.phase ?? null),
+      ["running", null],
+    );
+
+    yield* relay.forgetPendingRemovals;
+    relayReachable = true;
+    yield* relay.start();
+    yield* TestClock.adjust("1 minute");
+    yield* relay.drain;
+    assert.equal(publications.length, 2);
+    const saved = yield* secrets.get(AGENT_ACTIVITY_PENDING_REMOVALS_SECRET);
+    assert.deepEqual(
+      saved.pipe(Option.map((bytes) => new TextDecoder().decode(bytes))),
+      Option.some("[]"),
+    );
   }),
 );
 

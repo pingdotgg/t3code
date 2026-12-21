@@ -535,6 +535,7 @@ export class CloudLink extends Context.Service<
 
 const make = Effect.fn("CloudLink.make")(function* (options?: {
   readonly requestAwarenessCatchUp?: () => Effect.Effect<void>;
+  readonly forgetAwarenessPendingRemovals?: Effect.Effect<void>;
 }) {
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -546,6 +547,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
   const httpClient = yield* HttpClient.HttpClient;
   const httpServer = yield* HttpServer.HttpServer;
   const requestAwarenessCatchUp = options?.requestAwarenessCatchUp ?? (() => Effect.void);
+  const forgetAwarenessPendingRemovals = options?.forgetAwarenessPendingRemovals ?? Effect.void;
   const random = yield* SecureRandom.SecureRandom;
   const digest = yield* Digest.Digest;
   const signature = yield* Signature.Signature;
@@ -820,7 +822,9 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
         ) {
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
         }
-        yield* dropRevokedCloudLink.pipe(withSecrets);
+        if (yield* dropRevokedCloudLink.pipe(withSecrets)) {
+          yield* forgetAwarenessPendingRemovals;
+        }
       }
       yield* validateLinkedCloudUser(payload.cloudUserId);
       const endpointRuntimeJson = payload.endpointRuntime
@@ -1496,6 +1500,7 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
             { concurrency: 10 },
           );
           yield* setCliDesiredCloudLink(false).pipe(withSecrets);
+          yield* forgetAwarenessPendingRemovals;
           return {
             hostRequest,
             result: {
@@ -1891,7 +1896,10 @@ const make = Effect.fn("CloudLink.make")(function* (options?: {
 export const layer = Layer.effect(
   CloudLink,
   Effect.flatMap(AgentAwarenessRelay.AgentAwarenessRelay, (awarenessRelay) =>
-    make({ requestAwarenessCatchUp: awarenessRelay.requestCatchUp }),
+    make({
+      requestAwarenessCatchUp: awarenessRelay.requestCatchUp,
+      forgetAwarenessPendingRemovals: awarenessRelay.forgetPendingRemovals,
+    }),
   ),
 );
 
