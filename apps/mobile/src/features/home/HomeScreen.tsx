@@ -678,7 +678,8 @@ export function HomeScreen(props: HomeScreenProps) {
   };
 
   const renderItem = ({ item }: { readonly item: HomeListItem }) => {
-    const jumpHint = jumpHintByKey?.get(item.key);
+    // Pending rows place their own hint, below the section divider they may start with.
+    const jumpHint = item.type === "list-pending" ? undefined : jumpHintByKey?.get(item.key);
     // Always a fragment, so the hint coming and going never remounts the row under it.
     return (
       <>
@@ -716,6 +717,7 @@ export function HomeScreen(props: HomeScreenProps) {
           }
           environmentMachine={machineByEnvironmentId.get(item.pendingTask.environmentId)}
           showPendingDivider={item.showPendingDivider}
+          jumpHint={jumpHintByKey?.get(item.key)}
           showTrailingDivider={item.showTrailingDivider}
           onSelectPendingTask={props.onSelectPendingTask}
           onDeletePendingTask={props.onDeletePendingTask}
