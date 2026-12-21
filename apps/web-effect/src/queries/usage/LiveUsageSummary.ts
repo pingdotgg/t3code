@@ -1,5 +1,6 @@
 import { EnvironmentId, UsageSummary, UsageSummaryInput } from "@t3tools/contracts";
 import { makeWindow } from "@t3tools/shared/usageFormat";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -41,9 +42,8 @@ export class LiveUsageSummary extends Query.StreamService<LiveUsageSummary>()(
           Stream.unwrap(
             Effect.gen(function* () {
               const api = yield* WorkflowsApi;
-              const window = yield* Effect.sync(() =>
-                makeWindow(days, undefined, days === 1 ? "hour" : "day"),
-              );
+              const now = yield* DateTime.now;
+              const window = makeWindow(days, DateTime.toDate(now), days === 1 ? "hour" : "day");
               return api.usage.summary(window, fresh).pipe(
                 Stream.map((summary): UsageSummaryAnswer => ({
                   summary,
