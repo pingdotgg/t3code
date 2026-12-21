@@ -381,6 +381,19 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it.each([
+    "failure at my dir/a.pl line 3. at /My Scripts/b.pl line 4.",
+    "failure at lib/a.pl line 3. at /My Scripts/b.pl line 4.",
+  ])("links the spaced script after the first location of the Perl message %j", (line) => {
+    const start = line.indexOf("/My Scripts/b.pl");
+    expect(extractTerminalLinks(line)[1]).toMatchObject({
+      kind: "path",
+      text: "/My Scripts/b.pl:4",
+      start,
+      end: start + 16,
+    });
+  });
+
   it("keeps the path a Perl message names as a fallback for a spaced script", () => {
     const line = "look at /etc/hosts then open app.pl line 3.";
     expect(extractTerminalLinks(line)[0]).toMatchObject({
