@@ -105,6 +105,7 @@ import {
   ComposerSurface,
   INLINE_EDITOR_MIN_WIDTH,
   useComposerChrome,
+  useComposerHorizontalPaddingStyle,
   useCompactComposerEditor,
 } from "../../components/ComposerSurface";
 import { fileRoutePathSegments } from "../files/filePath";
@@ -982,16 +983,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
       />
     ) : null;
 
+  const horizontalPaddingStyle = useComposerHorizontalPaddingStyle();
+
   return (
     <Animated.View
       onLayout={(event) => props.onHeightChange?.(event.nativeEvent.layout.height)}
-      className="px-[12px]"
-      style={{
-        paddingTop: 6,
-        paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
-        backgroundColor:
-          Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
-      }}
+      style={[
+        horizontalPaddingStyle,
+        {
+          paddingTop: 6,
+          paddingBottom: (props.bottomInset ?? 0) + THREAD_COMPOSER_BOTTOM_GUTTER,
+          backgroundColor:
+            Platform.OS === "android" ? themeColorWithAlpha(composerPanel, 1) : undefined,
+        },
+      ]}
     >
       {/* Use a plain View: Reanimated Animated.View drops experimental_backgroundImage on Android. */}
       <View

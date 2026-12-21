@@ -1,5 +1,11 @@
+import {
+  concentricPhoneComposerInset,
+  DEFAULT_COMPOSER_SIDE_INSET,
+  restingPhoneComposerSideInset,
+} from "@t3tools/client-runtime/mobile-composer-insets";
 import { useState, type ReactNode } from "react";
 import { I18nManager, Platform, type ViewStyle } from "react-native";
+import { useReanimatedKeyboardAnimation } from "react-native-keyboard-controller";
 import Animated, {
   FadeIn,
   type LayoutAnimationFunction,
@@ -270,23 +276,69 @@ export function useComposerChrome() {
   };
 }
 
+function usePhoneComposerInsetInput() {
+  const insets = useSafeAreaInsets();
+  const windowMetrics = useNativeLayoutMetrics();
+  const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
+  const deviceType = useDeviceType();
+  const usesLargeControls = hasSidebarTabBar || deviceType === "pad";
+  // A pushed screen temporarily inherits the outgoing tab bar's safe area.
+  // Use the window edge so hiding that bar cannot move the composer mid-push.
+  const bottomSafeArea =
+    Platform.OS === "ios" ? (windowMetrics?.safeArea.bottom ?? insets.bottom) : insets.bottom;
+  const leftSafeArea =
+    Platform.OS === "ios" ? (windowMetrics?.safeArea.left ?? insets.left) : insets.left;
+  const rightSafeArea =
+    Platform.OS === "ios" ? (windowMetrics?.safeArea.right ?? insets.right) : insets.right;
+  return {
+    hasSidebarTabBar,
+    bottomSafeArea,
+    insetInput: {
+      isIOS: Platform.OS === "ios",
+      isPhone: deviceType === "phone",
+      usesLargeControls,
+      bottomSafeArea,
+      leftSafeArea,
+      rightSafeArea,
+    },
+  };
+}
+
+/** Horizontal resting inset for a phone composer pill so its ends track the screen corners. */
+export function useComposerRestingSideInset() {
+  const { insetInput } = usePhoneComposerInsetInput();
+  return restingPhoneComposerSideInset(insetInput);
+}
+
+/**
+ * Animated horizontal composer padding: concentric with the display corners at rest on rounded
+ * portrait iPhones, widening to the full 12 pt side margin as the keyboard rises.
+ */
+export function useComposerHorizontalPaddingStyle() {
+  const restingInset = useComposerRestingSideInset();
+  const { progress } = useReanimatedKeyboardAnimation();
+  return useAnimatedStyle(() => {
+    const paddingHorizontal =
+      restingInset === DEFAULT_COMPOSER_SIDE_INSET
+        ? DEFAULT_COMPOSER_SIDE_INSET
+        : restingInset + (DEFAULT_COMPOSER_SIDE_INSET - restingInset) * progress.value;
+    return { paddingHorizontal };
+  });
+}
+
 /**
  * The inset below a composer pinned to the bottom of a page. Fixed while the keyboard animates:
  * changing it at keyboardDidHide makes the composer land low, then jump back above the safe area.
  */
 export function useComposerBottomInset() {
-  const insets = useSafeAreaInsets();
-  const windowMetrics = useNativeLayoutMetrics();
+  const { hasSidebarTabBar, bottomSafeArea, insetInput } = usePhoneComposerInsetInput();
   const { layout } = useAdaptiveWorkspaceLayout();
   const bottomBarInset = useDuoBottomBarInset();
-  const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
-  // A pushed screen temporarily inherits the outgoing tab bar's safe area.
-  // Use the window edge so hiding that bar cannot move the composer mid-push.
-  const bottomSafeArea =
-    Platform.OS === "ios" ? (windowMetrics?.safeArea.bottom ?? insets.bottom) : insets.bottom;
-  // The pill already adds its own gutter; iPad and Duo align its edge with the native bar.
+  const concentricPhoneBottomInset = concentricPhoneComposerInset(insetInput);
+  // The pill already adds its own gutter; iPad, Duo and rounded portrait iPhones align its edge directly.
   const alignedBottomInset =
     bottomBarInset ??
+    concentricPhoneBottomInset ??
     (Platform.OS === "ios" && Platform.isPad
       ? Math.max(bottomSafeArea, 12) - (layout.usesSplitView ? 5 : 0)
       : undefined);

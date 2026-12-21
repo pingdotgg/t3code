@@ -203,6 +203,10 @@ import {
   FOLLOW_UP_ACTION_SUBTITLE,
 } from "./sendPresentation.ts";
 import { resolveComposerSendPresentation } from "./sendPresentation.ts";
+import {
+  DEFAULT_COMPOSER_SIDE_INSET,
+  restingPhoneComposerSideInset,
+} from "@t3tools/client-runtime/mobile-composer-insets";
 import { useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { useThreadContentInsets } from "./embedWidth.ts";
 import { PendingUserInputCard, StopOverlay } from "./RequestCards.tsx";
@@ -689,6 +693,7 @@ export const Composer = memo(function Composer(props: {
   const [usageOpenedAt, setUsageOpenedAt] = useState<number | null>(null);
   const [resuming, setResuming] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [editorFocused, setEditorFocused] = useState(false);
   // The handed-off text stays visible; this keeps it from being sent again or edited into the
   // stored draft, which the opened thread's composer reads.
   const [handingOff, setHandingOff] = useState(false);
@@ -1834,15 +1839,28 @@ export const Composer = memo(function Composer(props: {
       )}
     </>
   );
+  const sideInset = editorFocused
+    ? DEFAULT_COMPOSER_SIDE_INSET
+    : restingPhoneComposerSideInset(
+        {
+          isIOS: Platform.OS === "ios",
+          isPhone: chromePosture === "phone",
+          usesLargeControls,
+          bottomSafeArea: props.bottomInset,
+          leftSafeArea: sides.left,
+          rightSafeArea: sides.right,
+        },
+        pillRadius,
+      );
   const outerLayout = useMemo(
     () => ({
       position: "absolute" as const,
-      left: sides.left + 12,
-      right: sides.right + 12,
+      left: sides.left + sideInset,
+      right: sides.right + sideInset,
       bottom: composerBottom,
       gap: 6,
     }),
-    [sides.left, sides.right, composerBottom],
+    [sides.left, sides.right, sideInset, composerBottom],
   );
   const pillContainerLayout = useMemo(
     () => ({
@@ -2054,9 +2072,10 @@ export const Composer = memo(function Composer(props: {
                 }
                 textPasteThresholdBytes={PASTED_TEXT_ATTACHMENT_THRESHOLD_BYTES}
                 maxInputChars={PROVIDER_SEND_TURN_MAX_INPUT_CHARS}
-                {...(props.onFocusChange === undefined
-                  ? {}
-                  : { onFocusChange: props.onFocusChange })}
+                onFocusChange={(focused) => {
+                  setEditorFocused(focused);
+                  props.onFocusChange?.(focused);
+                }}
                 onAttach={(handle) => {
                   editor.current = handle;
                   const text = draftRef.current;
@@ -2070,6 +2089,7 @@ export const Composer = memo(function Composer(props: {
                   );
                   return () => {
                     if (editor.current === handle) editor.current = null;
+                    setEditorFocused(false);
                     props.onFocusChange?.(false);
                   };
                 }}

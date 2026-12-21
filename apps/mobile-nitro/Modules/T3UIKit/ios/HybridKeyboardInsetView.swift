@@ -115,7 +115,7 @@ final class KeyboardInsetHostView: UIView {
     let children = subviews.filter { $0 !== tracker && $0 !== scrollToEnd }
     let composer = children.last
     let targetTransform = CGAffineTransform(
-      translationX: 0, y: railDrop(of: composer, overlap: overlap) - overlap)
+      translationX: 0, y: restingDrop(of: composer, overlap: overlap) - overlap)
     if let composer, composer.transform != targetTransform {
       composer.transform = targetTransform
     }
@@ -160,14 +160,15 @@ final class KeyboardInsetHostView: UIView {
     applyInset(totalInset, indicator: overlap, searching: children.dropLast())
   }
 
-  /// How far to lower the composer so it ends level with the iPhone Duo's rail tab platter, where
-  /// UIKit floats a bottom bar, like apps/mobile's useDuoBottomBarInset. Zero with the keyboard up
-  /// or without the rail.
-  private func railDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
-    guard let composer, overlap == 0, let rail = BottomChrome.railLine(in: self) else { return 0 }
+  /// How far to lower the resting composer so it ends level with the iPhone Duo's rail tab platter
+  /// or concentric with a rounded portrait iPhone's bottom corners. Zero with the keyboard up.
+  private func restingDrop(of composer: UIView?, overlap: CGFloat) -> CGFloat {
+    guard let composer, composer.bounds.height > 0, overlap == 0,
+      let targetLine = BottomChrome.railLine(in: self) ?? BottomChrome.concentricPhoneLine(in: self)
+    else { return 0 }
     // The composer's resting gap to the bottom edge, from its untransformed frame.
     let gap = bounds.height - (composer.center.y + composer.bounds.height / 2)
-    return max(0, gap - rail)
+    return max(0, gap - targetLine)
   }
 
   /// A growing draft or safe-area change resizes/moves the composer without laying this view out.

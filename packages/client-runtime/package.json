@@ -4,6 +4,7 @@
   "type": "module",
   "exports": {
     "./access-matrix": "./src/accessMatrix.ts",
+    "./mobile-composer-insets": "./src/mobileComposerInsets.ts",
     "./mobile-terminal-input": "./src/mobileTerminalInput.ts",
     "./mobile-thread-title": "./src/mobileThreadTitle.ts",
     "./list-format": "./src/listFormat.ts",

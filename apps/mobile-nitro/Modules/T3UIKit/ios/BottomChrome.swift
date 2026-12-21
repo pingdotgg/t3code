@@ -6,6 +6,28 @@ internal import UIKit
 /// instead of reading `safeAreaInsets` themselves.
 @MainActor
 enum BottomChrome {
+  /// Apple's iOS 26 floating 48 pt bottom bar sits 28 pt from the sides and bottom screen edge
+  /// (rounded-end centers at 52 pt, concentric with rounded-corner iPhones).
+  static let concentricPhoneBottomLine: CGFloat = 28
+
+  /// How far above `view`'s bottom edge a resting phone composer sits so its pill follows the
+  /// display's bottom corners, or nil on iPad, Duo, landscape, sheets, tab roots, or non-rounded phones.
+  static func concentricPhoneLine(in view: UIView) -> CGFloat? {
+    guard ComposeTab.currentPosture() == "phone",
+      let window = view.window,
+      view.safeAreaInsets.bottom > 0,
+      view.safeAreaInsets.left == 0,
+      view.safeAreaInsets.right == 0,
+      abs(view.safeAreaInsets.bottom - window.safeAreaInsets.bottom) < 1
+    else { return nil }
+    let frameInWindow = view.convert(view.bounds, to: window)
+    guard abs(frameInWindow.maxY - window.bounds.maxY) < 1,
+      abs(frameInWindow.minX - window.bounds.minX) < 1,
+      abs(frameInWindow.maxX - window.bounds.maxX) < 1
+    else { return nil }
+    return concentricPhoneBottomLine
+  }
+
   /// How far above `view`'s bottom edge the iPhone Duo rail's tab platter ends, or nil without the
   /// rail. Bottom chrome beside the rail ends level with it, as UIKit's own bottom bars do.
   static func railLine(in view: UIView) -> CGFloat? {

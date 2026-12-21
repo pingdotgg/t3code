@@ -1,3 +1,4 @@
+import { restingPhoneComposerSideInset } from "@t3tools/client-runtime/mobile-composer-insets";
 import { msg } from "gt-i18n";
 import { useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
@@ -9,6 +10,7 @@ import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
 import { colorWithAlpha, useTheme } from "../../ui/theme.ts";
 import { useBottomInset } from "../../ui/bottomInsets.ts";
+import { useIOSChromePosture } from "../../ui/chromePosture.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 /** Label names on a tinted pill; colors are the host's six-digit hex when it sends one. */
@@ -135,6 +137,16 @@ export function CommentComposer(props: {
   const m = useMessages();
   const sides = useSafeArea("left", "right");
   const bottomInset = useBottomInset();
+  const chromePosture = useIOSChromePosture();
+  const resolvedBottomInset = props.bottomInset ?? bottomInset;
+  const sideInset = restingPhoneComposerSideInset({
+    isIOS: Platform.OS === "ios",
+    isPhone: chromePosture === "phone",
+    usesLargeControls: false,
+    bottomSafeArea: resolvedBottomInset,
+    leftSafeArea: sides.left,
+    rightSafeArea: sides.right,
+  });
   const input = useRef<TextInputRef>(null);
   const draftRef = useRef("");
   const [draft, setDraft] = useState("");
@@ -165,9 +177,9 @@ export function CommentComposer(props: {
     <View
       layout={{
         position: "absolute",
-        left: sides.left + 12,
-        right: sides.right + 12,
-        bottom: (props.bottomInset ?? bottomInset) + 8,
+        left: sides.left + sideInset,
+        right: sides.right + sideInset,
+        bottom: resolvedBottomInset + 8,
         gap: 6,
       }}
     >

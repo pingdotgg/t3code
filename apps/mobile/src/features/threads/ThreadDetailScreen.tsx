@@ -252,7 +252,10 @@ import {
   ESTIMATED_KEYBOARD_HEIGHT,
   USER_INPUT_TOGGLE_DURATION_MS,
 } from "./pendingUserInputLayout";
-import { useComposerBottomInset } from "../../components/ComposerSurface";
+import {
+  useComposerBottomInset,
+  useComposerRestingSideInset,
+} from "../../components/ComposerSurface";
 import {
   COMPOSER_COLLAPSED_CHROME,
   ThreadComposer,
@@ -722,6 +725,7 @@ function ThreadDetailBody(
   if (sendingWithKeyboard && !isKeyboardVisible) setSendingWithKeyboard(false);
   const hasSidebarTabBar = useSidebarWorkspaceTabs() === "picker";
   const composerBottomInset = useComposerBottomInset();
+  const composerRestingSideInset = useComposerRestingSideInset();
   const composerKeyboardOffset = composerBottomInset;
   const contentPresentationKind = props.contentPresentation.kind;
   const interruptThreadTurn = useAtomCommand(threadEnvironment.interruptTurn, {
@@ -2260,10 +2264,11 @@ function ThreadDetailBody(
                 <View style={composerSlotHidden ? { display: "none" } : undefined}>
                   {isProviderSubagent ? (
                     <View
-                      className="self-center px-3 pt-1.5"
+                      className="self-center pt-1.5"
                       style={{
                         width: "100%",
                         maxWidth: contentMaxWidth,
+                        paddingHorizontal: composerRestingSideInset,
                         paddingBottom: composerBottomInset + 6,
                       }}
                     >
