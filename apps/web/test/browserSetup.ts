@@ -1,6 +1,8 @@
 import { beforeEach } from "vite-plus/test";
 import { commands } from "vite-plus/test/browser";
 
+import { startHoverMarkers } from "../src/hoverMarkers";
+
 declare module "vite-plus/test/browser" {
   interface BrowserCommands {
     /** Defined in vite.config.ts. Moves Playwright's mouse off the page. */
@@ -39,3 +41,6 @@ beforeEach(async () => {
 
 // The app initializes GT at startup; components using its hooks need the same here.
 await import("../src/i18n/initializeI18n");
+
+// index.css hover variants need the markers the app's entry sets.
+startHoverMarkers();
