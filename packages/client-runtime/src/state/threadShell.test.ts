@@ -15,7 +15,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { PrimaryConnectionTarget } from "../connection/model.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
-import type { EnvironmentShellState } from "./shell.ts";
+import { EMPTY_SHELL_STATE, type EnvironmentShellState } from "./shell.ts";
 import { v2Now, v2ShellSnapshot, v2ThreadShell } from "./orchestrationV2TestFixtures.ts";
 import { presentThreadShell } from "./models.ts";
 import { applyShellStreamEvent } from "./shellReducer.ts";
@@ -41,10 +41,7 @@ function makeHarness(environmentIds: ReadonlyArray<EnvironmentId> = [environment
     Atom.make<OrchestrationV2ShellSnapshot | null>(v2ShellSnapshot),
   );
   const shellStateAtom = Atom.family((_environmentId: EnvironmentId) =>
-    Atom.make<Pick<EnvironmentShellState, "status" | "removedAt">>({
-      status: "live",
-      removedAt: new Map(),
-    }),
+    Atom.make<EnvironmentShellState>({ ...EMPTY_SHELL_STATE, status: "live" }),
   );
   const familyAtom = Atom.family((_key: string) =>
     Atom.make<AsyncResult.AsyncResult<OrchestrationV2ThreadFamily, unknown>>(AsyncResult.initial()),
@@ -171,17 +168,25 @@ describe("v2 thread shell lists", () => {
 
       // The live shell removed it, so the copy stays hidden despite the cut.
       registry.set(snapshotAtom(remoteEnvironmentId), destination([]));
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: removal });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        ...EMPTY_SHELL_STATE,
+        status: "live",
+        removedAt: removal,
+      });
       expectListed([]);
       expect(ids(threads.threadShellsAtom)).toEqual(["thread-left-behind"]);
 
       // Offline, the destination cannot say, so the copy is reachable again.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "cached", removedAt: removal });
+      registry.set(shellStateAtom(remoteEnvironmentId), {
+        ...EMPTY_SHELL_STATE,
+        status: "cached",
+        removedAt: removal,
+      });
       expectListed(["thread-left-behind"]);
 
       // A new generation forgets removals: missing from a cut snapshot proves nothing until the
       // continuation's family is read without it.
-      registry.set(shellStateAtom(remoteEnvironmentId), { status: "live", removedAt: new Map() });
+      registry.set(shellStateAtom(remoteEnvironmentId), { ...EMPTY_SHELL_STATE, status: "live" });
       expectListed(["thread-left-behind"]);
       family([]);
       expectListed([]);
@@ -921,7 +926,7 @@ describe("v2 thread shell lists", () => {
       registry.get(threads.navigationThreadShellsAtom).map((thread) => thread.id);
 
     const setStatus = (status: EnvironmentShellState["status"]) =>
-      registry.set(shellStateAtom(environmentId), { status, removedAt: new Map() });
+      registry.set(shellStateAtom(environmentId), { ...EMPTY_SHELL_STATE, status });
     for (const status of ["empty", "cached", "synchronizing"] as const) {
       setStatus(status);
       registry.set(
@@ -1023,8 +1028,9 @@ describe("v2 thread shell lists", () => {
       ),
     );
     registry.set(shellStateAtom(environmentId), {
+      ...EMPTY_SHELL_STATE,
       status: "cached",
-      removedAt: new Map([[parent.id, 1]]),
+      knownRemovedThreadIds: new Set([parent.id]),
     });
     expect(listed()).toEqual([task.id]);
     setStatus("empty");

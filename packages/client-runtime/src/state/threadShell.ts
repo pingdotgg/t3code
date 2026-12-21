@@ -510,10 +510,10 @@ export function createEnvironmentThreadShellAtoms(input: {
   readonly snapshotAtom: (
     environmentId: EnvironmentId,
   ) => Atom.Atom<OrchestrationV2ShellSnapshot | null>;
-  /** Whether the environment's shell is live, and the threads it saw removed this generation. */
+  /** Shell progress, generation-local removals and known removals across forward refreshes. */
   readonly shellStateAtom: (
     environmentId: EnvironmentId,
-  ) => Atom.Atom<Pick<EnvironmentShellState, "status" | "removedAt">>;
+  ) => Atom.Atom<Pick<EnvironmentShellState, "status" | "removedAt" | "knownRemovedThreadIds">>;
   /** The current shell generation's family read for a thread (`createThreadFamilyAtoms`). */
   readonly threadFamilyAtom: (
     environmentId: EnvironmentId,
@@ -1312,7 +1312,7 @@ export function createEnvironmentThreadShellAtoms(input: {
         const awaitingParent =
           parentThread === undefined &&
           shell.status !== "live" &&
-          !shell.removedAt.has(parent.threadId) &&
+          !shell.knownRemovedThreadIds.has(parent.threadId) &&
           thread.status === "completed" &&
           (thread.pendingGuestMessageCount ?? 0) === 0 &&
           thread.lastError == null &&
