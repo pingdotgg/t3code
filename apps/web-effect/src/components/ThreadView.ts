@@ -4361,7 +4361,7 @@ const ThreadViewBase = Html.component({
                   )
                 : null,
             );
-      const hasRows = snapshot !== null && snapshot.rows.length > 0;
+      const hasRows = timelineRows.length > 0;
       // After the rows, inside the timeline's list while it has rows.
       // apps/web's held send shows as the message it will be; a queued one stays in the queue.
       const heldSends = h.reads.pendingQueued.filter((entry) => entry.held === true);
