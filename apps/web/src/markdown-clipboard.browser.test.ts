@@ -90,6 +90,32 @@ describe("copying tables with raised and lowered numbers", () => {
   });
 });
 
+describe("copying tables with adjacent inline spans", () => {
+  it.each([
+    { cell: "<code>src/</code><code>index.ts</code>", text: "src/index.ts" },
+    { cell: "**12**__34__", text: "1234" },
+    { cell: "<code>src/</code> <code>index.ts</code>", text: "src/ index.ts" },
+    { cell: "**12** __34__", text: "12 34" },
+  ])("keeps the value of $cell after a Markdown round trip", ({ cell, text }) => {
+    const root = document.createElement("div");
+    const render = (markdown: string) => {
+      root.innerHTML = toHtml(
+        wordsHast(markdown, {
+          math: false,
+          breaks: false,
+          escapeHtml: false,
+          insights: false,
+          extensions: {},
+        }),
+      );
+    };
+    render(`| Value |\n| --- |\n| ${cell} |`);
+    expect(root.querySelector("td")?.textContent).toBe(text);
+    render(serializeTableElementToMarkdown(root.querySelector("table")!));
+    expect(root.querySelector("td")?.textContent).toBe(text);
+  });
+});
+
 describe("copying rendered links", () => {
   it.each([
     { cell: "<ops@example.com>+<admin@example.com>", text: "ops@example.com+admin@example.com" },
