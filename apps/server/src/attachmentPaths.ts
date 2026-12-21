@@ -26,6 +26,8 @@ function textSidecars(path: string): [string, ...string[]] {
   const v3: [string, ...string[]] = [`${base}-v3.txt`, v2, legacy];
   if (extension === ".odt")
     return [
+      `${base}-v22.txt`,
+      `${base}-v21.txt`,
       `${base}-v20.txt`,
       `${base}-v19.txt`,
       `${base}-v18.txt`,
