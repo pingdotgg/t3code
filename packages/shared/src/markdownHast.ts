@@ -215,7 +215,11 @@ export function rehypeNormalizeLocalFileLinks() {
         const normalized = normalizeLocalFileHref(normalizeHrefScheme(href));
         if (normalized !== href) node.properties = { ...node.properties, href: normalized };
       }
-      node.children?.forEach(visit);
+      if (node.children) {
+        for (const child of node.children) {
+          if (child.type !== "text") visit(child);
+        }
+      }
     };
 
     visit(tree);
