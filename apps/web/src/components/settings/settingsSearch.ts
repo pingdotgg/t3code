@@ -884,6 +884,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("notification sound quiet completion finished approval input failure")],
   },
   {
+    id: "host-request-notifications",
+    title: msg("T3 Connect join requests"),
+    to: "/settings/general",
+    desktopOnly: true,
+    searchTerms: [msg("Notifications"), msg("Add machine")],
+  },
+  {
     id: "in-app-notifications",
     title: msg("In-app notifications"),
     to: "/settings/general",
