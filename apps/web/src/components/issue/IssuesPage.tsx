@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/issue-list";
 import { issueTrackerDetailText } from "@t3tools/client-runtime/state/issue-trackers";
 import { issueEntryKey } from "@t3tools/client-runtime/state/issues";
+import { isSavedCopy } from "@t3tools/client-runtime/state/query-persistence";
 import { leftOutEnvironmentIds } from "@t3tools/client-runtime/state/workspace";
 import type {
   EnvironmentId,
@@ -471,14 +472,17 @@ export function IssuesPage() {
         : clearedSelection,
     );
 
-  const prefetchEntry = useIssueIntentPrefetch((target) =>
-    groups.some((group) =>
-      group.rows.some(
-        (row) =>
-          row.environmentId === target.environmentId &&
-          issueEntryKey(row) === issueEntryKey(target),
+  const prefetchEntry = useIssueIntentPrefetch(
+    (target) =>
+      // A saved row can be an issue that was closed since, so it loads nothing ahead.
+      !isSavedCopy(held.get(target.environmentId)?.answer) &&
+      groups.some((group) =>
+        group.rows.some(
+          (row) =>
+            row.environmentId === target.environmentId &&
+            issueEntryKey(row) === issueEntryKey(target),
+        ),
       ),
-    ),
   );
   const selectEntry = (entry: Omit<IssueRowTarget, "host"> & { readonly host?: string }) => {
     if (rightPanelRef === null) return;

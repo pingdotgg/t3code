@@ -269,7 +269,8 @@ describe("IssuesPage selection", () => {
     using setupState = setup();
     state.search = { who: "all", status: "open" };
     const page = issuePage("7", "First issue", "next");
-    setupState.registry.set(answers, [[environmentId, page]]);
+    const savedCopy = { ...page, savedCopy: true };
+    setupState.registry.set(answers, [[environmentId, savedCopy]]);
     const detailAtom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(
       AsyncResult.initial(true),
     );
@@ -286,9 +287,15 @@ describe("IssuesPage selection", () => {
     using _timers = fakeTimers();
 
     const row = screen.getByRole("button", { name: /First issue/ }).element() as HTMLElement;
-    await act(() => row.focus());
-    await act(() => vi.advanceTimersByTime(150));
-    expect(setupState.registry.getNodes().has(detailAtom)).toBe(true);
+    const rest = async () => {
+      await act(() => row.blur());
+      await act(() => row.focus());
+      await act(() => vi.advanceTimersByTime(150));
+      return setupState.registry.getNodes().has(detailAtom);
+    };
+    expect(await rest()).toBe(false);
+    await act(() => setupState.registry.set(answers, [[environmentId, page]]));
+    expect(await rest()).toBe(true);
     const rendersAfterHover = renderCount;
 
     const detail = { ...page.entries[0]!, comments: [], events: [] } as unknown as IssueDetail;

@@ -216,19 +216,10 @@ describe("saved issues", () => {
       yield* issueListPersistence.save(environmentId, "list", list);
       yield* issueDetailPersistence.save(environmentId, "issue", issue);
       expect(yield* issueListPersistence.load(environmentId, "list")).toEqual(
-        Option.some({ ...list, errors: [], nextCursors: {} }),
+        Option.some({ ...list, errors: [], nextCursors: {}, savedCopy: true }),
       );
       expect(yield* issueDetailPersistence.load(environmentId, "issue")).toEqual(
-        Option.some({
-          ...issue,
-          viewerPermissions: {
-            setState: false,
-            comment: true,
-            edit: false,
-            labels: false,
-            assignees: false,
-          },
-        }),
+        Option.some({ ...issue, savedCopy: true }),
       );
       // Their comments can be internal notes, and a read in the background saves as well.
       for (const tracker of ["jira", "gitlab"].map((kind) => IssueTrackerKind.make(kind))) {

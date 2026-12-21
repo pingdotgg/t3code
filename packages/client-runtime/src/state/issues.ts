@@ -33,7 +33,7 @@ import {
   createEnvironmentQueryAtomFamily,
 } from "./runtime.ts";
 import { createLinkedThreadRefreshesAtomFamily } from "./pullRequests.ts";
-import { persistQuery, type QueryPersistence } from "./queryPersistence.ts";
+import { markSavedCopies, persistQuery, type QueryPersistence } from "./queryPersistence.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import type { PullRequestRefreshes } from "./pullRequestRefreshes.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
@@ -53,8 +53,8 @@ class IssueSummaryRequest extends Request.Class<
   | Effect.Error<ReturnType<typeof requestInSession<typeof WS_METHODS.issuesSummaries>>>
 > {}
 
-const savedList = persistQuery(IssueListResult);
-const savedDetail = persistQuery(IssueDetail);
+const savedList = markSavedCopies(persistQuery(IssueListResult));
+const savedDetail = markSavedCopies(persistQuery(IssueDetail));
 
 /** A cold start shows this until the trackers answer, so it must not continue from an old cursor. */
 export const issueListPersistence: QueryPersistence<IssueListResult> = {
@@ -69,25 +69,12 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
  */
 const TRACKERS_WITH_INTERNAL_NOTES: ReadonlySet<string> = new Set(["jira", "gitlab"]);
 
-/**
- * State, text, labels and people are written whole, so a write that starts from a saved copy undoes
- * newer changes. A comment only adds, and a tracker takes the same reaction twice, so both stay.
- */
 export const issueDetailPersistence: QueryPersistence<IssueDetail> = {
   load: savedDetail.load,
   save: (environmentId, key, value) =>
     TRACKERS_WITH_INTERNAL_NOTES.has(value.tracker)
       ? Effect.void
-      : savedDetail.save(environmentId, key, {
-          ...value,
-          viewerPermissions: {
-            ...value.viewerPermissions,
-            setState: false,
-            edit: false,
-            labels: false,
-            assignees: false,
-          },
-        }),
+      : savedDetail.save(environmentId, key, value),
 };
 
 type IssueCommentDraft = {

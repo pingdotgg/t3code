@@ -2,6 +2,8 @@ import type { IssueDetail, IssueEvent } from "@t3tools/contracts";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { isSavedCopy } from "./state/queryPersistence.ts";
+
 /** "completed" → "Completed"; a reason the tracker spells with a dash reads as words. */
 function issueCloseReasonLabel(reason: string): string {
   const words = reason.replace(/[-_]+/g, " ").trim();
@@ -51,14 +53,17 @@ export function issueEventSentence(event: IssueEvent, resolve: M = mSource): str
 
 /**
  * What the viewer may do to an issue here: the client's write scope, the issue being inside a
- * project's scope, what the tracker can do at all, and what it grants this account.
+ * project's scope, what the tracker can do at all, and what it grants this account. Nothing on a
+ * saved copy: a write from it could undo a newer one, or reach an issue that took over its key.
  */
 export function issueWriteAccess(detail: IssueDetail, canWrite: boolean, resolve: M = mSource) {
   const blocked = !canWrite
     ? resolve(msg("Writing to this tracker needs the source-control write scope."))
     : !detail.writable
       ? resolve(msg("This issue is outside every project's own scope, so it is read-only here."))
-      : null;
+      : isSavedCopy(detail)
+        ? resolve(msg("Updating…"))
+        : null;
   const may = (capability: boolean, permission: boolean) =>
     blocked === null && capability && permission;
   return {
