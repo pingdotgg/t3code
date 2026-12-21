@@ -18,28 +18,38 @@ import {
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t3$/;
 const MAX_SYMLINK_HOPS = 40;
 
-const resolveSymlinkLauncher = Effect.fn("invocation.resolveSymlinkLauncher")(function* (
+/** Follows a chain of links to the one that points into a runtime/versions dir, like the kernel would. */
+const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlinks")(function* (
   launchedAs: string,
-  firstLink: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const seen = new Set<string>();
   let current = launchedAs;
-  let link = Option.some(firstLink);
-  for (let hops = 0; hops < MAX_SYMLINK_HOPS && Option.isSome(link); hops++) {
-    // Canonicalize each link's parent so relative `..` targets follow POSIX symlink semantics.
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    const link = yield* fs.readLink(current).pipe(Effect.option);
+    if (Option.isNone(link)) return undefined;
+    // A relative target resolves from the link's real directory, not the spelling that reached it.
     const realDir = yield* fs.realPath(path.dirname(current)).pipe(Effect.option);
-    if (Option.isNone(realDir)) return null;
-    current = path.join(realDir.value, path.basename(current));
-    if (seen.has(current)) return null;
-    seen.add(current);
+    if (Option.isNone(realDir)) return undefined;
     const target = path.resolve(realDir.value, link.value);
-    if (PINNED_RUNTIME_ENTRY.test(target)) return { launcher: current, target };
+    if (PINNED_RUNTIME_ENTRY.test(target)) {
+      return { launcher: path.join(realDir.value, path.basename(current)), target };
+    }
     current = target;
-    link = yield* fs.readLink(current).pipe(Effect.option);
   }
-  return null;
+  return undefined;
+});
+
+/** A launcher script execs the runtime itself, so look for the script that runs it. */
+const findLauncherScript = Effect.fn("invocation.findLauncherScript")(function* (
+  launchedAs: string,
+  versionsDir: string,
+) {
+  const launcher = yield* findPosixLauncher({ launchedAs, versionsDir });
+  // None for a runtime started directly, as SSH launches do, or through a copy.
+  if (launcher === undefined) return undefined;
+  const target = yield* readPosixLauncherTarget(launcher);
+  return target === undefined ? undefined : { launcher, target };
 });
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
@@ -103,27 +113,14 @@ export const resolveServerInstallation = Effect.gen(function* () {
   if (runtime) {
     const launchedAs = yield* resolveLauncherPath;
     if (launchedAs === undefined) return null;
-    const link = yield* fs.readLink(launchedAs).pipe(Effect.option);
-    const symlinkLauncher = Option.isSome(link)
-      ? yield* resolveSymlinkLauncher(launchedAs, link.value)
-      : undefined;
-    if (symlinkLauncher === null) return null;
-    // A launcher script execs the runtime itself, so look for the script that runs it.
-    const launcher =
-      symlinkLauncher !== undefined
-        ? symlinkLauncher.launcher
-        : yield* findPosixLauncher({
-            launchedAs,
-            versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
-          });
-    // None for a runtime started directly, as SSH launches do, or through a copy.
-    if (launcher === undefined) return null;
-    const target =
-      symlinkLauncher !== undefined
-        ? symlinkLauncher.target
-        : yield* readPosixLauncherTarget(launcher);
+    const isLink = yield* fs.readLink(launchedAs).pipe(Effect.isSuccess);
+    const found = isLink
+      ? yield* followLauncherSymlinks(launchedAs)
+      : yield* findLauncherScript(launchedAs, path.join(runtime[1] || "/", "runtime/versions"));
+    if (found === undefined) return null;
+    const { launcher, target } = found;
     // Keep the home as the launcher spells it; `t3 update` only repoints launchers into that spelling.
-    const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
+    const linked = PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;
     return {
       kind: "t3-launcher",
