@@ -162,6 +162,7 @@ const runStubbedDesktop = (stub: StubbedDesktop) =>
           configure: Effect.void,
         } as PreviewPasskeys.PreviewPasskeys["Service"]),
         Effect.provideService(DesktopApplicationMenu.DesktopApplicationMenu, {
+          applySavedLanguage: Effect.void,
           configure: stub.record("menu"),
         }),
         Effect.provideService(DesktopUpdates.DesktopUpdates, {
