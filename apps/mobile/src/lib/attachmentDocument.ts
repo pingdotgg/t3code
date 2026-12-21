@@ -112,7 +112,14 @@ export function useAttachmentDocument(input: {
 }) {
   const resolve = useMessages();
   const richKind = filePreviewKind(input);
-  const [audioFailed, setAudioFailed] = useState(false);
+  const environmentId = input.attachment ? null : input.environmentId;
+  const attachmentKey = JSON.stringify([
+    environmentId ?? "",
+    input.attachmentId,
+    input.attachment?.fileUri ?? "",
+  ]);
+  const [failedAudioKey, setFailedAudioKey] = useState<string | null>(null);
+  const audioFailed = failedAudioKey === attachmentKey;
   const kind =
     richKind === "epub" && !input.attachment && input.environmentId
       ? "epub"
@@ -130,7 +137,6 @@ export function useAttachmentDocument(input: {
     mimeType: input.mimeType,
     disposition: "inline" as const,
   };
-  const environmentId = input.attachment ? null : input.environmentId;
   const refresh = useRefreshAssetUrl(environmentId, resource);
   const [rendered, setRendered] = useState(true);
   const [revision, setRevision] = useState(0);
@@ -224,6 +230,6 @@ export function useAttachmentDocument(input: {
     share,
     sharing,
     /** A playlist the player cannot play is shown as its text. */
-    audioFailed: isM3uPlaylist(input) ? () => setAudioFailed(true) : undefined,
+    audioFailed: isM3uPlaylist(input) ? () => setFailedAudioKey(attachmentKey) : undefined,
   };
 }

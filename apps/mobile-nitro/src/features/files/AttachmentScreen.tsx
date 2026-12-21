@@ -191,7 +191,15 @@ function AttachmentContent(props: {
   const url = asset._tag === "Success" ? asset.url : null;
   // The host refused the file (deleted, or unreachable): say so instead of loading forever.
   const unavailable = asset._tag === "Failure" && !props.localAudioUrl;
-  const [audioFailed, setAudioFailed] = useState(false);
+  const attachmentKey = JSON.stringify([
+    props.environmentId,
+    "id" in attachment
+      ? ["id", attachment.id]
+      : ["recording", attachment.messageId, attachment.recordingIndex],
+    props.localAudioUrl ?? "",
+  ]);
+  const [failedAudioKey, setFailedAudioKey] = useState<string | null>(null);
+  const audioFailed = failedAudioKey === attachmentKey;
   const m3u = isM3uPlaylist(attachment);
   const viewer = m3u && audioFailed ? "text" : attachmentViewer(attachment);
   const textual = viewer === "text" || viewer === "markdown" || viewer === "svg";
@@ -256,7 +264,7 @@ function AttachmentContent(props: {
           ) : viewer === "audio" ? (
             <AudioFilePreview
               url={props.localAudioUrl ?? url}
-              onError={m3u ? () => setAudioFailed(true) : undefined}
+              onError={m3u ? () => setFailedAudioKey(attachmentKey) : undefined}
             />
           ) : viewer === "epub" ? (
             <EpubFilePreview url={url} name={attachment.name} />
