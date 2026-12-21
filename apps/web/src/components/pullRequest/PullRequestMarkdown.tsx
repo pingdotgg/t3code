@@ -21,6 +21,7 @@ import ChatMarkdown from "../ChatMarkdown";
 import { markdownImageSource } from "../chat/ChatMarkdownMedia";
 import { MediaVideoPlayer } from "../media/MediaVideoPlayer";
 import {
+  CHANGE_REQUEST_EXTENSIONS,
   pullRequestFootnoteExtensions,
   splitPullRequestBody,
   type PullRequestBodySegment,
@@ -164,9 +165,7 @@ function PullRequestBodySegmentView({
         environmentId={environmentId}
         {...(segment.kind === "markdown" && segment.footnotes
           ? { extensions: pullRequestFootnoteExtensions(context?.extensions, segment.footnotes) }
-          : context
-            ? { extensions: context.extensions }
-            : {})}
+          : { extensions: context?.extensions ?? CHANGE_REQUEST_EXTENSIONS })}
         lineBreaks={lineBreaks}
         sourceControlMedia
         sourceControlMediaRepository={repository}
