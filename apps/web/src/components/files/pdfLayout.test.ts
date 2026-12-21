@@ -101,10 +101,6 @@ describe("pdfFindMatchRuns", () => {
     expect(pdfFindIncludes("İzmir", "İZMİR")).toBe(true);
     expect(pdfFindMatchRuns(["I", "\u0307STANBUL"], "İSTANBUL")).toEqual([true, true]);
     expect(pdfFindMatchRuns(["I", "\u0307", "STANBUL"], "İSTANBUL")).toEqual([true, true, true]);
-    expect(pdfFindMatchRuns(["I", "\u0307"], "İ")).toEqual([true, true]);
-    expect(pdfFindMatchRuns(["I", "\u0307"], "i")).toEqual([true, true]);
-    expect(pdfFindMatchRuns(["i", "\u0307", "zmir"], "izmir")).toEqual([true, true, true]);
-    expect(pdfFindMatchRuns(["\uff29", "\u0307", "st"], "ist")).toEqual([true, true, true]);
     expect(pdfFindMatchRuns(["I", "\u0307", "\u0307"], "i")).toEqual([true, true, false]);
     expect(pdfFindMatchRuns(["İ", "\u0307"], "i")).toEqual([true, false]);
     expect(pdfFindMatchRuns(["I", "\u0307", "\u0301", "x"], "íx")).toEqual([

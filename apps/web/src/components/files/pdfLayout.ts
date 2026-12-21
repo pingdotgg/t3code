@@ -182,34 +182,28 @@ function foldPdfFindGroup(parts: readonly { text: string; run: number }[]) {
         sources.set(unit, source);
       }
   const unfolded = foldPdfFindCharacters(parts.map((part) => part.text).join(""), false);
-  const chars = Array.from(unfolded, (char) => {
+  const units = Array.from(unfolded, (char) => {
     const runs: number[] = [];
     for (const unit of char.normalize("NFD")) {
       const source = sources.get(unit);
       const run = source?.runs[source.next++];
       if (run !== undefined && !runs.includes(run)) runs.push(run);
     }
-    return { char, runs: runs.length > 0 ? runs : [parts[0]!.run] };
-  });
-  if (!unfolded.includes("i\u0307")) return chars;
-  // Merge a dropped Turkish dot onto its i after tracing so a split dot run stays highlighted.
-  for (let index = 0; index + 1 < chars.length; index++) {
-    if (chars[index]!.char !== "i" || chars[index + 1]!.char !== "\u0307") continue;
-    for (const run of chars[index + 1]!.runs)
-      if (!chars[index]!.runs.includes(run)) chars[index]!.runs.push(run);
-    chars.splice(index + 1, 1);
+    return Array.from(char.normalize("NFD"), (unit) => ({ unit, runs }));
+  }).flat();
+  // The Turkish dot is dropped only after tracing, so its runs go to its i and stay highlighted.
+  for (let index = units.length - 1; index > 0; index--) {
+    if (units[index]!.unit !== "\u0307" || units[index - 1]!.unit !== "i") continue;
+    const runs = new Set([...units[index - 1]!.runs, ...units[index]!.runs]);
+    units.splice(index - 1, 2, { unit: "i", runs: [...runs] });
   }
-  const recomposed = Array.from(unfolded.replace(/i\u0307/g, "i").normalize("NFC"));
-  if (recomposed.length === chars.length) return chars;
-  const merged = chars.flatMap(({ char, runs }) =>
-    Array.from(char.normalize("NFD"), (unit) => ({ unit, runs })),
-  );
-  return recomposed.map((char) => {
+  const folded = unfolded.replace(/i\u0307/g, "i").normalize("NFC");
+  return Array.from(folded, (char) => {
     const runs: number[] = [];
     for (const unit of char.normalize("NFD")) {
-      const hit = merged.findIndex((entry) => entry.unit === unit);
-      if (hit !== -1)
-        for (const run of merged.splice(hit, 1)[0]!.runs) if (!runs.includes(run)) runs.push(run);
+      const hit = units.findIndex((entry) => entry.unit === unit);
+      if (hit === -1) continue;
+      for (const run of units.splice(hit, 1)[0]!.runs) if (!runs.includes(run)) runs.push(run);
     }
     return { char, runs: runs.length > 0 ? runs : [parts[0]!.run] };
   });
