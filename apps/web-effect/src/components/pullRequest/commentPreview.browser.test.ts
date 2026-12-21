@@ -12,6 +12,7 @@ it.each([
   ["Ship it :tada: but keep `:tada:`", "Ship it 🎉 but keep :tada:"],
   ['Linux<img src="linux.svg">Windows', "Linux Windows"],
   ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
+  ["- [x] Ran the tests\n- [ ] Update the docs", "[x] Ran the tests [ ] Update the docs"],
 ])("previews %s as one line of readable text", (body, expected) => {
   expect(pullRequestCommentPreview(body, "github")).toBe(expected);
 });

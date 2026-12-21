@@ -131,6 +131,45 @@ it.effect("thread cards follow the row layout setting", () =>
   }).pipe(Effect.provide(testLayer)),
 );
 
+it.effect("a hidden project icon stays hidden on Settled rows, as apps/web (#61423)", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const row = HtmlLocator.role("button", { name: /^Hebrew copy/ });
+    yield* play.click(HtmlLocator.role("button", { name: /Settled/ }));
+    yield* play.expect(row).toExist();
+    // The project's monogram leads the row's text until the layout hides it.
+    assert.notMatch(Locator.textOf(play.root.get(row)), /^Hebrew copy/);
+
+    const settings = yield* SettingsCoreApi;
+    yield* settings.updateClientSettings({
+      sidebarRowLayout: {
+        top: ["spacer", "time"],
+        middle: ["title:truncate", "projectName"],
+        bottom: ["environment:wide", "spacer", "pullRequest", "issues", "agents"],
+        hidden: ["projectIcon", "branch:wide"],
+      },
+    });
+    yield* play.expect(row).toHaveText(/^Hebrew copy/);
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        {
+          server: {
+            shell: {
+              ...shell,
+              threads: shell.threads.map((item) =>
+                item.title === "Hebrew copy" ? { ...item, settled: true } : item,
+              ),
+            },
+          },
+          url: "/local/thread-1",
+        },
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
 it.effect("cards open their hover card anywhere, and their link badges open the panel", () =>
   Effect.gen(function* () {
     const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));

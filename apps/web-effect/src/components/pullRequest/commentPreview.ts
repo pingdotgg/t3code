@@ -39,6 +39,9 @@ function previewText(node: Node, githubEmoji: boolean, inCode: boolean): string 
       const alt = node.getAttribute("alt");
       return alt === null ? " " : ` ${alt} `;
     }
+    // A task list item keeps whether it is done, as the expanded comment shows.
+    if (node instanceof HTMLInputElement && node.type === "checkbox")
+      return node.hasAttribute("checked") ? "[x]" : "[ ]";
     // Footnote markers and the footnote list are not part of the comment's prose.
     if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
   } else if (!(node instanceof DocumentFragment)) return "";

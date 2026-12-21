@@ -551,6 +551,25 @@ export const includesProject = (
   project: ScopedProjectRef,
 ): boolean => refs.some((ref) => sameProjectRef(ref, project));
 
+let lastSettled: ReadonlyArray<SidebarThread> = [];
+let lastSortedSettled: ReadonlyArray<SidebarThread> = [];
+
+/** The Settled shelf's order, reused while its rows are unchanged and other threads stream. */
+function sortSettledRows(settled: ReadonlyArray<SidebarThread>): ReadonlyArray<SidebarThread> {
+  if (
+    settled.length === lastSettled.length &&
+    settled.every((thread, index) => thread === lastSettled[index])
+  ) {
+    return lastSortedSettled;
+  }
+  const byRef = new Map(settled.map((thread) => [thread.ref, thread]));
+  lastSettled = settled;
+  lastSortedSettled = sortSettledThreads(settled.map(withSortFields)).map((thread) =>
+    byRef.get(thread.ref)!,
+  );
+  return lastSortedSettled;
+}
+
 export function partitionThreads(input: {
   readonly threads: ReadonlyArray<SidebarThread>;
   readonly projectScope: ReadonlyArray<ScopedProjectRef>;
@@ -603,7 +622,7 @@ export function partitionThreads(input: {
       snoozed.toSorted((a, b) => (a.snoozedUntil ?? "").localeCompare(b.snoozedUntil ?? "")),
       true,
     ),
-    settled: unwrap(sortSettledThreads(settled.map(withSortFields))),
+    settled: sortSettledRows(settled),
   };
 }
 

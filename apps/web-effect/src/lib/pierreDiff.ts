@@ -574,11 +574,15 @@ const splitLines = (contents: string): ReadonlyArray<string> => {
   return lines;
 };
 
+// Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
+const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
+
 // Whitespace-insensitive: `git diff -w` prints context lines from only one side.
 const sameLine = (patchLine: string | undefined, fileLine: string | undefined) =>
   patchLine !== undefined &&
   fileLine !== undefined &&
-  (patchLine === fileLine || patchLine.replace(/\s/g, "") === fileLine.replace(/\s/g, ""));
+  (patchLine === fileLine ||
+    patchLine.replace(GIT_IGNORED_WHITESPACE, "") === fileLine.replace(GIT_IGNORED_WHITESPACE, ""));
 
 const hunkSideEnd = (start: number, count: number) => start - (count === 0 ? 0 : 1) + count;
 
