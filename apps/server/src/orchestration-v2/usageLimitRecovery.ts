@@ -1,37 +1,8 @@
-import {
-  CommandId,
-  MessageId,
-  isDelegatedAppThread,
-  type OrchestrationV2Command,
-  type OrchestrationV2LimitRecovery,
-} from "@t3tools/contracts";
+import { CommandId, MessageId, type OrchestrationV2Command } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import type * as ProjectionStore from "./ProjectionStore.ts";
 
 export const MAX_OVERDUE_ARM_MS = 24 * 60 * 60 * 1000;
-
-const LIMIT_RECOVERY_ARM_COMMAND_PREFIX = "limit-arm:";
-const LIMIT_RECOVERY_RESUME_COMMAND_PREFIX = "limit-resume:";
-const LIMIT_RECOVERY_RETRY_ARM_COMMAND_PREFIX = "command:fixture:usage-limit-recovery:retry-arm:";
-
-export function isSchedulerArmedLimitRecovery(
-  recovery: Pick<OrchestrationV2LimitRecovery, "requestId"> | null | undefined,
-): boolean {
-  const requestId = recovery?.requestId;
-  if (requestId === undefined) return true;
-  if (
-    requestId.startsWith(LIMIT_RECOVERY_ARM_COMMAND_PREFIX) ||
-    requestId.startsWith(LIMIT_RECOVERY_RETRY_ARM_COMMAND_PREFIX)
-  ) {
-    return true;
-  }
-  return (
-    requestId.startsWith(LIMIT_RECOVERY_RESUME_COMMAND_PREFIX) &&
-    (requestId.includes(`:${LIMIT_RECOVERY_ARM_COMMAND_PREFIX}`) ||
-      requestId.endsWith(":legacy") ||
-      requestId.includes(`:${LIMIT_RECOVERY_RETRY_ARM_COMMAND_PREFIX}`))
-  );
-}
 
 export function limitRecoveryCommand(
   thread: ProjectionStore.ProjectionLimitRecoveryCandidate,
@@ -49,10 +20,6 @@ export function limitRecoveryCommand(
     thread.pendingRuntimeRequest !== null
   )
     return null;
-  const delegated =
-    thread.delegated === true ||
-    (thread.lineage !== undefined &&
-      isDelegatedAppThread({ lineage: thread.lineage, delegatedFrom: thread.delegatedFrom }));
   const resetMs = Date.parse(thread.usageLimitResetAt);
   // An already-expired window reported with a fresh failure cannot start a retry loop.
   if (
@@ -66,28 +33,30 @@ export function limitRecoveryCommand(
   const identity = `${thread.id}:${thread.latestRunId}:${resetMs}`;
   const recovery = thread.limitRecovery;
   if (recovery?.runId !== thread.latestRunId || recovery.resetAt !== thread.usageLimitResetAt) {
-    if (delegated) return null;
     if (nowMs - resetMs > MAX_OVERDUE_ARM_MS) return null;
     // A per-thread resume of the run a refused continuation retries still applies.
-    const resumes =
-      autoResume ||
-      (recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId);
+    const carriesOver =
+      recovery?.autoResume === true && recovery.runId === thread.refusedContinuationOfRunId;
+    // Automatic recovery is for main threads; delegated work keeps only a user's own choice.
+    if (thread.delegated && !(carriesOver && recovery.explicit === true)) return null;
+    const resumes = autoResume || carriesOver;
     if (!resumes && (!snooze || resetMs <= nowMs)) return null;
     return {
       type: "thread.metadata.update",
-      commandId: CommandId.make(`${LIMIT_RECOVERY_ARM_COMMAND_PREFIX}${identity}`),
+      commandId: CommandId.make(`limit-arm:${identity}`),
       threadId: thread.id,
       limitRecovery: {
         runId: thread.latestRunId,
         resetAt: thread.usageLimitResetAt,
         autoResume: resumes,
-        snooze: snooze && resetMs > nowMs,
+        snooze: !thread.delegated && snooze && resetMs > nowMs,
+        explicit: carriesOver && recovery.explicit === true,
       },
     };
   }
   if (
     !recovery.autoResume ||
-    (delegated && isSchedulerArmedLimitRecovery(recovery)) ||
+    (thread.delegated && recovery.explicit !== true) ||
     resetMs > nowMs ||
     (thread.snoozedUntil != null && DateTime.toEpochMillis(thread.snoozedUntil) > nowMs)
   )
@@ -95,8 +64,8 @@ export function limitRecoveryCommand(
   const deliveryIdentity = `${identity}:${recovery.requestId ?? "legacy"}`;
   return {
     type: "message.dispatch",
-    commandId: CommandId.make(`${LIMIT_RECOVERY_RESUME_COMMAND_PREFIX}${deliveryIdentity}`),
-    messageId: MessageId.make(`${LIMIT_RECOVERY_RESUME_COMMAND_PREFIX}${deliveryIdentity}`),
+    commandId: CommandId.make(`limit-resume:${deliveryIdentity}`),
+    messageId: MessageId.make(`limit-resume:${deliveryIdentity}`),
     threadId: thread.id,
     usageLimitContinuationOfRunId: thread.latestRunId,
     ...(recovery.requestId === undefined

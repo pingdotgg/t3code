@@ -5852,6 +5852,23 @@ it.layer(layerTest)("usage-limit recovery", (it) => {
           limitRecovery: arm.limitRecovery,
         };
         yield* orchestrator.autoArmLimitRecovery(automaticArm);
+        if (scenario === "resume") {
+          yield* orchestrator.dispatch({
+            type: "thread.metadata.update",
+            commandId: CommandId.make(`recovery:clear:${scenario}`),
+            threadId,
+            limitRecovery: null,
+          });
+          yield* orchestrator.autoArmLimitRecovery(automaticArm);
+          const restored = (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery;
+          assert.deepInclude(restored, { runId: run.id, autoResume: true });
+          assert.notEqual(restored?.requestId, arm.commandId);
+          yield* orchestrator.autoArmLimitRecovery(automaticArm);
+          assert.equal(
+            (yield* orchestrator.getThreadProjection(threadId)).thread.limitRecovery?.requestId,
+            restored?.requestId,
+          );
+        }
         armedShell = (yield* orchestrator.getShellSnapshot()).threads.find(
           (thread) => thread.id === threadId,
         )!;

@@ -47,7 +47,6 @@ import { withTurnStartLease } from "./workspace/workspaceLease.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
   CheckpointScopeId,
-  CommandId,
   EnvironmentId,
   EventId,
   ProjectId,
@@ -221,28 +220,19 @@ describe("V2 storage cleanup eligibility", () => {
       idle: true,
     },
     {
-      name: "as a subagent not armed with auto-resume on",
+      name: "as a subagent armed automatically",
       delegated: "subagent" as const,
-      armed: false,
-      autoResumeSetting: true,
+      armed: true,
+      autoResume: true,
       resetIn: DAY_MS,
       idle: true,
     },
     {
-      name: "as a subagent with legacy scheduler-armed auto-resume",
+      name: "as a subagent armed by the user",
       delegated: "subagent" as const,
       armed: true,
       autoResume: true,
-      requestId: "limit-arm:legacy",
-      resetIn: DAY_MS,
-      idle: true,
-    },
-    {
-      name: "as a subagent with explicit per-thread auto-resume",
-      delegated: "subagent" as const,
-      armed: true,
-      autoResume: true,
-      requestId: "user-explicit-resume",
+      explicit: true,
       resetIn: DAY_MS,
       idle: false,
     },
@@ -280,7 +270,7 @@ describe("V2 storage cleanup eligibility", () => {
       settingsOff,
       providerReset,
       delegated,
-      requestId,
+      explicit,
       resetIn,
       idle,
     }: {
@@ -292,18 +282,17 @@ describe("V2 storage cleanup eligibility", () => {
       settingsOff?: boolean;
       providerReset?: "missing" | "expired";
       delegated?: "subagent" | "remote";
-      requestId?: string;
+      explicit?: boolean;
       resetIn: number;
       idle: boolean;
     }) => {
       const runId = RunId.make("run-1");
       const resetAt = DateTime.formatIso(at(resetIn));
-      const base = candidateWithStatus("failed");
       const parentId = ThreadId.make("parent-thread");
       expect(
         storageCleanupThreadIdle(
           {
-            ...base,
+            ...candidateWithStatus("failed"),
             ...(delegated === "subagent"
               ? {
                   lineage: {
@@ -336,7 +325,7 @@ describe("V2 storage cleanup eligibility", () => {
                   resetAt,
                   autoResume,
                   snooze,
-                  ...(requestId === undefined ? {} : { requestId: CommandId.make(requestId) }),
+                  ...(explicit === undefined ? {} : { explicit }),
                 }
               : null,
           },

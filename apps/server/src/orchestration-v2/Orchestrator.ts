@@ -272,7 +272,7 @@ import { canShareGroup, newGroupFor } from "./threadGroups.ts";
 import { planThreadDeletion } from "./ThreadDeletion.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ServerSettings from "../serverSettings.ts";
-import { isSchedulerArmedLimitRecovery, limitRecoveryCommand } from "./usageLimitRecovery.ts";
+import { limitRecoveryCommand } from "./usageLimitRecovery.ts";
 
 const isMessageQuestionAnswer = Schema.is(
   Schema.Union([TrimmedNonEmptyString, Schema.NonEmptyArray(TrimmedNonEmptyString)]),
@@ -6236,6 +6236,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     autoResume:
                       command.limitRecovery.autoResume ?? previousRecovery?.autoResume ?? false,
                     snooze: command.limitRecovery.snooze ?? previousRecovery?.snooze ?? false,
+                    // Only an update that picks autoResume claims it; unsnoozing keeps its origin.
+                    explicit:
+                      command.limitRecovery.explicit ??
+                      (command.limitRecovery.autoResume === undefined
+                        ? previousRecovery?.explicit === true
+                        : true),
                     requestId: command.commandId,
                   };
           return {
@@ -8689,7 +8695,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const recovery = projection.thread.limitRecovery;
       const now = yield* DateTime.now;
       const blockedDelegatedAutoResume =
-        isDelegatedAppThread(projection.thread) && isSchedulerArmedLimitRecovery(recovery);
+        isDelegatedAppThread(projection.thread) && recovery?.explicit !== true;
       if (
         run?.id !== command.usageLimitContinuationOfRunId ||
         threadShellFromProjection(projection).lastErrorClass !== "usage_limit" ||
@@ -8719,24 +8725,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...projection.thread,
             ...(recovery?.autoResume &&
             recovery.requestId === command.usageLimitRecoveryRequestId &&
-            recovery.runId === command.usageLimitContinuationOfRunId
-              ? blockedDelegatedAutoResume
-                ? {
-                    limitRecovery: {
-                      ...recovery,
-                      autoResume: false,
-                      snooze: false,
-                      requestId: command.commandId,
-                    },
-                  }
-                : projection.thread.archivedAt !== null ||
-                    projection.thread.providerInstanceId !== run?.providerInstanceId ||
-                    projection.runtimeRequests.some((request) => request.status === "pending") ||
-                    (projection.thread.snoozedUntil != null &&
-                      DateTime.toEpochMillis(projection.thread.snoozedUntil) >
-                        DateTime.toEpochMillis(now))
-                  ? { limitRecovery: { ...recovery, requestId: command.commandId } }
-                  : {}
+            recovery.runId === command.usageLimitContinuationOfRunId &&
+            (blockedDelegatedAutoResume ||
+              projection.thread.archivedAt !== null ||
+              projection.thread.providerInstanceId !== run?.providerInstanceId ||
+              projection.runtimeRequests.some((request) => request.status === "pending") ||
+              (projection.thread.snoozedUntil != null &&
+                DateTime.toEpochMillis(projection.thread.snoozedUntil) >
+                  DateTime.toEpochMillis(now)))
+              ? {
+                  limitRecovery: {
+                    ...recovery,
+                    // An automatic recovery left on a delegated thread is retired, not retried.
+                    ...(blockedDelegatedAutoResume ? { autoResume: false, snooze: false } : {}),
+                    requestId: command.commandId,
+                  },
+                }
               : {}),
           },
         });
@@ -18770,7 +18774,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               );
             const armed =
               recovery?.limitRecovery?.autoResume &&
-              !isSchedulerArmedLimitRecovery(recovery.limitRecovery) &&
+              recovery.limitRecovery.explicit === true &&
               recovery.limitRecovery.runId === recovery.latestRunId &&
               recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
             if (
@@ -19404,6 +19408,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             resetAt: recovery.resetAt,
             autoResume: true,
             snooze: false,
+            explicit: recovery.explicit === true,
           },
         }).pipe(Effect.ignore);
       }
@@ -20668,7 +20673,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
               ),
             );
-          if (isDelegatedAppThread(thread)) return;
+          if (isDelegatedAppThread(thread) && input.limitRecovery.explicit !== true) return;
           // Stop or an explicit recovery choice can commit after the sweep reads its candidate.
           if (
             thread.limitRecovery?.runId === input.limitRecovery.runId &&

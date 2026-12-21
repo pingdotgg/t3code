@@ -516,6 +516,8 @@ export const OrchestrationV2LimitRecovery = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.Boolean,
   snooze: Schema.optional(Schema.Boolean),
+  // Set when a user chose this recovery; only those apply to delegated threads.
+  explicit: Schema.optional(Schema.Boolean),
 });
 export type OrchestrationV2LimitRecovery = typeof OrchestrationV2LimitRecovery.Type;
 
@@ -524,6 +526,8 @@ export const OrchestrationV2LimitRecoveryUpdate = Schema.Struct({
   resetAt: IsoDateTime,
   autoResume: Schema.optional(Schema.Boolean),
   snooze: Schema.optional(Schema.Boolean),
+  // Omitted by clients; the server's own arms send false.
+  explicit: Schema.optional(Schema.Boolean),
 }).check(
   Schema.makeFilter(
     (update) =>

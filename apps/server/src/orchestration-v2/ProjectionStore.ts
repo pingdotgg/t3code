@@ -265,10 +265,8 @@ export type ProjectionLimitRecoveryCandidate = Pick<
 > & {
   /** Set when the latest run is a continuation the provider refused with no later reset. */
   readonly refusedContinuationOfRunId?: RunId;
-  /** True for local subagents and linked-environment delegated tasks; omitted for main threads. */
-  readonly delegated?: boolean;
-  readonly lineage?: OrchestrationV2ThreadShell["lineage"];
-  readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
+  /** Set for subagents and linked-environment delegated tasks. */
+  readonly delegated?: true;
 };
 
 type LimitRecoveryRow = ProjectionLimitRecoveryCandidate & { readonly latestRunModel: string };
@@ -6999,25 +6997,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ), 0)`;
     };
 
-    // Use IS / IS NOT NULL so NULL JSON fields yield FALSE (0) rather than SQL UNKNOWN under NOT.
-    const delegatedLimitRecoveryThread = sql`(
+    const delegatedThread = sql`(
       json_extract(t.payload_json, '$.lineage.relationshipToParent') IS 'subagent'
       OR json_extract(t.payload_json, '$.delegatedFrom') IS NOT NULL
     )`;
-    const schedulerArmedLimitRecovery = sql`(
-      CASE
-        WHEN json_extract(t.payload_json, '$.limitRecovery.requestId') IS NULL THEN 1
-        WHEN json_extract(t.payload_json, '$.limitRecovery.requestId') LIKE 'limit-arm:%' THEN 1
-        WHEN json_extract(t.payload_json, '$.limitRecovery.requestId') LIKE 'command:fixture:usage-limit-recovery:retry-arm:%' THEN 1
-        WHEN json_extract(t.payload_json, '$.limitRecovery.requestId') LIKE 'limit-resume:%'
-          AND (
-            json_extract(t.payload_json, '$.limitRecovery.requestId') LIKE '%:limit-arm:%'
-            OR json_extract(t.payload_json, '$.limitRecovery.requestId') LIKE '%:legacy'
-            OR json_extract(t.payload_json, '$.limitRecovery.requestId') LIKE '%:command:fixture:usage-limit-recovery:retry-arm:%'
-          ) THEN 1
-        ELSE 0
-      END = 1
-    )`;
+    const explicitRecovery = sql`json_extract(t.payload_json, '$.limitRecovery.explicit') IS 1`;
 
     const getLimitRecoveryCandidates = Effect.fn("ProjectionStore.getLimitRecoveryCandidates")(
       function* (options: Parameters<ProjectionStoreV2Shape["getLimitRecoveryCandidates"]>[0]) {
@@ -7109,7 +7093,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   OR NOT ${laterReset}
                 )
                 AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
-                AND NOT (${delegatedLimitRecoveryThread} AND ${schedulerArmedLimitRecovery})
+                AND (NOT ${delegatedThread} OR ${explicitRecovery})
                 AND (
                   ${booleanInt(options.includePendingResumes === true)}
                   OR (
@@ -7130,17 +7114,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   )
                 )
                 AND (
-                  ${booleanInt(options.autoResume)}
-                  OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                  -- Automatic recovery applies to main threads only.
+                  (
+                    NOT ${delegatedThread}
+                    AND (
+                      ${booleanInt(options.autoResume)}
+                      OR (${booleanInt(options.snooze)} AND julianday(json_extract(item.payload_json, '$.failure.resetAt')) > julianday(${DateTime.formatIso(options.now)}))
+                    )
+                  )
                   -- A per-thread resume of the run a refused continuation retries carries over.
                   OR (
                     ${refusedContinuation}
                     AND json_extract(t.payload_json, '$.limitRecovery.runId') IS json_extract(r.payload_json, '$.usageLimitContinuationOfRunId')
                     AND json_extract(t.payload_json, '$.limitRecovery.autoResume') = 1
+                    AND (NOT ${delegatedThread} OR ${explicitRecovery})
                   )
                 )
-                -- Automatic usage-limit recovery applies to main threads only, not subagents or delegates.
-                AND NOT ${delegatedLimitRecoveryThread}
               )
             )
             AND NOT EXISTS (

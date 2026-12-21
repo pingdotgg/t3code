@@ -207,62 +207,28 @@ describe("limitRecoveryCommand arming", () => {
     assert.equal(arm?.type, "thread.metadata.update");
   });
 
-  it("never automatically arms or fires scheduler-armed resumes for subagents or delegated threads", () => {
-    const parentId = ThreadId.make("thread:parent");
-    const subagent: ProjectionStore.ProjectionLimitRecoveryCandidate = {
-      ...failedThread(6 * HOUR_MS, HOUR_MS),
-      lineage: {
-        parentThreadId: parentId,
-        rootThreadId: parentId,
-        relationshipToParent: "subagent",
-      },
+  it("keeps delegated threads to a user's own recovery, including its refused-continuation retries", () => {
+    const thread = { ...failedThread(6 * HOUR_MS, HOUR_MS), delegated: true as const };
+    const recovery = {
+      runId: thread.latestRunId!,
+      resetAt: thread.usageLimitResetAt!,
+      autoResume: true,
     };
-    const remoteDelegate: ProjectionStore.ProjectionLimitRecoveryCandidate = {
-      ...failedThread(6 * HOUR_MS, HOUR_MS),
-      lineage: {
-        parentThreadId: null,
-        rootThreadId: ThreadId.make("thread:limited"),
-        relationshipToParent: null,
-      },
-      delegatedFrom: {
-        environmentId: EnvironmentId.make("env:remote"),
-        threadId: parentId,
-        title: "Remote parent",
-      },
+    assert.isNull(limitRecoveryCommand(thread, true, nowMs, true));
+    // An arm from before automatic recovery skipped delegated threads carries no flag.
+    assert.isNull(limitRecoveryCommand({ ...thread, limitRecovery: recovery }, true, nowMs));
+    const explicit = { ...recovery, explicit: true };
+    const resume = limitRecoveryCommand({ ...thread, limitRecovery: explicit }, false, nowMs);
+    assert.equal(resume?.type, "message.dispatch");
+    const refused = {
+      ...thread,
+      latestRunId: RunId.make("run:refused"),
+      refusedContinuationOfRunId: thread.latestRunId!,
     };
-    for (const thread of [subagent, remoteDelegate]) {
-      assert.isNull(limitRecoveryCommand(thread, true, nowMs));
-      assert.isNull(limitRecoveryCommand(thread, true, nowMs, true));
-      assert.isNull(
-        limitRecoveryCommand(
-          {
-            ...thread,
-            limitRecovery: {
-              runId: thread.latestRunId!,
-              resetAt: thread.usageLimitResetAt!,
-              autoResume: true,
-              requestId: CommandId.make("limit-arm:legacy"),
-            },
-          },
-          true,
-          nowMs,
-        ),
-      );
-      const explicitResume = limitRecoveryCommand(
-        {
-          ...thread,
-          limitRecovery: {
-            runId: thread.latestRunId!,
-            resetAt: thread.usageLimitResetAt!,
-            autoResume: true,
-            requestId: CommandId.make("user-explicit-resume"),
-          },
-        },
-        false,
-        nowMs,
-      );
-      assert.equal(explicitResume?.type, "message.dispatch");
-    }
+    assert.isNull(limitRecoveryCommand({ ...refused, limitRecovery: recovery }, true, nowMs));
+    const rearm = limitRecoveryCommand({ ...refused, limitRecovery: explicit }, false, nowMs);
+    assert(rearm?.type === "thread.metadata.update");
+    assert.deepInclude(rearm.limitRecovery, { autoResume: true, explicit: true });
   });
 
   it.effect.each([
