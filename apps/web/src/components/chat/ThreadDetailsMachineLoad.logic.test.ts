@@ -34,6 +34,18 @@ describe("summarizeHostStorage", () => {
     });
   });
 
+  it("never adds disks together when one occupies an unidentified other", () => {
+    const disks = [{ ...root, containedIn: null }, driveC, driveD];
+    expect(totals(disks)).toEqual({ disks: 1, freeGiB: 946, totalGiB: 1007, rows: 3 });
+    expect(summarizeHostStorage({ disks })!.primary).toMatchObject({
+      freeBytes: 946 * GiB,
+      totalBytes: 1007 * GiB,
+    });
+    expect(
+      summarizeHostStorage({ disks, diskFreeBytes: 92 * GiB, diskTotalBytes: 127 * GiB })!.primary,
+    ).toMatchObject({ freeBytes: 92 * GiB, totalBytes: 127 * GiB });
+  });
+
   it("adds a disk whose host was not reported", () => {
     expect(totals([{ ...root, containedIn: "/mnt/c" }, driveD])).toEqual({
       disks: 2,

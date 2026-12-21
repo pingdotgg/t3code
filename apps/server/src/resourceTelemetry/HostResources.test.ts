@@ -363,39 +363,52 @@ describe("HostResources.layer", () => {
       name: "marks the WSL root as stored on the sampled drive that holds its virtual disk",
       drives: { C: 127, D: 500 },
       registry: distroOnC,
-      rootContainedIn: "/mnt/c",
+      root: { containedIn: "/mnt/c" },
     },
     {
       name: "keeps the WSL root independent when only an unrelated drive is mounted",
       drives: { D: 500 },
       registry: distroOnC,
-      rootContainedIn: undefined,
+      root: {},
     },
     {
       name: "keeps the WSL root independent when the drive holding it cannot be sampled",
       drives: { C: 0, D: 500 },
       registry: distroOnC,
-      rootContainedIn: undefined,
+      root: {},
     },
     {
-      name: "keeps the WSL root independent when the distro is not stored on a drive letter",
+      name: "marks the WSL root as stored on an unknown drive when a systemd service has no distro name",
+      drives: { C: 127 },
+      registry: undefined,
+      root: { containedIn: null },
+    },
+    {
+      name: "marks the WSL root as stored on an unknown drive when the distro is not on a drive letter",
       drives: { C: 127, D: 500 },
       registry: wslRegistry({ Ubuntu: String.raw`\\nas\wsl\Ubuntu` }),
-      rootContainedIn: undefined,
+      root: { containedIn: null },
     },
     {
-      name: "keeps the WSL root independent when the Windows registry cannot be read",
+      name: "marks the WSL root as stored on an unknown drive when the Windows registry cannot be read",
       drives: { C: 127, D: 500 },
       registry: null,
-      rootContainedIn: undefined,
+      root: { containedIn: null },
     },
-  ])("$name", ({ drives, registry, rootContainedIn }) =>
+    {
+      name: "keeps the WSL root independent when no drive is sampled and the registry cannot be read",
+      drives: { C: 0 },
+      registry: null,
+      root: {},
+    },
+  ])("$name", ({ drives, registry, root }) =>
     Effect.gen(function* () {
-      const letters = Object.keys(drives) as Array<keyof typeof drives>;
+      const letters = Object.keys(drives);
+      const sizes: Readonly<Record<string, number>> = drives;
       const probes = makeHostProbes({
         disk: wslDisk(1007),
         disksByPath: Object.fromEntries(
-          letters.map((letter) => [`/mnt/${letter.toLowerCase()}`, wslDisk(drives[letter]!)]),
+          letters.map((letter) => [`/mnt/${letter.toLowerCase()}`, wslDisk(sizes[letter]!)]),
         ),
       });
       const mountInfo = [wslRoot, ...letters.map(wslDrive)].join("\n");
@@ -406,21 +419,21 @@ describe("HostResources.layer", () => {
         ),
       );
 
-      const sampled = letters.filter((letter) => drives[letter]! > 0);
+      const sampled = letters.filter((letter) => sizes[letter]! > 0);
       expect(snapshot.disks).toEqual([
         {
           mount: "/",
           freeBytes: 503.5 * GiB,
           totalBytes: 1007 * GiB,
           isT3Storage: true,
-          ...(rootContainedIn === undefined ? {} : { containedIn: rootContainedIn }),
+          ...root,
         },
         ...sampled
-          .toSorted((left, right) => drives[right]! - drives[left]!)
+          .toSorted((left, right) => sizes[right]! - sizes[left]!)
           .map((letter) => ({
             mount: `/mnt/${letter.toLowerCase()}`,
-            freeBytes: (drives[letter]! / 2) * GiB,
-            totalBytes: drives[letter]! * GiB,
+            freeBytes: (sizes[letter]! / 2) * GiB,
+            totalBytes: sizes[letter]! * GiB,
           })),
       ]);
     }),

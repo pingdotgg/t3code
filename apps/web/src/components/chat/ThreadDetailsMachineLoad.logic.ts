@@ -36,7 +36,10 @@ export interface HostStorageSummary {
   readonly primarySource: "t3" | "disks";
   /** All mounted local disks reported by the server, sorted with T3 storage first. */
   readonly disks: ReadonlyArray<HostDiskEntry>;
-  /** Disks behind the totals below; one stored inside another reported disk is not counted twice. */
+  /**
+   * Disks behind the totals below. One stored inside another reported disk is not counted twice,
+   * and only the first disk counts when the server cannot tell which disk holds another.
+   */
   readonly independentDiskCount: number;
   readonly totalAllBytes: number;
   readonly freeAllBytes: number;
@@ -53,14 +56,15 @@ export function summarizeHostStorage(
   let independentDiskCount = 0;
   const reported = (snapshot.disks ?? []).filter((entry) => entry.totalBytes > 0);
   const mounts = new Set(reported.map((entry) => entry.mount));
+  const overlapUnknown = reported.some((entry) => entry.containedIn === null);
   for (const entry of reported) {
     const freeBytes = Math.min(entry.totalBytes, Math.max(0, entry.freeBytes));
     const usedBytes = entry.totalBytes - freeBytes;
     const insideReportedDisk =
-      entry.containedIn !== undefined &&
+      typeof entry.containedIn === "string" &&
       entry.containedIn !== entry.mount &&
       mounts.has(entry.containedIn);
-    if (!insideReportedDisk) {
+    if (!insideReportedDisk && !(overlapUnknown && independentDiskCount > 0)) {
       independentDiskCount += 1;
       totalAllBytes += entry.totalBytes;
       freeAllBytes += freeBytes;

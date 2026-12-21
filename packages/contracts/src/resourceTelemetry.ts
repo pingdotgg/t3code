@@ -131,9 +131,10 @@ export const HostDiskSnapshot = Schema.Struct({
   isT3Storage: Schema.optionalKey(Schema.Boolean),
   /**
    * Mount of another reported disk whose space this one occupies, such as the Windows drive that
-   * holds a WSL 2 distro's virtual disk. Absent from older servers and when the host is unknown.
+   * holds a WSL 2 distro's virtual disk. Null when it occupies one of the other reported disks but
+   * the server cannot tell which. Absent for an independent disk and from older servers.
    */
-  containedIn: Schema.optionalKey(NonBlankString),
+  containedIn: Schema.optionalKey(Schema.NullOr(NonBlankString)),
 });
 export type HostDiskSnapshot = typeof HostDiskSnapshot.Type;
 

@@ -1008,7 +1008,7 @@ const make = Effect.fn("makeHostResources")(function* () {
   });
 
   // WSL 2 keeps the distro's root filesystem in a virtual disk file on a Windows drive; only the
-  // Windows registry says which. Null without interop or outside a WSL session.
+  // Windows registry says which. A systemd service has neither the distro name nor `reg.exe`.
   const wslDistro = platform === "linux" ? hostEnv.WSL_DISTRO_NAME?.trim() : undefined;
   const wslDistroDriveCache = yield* Cache.makeWith(
     (distro: string) =>
@@ -1069,14 +1069,17 @@ const make = Effect.fn("makeHostResources")(function* () {
         wslDistroDrive = yield* Fiber.join(lookup);
       }
     }).pipe(Effect.timeoutOption(platform === "win32" ? "2 seconds" : "1500 millis"));
-    // Only a drive that was itself sampled can account for the distro's root filesystem.
+    // Only a drive that was itself sampled can account for the distro's root filesystem. When the
+    // registry names none, any sampled drive may hold it.
+    const sampledWslDrives = mounts.filter(
+      (entry) => entry.wslDrive !== undefined && (statsByPath.get(entry.mount)?.total ?? 0) > 0,
+    );
     const wslRootHost =
-      wslDistroDrive === null
-        ? undefined
-        : mounts.find(
-            (entry) =>
-              entry.wslDrive === wslDistroDrive && (statsByPath.get(entry.mount)?.total ?? 0) > 0,
-          )?.mount;
+      wslDistroDrive !== null
+        ? sampledWslDrives.find((entry) => entry.wslDrive === wslDistroDrive)?.mount
+        : sampledWslDrives.length > 0
+          ? null
+          : undefined;
     const disks: Array<HostDiskSnapshot> = [];
     for (const entry of mounts) {
       const stats = statsByPath.get(entry.mount) ?? null;
