@@ -145,6 +145,13 @@ export const EDITORS = [
     launchStyle: "line-column",
     jetbrainsProductCode: "WS",
   },
+  {
+    id: "android-studio",
+    label: "Android Studio",
+    commands: ["studio"],
+    launchStyle: "direct-path",
+  },
+  { id: "xcode", label: "Xcode", commands: ["xed"], launchStyle: "direct-path" },
   { id: "file-manager", label: "File Manager", commands: null, launchStyle: "direct-path" },
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
