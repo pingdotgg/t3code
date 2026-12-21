@@ -2278,6 +2278,60 @@ it.effect("ProviderSessionManagerV2 terminal detach revokes the thread's MCP cre
   }),
 );
 
+// regression: #61626 a respawned agent process re-read a removed server from the live session's entry
+it.effect("ProviderSessionManagerV2 drops a removed MCP server from a live session's tools", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    const settingsLayer = ServerSettings.layerTest({
+      mcpServers: {
+        badschema: {
+          enabled: true,
+          transport: { type: "http", url: "https://mcp.example.com/mcp", headers: [] },
+        },
+      },
+    });
+    const effect = Effect.gen(function* () {
+      const eventSink = yield* EventSink.EventSinkV2;
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const now = yield* DateTime.now;
+      const projectId = ProjectId.make("project-provider-session-manager-removed-mcp-server");
+      const threadId = ThreadId.make("thread-provider-session-manager-removed-mcp-server");
+      yield* seedBrowserAccessProject(projectId);
+      const providerSessionId = yield* idAllocator.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      yield* eventSink.write({
+        events: [yield* makeThreadCreatedEvent({ idAllocator, threadId, now, projectId })],
+      });
+      const serverNames = mcpSessions
+        .read(threadId)
+        .pipe(Effect.map((session) => session?.tools?.servers.map((server) => server.name)));
+
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+      assert.deepStrictEqual(yield* serverNames, ["badschema"]);
+
+      yield* settings.updateSettings({ mcpServers: { badschema: null } });
+      // The next turn reaches the same live session.
+      yield* manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+
+      assert.deepStrictEqual(yield* serverNames, []);
+    });
+
+    yield* effect.pipe(
+      Effect.provide(
+        Layer.merge(
+          layerTest({ state, idleTimeoutMs: 60_000, serverSettingsLayer: settingsLayer }),
+          settingsLayer,
+        ),
+      ),
+    );
+  }),
+);
+
 it.effect.each([
   { name: "default load key", normalizeThreadLoadModelSelection: undefined },
   {
