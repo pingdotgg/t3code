@@ -7207,7 +7207,11 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
           let snapshot = yield* readPoll();
           const digest = yield* driver.readRefSnapshot(linked);
-          yield* git(cwd, ["update-ref", "refs/t3/checkpoints/thread/turn", next]);
+          yield* git(cwd, ["update-ref", "refs/t3/orchestration-v2/checkpoints/thread/turn", next]);
+          yield* git(cwd, ["update-ref", "refs/t3/workspace-baselines/rev/0", next]);
+          assert.equal(yield* driver.readRefSnapshot(linked), digest);
+          assert.equal(yield* readPoll(), snapshot);
+          yield* git(cwd, ["update-ref", "refs/tags/unrelated", next]);
           assert.notEqual(yield* driver.readRefSnapshot(linked), digest);
           assert.equal(yield* readPoll(), snapshot);
           assert.notEqual(
@@ -7397,8 +7401,13 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.notInclude(spanNames, "GitVcsDriver.listRemoteNames");
 
         yield* git(cwd, ["checkout", "--detach"]);
+        const detachedBeforeCommit = yield* snapshot;
+        assert.isNotNull(detachedBeforeCommit);
         yield* git(cwd, ["commit", "--allow-empty", "-m", "detached"]);
-        assert.notEqual(yield* snapshot, fetched);
+        const detachedAfterCommit = yield* snapshot;
+        assert.isNotNull(detachedAfterCommit);
+        assert.notEqual(detachedAfterCommit, detachedBeforeCommit);
+        assert.notEqual(detachedAfterCommit, fetched);
 
         const head = yield* git(cwd, ["rev-parse", "HEAD"]);
         yield* driver.execute({
@@ -7418,6 +7427,9 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(cwd, ["update-ref", "refs/heads/snapshot-00000", "HEAD~1"]);
         assert.notEqual(yield* snapshot, large);
 
+        const emptyRepo = yield* makeTmpDir("git-vcs-driver-empty-");
+        yield* git(emptyRepo, ["init"]);
+        assert.isNull(yield* driver.readRefSnapshot(emptyRepo));
         assert.isNull(yield* driver.readRefSnapshot(yield* makeTmpDir()));
       }),
     );
