@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import { MspError } from "@muse-code/sdk";
 import {
@@ -25,6 +26,7 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -291,6 +293,38 @@ describe("MuseAdapter", () => {
       assert.strictEqual(hostCwd, "C:\\work\\repo");
     }).pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
+      Effect.scoped,
+      Effect.provide(MUSE_TEST_LAYER),
+    ),
+  );
+
+  it.effect("sends a tracked folder behind a symlink as one turn root", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.realPath(
+        yield* fs.makeTempDirectoryScoped({ prefix: "muse-roots-" }),
+      );
+      yield* fs.makeDirectory(`${directory}/repo`);
+      yield* fs.makeDirectory(`${directory}/target`);
+      yield* fs.symlink(`${directory}/target`, `${directory}/link`);
+      const fake = yield* makeMuse();
+      const { thread } = yield* openMuse(fake, {
+        runtimePolicy: {
+          cwd: `${directory}/repo`,
+          // WorkspaceFolders.forThread grants an outside folder by its path and its real path.
+          workspace: { folders: [], extraRoots: [`${directory}/link`, `${directory}/target`] },
+        },
+      });
+      yield* startTurn(thread, fake);
+      const turnStart = fake.calls.find((call) => call.method === "turn/start");
+      // Muse rejects turn/start with "duplicate root" when a root repeats.
+      assert.deepStrictEqual(turnStart?.params.workspaceRoots, [
+        `${directory}/repo`,
+        `${directory}/target`,
+      ]);
+    }).pipe(
+      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provide(NodeServices.layer),
       Effect.scoped,
       Effect.provide(MUSE_TEST_LAYER),
     ),
