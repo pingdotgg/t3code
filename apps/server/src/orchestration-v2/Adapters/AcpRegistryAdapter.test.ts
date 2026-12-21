@@ -505,6 +505,7 @@ describe("AcpRegistryAdapter", () => {
 
     const openPicks = Effect.fn("openPicks")(function* (input: {
       readonly agentId?: string;
+      readonly localCommandPath?: string;
       readonly customModels?: ReadonlyArray<string>;
       readonly runtime?: FakeAcpRuntimeOptions;
       readonly storedModel?: string;
@@ -520,7 +521,9 @@ describe("AcpRegistryAdapter", () => {
       yield* Effect.gen(function* () {
         const reg = yield* openRegistryHarness({
           settings: {
-            agentId: input.agentId ?? "fixture-agent",
+            ...(input.localCommandPath === undefined
+              ? { agentId: input.agentId ?? "fixture-agent" }
+              : { source: "local", commandPath: input.localCommandPath }),
             authMethodId: "test",
             customModels: input.customModels ?? [],
           },
@@ -769,6 +772,34 @@ describe("AcpRegistryAdapter", () => {
             { configId: "reasoning_effort", value: "xhigh" },
           ]);
         }).pipe(Effect.provide(layerTest)),
+    );
+
+    // regression: #62243 a differently named local Copilot launcher still needs the model write
+    it.effect("writes the selected model for Copilot launched through a custom wrapper", () =>
+      Effect.gen(function* () {
+        const { controller } = yield* openPicks({
+          localCommandPath: "C:\\tools\\copilot-preview.cmd",
+          storedModel: "claude-sonnet-5.5",
+          runtime: {
+            initializeResult: defaultAcpInitializeResult({
+              protocolVersion: 1,
+              agentInfo: { name: "Copilot", title: "Copilot", version: "1.0.130" },
+              agentCapabilities: { loadSession: false },
+              authMethods: [{ id: "test", name: "Test" }],
+              _meta: { "github.com/copilot": { approveReadOnlyShellCommands: false } },
+            }),
+            configOptions: [
+              selectOpt("model", "model", "claude-sonnet-5.5", [
+                "claude-sonnet-5.5",
+                "claude-haiku-4.5",
+              ]),
+            ],
+          },
+        });
+        assert.deepEqual(controller.configWrites(), [
+          { configId: "model", value: "claude-sonnet-5.5" },
+        ]);
+      }).pipe(Effect.provide(layerTest)),
     );
 
     it.effect.each(["config", "legacy", "updated-config"] as const)(
