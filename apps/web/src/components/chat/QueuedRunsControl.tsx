@@ -9,6 +9,7 @@ import {
   queuedRunMoves,
 } from "@t3tools/client-runtime/state/thread-workflows";
 import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
+import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
 import {
   isAttachmentOnlyBootstrapPrompt,
@@ -54,6 +55,7 @@ import { m } from "../../i18n/messages";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { GuestMessageName } from "./guestMessageStyle";
+import { ModelMentionChip } from "./ModelMentionChip";
 import { TimelineRowTimestamp } from "./TimelineRowParts";
 import { FoldedMessageHeader, useScheduledTaskTitle } from "./TimelineUserMessageRow";
 import { buildExpandedImagePreview, type ExpandedImagePreview } from "./ExpandedImagePreview";
@@ -538,6 +540,28 @@ export function QueuedRunsControl({
 
 type QueuedRunMessage = NonNullable<ThreadQueueProjection["messages"][number]>;
 
+function QueuedMessageText(props: {
+  readonly text: string;
+  readonly environmentId: EnvironmentId;
+}) {
+  const parts: ReactNode[] = [];
+  let cursor = 0;
+  for (const mention of collectComposerModelMentions(props.text)) {
+    parts.push(
+      props.text.slice(cursor, mention.start),
+      <ModelMentionChip
+        key={mention.start}
+        environmentId={props.environmentId}
+        instanceId={mention.instanceId}
+        model={mention.model}
+        source={mention.source}
+      />,
+    );
+    cursor = mention.end;
+  }
+  parts.push(props.text.slice(cursor));
+  return <p className="whitespace-pre-wrap wrap-anywhere">{parts}</p>;
+}
 /** A queued turn wears its sent form's attribution; only the dashed edge and controls differ. */
 function QueuedMessage(props: {
   readonly environmentId: EnvironmentId;
@@ -658,7 +682,7 @@ function QueuedMessage(props: {
             ) : null}
             {/* In full, like a sent turn: a queued message is read before it is sent. */}
             {props.previewText ? (
-              <p className="whitespace-pre-wrap wrap-anywhere">{props.previewText}</p>
+              <QueuedMessageText text={props.previewText} environmentId={props.environmentId} />
             ) : null}
           </div>
         ) : null}
