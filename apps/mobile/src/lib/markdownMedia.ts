@@ -130,6 +130,10 @@ export function resolveMarkdownMediaPreview(
   }
   const media = resolveMobileMarkdownMediaSource(href, input);
   if (media === null || media.access === "unavailable") return null;
+  // A text link's extension does not prove the web page behind it is media.
+  if (media.access === "direct" && !input.imageEmbed && /^(?:https?:)?\/\//i.test(media.uri)) {
+    return null;
+  }
   if (input.captured && media.access !== "direct") return null;
   const { kind, name, mimeType, reference, srcFragment } = media;
 

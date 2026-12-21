@@ -49,6 +49,14 @@ describe("resolveMarkdownMediaPreview", () => {
     },
   );
 
+  it.each(["https://github.com/org/repo/blob/main/comparison.mp4", "//cdn.example.com/shot.png"])(
+    "opens remote text links to media paths in the browser: %s",
+    (href) => {
+      expect(resolveMarkdownMediaPreview(href, input)).toBeNull();
+      expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })).not.toBeNull();
+    },
+  );
+
   it.each(["javascript:report.csv"])("rejects blocked document links and embeds: %s", (href) => {
     expect(resolveMarkdownMediaPreview(href, input)).toBeNull();
     expect(resolveMarkdownMediaPreview(href, { ...input, imageEmbed: true })).toBeNull();

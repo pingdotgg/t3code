@@ -1009,6 +1009,24 @@ describe("ChatMarkdown media previews", () => {
     );
   });
 
+  it("leaves a text link to a remote video path to the browser", async () => {
+    setup();
+    await using screen = await renderText(
+      "See [the recording](https://github.com/org/repo/blob/main/comparison.mp4) for details",
+    );
+    let openedByBrowser = false;
+    const stopNavigation = (event: MouseEvent) => {
+      openedByBrowser = !event.defaultPrevented;
+      event.preventDefault();
+    };
+    document.addEventListener("click", stopNavigation);
+    onTestFinished(() => document.removeEventListener("click", stopNavigation));
+
+    await act(async () => screen.container.querySelector("a")!.click());
+
+    expect(openedByBrowser).toBe(true);
+  });
+
   it("names a linked audio file by its decoded filename and plays the escaped URL", async () => {
     setup();
     // These URLs don't serve audio; a load error would swap each player for its failed chip.

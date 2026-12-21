@@ -1760,8 +1760,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
               handleMarkdownFragmentClick(event, href);
               return;
             }
+            // A text link's extension does not prove the web page behind it is media.
             if (
               href &&
+              !hasText &&
               faviconHost !== null &&
               mediaKindFromPath(href) !== null &&
               mediaKindFromPath(href) !== "audio" &&
