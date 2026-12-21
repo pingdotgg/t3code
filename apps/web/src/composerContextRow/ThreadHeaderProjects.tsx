@@ -1,8 +1,8 @@
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
-import { CheckIcon } from "lucide-react";
+import { isStudioProject, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
+import { CheckIcon, LayersIcon } from "lucide-react";
 import { memo, useRef, useState } from "react";
 import { T, useGT } from "gt-react";
 
@@ -92,7 +92,8 @@ export const ThreadHeaderProjects = memo(function ThreadHeaderProjects(props: {
     (project) =>
       project.environmentId === environmentId &&
       project.id !== ownProject?.id &&
-      !isScratchProject(project, scratchRoot),
+      !isScratchProject(project, scratchRoot) &&
+      !isStudioProject(project),
   );
   const menuProjects = [
     ...(ownProject ? [ownProject] : []),
@@ -149,6 +150,31 @@ export const ThreadHeaderProjects = memo(function ThreadHeaderProjects(props: {
       : headerProjects.map((project) => project.title).join(", ");
   const hiddenProjectCount = headerProjects.length - MAX_HEADER_ICONS;
   const singleProject = headerProjects.length === 1 ? headerProjects[0] : undefined;
+
+  if (ownProject !== null && isStudioProject(ownProject)) {
+    return (
+      <>
+        <WorkspaceBreadcrumbItem className="shrink">
+          <span
+            data-studio-header-breadcrumb=""
+            className="inline-flex min-w-0 max-w-full items-center gap-2 text-foreground"
+          >
+            {ownProject.projectIcon || ownProject.faviconPath ? (
+              <ProjectFavicon project={ownProject} className="size-4.5 shrink-0" />
+            ) : (
+              <LayersIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+            )}
+            <WorkspaceBreadcrumbText className="max-w-56 text-sm font-semibold max-sm:hidden">
+              {ownProject.title}
+            </WorkspaceBreadcrumbText>
+          </span>
+        </WorkspaceBreadcrumbItem>
+        <WorkspaceBreadcrumbSeparator>
+          <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
+        </WorkspaceBreadcrumbSeparator>
+      </>
+    );
+  }
 
   return (
     <>

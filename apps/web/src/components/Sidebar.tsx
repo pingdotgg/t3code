@@ -1,7 +1,7 @@
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { useSearchQueryHistoryStore } from "../searchQueryHistoryStore";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
+import { isStudioProject, type EnvironmentId, type ScopedProjectRef } from "@t3tools/contracts";
 import {
   dropThreadContext,
   endThreadContextDrag,
@@ -1311,7 +1311,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // A scope whose project is gone reads as all projects once every snapshot has
   // loaded. The stored keys are left alone, so the scope returns with its project.
   // An archived project's scope reads as all projects, matching the menu.
-  const scopeGroups = pickableProjectGroups(projectGroups);
+  const scopeGroups = pickableProjectGroups(projectGroups).filter(
+    (group) => !isStudioProject(group),
+  );
   const {
     projectScopeKeys: chosenProjectScopeKeys,
     projectGroups: chosenProjectGroups,

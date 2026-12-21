@@ -1,4 +1,4 @@
-import { AuthPreviewOperateScope, type EnvironmentId } from "@t3tools/contracts";
+import { AuthPreviewOperateScope, isStudioProject, type EnvironmentId } from "@t3tools/contracts";
 import { newThreadStartsWithoutProject } from "../sidebarProjects/SidebarThreadsSection";
 import { sidebarComputerScratchTarget } from "../sidebarComputers/sidebarComputerSelection";
 import type { AnyRouter } from "@tanstack/react-router";
@@ -183,7 +183,9 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           settings: selectProjectGroupingSettings(settings),
         });
         const { activeThread, activeDraftThread } = readThreadContext();
-        const visibleGroups = pickableProjectGroups(groups);
+        const visibleGroups = pickableProjectGroups(groups).filter(
+          (group) => !isStudioProject(group),
+        );
         const hasEnvironmentFilter = excludedEnvironmentIds.size > 0;
         const scopedProjectRef = resolveScopedNewThreadProjectRef({
           shiftKey: false,

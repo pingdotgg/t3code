@@ -7,7 +7,7 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
+import { isStudioProject, type EnvironmentId } from "@t3tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 
 import { hasPendingKeys } from "./components/chat/pendingKeys";
@@ -31,7 +31,7 @@ export function pickHomeProject(input: {
   } | null;
 }): EnvironmentProject | null {
   const recentProjects = sortScopedProjectsForSidebar(
-    input.projects.filter((project) => project.archivedAt == null),
+    input.projects.filter((project) => project.archivedAt == null && !isStudioProject(project)),
     input.threads,
     "updated_at",
   );

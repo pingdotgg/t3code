@@ -2,6 +2,7 @@ import { Combobox as ComboboxPrimitive } from "@base-ui/react/combobox";
 import type { DraftId } from "~/composerDraftStore";
 import { useComposerDraftStore } from "~/composerDraftStore";
 import {
+  isStudioProject,
   resolveEnvironmentMachineKind,
   type EnvironmentId,
   type EnvironmentMachineKind,
@@ -14,6 +15,7 @@ import { T, useGT, Var } from "gt-react";
 import {
   ChevronDownIcon,
   FolderPlusIcon,
+  LayersIcon,
   ListTreeIcon,
   MessageSquareDashedIcon,
 } from "lucide-react";
@@ -126,7 +128,9 @@ export function DraftHeroHeadline({
     environments.map((environment) => [environment.environmentId, environment.label] as const),
   );
   const projectGroups = useSortedProjectGroups(environmentLabelById);
-  const pickableGroups = pickableProjectGroups(projectGroups);
+  const pickableGroups = pickableProjectGroups(projectGroups).filter(
+    (group) => !isStudioProject(group),
+  );
   const showProjectEnvironments = projectGroupsSpanEnvironments(projectGroups);
   const environmentMachineById = new Map(
     environments.map(
@@ -345,6 +349,30 @@ export function DraftHeroHeadline({
         .slice(0, 4)
         .map(({ entry }) => entry)
     : [];
+  if (activeProject !== null && isStudioProject(activeProject)) {
+    return (
+      <div
+        data-testid="studio-draft-hero"
+        className="mx-auto flex w-full max-w-2xl flex-col items-center gap-2 text-center"
+      >
+        <div className="inline-flex items-center gap-2.5">
+          <span className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-muted/70">
+            {activeProject.projectIcon || activeProject.faviconPath ? (
+              <ProjectFavicon project={activeProject} className="size-4.5" />
+            ) : (
+              <LayersIcon aria-hidden="true" className="size-4 text-muted-foreground" />
+            )}
+          </span>
+          <h1 className="font-semibold text-2xl text-foreground tracking-tight">
+            {activeProject.title}
+          </h1>
+        </div>
+        <p className="text-sm text-muted-foreground">
+          <T>New chat in this Studio</T>
+        </p>
+      </div>
+    );
+  }
   if (isScratchDraft && isTriageDraftPrompt) {
     const environment = environments.find(
       (entry) => entry.environmentId === activeProject.environmentId,

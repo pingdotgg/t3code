@@ -5,7 +5,7 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
-import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import { isStudioProject, type EnvironmentId, type ThreadId } from "@t3tools/contracts";
 import { FolderIcon } from "lucide-react";
 import { type Ref, memo, useImperativeHandle, useRef } from "react";
 
@@ -148,7 +148,8 @@ export const CueComposerContextRow = memo(function CueComposerContextRow({
   };
 
   // A chat its own sidebar section lists, such as a Studio's, shows its folder instead of a checkout.
-  const isSectionChat = useClaimedSidebarThreadKeys().has(scopedThreadKey(threadRef));
+  const isSectionChat =
+    useClaimedSidebarThreadKeys().has(scopedThreadKey(threadRef)) || isStudioProject(activeProject);
   const isScratch =
     activeProject !== null &&
     isScratchProject(activeProject, scratchWorkspaceRootFor(activeProject.environmentId));
