@@ -1270,7 +1270,7 @@ function splitMarkdownBlocks(
     for (let code = line.charCodeAt(0); code === 32 || code === 9;) {
       code = line.charCodeAt(++whitespaceEnd);
     }
-    const whitespace = whitespaceEnd ? line.slice(0, whitespaceEnd) : "";
+    const whitespace = line.slice(0, whitespaceEnd);
     const lineMarker = markerAfterIndent(line);
     const atxHeading = lineMarker === "#" && ATX_HEADING.test(line);
     const thematicBreak = THEMATIC_MARKERS.has(lineMarker) && THEMATIC_BREAK.test(line);
@@ -1528,7 +1528,7 @@ function splitMarkdownBlocks(
             ? 0
             : (nestedListIndents[survivingItems - 1] ?? listContentIndent);
           const canStartBlock = indent - contentColumn <= 3;
-          const content = !canStartBlock ? "" : whitespaceEnd ? line.slice(whitespaceEnd) : line;
+          const content = canStartBlock ? line.slice(whitespaceEnd) : "";
           const staysInContainer =
             listContentIndent === Infinity ||
             (!dedented && survivingItems === nestedListIndents.length);
@@ -1620,13 +1620,11 @@ function splitMarkdownBlocks(
             nestedListIndents.length = 0;
           }
           const fenceIndent = itemFenceIndent || contentColumn;
-          const fenceContent = !fenceIndent
-            ? ""
-            : itemFenceIndent
-              ? itemContent
-              : indent >= fenceIndent
-                ? continued.slice(fenceIndent)
-                : "";
+          const fenceContent = itemFenceIndent
+            ? itemContent
+            : indent >= fenceIndent
+              ? continued.slice(fenceIndent)
+              : "";
           const listCloser =
             fenceIndent &&
             CLOSER_MARKERS.has(markerAfterIndent(fenceContent)) &&
