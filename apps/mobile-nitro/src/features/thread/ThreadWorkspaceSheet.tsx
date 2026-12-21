@@ -30,7 +30,6 @@ import { ProjectFavicon } from "../../ui/ProjectFavicon.tsx";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
 import { impactHaptic } from "../../ui/uikit.ts";
-import { goBackIfFocused } from "./threadWorkspaceNavigation.ts";
 import { type MissingWorkspaceState, useCanMoveThreadWorkspace } from "./useThreadWorkspace.ts";
 
 export function MissingWorkspaceCard(props: {
@@ -153,7 +152,7 @@ export function ThreadWorkspaceSheet() {
       );
       return;
     }
-    goBackIfFocused(navigation);
+    if (navigation.isFocused()) navigation.goBack();
   };
 
   return (
