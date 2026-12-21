@@ -157,13 +157,16 @@ const MODEL_IDS: Record<number, string> = {
   1533: "gemini-4-neon",
   1537: "gemini-pro-orchestrator-neon",
   1667: "gemini-pro-orchestrator",
-  1669: "gemini-4-hydrogen-orchestrator",
+  1669: "gemini-flash-worker-agy",
   1681: "gemini-pro-orchestrator-argon",
 };
+
+const isFlashWorker = (model: string) => /^gemini-flash-worker(?:-|$)/.test(model);
 
 // Effort and routing variants share the base model's price. `-h` is
 // Gemini-only: LiteLLM prices other `-h` ids (e.g. glm-4.7-h) separately.
 export const antigravityRateModel = (model: string) => {
+  if (isFlashWorker(model)) return "gemini-3.8-flash";
   const base =
     model.startsWith("gemini-") && /-[bh]$/.test(model)
       ? model.slice(0, -2)
@@ -208,6 +211,7 @@ function modelName(name: string): string {
 }
 
 function isConcreteModel(model: string): boolean {
+  if (isFlashWorker(model)) return true;
   return (
     /^(?:gemini-\d|claude-(?:sonnet|opus|haiku)-\d|gpt-)/.test(model) &&
     !/^gemini-3-flash-(?:agent(?:-[ab])?|[ab])$/.test(model)
@@ -250,11 +254,15 @@ function metadata(bytes: Uint8Array, step: boolean): Metadata {
     if (retryUsage !== undefined) usages.push(fields(retryUsage.slice(), USAGE_FIELDS));
   }
   const names = [textAt(model, step ? 12 : 19), textAt(model, step ? 8 : 21)].map(modelName);
+  const name =
+    names.find(isConcreteModel) ?? names.find((name) => name && !/^model[_-]/.test(name)) ?? "";
+  const usageId = primaryUsage === undefined ? 0 : numberAt(primaryUsage, 1);
+  const modelId = numberAt(model, step ? 1 : 3);
   return {
-    model:
-      names.find(isConcreteModel) ?? names.find((name) => name && !/^model[_-]/.test(name)) ?? "",
-    modelId:
-      numberAt(model, step ? 1 : 3) || (primaryUsage === undefined ? 0 : numberAt(primaryUsage, 1)),
+    model: name,
+    // A Flash worker generation names the worker in field 19 but can carry the orchestrator's
+    // enum in field 3. Learning that pair would also relabel retries on the orchestrator.
+    modelId: !step && isFlashWorker(name) ? usageId || modelId : modelId || usageId,
     timestampMs: step
       ? (timestamp(nested(data, 8, TIMESTAMP_FIELDS)) ??
         timestamp(nested(data, 1, TIMESTAMP_FIELDS)))
@@ -568,7 +576,7 @@ export const makeAntigravityUsageCache = (): AntigravityUsageCache => ({
 });
 
 export const ANTIGRAVITY_CACHE_FILE_NAME = "usage-antigravity-cache-v1.json";
-const ANTIGRAVITY_CACHE_VERSION = 3 as const;
+const ANTIGRAVITY_CACHE_VERSION = 4 as const;
 
 type SerializedCandidate = readonly [
   timestampMs: number,

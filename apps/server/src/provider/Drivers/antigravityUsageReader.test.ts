@@ -185,6 +185,50 @@ describe("readAntigravityUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("prices Flash worker usage separately from its orchestrator and retries", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const dir = yield* tempDir;
+      yield* seedDatabase(path.join(dir, "worker.db"), (db) =>
+        Effect.gen(function* () {
+          yield* createTables(db);
+          const usage = (id: number) => [...protoNumber(1, id), ...protoNumber(2, 100)];
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            0,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoNumber(3, 1537),
+                ...protoText(19, "gemini-flash-worker-agy"),
+                ...protoText(21, "Gemini 4 Hydrogen (Orchestrator)"),
+                ...protoBytes(4, usage(1669)),
+                ...protoBytes(17, protoBytes(2, usage(1537))),
+              ]),
+            ),
+          ]);
+          yield* db.run("INSERT INTO gen_metadata VALUES (?, ?)", [
+            1,
+            new Uint8Array(
+              protoBytes(1, [
+                ...protoText(19, "gemini-4-hydrogen-orchestrator"),
+                ...protoBytes(4, usage(1525)),
+              ]),
+            ),
+          ]);
+        }),
+      );
+      const result = yield* readAntigravityUsage(dir, 0);
+      assert.deepStrictEqual(result.errors, []);
+      assert.deepStrictEqual(
+        records(result).map(({ model, rateModel }) => [model, rateModel]),
+        [
+          ["gemini-flash-worker-agy", "gemini-3.8-flash"],
+          ["gemini-pro-orchestrator-neon", "gemini-4-neon"],
+          ["gemini-4-hydrogen-orchestrator", "gemini-4-hydrogen"],
+        ],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("prices Antigravity effort and routing variants at their base model", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
@@ -207,6 +251,10 @@ describe("readAntigravityUsage", () => {
           yield* db.run("INSERT INTO steps VALUES (?, ?)", [
             2,
             new Uint8Array(protoBytes(9, [...protoNumber(1, 1132), ...protoNumber(2, 12)])),
+          ]);
+          yield* db.run("INSERT INTO steps VALUES (?, ?)", [
+            3,
+            new Uint8Array(protoBytes(9, [...protoNumber(1, 1669), ...protoNumber(2, 10)])),
           ]);
           // A model-less step that only learns its model by merging with a named generation.
           yield* db.run("INSERT INTO steps VALUES (?, ?)", [
@@ -241,6 +289,7 @@ describe("readAntigravityUsage", () => {
           ["gemini-3.7-flash-control", "gemini-3.7-flash"],
           ["gemini-3.8-flash-medium", "gemini-3.8-flash"],
           ["gemini-3.5-flash-high", "gemini-3.5-flash"],
+          ["gemini-flash-worker-agy", "gemini-3.8-flash"],
           ["gemini-3.8-flash-high", "gemini-3.8-flash"],
           ["gemini-4-neon-h", "gemini-4-neon"],
         ],
@@ -254,9 +303,9 @@ describe("readAntigravityUsage", () => {
       const priced = records(result).map((record) => priceUsage(table, record));
       assert.deepStrictEqual(
         priced.map(({ costSource }) => costSource),
-        Array(5).fill("modelPriced"),
+        Array(6).fill("modelPriced"),
       );
-      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 75e-6, 40e-6].entries()) {
+      for (const [index, expected] of [7.5e-6, 8.25e-6, 6e-6, 7.5e-6, 75e-6, 40e-6].entries()) {
         assert.closeTo(priced[index]!.costUsd, expected, 1e-12);
       }
     }).pipe(Effect.provide(NodeServices.layer)),
@@ -474,19 +523,8 @@ describe("readAntigravityUsage", () => {
         });
         assert.isFalse(corruptedDecoded.has(corruptedKey));
 
-        // Version 2 caches hold model-id maps learned before gemini-*-b priced at its base model.
-        const staleModels = {
-          ...encodedPayload.databases[corruptedKey],
-          m: [[1532, null]],
-        };
-        assert.strictEqual(
-          decodeAntigravityUsageCache({
-            ...encodedPayload,
-            version: 2,
-            databases: { ...encodedPayload.databases, [corruptedKey]: staleModels },
-          }).size,
-          0,
-        );
+        // Version 3 caches can associate a worker's display name with its orchestrator.
+        assert.strictEqual(decodeAntigravityUsageCache({ ...encodedPayload, version: 3 }).size, 0);
 
         const { result: fromMemoryWindowed, resolutions: provisionalSecond } =
           yield* countResolutions(
