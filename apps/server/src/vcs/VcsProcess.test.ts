@@ -52,6 +52,38 @@ const captureProcessResult = (
     Effect.flip,
   );
 
+describe("gitConfigLoadRetryDelayMs", () => {
+  const denied = "fatal: unable to access 'C:/repo/.git/config': Permission denied\n";
+  it.each([
+    [
+      "Git's warning and fatal pair",
+      `warning: unable to access '.git/config': Permission denied\n${denied}`,
+    ],
+    [
+      "a config read by name",
+      "fatal: unable to read config file '.git/config': No such file or directory\n",
+    ],
+    [
+      "a failure Git cannot name",
+      "warning: unable to access '.git/config': Permission denied\r\n" +
+        "fatal: unknown error occurred while reading the configuration files\r\n",
+    ],
+  ])("repeats %s", (_, stderr) => {
+    assert.equal(VcsProcess.gitConfigLoadRetryDelayMs(0, 128, "", stderr), 20);
+  });
+
+  it.each([
+    ["another exit status", 0, 1, "", denied],
+    ["output", 0, 128, "origin\n", denied],
+    ["any other line", 0, 128, "", `remote: hook declined\n${denied}`],
+    ["a warning alone", 0, 128, "", "warning: unable to access '.git/config': Permission denied\n"],
+    ["another file", 0, 128, "", "fatal: unable to access '.git/HEAD': Permission denied\n"],
+    ["a sixth failure", 5, 128, "", denied],
+  ])("does not repeat a command with %s", (_, attempt, exitCode, stdout, stderr) => {
+    assert.isNull(VcsProcess.gitConfigLoadRetryDelayMs(attempt, exitCode, stdout, stderr));
+  });
+});
+
 describe("VcsProcess.run", () => {
   it.effect("explains a locked Git index and allows restore after the lock is released", () =>
     Effect.gen(function* () {
@@ -173,6 +205,45 @@ describe("VcsProcess.run", () => {
     });
     expect(VcsProcess.serverGitConfigEnv({ GIT_CONFIG_COUNT: "x" }, "linux")).toEqual({});
   });
+
+  it.effect("runs Git again when it could not open the config another process replaced", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const service = yield* VcsProcess.make.pipe(
+        Effect.provideService(
+          ProcessRunner.ProcessRunner,
+          ProcessRunner.ProcessRunner.of({
+            run: () =>
+              Effect.sync(() => {
+                attempts += 1;
+                return {
+                  stdout: attempts === 1 ? "" : "origin\t/remote (fetch)\n",
+                  stderr:
+                    attempts === 1
+                      ? "warning: unable to access '.git/config': Permission denied\n" +
+                        "fatal: unable to access '.git/config': Permission denied\n"
+                      : "",
+                  code: ChildProcessSpawner.ExitCode(attempts === 1 ? 128 : 0),
+                  timedOut: false,
+                  stdoutTruncated: false,
+                  stderrTruncated: false,
+                  stdoutInvalidUtf8: false,
+                  stderrInvalidUtf8: false,
+                };
+              }),
+          }),
+        ),
+      );
+
+      // The retry waits on the real clock.
+      const result = yield* service
+        .run({ ...baseInput, args: ["remote", "-v"], allowNonZeroExit: true })
+        .pipe(TestClock.withLive);
+
+      assert.equal(result.exitCode, 0);
+      assert.equal(attempts, 2);
+    }),
+  );
 
   // Without LANG, macOS Git follows the system language, as in an app launched from Finder.
   it.effect("reads Git failures in English when Git would follow the system language", () =>

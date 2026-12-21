@@ -106,11 +106,11 @@ const makeSuccessfulHandle = (stdout: string) =>
     getOutputFd: () => Stream.empty,
   });
 
-const makeFailedHandle = (stderr: string) =>
+const makeFailedHandle = (stderr: string, code = 1) =>
   ChildProcessSpawner.makeHandle({
     ...makeNonRepositoryHandle(),
-    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(1)),
-    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(1) }),
+    exitCode: Effect.succeed(ChildProcessSpawner.ExitCode(code)),
+    exitStatus: Effect.succeed({ _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) }),
     stderr: Stream.encodeText(Stream.make(stderr)),
   });
 
@@ -149,6 +149,49 @@ const makeDriverReleasingLock = (
     );
     return { driver, failures };
   });
+
+it.effect("holds a Git command back while another replaces the repository's config", () =>
+  Effect.gen(function* () {
+    const releaseWrite = yield* Deferred.make<void>();
+    const starts = yield* Queue.unbounded<string>();
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.gen(function* () {
+        const args = ChildProcess.isStandardCommand(command) ? command.args.map(String) : [];
+        if (args.includes("--show-toplevel")) {
+          return makeSuccessfulHandle(`.git\n${process.cwd()}\n`);
+        }
+        yield* Queue.offer(starts, args.join(" "));
+        return args[0] === "config"
+          ? ChildProcessSpawner.makeHandle({
+              ...makeSuccessfulHandle(""),
+              exitCode: Deferred.await(releaseWrite).pipe(
+                Effect.as(ChildProcessSpawner.ExitCode(0)),
+              ),
+            })
+          : makeSuccessfulHandle("");
+      }),
+    );
+    const driver = yield* makeGitVcsDriverCore().pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+      Effect.provide(layerServerConfig),
+    );
+    const run = (cwd: string, args: ReadonlyArray<string>, writesSharedConfig = false) =>
+      driver.execute({ operation: "test.sharedConfig", cwd, args: [...args], writesSharedConfig });
+
+    const write = yield* run("/repo", ["config", "t3.test", "written"], true).pipe(
+      Effect.forkChild,
+    );
+    assert.equal(yield* Queue.take(starts), "config t3.test written");
+    const read = yield* run("/repo", ["remote", "-v"]).pipe(Effect.forkChild);
+    // Started after the read and through the same steps, so it can only come first if the read waits.
+    const elsewhere = yield* run("/elsewhere", ["status"]).pipe(Effect.forkChild);
+    assert.equal(yield* Queue.take(starts), "status");
+
+    yield* Deferred.succeed(releaseWrite, undefined);
+    assert.equal(yield* Queue.take(starts), "remote -v");
+    yield* Fiber.joinAll([write, read, elsewhere]);
+  }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+);
 
 describe("isNonRepositoryGitStderr", () => {
   it.each([
@@ -9364,6 +9407,73 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
 
         assert.equal(yield* Ref.get(failures), 1);
         assert.equal(yield* git(cwd, ["config", "t3.test"]), "written");
+      }),
+    );
+
+    it.effect("runs a read again when Git could not open the config another process replaced", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        yield* git(cwd, ["config", "t3.test", "read"]);
+        yield* git(cwd, ["remote", "add", "origin", "/remote"]);
+        const delegate = yield* ChildProcessSpawner.ChildProcessSpawner;
+        // What Git prints, and exits 128 with, when the open is denied.
+        const denied =
+          "warning: unable to access '.git/config': Permission denied\n" +
+          "fatal: unable to access '.git/config': Permission denied\n";
+        const attempts = new Map<string, number>();
+        const spawner = ChildProcessSpawner.make((command) => {
+          if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
+          const key = command.args.map(String).join(" ");
+          if (key !== "config --get t3.test" && key !== "remote -v") {
+            return delegate.spawn(command);
+          }
+          const seen = attempts.get(key) ?? 0;
+          attempts.set(key, seen + 1);
+          return seen === 0
+            ? Effect.succeed(makeFailedHandle(denied, 128))
+            : delegate.spawn(command);
+        });
+        const driver = yield* makeGitVcsDriverCore().pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+          Effect.provide(layerServerConfig),
+        );
+
+        // The retry waits on the real clock.
+        const [configValue, remotes] = yield* Effect.all([
+          driver.readConfigValue(cwd, "t3.test"),
+          driver.execute({ operation: "test.remotes", cwd, args: ["remote", "-v"] }),
+        ]).pipe(TestClock.withLive);
+
+        assert.equal(configValue, "read");
+        assert.include(remotes.stdout, "origin\t/remote (fetch)");
+        assert.deepEqual([...attempts.values()], [2, 2]);
+      }),
+    );
+
+    it.effect("runs a failing hook once even when it prints Git's config-load failure", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        yield* initRepoWithCommit(cwd);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const hookLog = path.join(cwd, "hook.log");
+        yield* writeTextFile(
+          cwd,
+          ".git/hooks/pre-commit",
+          `#!/bin/sh\necho attempt >> '${hookLog}'\n` +
+            "echo \"fatal: unable to access '.git/config': Permission denied\" >&2\n" +
+            "exit 128\n",
+        );
+        yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
+        yield* writeTextFile(cwd, "other.txt", "other\n");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+
+        yield* driver
+          .commit(cwd, "Add other", "", { stage: { filePaths: ["other.txt"] } })
+          .pipe(Effect.flip, TestClock.withLive);
+
+        assert.equal(yield* fs.readFileString(hookLog), "attempt\n");
       }),
     );
 

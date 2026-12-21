@@ -67,6 +67,7 @@ import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 import { CHECKPOINT_REFS_PREFIX } from "./VcsDriver.ts";
 import {
   gitConfigEnv,
+  gitConfigLoadRetryDelayMs,
   serverGitConfigEnv,
   unsetInheritedRepositoryEnv,
   WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
@@ -124,6 +125,10 @@ export const isAliasOfUpstreamHead = (
 const gitProcesses = Semaphore.makeUnsafe(8);
 const reviewDiffGitProcesses = Semaphore.makeUnsafe(4);
 const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork", {
+  defaultValue: () => false,
+});
+// Set for the commands of an operation that already holds a repository's config lock.
+const HoldsSharedConfigLock = Context.Reference<boolean>("t3/vcs/HoldsSharedConfigLock", {
   defaultValue: () => false,
 });
 const backgroundGitProcesses = Semaphore.makeUnsafe(2);
@@ -1787,7 +1792,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
       const appendTruncationMarker = input.appendTruncationMarker ?? false;
 
-      const runGitCommand = Effect.fn("runGitCommand")(function* () {
+      const runGitCommand = Effect.fn("runGitCommand")(function* (attempt: number) {
         // With allowNonZeroExit the caller classifies the failure, so it watches the hook itself.
         const prePush =
           input.pushes && !input.allowNonZeroExit ? watchPrePushHook(input.progress) : null;
@@ -1946,6 +1951,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
 
+        const retryDelayMs = gitConfigLoadRetryDelayMs(attempt, exitCode, stdout.text, stderr.text);
+        if (retryDelayMs !== null) return retryDelayMs;
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;
           const reason = detail === null ? classifyGitFailure(stderr.text) : "push_hook_failed";
@@ -1968,7 +1975,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         } satisfies GitVcsDriver.ExecuteGitResult;
       });
 
-      const execution = runGitCommand().pipe(Effect.scoped);
+      const execution = Effect.gen(function* () {
+        for (let attempt = 0; ; attempt += 1) {
+          const result = yield* runGitCommand(attempt).pipe(Effect.scoped);
+          if (typeof result !== "number") return result;
+          yield* Effect.sleep(result);
+        }
+      });
       if (timeoutMs === null) {
         return yield* execution;
       }
@@ -2005,7 +2018,50 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
   };
-  const withSharedConfigLock = makeRepositoryLock();
+  // A Git process that reads .git/config while another replaces it dies, or on Windows can read
+  // none of it and answer as if nothing were configured. Writers queue at `writer`, so readers
+  // arriving behind one wait for it instead of starving it.
+  const sharedConfigLocks = new Map<
+    string,
+    { readonly writer: Semaphore.Semaphore; readonly readers: Semaphore.Semaphore }
+  >();
+  const sharedConfigLock = (gitCommonDir: string) => {
+    let lock = sharedConfigLocks.get(gitCommonDir);
+    if (lock === undefined) {
+      lock = {
+        writer: Semaphore.makeUnsafe(1),
+        readers: Semaphore.makeUnsafe(Number.MAX_SAFE_INTEGER),
+      };
+      sharedConfigLocks.set(gitCommonDir, lock);
+    }
+    return lock;
+  };
+  const withSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+    resolveRepositoryPaths(cwd).pipe(
+      Effect.orElseSucceed(() => null),
+      Effect.flatMap((repositoryPaths) => {
+        if (repositoryPaths === null) return effect;
+        const lock = sharedConfigLock(repositoryPaths.gitCommonDir);
+        return lock.writer.withPermit(
+          lock.readers.withPermits(Number.MAX_SAFE_INTEGER)(
+            Effect.provideService(effect, HoldsSharedConfigLock, true),
+          ),
+        );
+      }),
+    );
+  // Only where the repository is already known: resolving it would cost every command a second
+  // Git process. A command in a folder not seen yet relies on the config-load retry.
+  const withSharedConfigReadLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+    Cache.getSuccess(repositoryPathsCache, normalizeRepositoryPathsCacheKey(cwd)).pipe(
+      Effect.flatMap((cached) => {
+        const repositoryPaths = Option.getOrNull(cached);
+        if (repositoryPaths === null) return effect;
+        const lock = sharedConfigLock(repositoryPaths.gitCommonDir);
+        return lock.writer
+          .withPermit(Effect.void)
+          .pipe(Effect.andThen(lock.readers.withPermit(effect)));
+      }),
+    );
   // Concurrent creations for one branch would both pass Git's check that no worktree has it,
   // and would pick the same folder, which the loser's failed checkout then deletes.
   const worktreeCreationLocks = yield* KeyedLock.make<string>();
@@ -2014,8 +2070,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   // subfolders of one repository) fail with "Cannot fast-forward to multiple branches".
   const withPullLock = makeRepositoryLock();
 
-  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) =>
-    executeRaw(input).pipe(
+  const execute: GitVcsDriver.GitVcsDriver["Service"]["execute"] = (input) => {
+    const longRunning =
+      input.timeoutMs === null || (input.timeoutMs ?? DEFAULT_TIMEOUT_MS) > DEFAULT_TIMEOUT_MS;
+    return executeRaw(input).pipe(
       withMetrics({
         counter: gitCommandsTotal,
         timer: gitCommandDuration,
@@ -2024,7 +2082,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         },
       }),
       (execution) =>
-        input.timeoutMs === null || (input.timeoutMs ?? DEFAULT_TIMEOUT_MS) > DEFAULT_TIMEOUT_MS
+        longRunning
           ? execution
           : Effect.gen(function* () {
               if (yield* GitVcsDriver.BackgroundGitWork) {
@@ -2044,10 +2102,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           "git.args_count": input.args.length,
         },
       }),
-      // Outside the process permit: resolving the repository may itself need one.
+      // Outside the process permit: resolving the repository may itself need one, and a reader
+      // waiting for a writer must not hold the slot that writer needs. A fetch or push would keep
+      // writers waiting for minutes, so those rely on the config-load retry alone.
       (execution) =>
-        input.writesSharedConfig ? withSharedConfigLock(input.cwd, execution) : execution,
+        Effect.gen(function* () {
+          if (yield* HoldsSharedConfigLock) return yield* execution;
+          if (input.writesSharedConfig) return yield* withSharedConfigLock(input.cwd, execution);
+          return yield* longRunning ? execution : withSharedConfigReadLock(input.cwd, execution);
+        }),
     );
+  };
 
   const checkoutCache = yield* makeWorktreeCheckoutCache({
     cacheDir: worktreeCheckoutCacheDir,

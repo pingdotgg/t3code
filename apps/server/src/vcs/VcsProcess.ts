@@ -280,6 +280,29 @@ const isTransientGitExit = (stderr: string) =>
   /unable to create [^\n]*\.lock['"]?: file exists/i.test(stderr) ||
   /(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory/i.test(stderr);
 
+// A Git process that cannot open .git/config while another one renames a replacement into place
+// (a sharing violation on Windows) dies with 128 before it does anything. Only that exact output is
+// repeated: a hook can print the same lines, but its command then has an exit status of its own.
+const GIT_CONFIG_LOAD_FAILURE_LINE =
+  /^(?:(?:warning|fatal): unable to access '[^'\r\n]*[/\\]config': .+|fatal: unable to read config file '[^'\r\n]*[/\\]config': .+|fatal: unknown error occurred while reading the configuration files)$/i;
+const GIT_CONFIG_LOAD_RETRY_DELAYS_MS = [20, 40, 80, 160, 200];
+
+/** The delay before running a Git command again, or null when it must not run again. */
+export const gitConfigLoadRetryDelayMs = (
+  attempt: number,
+  exitCode: number | null,
+  stdout: string,
+  stderr: string,
+): number | null => {
+  const delayMs = GIT_CONFIG_LOAD_RETRY_DELAYS_MS[attempt];
+  if (delayMs === undefined || exitCode !== 128 || stdout.length > 0) return null;
+  const lines = stderr.split(/\r?\n/).filter((line) => line.length > 0);
+  const diedReadingConfig =
+    lines.at(-1)?.startsWith("fatal: ") === true &&
+    lines.every((line) => GIT_CONFIG_LOAD_FAILURE_LINE.test(line));
+  return diedReadingConfig ? delayMs : null;
+};
+
 // On macOS, Git's fsync uses F_FULLFSYNC; writeout-only still uses fsync(2).
 // Network mounts can reject F_FULLFSYNC. Ref writes omit errno, so retry their
 // bare write error too; explicit unrelated errors remain failures.
@@ -407,6 +430,12 @@ export const make = Effect.gen(function* () {
     };
 
     let result = yield* spawn(input, baseError);
+    for (let attempt = 0; input.command === "git"; attempt += 1) {
+      const delayMs = gitConfigLoadRetryDelayMs(attempt, result.code, result.stdout, result.stderr);
+      if (delayMs === null) break;
+      yield* Effect.sleep(delayMs);
+      result = yield* spawn(input, baseError);
+    }
 
     if (
       hostPlatform === "darwin" &&
