@@ -16,8 +16,6 @@ import { extractedTextPath, hasVersionedText } from "../attachmentPaths.ts";
 import { attachmentFileExtension, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
 
-const extensions = new Set(["docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "epub", "ipynb"]);
-
 class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("DocumentTextError", {
   operation: Schema.Literal("extract"),
   path: Schema.String,
@@ -31,8 +29,7 @@ class DocumentTextError extends Schema.TaggedError<DocumentTextError>()("Documen
 
 export const resolveExtractedTextPath = Effect.fn("DocumentText.resolveExtractedTextPath")(
   function* (path: string) {
-    const extension = path.split(".").at(-1)?.toLowerCase();
-    if (!extension || !extensions.has(extension)) return;
+    if (!hasVersionedText(attachmentFileExtension(path))) return;
     const fs = yield* FileSystem.FileSystem;
     const sidecar = extractedTextPath(path);
     return yield* fs.exists(sidecar).pipe(
@@ -145,8 +142,7 @@ const make = Effect.gen(function* () {
   const extracting = yield* Cache.make({ capacity: Infinity, timeToLive: 0, lookup: extract });
   const ensure = Effect.fn("DocumentText.ensure")(
     function* (path: string) {
-      const extension = path.split(".").at(-1)?.toLowerCase();
-      if (!extension || !extensions.has(extension)) return;
+      if (!hasVersionedText(attachmentFileExtension(path))) return;
       const sidecar = extractedTextPath(path);
       if (yield* fs.exists(sidecar)) return sidecar;
       return yield* Cache.get(extracting, path);
