@@ -77,15 +77,23 @@ export const DeferringFailedCheck = Context.Reference<boolean>("t3/provider/Defe
   defaultValue: () => false,
 });
 
+type UsageAuth = Pick<ServerProvider["auth"], "email" | "workspaceId" | "label">;
+
+function usageIdentityChanged(previous: UsageAuth, next: UsageAuth): boolean {
+  // Earlier quota cannot be attributed to a newly identified workspace, even for the same email.
+  return (
+    (next.workspaceId !== undefined && next.workspaceId !== previous.workspaceId) ||
+    (next.email !== undefined &&
+      previous.email !== undefined &&
+      next.email.toLowerCase() !== previous.email.toLowerCase())
+  );
+}
+
 type UsageLimitsProbeResult =
   | ServerProvider["usageLimits"]
   | {
       readonly usageLimits: ServerProvider["usageLimits"];
-      readonly auth?: {
-        readonly email?: string | undefined;
-        readonly workspaceId?: string | undefined;
-        readonly label?: string | undefined;
-      };
+      readonly auth?: UsageAuth;
     };
 
 function unpackUsageLimitsProbe(result: UsageLimitsProbeResult) {
@@ -348,13 +356,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           const nextGeneration = input.enrichSnapshot
             ? state.enrichmentGeneration + 1
             : state.enrichmentGeneration;
-          // Failed reads retain limits only for the same account and original workspace.
           const previous = state.snapshot.auth;
-          const differs = (a: string | undefined, b: string | undefined) =>
-            a !== undefined && b !== undefined && a !== b;
-          const switchedAccount =
-            differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
-            differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
+          const switchedAccount = usageIdentityChanged(previous, probedSnapshot.auth);
           const usageLimits = switchedAccount
             ? probedSnapshot.usageLimits
             : probedSnapshot.usageLimits === undefined &&
@@ -523,16 +526,9 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
       if (!state.snapshot.enabled || state.snapshot.auth.status === "unauthenticated") {
         return [null, state] as const;
       }
-      const differs = (a: string | undefined, b: string | undefined) =>
-        a !== undefined && b !== undefined && a !== b;
-      const concurrentSwitch =
-        differs(state.snapshot.auth.email?.toLowerCase(), before.auth.email?.toLowerCase()) ||
-        differs(state.snapshot.auth.workspaceId, before.auth.workspaceId);
-      if (concurrentSwitch) return [null, state] as const;
+      if (usageIdentityChanged(before.auth, state.snapshot.auth)) return [null, state] as const;
       const probedSwitched =
-        probedAuth !== undefined &&
-        (differs(probedAuth.email?.toLowerCase(), state.snapshot.auth.email?.toLowerCase()) ||
-          differs(probedAuth.workspaceId, state.snapshot.auth.workspaceId));
+        probedAuth !== undefined && usageIdentityChanged(state.snapshot.auth, probedAuth);
       const usageLimits = probedSwitched
         ? probed
         : resolveUsageLimitsAfterProbe({

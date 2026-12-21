@@ -643,28 +643,36 @@ describe("makeManagedServerProvider", () => {
   it.effect("applies runtime usage updates onto the published snapshot", () =>
     Effect.scoped(
       Effect.gen(function* () {
+        const auth = { status: "authenticated", email: "a@example.com" } as const;
+        const probe = yield* Ref.make<ServerProvider>({
+          ...refreshedSnapshot,
+          auth,
+          usageLimits: {
+            checkedAt: "2026-04-10T00:00:01.000Z",
+            windows: [
+              { id: "five_hour", kind: "session", label: "Session", usedPercent: 10 },
+              {
+                id: "seven_day",
+                kind: "weekly",
+                label: "Weekly",
+                usedPercent: 20,
+                resetsAt: "2026-04-17T00:00:00.000Z",
+              },
+            ],
+          },
+        });
+        const usageProbeStarted = yield* Deferred.make<void>();
+        const finishUsageProbe = yield* Deferred.make<ServerProvider["usageLimits"]>();
         const provider = yield* makeManagedServerProvider<TestSettings>({
           resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
           getSettings: Effect.succeed({ enabled: true }),
           streamSettings: Stream.empty,
           haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
           initialSnapshot: () => Effect.succeed(initialSnapshot),
-          checkProvider: Effect.succeed({
-            ...refreshedSnapshot,
-            usageLimits: {
-              checkedAt: "2026-04-10T00:00:01.000Z",
-              windows: [
-                { id: "five_hour", kind: "session", label: "Session", usedPercent: 10 },
-                {
-                  id: "seven_day",
-                  kind: "weekly",
-                  label: "Weekly",
-                  usedPercent: 20,
-                  resetsAt: "2026-04-17T00:00:00.000Z",
-                },
-              ],
-            },
-          } satisfies ServerProvider),
+          checkProvider: Ref.get(probe),
+          checkUsageLimits: Deferred.succeed(usageProbeStarted, undefined).pipe(
+            Effect.andThen(Deferred.await(finishUsageProbe)),
+          ),
           refreshInterval: "1 hour",
         });
         yield* Stream.take(provider.streamChanges, 1).pipe(Stream.runDrain);
@@ -702,6 +710,29 @@ describe("makeManagedServerProvider", () => {
           ],
         });
         assert.deepStrictEqual(yield* provider.getSnapshot, update);
+
+        const inFlightUsageRefresh = yield* provider.refreshUsage!().pipe(Effect.forkChild);
+        yield* Deferred.await(usageProbeStarted);
+        const failedLimits = {
+          checkedAt: "2026-04-10T00:06:00.000Z",
+          windows: [],
+          unavailable: { reason: "probeFailed" },
+        } as const;
+        const identifiedSnapshot = {
+          ...refreshedSnapshotSecond,
+          auth: { ...auth, workspaceId: "workspace-b" },
+          usageLimits: failedLimits,
+        };
+        yield* Ref.set(probe, identifiedSnapshot);
+        yield* provider.refresh;
+        assert.deepStrictEqual(yield* provider.getSnapshot, identifiedSnapshot);
+
+        yield* Deferred.succeed(finishUsageProbe, {
+          checkedAt: "2026-04-10T00:07:00.000Z",
+          windows: [{ id: "five_hour", kind: "session", label: "Session", usedPercent: 50 }],
+        });
+        yield* Fiber.join(inFlightUsageRefresh);
+        assert.deepStrictEqual(yield* provider.getSnapshot, identifiedSnapshot);
       }),
     ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
@@ -722,14 +753,27 @@ describe("makeManagedServerProvider", () => {
             windows: [],
             unavailable: { reason: "probeFailed" as const },
           };
+          const identifiedLimits = { ...updatedLimits, checkedAt: "2026-04-10T00:07:00.000Z" };
+          const laterFailure = { ...switchedFailure, checkedAt: "2026-04-10T00:08:00.000Z" };
           const probeResults = yield* Ref.make<
             ReadonlyArray<{
               readonly usageLimits: ServerProvider["usageLimits"];
-              readonly auth: { readonly email: string; readonly label?: string };
+              readonly auth?: Pick<ServerProvider["auth"], "email" | "label" | "workspaceId">;
             }>
           >([
             { usageLimits: updatedLimits, auth: { email: "a@example.com", label: "Pro" } },
-            { usageLimits: switchedFailure, auth: { email: "b@example.com" } },
+            {
+              usageLimits: switchedFailure,
+              auth: { email: "a@example.com", workspaceId: "workspace-b" },
+            },
+            { usageLimits: identifiedLimits, auth: { workspaceId: "workspace-b" } },
+            { usageLimits: laterFailure, auth: { workspaceId: "workspace-b" } },
+            { usageLimits: laterFailure },
+            {
+              usageLimits: laterFailure,
+              auth: { email: "a@example.com", workspaceId: "workspace-a" },
+            },
+            { usageLimits: laterFailure, auth: { email: "b@example.com" } },
           ]);
           const staleEnrichment = yield* Deferred.make<() => Effect.Effect<void>>();
           const provider = yield* makeManagedServerProvider<TestSettings>({
@@ -764,11 +808,35 @@ describe("makeManagedServerProvider", () => {
           assert.deepStrictEqual(sameAccount.usageLimits, updatedLimits);
           assert.strictEqual(sameAccount.auth.label, "Pro");
           yield* provider.refreshUsage!();
+          const identified = yield* provider.getSnapshot;
+          assert.deepStrictEqual(identified.usageLimits, switchedFailure);
+          assert.deepStrictEqual(identified.auth, {
+            status: "authenticated",
+            email: "a@example.com",
+            workspaceId: "workspace-b",
+          });
+          yield* (yield* Deferred.await(staleEnrichment))();
+          assert.deepStrictEqual(yield* provider.getSnapshot, identified);
+
+          for (const step of [
+            "fresh read",
+            "same workspace failure",
+            "missing workspace failure",
+          ]) {
+            yield* provider.refreshUsage!();
+            const snapshot = yield* provider.getSnapshot;
+            assert.deepStrictEqual(snapshot.auth, identified.auth, step);
+            assert.deepStrictEqual(snapshot.usageLimits, identifiedLimits, step);
+          }
+          yield* provider.refreshUsage!();
+          const otherWorkspace = yield* provider.getSnapshot;
+          assert.strictEqual(otherWorkspace.auth.workspaceId, "workspace-a");
+          assert.deepStrictEqual(otherWorkspace.usageLimits, laterFailure);
+
+          yield* provider.refreshUsage!();
           const switched = yield* provider.getSnapshot;
           assert.strictEqual(switched.auth.email, "b@example.com");
-          assert.deepStrictEqual(switched.usageLimits, switchedFailure);
-          yield* (yield* Deferred.await(staleEnrichment))();
-          assert.strictEqual((yield* provider.getSnapshot).auth.email, "b@example.com");
+          assert.deepStrictEqual(switched.usageLimits, laterFailure);
         }),
       ).pipe(Effect.provide(layerAlwaysRunTest)),
   );
