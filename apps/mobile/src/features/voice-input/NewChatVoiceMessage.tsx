@@ -35,7 +35,7 @@ export function NewChatVoiceMessage(props: {
         ) : null}
       </View>
       <View className="flex-row justify-end">
-        <VoiceItemStatus item={item} />
+        <VoiceItemStatus compact item={item} />
       </View>
       {settled ? null : (
         <Text

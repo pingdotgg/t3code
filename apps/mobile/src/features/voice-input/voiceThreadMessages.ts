@@ -131,13 +131,16 @@ export function voiceItemLabel(item: VoiceOutboxItem, resolve: MessageResolver =
 }
 
 export type VoiceProgressDisplay = {
-  /** Null while nothing can be measured: the view shows a spinner instead of a bar. */
+  /**
+   * Where the one bar stands on the whole way, upload then transcription; null once the
+   * recording settled. A step it cannot measure holds the bar where that step starts.
+   */
   readonly fraction: number | null;
-  /** "42%", in a column of its own so the label beside it never moves. */
+  /** "42%" of the step that runs, for screen readers and while nothing else is measured. */
   readonly percent: string | null;
-  /** "8 s left", likewise in its own column. */
+  /** "8 s left" while the transcription estimate runs. */
   readonly remaining: string | null;
-  /** Why nothing moves, in place of the numbers. */
+  /** Why nothing moves, said in place of the phase. */
   readonly notice: string | null;
 };
 
@@ -148,24 +151,36 @@ const NO_PROGRESS: VoiceProgressDisplay = {
   notice: null,
 };
 
+/** The upload's part of the bar; cloud uploads take a moment, transcription the rest. */
+const UPLOAD_SHARE = 0.2;
+
+/** Where the bar starts for a step before that step reports anything. */
+function stepStart(item: VoiceOutboxItem): number {
+  if (item.phase === "uploading") return 0;
+  return item.remoteStatus === "sending" ? 1 : UPLOAD_SHARE;
+}
+
 /**
- * The bar belongs to the phase it measures: an upload's bytes, or the transcription estimate.
- * A report from another phase (the poll lags a step behind) shows nothing rather than a wrong bar.
+ * Each report fills the share of the bar that belongs to the step it measures: the upload's
+ * bytes, or the transcription estimate. A report from another step (the poll lags a step behind)
+ * leaves the bar at the start of the current one; the view never moves it backwards.
  */
 export function voiceProgressDisplay(
   item: VoiceOutboxItem,
   progress: VoiceItemProgress | null,
   resolve: MessageResolver = m,
 ): VoiceProgressDisplay {
-  if (!progress || !isInFlight(item)) return NO_PROGRESS;
+  if (!isInFlight(item)) return NO_PROGRESS;
+  const held = { ...NO_PROGRESS, fraction: stepStart(item) };
+  if (!progress) return held;
   // The recording is safe either way; this only says why nothing moves.
   if (progress.stage === "unreachable") {
-    return { ...NO_PROGRESS, notice: resolve(msg("No connection, trying again")) };
+    return { ...held, notice: resolve(msg("No connection, trying again")) };
   }
   if (progress.stage === "delivery-retry") {
     const seconds = progress.retryInSeconds;
     return {
-      ...NO_PROGRESS,
+      ...held,
       notice:
         seconds <= 0
           ? resolve(msg("Chat not reachable, trying again"))
@@ -179,10 +194,10 @@ export function voiceProgressDisplay(
   const percent = resolve(msg`${{ percent: Math.floor(progress.fraction * 100) }}%`);
   if (progress.stage === "uploading") {
     return item.phase === "uploading"
-      ? { ...NO_PROGRESS, fraction: progress.fraction, percent }
-      : NO_PROGRESS;
+      ? { ...held, fraction: UPLOAD_SHARE * progress.fraction, percent }
+      : held;
   }
-  if (item.phase !== "processing" || item.remoteStatus !== "transcribing") return NO_PROGRESS;
+  if (item.phase !== "processing" || item.remoteStatus !== "transcribing") return held;
   const seconds = progress.remainingSeconds;
   const remaining =
     seconds <= 0
@@ -190,7 +205,12 @@ export function voiceProgressDisplay(
       : seconds < 60
         ? resolve(msg`${{ seconds }} s left`)
         : resolve(msg`${{ minutes: Math.ceil(seconds / 60) }} min left`);
-  return { ...NO_PROGRESS, fraction: progress.fraction, percent, remaining };
+  return {
+    ...held,
+    fraction: UPLOAD_SHARE + (1 - UPLOAD_SHARE) * progress.fraction,
+    percent,
+    remaining,
+  };
 }
 
 export type ThreadVoiceStatus = "uploading" | "transcribing" | "failed";
