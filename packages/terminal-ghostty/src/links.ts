@@ -785,12 +785,12 @@ function* spacedFolderCandidates(line: string, separatedLine: string, folder: st
   }
 }
 
-// In "build my dir/a.ts:3", the first word might be a build label. Try the
-// spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
-// lookups even if a process prints a whole sentence before the path.
-function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
-  if ((match.inner?.length ?? 1) !== 1 || ROOT.test(match.text)) return;
-  const from = (offset: number, inner?: TerminalLinkMatch): TerminalLinkMatch => ({
+function tailOf(
+  match: TerminalLinkMatch,
+  offset: number,
+  inner: TerminalLinkMatch[] = [],
+): TerminalLinkMatch {
+  return {
     kind: match.kind,
     start: match.start + offset,
     end: match.end,
@@ -798,8 +798,34 @@ function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
     ...(match.fallback
       ? { fallback: { ...match.fallback, text: match.fallback.text.slice(offset) } }
       : {}),
-    ...(inner ? { inner: [inner] } : {}),
-  });
+    ...(inner.length > 0 ? { inner } : {}),
+  };
+}
+
+// Only the filesystem can tell a message from a folder in "f/0 is not defined at my dir/a.jq,
+// line 3", so the text after each " at " stands in when the whole is not a file. Bounded like
+// the lookups below.
+function addAtAlternatives(match: TerminalLinkMatch) {
+  if (ROOT.test(match.text)) return;
+  let outside = match.inner ?? [];
+  let tail: TerminalLinkMatch | undefined;
+  const offsets = Array.from(match.text.matchAll(/ at (?=\S)/gu), (at) => at.index + 4);
+  for (const offset of offsets.slice(-3).toReversed()) {
+    const start = match.start + offset;
+    const inside = outside.filter((inner) => inner.start >= start);
+    outside = outside.filter((inner) => inner.start < start);
+    tail = tailOf(match, offset, tail ? [...inside, tail] : inside);
+  }
+  if (tail) match.inner = [...outside, tail];
+}
+
+// In "build my dir/a.ts:3", the first word might be a build label. Try the
+// spaced folder before falling back to "dir/a.ts:3". Bound the extra metadata
+// lookups even if a process prints a whole sentence before the path.
+function addSpacedAlternatives(match: TerminalLinkMatch, name: string) {
+  if ((match.inner?.length ?? 1) !== 1 || ROOT.test(match.text)) return;
+  const from = (offset: number, inner?: TerminalLinkMatch) =>
+    tailOf(match, offset, inner ? [inner] : []);
   // A name no ordinary matcher links, as `file.lua:3`, still stands in for `my file.lua:3`.
   let tail = match.inner?.[0] ?? from(name.lastIndexOf(" ") + 1);
   if (tail.end !== match.end || ROOT.test(tail.text)) return;
@@ -974,7 +1000,10 @@ function extractUnframedLinks(
   }
   if (spaced) {
     const match = delimitedMatches.find((candidate) => candidate.start === spaced.index);
-    if (match) addSpacedAlternatives(match, spaced.name);
+    if (match) {
+      if (line.startsWith(", line ", match.end)) addAtAlternatives(match);
+      addSpacedAlternatives(match, spaced.name);
+    }
   }
   return [...promptMatches, ...urlMatches, ...delimitedMatches, ...unquotedMatches]
     .filter(

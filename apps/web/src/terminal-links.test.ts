@@ -2680,6 +2680,34 @@ describe("extractTerminalLinks", () => {
     });
   });
 
+  it("offers the path after at when a message could be its folder", () => {
+    expect(
+      extractTerminalLinks("jq: error: f/0 is not defined at my dir/a.jq, line 3:"),
+    ).toMatchObject([
+      {
+        text: "f/0 is not defined at my dir/a.jq:3",
+        start: 11,
+        end: 44,
+        inner: [
+          { text: "f/0" },
+          { text: "my dir/a.jq:3", start: 33, end: 44, inner: [{ text: "dir/a.jq:3" }] },
+        ],
+      },
+    ]);
+    expect(
+      extractTerminalLinks("jq: error: f/0 is not defined at w/my dir/m.jq, line 3:")[0]
+        ?.inner?.[1],
+    ).toMatchObject({
+      text: "w/my dir/m.jq:3",
+      start: 33,
+      inner: [{ text: "w/my" }, { text: "dir/m.jq:3" }],
+    });
+    expect(extractTerminalLinks("note: src/my at work dir/a.jq, line 3:")[0]?.inner).toMatchObject([
+      { text: "src/my" },
+      { text: "work dir/a.jq:3", start: 16 },
+    ]);
+  });
+
   it.each([
     "src/work in progress/a.jq",
     "my at work dir/a.jq",
