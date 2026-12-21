@@ -65,6 +65,9 @@ export const readConfig = Effect.gen(function* () {
 
 const decodeSecretReference = Schema.decodeUnknownOption(SecretReference);
 
+export const UNREADABLE_CREDENTIALS =
+  "Could not resolve the scheduler credentials. Check Settings → Secrets.";
+
 export const connectionOptions = Effect.gen(function* () {
   const endpoint = yield* Env.String("T3CODE_TROGON_NATS_URL").pipe(Env.withDefault(""));
   const decoded = decodeEndpoint(endpoint.trim());
@@ -94,10 +97,11 @@ export const connectionOptions = Effect.gen(function* () {
       "Set both T3CODE_TROGON_NATS_CREDS_PROVIDER and T3CODE_TROGON_NATS_CREDS_REF.",
     );
   }
-  const value = yield* requireSettingsSecret(yield* SecretResolver, credentials.value).pipe(
-    Effect.mapError(() =>
-      error("Could not resolve the scheduler credentials. Check Settings → Secrets."),
-    ),
+  const resolver = yield* SecretResolver;
+  const value = yield* requireSettingsSecret(resolver, credentials.value).pipe(
+    // The resolver caches an unreadable value, so a retry would never ask the provider again.
+    Effect.tapError(() => resolver.invalidate([credentials.value])),
+    Effect.mapError(() => error(UNREADABLE_CREDENTIALS)),
   );
   // The NATS parser expects a newline after the last delimiter, which secret providers may trim.
   const bytes = new TextEncoder().encode(value.replaceAll("\r\n", "\n").trimEnd() + "\n");

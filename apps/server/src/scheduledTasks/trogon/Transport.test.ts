@@ -8,12 +8,15 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 
+import { SecretResolver } from "@t3tools/secret-provider-core/server/SecretResolver";
+
 import * as SecretResolverTestkit from "../../secrets/SecretResolver.testkit.ts";
 import {
   acceptsConsumer,
   connectionOptions,
   handleDelivery,
   readConfig,
+  UNREADABLE_CREDENTIALS,
   type Delivery,
 } from "./Transport.ts";
 
@@ -74,6 +77,38 @@ const optionsFor = (env: Record<string, string>) =>
       Layer.merge(ConfigProvider.layer(ConfigProvider.fromEnv({ env })), layerSecrets),
     ),
   );
+
+it.effect("asks the secret provider again after an unreadable credential", () =>
+  Effect.gen(function* () {
+    const invalidated: Array<unknown> = [];
+    const unreadable = Layer.succeed(
+      SecretResolver,
+      SecretResolver.of({
+        read: (references) => Effect.succeed(references.map(() => undefined)),
+        invalidate: (references) => Effect.sync(() => invalidated.push(references)),
+        label: (provider) => Effect.succeed(provider),
+      }),
+    );
+    const failure = yield* connectionOptions.pipe(
+      Effect.provide(
+        Layer.merge(
+          ConfigProvider.layer(ConfigProvider.fromEnv({ env: { ...remote, ...credentials } })),
+          unreadable,
+        ),
+      ),
+      Effect.flip,
+    );
+    assert.strictEqual(failure.message, UNREADABLE_CREDENTIALS);
+    assert.deepEqual(invalidated, [
+      [
+        {
+          provider: credentials.T3CODE_TROGON_NATS_CREDS_PROVIDER,
+          reference: credentials.T3CODE_TROGON_NATS_CREDS_REF,
+        },
+      ],
+    ]);
+  }),
+);
 
 it.effect("requires a named credential and TLS outside loopback", () =>
   Effect.gen(function* () {
