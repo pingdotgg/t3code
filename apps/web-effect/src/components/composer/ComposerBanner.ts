@@ -453,7 +453,9 @@ export const limitRecoveryView = (
 };
 
 /** The recovery deadlines the banner's wording changes at. */
-export const recoveryDeadlines = (model: ComposerView): ReadonlyArray<string> => {
+export const recoveryDeadlines = (
+  model: Pick<ComposerView, "limitRecovery" | "passedRecoveryDeadlines">,
+): ReadonlyArray<string> => {
   const notice = model.limitRecovery;
   if (notice === null) return [];
   const { displayAt } = limitRecoveryView(notice, model.passedRecoveryDeadlines);
