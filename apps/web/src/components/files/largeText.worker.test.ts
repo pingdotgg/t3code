@@ -94,6 +94,24 @@ it("detects a semicolon CSV streamed with quotes and line breaks across chunks",
   }
 });
 
+it("honors a sep=; directive after leading blank lines in a streamed CSV", async () => {
+  const encoder = new TextEncoder();
+  const body = new ReadableStream({
+    start(controller) {
+      for (const part of ["\uFEFF\r\n", "\nsep=;\na,b,c\n1,2,3\n"])
+        controller.enqueue(encoder.encode(part));
+      controller.close();
+    },
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    const page = await openWorker({ src: "/sep.csv", delimiter: "," });
+    expect(await page(0)).toEqual([["sep=", ""], ["a,b,c"], ["1,2,3"]]);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("indexes UTF-16 CSV rows across split code units and checks the original download size", async () => {
   const text = "\uFEFF\uFEFFname,value\n" + "中文,内容\n".repeat(80);
   const utf16 = new Uint8Array(text.length * 2);

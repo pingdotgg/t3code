@@ -24,6 +24,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 
 import * as IssueService from "../issue/IssueService.ts";
 import * as ProjectService from "../project/ProjectService.ts";
@@ -366,6 +367,32 @@ export const unavailable = WorkflowForge.of({
     act: missing("Pull requests"),
   },
 });
+
+/** Runs a call with the server's plain numbers, whatever the engine fiber it is made from reads. */
+export const plain =
+  <Args extends ReadonlyArray<unknown>, A, E>(call: (...args: Args) => Effect.Effect<A, E>) =>
+  (...args: Args) =>
+    call(...args).pipe(Effect.provideService(SqlClient.SafeIntegers, false));
+
+/** The forge for the engine and the bodies it runs: the engine reads its own tables as BigInts. */
+export const plainForge = (trackers: WorkflowForge["Service"]) =>
+  WorkflowForge.of({
+    issues: {
+      list: plain(trackers.issues.list),
+      listPage: plain(trackers.issues.listPage),
+      read: plain(trackers.issues.read),
+      comment: plain(trackers.issues.comment),
+      setState: plain(trackers.issues.setState),
+      create: plain(trackers.issues.create),
+    },
+    pullRequests: {
+      list: plain(trackers.pullRequests.list),
+      listPage: plain(trackers.pullRequests.listPage),
+      read: plain(trackers.pullRequests.read),
+      comment: plain(trackers.pullRequests.comment),
+      act: plain(trackers.pullRequests.act),
+    },
+  });
 
 export const layer = Layer.effect(
   WorkflowForge,

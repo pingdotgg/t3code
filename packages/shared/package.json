@@ -642,6 +642,10 @@
       "types": "./src/markdownChunks.ts",
       "import": "./src/markdownChunks.ts"
     },
+    "./markdownStreamBlocks": {
+      "types": "./src/markdownStreamBlocks.ts",
+      "import": "./src/markdownStreamBlocks.ts"
+    },
     "./markdownHast": {
       "types": "./src/markdownHast.ts",
       "import": "./src/markdownHast.ts"
@@ -733,6 +737,10 @@
     "./cloneUrl": {
       "types": "./src/cloneUrl.ts",
       "import": "./src/cloneUrl.ts"
+    },
+    "./m4a": {
+      "types": "./src/m4a.ts",
+      "import": "./src/m4a.ts"
     },
     "./speech": {
       "types": "./src/speech.ts",

@@ -1,3 +1,4 @@
+import { projectEntryPath } from "@t3tools/client-runtime/project-entry-path";
 import { useAtomValue } from "@effect/atom-react";
 import { ProjectReadFileError, type AssetResource, type ScopedThreadRef } from "@t3tools/contracts";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
@@ -134,9 +135,8 @@ export function ThreadFileScreen() {
   const canUseInspector = useCanUseSplitInspector();
   const split = useOptionalSplitView();
   const title = fileBasename(params.path);
-  const parent = params.path.includes("/")
-    ? params.path.slice(0, params.path.lastIndexOf("/"))
-    : "";
+  const entryPath = projectEntryPath(params.path);
+  const parent = entryPath.includes("/") ? entryPath.slice(0, entryPath.lastIndexOf("/")) : "";
   const subtitle = isAbsolutePath(params.path)
     ? parent
     : [projectName, parent].filter(Boolean).join(" · ");
