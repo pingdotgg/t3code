@@ -120,10 +120,11 @@ const VALGRIND_FRAME_LOCATION_PATTERN = new RegExp(
   String.raw`^==\d+== +(?:at|by) 0x[\dA-F]+: .+ \((?! )((?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+)\)$`,
   "du",
 );
-// rustc points at a Rust source as given after an arrow, e.g. ` --> src/main.rs:2:18`.
+// rustc points at a Rust source as given after an arrow, e.g. ` --> src/main.rs:2:18`, and Ruff
+// at a Python one the same way, e.g. ` --> my dir/a.py:1:8`.
 // The path runs to the line and column that end the row, spaces included.
 const RUSTC_LOCATION_PATTERN = new RegExp(
-  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+$`,
+  String.raw`(?<=^ *--> )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.(?:rs|pyi?):\d+:\d+$`,
   "u",
 );
 // Crystal names each stack frame's source after `from` and before the method, e.g.
@@ -132,10 +133,11 @@ const CRYSTAL_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ +from )(?! )(?:${BARE_CHAR}|[ /])+\.cr:\d+:\d+(?= in ')`,
   "u",
 );
-// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`.
+// A Rust panic names its source as compiled: `thread 'main' (123) panicked at my crate/src/lib.rs:6:9:`,
+// or before Rust 1.73 after the message: `thread 'main' panicked at 'boom', my crate/src/main.rs:2:5`.
 // Only a path with a space is read here; any other keeps its usual link.
 const RUST_PANIC_LOCATION_PATTERN = new RegExp(
-  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):$`,
+  String.raw`^thread '[^']*'(?: \(\d+\))? panicked at (?:'.*', )?(?=\S+ )((?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.rs:\d+:\d+):?$`,
   "du",
 );
 // Vitest names an error frame's source relative to its root, after the function if any, e.g.
@@ -275,6 +277,12 @@ const UBSAN_LOCATION_PATTERN = new RegExp(
   String.raw`^(?!\s)(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+:\d+(?=: runtime error: )`,
   "u",
 );
+// A sanitizer's summary names the source as compiled after the bug type and before the function,
+// e.g. `SUMMARY: AddressSanitizer: heap-use-after-free my dir/a.c:5 in main`.
+const SANITIZER_SUMMARY_LOCATION_PATTERN = new RegExp(
+  String.raw`(?<=^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: [\w-]+ )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?(?= in(?: |$))`,
+  "u",
+);
 // RSpec lists each failed example to rerun with its spec as given, e.g. `rspec ./spec/my dir/a_spec.rb:2 # A eq`.
 // The path runs to the line, spaces included.
 const RSPEC_RERUN_LOCATION_PATTERN = new RegExp(
@@ -321,7 +329,7 @@ const GIT_CONFIG_FILE_PATTERN = new RegExp(
 );
 // macOS `assert`, Swift runtime errors and gdb breakpoints name the source as compiled, e.g. `..., file main.c, line 12.`.
 // The path runs to the comma, spaces included.
-const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
+const RUNTIME_ERROR_FILE = String.raw`(?<=[,:] file )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*`;
 const MACOS_ASSERT_LOCATION = String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+\.)`;
 // Swift's ends at the line number, which a row cut off by the viewport may not show whole.
 const SWIFT_ERROR_FILE_PATTERN = new RegExp(String.raw`${RUNTIME_ERROR_FILE}(?=, line \d+$)`, "u");
@@ -373,6 +381,10 @@ const RUBOCOP_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+:\d+:\d+(?=: [CRIWEF]: (?:\[\w+\] )?[A-Z]\w*(?:\/\w+)+: )`,
   "u",
 );
+// pylint does not quote them either, with its message id after the position, e.g.
+// `my dir/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)`.
+const PYLINT_SPACED_LOCATION_PATTERN =
+  /^(?:[A-Za-z]:(?=[\\/]))?(?=[^:]* )(?!\s)[^:"`<>]+\.py:\d+:\d+(?=: [CRWEFI]\d{4}: )/u;
 // tsc (pretty and plain) and pyright print unquoted paths with spaces in `path:line:col - error` rows, and
 // so do the C#, F#, VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal
 // logger indents.
@@ -381,6 +393,11 @@ const TSC_SPACED_LOCATION_PATTERN =
 // webpack and Rspack leave a spaced module path unquoted: `ERROR in ./my dir/a.js 5:0-30`.
 const WEBPACK_SPACED_MODULE_PATTERN =
   /^(?:ERROR|WARNING) in ((?=\S*[\\/])(?:[A-Za-z]:)?[^\s:"`<>]+(?: +[^\s:"`<>]+)+?)(?= \d+:\d+(?:-\d+(?::\d+)?)?\s*$)/du;
+// Node heads an uncaught error with the script and line alone on the row, unquoted, e.g.
+// `/w/my dir/a.js:1`. The space must sit in a folder name, and no later word may start another path
+// or quote one.
+const NODE_ERROR_HEADER_PATTERN =
+  /^\/(?=[^: ]* [^:]*\/)(?![^:]* \/)[^:'"`<>\r\n]*\.[cm]?[jt]sx?:\d+$/u;
 // Its error summary names the file as `Found 1 error in a b.ts:3`, or `  2  a b.ts:3` in a table.
 const TSC_SUMMARY_LOCATION_PATTERN =
   /(?<=^Found 1 error in |^Found \d+ errors in the same file, starting at: |^ *\d+  )(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+:\d+$/u;
@@ -1077,6 +1094,9 @@ function extractUnframedLinks(
   const ubsanFile = separatedLine.includes(": runtime error: ")
     ? UBSAN_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const sanitizerFile = separatedLine.startsWith("SUMMARY: ")
+    ? SANITIZER_SUMMARY_LOCATION_PATTERN.exec(separatedLine)
+    : null;
   const rspecFile = separatedLine.startsWith("rspec ")
     ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
     : null;
@@ -1151,9 +1171,14 @@ function extractUnframedLinks(
     (webpackModule ? { 0: line.slice(...webpackModule), index: webpackModule[0] } : null) ??
     (rustPanic ? { 0: line.slice(...rustPanic), index: rustPanic[0] } : null) ??
     (vitestFrame ? { 0: line.slice(...vitestFrame), index: vitestFrame[0] } : null) ??
+    // A header under a spaced terminal folder is already one link through that folder.
+    (continues || (folder && /\s/u.test(folder) && line.startsWith(`${folder}/`))
+      ? null
+      : NODE_ERROR_HEADER_PATTERN.exec(line)) ??
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     RUBOCOP_SPACED_LOCATION_PATTERN.exec(line) ??
+    (line.includes(".py:") ? PYLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
     (line.includes(" Violation: ") ? SWIFTLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
@@ -1163,6 +1188,7 @@ function extractUnframedLinks(
     (m4File?.[0].includes(" ") ? m4File : null) ??
     (swigFile?.[0].includes(" ") ? swigFile : null) ??
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
+    (sanitizerFile?.[0].includes(" ") ? sanitizerFile : null) ??
     (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
@@ -1182,10 +1208,10 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
-  // pdb or webpack path or a Go frame may instead separate a build prefix or other paths, so its bare
-  // paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, pylint, flawfinder, cpplint, Docutils,
+  // pydocstyle, roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl,
+  // groovyc, dash, pdb, webpack or Node path or a Go frame may instead separate a build prefix or other
+  // paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [

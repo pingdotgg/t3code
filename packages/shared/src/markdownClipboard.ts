@@ -970,7 +970,7 @@ const COLLAPSIBLE_WHITESPACE = /[ \t\n\r\f]+/g;
  */
 export function scriptNumber(tagName: string, text: string): string | null {
   const tag = tagName.toLowerCase();
-  if ((tag !== "sup" && tag !== "sub") || !/^[+−-]?\d+$/u.test(text)) return null;
+  if ((tag !== "sup" && tag !== "sub") || !/^\s*[+−-]?\d+\s*$/u.test(text)) return null;
   const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
   return text
     .replace("+", plus)
@@ -1032,7 +1032,9 @@ function collectHtmlCellText(node: Node, parts: string[], preformatted: boolean)
     }
     const scripted = elementScriptNumber(element, element.textContent ?? "");
     if (scripted !== null) {
-      parts.push(scripted);
+      parts.push(
+        preformatted ? preformattedCellText(scripted) : scripted.replaceAll("\u00a0", CELL_NBSP),
+      );
       continue;
     }
     if (element.tagName === "BR") {
