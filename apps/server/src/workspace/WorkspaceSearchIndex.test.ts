@@ -1,3 +1,5 @@
+import * as NodeModule from "node:module";
+
 import {
   FileFinder,
   type FileItem,
@@ -1774,6 +1776,8 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
     for (const directory of directories.filter((directory) => directory !== "late")) {
       yield* fs.makeDirectory(path.join(cwd, directory));
     }
+    // A past mtime makes adding the link change the stamp even on a coarse filesystem clock.
+    yield* fs.utimes(path.join(cwd, "linked"), 0, 0);
     yield* fs.writeFileString(path.join(cwd, "target"), "target\n");
     yield* fs.writeFileString(path.join(cwd, "kept"), "kept\n");
 
@@ -1805,10 +1809,35 @@ it.effect("rereads the folders that changed since the last symlink scan", () =>
       return entries.filter((entry) => entry.kind === "file").map((entry) => entry.path);
     });
 
-    expect(yield* listLinks).toEqual([]);
+    // The index reads folders through node:fs/promises, whose ESM exports follow this object.
+    const fsPromises: { readdir: (target: string, ...rest: Array<never>) => Promise<unknown> } =
+      NodeModule.createRequire(import.meta.url)("node:fs/promises");
+    const readdir = fsPromises.readdir;
+    const readFolders: string[] = [];
+    yield* Effect.acquireRelease(
+      Effect.sync(() => {
+        fsPromises.readdir = (target, ...rest) => {
+          const relative = path.relative(cwd, target);
+          if (!relative.startsWith("..")) readFolders.push(relative.split(path.sep).join("/"));
+          return readdir(target, ...rest);
+        };
+        NodeModule.syncBuiltinESMExports();
+      }),
+      () =>
+        Effect.sync(() => {
+          fsPromises.readdir = readdir;
+          NodeModule.syncBuiltinESMExports();
+        }),
+    );
 
+    expect(yield* listLinks).toEqual([]);
+    expect(readFolders.toSorted()).toEqual(["", "late", "linked", "tree", "tree/sub"]);
+
+    // The first scan's reads are reused: only the changed folder and the unreadable one are read.
+    readFolders.length = 0;
     yield* fs.symlink(path.join(cwd, "target"), path.join(cwd, "linked/link"));
     expect(yield* listLinks).toEqual(["linked/link"]);
+    expect(readFolders.toSorted(), "folders reread after one change").toEqual(["late", "linked"]);
 
     // A link's target changes outside the link's folder, and `late` could not be read before.
     yield* fs.remove(path.join(cwd, "target"));
