@@ -602,9 +602,6 @@ export function createReadAloudController(
     },
     getHighlight: () => highlight,
     getReadingMarkdown: (id: string) => (reading?.id === id ? reading.markdown : undefined),
-    /** The host message `id` is being read for, so renderers find its words as they were made. */
-    getReadingHost: (id: string): ReadAloudHost =>
-      reading?.id === id ? { windowsDrivePaths: reading.words.windowsDrivePaths } : {},
     subscribeHighlight: (listener: () => void) => {
       highlightListeners.add(listener);
       return () => {

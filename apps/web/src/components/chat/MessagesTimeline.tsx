@@ -856,18 +856,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
             const markdown = readableText(messageId);
             if (markdown === null) return;
             const id = `${routeThreadKey}:${messageId}`;
-            const host = { windowsDrivePaths };
-            const from = readAloudSourceAt(id, markdown, node, offset, host);
+            const from = readAloudSourceAt(id, markdown, node, offset);
             void readAloudController
-              .start(
-                id,
-                markdown,
-                readAloudSettings,
-                from ?? undefined,
-                from !== null,
-                undefined,
-                host,
-              )
+              .start(id, markdown, readAloudSettings, from ?? undefined, from !== null, undefined, {
+                windowsDrivePaths,
+              })
               .then(() => toastReadAloudError(id, gt`Could not read aloud`));
           },
         };

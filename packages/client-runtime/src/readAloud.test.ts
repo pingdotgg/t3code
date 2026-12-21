@@ -708,10 +708,8 @@ it("keeps reading for the reply's host when a reading jumps to another place", a
   const markdown = "Intro.\n\nOpen C:\\work\\a.ts:3 now.";
   void controller.toggle("1", markdown, settings, { windowsDrivePaths: false });
   await playing();
-  expect(controller.getReadingHost("1")).toEqual({ windowsDrivePaths: false });
   void controller.jump("1", markdown.indexOf("Open"));
   await playing();
   expect(spoken).toEqual(["Intro.\nOpen C:\\work\\a.ts:3 now.", "Open C:\\work\\a.ts:3 now."]);
   controller.stop();
-  expect(controller.getReadingHost("1")).toEqual({});
 });

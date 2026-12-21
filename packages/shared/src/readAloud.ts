@@ -378,6 +378,16 @@ export function readAloudSpeech(
   skipCodeBlocks: boolean,
   words: ReadAloudWords = {},
 ): ReadAloudSpeech {
+  return speechOf(markdown, skipCodeBlocks, words, true);
+}
+
+/** `prosePaths` says each bare path in prose as a file; without it they are read as written. */
+function speechOf(
+  markdown: string,
+  skipCodeBlocks: boolean,
+  words: ReadAloudWords,
+  prosePaths: boolean,
+): ReadAloudSpeech {
   const speakMath = words.math;
   let text = "";
   const sources: number[] = [];
@@ -548,7 +558,7 @@ export function readAloudSpeech(
       return concat(node.children.map((child) => inline(child, label)));
     }
     if (node.type === "text")
-      return linked || insideAnchor?.(node)
+      return linked || !prosePaths || insideAnchor?.(node)
         ? sayText(located(markdown, node.value, node), false)
         : sayProse(located(markdown, node.value, node));
     if (node.type === "inlineCode") return sayText(located(markdown, node.value, node), true);
@@ -585,9 +595,10 @@ export function readAloudSpeech(
   const footnotes = markdown.includes("[^") ? visibleFootnotes(tree) : undefined;
   const definitions = markdown.includes("]:") ? linkDefinitions(tree) : undefined;
   // Text in a raw `<a>` is a link's label too, though no link node holds it.
-  const insideAnchor = /<a[\s>]/i.test(markdown)
-    ? scanRawHtmlAnchors("html")(tree).insideAnchor
-    : undefined;
+  const insideAnchor =
+    prosePaths && /<a[\s>]/i.test(markdown)
+      ? scanRawHtmlAnchors("html")(tree).insideAnchor
+      : undefined;
   block(tree);
   return { text, sources, blocks, formulas, named, escapes };
 }
@@ -847,13 +858,9 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
   return anchors;
 }
 
-/**
- * How a renderer shows the reply: `math` when it draws formulas rather than their TeX, and its
- * host's `windowsDrivePaths` capability, which the speech was made with.
- */
+/** How a renderer shows the reply: `math` when it draws formulas rather than their TeX. */
 export interface ReadAloudShownOptions {
   readonly math?: boolean;
-  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 /**
@@ -861,7 +868,9 @@ export interface ReadAloudShownOptions {
  * Formulas drawn as math show no words, so their TeX is left out of the match.
  */
 function alignShown(markdown: string, shown: string, options: ReadAloudShownOptions) {
-  const speech = readAloudSpeech(markdown, false, { windowsDrivePaths: options.windowsDrivePaths });
+  // A bare path is matched as written: a renderer shows it whole or as a chip with no words, and
+  // the words said for it, such as "line", would match prose that happens to hold them.
+  const speech = speechOf(markdown, false, {}, false);
   const formulas = options.math ? markdownMathRanges(markdown) : [];
   const spoken = comparedWords(speech.text).map((word) => {
     const sources = speech.sources.slice(word.start, word.end).filter((at) => at !== ADDED);

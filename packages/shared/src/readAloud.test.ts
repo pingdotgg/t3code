@@ -632,11 +632,6 @@ it("reads a drive path in prose as a file only where the host shows it as one", 
   expect(readAloudText(markdown, false, { windowsDrivePaths: false })).toBe(
     "Open C:\\Users\\me\\.t3\\shot.png and C:/work/a.ts:3 too.",
   );
-  // The words a renderer shows are matched to the speech made for the same host.
-  const from = (windowsDrivePaths: boolean) =>
-    readAloudSourceAtShown(markdown, markdown, markdown.indexOf("C:/"), { windowsDrivePaths });
-  expect(from(false)).toBe(markdown.indexOf("C:/"));
-  expect(from(true)).toBe(markdown.indexOf("too"));
 });
 
 it("places a bare path a renderer shows as a chip between the words around it", () => {
@@ -657,4 +652,28 @@ it("places a bare path a renderer shows as a chip between the words around it", 
       markdown.indexOf("for"),
     );
   }
+});
+
+it("matches a bare path to what a renderer shows without taking the prose beside it", () => {
+  const place = (markdown: string, shown: string, word: string) => {
+    const speech = readAloudSpeech(markdown, false);
+    const at = speech.text.indexOf(word);
+    const position = readAloudPosition(speech, at, at + word.length);
+    return position && readAloudShownText(markdown, shown)(position).word;
+  };
+  // A native view that shows the path whole: the same path and words come twice.
+  const twice = "See /tmp/app.ts:42, then /tmp/app.ts:42, then continue here.";
+  expect(readAloudSourceAtShown(twice, twice, twice.indexOf("then"))).toBe(twice.indexOf("then"));
+  expect(place(twice, twice, "then")).toEqual({ start: 20, end: 24 });
+  expect(place(twice, twice, "line")).toEqual({ start: 4, end: 19 });
+  // A native view that shows the chip as an attachment, before prose with the words said for it.
+  const reply = "See /tmp/app.ts:42, then read line 42.";
+  const shown = "See \uFFFC, then read line 42.";
+  expect(readAloudTapAtShown(reply, shown, shown.indexOf("read"))).toEqual({
+    from: reply.indexOf("read"),
+    word: true,
+  });
+  expect(place(reply, shown, "read")).toEqual({ start: 12, end: 16 });
+  // The chip's words land on the chip, with the lone word before it that nothing else places.
+  expect(place(reply, shown, "line")).toEqual({ start: 0, end: 6 });
 });
