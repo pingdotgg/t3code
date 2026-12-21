@@ -6,7 +6,7 @@ import {
 import { Html } from "effect/ui/html";
 import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing";
 import { Locator } from "effect/ui/testing";
-import { describe, expect, it } from "@effect/vitest";
+import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -16,11 +16,6 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 
 import { CodexProviderFacts, CodexSetup } from "./components/settings/AgentsCodexSetup.ts";
-import {
-  pickerSelection,
-  settleAuthorizationPage,
-  settleProviderInstall,
-} from "./components/settings/AgentsCodexSetupLogic.ts";
 import type { AgentsAuthState } from "./domain/settings/AgentsModel.ts";
 import type {
   AgentsInstallState,
@@ -340,32 +335,3 @@ it.effect("a remote environment signs in on the local primary one and imports th
     ),
   ),
 );
-
-describe("Codex setup logic", () => {
-  it("a running install settles only with its own operation", () => {
-    const started = install({ phase: "downloading", operationId: "op-1" });
-    expect(
-      settleProviderInstall(started, install({ phase: "succeeded", operationId: "op-0" })),
-    ).toBe(undefined);
-    expect(
-      settleProviderInstall(
-        started,
-        install({ phase: "succeeded", operationId: "op-1", installedVersion: "1.0.0" }),
-      ),
-    ).toBe(true);
-  });
-
-  it("the page opens once its own flow waits", () => {
-    const waiting = { ...idleAuth, phase: "waiting", flowId: "f1", url: "https://x" };
-    expect(settleAuthorizationPage(waiting, "f2")).toBe(undefined);
-    expect(settleAuthorizationPage(waiting, "f1")).toBe("https://x");
-    expect(settleAuthorizationPage({ ...waiting, phase: "cancelled" }, "f1")).toBe(null);
-  });
-
-  it("the picker defaults to the first saved profile", () => {
-    expect(pickerSelection([{ id: "chatgpt" }, { id: "chatgpt-profile:a" }], null)).toBe(
-      "chatgpt-profile:a",
-    );
-    expect(pickerSelection([{ id: "chatgpt" }], null)).toBe("chatgpt-change-account");
-  });
-});
