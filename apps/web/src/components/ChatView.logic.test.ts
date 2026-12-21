@@ -31,6 +31,7 @@ import {
   deriveAvailableRevertTurnCounts,
   deriveThreadPendingBackgroundTasks,
   resolveProactiveTurnDiffAction,
+  resolveProactiveTurnDiffRevision,
   hasThreadStartCheckpoint,
 } from "./ChatView.logic";
 import {
@@ -2136,5 +2137,35 @@ describe("snapshotComposerSend", () => {
     const reference = formatInlineContextReference(responseContextReference(replyTo));
     const snapshot = snapshotComposerSend({ ...contents(`${reference} ${fragment}`), replyTo });
     expect(snapshot.draftText).toBe(fragment);
+  });
+});
+
+describe("resolveProactiveTurnDiffRevision", () => {
+  const turn = RunId.make("turn-1");
+
+  it.each([
+    {
+      name: "opens with the deferred revision once the checkpoint lands",
+      deferral: { turnId: turn, revision: 1 },
+      completedTurnId: turn,
+      diffAction: "open",
+      expected: { revision: 1, deferral: undefined },
+    },
+    {
+      name: "starts the next turn from the current revision",
+      deferral: { turnId: turn, revision: 1 },
+      completedTurnId: RunId.make("turn-2"),
+      diffAction: "open",
+      expected: { revision: 2, deferral: undefined },
+    },
+  ] as const)("$name", ({ deferral, completedTurnId, diffAction, expected }) => {
+    expect(
+      resolveProactiveTurnDiffRevision({
+        deferral,
+        completedTurnId,
+        diffAction,
+        userActionRevision: 2,
+      }),
+    ).toEqual(expected);
   });
 });
