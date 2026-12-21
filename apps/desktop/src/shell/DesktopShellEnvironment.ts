@@ -822,9 +822,10 @@ export const make = Effect.gen(function* () {
           ...Object.fromEntries(keptValues),
           ...(Option.isSome(path) ? { PATH: path.value } : {}),
         };
-        yield* publish(next, prepared);
-      } else if (prepared || Option.isNone(yield* Ref.get(latest))) {
-        yield* publish(patch, prepared);
+      }
+      // A fallback can supply PATH while the user's shell still has a chance to opt out.
+      if (prepared || Option.isNone(yield* Ref.get(latest))) {
+        yield* publish(next, final);
       }
       if (prepared && (Option.isNone(kept) || !kept.value.pathTrusted)) {
         const cached = Object.fromEntries(

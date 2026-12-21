@@ -1,9 +1,10 @@
 import { expect, it } from "vite-plus/test";
 
-import { notebookStreamText } from "./notebookOutput.ts";
+import { notebookPlainText, notebookStreamText } from "./notebookOutput.ts";
 
 it.each([
   ["Processing…\r\u001b[2KDone", "Done"],
+  ["NOT READY\r\u001b[4P", "READY"],
   ["12 failed | done\rOK\u001b[7X!", "OK!       | done"],
   ["Status: waiting\r\u001b[9G\u001b[Kdone", "Status: done"],
   [
@@ -50,6 +51,17 @@ it.each([
   expect(notebookStreamText(`Status: ${save}10%\n${restore}20%\n`)).toBe("Status: 10%\n20%\n");
 });
 
+it("hides a terminal reset in a saved notebook stream, as it hides a screen clear", () => {
+  // Python scripts clear the console with print("\033c"); the rows before it stay.
+  expect(notebookStreamText("Epoch 1: loss 0.52\n\u001bcEpoch 2: loss 0.31\n")).toBe(
+    "Epoch 1: loss 0.52\nEpoch 2: loss 0.31\n",
+  );
+  expect(notebookStreamText("\u001bcStatus: 10%\r\u001b[KStatus: done\n")).toBe("Status: done\n");
+  // A reset's ESC also ends an open control string or CSI, so the text after it stays.
+  expect(notebookStreamText("A\n\u001bPp\u001bcText\u001b[K\n")).toBe("A\nText\n");
+  expect(notebookStreamText("A\n\u001b[\u001bcPASS\u001b[K\n")).toBe("A\nPASS\n");
+});
+
 it("bounds cursor padding across many short notebook lines", () => {
   const input = "\u001b[999999999C\u001b[Kb\n\u009b999999999G\u009bKc\n".repeat(200);
   const output = notebookStreamText(input);
@@ -61,4 +73,34 @@ it("bounds cursor padding across many short notebook lines", () => {
       .map((line) => line.trimStart()),
   ).toEqual(Array.from({ length: 200 }, () => ["b", "c"]).flat());
   expect(notebookStreamText("\u001b[999999999Id")).toBe(" ".repeat(256) + "d");
+});
+
+it("strips terminal control strings in a notebook stream without line edits", () => {
+  expect(notebookStreamText("a\u001bPpayload\u001b\\b\n")).toBe("ab\n");
+  expect(notebookStreamText("a\u001b_Ga=T;foo\rbar\u001b\\b\n")).toBe("ab\n");
+  expect(
+    notebookStreamText("a\u0090dcs\u009cb\u0098sos\u009c\u009epm\u009c\u009fapc\u009cc\n"),
+  ).toBe("abc\n");
+});
+
+it("strips ESC-opened control strings that span lines", () => {
+  // A sixel image is a DCS payload with one row per line; kitty graphics use APC.
+  const sixel = "a\u001bPq#0;2;0;0;0\n#0!10~\u001b\\b\nnext\n";
+  expect(notebookStreamText(sixel)).toBe("ab\nnext\n");
+  expect(notebookPlainText(sixel)).toBe("ab\nnext\n");
+  expect(notebookStreamText("a\u001b_Ga=T;foo\r\nbar\u001b\\b\u001b[K\n")).toBe("ab\n");
+  // The string cancels an unfinished CSI before it, so the text after it stays.
+  expect(notebookStreamText("a\u001b[12;34\u001bPpay\nload\u001b\\PASS\n")).toBe("aPASS\n");
+  expect(notebookPlainText("a\u001b[12;34\u001bPpay\nload\u001b\\PASS\n")).toBe("aPASS\n");
+  // Output cut off inside the payload hides the rest of it.
+  expect(notebookStreamText("a\u001bPfirst\nsecond")).toBe("a");
+  expect(notebookPlainText("a\u001bPfirst\nsecond")).toBe("a");
+  // A CSI that interrupts the string and is itself canceled still goes through replay.
+  expect(notebookStreamText("a\u001bPpay\nload\u001b[12;3\u001b[32mDone")).toBe("aDone");
+});
+
+it("keeps rows between 8-bit control string bytes, which are letters in latin-1 text", () => {
+  const series = "0 Bo\u009eena\n1 Anna\n2 c\u009cur\n3 x";
+  expect(notebookPlainText(series)).toBe(series);
+  expect(notebookStreamText(series)).toBe("0 Bo\n1 Anna\n2 c\u009cur\n3 x");
 });

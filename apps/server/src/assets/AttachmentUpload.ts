@@ -163,6 +163,7 @@ export const FreeDiskBytes = Context.Reference<(directory: string) => Effect.Eff
 
 /** Disk room held for the large uploads in progress, by attachments directory. */
 const largeUploadClaimedBytes = new Map<string, number>();
+const largeUploadCumulativeClaimedBytes = new Map<string, number>();
 
 /**
  * Holds disk room for a large upload until the scope closes, or gives false when there is none.
@@ -173,17 +174,20 @@ const largeUploadClaimedBytes = new Map<string, number>();
 const reserveLargeUploadSpace = (directory: string, sizeBytes: number) => {
   const claimBytes = sizeBytes * 2;
   const claimedBytes = () => largeUploadClaimedBytes.get(directory) ?? 0;
+  const cumulativeClaimedBytes = () => largeUploadCumulativeClaimedBytes.get(directory) ?? 0;
   return Effect.acquireRelease(
     Effect.gen(function* () {
       const readFreeDiskBytes = yield* FreeDiskBytes;
       const claimedAtSample = claimedBytes();
+      const cumulativeAtSample = cumulativeClaimedBytes();
       const freeBytes = yield* readFreeDiskBytes(directory);
-      // An upload that ended during the sample may not show in it, so its claim still counts.
-      const claimed = Math.max(claimedAtSample, claimedBytes());
+      // An upload active at or reserved during the sample may not show in it, so its claim counts.
+      const claimed = claimedAtSample + (cumulativeClaimedBytes() - cumulativeAtSample);
       if (freeBytes < LARGE_UPLOAD_FREE_SPACE_RESERVE_BYTES + claimed + claimBytes) {
         return false;
       }
       largeUploadClaimedBytes.set(directory, claimedBytes() + claimBytes);
+      largeUploadCumulativeClaimedBytes.set(directory, cumulativeClaimedBytes() + claimBytes);
       return true;
     }),
     (reserved) =>
