@@ -2,3 +2,18 @@
 [data-file] {
   transition: none;
 }
+
+/* Keep very long lines scrollable, breaking only before Chromium stops painting. */
+[data-overflow="wrap"]:has([data-long-line]) {
+  --diffs-code-grid: var(--diffs-grid-number-column-width) minmax(0, 1fr);
+}
+[data-code] [data-long-line] {
+  width: max-content;
+  max-width: 2000000px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+[data-code]:has([data-long-line]) > [data-gutter] {
+  position: sticky;
+  left: 0;
+}
