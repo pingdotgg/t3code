@@ -6,6 +6,7 @@ import {
 } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
+import { threadNeedsYou } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadSearchRecency } from "@t3tools/client-runtime/state/thread-search";
 import { threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
 import { resolveThreadActivityTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -53,7 +54,6 @@ import {
   openSwitcher,
   switcherKeyEvent,
   tapTarget,
-  threadNeedsYou,
   updateSwitcher,
   type SwitcherEvent,
   type SwitcherOpen,
