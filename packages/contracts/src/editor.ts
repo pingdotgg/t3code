@@ -148,7 +148,8 @@ export const EDITORS = [
   {
     id: "android-studio",
     label: "Android Studio",
-    commands: ["studio"],
+    // Windows ships its launcher as studio64.exe; commands[0] stays the macOS bundle name.
+    commands: ["studio", "studio64"],
     launchStyle: "direct-path",
   },
   { id: "xcode", label: "Xcode", commands: ["xed"], launchStyle: "direct-path" },
