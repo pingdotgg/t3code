@@ -730,6 +730,79 @@ it.each([["default", CHAT_MARKDOWN_REMARK_PLUGINS]] as const)(
       "/tmp/b.ts",
       "/tmp/c.ts",
     ]);
+    expect(links("<a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>")).toEqual([
+      "https://example.com",
+    ]);
+    expect(links("See[^1]. <a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>")).toEqual([
+      "https://example.com",
+    ]);
+    expect(links('See[^1].\n\n[^1]: <a href="x">/tmp/note.ts</a>')).toEqual([]);
+    expect(links("See[^1].\n\n[^1]: <a>/tmp/note.ts</a>")).toEqual([]);
+    expect(links("See[^1].\n\n[^1]: <a>/tmp/note.ts")).toEqual(["/tmp/note.ts"]);
+    expect(links("See[^1].\n\n[^1]: note[^2]\n\n[^2]: <a>/tmp/note.ts</a>")).toEqual([]);
+    expect(links("See[^1].\n\n[^1]: loop[^1] <a>/tmp/note.ts</a>")).toEqual([]);
+    expect(links("[outer[^1]](https://example.com)\n\n[^1]: <a>/tmp/note.ts</a>")).toEqual([
+      "https://example.com",
+    ]);
+    const hastProcessor = unified()
+      .use(remarkParse)
+      .use(plugins)
+      .use(remarkRehype, { allowDangerousHtml: true })
+      .use(CHAT_MARKDOWN_REHYPE_PLUGINS);
+    const renderedLinks = (markdown: string) => {
+      const hrefs: string[] = [];
+      const visit = (node: {
+        type?: string;
+        tagName?: string;
+        properties?: { href?: unknown };
+        children?: Array<unknown>;
+      }) => {
+        if (
+          node.type === "element" &&
+          node.tagName === "a" &&
+          typeof node.properties?.href === "string"
+        )
+          hrefs.push(node.properties.href);
+        node.children?.forEach((child) => visit(child as typeof node));
+      };
+      visit(hastProcessor.runSync(hastProcessor.parse(markdown), markdown));
+      return hrefs;
+    };
+    expect(renderedLinks("<a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>")).toEqual([]);
+    expect(
+      renderedLinks("See[^1]. <a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>"),
+    ).toEqual(["#user-content-fn-1", "https://example.com", "#user-content-fnref-1"]);
+    expect(renderedLinks("See[^1].\n\n[^1]: <a>/tmp/note.ts")).toEqual([
+      "#user-content-fn-1",
+      "/tmp/note.ts",
+      "#user-content-fnref-1",
+    ]);
+    expect(renderedLinks('See[^1].\n\n[^1]: <a href="x">/tmp/note.ts</a>')).toEqual([
+      "#user-content-fn-1",
+      "x",
+      "#user-content-fnref-1",
+    ]);
+    expect(renderedLinks("See[^1].\n\n[^1]: <a>/tmp/note.ts</a>")).toEqual([
+      "#user-content-fn-1",
+      "#user-content-fnref-1",
+    ]);
+    expect(renderedLinks("See[^1].\n\n[^1]: note[^2]\n\n[^2]: <a>/tmp/note.ts</a>")).toEqual([
+      "#user-content-fn-1",
+      "#user-content-fn-2",
+      "#user-content-fnref-1",
+      "#user-content-fnref-2",
+    ]);
+    expect(renderedLinks("See[^1].\n\n[^1]: loop[^1] <a>/tmp/note.ts</a>")).toEqual([
+      "#user-content-fn-1",
+      "#user-content-fn-1",
+      "#user-content-fnref-1",
+      "#user-content-fnref-1-2",
+    ]);
+    expect(renderedLinks("[outer[^1]](https://example.com)\n\n[^1]: <a>/tmp/note.ts</a>")).toEqual([
+      "https://example.com",
+      "#user-content-fn-1",
+      "#user-content-fnref-1",
+    ]);
     expect(
       links("Config lives in /Users/me/Library/Application Support/T3 Code/settings.json now."),
     ).toEqual([]);

@@ -633,6 +633,26 @@ it("reads a path that is a link's label as written, since the label shows as the
   expect(readAloudText('<a><a href="x">/tmp/a.ts</a> /tmp/b.ts</a> /tmp/c.ts', false)).toBe(
     "/tmp/a.ts b.ts c.ts.",
   );
+  expect(readAloudText("<a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>", false)).toBe(
+    "/tmp/a.ts.",
+  );
+  expect(
+    readAloudText("See[^1]. <a>\n\n[^1]: [x](https://example.com)\n\n/tmp/a.ts</a>", false),
+  ).toBe("See.\nx.\n/tmp/a.ts.");
+  expect(readAloudText('See[^1].\n\n[^1]: <a href="x">/tmp/note.ts</a>', false)).toBe(
+    "See.\n/tmp/note.ts.",
+  );
+  expect(readAloudText("See[^1].\n\n[^1]: <a>/tmp/note.ts</a>", false)).toBe("See.\n/tmp/note.ts.");
+  expect(readAloudText("See[^1].\n\n[^1]: <a>/tmp/note.ts", false)).toBe("See.\nnote.ts.");
+  expect(readAloudText("See[^1].\n\n[^1]: note[^2]\n\n[^2]: <a>/tmp/note.ts</a>", false)).toBe(
+    "See.\nnote.\n/tmp/note.ts.",
+  );
+  expect(readAloudText("See[^1].\n\n[^1]: loop[^1] <a>/tmp/note.ts</a>", false)).toBe(
+    "See.\nloop /tmp/note.ts.",
+  );
+  expect(
+    readAloudText("[outer[^1]](https://example.com)\n\n[^1]: <a>/tmp/note.ts</a>", false),
+  ).toBe("outer.\n/tmp/note.ts.");
 });
 
 it("reads a drive path in prose as a file only where the host shows it as one", () => {

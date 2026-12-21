@@ -2,6 +2,7 @@ interface RawHtmlAnchorNode {
   type?: string;
   value?: string;
   tagName?: string;
+  identifier?: string;
   children?: RawHtmlAnchorNode[];
 }
 
@@ -18,12 +19,29 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
     const anchors: Array<RawHtmlAnchorNode | null> = [];
     const anchorAt = new Map<RawHtmlAnchorNode, RawHtmlAnchorNode | null>();
     const bare = new Set<RawHtmlAnchorNode>();
+    const footnoteDefs = new Map<string, RawHtmlAnchorNode>();
+    const footnoteOrder = new Set<string>();
+    const collectFootnoteDefs = (node: RawHtmlAnchorNode) => {
+      if (node.type === "footnoteDefinition" && typeof node.identifier === "string") {
+        const id = node.identifier.toUpperCase();
+        if (!footnoteDefs.has(id)) footnoteDefs.set(id, node);
+      }
+      node.children?.forEach(collectFootnoteDefs);
+    };
+    const collectFootnoteRefs = (node: RawHtmlAnchorNode) => {
+      if (node.type === "footnoteDefinition") return;
+      if (node.type === "footnoteReference" && typeof node.identifier === "string") {
+        footnoteOrder.add(node.identifier.toUpperCase());
+      }
+      node.children?.forEach(collectFootnoteRefs);
+    };
     // A replacement anchor or link closes open anchors; unclosed bare ones stay text.
     const closeAnchors = () => {
       for (const anchor of anchors.splice(0)) if (anchor) bare.add(anchor);
     };
     let rawTextTag: string | undefined;
     const visit = (node: RawHtmlAnchorNode) => {
+      if (rawType === "html" && node.type === "footnoteDefinition") return;
       if (node.type === rawType && typeof node.value === "string") {
         const tags = new RegExp(RAW_HTML_TAG_PATTERN);
         let offset = 0;
@@ -66,12 +84,28 @@ export function scanRawHtmlAnchors(rawType: "raw" | "html") {
         node.type === "footnoteReference" ||
         node.tagName === "a";
       if (link && !rawTextTag) closeAnchors();
-      if (link && rawType === "html") return;
+      if (link && rawType === "html") {
+        collectFootnoteRefs(node);
+        return;
+      }
       node.children?.forEach(visit);
       if (link && !rawTextTag) closeAnchors();
     };
 
-    visit(tree);
+    if (rawType === "html") {
+      // mdast-util-to-hast renders referenced footnotes at the end in first-reference order,
+      // appending backref anchors that close open anchors inside each definition.
+      collectFootnoteDefs(tree);
+      visit(tree);
+      for (const id of footnoteOrder) {
+        const definition = footnoteDefs.get(id);
+        if (!definition) continue;
+        definition.children?.forEach(visit);
+        if (!rawTextTag) closeAnchors();
+      }
+    } else {
+      visit(tree);
+    }
     closeAnchors();
     return {
       bare,
