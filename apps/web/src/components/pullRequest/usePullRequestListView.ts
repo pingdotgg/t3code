@@ -23,6 +23,7 @@ import { useEffect, useState } from "react";
 
 import { useAllEnvironmentShellsBootstrapped, useProjects } from "~/state/entities";
 import { useEnvironments } from "~/state/environments";
+import { markPullRequestProjectSelections } from "~/state/pullRequests";
 import {
   applyPullRequestOverrides,
   findProjectForRepository,
@@ -158,7 +159,10 @@ export function usePullRequestScope(
     readonly projectIds?: ReadonlyArray<ProjectId>;
   }> => {
     if (search.projectScopes?.length) {
-      return pullRequestScopeQueries(queryEnvironmentIds, search.projectScopes);
+      const queries = pullRequestScopeQueries(queryEnvironmentIds, search.projectScopes);
+      // Before any read is sent: their answers must not stand in for the servers' whole lists.
+      markPullRequestProjectSelections(queries);
+      return queries;
     }
     const plain = queryEnvironmentIds.map((environmentId) => ({ environmentId }));
     if (!projectsKnown || scopedProjectId !== undefined) return plain;

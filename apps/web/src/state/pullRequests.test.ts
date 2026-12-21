@@ -64,6 +64,7 @@ import {
   observePullRequestMetadata,
   newestPullRequestSummary,
   newestDisplayedPullRequestSummary,
+  markPullRequestProjectSelections,
   rememberPullRequestListAnswer,
   restorePullRequestList,
   usePullRequestList,
@@ -421,6 +422,29 @@ describe("pull request list answers across a reload", () => {
     ]);
     expect(restored?.errors).toEqual([]);
     expect(restored?.nextCursors).toEqual({});
+  });
+
+  it("keeps no answer for picked projects, which All projects would restore as complete", () => {
+    const storage = makeStorage();
+    const picked = [ProjectId.make("project-1")];
+    markPullRequestProjectSelections([{ environmentId: local, projectIds: picked }]);
+    rememberPullRequestListAnswer(
+      storage,
+      { environmentId: local, input: { ...input, projectIds: picked } },
+      answer([listEntry(1)]),
+    );
+    // Projects split between environments are read the same way, and still kept.
+    rememberPullRequestListAnswer(
+      storage,
+      { environmentId: remote, input: { ...input, projectIds: picked } },
+      answer([listEntry(2)]),
+    );
+
+    const restored = restorePullRequestList(storage, [
+      { environmentId: local, input },
+      { environmentId: remote, input },
+    ]);
+    expect(restored?.entries.map((row) => [row.environmentId, row.number])).toEqual([[remote, 2]]);
   });
 
   it("names the environment whose list failed while the others' rows still show", () => {

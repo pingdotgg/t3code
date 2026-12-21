@@ -403,10 +403,40 @@ function sweepLegacySnapshots(storage: ListAnswerStorage): void {
 }
 
 /**
+ * Projects someone picked on the Pull Requests page, by environment. An answer for them covers
+ * only those projects, but it would be kept under the environment's list, which All projects
+ * restores as complete. Projects split between environments are read with `projectIds` too; their
+ * answers together cover every project, so they are still kept. Held for this session only.
+ */
+const projectSelections = new Set<string>();
+const PROJECT_SELECTIONS_MAX = 64;
+const projectSelectionKey = (environmentId: EnvironmentId, projectIds: ReadonlyArray<ProjectId>) =>
+  JSON.stringify([environmentId, [...projectIds].sort()]);
+
+/** Marks these reads as picked projects before they are sent, so their answers are not kept. */
+export function markPullRequestProjectSelections(
+  queries: ReadonlyArray<{
+    readonly environmentId: EnvironmentId;
+    readonly projectIds?: ReadonlyArray<ProjectId> | undefined;
+  }>,
+): void {
+  for (const { environmentId, projectIds } of queries) {
+    if (projectIds === undefined) continue;
+    const key = projectSelectionKey(environmentId, projectIds);
+    projectSelections.delete(key);
+    projectSelections.add(key);
+  }
+  for (const key of projectSelections) {
+    if (projectSelections.size <= PROJECT_SELECTIONS_MAX) break;
+    projectSelections.delete(key);
+  }
+}
+
+/**
  * Keeps what a cold start can show before the host answers again. Searches, continuation pages
  * and grown pages are never shown that way, so only first-page reads are kept. Failures and
  * cursors are dropped: they describe the moment of the read, and a restored list must not
- * continue from it.
+ * continue from it. Answers for picked projects are not kept either (see `projectSelections`).
  */
 export function rememberPullRequestListAnswer(
   storage: ListAnswerStorage | undefined,
@@ -416,6 +446,12 @@ export function rememberPullRequestListAnswer(
   const { input } = target;
   if (storage === undefined || input.query !== undefined || input.cursors !== undefined) return;
   if (input.limit !== undefined && input.limit > LIST_ANSWER_MAX_ENTRIES) return;
+  if (
+    input.projectIds !== undefined &&
+    projectSelections.has(projectSelectionKey(target.environmentId, input.projectIds))
+  ) {
+    return;
+  }
   const key = listScopeKey(input);
   try {
     sweepLegacySnapshots(storage);
