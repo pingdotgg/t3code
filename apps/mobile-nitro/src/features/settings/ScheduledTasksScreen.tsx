@@ -678,6 +678,12 @@ function ScheduledTaskEditor(props: {
     const currentDraft = currentSession?.key === sessionKey ? currentSession.draft : draft;
     const currentEnvId =
       currentSession?.key === sessionKey ? currentSession.environmentId : environmentId;
+    // Use the settings that produced this render's ref lookup, but keep the latest picker edits.
+    const currentWorktree = scheduledTaskWorktreeDefaults(
+      currentDraft,
+      config?.settings,
+      currentDraft.projectId,
+    );
     // A thread bound elsewhere during the edit is not the user's to drop.
     const savedThreadId =
       currentSession?.key === sessionKey ? currentSession.base.threadId : (task?.threadId ?? null);
@@ -686,7 +692,11 @@ function ScheduledTaskEditor(props: {
       submissionPending.current ||
       saving ||
       environmentUnavailable ||
-      automaticBaseRefLoading
+      currentEnvId !== environmentId ||
+      currentDraft.projectId !== draft.projectId ||
+      (currentDraft.workspace === "worktree" &&
+        !currentWorktree.baseRef &&
+        (!automaticBaseRef || automaticBaseRefLoading))
     )
       return;
     const sendWebhookSettings = cannotInheritWebhookSettings(
@@ -767,11 +777,6 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
-    const currentWorktree = scheduledTaskWorktreeDefaults(
-      currentDraft,
-      appAtomRegistry.get(serverEnvironment.configValueAtom(currentEnvId))?.settings,
-      currentDraft.projectId,
-    );
     const input: ScheduledTaskUpsertInput = {
       ...(task === null ? {} : { id: task.id, requireExisting: true }),
       title: currentDraft.title.trim(),
