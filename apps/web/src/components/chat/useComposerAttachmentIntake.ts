@@ -116,6 +116,7 @@ export function useComposerAttachmentIntake(input: {
     pendingInsertion?: ComposerAttachmentInsertion,
     focus?: boolean,
   ) => boolean;
+  readonly captureFocusRestoreGuard?: () => () => boolean;
   /** `replacesUpload` asks for a path only where the backend is known to share this disk. */
   readonly createLocalFileFallbackPathResolver?: () =>
     | ((file: File, replacesUpload: boolean) => string | null)
@@ -159,6 +160,7 @@ export function useComposerAttachmentIntake(input: {
     addComposerFilesToDraft,
     removeComposerImageFromDraft,
     insertAttachmentReferences,
+    captureFocusRestoreGuard,
     createLocalFileFallbackPathResolver,
     insertLocalFileFallbackPaths,
   } = input;
@@ -193,6 +195,7 @@ export function useComposerAttachmentIntake(input: {
     // to the thread the paste happened in.
     const threadId = activeThreadId;
     const imageAttachmentsGetChips = !options?.skipImageInlineChip;
+    const canRestoreFocus = captureFocusRestoreGuard?.() ?? (() => true);
 
     // Validation happens synchronously so concurrent pastes see each other:
     // accepted files reserve their attachment slots (as preparing images)
@@ -339,7 +342,7 @@ export function useComposerAttachmentIntake(input: {
             storedFiles.map(fileContextReference),
             selection,
             undefined,
-            options?.focus,
+            options?.focus !== false && canRestoreFocus(),
           ) || insertedAny;
       }
       return storedFiles;
@@ -577,7 +580,7 @@ export function useComposerAttachmentIntake(input: {
             storedImages.map(imageContextReference),
             undefined,
             pendingInsertion,
-            options?.focus,
+            options?.focus !== false && canRestoreFocus(),
           ),
         ) || insertedAny;
     }

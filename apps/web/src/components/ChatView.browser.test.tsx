@@ -277,11 +277,6 @@ it.each(["image only", "text with an image", "mixed paste"] as const)(
 
     await expect.element(page.getByText("Message not sent")).toBeVisible();
     await expect.element(editor).toHaveTextContent("next draft");
-    if (kind === "image only") {
-      // With no text there is nothing to copy.
-      expect(page.getByText("Copy message", { exact: true }).query()).toBeNull();
-      return;
-    }
 
     const copied = new DataTransfer();
     using _copyText = vi
@@ -299,7 +294,11 @@ it.each(["image only", "text with an image", "mixed paste"] as const)(
       }
     });
     await page.getByRole("button", { name: "Copy message", exact: true }).click();
-    await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    if (kind === "image only") {
+      await vi.waitFor(() => expect(copied.getData("text/html")).toContain("shot.png"));
+    } else {
+      await vi.waitFor(() => expect(copied.getData("text/plain")).toContain("Describe this"));
+    }
     await editor.click();
     await act(() =>
       editor
@@ -308,10 +307,16 @@ it.each(["image only", "text with an image", "mixed paste"] as const)(
           new ClipboardEvent("paste", { clipboardData: copied, bubbles: true, cancelable: true }),
         ),
     );
-    expect(editor.element().textContent).toContain("Describe this");
+    expect(editor.element().textContent).toContain("next draft");
+    if (kind !== "image only") expect(editor.element().textContent).toContain("Describe this");
     await vi.waitFor(() =>
       expect(page.getByRole("img", { name: "shot.png" }).elements()).toHaveLength(1),
     );
+    if (kind === "image only") {
+      await expect
+        .element(editor.getByRole("button", { name: /^Image attachment, shot\.png,/ }))
+        .toBeVisible();
+    }
   },
 );
 

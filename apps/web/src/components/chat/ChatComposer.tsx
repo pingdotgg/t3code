@@ -3825,6 +3825,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   };
   const insertLocalFileFallbackPathsStable = useStableCallback(insertLocalFileFallbackPaths);
 
+  const captureFocusRestoreGuard = () => {
+    const focusBeforeIntake = composerFormRef.current?.ownerDocument.activeElement ?? null;
+    return () => {
+      const doc = composerFormRef.current?.ownerDocument;
+      const current = doc?.activeElement ?? null;
+      if (
+        current === null ||
+        current === doc?.body ||
+        current === doc?.documentElement ||
+        !current.isConnected
+      ) {
+        return true;
+      }
+      if (
+        composerFormRef.current?.contains(current) &&
+        current.closest('[data-testid="composer-editor"]') !== null
+      ) {
+        return true;
+      }
+      return current === focusBeforeIntake;
+    };
+  };
+  const captureFocusRestoreGuardStable = useStableCallback(captureFocusRestoreGuard);
+
   const { addComposerAttachments, stageComposerAttachments, removeComposerImage, foldPastedText } =
     useComposerAttachmentIntake({
       activeThreadId,
@@ -3852,23 +3876,40 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       addComposerFilesToDraft,
       removeComposerImageFromDraft,
       insertAttachmentReferences,
+      captureFocusRestoreGuard: captureFocusRestoreGuardStable,
       createLocalFileFallbackPathResolver,
       insertLocalFileFallbackPaths: insertLocalFileFallbackPathsStable,
     });
 
-  const focusAfterAttachmentIntakeStable = useStableCallback((inserted: boolean) => {
-    if (isComposerCollapsedMobile) expandMobileComposer();
-    else if (!inserted) focusComposer();
-    else composerEditorRef.current?.focus();
-  });
+  const focusAfterAttachmentIntakeStable = useStableCallback(
+    (inserted: boolean, canRestoreFocus: () => boolean) => {
+      if (!canRestoreFocus()) return;
+      if (isComposerCollapsedMobile) {
+        expandMobileComposer();
+        return;
+      }
+      const current = composerFormRef.current?.ownerDocument.activeElement ?? null;
+      if (
+        inserted &&
+        current !== null &&
+        composerFormRef.current?.contains(current) &&
+        current.closest('[data-testid="composer-editor"]') !== null
+      ) {
+        return;
+      }
+      if (!inserted) focusComposer();
+      else composerEditorRef.current?.focus();
+    },
+  );
 
   const addComposerAttachmentsAndFocus = (files: File[]) => {
     if (speechInput.freezesEditor) return;
     const draftKey = attachmentTargetKeyRef.current;
+    const canRestoreFocus = captureFocusRestoreGuardStable();
     // A captured image insertion updates the document without focusing the editor.
     void addComposerAttachments(files).then((inserted) => {
       const sameDraft = composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
-      if (sameDraft) focusAfterAttachmentIntakeStable(inserted);
+      if (sameDraft) focusAfterAttachmentIntakeStable(inserted, canRestoreFocus);
     });
   };
 
@@ -4227,10 +4268,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       if (folders.length > 0) addComposerFoldersStable(folders);
       if (files.length > 0) {
         const draftKey = attachmentTargetKeyRef.current;
+        const canRestoreFocus = captureFocusRestoreGuardStable();
         void addComposerAttachments(files, {
           skipImageInlineChip: bypassAutoAttachment,
         }).then((inserted) => {
-          if (!appendAtEnd || inserted) return;
+          if (!appendAtEnd || inserted || !canRestoreFocus()) return;
           const sameDraft =
             composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
           if (sameDraft) focusComposer();
@@ -4554,11 +4596,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const draftKey = attachmentTargetKeyRef.current;
         // A preview read already claimed this draft before dictation locked new edits.
         if (speechInput.freezesEditor && options?.reservedDraftKey !== draftKey) return null;
+        const canRestoreFocus = captureFocusRestoreGuardStable();
         return stageComposerAttachments(files, options).then(({ inserted, staged }) => {
           // Intake can finish after a switch to another chat; leave that chat's caret alone.
           const sameDraft =
             composerMountedRef.current && attachmentTargetKeyRef.current === draftKey;
-          if (sameDraft && options?.focus !== false) focusAfterAttachmentIntakeStable(inserted);
+          if (sameDraft && options?.focus !== false) {
+            focusAfterAttachmentIntakeStable(inserted, canRestoreFocus);
+          }
           return staged > 0;
         });
       },
@@ -4867,6 +4912,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
+      captureFocusRestoreGuardStable,
       focusAfterAttachmentIntakeStable,
       focusComposer,
       environmentId,
