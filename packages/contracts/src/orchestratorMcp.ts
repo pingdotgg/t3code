@@ -745,7 +745,7 @@ export const OrchestratorMcpCapabilitiesInput = Schema.Struct({
   ),
   refresh: Schema.optional(
     Schema.Boolean.annotate({
-      description: "Re-probe provider model catalogs.",
+      description: "Re-probe provider model catalogs and account usage limits.",
     }),
   ),
 });
