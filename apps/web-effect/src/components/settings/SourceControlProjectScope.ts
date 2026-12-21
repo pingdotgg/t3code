@@ -95,6 +95,10 @@ export function scopedSourceControl(
   const overrides = overridesOf(settings, members);
   if (overrides === undefined) return settings;
   const style = overrides.sourceControlWritingStyle;
+  // apps/web's resolveProjectSettings: an override whose provider is off gives way to the environment's.
+  const unusable = settings.unusableProjectModels[members[0]!] ?? [];
+  const usable = (key: (typeof unusable)[number]) =>
+    overrides[key] !== undefined && !unusable.includes(key);
   return {
     ...settings,
     writingMode: style?.mode ?? settings.writingMode,
@@ -102,14 +106,12 @@ export function scopedSourceControl(
     followChangeRequestTemplates:
       style?.followChangeRequestTemplates ?? settings.followChangeRequestTemplates,
     reviewGuideInstructions: overrides.reviewGuideInstructions ?? settings.reviewGuideInstructions,
-    writerModel:
-      overrides.sourceControlWriterModelSelection === undefined
-        ? settings.writerModel
-        : choice(overrides.sourceControlWriterModelSelection),
-    reviewGuideModel:
-      overrides.reviewGuideModelSelection === undefined
-        ? settings.reviewGuideModel
-        : choice(overrides.reviewGuideModelSelection),
+    writerModel: usable("sourceControlWriterModelSelection")
+      ? choice(overrides.sourceControlWriterModelSelection ?? null)
+      : settings.writerModel,
+    reviewGuideModel: usable("reviewGuideModelSelection")
+      ? choice(overrides.reviewGuideModelSelection ?? null)
+      : settings.reviewGuideModel,
     defaultAutoPull: overrides.defaultAutoPull ?? settings.defaultAutoPull,
     removeAgentCreditsOnMerge:
       overrides.removeAgentCreditsOnMerge ?? settings.removeAgentCreditsOnMerge,
@@ -223,6 +225,7 @@ export const UNREACHABLE_SOURCE_CONTROL_SETTINGS: AgentsSourceControlSettings = 
   textGenerationModel: null,
   models: [],
   textGeneratorIds: [],
+  unusableProjectModels: {},
   defaultAutoPull: DEFAULT_SERVER_SETTINGS.defaultAutoPull,
   removeAgentCreditsOnMerge: DEFAULT_SERVER_SETTINGS.removeAgentCreditsOnMerge,
   pullRequestMergeMethod: DEFAULT_SERVER_SETTINGS.pullRequestMergeMethod,
