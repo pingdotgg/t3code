@@ -1975,11 +1975,15 @@ const make = Effect.gen(function* () {
         Effect.map(Option.getOrNull),
         Effect.orElseSucceed(() => null),
       );
+      // Without a usable project default the resolved settings return the global one itself.
       return [
         resolveProjectSettings(settings.value, projectId, project).settings.defaultModelSelection,
         settings.value.defaultModelSelection,
       ]
-        .filter((selection): selection is ModelSelection => selection != null)
+        .filter(
+          (selection, index, all): selection is ModelSelection =>
+            selection != null && all.indexOf(selection) === index,
+        )
         .map((selection) => ({
           providerInstanceId: selection.instanceId,
           model: selection.model,
