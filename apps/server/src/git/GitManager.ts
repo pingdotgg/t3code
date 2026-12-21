@@ -457,6 +457,25 @@ function parseRemoteNames(stdout: string): ReadonlyArray<string> {
     .filter((name) => name.length > 0);
 }
 
+const BRANCH_REMOTE_OR_MERGE_CONFIG_KEY_PATTERN = /^branch\..+\.(?:remote|merge)$/;
+
+function isBranchRemoteOrMergeConfigKey(key: string): boolean {
+  return BRANCH_REMOTE_OR_MERGE_CONFIG_KEY_PATTERN.test(key);
+}
+
+function findBranchRemoteConfigValue(stdout: string, key: string): string | null {
+  let value: string | null = null;
+  for (const entry of stdout.split("\0")) {
+    if (entry.length === 0) continue;
+    const newlineIndex = entry.indexOf("\n");
+    const entryKey = newlineIndex === -1 ? entry : entry.slice(0, newlineIndex);
+    if (entryKey !== key) continue;
+    const trimmed = newlineIndex === -1 ? "" : trimAsciiWhitespace(entry.slice(newlineIndex + 1));
+    value = trimmed.length > 0 ? trimmed : null;
+  }
+  return value;
+}
+
 function findRefLine(raw: string, refName: string): string | null {
   if (raw.length === 0) return null;
   const prefix = `${refName}\u0000`;
@@ -2333,6 +2352,87 @@ export const make = Effect.gen(function* () {
           ),
         ),
     );
+  const readAllBranchRemoteConfigs = (cwd: string) =>
+    gitCore
+      .execute({
+        operation: "GitManager.branchPullRequest.branchRemoteConfigs",
+        cwd,
+        args: ["config", "-z", "--get-regexp", "^branch\\..*\\.(remote|merge)$"],
+        allowNonZeroExit: true,
+        routine: true,
+      })
+      .pipe(
+        Effect.map((result) =>
+          result.exitCode > 1 || result.stdoutTruncated ? null : result.stdout,
+        ),
+      );
+  // Shares the enclosing lookupBranchPullRequest / resolvePrLookupRepositoryIdentity span.
+  const readRememberedBranchRemoteConfig = Effect.fnUntraced(function* (
+    cwd: string,
+    key: string,
+    fresh: boolean,
+    getMemoized?: () => RememberedPrLookupValue | undefined,
+  ) {
+    const singleKey = `${cwd}\u0000config\u0000${key}`;
+    const batchKey = `${cwd}\u0000branchRemoteConfigs`;
+    const readSingle = () =>
+      rememberPrLookupGitState(
+        cwd,
+        `config\u0000${key}`,
+        fresh,
+        gitCore.readConfigValue(cwd, key),
+        getMemoized,
+      );
+    if (fresh) {
+      const freshValue = yield* readSingle();
+      const cachedBatch = prLookupGitStateByKey.get(batchKey);
+      if (
+        cachedBatch !== undefined &&
+        cachedBatch.value !== null &&
+        findBranchRemoteConfigValue(cachedBatch.value, key) !== freshValue
+      ) {
+        prLookupGitStateByKey.delete(batchKey);
+      }
+      return freshValue;
+    }
+    const now = yield* Clock.currentTimeMillis;
+    const ttlMs = Duration.toMillis(PR_LOOKUP_GIT_STATE_TTL);
+    const cachedSingle = prLookupGitStateByKey.get(singleKey);
+    const validSingle =
+      cachedSingle !== undefined && now - cachedSingle.readAtMs < ttlMs ? cachedSingle : undefined;
+    const cachedBatch = prLookupGitStateByKey.get(batchKey);
+    const validBatch =
+      cachedBatch !== undefined && cachedBatch.value !== null && now - cachedBatch.readAtMs < ttlMs
+        ? { readAtMs: cachedBatch.readAtMs, value: cachedBatch.value }
+        : undefined;
+    const memoized = getMemoized?.();
+    if (
+      validSingle !== undefined &&
+      (validBatch === undefined || validSingle.readAtMs >= validBatch.readAtMs) &&
+      (memoized === undefined || validSingle.readAtMs >= memoized.readAtMs)
+    ) {
+      return validSingle.value;
+    }
+    if (
+      validBatch !== undefined &&
+      (memoized === undefined || validBatch.readAtMs >= memoized.readAtMs)
+    ) {
+      return findBranchRemoteConfigValue(validBatch.value, key);
+    }
+    if (memoized !== undefined) {
+      return yield* readSingle();
+    }
+    const allConfigs = yield* rememberPrLookupGitState(
+      cwd,
+      "branchRemoteConfigs",
+      false,
+      readAllBranchRemoteConfigs(cwd),
+    );
+    if (allConfigs === null) {
+      return yield* readSingle();
+    }
+    return findBranchRemoteConfigValue(allConfigs, key);
+  });
   const prLookupCacheKey = (
     cwd: string,
     details: {
@@ -2752,13 +2852,60 @@ export const make = Effect.gen(function* () {
         const cached = shared.configValues.get(key);
         if (cached !== undefined) return Effect.succeed(cached.value);
       }
+      const reuseRemembered = canReuseRememberedPrLookupGitState(shared, cwd);
+      const readConfig = reuseRemembered
+        ? isBranchRemoteOrMergeConfigKey(key)
+          ? readRememberedBranchRemoteConfig(cwd, key, false)
+          : rememberPrLookupGitState(
+              cwd,
+              `config\u0000${key}`,
+              false,
+              gitCore.readConfigValue(cwd, key),
+            )
+        : gitCore.readConfigValue(cwd, key);
       return Clock.currentTimeMillis.pipe(
         Effect.flatMap((readAtMs) =>
-          gitCore.readConfigValue(cwd, key).pipe(
+          readConfig.pipe(
             Effect.tap((value) =>
               Effect.sync(() => {
+                if (!reuseRemembered) {
+                  const singleKey = `${cwd}\u0000config\u0000${key}`;
+                  const cachedSingle = prLookupGitStateByKey.get(singleKey);
+                  if (
+                    cachedSingle !== undefined &&
+                    cachedSingle.readAtMs <= readAtMs &&
+                    cachedSingle.value !== value
+                  ) {
+                    prLookupGitStateByKey.delete(singleKey);
+                  }
+                  if (isBranchRemoteOrMergeConfigKey(key)) {
+                    const batchKey = `${cwd}\u0000branchRemoteConfigs`;
+                    const cachedBatch = prLookupGitStateByKey.get(batchKey);
+                    if (
+                      cachedBatch !== undefined &&
+                      cachedBatch.readAtMs <= readAtMs &&
+                      cachedBatch.value !== null &&
+                      findBranchRemoteConfigValue(cachedBatch.value, key) !== value
+                    ) {
+                      prLookupGitStateByKey.delete(batchKey);
+                    }
+                  }
+                }
                 if (isActivePrLookupGitReads(shared, cwd)) {
-                  shared.configValues.set(key, { readAtMs, value });
+                  let storedReadAtMs = readAtMs;
+                  if (reuseRemembered) {
+                    const single = prLookupGitStateByKey.get(`${cwd}\u0000config\u0000${key}`);
+                    const rawBatch = isBranchRemoteOrMergeConfigKey(key)
+                      ? prLookupGitStateByKey.get(`${cwd}\u0000branchRemoteConfigs`)
+                      : undefined;
+                    const batch = rawBatch?.value !== null ? rawBatch : undefined;
+                    storedReadAtMs =
+                      single !== undefined &&
+                      (batch === undefined || single.readAtMs >= batch.readAtMs)
+                        ? single.readAtMs
+                        : (batch?.readAtMs ?? readAtMs);
+                  }
+                  shared.configValues.set(key, { readAtMs: storedReadAtMs, value });
                 }
               }),
             ),
@@ -2772,13 +2919,37 @@ export const make = Effect.gen(function* () {
         const cached = shared.remoteUrls.get(remoteName);
         if (cached !== undefined) return Effect.succeed(cached.value);
       }
+      const reuseRemembered = canReuseRememberedPrLookupGitState(shared, cwd);
+      const readUrl = reuseRemembered
+        ? rememberPrLookupGitState(
+            cwd,
+            `remoteUrl\u0000${remoteName}`,
+            false,
+            readRemoteUrl(cwd, remoteName),
+          )
+        : readRemoteUrl(cwd, remoteName);
       return Clock.currentTimeMillis.pipe(
         Effect.flatMap((readAtMs) =>
-          readRemoteUrl(cwd, remoteName).pipe(
+          readUrl.pipe(
             Effect.tap((remoteUrl) =>
               Effect.sync(() => {
+                if (!reuseRemembered) {
+                  const urlKey = `${cwd}\u0000remoteUrl\u0000${remoteName}`;
+                  const cachedUrl = prLookupGitStateByKey.get(urlKey);
+                  if (
+                    cachedUrl !== undefined &&
+                    cachedUrl.readAtMs <= readAtMs &&
+                    cachedUrl.value !== remoteUrl
+                  ) {
+                    prLookupGitStateByKey.delete(urlKey);
+                  }
+                }
                 if (isActivePrLookupGitReads(shared, cwd)) {
-                  shared.remoteUrls.set(remoteName, { readAtMs, value: remoteUrl });
+                  const storedReadAtMs = reuseRemembered
+                    ? (prLookupGitStateByKey.get(`${cwd}\u0000remoteUrl\u0000${remoteName}`)
+                        ?.readAtMs ?? readAtMs)
+                    : readAtMs;
+                  shared.remoteUrls.set(remoteName, { readAtMs: storedReadAtMs, value: remoteUrl });
                 }
               }),
             ),
@@ -3363,7 +3534,7 @@ export const make = Effect.gen(function* () {
         `branch.${headContext.localBranch}.remote`,
       );
       if (configuredRemote !== null && configuredRemote !== ".") {
-        const configuredMerge = yield* gitCore.readConfigValue(
+        const configuredMerge = yield* readLookupConfigValue(
           cwd,
           `branch.${headContext.localBranch}.merge`,
         );
@@ -4829,13 +5000,17 @@ export const make = Effect.gen(function* () {
       isActivePrLookupGitReads(shared, cwd) && !shared.queriedProvider;
     const readConfig = (key: string) =>
       Effect.flatMap(prLookupGitReads, (shared) =>
-        rememberPrLookupGitState(
-          cwd,
-          `config\u0000${key}`,
-          fresh,
-          gitCore.readConfigValue(cwd, key),
-          () => (canReuseMemo(shared) ? shared.configValues.get(key) : undefined),
-        ),
+        isBranchRemoteOrMergeConfigKey(key)
+          ? readRememberedBranchRemoteConfig(cwd, key, fresh, () =>
+              canReuseMemo(shared) ? shared.configValues.get(key) : undefined,
+            )
+          : rememberPrLookupGitState(
+              cwd,
+              `config\u0000${key}`,
+              fresh,
+              gitCore.readConfigValue(cwd, key),
+              () => (canReuseMemo(shared) ? shared.configValues.get(key) : undefined),
+            ),
       ).pipe(Effect.orElseSucceed(() => null));
     const readRemoteUrlKey = (remoteName: string | null) =>
       remoteName === null
