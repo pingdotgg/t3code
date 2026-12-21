@@ -12,11 +12,7 @@ import { useState } from "react";
 
 import { environmentCatalog } from "../connection/catalog";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import {
-  environmentPresentations,
-  environmentSummaries,
-  useEnvironmentPresentation,
-} from "./presentation";
+import { environmentPresentations, environmentSummaries } from "./presentation";
 import { primaryEnvironmentIdAtom } from "./primaryEnvironment";
 import { relayEnvironmentDiscovery } from "./relay";
 import {
@@ -99,17 +95,22 @@ export function readEnvironment(environmentId: EnvironmentId): EnvironmentPresen
   return presentation ? projectEnvironmentPresentation(environmentId, presentation) : null;
 }
 
+const NO_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
+
 export function useEnvironment(
   environmentId: EnvironmentId | null,
 ): EnvironmentPresentation | null {
-  const { presentation } = useEnvironmentPresentation(environmentId);
-  return environmentId === null || presentation === null
+  const presentation = useAtomValue(
+    environmentId
+      ? environmentPresentations.presentationAtom(environmentId)
+      : NO_ENVIRONMENT_PRESENTATION_ATOM,
+  );
+  return !environmentId || presentation === null
     ? null
     : projectEnvironmentPresentation(environmentId, presentation);
 }
 
 const NO_ENVIRONMENT_CATALOG_ATOM = Atom.make<null>(null);
-const NO_ENVIRONMENT_PRESENTATION_ATOM = Atom.make<null>(null);
 const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
 
 /** Whether `environmentId` is in this client's catalog. Unrelated environment changes do not re-render. */
