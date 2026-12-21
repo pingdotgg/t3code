@@ -309,6 +309,9 @@ export function moveComposerDraft(from: string, to: string): void {
 // A removed environment's drafts go with it, its threads' and their queued edits'.
 clearWhenEnvironmentRemoved(async (environmentId) => {
   await load();
+  for (const message of unsentMessages) {
+    if (message.key.startsWith(`${environmentId}:`)) unsentMessages.delete(message);
+  }
   const current = appAtomRegistry.get(state);
   const drafts = { ...current.drafts };
   for (const [key, draft] of Object.entries(drafts)) {

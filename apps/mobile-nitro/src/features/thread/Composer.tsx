@@ -1303,7 +1303,10 @@ export const Composer = memo(function Composer(props: {
     };
     const settle = (failure: string | null, restoreReviewComments?: () => void) => {
       release();
-      if (failure === null) {
+      // A message can wait while its server is removed, which cleared the drafts of its threads.
+      const serverRemoved =
+        appAtomRegistry.get(environmentPresentations.presentationAtom(environmentId)) === null;
+      if (failure === null || serverRemoved) {
         discardAttachmentFiles(sending);
         return;
       }
