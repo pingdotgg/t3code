@@ -248,7 +248,9 @@ interface CreateManagerOptions {
   > | null;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
-  readsTerminal?: (processIds: ReadonlyArray<number>, device: string) => Effect.Effect<boolean>;
+  processStdin?: (
+    processIds: ReadonlyArray<number>,
+  ) => Effect.Effect<ReadonlyArray<TerminalManager.ProcessStdin>>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -304,7 +306,7 @@ const createManager = (
         // Fixture pids are not real processes; default to a shell idle at its prompt.
         foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
         ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
-        ...(options.readsTerminal !== undefined ? { readsTerminal: options.readsTerminal } : {}),
+        ...(options.processStdin !== undefined ? { processStdin: options.processStdin } : {}),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -1018,6 +1020,7 @@ it.layer(
     "prompt",
     "quiet",
     "background",
+    "job-control background",
     "busy",
     "close",
     { interrupt: "\x03" },
@@ -1029,20 +1032,29 @@ it.layer(
     (outcome) =>
       Effect.gen(function* () {
         let busy = false;
+        // Without a bracketed paste signal, these release after a quiet period.
+        const released =
+          outcome === "quiet" || outcome === "background" || outcome === "job-control background";
         const { manager, ptyAdapter } = yield* createManager(5, {
-          shellResolver: () =>
-            outcome === "quiet" || outcome === "background" ? "/bin/bash" : "/bin/fish",
+          shellResolver: () => (released ? "/bin/bash" : "/bin/fish"),
           canonicalInput: () => Effect.succeed(true),
           subprocessPollIntervalMs: 60_000,
           processTable: Effect.sync(() =>
             busy
               ? [{ pid: 9001, ppid: 9000, name: "fastfetch" }]
-              : outcome === "background"
+              : outcome === "background" || outcome === "job-control background"
                 ? [{ pid: 9002, ppid: 9000, name: "sleep" }]
                 : [],
           ),
-          // A foreground startup program reads the terminal; a background job has /dev/null.
-          readsTerminal: () => Effect.sync(() => busy),
+          // A background job reads /dev/null without job control, and has its own group with it.
+          processStdin: () =>
+            Effect.sync(() => [
+              busy
+                ? { stdin: "/dev/pts/7", group: 9000, foregroundGroup: 9000 }
+                : outcome === "job-control background"
+                  ? { stdin: "/dev/pts/7", group: 9002, foregroundGroup: 9000 }
+                  : { stdin: "/dev/null", group: 9000, foregroundGroup: 9000 },
+            ]),
         });
         yield* manager.open(openInput());
         const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
@@ -1080,7 +1092,7 @@ it.layer(
           shell.emitData("ready> ");
           yield* TestClock.adjust("6 seconds");
           expect(shell.writes).toEqual(["y\r", "dev\r", "test\r"]);
-        } else if (outcome === "quiet" || outcome === "background") {
+        } else if (released) {
           yield* TestClock.adjust("2 seconds");
           shell.emitData("custom> ");
           yield* TestClock.adjust("2 seconds");

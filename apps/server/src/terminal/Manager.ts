@@ -1107,6 +1107,13 @@ function deriveSubprocessInspectResult(
   };
 }
 
+/** A process's stdin and process group, and its terminal's foreground group; null when unknown. */
+export interface ProcessStdin {
+  readonly stdin: string | null;
+  readonly group: number | null;
+  readonly foregroundGroup: number | null;
+}
+
 // Field 8 of /proc/<pid>/stat is the tty's foreground process group; comm (field 2) may hold spaces or parens.
 function parseProcStatForegroundProcessGroup(stat: string): number | null {
   const tpgid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
@@ -2171,7 +2178,7 @@ interface TerminalManagerOptions {
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
-  readsTerminal?: (processIds: ReadonlyArray<number>, device: string) => Effect.Effect<boolean>;
+  processStdin?: (processIds: ReadonlyArray<number>) => Effect.Effect<ReadonlyArray<ProcessStdin>>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2497,31 +2504,71 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             queryElapsedMs,
           }),
         );
-  // Whether any of the processes has the terminal as stdin. Without job control, as in a bash
-  // rc file, a background job gets /dev/null instead, so only a foreground program counts.
-  const readsTerminal =
-    options.readsTerminal ??
-    ((processIds: ReadonlyArray<number>, device: string) =>
+  const processStdin =
+    options.processStdin ??
+    ((processIds: ReadonlyArray<number>) =>
       platform === "linux"
         ? Effect.forEach(processIds, (pid) =>
-            fileSystem.readLink(`/proc/${pid}/fd/0`).pipe(Effect.orElseSucceed(() => null)),
-          ).pipe(Effect.map((stdins) => stdins.includes(device)))
-        : processRunner
-            .run({
+            Effect.all([
+              fileSystem.readLink(`/proc/${pid}/fd/0`),
+              fileSystem.readFileString(`/proc/${pid}/stat`),
+            ]).pipe(
+              Effect.map(([stdin, stat]): ProcessStdin => {
+                const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+                return { stdin, group: Number(fields[2]), foregroundGroup: Number(fields[5]) };
+              }),
+              // A process that exited since the snapshot reads nothing.
+              Effect.orElseSucceed(() => null),
+            ),
+          ).pipe(Effect.map((entries) => entries.filter((entry) => entry !== null)))
+        : Effect.all([
+            processRunner.run({
+              command: posixPsCommand ?? "ps",
+              args: ["-o", "pid=,pgid=,tpgid=", "-p", processIds.join(",")],
+              timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+              timeoutBehavior: "timedOutResult",
+            }),
+            processRunner.run({
               command: "lsof",
               args: ["-a", "-d", "0", "-Fn", "-p", processIds.join(",")],
               timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
               timeoutBehavior: "timedOutResult",
-            })
-            .pipe(
-              Effect.map(
-                (result) =>
-                  result.timedOut ||
-                  result.stdout.length === 0 ||
-                  result.stdout.split("\n").includes(`n${device}`),
-              ),
-              Effect.orElseSucceed(() => true),
-            ));
+            }),
+          ]).pipe(
+            Effect.map(([ps, lsof]) => {
+              const groups = new Map<number, [number, number]>();
+              for (const line of ps.timedOut ? [] : ps.stdout.split("\n")) {
+                const [pid, group, foregroundGroup] = line.trim().split(/\s+/).map(Number);
+                if (pid !== undefined && group !== undefined && foregroundGroup !== undefined) {
+                  groups.set(pid, [group, foregroundGroup]);
+                }
+              }
+              const stdins = new Map<number, string>();
+              let pid = 0;
+              for (const line of lsof.timedOut ? [] : lsof.stdout.split("\n")) {
+                if (line.startsWith("p")) pid = Number(line.slice(1));
+                else if (line.startsWith("n")) stdins.set(pid, line.slice(1));
+              }
+              return processIds.map((id): ProcessStdin => ({
+                stdin: stdins.get(id) ?? null,
+                group: groups.get(id)?.[0] ?? null,
+                foregroundGroup: groups.get(id)?.[1] ?? null,
+              }));
+            }),
+            Effect.orElseSucceed(() =>
+              processIds.map(() => ({ stdin: null, group: null, foregroundGroup: null })),
+            ),
+          ));
+  // Only a foreground program reading the terminal holds a script. Without job control, as in a
+  // bash rc file, a background job's stdin is /dev/null; with it, the job has its own group.
+  const readsTerminal = (processIds: ReadonlyArray<number>, device: string) =>
+    Effect.map(processStdin(processIds), (entries) =>
+      entries.some(
+        ({ stdin, group, foregroundGroup }) =>
+          (stdin === null || stdin === device) &&
+          (group === null || foregroundGroup === null || group === foregroundGroup),
+      ),
+    );
   // A silent startup child can appear between polls. Only a fresh, successful check rules it out.
   const startupShellBusy = (process: PtyAdapter.PtyProcess, shell: string | null) =>
     acquireSubprocessInspector(PROCESS_TABLE_QUERY_TIMEOUT).pipe(
