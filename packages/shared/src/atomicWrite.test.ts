@@ -35,6 +35,7 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-atomic-write-" });
       yield* fs.makeDirectory(path.join(root, "t3-write-abandoned"));
+      yield* fs.writeFileString(path.join(root, "t3-write-abandoned", "contents.tmp"), "partial");
       yield* fs.utimes(path.join(root, "t3-write-abandoned"), 0, 0);
       yield* fs.makeDirectory(path.join(root, "t3-write-live"));
 
@@ -58,11 +59,16 @@ it.layer(NodeServices.layer)("writeFileStringAtomically", (it) => {
       yield* fs.makeDirectory(path.dirname(link), { recursive: true });
       yield* fs.writeFileString(destination, "before");
       yield* fs.symlink(destination, link);
+      const userFolder = path.join(root, "dotfiles", "t3-write-backups");
+      yield* fs.makeDirectory(userFolder);
+      yield* fs.writeFileString(path.join(userFolder, "notes.txt"), "mine");
+      yield* fs.utimes(userFolder, 0, 0);
 
       yield* writeFileStringAtomically({ filePath: link, contents: "after" });
 
       assert.strictEqual(yield* fs.readLink(link), destination);
       assert.strictEqual(yield* fs.readFileString(destination), "after");
+      assert.strictEqual(yield* fs.readFileString(path.join(userFolder, "notes.txt")), "mine");
     }),
   );
 

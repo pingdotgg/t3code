@@ -23,7 +23,24 @@ export const ATOMIC_WRITE_TEMP_PREFIX = "t3-write-";
 // A killed process never runs the temp folder's finalizer. Folders idle this long belong to no
 // live write, so the first write to each folder per process removes them.
 const ABANDONED_TEMP_DIRECTORY_IDLE_MS = 60 * 60 * 1000;
+const TEMP_FILE_NAME = "contents.tmp";
 const sweptDirectories = new Set<string>();
+
+// Symlinked targets can sit in user folders: remove only our own file, then the folder non-recursively.
+const removeAbandonedTempDirectory = Effect.fn("atomicWrite.removeAbandonedTempDirectory")(
+  function* (tempPath: string, staleBeforeMs: number) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const info = yield* fs.lstat(tempPath);
+    const modifiedMs = Option.getOrUndefined(info.mtime)?.getTime();
+    if (info.type !== "Directory" || modifiedMs === undefined || modifiedMs > staleBeforeMs) return;
+    const entries = yield* fs.readDirectory(tempPath);
+    if (entries.some((entry) => entry !== TEMP_FILE_NAME)) return;
+    if (entries.length > 0) yield* fs.remove(path.join(tempPath, TEMP_FILE_NAME));
+    yield* fs.remove(tempPath);
+  },
+  (effect) => Effect.ignore(effect),
+);
 
 // Idle time is measured against our own new temp folder so both mtimes come from one filesystem clock.
 const removeAbandonedTempDirectories = Effect.fn("atomicWrite.removeAbandonedTempDirectories")(
@@ -34,20 +51,9 @@ const removeAbandonedTempDirectories = Effect.fn("atomicWrite.removeAbandonedTem
     if (ownMtime === undefined) return;
     const staleBeforeMs = ownMtime.getTime() - ABANDONED_TEMP_DIRECTORY_IDLE_MS;
     for (const name of yield* fs.readDirectory(directory)) {
-      if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX)) continue;
       const tempPath = path.join(directory, name);
-      if (tempPath === ownTempDirectory) continue;
-      yield* fs.stat(tempPath).pipe(
-        Effect.flatMap((info) => {
-          const modifiedMs = Option.getOrUndefined(info.mtime)?.getTime();
-          return info.type === "Directory" &&
-            modifiedMs !== undefined &&
-            modifiedMs <= staleBeforeMs
-            ? fs.remove(tempPath, { recursive: true })
-            : Effect.void;
-        }),
-        Effect.ignore,
-      );
+      if (!name.startsWith(ATOMIC_WRITE_TEMP_PREFIX) || tempPath === ownTempDirectory) continue;
+      yield* removeAbandonedTempDirectory(tempPath, staleBeforeMs);
     }
   },
 );
@@ -88,7 +94,7 @@ export const writeFileStringAtomically = (input: {
         sweptDirectories.add(targetDirectory);
         yield* removeAbandonedTempDirectories(targetDirectory, tempDirectory).pipe(Effect.ignore);
       }
-      const tempPath = path.join(tempDirectory, "contents.tmp");
+      const tempPath = path.join(tempDirectory, TEMP_FILE_NAME);
 
       // One write-only handle: a reopen fails when the umask or the chmod drops access.
       // Without the sync, a crash soon after the rename can leave the target empty.
