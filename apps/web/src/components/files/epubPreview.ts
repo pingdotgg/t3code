@@ -1,3 +1,4 @@
+import { scriptNumber } from "@t3tools/shared/scriptNumber";
 import { sha1 } from "@noble/hashes/legacy";
 import { GENERIC_MIME_TYPES } from "@t3tools/shared/image";
 import { graphemeCutIndex } from "@t3tools/shared/String";
@@ -11,7 +12,6 @@ import {
   previewImageSize,
   parseXml,
   rubyText,
-  scriptNumber,
   text,
   type XmlNode,
 } from "./documentPreviewXml";
@@ -340,11 +340,9 @@ function labelText(node: XmlNode): string {
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
   const only = node.children.length === 1 ? node.children[0] : undefined;
-  if ((tag === "sup" || tag === "sub") && only?.name === "#text") {
-    // A space inside the tag, as in <sup>6 </sup>, stays beside the raised digits.
-    const number = only.text.trim();
-    const value = scriptNumber(tag, number);
-    return value ? only.text.replace(number, value) : only.text;
+  if (only?.name === "#text") {
+    const number = scriptNumber(tag, only.text);
+    if (number) return number;
   }
   // A MathML script such as Pandoc's $x^2$ or $\mathrm{SO}_4^{2-}$ reads the same way.
   if (tag === "msup" || tag === "msub" || tag === "msubsup") {

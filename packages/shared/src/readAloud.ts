@@ -29,8 +29,22 @@ const parser = unified()
   .freeze();
 const mathParser = parser().use(remarkMath, { singleDollarTextMath: true }).freeze();
 
-// Already ends a sentence, allowing closing quotes or brackets after the punctuation.
-const SENTENCE_END = /[.!?؟۔।॥…:;。！？：；]["'”’)\]）」』]*$/u;
+const CLOSING_GUILLEMET = /(?:[ \u00a0\u202f]*»["'”’)\]]*)?/u.source;
+const CLOSING_MARKS = /["'”’“)\]）」』]*/u.source + CLOSING_GUILLEMET;
+const SENTENCE_END = new RegExp(`[.!?؟۔।॥…:;。！？：；]${CLOSING_MARKS}$`, "u");
+const SPACED_END = `[.!?۔।॥]${CLOSING_MARKS}`;
+const CJK_END = /[。！？]["'”’）」』]?[”’）」』]*/u.source;
+const ARABIC_QUESTION = /؟["'”’)\]]?[”’)\]]*/u.source + CLOSING_GUILLEMET;
+// Playback can restart after an Arabic question mark without a space. Audio chunks
+// need a word boundary there so alignment can still find the whole word.
+const CHUNK_END = new RegExp(
+  String.raw`(?:${SPACED_END}|${ARABIC_QUESTION})(?=\s)|${CJK_END}`,
+  "gu",
+);
+const RESTART_END = new RegExp(
+  String.raw`${SPACED_END}\s+|(?:${ARABIC_QUESTION}|${CJK_END})\s*|\n`,
+  "gu",
+);
 const SPACE = /\s/;
 // Words split at spaces and after a Chinese, Japanese or Arabic sentence end, which no space may follow.
 // One closing mark of any kind, then only directional ones: a second straight quote may open the next sentence.
@@ -614,14 +628,12 @@ export function splitReadAloudSpans(text: string, limit = 3500) {
   let offset = text.length - text.trimStart().length;
   while (rest.length > limit) {
     const part = rest.slice(0, limit);
-    const sentence = [
-      ...rest
-        .slice(0, limit + 1)
-        .matchAll(/[.!?]["'”’)\]]*(?=\s)|[؟۔।॥](?=\s)|[。！？]["'”’）」』]?[”’）」』]*/gu),
-    ]
-      .filter((match) => match.index + match[0].length <= limit)
-      .at(-1);
-    let at = sentence ? sentence.index + sentence[0].length : part.lastIndexOf(" ");
+    let at = 0;
+    for (const match of rest.slice(0, limit + 1).matchAll(CHUNK_END)) {
+      const end = match.index + match[0].length;
+      if (end <= limit) at = end;
+    }
+    if (!at) at = part.lastIndexOf(" ");
     if (at <= 0) at = limit;
     if (/[\uD800-\uDBFF]/.test(rest[at - 1] ?? "")) at--;
     spans.push({ start: offset, text: rest.slice(0, at).trim() });
@@ -643,9 +655,7 @@ const MAX_LEAD_IN = 400;
 export function readAloudSentenceStart(text: string, at: number) {
   const prefix = text.slice(0, at);
   let start = 0;
-  const ends =
-    /[.!?]["'”’“)\]]*(?:[ \u00a0\u202f]*»["'”’)\]]*)?\s+|[۔।॥]\s+|؟["'”’)\]]?[”’)\]]*\s*|[。！？]["'”’）」』]?[”’）」』]*\s*|\n/gu;
-  while (ends.test(prefix)) start = ends.lastIndex;
+  while (RESTART_END.test(prefix)) start = RESTART_END.lastIndex;
   return at - start > MAX_LEAD_IN ? at : start;
 }
 
@@ -833,6 +843,53 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
     }
     return true;
   };
+  type ResyncBucket = { readonly positions: number[]; cursor: number };
+  // Fall back to a lazy `RESYNC_RUN`-gram index once linear resync scanning exceeds a small
+  // budget, keeping short/local resyncs allocation-free while preventing O(N * M) scans on long
+  // divergent replies. Keys hold only letters/digits, so spaces cannot collide, and cursors
+  // advance monotonically with `j`.
+  let resyncIndex: Map<string, ResyncBucket> | null = null;
+  let resyncSteps = 0;
+  const resyncKey = (words: ReadonlyArray<ComparedWord>, from: number) => {
+    let key = words[from]!.key;
+    for (let offset = 1; offset < RESYNC_RUN; offset++) key += ` ${words[from + offset]!.key}`;
+    return key;
+  };
+  const findResync = (from: number, after: number): number => {
+    if (from + RESYNC_RUN > spoken.length) {
+      for (let at = after + 1; at < shown.length; at++) {
+        if (agrees(from, at, RESYNC_RUN)) return at;
+      }
+      return -1;
+    }
+    if (resyncIndex === null) {
+      let at = after + 1;
+      for (; at < shown.length && resyncSteps < 256; at++) {
+        resyncSteps++;
+        if (agrees(from, at, RESYNC_RUN)) return at;
+      }
+      if (at >= shown.length) return -1;
+      resyncIndex = new Map();
+      for (let pos = after + 1; pos + RESYNC_RUN <= shown.length; pos++) {
+        const key = resyncKey(shown, pos);
+        const bucket = resyncIndex.get(key);
+        if (bucket) bucket.positions.push(pos);
+        else resyncIndex.set(key, { positions: [pos], cursor: 0 });
+      }
+    }
+    const bucket = resyncIndex.get(resyncKey(spoken, from));
+    if (bucket) {
+      while (bucket.cursor < bucket.positions.length && bucket.positions[bucket.cursor]! <= after) {
+        bucket.cursor++;
+      }
+      const match = bucket.positions[bucket.cursor];
+      if (match !== undefined) return match;
+    }
+    for (let at = Math.max(after + 1, shown.length - RESYNC_RUN + 1); at < shown.length; at++) {
+      if (agrees(from, at, RESYNC_RUN)) return at;
+    }
+    return -1;
+  };
   let i = 0;
   let j = 0;
   // A lone equal word is trusted only right after a match; elsewhere "the" would match anywhere.
@@ -843,9 +900,10 @@ function alignWords(spoken: ReadonlyArray<ComparedWord>, shown: ReadonlyArray<Co
       for (let skip = 0; skip <= distance && !next; skip++)
         if (agrees(i + skip, j + distance - skip, distance === 0 && synced ? 1 : 2))
           next = { i: i + skip, j: j + distance - skip };
-    if (!next)
-      for (let at = j + 1; at < shown.length && !next; at++)
-        if (agrees(i, at, RESYNC_RUN)) next = { i, j: at };
+    if (!next) {
+      const at = findResync(i, j);
+      if (at !== -1) next = { i, j: at };
+    }
     synced = next !== null;
     if (!next) {
       i++;
@@ -872,11 +930,23 @@ function alignShown(markdown: string, shown: string, options: ReadAloudShownOpti
   // the words said for it, such as "line", would match prose that happens to hold them.
   const speech = speechOf(markdown, false, {}, false);
   const formulas = options.math ? markdownMathRanges(markdown) : [];
+  const overlapsFormula = (start: number, end: number) => {
+    if (formulas.length === 0 || !(start < end)) return false;
+    let low = 0;
+    let high = formulas.length;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (formulas[mid]!.end > start) high = mid;
+      else low = mid + 1;
+    }
+    const range = formulas[low];
+    return range !== undefined && range.start < end;
+  };
   const spoken = comparedWords(speech.text).map((word) => {
     const sources = speech.sources.slice(word.start, word.end).filter((at) => at !== ADDED);
     const sourceStart = Math.min(...sources);
     const sourceEnd = Math.max(...sources) + 1;
-    const drawn = formulas.some((range) => sourceStart < range.end && sourceEnd > range.start);
+    const drawn = overlapsFormula(sourceStart, sourceEnd);
     return { ...word, sourceStart, sourceEnd, drawn };
   });
   const shownWords = comparedWords(shown);
