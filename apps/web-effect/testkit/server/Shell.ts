@@ -61,14 +61,31 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
     current: () => snapshot,
     /** An active thread as the server holds it. */
     thread: find,
-    /** Replaces a thread's row where it is (or adds it last) and streams the change. */
+    /**
+     * Replaces a thread's row where it is (or adds it last) and streams the change. An archived
+     * row leaves the active list for the archive, as apps/server's shell stream removes it.
+     */
     setRow: (changed: OrchestrationV2ThreadShell) => {
+      const others = (rows: ReadonlyArray<OrchestrationV2ThreadShell>) =>
+        rows.filter((existing) => existing.id !== changed.id);
+      if (changed.archivedAt !== null) {
+        snapshot = {
+          ...snapshot,
+          threads: others(snapshot.threads),
+          archivedThreads: [...others(snapshot.archivedThreads), changed],
+        };
+        stream.push([
+          { kind: "thread.removed", sequence: next(), location: "active", threadId: changed.id },
+        ]);
+        return;
+      }
       const known = find(changed.id) !== undefined;
       snapshot = {
         ...snapshot,
         threads: known
           ? snapshot.threads.map((existing) => (existing.id === changed.id ? changed : existing))
           : [...snapshot.threads, changed],
+        archivedThreads: others(snapshot.archivedThreads),
       };
       stream.push([
         { kind: "thread.updated", sequence: next(), location: "active", thread: changed },

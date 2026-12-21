@@ -481,6 +481,8 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   ChangedGroupIcon: { icon: Schema.NullOr(ProjectIconOverride) },
   PressedRemoveGroupIcon: {},
   ReceivedGroupRequest: { threads: Schema.Array(ScopedThreadRef) },
+  /** The time on Effect's clock, which the sidebar's readers decide from. */
+  TickedClock: { now: Schema.String },
   /** A group heading's ⋯ button or right click; the ⋯ button gives its own corner. */
   OpenedGroupMenu: {
     groupId: Schema.String,

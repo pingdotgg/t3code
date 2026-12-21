@@ -6,6 +6,13 @@ import {
   queuedRunsInDeliveryOrder,
   queueReleaseEvents,
 } from "@t3tools/shared/orchestrationV2QueuedRuns";
+import {
+  archivedThreadRecord,
+  snoozedThreadRecord,
+  unarchivedThreadRecord,
+  unsnoozedThreadRecord,
+  withPullRequestWatch,
+} from "@t3tools/shared/orchestrationV2ThreadRecord";
 import { graphemeSegmenter } from "../utils/graphemePrefix.ts";
 
 import type {
@@ -1058,16 +1065,6 @@ function isLiveRun(run: OrchestrationV2Run): boolean {
 
 function hasLiveRun(projection: Pick<OrchestrationV2ThreadProjection, "runs">): boolean {
   return projection.runs.some(isLiveRun);
-}
-
-function withPullRequestWatch(
-  link: ThreadPullRequestLink,
-  watch: ThreadPullRequestWatch | undefined,
-): ThreadPullRequestLink {
-  const { watch: previous, endedWatch, ...rest } = link;
-  if (watch !== undefined) return { ...rest, watch };
-  const ended = previous ?? endedWatch;
-  return ended === undefined ? rest : { ...rest, endedWatch: ended };
 }
 
 function syncedPullRequestWatch(
@@ -6010,16 +6007,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const updatedThread: OrchestrationV2AppThread = (() => {
       switch (command.type) {
         case "thread.archive":
-          return {
-            ...thread,
-            archivedAt: now,
-            titleRegeneration: null,
-            guestShare: null,
-            pullRequests: thread.pullRequests?.map((link) => withPullRequestWatch(link, undefined)),
-            updatedAt: now,
-          };
+          return archivedThreadRecord(thread, now);
         case "thread.unarchive":
-          return { ...thread, archivedAt: null, updatedAt: now };
+          return unarchivedThreadRecord(thread, now);
         case "thread.settle": {
           const wasPinned = thread.pinnedAt != null;
           const alreadySettled =
@@ -6062,26 +6052,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             updatedAt: alreadyPinnedActive ? thread.updatedAt : now,
           };
         }
-        case "thread.snooze": {
-          // Re-snoozing acknowledges the latest wake even at the same time; commandId deduplicates retries.
-          return {
-            ...thread,
-            snoozedUntil,
-            limitRecovery: thread.limitRecovery ? { ...thread.limitRecovery, snooze: false } : null,
-            snoozedAt: now,
-            updatedAt: now,
-          };
-        }
-        case "thread.unsnooze": {
-          const alreadyAwake = thread.snoozedUntil == null;
-          return {
-            ...thread,
-            snoozedUntil: null,
-            snoozedAt: null,
-            lastSnoozeWakeAt: alreadyAwake ? thread.lastSnoozeWakeAt : now,
-            updatedAt: alreadyAwake ? thread.updatedAt : now,
-          };
-        }
+        // The commandId deduplicates retries.
+        case "thread.snooze":
+          return snoozedThreadRecord(thread, snoozedUntil, now);
+        case "thread.unsnooze":
+          return unsnoozedThreadRecord(thread, now);
         case "thread.auto-settle.set": {
           const unchanged = command.enabled === (thread.autoSettleDisabledAt == null);
           return {

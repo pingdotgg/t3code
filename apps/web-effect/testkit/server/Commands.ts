@@ -1,6 +1,5 @@
 import {
   CommandId,
-  type OrchestrationV2DomainEvent,
   RunId,
   type ThreadId,
   ModelSelection,
@@ -33,6 +32,7 @@ import * as Schema from "effect/Schema";
 
 import { thread } from "../fixtures/ServerData.ts";
 import * as Timeline from "../fixtures/Timeline.ts";
+import { recordChange, type ThreadRecordEvent } from "./ThreadRecords.ts";
 import type { ServerContext } from "./Context.ts";
 import type { FakeShell } from "./Shell.ts";
 import type { FakeThreads } from "./Threads.ts";
@@ -77,11 +77,6 @@ export const refusal = (command: OrchestrationV2Command, message: string) =>
   });
 
 const isRefusal = Schema.is(OrchestrationV2DispatchCommandError);
-
-type ThreadRecordEvent = Extract<
-  OrchestrationV2DomainEvent,
-  { readonly payload: OrchestrationV2ThreadProjection["thread"] }
->["type"];
 
 const encodeModelSelection = Schema.encodeSync(Schema.toCodecJson(ModelSelection)) as (
   selection: ModelSelection,
@@ -308,6 +303,15 @@ export const install = (
 
   const apply = (command: OrchestrationV2Command) =>
     Effect.map(DateTime.now, (now) => {
+      const record = recordChange(command, now);
+      if (record !== undefined) {
+        return changeThread(
+          { type: command.type, threadId: record.threadId },
+          record.type,
+          now,
+          record.change,
+        );
+      }
       switch (command.type) {
         case "message.dispatch":
           return takeMessage(command, now);
@@ -327,56 +331,6 @@ export const install = (
             }),
           );
         }
-        case "thread.metadata.update":
-          if (
-            command.regenerateTitle !== undefined ||
-            command.continuation !== undefined ||
-            command.linkedPullRequest !== undefined ||
-            command.limitRecovery !== undefined
-          )
-            break;
-          return changeThread(command, "thread.metadata-updated", now, (current) => ({
-            ...current,
-            ...(command.title === undefined ? {} : { title: command.title }),
-            ...(command.branch === undefined ? {} : { branch: command.branch }),
-            ...(command.worktreePath === undefined ? {} : { worktreePath: command.worktreePath }),
-            updatedAt: now,
-          }));
-        case "thread.settle":
-          return changeThread(command, "thread.settled", now, (current) => ({
-            ...current,
-            settledOverride: "settled",
-            settledAt: command.settledAt ?? now,
-            pinnedAt: null,
-            snoozedUntil: null,
-            snoozedAt: null,
-            updatedAt: now,
-          }));
-        case "thread.unsettle":
-          return changeThread(command, "thread.unsettled", now, (current) => ({
-            ...current,
-            settledOverride: "active",
-            settledAt: null,
-            unsettledAt: now,
-            updatedAt: now,
-          }));
-        case "thread.visit":
-          return changeThread(command, "thread.visited", now, (current) => ({
-            ...current,
-            lastVisitedAt: DateTime.makeUnsafe(command.visitedAt),
-          }));
-        case "thread.runtime-mode.set":
-          return changeThread(command, "thread.runtime-mode-updated", now, (current) => ({
-            ...current,
-            runtimeMode: command.runtimeMode,
-            updatedAt: now,
-          }));
-        case "thread.interaction-mode.set":
-          return changeThread(command, "thread.interaction-mode-updated", now, (current) => ({
-            ...current,
-            interactionMode: command.interactionMode,
-            updatedAt: now,
-          }));
         case "queued-run.cancel": {
           // apps/server Orchestrator.dispatchQueuedRunCancel.
           const projection = threads.projection(command.threadId);

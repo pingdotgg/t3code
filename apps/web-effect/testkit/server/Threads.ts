@@ -16,6 +16,7 @@ import { applyOrchestrationV2ProjectionEvent } from "@t3tools/client-runtime/sta
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { threadPullRequestsOf } from "@t3tools/client-runtime/thread-pull-requests";
 import { threadShellFromProjection } from "@t3tools/shared/orchestrationV2ThreadShell";
+import { messageMatcher } from "@t3tools/shared/paletteSearch";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -234,6 +235,17 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
         : [{ runId: RunId.make("run-1"), text: options.suggestion }],
   );
 
+  // Message search, graded by the server's matcher. No story searches a message's words yet, so
+  // a hit is a miss until one needs its snippet.
+  const searches = answer(ctx.host, ORCHESTRATION_V2_WS_METHODS.searchThreads, ({ query }) => {
+    const matches = messageMatcher(query);
+    for (const row of shell.current().threads) {
+      const hit = projectionOf(row.id)?.messages.find((message) => matches(message.text) !== null);
+      if (hit !== undefined) ctx.miss(`message search for "${query}" matching ${row.id}`);
+    }
+    return { matches: [] };
+  });
+
   // A timeline's row starts as the server derives it, so its goal, work and run agree.
   for (const threadId of Object.keys(timelines)) {
     const projection = projectionOf(threadId);
@@ -251,6 +263,7 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
     streams,
     projectionReads,
     suggestions,
+    searches,
     /** A thread's projection as the server holds it now. */
     projection: projectionOf,
     /**

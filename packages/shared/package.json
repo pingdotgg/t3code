@@ -42,6 +42,10 @@
       "types": "./src/guestShareView.ts",
       "import": "./src/guestShareView.ts"
     },
+    "./orchestrationV2ThreadRecord": {
+      "types": "./src/orchestrationV2ThreadRecord.ts",
+      "import": "./src/orchestrationV2ThreadRecord.ts"
+    },
     "./orchestrationV2QueuedRuns": {
       "types": "./src/orchestrationV2QueuedRuns.ts",
       "import": "./src/orchestrationV2QueuedRuns.ts"

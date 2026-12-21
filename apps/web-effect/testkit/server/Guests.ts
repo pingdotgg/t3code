@@ -1,5 +1,9 @@
 import {
   CommandId,
+  GUEST_SHARE_TTL_MS,
+  GuestShareCreateError,
+  GuestShareId,
+  WS_METHODS,
   GUEST_HISTORY_ROUTE,
   GUEST_ROUTE_PREFIX,
   GUEST_SHARE_PARAM,
@@ -8,12 +12,16 @@ import {
 } from "@t3tools/contracts";
 import { decideGuestShareCommand } from "@t3tools/shared/guestShareDecider";
 import { guestShareView, guestThreadModel } from "@t3tools/shared/guestShareView";
+import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { ServerContext } from "./Context.ts";
+
+/** The T3 Connect host the fake's guest links are served from. */
+const GUEST_HOST = "guest.example.test";
 import type { FakeShell } from "./Shell.ts";
 import type { FakeThreads } from "./Threads.ts";
 
@@ -107,7 +115,50 @@ export const install = (ctx: ServerContext, shell: FakeShell, threads: FakeThrea
     ),
   );
 
-  return { redeems };
+  // apps/server GuestShareService.create: the share opens on the thread, and its invite links to it.
+  let shareCount = 0;
+  const created = answer(ctx.host, WS_METHODS.guestShareCreate, ({ threadId }) =>
+    Effect.gen(function* () {
+      const projection = threads.projection(threadId);
+      if (projection === undefined) {
+        ctx.miss(`a guest link for unknown thread ${threadId}`);
+        return yield* new GuestShareCreateError({ reason: "thread_unavailable" });
+      }
+      const now = yield* DateTime.now;
+      shareCount += 1;
+      const shareId = GuestShareId.make(`share-${ctx.idPrefix}-${shareCount}`);
+      const decided = decideGuestShareCommand({
+        thread: projection.thread,
+        command: {
+          type: "thread.guest-share.open",
+          commandId: CommandId.make(`open-${shareId}`),
+          threadId,
+          shareId,
+          host: GUEST_HOST,
+          expiresAt: DateTime.formatIso(DateTime.add(now, { milliseconds: GUEST_SHARE_TTL_MS })),
+        },
+        now,
+      });
+      if (Result.isFailure(decided) || decided.success.guestShare == null) {
+        return yield* new GuestShareCreateError({ reason: "thread_unavailable" });
+      }
+      threads.emit(threadId, [
+        {
+          type: "thread.guest-share-updated",
+          threadId,
+          providerInstanceId: projection.thread.providerInstanceId,
+          occurredAt: now,
+          payload: decided.success,
+        },
+      ]);
+      return {
+        url: `https://${GUEST_HOST}/guest#${shareId}.signature`,
+        share: decided.success.guestShare,
+      };
+    }),
+  );
+
+  return { redeems, created };
 };
 
 export type FakeGuests = ReturnType<typeof install>;

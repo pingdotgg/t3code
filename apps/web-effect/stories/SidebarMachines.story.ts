@@ -1,0 +1,226 @@
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { projectKey } from "@t3tools/client-runtime/state/entities";
+import { Router } from "effect/ui";
+import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
+import { assert, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+
+import { AppNoDeps } from "../src/components/App.ts";
+import { AppRoute, threadRoute } from "../src/routes.ts";
+import * as ComposerApi from "../src/services/ComposerApi.ts";
+import * as SettingsCoreApi from "../src/services/SettingsCoreApi.ts";
+import { project, PULL_REQUESTS, pullRequest, thread } from "../testkit/FakeServer.ts";
+import { makePlayApp } from "../testkit/PlayApp.ts";
+
+const at = (iso: string) => DateTime.makeUnsafe(iso);
+const buildBox = EnvironmentId.make("build-box");
+
+/** One repository, cloned on this machine and on the build box. */
+const t3code = {
+  canonicalKey: "github.com/pingdotgg/t3code",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "git@github.com:pingdotgg/t3code.git",
+  },
+  displayName: "t3code",
+};
+
+/**
+ * This machine's clone, renamed "T3" here; the build box's clone of it, and an api project only
+ * the build box has.
+ */
+const machinesApp = Layer.mergeAll(
+  makePlayApp({
+    url: "/",
+    primary: {
+      shell: {
+        projects: [
+          project({
+            id: "proj-local",
+            title: "T3",
+            hasCustomTitle: true,
+            workspaceRoot: "/workspace/t3code",
+            repositoryIdentity: t3code,
+          }),
+        ],
+        threads: [
+          thread({
+            id: "local-thread",
+            projectId: "proj-local",
+            title: "Local thread",
+            updatedAt: at("2026-01-01T03:00:00.000Z"),
+          }),
+        ],
+      },
+      pullRequests: { entries: [pullRequest({ ...PULL_REQUESTS[0]!, projectId: "proj-local" })] },
+    },
+    saved: [
+      {
+        environmentId: buildBox,
+        label: "Build box",
+        shell: {
+          projects: [
+            project({
+              id: "proj-box",
+              title: "t3code-box",
+              workspaceRoot: "/srv/t3code",
+              repositoryIdentity: t3code,
+            }),
+            project({ id: "proj-api", title: "api", workspaceRoot: "/srv/api" }),
+          ],
+          threads: [
+            thread({
+              id: "box-thread",
+              projectId: "proj-box",
+              title: "Build box thread",
+              updatedAt: at("2026-01-01T02:00:00.000Z"),
+            }),
+          ],
+        },
+        pullRequests: { entries: [pullRequest({ ...PULL_REQUESTS[0]!, projectId: "proj-box" })] },
+      },
+    ],
+  }),
+  TestGlobalEvents.layer,
+);
+
+const row = (title: string) => HtmlLocator.role("button", { name: new RegExp(`^${title}`) });
+
+it.effect(
+  "one repository is one folder across machines, under the name given here, and pull requests merge both servers",
+  () =>
+    Effect.gen(function* () {
+      const settings = yield* SettingsCoreApi.SettingsCoreApi;
+      yield* settings.updateClientSettings({ boringSidebarEnabled: true });
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const router = yield* Router.Router;
+
+      yield* play.expect(row("Local thread")).toExist();
+      yield* play.expect(row("Build box thread")).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "T3 (2)" })).toExist();
+
+      // The build box's clone was added after the rename; its thread heads with the name too.
+      yield* router.push(
+        threadRoute({ environmentId: buildBox, threadId: ThreadId.make("box-thread") }),
+      );
+      yield* play.expect(HtmlLocator.role("button", { name: "New thread in T3" })).toExist();
+
+      // Reachable from both, a pull request is listed once, as the primary's; the Server filter
+      // narrows the list to the other.
+      yield* router.push(AppRoute.PullRequests());
+      const listed = HtmlLocator.role("button", { name: `#142 ${PULL_REQUESTS[0]!.title}` });
+      yield* play.expect(Locator.inside(listed, Locator.text("Local"))).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: /Filters/ }));
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Server" }));
+      yield* play.click(HtmlLocator.role("menuitemradio", { name: "Build box" }));
+      yield* play.expect(Locator.inside(listed, Locator.text("Build box"))).toExist();
+      yield* play.expect(Locator.inside(listed, Locator.text("Local"))).toBeAbsent();
+    }).pipe(Effect.provide(machinesApp)),
+);
+
+it.effect(
+  "the project picker hides a machine's threads and drafts until shown again, and offers them back when nothing is left",
+  () =>
+    Effect.gen(function* () {
+      const composer = yield* ComposerApi.ComposerApi;
+      yield* composer.saveDraft(
+        `new:${projectKey({ environmentId: buildBox, projectId: ProjectId.make("proj-api") })}`,
+        { text: "Unsent on the build box", attachments: [], previews: {}, imageBytes: {} },
+      );
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      const draft = Locator.text("Unsent on the build box");
+      yield* play.expect(draft).toExist();
+      yield* play.expect(row("Build box thread")).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Projects" }));
+      yield* play.click(HtmlLocator.role("button", { name: "All environments" }));
+      yield* play.click(HtmlLocator.role("checkbox", { name: "Build box" }));
+      yield* play.expect(row("Local thread")).toExist();
+      yield* play.expect(row("Build box thread")).toBeAbsent();
+      yield* play.expect(draft).toBeAbsent();
+      // The trigger names the machines left while it hides one.
+      const trigger = HtmlLocator.role("button", { name: "Projects · Local" });
+      yield* play.expect(trigger).toExist();
+
+      // With one project left in view, New starts there instead of asking which project.
+      yield* play.keydown(HtmlLocator.label("Search projects"), "Escape");
+      yield* play.click(HtmlLocator.role("button", { name: "New thread" }));
+      assert.match((yield* Router.Router).location().url, /^\/draft\//);
+
+      // Archiving this machine's last thread leaves nothing shown: the sidebar offers the rest.
+      yield* play.fire(row("Local thread"), "contextmenu", {
+        button: 2,
+        x: 40,
+        y: 40,
+        shift: false,
+        ctrl: false,
+        alt: false,
+        meta: false,
+      });
+      yield* play.click(HtmlLocator.role("menuitem", { name: "Archive" }));
+      yield* play.expect(Locator.text("No threads in the selected environments")).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Show all environments" }));
+      yield* play.expect(row("Build box thread")).toExist();
+      yield* play.expect(draft).toExist();
+      yield* play.expect(HtmlLocator.role("button", { name: "Projects" })).toExist();
+    }).pipe(Effect.provide(machinesApp)),
+);
+
+const demoRepository = {
+  canonicalKey: "github.com/example-org/demo-repo",
+  locator: {
+    source: "git-remote" as const,
+    remoteName: "origin",
+    remoteUrl: "https://github.com/example-org/demo-repo.git",
+  },
+  displayName: "example-org/demo-repo",
+  owner: "example-org",
+  name: "demo-repo",
+  rootPath: "/projects/demo-repo",
+};
+
+it.effect("a thread row names its subfolder project, not its repository group", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    yield* play.expect(HtmlLocator.role("button", { name: "Thread 0, storefront" })).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/",
+          primary: {
+            shell: {
+              projects: [
+                project({
+                  id: "proj-1",
+                  title: "demo-repo",
+                  workspaceRoot: "/projects/demo-repo",
+                  repositoryIdentity: demoRepository,
+                }),
+                project({
+                  id: "proj-storefront",
+                  title: "storefront",
+                  workspaceRoot: "/projects/demo-repo/apps/storefront",
+                  repositoryIdentity: demoRepository,
+                }),
+              ],
+              threads: [
+                thread({
+                  id: "thread-0",
+                  projectId: "proj-storefront",
+                  title: "Thread 0",
+                  updatedAt: at("2026-01-01T03:00:00.000Z"),
+                }),
+              ],
+            },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
