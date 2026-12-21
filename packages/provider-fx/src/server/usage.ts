@@ -211,6 +211,9 @@ const fxUsageFormat: TranscriptUsageFormat<FxScanState> = {
     return parseRecord(parsed, state);
   },
   parseProjected: parseRecord,
+  // A log that ends inside a turn, because fx was killed or is still running, counts its last
+  // totals for the latest model until a `model_call` names one.
+  flushPending: recordPending,
   state: {
     initial: () => ({
       sessionId: "",

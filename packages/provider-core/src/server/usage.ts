@@ -67,6 +67,11 @@ export interface TranscriptUsageFormat<State> {
   /** Timestamps of malformed or inconsistent usage records, including skipped records. */
   readMalformedRecords?(state: State): readonly number[];
   /**
+   * Records still waiting on a later line, kept tentative at the end of the file. It gets a copy
+   * of the state, so a grown file resumes with them still waiting.
+   */
+  flushPending?(state: State): readonly UsageRecord[];
+  /**
    * Present for formats whose records depend on earlier lines. The state at a
    * resume point is persisted in the scan cache through `schema`, so a grown
    * file resumes with it. Absent means every line stands alone.

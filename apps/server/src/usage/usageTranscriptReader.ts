@@ -669,6 +669,7 @@ export async function readTranscriptRecords<State>(
     const tailState =
       decodeState === undefined ? state : (Option.getOrThrow(decodeState(encodedState)) as State);
     finish(tailState, tailRecords);
+    if (format.flushPending !== undefined) tailRecords.push(...format.flushPending(tailState));
 
     const guardLength = compressed ? 0 : Math.min(GUARD_LENGTH, resumeOffset);
     let guardHash = 0;

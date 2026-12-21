@@ -1402,7 +1402,8 @@ describe("UsageService", () => {
             1,
           );
 
-          // The server stops between a reply's totals and the call that names its model.
+          // The log ends between a reply's totals and the call that names its model, as when fx
+          // is killed. The totals count for the latest model until a call names one.
           const original = log(work, "original");
           yield* Effect.promise(() =>
             NodeFSP.appendFile(
@@ -1411,15 +1412,24 @@ describe("UsageService", () => {
             ),
           );
           assert.deepStrictEqual(fx(yield* service.readSummary(WINDOW)), [
-            priced(4, 6_000, 4_700, 102),
+            priced(5, 8_000, 6_500, 132),
           ]);
           yield* service.awaitPersisted;
           const restarted = yield* UsageService.make;
-          yield* Effect.promise(() =>
-            NodeFSP.appendFile(original, call(15, "anthropic/claude-priced-1.5")),
-          );
+          yield* Effect.promise(() => NodeFSP.appendFile(original, call(15, "google/saved-model")));
           assert.deepStrictEqual(fx(yield* restarted.readSummary(WINDOW)), [
-            priced(5, 8_000, 6_500, 132),
+            priced(4, 6_000, 4_700, 102),
+            {
+              model: "google/saved-model",
+              records: 1,
+              totals: {
+                uncachedInputTokens: 200,
+                cachedInputTokens: 1_800,
+                cacheCreationTokens: 0,
+                outputTokens: 30,
+                reasoningTokens: 15,
+              },
+            },
           ]);
 
           yield* restarted.awaitPersisted;
