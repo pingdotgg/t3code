@@ -85,6 +85,10 @@ const SED_LOCATION = String.raw`(?<=^sed: file )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p
 const AWK_LOCATION = String.raw`(?<=^[gm]?awk: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+(?=: )|(?=: line \d+:))`;
 // Prettier names a file as given, e.g. `[error] bad.js: SyntaxError: Unexpected token (2:11)`.
 const PRETTIER_FILE = String.raw`(?<=^\[error\] )${BARE_CHAR}+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`;
+const PRETTIER_SPACED_FILE_PATTERN = new RegExp(
+  String.raw`(?<=^\[error\] )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?=: SyntaxError: )`,
+  "u",
+);
 // glibc names a failed `assert`'s source as compiled, after the program, e.g. `app: main.c:12: main: Assertion `x' failed.`.
 // The path runs to the line, spaces included.
 const GLIBC_ASSERT_LOCATION = String.raw`(?<=^[^\s:]+: )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?=: (?:[^\x60]+: )?Assertion \x60.+' failed\.$)`;
@@ -1111,6 +1115,10 @@ function extractUnframedLinks(
     continues || !separatedLine.startsWith("psql:")
       ? null
       : PSQL_LOCATION_PATTERN.exec(separatedLine);
+  const prettierFile =
+    continues || !separatedLine.startsWith("[error] ") || !separatedLine.includes(": SyntaxError: ")
+      ? null
+      : PRETTIER_SPACED_FILE_PATTERN.exec(separatedLine);
   const xmllintFile = continues ? null : XMLLINT_LOCATION_PATTERN.exec(separatedLine);
   const xsltprocFile =
     separatedLine.startsWith("compilation error: file ") ||
@@ -1156,6 +1164,7 @@ function extractUnframedLinks(
       ...(rustcFile ? [rustcFile] : []),
       ...(crystalFile ? [crystalFile] : []),
       ...(psqlFile ? [psqlFile] : []),
+      ...(prettierFile ? [prettierFile] : []),
       ...(xmllintFile ? [xmllintFile] : []),
       ...(xsltprocFile ? [xsltprocFile] : []),
       ...(hadolintFile && hadolintFile !== spaced ? [hadolintFile] : []),

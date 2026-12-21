@@ -2236,6 +2236,12 @@ describe("extractTerminalLinks", () => {
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
   });
+  it("links spaced Prettier syntax error paths with line and column", () => {
+    const line = "[error] my dir/bad.js: SyntaxError: Unexpected token (2:11)";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/bad.js:2:11", start: 8, end: 21 },
+    ]);
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
