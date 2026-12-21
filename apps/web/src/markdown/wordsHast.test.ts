@@ -124,6 +124,33 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it("keeps IPv6 host brackets in Markdown links and autolinks without decoding the path or query", () => {
+    expect(wordsHtml("[Preview](http://[::1]:5173/)")).toContain('href="http://[::1]:5173/"');
+    expect(wordsHtml("<https://[2001:db8::1]/a[b]?q=%5Bx%5D>")).toContain(
+      'href="https://[2001:db8::1]/a%5Bb%5D?q=%5Bx%5D"',
+    );
+    expect(wordsHtml("[other](https://[::1]@example.test/)")).toContain(
+      'href="https://%5B::1%5D@example.test/"',
+    );
+    expect(wordsHtml("[invalid](http://[dead:beef]/)")).toContain('href="http://%5Bdead:beef%5D/"');
+  });
+
+  it("keeps an escaped warning marker literal and ordinary warnings tagged", () => {
+    expect(wordsHtml("> \\[!WARNING\\]\n> Body text.")).toBe(
+      '<blockquote dir="ltr">\n<p>[!WARNING]\nBody text.</p>\n</blockquote>',
+    );
+    expect(wordsHtml("> [!WARNING]\n> Body text.")).toBe(
+      '<blockquote data-alert="warning" dir="ltr">\n<p>Body text.</p>\n</blockquote>',
+    );
+    // An escaped example in a list's code, or a quote earlier in the list, shifts no other quote.
+    expect(wordsHtml("- ```md\n  > \\[!WARNING\\]\n  ```\n\n> [!WARNING]\n> Real")).toContain(
+      'data-alert="warning"',
+    );
+    expect(wordsHtml("- > ordinary\n- > &#91;!WARNING&#93;\n  > Literal")).not.toContain(
+      "data-alert",
+    );
+  });
+
   it.each([
     [
       "<dl><dt>T1<dd>D1<dt>T2<dd>D2</dl>",
@@ -425,14 +452,20 @@ describe("wordsHast", () => {
         url: `https://forge.dev/o/r/pull/${match[1]}`,
         kind: "reference" as const,
       }));
-    const html = wordsHtml("See #12 and `#13`.\n\n![shot](/api/attachments/1)", {
-      extensions: { changeRequest: { repositoryUrl: "https://forge.dev/o/r", autolinks } },
-    });
+    const html = wordsHtml(
+      "See #12 and `#13`.\n\n![shot](/api/attachments/1) [log](/api/attachments/2)",
+      {
+        extensions: {
+          changeRequest: { provider: "github", url: "https://forge.dev/o/r/pull/1", autolinks },
+        },
+      },
+    );
     expect(html).toContain(
       '<a href="https://forge.dev/o/r/pull/12" data-pull-request-autolink="reference">#12</a>',
     );
     expect(html).toContain('<code data-inline-code="" dir="ltr">#13</code>');
     expect(html).toContain('src="https://forge.dev/api/attachments/1"');
+    expect(html).toContain('href="https://forge.dev/api/attachments/2"');
   });
 
   it("renders math as SVG, and keeps money as text", () => {
@@ -465,7 +498,11 @@ describe("wordsHast", () => {
   });
 
   it("keeps a change request's backslash-escaped brackets as text, as its forge does", () => {
-    const changeRequest = { repositoryUrl: "https://github.com/o/r", autolinks: null };
+    const changeRequest = {
+      provider: "github",
+      url: "https://github.com/o/r/pull/1",
+      autolinks: null,
+    };
     const html = wordsHtml("- [T-1](https://x.dev/T-1) - \\[Endpoint MFE\\] text, \\(foo bar\\)", {
       math: true,
       extensions: { changeRequest },
