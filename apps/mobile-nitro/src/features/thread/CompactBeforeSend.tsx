@@ -68,10 +68,12 @@ export function useCompactBeforeSend(
   return {
     tokens,
     keepFullHistory,
+    /** The opt-out as it stands now; the composer stays up during uploads, so it can change. */
+    readKeepFullHistory: (): boolean => appAtomRegistry.get(keepFullHistoryAtom(composerKey)),
     /** Whether sending `text` now compacts first; checked at the exact send time. */
-    compactsOnSend: (text: string): boolean =>
+    compactsOnSend: (text: string, keepFullHistory: boolean): boolean =>
       tokens !== null &&
-      !appAtomRegistry.get(keepFullHistoryAtom(composerKey)) &&
+      !keepFullHistory &&
       tokensFor(
         appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef)),
         inputs,
