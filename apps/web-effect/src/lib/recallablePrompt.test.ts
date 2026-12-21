@@ -39,6 +39,13 @@ describe("recallableComposerPrompt", () => {
     expect(
       recallableComposerPrompt(`Explain @shell:4 now\n\n${terminal(4)}\n\n${terminal(7)}`),
     ).toBe("Explain now");
+    // A label inside a path or URL query is the user's text, as apps/web.
+    expect(recallableComposerPrompt(`See src/@shell:4 and @shell:4\n\n${terminal(4)}`)).toBe(
+      "See src/@shell:4 and",
+    );
+    expect(
+      recallableComposerPrompt(`See https://x.dev/?q=@shell:4&x=1 and @shell:4\n\n${terminal(4)}`),
+    ).toBe("See https://x.dev/?q=@shell:4&x=1 and");
     const inline = "Write <preview_annotation>\na\n</preview_annotation> or <preview_annotation>";
     expect(recallableComposerPrompt(`${inline}\nb\n</preview_annotation>`)).toBe(
       `${inline}\nb\n</preview_annotation>`,
