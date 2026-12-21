@@ -70,7 +70,9 @@ export interface TimelineRowSharedState {
   activeThreadEnvironmentId: EnvironmentId;
   onRevertToTurnCount: (targetTurnCount: number, messageId: MessageId) => void;
   onUseArtifactTemplate: (template: CodexArtifactTemplate) => void;
-  onSendAppMessage: ((text: string, reply?: ResponseContextRecord) => Promise<void>) | undefined;
+  onSendAppMessage:
+    | ((text: string, reply?: ResponseContextRecord, followComposer?: boolean) => Promise<void>)
+    | undefined;
   onAppFullscreenChange: (rowId: string, fullscreen: boolean) => void;
   onRunShellCommand: ((command: string) => void) | undefined;
   findActive: boolean;

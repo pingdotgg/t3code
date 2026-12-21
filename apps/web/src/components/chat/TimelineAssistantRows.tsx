@@ -34,6 +34,7 @@ import { useV2ItemSupport } from "../../state/v2ItemSupport";
 import { TimelineRowCtx, TimelineRowActivityCtx, type TimelineRow } from "./timelineRowContext";
 import { MESSAGE_HEADING_LEVEL, MessageAuthorHeading } from "./TimelineRowParts";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { ForkDraftCardScope } from "./ForkDraftCardScope";
 
 export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" }> }) {
   const ctx = use(TimelineRowCtx);
@@ -51,7 +52,12 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
       : text;
 
   return (
-    <>
+    <ForkDraftCardScope
+      messageId={row.message.id}
+      itemId={row.projectedItem?.item.id}
+      text={text}
+      streaming={Boolean(row.message.streaming)}
+    >
       <div className="relative min-w-0 px-1 py-0.5">
         <MessageAuthorHeading>T3 Code</MessageAuthorHeading>
         <div
@@ -127,7 +133,7 @@ export function AssistantTimelineRow({ row }: { row: Extract<TimelineRow, { kind
           />
         ) : null}
       </div>
-    </>
+    </ForkDraftCardScope>
   );
 }
 

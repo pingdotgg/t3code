@@ -328,7 +328,10 @@ import {
 } from "../state/server";
 import { holdBrowserTraceUploads } from "../state/browserTraceUpload";
 import { hostEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { FORK_UNAVAILABLE } from "@t3tools/client-runtime/state/composer-dispatch";
+import {
+  FORK_UNAVAILABLE,
+  resolveComposerDispatchMode,
+} from "@t3tools/client-runtime/state/composer-dispatch";
 import { environmentThreadDetails, threadEnvironment } from "../state/threads";
 import {
   resolveProviderMentionSkillsForCwd,
@@ -2373,7 +2376,12 @@ export default function ChatView(props: ChatViewProps) {
     scheduleComposerFocusStable();
   };
   const insertArtifactTemplateStable = useStableCallback(insertArtifactTemplate);
-  const sendAppMessage = async (text: string, reply?: ResponseContextRecord) => {
+  const followUpBehavior = useClientSettings((settings) => settings.followUpBehavior);
+  const sendAppMessage = async (
+    text: string,
+    reply?: ResponseContextRecord,
+    followComposer = false,
+  ) => {
     if (!isServerThread || activeThreadId === null) {
       throw new Error(gt`Messages from apps need a started thread.`);
     }
@@ -2395,7 +2403,14 @@ export default function ChatView(props: ChatViewProps) {
         ...(freshArm !== undefined && { freshContext: true }),
         runtimeMode,
         interactionMode: (reply && activeThread?.interactionMode) || DEFAULT_INTERACTION_MODE,
-        dispatchMode: "queue",
+        dispatchMode: followComposer
+          ? resolveComposerDispatchMode({
+              running: phase === "running" || phase === "connecting",
+              alternateModifier: false,
+              activeTurnDefault: followUpBehavior,
+              canSteer,
+            })
+          : "queue",
       },
     });
     if (result._tag === "Failure") {
