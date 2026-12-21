@@ -49,6 +49,7 @@ import {
   type WorkLogToolLifecycleStatus,
   workEntryHiddenByToolCallVisibility,
   commandExecutionFoundNoMatches,
+  turnItemToolLifecycleStatus,
 } from "./presentation.ts";
 import type { ToolCallVisibility } from "@t3tools/contracts/settings";
 import {
@@ -595,24 +596,6 @@ function itemStatus(item: OrchestrationV2TurnItem): ThreadFeedActivity["status"]
   return item.status === "completed" ? "success" : "neutral";
 }
 
-function itemLifecycleStatus(item: OrchestrationV2TurnItem): WorkLogToolLifecycleStatus {
-  switch (item.status) {
-    case "pending":
-    case "running":
-    case "waiting":
-      return "inProgress";
-    case "idle":
-      return "idle";
-    case "completed":
-      return "completed";
-    case "failed":
-      return "failed";
-    case "cancelled":
-    case "interrupted":
-      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
-  }
-}
-
 function itemWorkLogTone(item: OrchestrationV2TurnItem): WorkLogPresentationEntry["tone"] {
   if (item.type === "error") return "info";
   if (item.type === "reasoning") return "thinking";
@@ -902,7 +885,7 @@ function toWorkLogEntry(
     label: summary,
     tone: itemWorkLogTone(item),
     itemType: item.type,
-    toolLifecycleStatus: itemLifecycleStatus(item),
+    toolLifecycleStatus: turnItemToolLifecycleStatus(item),
     structuredPayload: item,
     ...(item.type === "user_input_request" && item.questionAnswer
       ? { questionAnswer: item.questionAnswer }
@@ -1219,7 +1202,7 @@ function toFeedActivity(
         : workEntryDisplayIndicatesToolFailure(workEntry)
           ? "failure"
           : itemStatus(item),
-    lifecycleStatus: itemLifecycleStatus(item),
+    lifecycleStatus: turnItemToolLifecycleStatus(item),
     workEntry,
     projectedItem: row,
   };

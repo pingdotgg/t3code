@@ -61,6 +61,21 @@ it.each(["info", "warning", "error", undefined] as const)(
   },
 );
 
+it("shows a search that found nothing as a command that ran", () => {
+  const item: OrchestrationV2TurnItem = {
+    ...base("no-match", "2026-08-29T00:00:00.000Z", 1),
+    type: "command_execution",
+    status: "failed",
+    input: "rg -n nope src",
+    output: "",
+    exitCode: 1,
+  };
+  const activity = buildThreadFeed([projected(item, 0)]).flatMap((entry) =>
+    entry.type === "activity-group" ? entry.activities : [],
+  )[0];
+  expect(activity).toMatchObject({ status: "success", lifecycleStatus: "completed" });
+});
+
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
     attachmentId: "deferred-app-html",

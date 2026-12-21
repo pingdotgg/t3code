@@ -374,9 +374,10 @@ function workLogEntryIsToolLike(entry: WorkLogPresentationEntry): boolean {
 }
 
 const NO_MATCH_SEARCH_PROGRAMS = new Set(["rg", "grep", "egrep", "fgrep"]);
-const SHELL_WRAPPER = /^(?:\S*[\\/])?(?:ba|z|da)?sh(?:\.exe)?\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*c\s+/u;
+const SHELL_PROGRAMS = new Set(["sh", "bash", "zsh", "dash"]);
+const DOUBLE_QUOTE_ESCAPABLE = new Set(["$", "`", '"', "\\", "\n"]);
 
-/** Splits one command into words, honoring quotes; null when quotes are unbalanced or a substitution appears. */
+/** Splits one simple command into words; null for unbalanced quotes, substitutions or any operator. */
 function simpleCommandWords(command: string): string[] | null {
   const words: string[] = [];
   let current = "";
@@ -392,6 +393,7 @@ function simpleCommandWords(command: string): string[] | null {
     if (ch === "\\") {
       const next = command[i + 1];
       if (next === undefined || next === "\n") return null;
+      if (quote === '"' && !DOUBLE_QUOTE_ESCAPABLE.has(next)) current += ch;
       current += next;
       started = true;
       i += 1;
@@ -408,16 +410,16 @@ function simpleCommandWords(command: string): string[] | null {
       started = true;
       continue;
     }
+    // Lists, pipes, subshells, redirections, substitutions and background jobs
+    // can give the exit code a meaning other than "this search found nothing".
+    if ("|&;()<>`\n".includes(ch)) return null;
+    if (ch === "$" && command[i + 1] === "(") return null;
     if (/\s/u.test(ch)) {
       if (started) words.push(current);
       current = "";
       started = false;
       continue;
     }
-    // Pipes, lists, subshells, substitutions and background jobs can give the
-    // exit code a meaning other than "this search found nothing".
-    if ("|&;()<>`\n".includes(ch)) return null;
-    if (ch === "$" && command[i + 1] === "(") return null;
     current += ch;
     started = true;
   }
@@ -435,20 +437,8 @@ function programBasename(word: string): string {
  * True when the command is a single rg, grep or git grep invocation, optionally
  * run through one `sh -c`-style wrapper. Only then does exit code 1 mean "no matches".
  */
-function commandIsLoneNoMatchSearch(command: string): boolean {
-  let text = command.trim();
-  const wrapper = SHELL_WRAPPER.exec(text);
-  if (wrapper) {
-    text = text.slice(wrapper[0].length).trim();
-    const q = text[0];
-    if ((q === "'" || q === '"') && text.endsWith(q) && text.length >= 2) {
-      text = text.slice(1, -1);
-      if (q === "'") text = text.replaceAll(`'\\''`, "'");
-    } else if (/['"]/u.test(text[0] ?? "")) {
-      return false;
-    }
-  }
-  const words = simpleCommandWords(text);
+function commandIsLoneNoMatchSearch(command: string, insideWrapper = false): boolean {
+  const words = simpleCommandWords(command);
   if (words === null) return false;
   let index = 0;
   while (index < words.length && /^[A-Za-z_][A-Za-z0-9_]*=/u.test(words[index]!)) index += 1;
@@ -456,6 +446,12 @@ function commandIsLoneNoMatchSearch(command: string): boolean {
   if (program === undefined) return false;
   const name = programBasename(program);
   if (NO_MATCH_SEARCH_PROGRAMS.has(name)) return true;
+  if (SHELL_PROGRAMS.has(name) && !insideWrapper) {
+    let flag = index + 1;
+    while (/^-[a-zA-Z]*$/u.test(words[flag] ?? "") && !words[flag]!.includes("c")) flag += 1;
+    const script = /^-[a-zA-Z]*c[a-zA-Z]*$/u.test(words[flag] ?? "") ? words[flag + 1] : undefined;
+    return script !== undefined && commandIsLoneNoMatchSearch(script, true);
+  }
   if (name !== "git") return false;
   let next = index + 1;
   while (next < words.length && words[next]!.startsWith("-")) {
@@ -472,6 +468,27 @@ export function commandExecutionFoundNoMatches(item: OrchestrationV2TurnItem | u
     item.exitCode === 1 &&
     commandIsLoneNoMatchSearch(item.input)
   );
+}
+
+/** A turn item's status as the work log shows it; a search that found nothing ran fine. */
+export function turnItemToolLifecycleStatus(
+  item: OrchestrationV2TurnItem,
+): WorkLogToolLifecycleStatus {
+  switch (item.status) {
+    case "pending":
+    case "running":
+    case "waiting":
+      return "inProgress";
+    case "idle":
+      return "idle";
+    case "completed":
+      return "completed";
+    case "failed":
+      return commandExecutionFoundNoMatches(item) ? "completed" : "failed";
+    case "cancelled":
+    case "interrupted":
+      return item.toolNonExecutionKind === "declined" ? "declined" : "stopped";
+  }
 }
 
 function workEntryIndicatesToolFailureFromOutput(
