@@ -74,21 +74,14 @@ const layerNoProc = FileSystem.layerNoop({});
 
 const layerForeground = makeBackgroundPolicy(Effect.succeed(true));
 
-// The /proc/net/tcp fixtures list their own sockets under uid 1000.
-const layerScannerAs = (userId: number | undefined) =>
-  PortScanner.layer.pipe(
-    Layer.provide(Layer.mergeAll(layerForeground, Layer.succeed(HostProcess.UserId, userId))),
-  );
-
-const layerScanner = layerScannerAs(1000);
+const layerScanner = PortScanner.layer.pipe(Layer.provide(layerForeground));
 
 const layerProbeFailure = (
   run: ProcessRunner.ProcessRunner["Service"]["run"],
   fetch: typeof globalThis.fetch = globalThis.fetch,
   fileSystem: Layer.Layer<FileSystem.FileSystem> = layerNoProc,
-  userId: number | undefined = 1000,
 ) =>
-  layerScannerAs(userId).pipe(
+  layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
         fileSystem,
@@ -411,15 +404,10 @@ effectIt.effect(
       ]);
       yield* scanner.scan();
       expect(lsofSpawns).toBe(0);
-      expect(fdWalks, "foreign-uid listeners walk /proc fds").toEqual(["77", "4242"]);
-      procFiles["/proc/net/tcp"] += `\n${PROC_NET_TCP.split("\n")[1]!}`
-        .replace("223D", "1389")
-        .replace("5001", "5008");
+      expect(fdWalks).toEqual(["77", "4242", "77", "4242"]);
       yield* scanner.scan();
       yield* scanner.scan();
-      yield* scanner.scan();
-      yield* scanner.scan();
-      expect(fdWalks).toEqual(["77", "4242", "77", "4242", "77", "4242", "77", "4242"]);
+      expect(fdWalks).toEqual(["77", "4242", "77", "4242", "77", "4242"]);
       procFds["77"]!["6"] = "socket:[5006]";
       procFiles["/proc/net/tcp6"] =
         PROC_NET_TCP6 + PROC_NET_TCP.split("\n")[1]!.replace("5001", "5006");
@@ -487,14 +475,7 @@ effectIt.effect.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
           fdReadLinks,
         };
       }).pipe(
-        Effect.provide(
-          layerProbeFailure(
-            () => lsofNotInstalled,
-            globalThis.fetch,
-            fileSystem,
-            process.getuid?.(),
-          ),
-        ),
+        Effect.provide(layerProbeFailure(() => lsofNotInstalled, globalThis.fetch, fileSystem)),
       );
     };
     return Effect.gen(function* () {
@@ -537,8 +518,7 @@ effectIt.effect.each([
   let lsofSpawns = 0;
   let procWalks = 0;
   const missing = FileSystem.makeNoop({});
-  // As root, the other user's sshd socket (uid 0) is walked too, so the budget runs out.
-  const layer = layerScannerAs(mode === "fd-budget-no-lsof" ? 0 : 1000).pipe(
+  const layer = layerScanner.pipe(
     Layer.provide(
       Layer.mergeAll(
         FileSystem.layerNoop({

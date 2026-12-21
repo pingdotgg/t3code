@@ -399,8 +399,8 @@ const procLocalAddress = (hex: string): boolean => {
 
 const parseProcNetTcp = (
   raw: string,
-): ReadonlyArray<{ readonly port: number; readonly inode: string; readonly uid: number }> => {
-  const listeners: Array<{ port: number; inode: string; uid: number }> = [];
+): ReadonlyArray<{ readonly port: number; readonly inode: string }> => {
+  const listeners: Array<{ port: number; inode: string }> = [];
   for (const line of raw.split("\n").slice(1)) {
     const fields = line.trim().split(/\s+/);
     const [address, portHex] = fields[1]?.split(":") ?? [];
@@ -409,7 +409,7 @@ const parseProcNetTcp = (
     const port = Number.parseInt(portHex, 16);
     const inode = fields[9];
     if (!Number.isInteger(port) || port <= 0 || port >= 65536 || !inode) continue;
-    listeners.push({ port, inode, uid: Number(fields[7]) });
+    listeners.push({ port, inode });
   }
   return listeners;
 };
@@ -672,7 +672,6 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
   const fileSystem = yield* FileSystem.FileSystem;
   const hostPlatform = yield* HostProcess.Platform;
   const hostEnvironment = yield* HostProcess.Environment;
-  const hostUserId = yield* HostProcess.UserId;
   const listenerDiscovery = hostEnvironment[PORT_DISCOVERY_ENV] !== "0";
   const httpClient = (yield* HttpClient.HttpClient).pipe(HttpClient.withScope);
   const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
@@ -1075,15 +1074,10 @@ export const make = Effect.gen(function* PortDiscoveryMake() {
     const known = yield* Ref.get(socketOwnersRef);
     const knownMisses = yield* Ref.get(socketOwnerMissesRef);
     const inodes = new Set(listeners.map((listener) => listener.inode));
-    // Other users' processes hide their fds unless we are root, so their sockets stay unowned
-    // without a walk. Unowned sockets of ours stop after repeated misses (exited processes).
+    // Walk fds only for unowned sockets; stop after repeated misses for inaccessible or exited processes.
     const unseen = new Set(
-      listeners.flatMap(({ inode, uid }) =>
-        known.has(inode) ||
-        (knownMisses.get(inode) ?? 0) >= SOCKET_OWNER_ATTEMPTS ||
-        (hostUserId !== undefined && hostUserId !== 0 && uid !== hostUserId)
-          ? []
-          : [inode],
+      [...inodes].filter(
+        (inode) => !known.has(inode) && (knownMisses.get(inode) ?? 0) < SOCKET_OWNER_ATTEMPTS,
       ),
     );
     const found = unseen.size === 0 ? new Map() : yield* findSocketOwners(unseen);
