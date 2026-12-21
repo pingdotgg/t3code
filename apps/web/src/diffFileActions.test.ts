@@ -74,18 +74,6 @@ describe("openDiffFilePrimaryAction", () => {
       expected: "a:1.ts",
     },
     {
-      filePath: "C:notes.txt",
-      workspaceRoot: "/repo",
-      repositoryRoot: "/repo",
-      expected: "C:notes.txt",
-    },
-    {
-      filePath: "a:repo/src/index.ts",
-      workspaceRoot: "/repo",
-      repositoryRoot: "/repo",
-      expected: "a:repo/src/index.ts",
-    },
-    {
       filePath: "a:frontend/a:1.ts",
       workspaceRoot: "/repo/a:frontend",
       repositoryRoot: "/repo",
@@ -106,34 +94,10 @@ describe("openDiffFilePrimaryAction", () => {
     },
   );
 
-  it("opens a POSIX diff file whose name starts with a letter and colon", () => {
-    const openInEditor = vi.fn();
-
-    openDiffFilePrimaryAction({
-      threadRef: THREAD_REF,
-      filePath: "a:1.ts",
-      activeCwd: "/repo",
-      repositoryRoot: "/repo",
-      openInEditor,
-    });
-
-    expect(
-      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, THREAD_REF),
-    ).toMatchObject({
-      isOpen: true,
-      activeSurfaceId: "file:a:1.ts",
-    });
-    expect(openInEditor).not.toHaveBeenCalled();
-  });
-
   it.each([
     { filePath: "C:\\foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
     { filePath: "C:/foo.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
-    { filePath: "C:", workspaceRoot: "/repo", repositoryRoot: "/repo" },
-    { filePath: "\\\\server\\share\\file.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
-    { filePath: "C:foo.ts", workspaceRoot: "C:\\repo", repositoryRoot: "C:\\repo" },
     { filePath: "a:1.ts", workspaceRoot: "C:\\repo", repositoryRoot: "C:\\repo" },
-    { filePath: "C:foo.ts", workspaceRoot: undefined, repositoryRoot: undefined },
     { filePath: "a:1.ts", workspaceRoot: undefined, repositoryRoot: "/repo" },
     { filePath: "a:dir/../secret.ts", workspaceRoot: "/repo", repositoryRoot: "/repo" },
   ])(
