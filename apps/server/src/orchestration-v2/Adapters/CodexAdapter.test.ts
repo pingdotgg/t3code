@@ -2857,7 +2857,9 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
 
   it.effect.each([
-    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1, noAudio: false },
+    // The largest PCM16 WAV whose data URL fits Codex's 52,428,800 characters, and the next one.
+    { name: "mislabeled.wav", bytes: webp, wavSize: 39_321_582, native: 1, noAudio: false },
+    { name: "url-limit.wav", bytes: webp, wavSize: 39_321_584, native: 0, noAudio: false },
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     {
@@ -2890,7 +2892,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         const file = { ...wav, id: "other", name, sizeBytes: bytes.length };
         const wavPath = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const otherPath = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
-        // 24 kHz PCM16 decodes to its size on disk, so only the 50 MiB file limit applies.
+        // 24 kHz PCM16 decodes to its size on disk, so only the file size limits apply.
         const header = Buffer.from(
           "524946460000000057415645666d74201000000001000100c05d000080bb0000020010006461746100000000",
           "hex",
@@ -3029,6 +3031,52 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         ]),
       });
       yield* thread.turn("", { attachments: clips });
+      const turnStart = controller.requests().find((request) => request.method === "turn/start")
+        ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
+      assert.deepEqual(
+        (turnStart?.input ?? []).filter((item) => item.type === "localAudio"),
+        [],
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #61812 Codex limits each audio data URL to 50 MiB of base64, not of file bytes
+  it.effect("keeps a WAV whose base64 data URL exceeds 50 MiB out of native audio", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const attachmentsDir = yield* fs.makeTempDirectoryScoped();
+      // 20:29 of 16 kHz mono PCM16: 39,328,342 bytes, a 52,437,814-character data URL.
+      const dataBytes = 19_664_149 * 2;
+      const clip = {
+        type: "file" as const,
+        id: "voice-long",
+        name: "voice-long.wav",
+        mimeType: "audio/wav",
+        sizeBytes: dataBytes + 44,
+      };
+      const header = Buffer.from(
+        "524946460000000057415645666d74201000000001000100803e0000007d0000020010006461746100000000",
+        "hex",
+      );
+      header.writeUInt32LE(dataBytes + 36, 4);
+      header.writeUInt32LE(dataBytes, 40);
+      const path = resolveAttachmentPath({ attachmentsDir, attachment: clip })!;
+      yield* fs.writeFile(path, header);
+      yield* fs.truncate(path, dataBytes + 44);
+      const { thread, controller } = yield* openCodexHarness({
+        scenario: "codex-wav-data-url-limit",
+        attachmentsDir,
+        models: Effect.succeed([
+          {
+            slug: CODEX_TEST_MODEL_SELECTION.model,
+            name: "Test model",
+            isCustom: false,
+            capabilities: null,
+            supportsAudioInput: true,
+          },
+        ]),
+      });
+      yield* thread.turn("", { attachments: [clip] });
       const turnStart = controller.requests().find((request) => request.method === "turn/start")
         ?.params as { readonly input?: ReadonlyArray<{ readonly type?: string }> };
       assert.deepEqual(
@@ -7415,6 +7463,52 @@ describe("CodexAdapter native goals", () => {
         assert.equal(providerGoals(harness).at(-1), "paused");
       }
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "shows the current goal without clearing or replacing it on /goal edit with extra text",
+    () =>
+      Effect.gen(function* () {
+        const { harness, thread, controller } = yield* openCodexHarness({
+          scenario: "goal-edit-with-text",
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/goal/get") {
+                const p = params as { readonly threadId: string };
+                return Effect.succeed({ goal: codexGoal(p.threadId, "active", 42) });
+              }
+              if (method === "thread/goal/clear") {
+                return Effect.succeed({ cleared: true });
+              }
+              if (method === "thread/goal/set") {
+                const p = params as {
+                  readonly threadId: string;
+                  readonly objective?: string;
+                  readonly status?: string;
+                };
+                return Effect.succeed({
+                  goal: {
+                    ...codexGoal(p.threadId, p.status ?? "active", 0),
+                    objective: p.objective ?? objective,
+                  },
+                });
+              }
+              return fallback();
+            },
+          },
+        });
+        const turn = yield* thread.startTurn("/goal edit Add a regression test");
+        const methods = controller.requests().map((r) => r.method);
+        assert.include(methods, "thread/goal/get");
+        assert.notInclude(methods, "thread/goal/clear");
+        assert.notInclude(methods, "thread/goal/set");
+        assert.notInclude(methods, "turn/start");
+        assert.equal((yield* turn.awaitTerminal()).status, "completed");
+        assert.equal(
+          harness.eventsOf("provider_thread.updated").at(-1)?.providerThread.goal?.objective,
+          objective,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 });
 

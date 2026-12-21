@@ -45,6 +45,7 @@ import * as PreviewBrowser from "./PreviewBrowser.ts";
 import { SessionControl } from "./SessionControl.ts";
 
 const fakeContextsLayer = Layer.succeed(ServerBrowser.ServerBrowserContextsProvider, {
+  grantPreviewPermissions: async () => {},
   presentAsChrome: async () => {},
   create: (options) => ({
     async contextFor(profileId: string, isolationKey?: string) {
@@ -3142,6 +3143,31 @@ it.live("a click on a native select offers its options to the viewer and takes i
       expect(yield* chosen()).toEqual({ value: "Three", events: "" });
       yield* viewer.input({ type: "selectMenu", id: offers[0]!.id, index: 0 });
       expect(yield* chosen()).toEqual({ value: "One", events: "input change " });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.live("a select that page handlers leave empty or unopenable offers no menu", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { click, output } = yield* realSelectPage(
+        `<select id="emptied" style="position: absolute; left: 40px; top: 60px; width: 200px; height: 30px">
+          <option>One</option><option>Two</option>
+        </select>
+        <select id="disabled" style="position: absolute; left: 40px; top: 160px; width: 200px; height: 30px">
+          <option>One</option>
+        </select>
+        <script>
+          emptied.addEventListener("mousedown", () => {
+            for (const option of emptied.options) option.hidden = true;
+          });
+          disabled.addEventListener("mousedown", () => { disabled.disabled = true; });
+        </script>`,
+      );
+      yield* click(140, 75);
+      expect(yield* output("selectMenu"), "every option was hidden").toEqual([]);
+      yield* click(140, 175);
+      expect(yield* output("selectMenu"), "the select was disabled").toEqual([]);
     }),
   ).pipe(Effect.provide(layer)),
 );

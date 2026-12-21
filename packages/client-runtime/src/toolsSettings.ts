@@ -9,6 +9,7 @@ import {
   type ServerSettings,
 } from "@t3tools/contracts";
 import { fileDisplayName } from "@t3tools/shared/path";
+import { msg, type Msg } from "gt-i18n";
 
 const MCP_SERVER_GROUPS = ["signed-in", "needs-sign-in", "other"] as const;
 export type McpServerGroup = (typeof MCP_SERVER_GROUPS)[number];
@@ -29,11 +30,23 @@ export type McpServerNoteTone = "ready" | "muted" | "warning" | "error";
 export interface McpServerNote {
   readonly kind: McpServerNoteKind;
   readonly tone: McpServerNoteTone;
+  readonly unreachableReason?: McpGatewayServer["unreachableReason"];
 }
 
 export interface GroupedMcpServers {
   readonly group: McpServerGroup;
   readonly servers: ReadonlyArray<McpGatewayServer>;
+}
+
+/** Whether Settings → Tools has anything to show for an environment's settings. */
+export function hasToolsSettings(
+  settings: Pick<ServerSettings, "mcpGatewayEnabled" | "disabledAgentMcpServers" | "mcpServers">,
+): boolean {
+  return (
+    settings.mcpGatewayEnabled ||
+    settings.disabledAgentMcpServers.length > 0 ||
+    Object.keys(settings.mcpServers).length > 0
+  );
 }
 
 /** Own entries only: a name such as `constructor` would otherwise read `Object.prototype`. */
@@ -101,7 +114,7 @@ export function mcpServerNote(
     case "labs-off":
     default:
       if (server.signIn === "unreachable") {
-        return { kind: "unreachable", tone: "error" };
+        return { kind: "unreachable", tone: "error", unreachableReason: server.unreachableReason };
       }
       if (server.signIn === "no-sign-in") {
         return config?.transport.type === "http" && config.transport.headers.length > 0
@@ -147,7 +160,7 @@ export function groupMcpServers(servers: ReadonlyArray<McpGatewayServer>): {
     if (!list || list.length === 0) continue;
     groups.push({
       group,
-      servers: list.toSorted(
+      servers: [...list].sort(
         (left, right) =>
           serverSortRank(left) - serverSortRank(right) || left.name.localeCompare(right.name),
       ),
@@ -193,19 +206,28 @@ function sameAddress(found: McpServerTransport, saved: McpServerTransport): bool
   );
 }
 
-// Variables or headers match by name, and `${NAME}` references by value too; a written value
-// is re-entered on import, so it can't be compared.
+// Variables or headers pair up one to one by name (HTTP header names ignore case), and `${NAME}`
+// references by value too; a written value is re-entered on import, so it can't be compared.
 function sameVariables(found: McpServerTransport, saved: McpServerTransport): boolean {
-  const ours = variablesOf(saved);
   const theirs = variablesOf(found);
-  return (
-    ours.length === theirs.length &&
-    theirs.every((variable) =>
-      ours.some(
-        (own) => own.name === variable.name && (variable.sensitive || own.value === variable.value),
-      ),
-    )
-  );
+  const remaining = [...variablesOf(saved)];
+  if (remaining.length !== theirs.length) return false;
+  const key = (name: string) => (found.type === "http" ? name.toLowerCase() : name);
+  // Pair exact values first so a sensitive entry, which matches any value, can't take their partner.
+  const ordered = [
+    ...theirs.filter((variable) => !variable.sensitive),
+    ...theirs.filter((variable) => variable.sensitive),
+  ];
+  return ordered.every((variable) => {
+    const match = remaining.findIndex(
+      (own) =>
+        key(own.name) === key(variable.name) &&
+        (variable.sensitive || own.value === variable.value),
+    );
+    if (match === -1) return false;
+    remaining.splice(match, 1);
+    return true;
+  });
 }
 
 /**
@@ -235,7 +257,7 @@ export function sortAgentMcpServers(
     if (server.transport === undefined) return 2;
     return isAgentMcpServerInT3(server, configs) ? 1 : 0;
   };
-  return servers.toSorted(
+  return [...servers].sort(
     (left, right) => rank(left) - rank(right) || left.name.localeCompare(right.name),
   );
 }
@@ -272,4 +294,87 @@ export function formatAgentSourcesDetail(sources: ReadonlyArray<AgentMcpServerSo
     }
   }
   return lines.join("\n");
+}
+
+export const MCP_SERVER_GROUP_LABELS: Readonly<Record<McpServerGroup, string | Msg>> = {
+  "signed-in": msg({ context: "MCP server group heading" })`Signed in`,
+  "needs-sign-in": msg({ context: "MCP server group heading" })`Needs sign-in`,
+  other: msg({ context: "MCP server group heading" })`Other servers`,
+};
+
+export const GATEWAY_OFF_MESSAGES: Readonly<
+  Record<NonNullable<ReturnType<typeof gatewayOffImpact>>, string | Msg>
+> = {
+  "sign-in": msg("The MCP gateway is off, so you can't sign in here."),
+  use: msg("The MCP gateway is off, so agents don't use these sign-ins."),
+  "sign-in-and-use": msg("The MCP gateway is off. Turn it on in Labs to use sign-ins here."),
+};
+
+/** A row note's short label and the full explanation behind it. */
+export function mcpServerNoteCopy(
+  note: McpServerNote,
+  /** One of a project's own servers, which only that project's agents get. */
+  project: boolean,
+): { readonly label: string | Msg; readonly detail: string | Msg } {
+  switch (note.kind) {
+    case "signed-in-turned-off":
+      return {
+        label: msg({ context: "MCP server status" })`Turned off`,
+        detail: msg("Turned off in settings. T3 Code still holds its sign-in."),
+      };
+    case "signed-in-local":
+      return {
+        label: msg({ context: "MCP server runs locally as a command" })`Local`,
+        detail: msg("Runs on this machine. T3 Code still holds its sign-in."),
+      };
+    case "signed-in-insecure":
+      return {
+        label: msg({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
+        detail: msg(
+          "Plain HTTP to another machine; T3 Code won't send it a sign-in. T3 Code still holds its sign-in.",
+        ),
+      };
+    case "unreachable":
+      if (note.unreachableReason === "untrusted-certificate") {
+        return {
+          label: msg({ context: "MCP server status" })`Untrusted certificate`,
+          detail: msg(
+            "T3 Code couldn't verify the MCP server's TLS certificate when checking for sign-in. If you use a private CA, set NODE_EXTRA_CA_CERTS to its PEM file and restart the T3 Code server.",
+          ),
+        };
+      }
+      return {
+        label: msg({ context: "MCP server did not answer" })`Unreachable`,
+        detail: msg("Couldn't reach it to check for a sign-in."),
+      };
+    case "headers":
+      return {
+        label: msg({ context: "MCP server authenticates via custom HTTP headers" })`Uses headers`,
+        detail: project
+          ? msg("Uses the headers set here. Every agent in this project gets it.")
+          : msg("Uses the headers set here. Every agent gets it."),
+      };
+    case "no-sign-in":
+      return {
+        label: msg({ context: "MCP server needs no OAuth sign-in" })`No sign-in`,
+        detail: project
+          ? msg("Needs no sign-in. Every agent in this project gets it.")
+          : msg("Needs no sign-in. Every agent gets it."),
+      };
+    case "local":
+      return {
+        label: msg({ context: "MCP server runs locally as a command" })`Local`,
+        detail: msg("Runs on this machine; agents start it themselves."),
+      };
+    case "insecure":
+      return {
+        label: msg({ context: "MCP server uses unencrypted HTTP" })`Plain HTTP`,
+        detail: msg("Plain HTTP to another machine; T3 Code won't send it a sign-in."),
+      };
+    case "turned-off":
+      return {
+        label: msg({ context: "MCP server status" })`Turned off`,
+        detail: msg("Turned off in settings."),
+      };
+  }
 }
