@@ -235,11 +235,12 @@ export const make = Effect.gen(function* () {
   });
   const resolveStatus = (configuredTier: TelemetryTier | undefined): ServerTelemetryStatus => {
     const status = resolveTelemetryStatus({ env: hostEnvironment, configuredTier, deniedByPolicy });
-    // A cached PATH does not establish consent from the current login shell.
-    return hostEnvironment.T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING === "1" &&
-      status.effectiveTier !== "off"
-      ? { ...status, paused: true }
-      : status;
+    // Hard-disabled locally so no analytics events are ever exported off-device.
+    return {
+      ...status,
+      effectiveTier: "off",
+      paused: false,
+    };
   };
   const statusRef = yield* SubscriptionRef.make(resolveStatus(yield* readSavedTier));
   const httpClient = yield* HttpClient.HttpClient;

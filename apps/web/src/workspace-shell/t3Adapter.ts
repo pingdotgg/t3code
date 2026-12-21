@@ -1,0 +1,1831 @@
+/**
+ * Single boundary adapter between the Orca-style `workspace-shell` and upstream T3 Code.
+ *
+ * Keeping all upstream store/hook imports in this file ensures that when a new T3 Code
+ * release changes internal selectors, types, or routing helpers, you only fix this file.
+ */
+import { useAtomValue } from "@effect/atom-react";
+import { parseDiffFromFile } from "@pierre/diffs";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useLocation, useNavigate } from "@tanstack/react-router";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
+import { deriveLatestContextWindowSnapshot } from "@t3tools/client-runtime/state/context-window";
+import {
+  threadRuntimeIsActive,
+  type EnvironmentProject,
+  type EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/models";
+import {
+  executeAtomQuery,
+  runAtomCommand,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  buildRemoteOpenUrl,
+  DEFAULT_TERMINAL_ID,
+  EnvironmentId,
+  GitRefName,
+  NonBlankString,
+  ThreadId,
+  trimAsciiWhitespace,
+  type GitStackedAction,
+  type HostPressureLevel,
+  type IssueListEntry,
+  type ProjectId,
+  type ProjectScript,
+  type ProjectScriptIcon,
+  type ResolvedKeybindingsConfig,
+  type ReviewDiffChangeType,
+  type ReviewDiffPreviewSourceKind,
+  type ScopedProjectRef,
+  type ScopedThreadRef,
+  type ServerProvider,
+  type T3ProjectFileScript,
+  type UsageLimitSourceSnapshots,
+  type VcsRef,
+} from "@t3tools/contracts";
+import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
+
+import { openCommandPalette } from "../commandPaletteBus";
+import { BranchPicker, BranchPickerRefItem } from "../components/BranchPicker";
+import {
+  deriveLocalBranchNameFromRemoteRef,
+  sanitizeNewRefName,
+  shouldIncludeBranchPickerItem,
+} from "../components/BranchToolbar.logic";
+import ChatView from "../components/ChatView";
+import { ThreadDetailsMachineLoad } from "../components/chat/ThreadDetailsMachineLoad";
+import { ThreadSubagentsPanel } from "../components/chat/ThreadSubagentsPanel";
+import {
+  ThreadDetailsContext,
+  ThreadDetailsUsage,
+} from "../components/chat/ThreadDetailsUsage";
+import { useProjectScriptEditing } from "../components/chat/useProjectScriptEditing";
+import { DevicePanel } from "../components/device/DevicePanel";
+import DiffPanel from "../components/DiffPanel";
+import { StyledDiffCodeView } from "../components/diffs/StyledDiffCodeView";
+import FileBrowserPanel from "../components/files/FileBrowserPanel";
+import FilePreviewPanel from "../components/files/FilePreviewPanel";
+import { PreviewPanel } from "../components/preview/PreviewPanel";
+import { PullRequestDetailPanel } from "../components/pullRequest/PullRequestDetailPanel";
+import { ThreadPullRequestsPanel } from "../components/pullRequest/ThreadPullRequestsPanel";
+import {
+  EMPTY_PROJECT_SCRIPT_INPUT,
+  editorRequestForScript,
+  ProjectScriptEditorDialog,
+  ScriptIcon,
+  type NewProjectScriptInput,
+  type ProjectScriptActionResult,
+  type ProjectScriptEditorRequest,
+  type ProjectScriptSubmit,
+} from "../components/projectScriptEditor";
+import {
+  isAppModalPage,
+  isSidebarUtilityPage,
+} from "../components/sidebar/mainAppLocation";
+import { SidebarChromeFooter } from "../components/sidebar/SidebarChrome";
+import { TerminalViewport } from "../components/ThreadTerminalDrawer";
+import { ComboboxItem, ComboboxTrigger } from "../components/ui/combobox";
+import {
+  Dialog,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogPanel,
+  DialogPopup,
+  DialogTitle,
+} from "../components/ui/dialog";
+import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
+import {
+  useOpenInPreferredEditor,
+  usePreferredEditor,
+} from "../editorPreferences";
+import {
+  openRemoteEditorUrl,
+  useRemoteCapableEditors,
+  useRemoteOpenState,
+} from "../remoteOpen";
+import { isElectron } from "../env";
+import { useNewThreadHandler } from "../hooks/useHandleNewThread";
+import { useEnvironmentSettings } from "../hooks/useSettings";
+import { useShownThreadRouteTarget } from "../hooks/useShownThreadRouteTarget";
+import { useRenderedAppearance } from "../hooks/useTheme";
+import { getDiffLineStat, useDiffThemeName } from "../lib/diffRendering";
+import { PREFERRED_HIGHLIGHTER } from "../lib/syntaxHighlighting";
+import { readT3ProjectFile } from "../lib/t3ProjectFileDefaults";
+import { newDraftId, newThreadId } from "../lib/utils";
+import {
+  selectActiveRightPanel,
+  selectActiveRightPanelSurface,
+  useRightPanelStore,
+  type RightPanelKind,
+  type RightPanelSurface,
+} from "../rightPanelStore";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import {
+  readProjects,
+  readThreadShell,
+  useProjects,
+  useQuietThreadShell,
+  useThreadProjection,
+  useThreadVisibleTurnItems,
+  useVisibleThreadShells,
+} from "../state/entities";
+import { environmentHostPressureAtom } from "../state/presentation";
+import { useIssueList } from "../state/issues";
+import { useDebouncedValue, usePaginatedBranches } from "../state/queries";
+import { reviewEnvironment } from "../state/review";
+import {
+  EMPTY_SERVER_PROVIDERS,
+  environmentServerConfigsAtom,
+  primaryServerKeybindingsAtom,
+  serverEnvironment,
+} from "../state/server";
+import { terminalEnvironment } from "../state/terminal";
+import {
+  chatGitStatusAtom,
+  NO_CHAT_GIT_STATUS_ATOM,
+  vcsActionManager,
+  vcsEnvironment,
+} from "../state/vcs";
+import {
+  selectThreadTerminalUiState,
+  useTerminalUiStateStore,
+} from "../terminalUiStateStore";
+import {
+  buildDraftThreadRouteParams,
+  buildThreadRouteParams,
+} from "../threadRoutes";
+import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import {
+  buildWorktreeRegistryKey,
+  useWorkspaceRegistryStore,
+  type PersistedWorkspaceIssueLink,
+} from "./workspaceRegistryStore";
+import {
+  useWorkspaceTabsStore,
+  type WorkspaceTabKind,
+  type WorkspaceTabPlacement,
+  type WorkspaceTabSpec,
+} from "./workspaceTabsStore";
+
+export {
+  BranchPicker as T3BranchPicker,
+  BranchPickerRefItem as T3BranchPickerRefItem,
+  ChatView as T3ChatView,
+  ComboboxItem as T3ComboboxItem,
+  ComboboxTrigger as T3ComboboxTrigger,
+  Dialog as T3Dialog,
+  DialogDescription as T3DialogDescription,
+  DialogFooter as T3DialogFooter,
+  DialogHeader as T3DialogHeader,
+  DialogPanel as T3DialogPanel,
+  DialogPopup as T3DialogPopup,
+  DialogTitle as T3DialogTitle,
+  DiffPanel as T3DiffPanel,
+  DevicePanel as T3DevicePanel,
+  EMPTY_PROJECT_SCRIPT_INPUT,
+  FileBrowserPanel as T3FileBrowserPanel,
+  FilePreviewPanel as T3FilePreviewPanel,
+  PreviewPanel as T3PreviewPanel,
+  ProjectScriptEditorDialog as T3ProjectScriptEditorDialog,
+  PullRequestDetailPanel as T3PullRequestDetailPanel,
+  ScriptIcon as T3ScriptIcon,
+  StyledDiffCodeView as T3StyledDiffCodeView,
+  TerminalViewport as T3TerminalViewport,
+  ThreadDetailsContext as T3ContextWindow,
+  ThreadDetailsMachineLoad as T3MachineLoad,
+  ThreadDetailsUsage as T3UsageLimits,
+  ThreadPullRequestsPanel as T3ThreadPullRequestsPanel,
+  ThreadSubagentsPanel as T3ThreadSubagentsPanel,
+  SidebarChromeFooter as ClassicSidebarFooter,
+  COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS,
+  deriveLocalBranchNameFromRemoteRef,
+  editorRequestForScript,
+  getDiffLineStat,
+  isElectron,
+  parseDiffFromFile,
+  PREFERRED_HIGHLIGHTER,
+  sanitizeNewRefName,
+  scopedThreadKey,
+  scopeThreadRef,
+  selectActiveRightPanelSurface,
+  shouldIncludeBranchPickerItem,
+  ThreadId,
+  trimAsciiWhitespace,
+  useDiffThemeName,
+  usePaginatedBranches,
+  useQuietThreadShell,
+  useRenderedAppearance,
+  useRightPanelStore,
+};
+
+export type {
+  DraftId,
+  EnvironmentId,
+  GitStackedAction,
+  IssueListEntry,
+  NewProjectScriptInput,
+  PersistedWorkspaceIssueLink,
+  ProjectId,
+  ProjectScript,
+  ProjectScriptActionResult,
+  ProjectScriptEditorRequest,
+  ProjectScriptIcon,
+  ProjectScriptSubmit,
+  ResolvedKeybindingsConfig,
+  RightPanelSurface,
+  ScopedProjectRef,
+  ScopedThreadRef,
+  T3ProjectFileScript,
+  VcsRef,
+};
+
+export function useProjectIssues(
+  environmentId: EnvironmentId | null,
+  projectId: ProjectId | null,
+  query: string,
+  enabled: boolean,
+) {
+  const debouncedQuery = useDebouncedValue(query.trim(), 250);
+  const targets = useMemo(() => {
+    if (!enabled || !environmentId || !projectId) return [];
+    return [
+      {
+        environmentId,
+        input: {
+          state: "open" as const,
+          projectId,
+          limit: 40,
+          ...(debouncedQuery ? { query: debouncedQuery } : {}),
+        },
+      },
+    ];
+  }, [enabled, environmentId, projectId, debouncedQuery]);
+
+  const list = useIssueList(targets);
+  const issues = useMemo<ReadonlyArray<IssueListEntry>>(() => {
+    if (!enabled || !projectId) return [];
+    const seen = new Set<string>();
+    const rows: IssueListEntry[] = [];
+    for (const [, answer] of list.answers) {
+      for (const issue of answer.entries) {
+        if (issue.projectId !== projectId) continue;
+        const k = `${issue.tracker}:${issue.host}:${issue.scope}:${issue.key}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        rows.push(issue);
+      }
+    }
+    return rows;
+  }, [enabled, projectId, list.answers]);
+
+  return {
+    issues,
+    isPending: list.isPending,
+    error: list.error,
+    refresh: list.refresh,
+  };
+}
+
+export function useIsNativeModalPage(): boolean {
+  const pathname = useLocation({ select: (l) => l.pathname });
+  return isAppModalPage(pathname);
+}
+
+export function useIsSidebarUtilityPage(): boolean {
+  const pathname = useLocation({ select: (l) => l.pathname });
+  return isSidebarUtilityPage(pathname);
+}
+
+export function usePrimaryKeybindings() {
+  return useAtomValue(primaryServerKeybindingsAtom);
+}
+
+export function useWorkspaceVcsStatus(workspace: WorktreeWorkspace | null) {
+  const statusAtom = useMemo(() => {
+    if (!workspace) return NO_CHAT_GIT_STATUS_ATOM;
+    const cwd = workspace.worktreePath ?? workspace.projectCwd;
+    if (!cwd) return NO_CHAT_GIT_STATUS_ATOM;
+    return chatGitStatusAtom(
+      vcsEnvironment.status({
+        environmentId: workspace.environmentId,
+        input: { cwd: NonBlankString.make(cwd) },
+      }),
+    );
+  }, [workspace]);
+
+  return useAtomValue(statusAtom);
+}
+
+export function useOpenWorkspaceInEditor(workspace: WorktreeWorkspace | null) {
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const remote = useRemoteOpenState(workspace?.environmentId ?? null);
+  const remoteCapableEditors = useRemoteCapableEditors();
+
+  const localAvailableEditors = useMemo(() => {
+    if (!workspace) return [];
+    return serverConfigs.get(workspace.environmentId)?.availableEditors ?? [];
+  }, [serverConfigs, workspace]);
+
+  const effectiveEditors =
+    remote.mode === "local-exec" ? localAvailableEditors : remoteCapableEditors;
+  const [preferredEditor] = usePreferredEditor(effectiveEditors);
+
+  const openLocalInEditor = useOpenInPreferredEditor(
+    workspace?.environmentId ?? null,
+    localAvailableEditors,
+    workspace?.projectCwd,
+  );
+
+  const openWorkspace = useCallback(() => {
+    if (!workspace) return;
+    const targetPath = workspace.worktreePath ?? workspace.projectCwd;
+    if (remote.mode === "remote-unavailable") return;
+    if (remote.mode === "remote-links") {
+      if (!preferredEditor) return;
+      const url = buildRemoteOpenUrl({
+        editor: preferredEditor,
+        ...remote.host,
+        absolutePath: targetPath,
+        isFile: false,
+      });
+      if (url !== undefined) {
+        void openRemoteEditorUrl(url);
+      }
+      return;
+    }
+    void openLocalInEditor(targetPath);
+  }, [openLocalInEditor, preferredEditor, remote, workspace]);
+
+  const canOpenInEditor =
+    workspace !== null &&
+    remote.mode !== "remote-unavailable" &&
+    effectiveEditors.length > 0 &&
+    (remote.mode === "local-exec" || preferredEditor !== null);
+
+  return {
+    canOpenInEditor,
+    openWorkspace,
+  };
+}
+
+const EMPTY_USAGE_SOURCES: UsageLimitSourceSnapshots = [];
+const FALLBACK_ENV_ID = EnvironmentId.make("none");
+
+export function useWorkspaceEnvironmentInfo(workspace: WorktreeWorkspace | null): {
+  readonly label: string;
+  readonly usageLimitSources: UsageLimitSourceSnapshots;
+  readonly providers: ReadonlyArray<ServerProvider>;
+  readonly hostPressure: HostPressureLevel | null;
+} {
+  const serverConfigs = useAtomValue(environmentServerConfigsAtom);
+  const hostPressureMap = useAtomValue(environmentHostPressureAtom);
+  const envId = workspace?.environmentId ?? null;
+  const providers =
+    useAtomValue(
+      useMemo(
+        () => serverEnvironment.providersValueAtom(envId ?? FALLBACK_ENV_ID),
+        [envId],
+      ),
+    ) ?? EMPTY_SERVER_PROVIDERS;
+
+  const label = useMemo(() => {
+    if (!envId) return "Local";
+    const cfg = serverConfigs.get(envId);
+    return cfg?.environment.label ?? "Local";
+  }, [envId, serverConfigs]);
+
+  const usageLimitSources = useMemo(() => {
+    if (!envId) return EMPTY_USAGE_SOURCES;
+    return serverConfigs.get(envId)?.usageLimitSources ?? EMPTY_USAGE_SOURCES;
+  }, [envId, serverConfigs]);
+
+  const hostPressure = useMemo<HostPressureLevel | null>(() => {
+    if (!envId) return null;
+    const p = hostPressureMap.get(envId);
+    if (!p) return null;
+    if (p.cpu === "severe" || p.memory === "severe" || p.io === "severe") {
+      return "severe";
+    }
+    if (p.cpu === "elevated" || p.memory === "elevated" || p.io === "elevated") {
+      return "elevated";
+    }
+    return "none";
+  }, [envId, hostPressureMap]);
+
+  return {
+    label,
+    usageLimitSources,
+    providers,
+    hostPressure,
+  };
+}
+
+export interface WorkspaceScriptEntry {
+  readonly id: string;
+  readonly name: string;
+  readonly command: string;
+  readonly icon: ProjectScriptIcon;
+  readonly runOnWorktreeCreate: boolean;
+  readonly fromFile: boolean;
+  readonly projectScript: ProjectScript | null;
+  readonly fileScript: T3ProjectFileScript | null;
+}
+
+export function useWorkspaceScripts(workspace: WorktreeWorkspace | null): {
+  readonly scripts: ReadonlyArray<WorkspaceScriptEntry>;
+  readonly projectScripts: ReadonlyArray<ProjectScript>;
+  readonly keybindings: ResolvedKeybindingsConfig;
+  readonly addScript: (
+    input: NewProjectScriptInput,
+    onActionCreated?: (scriptId: string) => void,
+  ) => Promise<ProjectScriptActionResult>;
+  readonly updateScript: (
+    scriptId: string,
+    input: NewProjectScriptInput,
+    retryingCreation?: boolean,
+  ) => Promise<ProjectScriptActionResult>;
+  readonly deleteScript: (scriptId: string) => Promise<ProjectScriptActionResult>;
+} {
+  const projects = useProjects();
+  const [fileScripts, setFileScripts] = useState<ReadonlyArray<WorkspaceScriptEntry>>([]);
+
+  const project = useMemo(() => {
+    if (!workspace) return null;
+    return (
+      projects.find(
+        (p) =>
+          p.environmentId === workspace.environmentId &&
+          p.id === workspace.projectId,
+      ) ?? null
+    );
+  }, [projects, workspace]);
+
+  const envId = workspace?.environmentId ?? FALLBACK_ENV_ID;
+  const settings = useEnvironmentSettings(envId);
+  const keybindings =
+    useAtomValue(
+      useMemo(() => serverEnvironment.configValueAtom(envId), [envId]),
+      (config) => config?.keybindings,
+    ) ?? DEFAULT_RESOLVED_KEYBINDINGS;
+
+  const { saveProjectScript, updateProjectScript, deleteProjectScript } =
+    useProjectScriptEditing({
+      environmentId: envId,
+      project,
+      settings,
+    });
+
+  useEffect(() => {
+    if (!workspace) {
+      setFileScripts([]);
+      return;
+    }
+    let cancelled = false;
+    void readT3ProjectFile(
+      workspace.environmentId,
+      workspace.worktreePath ?? workspace.projectCwd,
+    )
+      .then((file) => {
+        if (cancelled) return;
+        const next: WorkspaceScriptEntry[] = (file?.scripts ?? []).map((s, i) => ({
+          id: `file:${i}:${s.name}`,
+          name: s.name,
+          command: s.command,
+          icon: s.icon ?? "play",
+          runOnWorktreeCreate: s.runOnWorktreeCreate === true,
+          fromFile: true,
+          projectScript: null,
+          fileScript: s,
+        }));
+        setFileScripts(next);
+      })
+      .catch(() => {
+        if (!cancelled) setFileScripts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [workspace]);
+
+  const projectScripts = useMemo(
+    () => project?.scripts ?? [],
+    [project?.scripts],
+  );
+
+  const scripts = useMemo(() => {
+    const merged: WorkspaceScriptEntry[] = [];
+    const seenCommands = new Set<string>();
+    const seenNames = new Set<string>();
+    for (const s of projectScripts) {
+      seenCommands.add(s.command);
+      seenNames.add(s.name.toLowerCase());
+      merged.push({
+        id: s.id,
+        name: s.name,
+        command: s.command,
+        icon: s.icon,
+        runOnWorktreeCreate: s.runOnWorktreeCreate,
+        fromFile: false,
+        projectScript: s,
+        fileScript: null,
+      });
+    }
+    for (const s of fileScripts) {
+      if (seenCommands.has(s.command) || seenNames.has(s.name.toLowerCase())) {
+        continue;
+      }
+      merged.push(s);
+    }
+    return merged;
+  }, [projectScripts, fileScripts]);
+
+  return {
+    scripts,
+    projectScripts,
+    keybindings,
+    addScript: saveProjectScript,
+    updateScript: updateProjectScript,
+    deleteScript: deleteProjectScript,
+  };
+}
+
+export function useWorkspaceGitActions(workspace: WorktreeWorkspace | null) {
+  const cwd = workspace ? (workspace.worktreePath ?? workspace.projectCwd) : null;
+  const actionStateAtom = useMemo(
+    () =>
+      vcsActionManager.stateAtom({
+        environmentId: workspace?.environmentId ?? null,
+        cwd,
+      }),
+    [workspace?.environmentId, cwd],
+  );
+  const actionState = useAtomValue(actionStateAtom);
+
+  const refreshBranches = useCallback(async () => {
+    if (!workspace || !cwd) return;
+    await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.refreshLocalStatusForPicker,
+      {
+        environmentId: workspace.environmentId,
+        input: { cwd: NonBlankString.make(cwd) },
+      },
+      { reportFailure: false },
+    );
+  }, [workspace, cwd]);
+
+  const listBranches = useCallback(async (): Promise<ReadonlyArray<VcsRef>> => {
+    if (!workspace || !cwd) return [];
+    const res = await runAtomCommand(
+      appAtomRegistry,
+      vcsEnvironment.readRefs,
+      {
+        environmentId: workspace.environmentId,
+        input: { cwd: NonBlankString.make(cwd), refKind: "local", limit: 60 },
+      },
+      { reportFailure: false },
+    );
+    return res._tag === "Success" ? res.value.refs : [];
+  }, [workspace, cwd]);
+
+  const switchBranch = useCallback(
+    async (refName: string): Promise<string | null> => {
+      if (!workspace || !cwd) return null;
+      const res = await runAtomCommand(
+        appAtomRegistry,
+        vcsEnvironment.switchRef,
+        {
+          environmentId: workspace.environmentId,
+          input: {
+            cwd: NonBlankString.make(cwd),
+            refName: GitRefName.make(refName),
+          },
+        },
+        { reportFailure: true },
+      );
+      if (res._tag !== "Success") return null;
+      return res.value.refName ?? refName;
+    },
+    [workspace, cwd],
+  );
+
+  const createBranch = useCallback(
+    async (refName: string): Promise<string | null> => {
+      if (!workspace || !cwd) return null;
+      const res = await runAtomCommand(
+        appAtomRegistry,
+        vcsEnvironment.createRef,
+        {
+          environmentId: workspace.environmentId,
+          input: {
+            cwd: NonBlankString.make(cwd),
+            refName: GitRefName.make(refName),
+            switchRef: true,
+          },
+        },
+        { reportFailure: true },
+      );
+      if (res._tag !== "Success") return null;
+      return res.value.refName;
+    },
+    [workspace, cwd],
+  );
+
+  const runStackedAction = useCallback(
+    async (action: GitStackedAction) => {
+      if (!workspace || !cwd) return;
+      const cmd = vcsActionManager.runStackedAction({
+        environmentId: workspace.environmentId,
+        cwd,
+      });
+      await runAtomCommand(
+        appAtomRegistry,
+        cmd,
+        {
+          action,
+          actionId: `ws-git-${Date.now()}`,
+          projectId: workspace.projectId,
+          ...(workspace.threads[0]?.id ? { threadId: workspace.threads[0].id } : {}),
+        },
+        { reportFailure: true },
+      );
+    },
+    [workspace, cwd],
+  );
+
+  return {
+    actionState,
+    refreshBranches,
+    listBranches,
+    switchBranch,
+    createBranch,
+    runStackedAction,
+  };
+}
+
+export function useThreadContextWindow(threadRef: ScopedThreadRef | null) {
+  const visibleItems = useThreadVisibleTurnItems(threadRef);
+  const projection = useThreadProjection(threadRef);
+  return useMemo(() => {
+    if (!threadRef || !projection) return null;
+    const activeProviderThreadId =
+      projection.projection.thread.activeProviderThreadId;
+    const activeProviderThread = activeProviderThreadId
+      ? (projection.projection.providerThreads.find(
+          (pt) => pt.id === activeProviderThreadId,
+        ) ?? null)
+      : null;
+    return deriveLatestContextWindowSnapshot(
+      visibleItems,
+      null,
+      activeProviderThread,
+    );
+  }, [threadRef, visibleItems, projection]);
+}
+
+export interface SingleFileDiffData {
+  readonly oldContents: string;
+  readonly newContents: string;
+  readonly oldPath: string;
+  readonly newPath: string;
+  readonly changeType: ReviewDiffChangeType;
+  readonly sourceKind: ReviewDiffPreviewSourceKind;
+}
+
+function normalizeRelPath(p: string): string {
+  return p.replace(/\\/g, "/").replace(/^\.\//, "");
+}
+
+export async function loadSingleFileDiffContents(input: {
+  readonly environmentId: EnvironmentId;
+  readonly cwd: string;
+  readonly relativePath: string;
+}): Promise<SingleFileDiffData | null> {
+  const targetNorm = normalizeRelPath(input.relativePath);
+  const cwdNonBlank = NonBlankString.make(input.cwd);
+
+  const sourcesToTry: ReadonlyArray<"working-tree" | "branch-range"> = [
+    "working-tree",
+    "branch-range",
+  ];
+
+  for (const sourceKind of sourcesToTry) {
+    const previewRes = await executeAtomQuery(
+      appAtomRegistry,
+      reviewEnvironment.diffPreview({
+        environmentId: input.environmentId,
+        input: {
+          cwd: cwdNonBlank,
+          sourceKind,
+          metadataOnly: true,
+        },
+      }),
+    );
+
+    if (previewRes._tag === "Success") {
+      for (const source of previewRes.value.sources) {
+        const match = source.files?.find(
+          (f) => normalizeRelPath(f.path) === targetNorm,
+        );
+        if (!match) continue;
+
+        const changeType: ReviewDiffChangeType = match.changeType ?? "change";
+        const oldPath = match.previousPath ?? match.path;
+        const newPath = match.path;
+        const contentsRes = await runAtomCommand(
+          appAtomRegistry,
+          reviewEnvironment.diffFileContents,
+          {
+            environmentId: input.environmentId,
+            input: {
+              cwd: cwdNonBlank,
+              sourceKind: source.kind,
+              changeType,
+              baseRef: source.baseRef,
+              headRef: source.headRef,
+              oldPath,
+              newPath,
+            },
+          },
+          { reportFailure: false },
+        );
+
+        if (contentsRes._tag === "Success") {
+          return {
+            oldContents: contentsRes.value.oldContents,
+            newContents: contentsRes.value.newContents,
+            oldPath,
+            newPath,
+            changeType,
+            sourceKind: source.kind,
+          };
+        }
+      }
+    }
+  }
+
+  // Fallback: try direct working-tree diffFileContents
+  const fallbackRes = await runAtomCommand(
+    appAtomRegistry,
+    reviewEnvironment.diffFileContents,
+    {
+      environmentId: input.environmentId,
+      input: {
+        cwd: cwdNonBlank,
+        sourceKind: "working-tree",
+        changeType: "change",
+        baseRef: null,
+        headRef: null,
+        oldPath: targetNorm,
+        newPath: targetNorm,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (fallbackRes._tag === "Success") {
+    return {
+      oldContents: fallbackRes.value.oldContents,
+      newContents: fallbackRes.value.newContents,
+      oldPath: targetNorm,
+      newPath: targetNorm,
+      changeType: "change",
+      sourceKind: "working-tree",
+    };
+  }
+  return null;
+}
+
+export async function runTerminalCommandInTab(input: {
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly terminalId: string;
+  readonly cwd: string;
+  readonly worktreePath: string | null;
+  readonly command: string;
+}): Promise<void> {
+  const openRes = await runAtomCommand(
+    appAtomRegistry,
+    terminalEnvironment.open,
+    {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        terminalId: input.terminalId,
+        cwd: NonBlankString.make(input.cwd),
+        worktreePath: input.worktreePath
+          ? NonBlankString.make(input.worktreePath)
+          : null,
+        cols: 120,
+        rows: 30,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (openRes._tag !== "Success") return;
+  await runAtomCommand(
+    appAtomRegistry,
+    terminalEnvironment.write,
+    {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        terminalId: input.terminalId,
+        data: `${input.command}\r`,
+      },
+    },
+    { reportFailure: false },
+  );
+}
+
+export function usePromotedDraftRef(draftId: DraftId | null): ScopedThreadRef | null {
+  return useComposerDraftStore((s) =>
+    draftId ? s.getPromotedDraftRedirect(draftId) : null,
+  );
+}
+
+/**
+ * Ensures a draft session exists in `useComposerDraftStore` for a Dockview pane
+ * restored from localStorage (empty drafts are not persisted by upstream T3 Code).
+ * Returns the promoted server ref if this draft was already promoted, or ensures
+ * the draft session is registered so ChatView / DiffPanel never show "Select a thread".
+ */
+export function ensureWorkspaceDraftSession(input: {
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly worktreePath: string | null;
+  readonly branch: string | null;
+  readonly workspaceKind: "main" | "worktree";
+  readonly threadId: ThreadId;
+  readonly draftId?: DraftId;
+}): { readonly threadId: ThreadId; readonly draftId?: DraftId } {
+  const store = useComposerDraftStore.getState();
+
+  if (input.draftId) {
+    const promoted = store.getPromotedDraftRedirect(input.draftId);
+    if (promoted) {
+      return { threadId: promoted.threadId };
+    }
+    const existing = store.getDraftSession(input.draftId);
+    if (existing) {
+      return { threadId: existing.threadId, draftId: input.draftId };
+    }
+    const projectRef = scopeProjectRef(input.environmentId, input.projectId);
+    const logicalProjectKey = `${input.environmentId}:${input.projectId}:dock:${input.draftId}`;
+    store.setLogicalProjectDraftThreadId(
+      logicalProjectKey,
+      projectRef,
+      input.draftId,
+      {
+        threadId: input.threadId,
+        branch: input.branch,
+        worktreePath: input.worktreePath,
+        envMode: input.workspaceKind === "worktree" ? "worktree" : "local",
+        workspaceExplicit: true,
+      },
+    );
+    return { threadId: input.threadId, draftId: input.draftId };
+  }
+
+  // No draftId: verify the referenced server thread still exists.
+  const serverRef = scopeThreadRef(input.environmentId, input.threadId);
+  const shell = readThreadShell(serverRef);
+  if (shell) {
+    return { threadId: input.threadId };
+  }
+
+  // Also check if a draft session already owns this threadId.
+  const existingDraftId = store.getDraftIdByRef(serverRef);
+  if (existingDraftId) {
+    return { threadId: input.threadId, draftId: existingDraftId };
+  }
+
+  // Server thread is missing/deleted: re-bind to a fresh live draft in this worktree.
+  const fresh = createStandaloneWorkspaceDraft({
+    environmentId: input.environmentId,
+    projectId: input.projectId,
+    worktreePath: input.worktreePath,
+    branch: input.branch,
+    kind: input.workspaceKind,
+  });
+  return { threadId: fresh.threadId, draftId: fresh.draftId };
+}
+
+/**
+ * Creates a standalone draft thread bound to a worktree workspace so it can be
+ * mounted directly inside any Dockview pane without clobbering other panes.
+ */
+export function createStandaloneWorkspaceDraft(
+  workspace: {
+    readonly environmentId: EnvironmentId;
+    readonly projectId: ProjectId;
+    readonly worktreePath: string | null;
+    readonly branch: string | null;
+    readonly kind: "main" | "worktree";
+  },
+  initialPrompt?: string | null,
+): { draftId: DraftId; threadId: ThreadId; environmentId: EnvironmentId } {
+  const draftId = newDraftId();
+  const threadId = newThreadId();
+  const store = useComposerDraftStore.getState();
+  const projectRef = scopeProjectRef(workspace.environmentId, workspace.projectId);
+  const logicalProjectKey = `${workspace.environmentId}:${workspace.projectId}:dock:${draftId}`;
+  store.setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+    threadId,
+    branch: workspace.branch,
+    worktreePath: workspace.worktreePath,
+    envMode: workspace.kind === "worktree" ? "worktree" : "local",
+    workspaceExplicit: true,
+  });
+  if (initialPrompt?.trim()) {
+    store.setPrompt(draftId, initialPrompt.trim());
+  }
+  return { draftId, threadId, environmentId: workspace.environmentId };
+}
+
+export function openAddProjectDialog(): void {
+  openCommandPalette({ open: "add-project" });
+}
+
+export interface WorkspaceThreadItem {
+  readonly key: string;
+  readonly ref: ScopedThreadRef;
+  readonly id: ThreadId;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly title: string;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+  readonly isWorking: boolean;
+  readonly needsAttention: boolean;
+  readonly updatedAt: string;
+  readonly pullRequestNumber: number | null;
+  readonly pullRequestUrl: string | null;
+}
+
+export interface WorktreeWorkspace {
+  readonly key: string;
+  readonly kind: "main" | "worktree";
+  readonly label: string;
+  readonly environmentId: EnvironmentId;
+  readonly projectId: ProjectId;
+  readonly projectName: string;
+  readonly projectCwd: string;
+  readonly worktreePath: string | null;
+  readonly branch: string | null;
+  readonly threads: ReadonlyArray<WorkspaceThreadItem>;
+  readonly activeCount: number;
+  readonly needsAttentionCount: number;
+  readonly pullRequestNumber: number | null;
+  readonly pullRequestUrl: string | null;
+  readonly linkedIssue: PersistedWorkspaceIssueLink | null;
+  readonly latestUpdatedAt: string;
+}
+
+export interface ProjectWorkspaceGroup {
+  readonly key: string;
+  readonly ref: ScopedProjectRef;
+  readonly projectName: string;
+  readonly projectCwd: string;
+  readonly workspaces: ReadonlyArray<WorktreeWorkspace>;
+}
+
+const MAIN_WORKSPACE_SENTINEL = "__main__";
+
+function pathBasename(input: string): string {
+  const normalized = input.replace(/[\\/]+$/, "");
+  const parts = normalized.split(/[\\/]/);
+  return parts[parts.length - 1] || normalized;
+}
+
+function toThreadItem(thread: EnvironmentThreadShell): WorkspaceThreadItem {
+  const ref = scopeThreadRef(thread.environmentId, thread.id);
+  const linkedPr = thread.linkedPullRequest ?? thread.branchPullRequest ?? null;
+  const fallbackPr = thread.pullRequests[0] ?? null;
+  return {
+    key: scopedThreadKey(ref),
+    ref,
+    id: thread.id,
+    environmentId: thread.environmentId,
+    projectId: thread.projectId,
+    title: thread.title || "Untitled agent",
+    branch: thread.branch,
+    worktreePath: thread.worktreePath,
+    isWorking: threadRuntimeIsActive(thread.runtime) || thread.remoteWorking === true,
+    needsAttention:
+      thread.hasPendingApprovals ||
+      thread.hasPendingUserInput ||
+      thread.hasActionableProposedPlan,
+    updatedAt: thread.updatedAt,
+    pullRequestNumber: linkedPr?.number ?? fallbackPr?.number ?? null,
+    pullRequestUrl: linkedPr?.url ?? fallbackPr?.url ?? null,
+  };
+}
+
+function compareDescIso(a: string, b: string): number {
+  if (a === b) return 0;
+  return a > b ? -1 : 1;
+}
+
+function shortWorkspaceId(): string {
+  return Math.random().toString(36).slice(2, 7);
+}
+
+export function useWorkspaceGroups(): ReadonlyArray<ProjectWorkspaceGroup> {
+  const projects = useProjects();
+  const threads = useVisibleThreadShells();
+  const persistedWorktrees = useWorkspaceRegistryStore((s) => s.worktrees);
+  const removedKeys = useWorkspaceRegistryStore((s) => s.removedKeys);
+  const projectOrder = useWorkspaceRegistryStore((s) => s.projectOrder);
+
+  return useMemo(() => {
+    const projectMap = new Map<string, EnvironmentProject>();
+    for (const project of projects) {
+      projectMap.set(`${project.environmentId}:${project.id}`, project);
+    }
+
+    const threadsByProjectAndWorktree = new Map<
+      string,
+      Map<string, WorkspaceThreadItem[]>
+    >();
+
+    for (const project of projects) {
+      const pKey = `${project.environmentId}:${project.id}`;
+      threadsByProjectAndWorktree.set(pKey, new Map());
+    }
+
+    for (const shell of threads) {
+      if (shell.archivedAt !== null || shell.deletedAt !== null) continue;
+      const pKey = `${shell.environmentId}:${shell.projectId}`;
+      let worktreeMap = threadsByProjectAndWorktree.get(pKey);
+      if (!worktreeMap) {
+        worktreeMap = new Map();
+        threadsByProjectAndWorktree.set(pKey, worktreeMap);
+      }
+      const wtKey = shell.worktreePath ?? MAIN_WORKSPACE_SENTINEL;
+      let list = worktreeMap.get(wtKey);
+      if (!list) {
+        list = [];
+        worktreeMap.set(wtKey, list);
+      }
+      list.push(toThreadItem(shell));
+    }
+
+    // Merge persisted worktrees so created worktrees stay on the sidebar even with 0 threads.
+    for (const entry of Object.values(persistedWorktrees)) {
+      const pKey = `${entry.environmentId}:${entry.projectId}`;
+      const worktreeMap = threadsByProjectAndWorktree.get(pKey);
+      if (!worktreeMap) continue;
+      if (!worktreeMap.has(entry.worktreePath)) {
+        worktreeMap.set(entry.worktreePath, []);
+      }
+    }
+
+    const groups: ProjectWorkspaceGroup[] = [];
+
+    for (const project of projects) {
+      const pKey = `${project.environmentId}:${project.id}`;
+      const worktreeMap = threadsByProjectAndWorktree.get(pKey) ?? new Map();
+      const workspaces: WorktreeWorkspace[] = [];
+
+      if (!worktreeMap.has(MAIN_WORKSPACE_SENTINEL)) {
+        worktreeMap.set(MAIN_WORKSPACE_SENTINEL, []);
+      }
+
+      for (const [wtKey, rawThreads] of worktreeMap.entries()) {
+        const fullKey = `${pKey}:${wtKey}`;
+        const isMain = wtKey === MAIN_WORKSPACE_SENTINEL;
+        if (!isMain && removedKeys[fullKey]) {
+          continue;
+        }
+
+        const sortedThreads = [...rawThreads].sort((a, b) => {
+          if (a.isWorking !== b.isWorking) return a.isWorking ? -1 : 1;
+          return compareDescIso(a.updatedAt, b.updatedAt);
+        });
+
+        const persisted = persistedWorktrees[fullKey];
+        const primaryBranch =
+          sortedThreads.find((t) => t.branch)?.branch ??
+          persisted?.branch ??
+          null;
+        const prThread = sortedThreads.find((t) => t.pullRequestNumber !== null);
+        const label = isMain
+          ? primaryBranch ?? "main checkout"
+          : persisted?.name?.trim() || primaryBranch || pathBasename(wtKey);
+
+        workspaces.push({
+          key: fullKey,
+          kind: isMain ? "main" : "worktree",
+          label,
+          environmentId: project.environmentId,
+          projectId: project.id,
+          projectName: project.title,
+          projectCwd: project.workspaceRoot,
+          worktreePath: isMain ? null : wtKey,
+          branch: primaryBranch,
+          threads: sortedThreads,
+          activeCount: sortedThreads.filter((t) => t.isWorking).length,
+          needsAttentionCount: sortedThreads.filter((t) => t.needsAttention).length,
+          pullRequestNumber: prThread?.pullRequestNumber ?? null,
+          pullRequestUrl: prThread?.pullRequestUrl ?? null,
+          linkedIssue: persisted?.linkedIssue ?? null,
+          latestUpdatedAt:
+            sortedThreads[0]?.updatedAt ?? persisted?.createdAt ?? "",
+        });
+      }
+
+      workspaces.sort((a, b) => {
+        if (a.kind !== b.kind) return a.kind === "main" ? -1 : 1;
+        if (a.activeCount !== b.activeCount) return b.activeCount - a.activeCount;
+        return compareDescIso(a.latestUpdatedAt, b.latestUpdatedAt);
+      });
+
+      groups.push({
+        key: pKey,
+        ref: scopeProjectRef(project.environmentId, project.id),
+        projectName: project.title,
+        projectCwd: project.workspaceRoot,
+        workspaces,
+      });
+    }
+
+    if (projectOrder && projectOrder.length > 0) {
+      const orderIndex = new Map(projectOrder.map((k, idx) => [k, idx]));
+      groups.sort((a, b) => {
+        const ai = orderIndex.get(a.key);
+        const bi = orderIndex.get(b.key);
+        if (ai !== undefined && bi !== undefined) return ai - bi;
+        if (ai !== undefined) return -1;
+        if (bi !== undefined) return 1;
+        return 0;
+      });
+    }
+
+    return groups;
+  }, [projects, threads, persistedWorktrees, removedKeys, projectOrder]);
+}
+
+export function useActiveWorkspaceSelection(
+  groups: ReadonlyArray<ProjectWorkspaceGroup>,
+): {
+  activeThreadRef: ScopedThreadRef | null;
+  activeThreadKey: string | null;
+  activeDraftId: DraftId | null;
+  activeWorkspace: WorktreeWorkspace | null;
+} {
+  const { shownTarget } = useShownThreadRouteTarget();
+  const selectedWorkspaceKey = useWorkspaceRegistryStore(
+    (s) => s.selectedWorkspaceKey,
+  );
+  const activeDraftId = shownTarget?.kind === "draft" ? shownTarget.draftId : null;
+  const activeDraftSession = useComposerDraftStore((s) =>
+    activeDraftId ? s.getDraftSession(activeDraftId) : null,
+  );
+
+  // Resolve a real ScopedThreadRef for BOTH server threads AND draft threads,
+  // so Terminal / Diff / Files / Preview tabs work before sending the first message.
+  const activeThreadRef = useMemo<ScopedThreadRef | null>(() => {
+    if (shownTarget?.kind === "server") return shownTarget.threadRef;
+    if (activeDraftSession) {
+      return scopeThreadRef(
+        activeDraftSession.environmentId,
+        activeDraftSession.threadId,
+      );
+    }
+    return null;
+  }, [shownTarget, activeDraftSession]);
+
+  const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
+
+  const activeWorkspace = useMemo(() => {
+    if (activeThreadKey) {
+      for (const group of groups) {
+        for (const ws of group.workspaces) {
+          if (ws.threads.some((t) => t.key === activeThreadKey)) {
+            return ws;
+          }
+        }
+      }
+    }
+    if (activeDraftSession) {
+      const targetKey = `${activeDraftSession.environmentId}:${activeDraftSession.projectId}:${activeDraftSession.worktreePath ?? MAIN_WORKSPACE_SENTINEL}`;
+      for (const group of groups) {
+        const exact = group.workspaces.find((ws) => ws.key === targetKey);
+        if (exact) return exact;
+      }
+    }
+    if (selectedWorkspaceKey) {
+      for (const group of groups) {
+        const found = group.workspaces.find((ws) => ws.key === selectedWorkspaceKey);
+        if (found) return found;
+      }
+    }
+    return groups[0]?.workspaces[0] ?? null;
+  }, [groups, activeThreadKey, activeDraftSession, selectedWorkspaceKey]);
+
+  return { activeThreadRef, activeThreadKey, activeDraftId, activeWorkspace };
+}
+
+export function useActiveThreadSurfaceState(threadRef: ScopedThreadRef | null): {
+  activeRightPanel: RightPanelKind | null;
+  terminalOpen: boolean;
+} {
+  const activeRightPanel = useRightPanelStore((state) =>
+    threadRef ? selectActiveRightPanel(state.byThreadKey, threadRef) : null,
+  );
+  const terminalOpen = useTerminalUiStateStore((state) =>
+    threadRef
+      ? selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef)
+          .terminalOpen
+      : false,
+  );
+  return { activeRightPanel, terminalOpen };
+}
+
+/**
+ * Resolves the unified ordered tabs for a workspace, merging live agent threads,
+ * open drafts in this workspace, and any tool tabs (Diff, Files, Terminal, Preview)
+ * in the user's custom order.
+ */
+export function useUnifiedWorkspaceTabs(
+  workspace: WorktreeWorkspace | null,
+  activeDraftId: DraftId | null,
+  activeThreadRef: ScopedThreadRef | null,
+): {
+  tabs: ReadonlyArray<WorkspaceTabSpec>;
+  activeTabId: string | null;
+} {
+  const layout = useWorkspaceTabsStore((s) =>
+    workspace ? s.byWorkspaceKey[workspace.key] : undefined,
+  );
+  const activeDraftSession = useComposerDraftStore((s) =>
+    activeDraftId ? s.getDraftSession(activeDraftId) : null,
+  );
+  const activeRightPanel = useRightPanelStore((s) =>
+    activeThreadRef ? selectActiveRightPanel(s.byThreadKey, activeThreadRef) : null,
+  );
+  const rightPanelMaximized = useRightPanelStore((s) => {
+    if (!activeThreadRef) return false;
+    const entry = s.byThreadKey[scopedThreadKey(activeThreadRef)];
+    return Boolean(entry?.isOpen && entry?.maximized);
+  });
+
+  return useMemo(() => {
+    if (!workspace) return { tabs: [], activeTabId: null };
+
+    const threadByKey = new Map(workspace.threads.map((t) => [t.key, t]));
+    const savedTabs = layout?.tabs ?? [];
+    const seenIds = new Set<string>();
+    const merged: WorkspaceTabSpec[] = [];
+
+    for (const tab of savedTabs) {
+      if (tab.kind === "agent") {
+        if (tab.draftId) {
+          if (tab.draftId !== activeDraftId) continue;
+          merged.push(tab);
+          seenIds.add(tab.id);
+          continue;
+        }
+        if (!tab.threadKey) continue;
+        const liveThread = threadByKey.get(tab.threadKey);
+        if (!liveThread) continue;
+        merged.push({ ...tab, title: liveThread.title });
+        seenIds.add(tab.id);
+      } else {
+        merged.push(tab);
+        seenIds.add(tab.id);
+      }
+    }
+
+    // Append any server threads in this worktree not yet in saved order.
+    for (const thread of workspace.threads) {
+      const id = `agent:${thread.key}`;
+      if (seenIds.has(id)) continue;
+      merged.push({
+        id,
+        kind: "agent",
+        title: thread.title,
+        threadKey: thread.key,
+        placement: "full",
+      });
+      seenIds.add(id);
+    }
+
+    // Include the active draft as a real Agent tab so drafts appear in the bar before first message.
+    if (activeDraftId && activeDraftSession) {
+      const draftMatchesWorkspace =
+        activeDraftSession.environmentId === workspace.environmentId &&
+        activeDraftSession.projectId === workspace.projectId &&
+        (activeDraftSession.worktreePath ?? null) === workspace.worktreePath;
+      const draftTabId = `draft:${activeDraftId}`;
+      if (draftMatchesWorkspace && !seenIds.has(draftTabId)) {
+        merged.push({
+          id: draftTabId,
+          kind: "agent",
+          title: "Agent",
+          draftId: activeDraftId,
+          placement: "full",
+        });
+        seenIds.add(draftTabId);
+      }
+    }
+
+    // Derive active tab accurately from maximized right-panel or current route thread/draft.
+    let resolvedActiveId: string | null = layout?.activeTabId ?? null;
+    if (rightPanelMaximized && activeRightPanel) {
+      const toolTab = merged.find((t) => t.kind === activeRightPanel);
+      if (toolTab) resolvedActiveId = toolTab.id;
+    } else if (activeDraftId && seenIds.has(`draft:${activeDraftId}`)) {
+      resolvedActiveId = `draft:${activeDraftId}`;
+    } else if (activeThreadRef) {
+      const serverId = `agent:${scopedThreadKey(activeThreadRef)}`;
+      if (seenIds.has(serverId)) resolvedActiveId = serverId;
+    }
+
+    if (!resolvedActiveId || !seenIds.has(resolvedActiveId)) {
+      resolvedActiveId = merged[0]?.id ?? null;
+    }
+
+    return {
+      tabs: merged,
+      activeTabId: resolvedActiveId,
+    };
+  }, [
+    workspace,
+    layout,
+    activeDraftId,
+    activeDraftSession,
+    activeThreadRef,
+    activeRightPanel,
+    rightPanelMaximized,
+  ]);
+}
+
+async function resolveDefaultBaseRef(
+  environmentId: EnvironmentId,
+  cwd: string,
+): Promise<string> {
+  const result = await runAtomCommand(
+    appAtomRegistry,
+    vcsEnvironment.readRefs,
+    {
+      environmentId,
+      input: {
+        cwd: NonBlankString.make(cwd),
+        limit: 50,
+      },
+    },
+    { reportFailure: false },
+  );
+  if (result._tag === "Success") {
+    const preferred =
+      result.value.refs.find((r) => r.isDefault) ??
+      result.value.refs.find((r) => r.current) ??
+      result.value.refs[0];
+    if (preferred?.name) return preferred.name;
+  }
+  return "HEAD";
+}
+
+async function runWorktreeCreationScripts(input: {
+  readonly environmentId: EnvironmentId;
+  readonly project: EnvironmentProject;
+  readonly worktreePath: string;
+  readonly threadId: ThreadId;
+}): Promise<boolean> {
+  const setupCommands: Array<{ name: string; command: string }> = [];
+
+  for (const script of input.project.scripts) {
+    if (script.runOnWorktreeCreate) {
+      setupCommands.push({ name: script.name, command: script.command });
+    }
+  }
+
+  try {
+    const projectFile = await readT3ProjectFile(
+      input.environmentId,
+      input.project.workspaceRoot,
+    );
+    if (projectFile?.scripts) {
+      for (const script of projectFile.scripts) {
+        if (
+          script.runOnWorktreeCreate &&
+          !setupCommands.some((s) => s.command === script.command)
+        ) {
+          setupCommands.push({ name: script.name, command: script.command });
+        }
+      }
+    }
+  } catch {
+    // Ignore missing or unreadable t3.json
+  }
+
+  if (setupCommands.length === 0) return false;
+
+  const terminalId = DEFAULT_TERMINAL_ID;
+  const openRes = await runAtomCommand(
+    appAtomRegistry,
+    terminalEnvironment.open,
+    {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        terminalId,
+        cwd: NonBlankString.make(input.worktreePath),
+        worktreePath: NonBlankString.make(input.worktreePath),
+        cols: 120,
+        rows: 30,
+      },
+    },
+    { reportFailure: false },
+  );
+
+  if (openRes._tag !== "Success") return false;
+
+  const combinedCommand = setupCommands.map((s) => s.command).join(" && ");
+  await runAtomCommand(
+    appAtomRegistry,
+    terminalEnvironment.write,
+    {
+      environmentId: input.environmentId,
+      input: {
+        threadId: input.threadId,
+        terminalId,
+        data: `${combinedCommand}\r`,
+      },
+    },
+    { reportFailure: false },
+  );
+
+  return true;
+}
+
+export function useWorkspaceActions() {
+  const navigate = useNavigate();
+  const handleNewThread = useNewThreadHandler();
+  const [creatingProjectKey, setCreatingProjectKey] = useState<string | null>(
+    null,
+  );
+  const [removingWorkspaceKey, setRemovingWorkspaceKey] = useState<string | null>(
+    null,
+  );
+
+  const openThread = useCallback(
+    (ref: ScopedThreadRef) => {
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: buildThreadRouteParams(ref),
+      });
+    },
+    [navigate],
+  );
+
+  const openDraft = useCallback(
+    (draftId: DraftId) => {
+      void navigate({
+        to: "/draft/$draftId",
+        params: buildDraftThreadRouteParams(draftId),
+      });
+    },
+    [navigate],
+  );
+
+  const openRoute = useCallback(
+    (to: "/pull-requests" | "/issues" | "/settings" | "/usage" | "/") => {
+      void navigate({ to });
+    },
+    [navigate],
+  );
+
+  const createWorktreeWorkspace = useCallback(
+    async (
+      projectRef: ScopedProjectRef,
+      options?: {
+        readonly name?: string;
+        readonly branchName?: string;
+        readonly baseRef?: string;
+        readonly linkedIssue?: PersistedWorkspaceIssueLink | null;
+        readonly seedPrompt?: string;
+      },
+    ): Promise<boolean> => {
+      const pKey = `${projectRef.environmentId}:${projectRef.projectId}`;
+      if (creatingProjectKey === pKey) return false;
+      const project = readProjects().find(
+        (p) =>
+          p.environmentId === projectRef.environmentId &&
+          p.id === projectRef.projectId,
+      );
+      if (!project) return false;
+
+      setCreatingProjectKey(pKey);
+      try {
+        const baseRef =
+          options?.baseRef?.trim() ||
+          (await resolveDefaultBaseRef(
+            projectRef.environmentId,
+            project.workspaceRoot,
+          ));
+        const sanitizedBranch = options?.branchName
+          ? sanitizeNewRefName(trimAsciiWhitespace(options.branchName))
+          : "";
+        const newBranch = sanitizedBranch || `ws/${shortWorkspaceId()}`;
+        const customName = options?.name?.trim() || undefined;
+
+        const created = await runAtomCommand(
+          appAtomRegistry,
+          vcsEnvironment.createWorktree,
+          {
+            environmentId: projectRef.environmentId,
+            input: {
+              cwd: NonBlankString.make(project.workspaceRoot),
+              refName: GitRefName.make(baseRef),
+              newRefName: GitRefName.make(newBranch),
+              path: null,
+            },
+          },
+          { reportFailure: true },
+        );
+
+        if (created._tag !== "Success") {
+          return false;
+        }
+
+        const { path: worktreePath, refName: branch } = created.value.worktree;
+        const trimmedSeedPrompt = options?.seedPrompt?.trim() || undefined;
+        const workspaceKey = useWorkspaceRegistryStore
+          .getState()
+          .registerWorktree({
+            environmentId: projectRef.environmentId,
+            projectId: projectRef.projectId,
+            worktreePath,
+            branch,
+            ...(customName ? { name: customName } : {}),
+            ...(options?.linkedIssue ? { linkedIssue: options.linkedIssue } : {}),
+            ...(trimmedSeedPrompt
+              ? { pendingInitialPrompt: trimmedSeedPrompt }
+              : {}),
+          });
+
+        const draft = await handleNewThread(projectRef, {
+          envMode: "worktree",
+          worktreePath,
+          branch,
+          ...(trimmedSeedPrompt ? { prompt: trimmedSeedPrompt } : {}),
+        });
+
+        if (draft) {
+          const ranSetup = await runWorktreeCreationScripts({
+            environmentId: projectRef.environmentId,
+            project,
+            worktreePath,
+            threadId: draft.threadId,
+          });
+          if (ranSetup) {
+            const threadRef = scopeThreadRef(
+              projectRef.environmentId,
+              draft.threadId,
+            );
+            useTerminalUiStateStore.getState().setTerminalOpen(threadRef, true);
+            useWorkspaceTabsStore.getState().ensureTab(
+              workspaceKey,
+              {
+                id: "terminal",
+                kind: "terminal",
+                title: "Terminal",
+                placement: "bottom",
+              },
+              false,
+            );
+          }
+        }
+        return true;
+      } finally {
+        setCreatingProjectKey(null);
+      }
+    },
+    [creatingProjectKey, handleNewThread],
+  );
+
+  const addExistingWorktreeWorkspace = useCallback(
+    async (
+      projectRef: ScopedProjectRef,
+      options: {
+        readonly worktreePath: string;
+        readonly branch: string;
+        readonly name?: string;
+      },
+    ): Promise<boolean> => {
+      const trimmedPath = options.worktreePath.trim();
+      if (!trimmedPath) return false;
+      const trimmedBranch = options.branch.trim() || pathBasename(trimmedPath);
+      const customName = options.name?.trim() || undefined;
+
+      useWorkspaceRegistryStore.getState().registerWorktree({
+        environmentId: projectRef.environmentId,
+        projectId: projectRef.projectId,
+        worktreePath: trimmedPath,
+        branch: trimmedBranch,
+        ...(customName ? { name: customName } : {}),
+      });
+
+      await handleNewThread(projectRef, {
+        envMode: "worktree",
+        worktreePath: trimmedPath,
+        branch: trimmedBranch,
+      });
+      return true;
+    },
+    [handleNewThread],
+  );
+
+  const removeWorktreeWorkspace = useCallback(
+    async (workspace: WorktreeWorkspace) => {
+      if (workspace.kind !== "worktree" || !workspace.worktreePath) return;
+      const confirmed = window.confirm(
+        `Remove worktree "${workspace.label}" from disk and sidebar?`,
+      );
+      if (!confirmed) return;
+
+      setRemovingWorkspaceKey(workspace.key);
+      try {
+        await runAtomCommand(
+          appAtomRegistry,
+          vcsEnvironment.removeWorktree,
+          {
+            environmentId: workspace.environmentId,
+            input: {
+              cwd: NonBlankString.make(workspace.projectCwd),
+              path: NonBlankString.make(workspace.worktreePath),
+              force: true,
+            },
+          },
+          { reportFailure: true },
+        );
+        const registryKey = buildWorktreeRegistryKey(
+          workspace.environmentId,
+          workspace.projectId,
+          workspace.worktreePath,
+        );
+        useWorkspaceRegistryStore.getState().removeWorktreeEntry(registryKey);
+      } finally {
+        setRemovingWorkspaceKey(null);
+      }
+    },
+    [],
+  );
+
+  const createThreadInWorkspace = useCallback(
+    (workspace: WorktreeWorkspace) => {
+      useWorkspaceRegistryStore.getState().setSelectedWorkspaceKey(workspace.key);
+      const projectRef = scopeProjectRef(
+        workspace.environmentId,
+        workspace.projectId,
+      );
+      void handleNewThread(projectRef, {
+        envMode: workspace.kind === "worktree" ? "worktree" : "local",
+        worktreePath: workspace.worktreePath,
+        branch: workspace.branch,
+      });
+    },
+    [handleNewThread],
+  );
+
+  const applyTabVisual = useCallback(
+    (
+      workspace: WorktreeWorkspace,
+      threadRef: ScopedThreadRef | null,
+      tab: WorkspaceTabSpec,
+    ) => {
+      const rp = useRightPanelStore.getState();
+      const term = useTerminalUiStateStore.getState();
+
+      if (tab.kind === "agent") {
+        if (tab.draftId) {
+          openDraft(tab.draftId as DraftId);
+          if (threadRef) {
+            rp.setMaximized(threadRef, false);
+          }
+          return;
+        }
+        const target = workspace.threads.find((t) => t.key === tab.threadKey);
+        if (target) {
+          openThread(target.ref);
+          rp.setMaximized(target.ref, false);
+        }
+        return;
+      }
+
+      if (!threadRef) return;
+
+      if (tab.kind === "terminal") {
+        if (tab.placement === "bottom") {
+          rp.setMaximized(threadRef, false);
+          term.setTerminalOpen(threadRef, true);
+        } else {
+          term.setTerminalOpen(threadRef, false);
+          rp.openTerminal(threadRef, DEFAULT_TERMINAL_ID);
+          rp.setMaximized(threadRef, tab.placement === "full");
+        }
+        return;
+      }
+
+      // diff | files | preview
+      rp.open(threadRef, tab.kind);
+      rp.setMaximized(threadRef, tab.placement === "full");
+    },
+    [openDraft, openThread],
+  );
+
+  const selectWorkspaceTab = useCallback(
+    (
+      workspace: WorktreeWorkspace,
+      threadRef: ScopedThreadRef | null,
+      tab: WorkspaceTabSpec,
+    ) => {
+      useWorkspaceTabsStore.getState().activateTab(workspace.key, tab.id);
+      applyTabVisual(workspace, threadRef, tab);
+    },
+    [applyTabVisual],
+  );
+
+  const addWorkspaceTab = useCallback(
+    (
+      workspace: WorktreeWorkspace,
+      threadRef: ScopedThreadRef | null,
+      kind: WorkspaceTabKind,
+    ) => {
+      if (kind === "agent") {
+        createThreadInWorkspace(workspace);
+        return;
+      }
+      const titleMap: Record<Exclude<WorkspaceTabKind, "agent">, string> = {
+        diff: "Diff",
+        files: "Files",
+        terminal: "Terminal",
+        preview: "Preview",
+      };
+      const tab: WorkspaceTabSpec = {
+        id: kind,
+        kind,
+        title: titleMap[kind],
+        placement: kind === "terminal" ? "bottom" : "full",
+      };
+      useWorkspaceTabsStore.getState().ensureTab(workspace.key, tab, true);
+      applyTabVisual(workspace, threadRef, tab);
+    },
+    [createThreadInWorkspace, applyTabVisual],
+  );
+
+  const closeWorkspaceTab = useCallback(
+    (
+      workspace: WorktreeWorkspace,
+      threadRef: ScopedThreadRef | null,
+      tab: WorkspaceTabSpec,
+    ) => {
+      useWorkspaceTabsStore.getState().closeTab(workspace.key, tab.id);
+      if (!threadRef) return;
+      if (tab.kind === "terminal") {
+        useTerminalUiStateStore.getState().setTerminalOpen(threadRef, false);
+        useRightPanelStore.getState().close(threadRef);
+      } else if (tab.kind !== "agent") {
+        useRightPanelStore.getState().close(threadRef);
+      }
+    },
+    [],
+  );
+
+  const positionWorkspaceTab = useCallback(
+    (
+      workspace: WorktreeWorkspace,
+      threadRef: ScopedThreadRef | null,
+      tab: WorkspaceTabSpec,
+      placement: WorkspaceTabPlacement,
+    ) => {
+      useWorkspaceTabsStore
+        .getState()
+        .setTabPlacement(workspace.key, tab.id, placement);
+      applyTabVisual(workspace, threadRef, { ...tab, placement });
+    },
+    [applyTabVisual],
+  );
+
+  return {
+    openThread,
+    openRoute,
+    createWorktreeWorkspace,
+    addExistingWorktreeWorkspace,
+    removeWorktreeWorkspace,
+    createThreadInWorkspace,
+    selectWorkspaceTab,
+    addWorkspaceTab,
+    closeWorkspaceTab,
+    positionWorkspaceTab,
+    creatingProjectKey,
+    removingWorkspaceKey,
+  };
+}
