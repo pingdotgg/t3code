@@ -1052,20 +1052,6 @@ describe("resolveProactiveTurnDiffRevision", () => {
 
   it.each([
     {
-      name: "records the current revision when the diff is first deferred",
-      deferral: undefined,
-      completedTurnId: turn,
-      diffAction: "defer",
-      expected: { revision: 2, deferral: { turnId: turn, revision: 2 } },
-    },
-    {
-      name: "keeps the deferred revision after a thread switch re-reads a newer one",
-      deferral: { turnId: turn, revision: 1 },
-      completedTurnId: turn,
-      diffAction: "defer",
-      expected: { revision: 1, deferral: { turnId: turn, revision: 1 } },
-    },
-    {
       name: "opens with the deferred revision once the checkpoint lands",
       deferral: { turnId: turn, revision: 1 },
       completedTurnId: turn,

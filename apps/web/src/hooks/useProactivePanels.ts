@@ -265,7 +265,8 @@ export function useProactivePanels(input: {
       diffAction,
       userActionRevision,
     });
-    if (diff.deferral !== undefined) deferredTurnDiffRevisions.set(threadKey, diff.deferral);
+    if (diff.deferral === undefined) deferredTurnDiffRevisions.delete(threadKey);
+    else deferredTurnDiffRevisions.set(threadKey, diff.deferral);
     if (diffAction !== "open") return;
     if (
       !panels.openProactive(
