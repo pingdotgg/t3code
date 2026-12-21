@@ -2,6 +2,7 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ChatAttachmentId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -34,6 +35,7 @@ import { FetchHttpClient } from "effect/http";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
+import { createAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ServerHttp from "../../http.ts";
@@ -648,6 +650,87 @@ it.live.each([
         expect(refused.message).toBe("This thread moved to Box. Continue it there.");
       }),
     ).pipe(Effect.provide(layerTestHost)),
+);
+
+it.live("a moved thread's user message keeps its uploaded screenshots in order", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, laptopRepo, boxRepo } = yield* makeRepos;
+      const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+      const a = yield* makeLaptop(laptopRepo, laptopTurns);
+      yield* linkTo(a.links, b, "full-access");
+      const attachmentsDirOf = (baseDir: string) =>
+        Effect.map(ServerConfig.ServerConfig, (config) => config.attachmentsDir).pipe(
+          Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+        );
+      const laptopAttachments = yield* attachmentsDirOf(
+        path.join(path.dirname(laptopRepo), "laptop-state"),
+      );
+      const boxAttachments = yield* attachmentsDirOf(path.join(root, "box-state"));
+
+      yield* createThread(a, laptopRepo);
+      const shots = [
+        { name: "first.png", bytes: new Uint8Array([137, 80, 78, 71, 1]) },
+        { name: "second.png", bytes: new Uint8Array([137, 80, 78, 71, 2]) },
+      ].map((shot) => ({
+        ...shot,
+        attachment: {
+          type: "image" as const,
+          id: ChatAttachmentId.make(createAttachmentId(threadId, ".png")!),
+          name: shot.name,
+          mimeType: "image/png",
+          sizeBytes: shot.bytes.byteLength,
+        },
+      }));
+      yield* fileSystem.makeDirectory(laptopAttachments, { recursive: true });
+      for (const shot of shots) {
+        const file = resolveAttachmentPath({
+          attachmentsDir: laptopAttachments,
+          attachment: shot.attachment,
+        })!;
+        yield* fileSystem.writeFile(file, shot.bytes);
+      }
+      yield* a.orchestrator.dispatch({
+        type: "message.dispatch",
+        createdBy: "user",
+        creationSource: "web",
+        commandId: CommandId.make("command:send:laptop-shots"),
+        threadId,
+        messageId: MessageId.make("message:laptop-login:shots"),
+        text: "SCREENSHOTS: what is wrong in these two?",
+        attachments: shots.map((shot) => shot.attachment),
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* idle(a.orchestrator, threadId);
+      const sent = (yield* a.orchestrator.getThreadProjection(threadId)).messages.find((message) =>
+        message.text.startsWith("SCREENSHOTS"),
+      );
+      expect(sent?.attachments.map((attachment) => attachment.name)).toEqual([
+        "first.png",
+        "second.png",
+      ]);
+
+      yield* a.handoff.start({ threadId, environmentId: box.environmentId });
+      const moved = (yield* a.orchestrator.getThreadProjection(threadId)).thread.handoff;
+      expect(moved?.state).toBe("departed");
+      if (moved?.state !== "departed") return;
+
+      const there = yield* idle(b.orchestrator, moved.threadId);
+      const imported = there.messages.find((message) => message.text.startsWith("SCREENSHOTS"));
+      expect(imported?.attachments.map((attachment) => attachment.name)).toEqual([
+        "first.png",
+        "second.png",
+      ]);
+      const bytesThere = yield* Effect.forEach(imported?.attachments ?? [], (attachment) =>
+        fileSystem.readFile(resolveAttachmentPath({ attachmentsDir: boxAttachments, attachment })!),
+      );
+      expect(bytesThere).toEqual(shots.map((shot) => shot.bytes));
+    }),
+  ).pipe(Effect.provide(layerTestHost)),
 );
 
 it.live("a thread whose subagents were stopped moves with their task and their work", () =>
