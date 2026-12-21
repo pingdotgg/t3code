@@ -56,9 +56,11 @@ const AuthFileModels = Schema.Struct({
   models: Schema.Array(Schema.Struct({ id: Schema.String })),
 });
 const ApiResponse = Schema.Struct({ status_code: Schema.Number, body: Schema.String });
+const isResetDelay = Schema.is(Schema.Int.check(Schema.isGreaterThan(0)));
 const CodexWindow = Schema.Struct({
   used_percent: Schema.Number,
   reset_at: Schema.optional(Schema.NullOr(Schema.Number)),
+  reset_after_seconds: Schema.optional(Schema.Unknown),
   limit_window_seconds: Schema.optional(Schema.Number),
 });
 const CodexUsage = Schema.Struct({
@@ -304,7 +306,11 @@ const CODEX_HUB: HubProvider = {
       window
         ? {
             usedPercent: window.used_percent,
-            resetsAt: window.reset_at ?? null,
+            resetsAt:
+              window.reset_at ??
+              (isResetDelay(window.reset_after_seconds)
+                ? Date.parse(checkedAt) / 1000 + window.reset_after_seconds
+                : null),
             ...(window.limit_window_seconds === undefined
               ? {}
               : { windowDurationMins: window.limit_window_seconds / 60 }),
