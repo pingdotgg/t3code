@@ -1,11 +1,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
-import { CheckpointRef, CheckpointScopeId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  CheckpointRef,
+  CheckpointScopeId,
+  OrchestrationGetTurnDiffResult,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import { checkpointRefForScopeOrdinal } from "../orchestration-v2/CheckpointService.ts";
 import { OrchestratorProjectionError } from "../orchestration-v2/Orchestrator.ts";
@@ -23,6 +30,7 @@ const secondRunId = RunId.make("run:checkpoint-diff-v2:2");
 const firstScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:1");
 const secondScopeId = CheckpointScopeId.make("scope:checkpoint-diff-v2:2");
 const secondRef = CheckpointRef.make("refs/t3/test/second");
+const decodeTurnDiffResult = Schema.decodeEffect(OrchestrationGetTurnDiffResult);
 
 function makeProjection(): ProjectionCheckpointContext {
   return {
@@ -370,6 +378,7 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
     };
   };
   const sibling = repository("shared", "/work/shared", [1, 2]);
+  const spaced = repository("spaced", "/work/repo ", [1, 2]);
   // Nothing before the range's end, so there is no patch to make.
   const nested = repository("ui", "/work/app/packages/ui", [2]);
   // Became a repository after the range, so the thread's own patch still covers its folder.
@@ -383,12 +392,14 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
       checkpointScopes: [
         ...projection.checkpointScopes.map((scope) => ({ ...scope, cwd: "/work/app" })),
         sibling.scope,
+        spaced.scope,
         nested.scope,
         later.scope,
       ],
       checkpoints: [
         ...projection.checkpoints,
         ...sibling.checkpoints,
+        ...spaced.checkpoints,
         ...nested.checkpoints,
         ...later.checkpoints,
       ],
@@ -397,13 +408,21 @@ it.effect("adds a patch for each tracked repository that changed in the range", 
   });
   return Effect.gen(function* () {
     const query = yield* CheckpointDiffQuery.CheckpointDiffQuery;
-    const result = yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 });
+    const result = yield* decodeTurnDiffResult(
+      yield* query.getTurnDiff({ threadId, fromTurnCount: 0, toTurnCount: 2 }),
+    );
     assert.deepEqual(result.repositories, [
       {
         name: "shared",
         repositoryPath: "/work/shared",
         relativePath: "../shared",
         diff: "patch of /work/shared",
+      },
+      {
+        name: "spaced",
+        repositoryPath: "/work/repo ",
+        relativePath: "../repo ",
+        diff: "patch of /work/repo ",
       },
     ]);
     // The thread's own patch leaves the folder of the repository inside it alone.
