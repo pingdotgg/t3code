@@ -4,6 +4,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import * as Schema from "effect/Schema";
 
+import { JXA_STDIN_ARGS, sendJxaScript } from "../electron/MacJxa.ts";
 import { loadWindowsForegroundApi } from "../electron/WindowsForeground.ts";
 
 /** id is CGWindowNumber on macOS or HWND on Windows, matching the capture backend. */
@@ -102,20 +103,16 @@ function run() {
 
 function runMacLookup(): Promise<string> {
   return new Promise((resolve, reject) => {
-    // Endpoint security agents can SIGKILL osascript when this ObjC-bridge script arrives
-    // inline through `-e`; the same script read from stdin (`-`) is allowed to run.
     const child = NodeChildProcess.execFile(
       "/usr/bin/osascript",
-      ["-l", "JavaScript", "-"],
+      JXA_STDIN_ARGS,
       { timeout: MAC_LOOKUP_TIMEOUT_MS, maxBuffer: 1024 * 1024 },
       (error, stdout) => {
         if (error) reject(error);
         else resolve(stdout);
       },
     );
-    // A write error means osascript already exited, which the callback above reports.
-    child.stdin?.on("error", () => undefined);
-    child.stdin?.end(MAC_LOOKUP_SCRIPT);
+    sendJxaScript(child.stdin, MAC_LOOKUP_SCRIPT);
   });
 }
 
