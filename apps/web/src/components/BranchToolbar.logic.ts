@@ -1,6 +1,7 @@
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type VcsListRefsResult,
   type VcsRef,
   type ProjectId,
   type WorktreeSubmodules,
@@ -9,7 +10,7 @@ import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runti
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
 import * as Schema from "effect/Schema";
 import { msg, mSource, type M } from "gt-react";
-import { refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
+import { isMainOrMasterBranch, refSearchMatches, sanitizeNewRefName } from "@t3tools/shared/git";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { translateUi, type UiTranslator } from "@t3tools/shared/uiLocale";
 import { toSortableTimestamp } from "@t3tools/client-runtime/state/thread-sort";
@@ -283,12 +284,129 @@ export function resolveBranchToolbarValue(input: {
   activeThreadBranch: string | null;
   /** `null` when the checkout has a detached HEAD, `undefined` until its status is known. */
   currentGitBranch: string | null | undefined;
+  /** Remembered default worktree base for this checkout, shown while live refs resolve. */
+  rememberedWorktreeBaseBranch?: string | null | undefined;
 }): string | null {
-  const { envMode, activeWorktreePath, activeThreadBranch, currentGitBranch } = input;
+  const {
+    envMode,
+    activeWorktreePath,
+    activeThreadBranch,
+    currentGitBranch,
+    rememberedWorktreeBaseBranch,
+  } = input;
   if (envMode === "worktree" && !activeWorktreePath) {
-    return activeThreadBranch ?? currentGitBranch ?? null;
+    return activeThreadBranch ?? rememberedWorktreeBaseBranch ?? currentGitBranch ?? null;
   }
   return currentGitBranch === undefined ? activeThreadBranch : currentGitBranch;
+}
+
+export interface RememberedWorktreeBaseBranch {
+  readonly branch: string;
+  readonly isRemote: boolean;
+}
+
+const SESSION_BRANCH_MEMORY_MAX_ENTRIES = 512;
+const sessionDefaultWorktreeBase = new Map<string, RememberedWorktreeBaseBranch>();
+const sessionCheckoutRefIsRemote = new Map<string, boolean>();
+
+function rememberBounded<V>(map: Map<string, V>, key: string, value: V): void {
+  map.delete(key);
+  map.set(key, value);
+  if (map.size > SESSION_BRANCH_MEMORY_MAX_ENTRIES) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+}
+
+function defaultWorktreeBaseKey(
+  environmentId: EnvironmentId,
+  cwd: string,
+  mainBranchOnly: boolean,
+): string {
+  return JSON.stringify([environmentId, cwd, mainBranchOnly]);
+}
+
+function checkoutRefIsRemoteKey(environmentId: EnvironmentId, cwd: string, branch: string): string {
+  return JSON.stringify([environmentId, cwd, branch]);
+}
+
+export function rememberDefaultWorktreeBase(
+  environmentId: EnvironmentId,
+  cwd: string,
+  mainBranchOnly: boolean,
+  base: RememberedWorktreeBaseBranch,
+): void {
+  rememberBounded(
+    sessionDefaultWorktreeBase,
+    defaultWorktreeBaseKey(environmentId, cwd, mainBranchOnly),
+    base,
+  );
+  rememberCheckoutRefIsRemote(environmentId, cwd, base.branch, base.isRemote);
+}
+
+export function recallDefaultWorktreeBase(
+  environmentId: EnvironmentId,
+  cwd: string | null,
+  mainBranchOnly: boolean,
+): RememberedWorktreeBaseBranch | undefined {
+  return cwd === null
+    ? undefined
+    : sessionDefaultWorktreeBase.get(defaultWorktreeBaseKey(environmentId, cwd, mainBranchOnly));
+}
+
+export function rememberCheckoutRefIsRemote(
+  environmentId: EnvironmentId,
+  cwd: string,
+  branch: string,
+  isRemote: boolean,
+): void {
+  rememberBounded(
+    sessionCheckoutRefIsRemote,
+    checkoutRefIsRemoteKey(environmentId, cwd, branch),
+    isRemote,
+  );
+}
+
+export function recallCheckoutRefIsRemote(
+  environmentId: EnvironmentId,
+  cwd: string | null,
+  branch: string | null,
+): boolean | undefined {
+  return cwd === null || branch === null
+    ? undefined
+    : sessionCheckoutRefIsRemote.get(checkoutRefIsRemoteKey(environmentId, cwd, branch));
+}
+
+export function resetSessionBranchToolbarMemoryForTests(): void {
+  sessionDefaultWorktreeBase.clear();
+  sessionCheckoutRefIsRemote.clear();
+}
+
+export type LocalDefaultWorktreeBaseResolution =
+  | { readonly status: "pending" }
+  | { readonly status: "resolved"; readonly ref: VcsRef | null }
+  | { readonly status: "needs-remote-fallback" };
+
+/**
+ * Resolves a new worktree's default base branch from a local-only ref listing when possible,
+ * avoiding a full remote-ref scan while the branch picker menu is closed. Falls back to full
+ * refs only when a primary remote exists and no local ref matches the default branch.
+ */
+export function resolveLocalDefaultWorktreeBase(input: {
+  readonly data: Pick<VcsListRefsResult, "refs" | "hasPrimaryRemote"> | null;
+  readonly mainBranchOnly: boolean;
+}): LocalDefaultWorktreeBaseResolution {
+  if (input.data === null) return { status: "pending" };
+  const candidates = input.mainBranchOnly
+    ? input.data.refs.filter((ref) => isMainOrMasterBranch(ref.name))
+    : input.data.refs;
+  const defaultLocal = candidates.find((ref) => ref.isDefault);
+  if (defaultLocal) return { status: "resolved", ref: defaultLocal };
+  if (input.data.hasPrimaryRemote) return { status: "needs-remote-fallback" };
+  const fallback =
+    candidates.find((ref) => ref.current) ??
+    (input.mainBranchOnly ? (candidates[0] ?? null) : null);
+  return { status: "resolved", ref: fallback };
 }
 
 export interface BranchHold {

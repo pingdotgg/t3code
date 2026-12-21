@@ -5115,6 +5115,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
 
     return {
       isRepo: true,
+      ...(repositoryPaths?.gitCommonDir ? { repositoryId: repositoryPaths.gitCommonDir } : {}),
       hasOriginRemote: hasPrimaryRemote,
       isDefaultBranch,
       branch: refName,
@@ -5172,6 +5173,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     statusDetails(input.cwd).pipe(
       Effect.map((details) => ({
         isRepo: details.isRepo,
+        ...(details.repositoryId ? { repositoryId: details.repositoryId } : {}),
         hasPrimaryRemote: details.hasOriginRemote,
         isDefaultRef: details.isDefaultBranch,
         refName: details.branch,
@@ -9059,13 +9061,92 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     return base?.branchName ?? null;
   });
 
+  const byRecencyThenName = (
+    left: { readonly ref: VcsRef; readonly lastCommit: number },
+    right: { readonly ref: VcsRef; readonly lastCommit: number },
+  ) =>
+    left.lastCommit !== right.lastCommit
+      ? right.lastCommit - left.lastCommit
+      : left.ref.name.localeCompare(right.ref.name);
+
+  const readMergedRemoteBranchesForBases = Effect.fn("GitVcsDriver.listRefs.mergedRemoteBranches")(
+    function* (
+      fetchCwd: string,
+      gitDirArgs: ReadonlyArray<string>,
+      mergeBases: ReadonlyArray<string>,
+    ) {
+      const refs = yield* Effect.forEach(
+        [...new Set(mergeBases)],
+        (base) =>
+          executeGitWithStableDiagnostics(
+            "GitVcsDriver.listRefs.mergedRefs",
+            fetchCwd,
+            [
+              ...gitDirArgs,
+              "for-each-ref",
+              `--merged=${base}`,
+              "--format=%(refname)",
+              "refs/remotes",
+            ],
+            {
+              maxOutputBytes: 16 * 1024 * 1024,
+              fallbackErrorDetail: "Could not determine merged remote branches.",
+            },
+          ).pipe(Effect.map((result) => result.stdout.split("\n").filter(Boolean))),
+        { concurrency: 2 },
+      );
+      return new Set(refs.flat());
+    },
+  );
+
+  const readMergeBaseCommits = Effect.fn("GitVcsDriver.listRefs.mergeBases")(function* (
+    fetchCwd: string,
+    gitDirArgs: ReadonlyArray<string>,
+    primaryRemoteName: string | undefined,
+  ) {
+    const baseRemotes = primaryRemoteName === undefined ? [] : [primaryRemoteName];
+    const candidateGroups = ["main", "master"].map((name) => [
+      ...baseRemotes.map((remote) => `refs/remotes/${remote}/${name}`),
+      `refs/heads/${name}`,
+    ]);
+    const candidates = candidateGroups.flat();
+    const candidateSet = new Set(candidates);
+    const result = yield* executeGit(
+      "GitVcsDriver.listRefs.mergeBases",
+      fetchCwd,
+      [
+        ...gitDirArgs,
+        "for-each-ref",
+        "--format=%(refname)%09%(symref)%09%(objectname)",
+        ...candidates,
+      ],
+      { timeoutMs: 5_000, allowNonZeroExit: true },
+    );
+    if (result.exitCode !== 0) return null;
+    const commits = new Map<string, string>();
+    for (const line of result.stdout.split("\n")) {
+      const [fullRefName, symbolicTarget, commit] = line.split("\t");
+      if (!fullRefName || symbolicTarget || !candidateSet.has(fullRefName)) continue;
+      commits.set(fullRefName, commit || fullRefName);
+    }
+    return candidateGroups.flatMap((group) => {
+      const ref = group.find((candidate) => commits.has(candidate));
+      return ref === undefined ? [] : [commits.get(ref)!];
+    });
+  });
+
+  // Hints readGitRefsSnapshot to overlap mergedRemoteBranches with snapshotRefs when a caller
+  // already wants hideMergedRemoteBranches, while keeping a single snapshot cache entry per epoch.
+  const eagerMergedRemoteByCommonDir = new Set<string>();
+
   const readGitRefsSnapshot = Effect.fn("readGitRefsSnapshot")(function* (gitCommonDir: string) {
+    const eagerMergedRemote = eagerMergedRemoteByCommonDir.delete(gitCommonDir);
     const fetchCwd =
       path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
     const gitDirArgs = ["--git-dir", gitCommonDir] as const;
     // Read occupancy first so a concurrent worktree addition changes the cached stamp.
     const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir);
-    const [refsResult, remoteNamesResult] = yield* Effect.all(
+    const [refsResult, remoteAndMerged] = yield* Effect.all(
       [
         executeGitWithStableDiagnostics(
           "GitVcsDriver.listRefs.snapshotRefs",
@@ -9083,22 +9164,42 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             fallbackErrorDetail: "Git ref snapshot enumeration failed.",
           },
         ),
-        executeGit("GitVcsDriver.listRefs.remoteNames", fetchCwd, [...gitDirArgs, "remote"], {
-          timeoutMs: 5_000,
-          allowNonZeroExit: true,
+        Effect.gen(function* () {
+          const remoteNamesResult = yield* executeGit(
+            "GitVcsDriver.listRefs.remoteNames",
+            fetchCwd,
+            [...gitDirArgs, "remote"],
+            {
+              timeoutMs: 5_000,
+              allowNonZeroExit: true,
+            },
+          );
+          const remoteNames =
+            remoteNamesResult.exitCode === 0
+              ? parseRemoteNamesInGitOrder(remoteNamesResult.stdout)
+              : [];
+          if (remoteNamesResult.exitCode !== 0 && remoteNamesResult.stderr.trim().length > 0) {
+            yield* Effect.logWarning(
+              `GitVcsDriver.listRefs: remote name lookup returned code ${remoteNamesResult.exitCode} for ${gitCommonDir}: ${remoteNamesResult.stderr.trim()}. Falling back to an empty remote name list.`,
+            );
+          }
+          const primaryRemoteName = remoteNames.includes("origin") ? "origin" : remoteNames[0];
+          let precomputedMerged: Exit.Exit<ReadonlySet<string>, GitCommandError> | null = null;
+          if (eagerMergedRemote) {
+            const mergeBases = yield* readMergeBaseCommits(fetchCwd, gitDirArgs, primaryRemoteName);
+            if (mergeBases !== null) {
+              precomputedMerged = yield* Effect.exit(
+                readMergedRemoteBranchesForBases(fetchCwd, gitDirArgs, mergeBases),
+              );
+            }
+          }
+          return { remoteNames, primaryRemoteName, precomputedMerged };
         }),
       ],
       { concurrency: 2 },
     );
 
-    const remoteNames =
-      remoteNamesResult.exitCode === 0 ? parseRemoteNamesInGitOrder(remoteNamesResult.stdout) : [];
-    if (remoteNamesResult.exitCode !== 0 && remoteNamesResult.stderr.trim().length > 0) {
-      yield* Effect.logWarning(
-        `GitVcsDriver.listRefs: remote name lookup returned code ${remoteNamesResult.exitCode} for ${gitCommonDir}: ${remoteNamesResult.stderr.trim()}. Falling back to an empty remote name list.`,
-      );
-    }
-    const primaryRemoteName = remoteNames.includes("origin") ? "origin" : remoteNames[0];
+    const { remoteNames, primaryRemoteName, precomputedMerged } = remoteAndMerged;
     const remoteNamesByLength = remoteNames.toSorted((left, right) => right.length - left.length);
     const primaryRemotePrefix = `refs/remotes/${primaryRemoteName}/`;
     const refRows = refsResult.stdout.split("\n").map((line) => line.split("\t"));
@@ -9147,14 +9248,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       remoteBranches.push({ ref: remoteBranch, lastCommit });
     }
 
-    const byRecencyThenName = (
-      left: { readonly ref: VcsRef; readonly lastCommit: number },
-      right: { readonly ref: VcsRef; readonly lastCommit: number },
-    ) =>
-      left.lastCommit !== right.lastCommit
-        ? right.lastCommit - left.lastCommit
-        : left.ref.name.localeCompare(right.ref.name);
-
     const baseRemotes = primaryRemoteName === undefined ? [] : [primaryRemoteName];
     const mergeBases = ["main", "master"].flatMap((name) => {
       const ref = [
@@ -9163,34 +9256,108 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       ].find((candidate) => refCommits.has(candidate));
       return ref === undefined ? [] : [refCommits.get(ref)!];
     });
-    const mergedRemoteBranches = yield* Effect.cached(
-      Effect.forEach(
-        [...new Set(mergeBases)],
-        (base) =>
-          executeGitWithStableDiagnostics(
-            "GitVcsDriver.listRefs.mergedRefs",
-            fetchCwd,
-            [
-              ...gitDirArgs,
-              "for-each-ref",
-              `--merged=${base}`,
-              "--format=%(refname)",
-              "refs/remotes",
-            ],
-            {
-              maxOutputBytes: 16 * 1024 * 1024,
-              fallbackErrorDetail: "Could not determine merged remote branches.",
-            },
-          ).pipe(Effect.map((result) => result.stdout.split("\n").filter(Boolean))),
-        { concurrency: 2 },
-      ).pipe(Effect.map((refs) => new Set(refs.flat()))),
-    );
+    const mergedRemoteBranches =
+      precomputedMerged !== null
+        ? Exit.isSuccess(precomputedMerged)
+          ? Effect.succeed(precomputedMerged.value)
+          : Effect.failCause(precomputedMerged.cause)
+        : yield* Effect.cached(readMergedRemoteBranchesForBases(fetchCwd, gitDirArgs, mergeBases));
     return {
       defaultBranch,
       localBranches: localBranches.toSorted(byRecencyThenName).map(({ ref }) => ref),
       remoteBranches: remoteBranches.toSorted(byRecencyThenName),
       hasPrimaryRemote: remoteNames.length > 0,
       mergedRemoteBranches,
+      worktreeStamp: worktrees?.stamp ?? null,
+    } satisfies GitRefsSnapshot;
+  });
+
+  // Scans only refs/heads + primary remote HEAD so local-only queries skip thousands of remote refs.
+  const readLocalGitRefsSnapshot = Effect.fn("readLocalGitRefsSnapshot")(function* (
+    gitCommonDir: string,
+  ) {
+    const fetchCwd =
+      path.basename(gitCommonDir) === ".git" ? path.dirname(gitCommonDir) : gitCommonDir;
+    const gitDirArgs = ["--git-dir", gitCommonDir] as const;
+    const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir);
+    const [refsResult, remoteNamesResult] = yield* Effect.all(
+      [
+        executeGitWithStableDiagnostics(
+          "GitVcsDriver.listRefs.localSnapshotRefs",
+          fetchCwd,
+          [
+            ...gitDirArgs,
+            "for-each-ref",
+            "--format=%(refname)%09%(committerdate:unix)%09%(symref)%09%(upstream)%09%(objectname)",
+            "refs/heads",
+            "refs/remotes/origin/HEAD",
+          ],
+          {
+            timeoutMs: 30_000,
+            maxOutputBytes: 16 * 1024 * 1024,
+            fallbackErrorDetail: "Git local ref snapshot enumeration failed.",
+          },
+        ),
+        executeGit("GitVcsDriver.listRefs.remoteNames", fetchCwd, [...gitDirArgs, "remote"], {
+          timeoutMs: 5_000,
+          allowNonZeroExit: true,
+        }),
+      ],
+      { concurrency: 2 },
+    );
+
+    const remoteNames =
+      remoteNamesResult.exitCode === 0 ? parseRemoteNamesInGitOrder(remoteNamesResult.stdout) : [];
+    if (remoteNamesResult.exitCode !== 0 && remoteNamesResult.stderr.trim().length > 0) {
+      yield* Effect.logWarning(
+        `GitVcsDriver.listRefs: remote name lookup returned code ${remoteNamesResult.exitCode} for ${gitCommonDir}: ${remoteNamesResult.stderr.trim()}. Falling back to an empty remote name list.`,
+      );
+    }
+    const primaryRemoteName = remoteNames.includes("origin") ? "origin" : remoteNames[0];
+    const primaryRemotePrefix = `refs/remotes/${primaryRemoteName}/`;
+    const refRows = refsResult.stdout.split("\n").map((line) => line.split("\t"));
+    let defaultRef =
+      primaryRemoteName === "origin"
+        ? refRows.find(([name]) => name === "refs/remotes/origin/HEAD")?.[2]
+        : undefined;
+    if (primaryRemoteName !== undefined && primaryRemoteName !== "origin") {
+      const headResult = yield* executeGit(
+        "GitVcsDriver.listRefs.primaryRemoteHead",
+        fetchCwd,
+        [...gitDirArgs, "symbolic-ref", "--quiet", `${primaryRemotePrefix}HEAD`],
+        { timeoutMs: 5_000, allowNonZeroExit: true },
+      );
+      defaultRef = headResult.exitCode === 0 ? trimAsciiWhitespace(headResult.stdout) : undefined;
+    }
+    const defaultBranch = defaultRef?.startsWith(primaryRemotePrefix)
+      ? defaultRef.slice(primaryRemotePrefix.length)
+      : null;
+    const localBranches: Array<{ readonly ref: VcsRef; readonly lastCommit: number }> = [];
+
+    for (const [fullRefName, lastCommitRaw, symbolicTarget, upstreamRef] of refRows) {
+      if (!fullRefName || symbolicTarget || !fullRefName.startsWith("refs/heads/")) continue;
+      const parsedLastCommit = Number.parseInt(lastCommitRaw ?? "0", 10);
+      const lastCommit = Number.isFinite(parsedLastCommit) ? parsedLastCommit : 0;
+      const name = fullRefName.slice("refs/heads/".length);
+      localBranches.push({
+        ref: {
+          name,
+          current: false,
+          isRemote: false,
+          isDefault: name === defaultBranch,
+          worktreePath: worktrees?.paths.get(name) ?? null,
+          ...(upstreamRef ? { upstreamRef } : {}),
+        },
+        lastCommit,
+      });
+    }
+
+    return {
+      defaultBranch,
+      localBranches: localBranches.toSorted(byRecencyThenName).map(({ ref }) => ref),
+      remoteBranches: [],
+      hasPrimaryRemote: remoteNames.length > 0,
+      mergedRemoteBranches: Effect.succeed(new Set<string>()),
       worktreeStamp: worktrees?.stamp ?? null,
     } satisfies GitRefsSnapshot;
   });
@@ -9237,6 +9404,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_REFS_SNAPSHOT_CACHE_TTL : Duration.zero),
     },
   );
+  const listLocalRefsSnapshotCache = yield* Cache.makeWith(
+    (cacheKey: GitRefsSnapshotCacheKey) => readLocalGitRefsSnapshot(cacheKey.gitCommonDir),
+    {
+      capacity: LIST_REFS_SNAPSHOT_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? LIST_REFS_SNAPSHOT_CACHE_TTL : Duration.zero),
+    },
+  );
   // Readers only ask for the current epoch and Cache expires entries lazily, so a superseded
   // snapshot (megabytes in a repository with many remote branches) would stay until evicted.
   const advanceListRefsEpoch = Effect.fn("GitVcsDriver.advanceListRefsEpoch")(function* (
@@ -9245,10 +9419,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const previous = listRefsEpochByCommonDir.get(gitCommonDir);
     const epoch = bumpListRefsEpoch(gitCommonDir);
     if (previous !== undefined) {
-      yield* Cache.invalidate(
-        listRefsSnapshotCache,
-        new GitRefsSnapshotCacheKey({ gitCommonDir, epoch: previous }),
-      );
+      const previousKey = new GitRefsSnapshotCacheKey({ gitCommonDir, epoch: previous });
+      yield* Cache.invalidate(listRefsSnapshotCache, previousKey);
+      yield* Cache.invalidate(listLocalRefsSnapshotCache, previousKey);
     }
     return epoch;
   });
@@ -9268,19 +9441,35 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         Exit.isSuccess(exit) ? LIST_REFS_REFRESH_COALESCE_TTL : LIST_REFS_REFRESH_FAILURE_COOLDOWN,
     },
   );
+  const listLocalRefsRefreshSnapshotCache = yield* Cache.makeWith(
+    (cacheKey: GitRefsRefreshCacheKey) =>
+      advanceListRefsEpoch(cacheKey.gitCommonDir).pipe(
+        Effect.flatMap((epoch) =>
+          Cache.get(
+            listLocalRefsSnapshotCache,
+            new GitRefsSnapshotCacheKey({ gitCommonDir: cacheKey.gitCommonDir, epoch }),
+          ),
+        ),
+      ),
+    {
+      capacity: LIST_REFS_SNAPSHOT_CACHE_CAPACITY,
+      timeToLive: (exit) =>
+        Exit.isSuccess(exit) ? LIST_REFS_REFRESH_COALESCE_TTL : LIST_REFS_REFRESH_FAILURE_COOLDOWN,
+    },
+  );
   const invalidateListRefsSnapshots = Effect.fn("GitVcsDriver.invalidateListRefsSnapshots")(
     function* (gitCommonDir: string, generation: number) {
       bumpListRefsGeneration(gitCommonDir);
       yield* advanceListRefsEpoch(gitCommonDir);
-      yield* Cache.invalidate(
-        listRefsRefreshSnapshotCache,
-        new GitRefsRefreshCacheKey({ gitCommonDir, generation }),
-      );
+      const refreshKey = new GitRefsRefreshCacheKey({ gitCommonDir, generation });
+      yield* Cache.invalidate(listRefsRefreshSnapshotCache, refreshKey);
+      yield* Cache.invalidate(listLocalRefsRefreshSnapshotCache, refreshKey);
     },
   );
   const resolveListRefsSnapshot = Effect.fn("resolveListRefsSnapshot")(function* (
     gitCommonDir: string,
     refresh: boolean,
+    eagerMergedRemote = false,
   ) {
     while (true) {
       const generation = currentListRefsGeneration(gitCommonDir);
@@ -9289,6 +9478,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         const key = new GitRefsRefreshCacheKey({ gitCommonDir, generation });
         const cached = yield* Cache.getOption(listRefsRefreshSnapshotCache, key);
         if (Option.isNone(cached)) {
+          if (eagerMergedRemote) eagerMergedRemoteByCommonDir.add(gitCommonDir);
           const snapshot = yield* Cache.get(listRefsRefreshSnapshotCache, key);
           if (currentListRefsGeneration(gitCommonDir) === generation) return snapshot;
           continue;
@@ -9303,8 +9493,53 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         yield* invalidateListRefsSnapshots(gitCommonDir, generation);
         continue;
       }
+      const key = new GitRefsSnapshotCacheKey({ gitCommonDir, epoch: currentEpoch });
+      if (eagerMergedRemote && Option.isNone(yield* Cache.getOption(listRefsSnapshotCache, key))) {
+        eagerMergedRemoteByCommonDir.add(gitCommonDir);
+      }
+      const snapshot = yield* Cache.get(listRefsSnapshotCache, key);
+      if (currentListRefsGeneration(gitCommonDir) === generation) {
+        return snapshot;
+      }
+    }
+  });
+  const resolveLocalListRefsSnapshot = Effect.fn("resolveLocalListRefsSnapshot")(function* (
+    gitCommonDir: string,
+    refresh: boolean,
+  ) {
+    while (true) {
+      const generation = currentListRefsGeneration(gitCommonDir);
+      const currentEpoch = listRefsEpochByCommonDir.get(gitCommonDir);
+      if (!refresh && currentEpoch !== undefined) {
+        // Reuse a warm full snapshot when available so local queries avoid a redundant git read.
+        const fullSnapshot = yield* Cache.getOption(
+          listRefsSnapshotCache,
+          new GitRefsSnapshotCacheKey({ gitCommonDir, epoch: currentEpoch }),
+        );
+        if (Option.isSome(fullSnapshot)) {
+          if (currentListRefsGeneration(gitCommonDir) === generation) return fullSnapshot.value;
+          continue;
+        }
+      }
+      if (refresh || currentEpoch === undefined) {
+        const key = new GitRefsRefreshCacheKey({ gitCommonDir, generation });
+        const cached = yield* Cache.getOption(listLocalRefsRefreshSnapshotCache, key);
+        if (Option.isNone(cached)) {
+          const snapshot = yield* Cache.get(listLocalRefsRefreshSnapshotCache, key);
+          if (currentListRefsGeneration(gitCommonDir) === generation) return snapshot;
+          continue;
+        }
+        const worktrees = yield* Cache.get(worktreeBranchPathsCache, gitCommonDir).pipe(
+          Effect.orElseSucceed(() => null),
+        );
+        if (currentListRefsGeneration(gitCommonDir) !== generation) continue;
+        if (worktrees === null || cached.value.worktreeStamp === worktrees.stamp)
+          return cached.value;
+        yield* invalidateListRefsSnapshots(gitCommonDir, generation);
+        continue;
+      }
       const snapshot = yield* Cache.get(
-        listRefsSnapshotCache,
+        listLocalRefsSnapshotCache,
         new GitRefsSnapshotCacheKey({ gitCommonDir, epoch: currentEpoch }),
       );
       if (currentListRefsGeneration(gitCommonDir) === generation) {
@@ -9336,10 +9571,11 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const { gitCommonDir, worktreeRoot } = repositoryPaths;
     const epoch = listRefsEpochByCommonDir.get(gitCommonDir);
     if (worktreeRoot === null || epoch === undefined) return;
-    const snapshot = yield* Cache.getOption(
-      listRefsSnapshotCache,
-      new GitRefsSnapshotCacheKey({ gitCommonDir, epoch }),
-    );
+    const cacheKey = new GitRefsSnapshotCacheKey({ gitCommonDir, epoch });
+    const fullSnapshot = yield* Cache.getOption(listRefsSnapshotCache, cacheKey);
+    const snapshot = Option.isSome(fullSnapshot)
+      ? fullSnapshot
+      : yield* Cache.getOption(listLocalRefsSnapshotCache, cacheKey);
     if (Option.isNone(snapshot)) return;
     const cachedBranch =
       snapshot.value.localBranches.find((ref) => ref.worktreePath === worktreeRoot)?.name ?? null;
@@ -9373,7 +9609,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       // on every call and replaces whatever the cached snapshot claims for it.
       const [snapshot, currentBranch] = yield* Effect.all(
         [
-          resolveListRefsSnapshot(repositoryPaths.gitCommonDir, input.refresh === true),
+          input.refKind === "local"
+            ? resolveLocalListRefsSnapshot(repositoryPaths.gitCommonDir, input.refresh === true)
+            : resolveListRefsSnapshot(
+                repositoryPaths.gitCommonDir,
+                input.refresh === true,
+                options?.hideMergedRemoteBranches === true,
+              ),
           Cache.get(listRefsCurrentBranchCache, normalizeRepositoryPathsCacheKey(input.cwd)).pipe(
             Effect.orElseSucceed(() => null),
           ),
@@ -9479,6 +9721,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...(repositoryPaths.isAtRepositoryRoot === undefined
           ? {}
           : { isAtRepositoryRoot: repositoryPaths.isAtRepositoryRoot }),
+        ...(repositoryPaths.gitCommonDir ? { repositoryId: repositoryPaths.gitCommonDir } : {}),
         refs: [...refs.refs],
         isRepo: true,
         hasPrimaryRemote: snapshot.hasPrimaryRemote,

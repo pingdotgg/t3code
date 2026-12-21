@@ -73,6 +73,10 @@ import {
   deriveLocalBranchNameFromRemoteRef,
   isBranchHoldCurrent,
   isWorktreeChangeBlocked,
+  recallCheckoutRefIsRemote,
+  recallDefaultWorktreeBase,
+  rememberCheckoutRefIsRemote,
+  rememberDefaultWorktreeBase,
   resolveBranchTriggerLabel,
   resolveBranchToolbarPrBranch,
   resolveBranchSelectionTarget,
@@ -82,6 +86,7 @@ import {
   resolveDraftEnvModeAfterBranchChange,
   resolveEffectiveEnvMode,
   resolveEnvironmentSelectionAfterBranchChange,
+  resolveLocalDefaultWorktreeBase,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
   shouldPreserveWorktreeBaseBranch,
@@ -339,7 +344,29 @@ export function BranchToolbarBranchSelector({
   const threadStarted = serverSession !== null;
   const needsDefaultWorktreeBaseBranch =
     !threadStarted && effectiveEnvMode === "worktree" && !activeWorktreePath && !activeThreadBranch;
-  const shouldLoadBranches = isBranchMenuOpen || needsDefaultWorktreeBaseBranch;
+  const needsLocalDefaultLookup =
+    needsDefaultWorktreeBaseBranch && !isBranchMenuOpen && branchCwd !== null;
+  const localDefaultRefQuery = useEnvironmentQuery(
+    needsLocalDefaultLookup
+      ? vcsEnvironment.listRefs({
+          environmentId,
+          input: {
+            cwd: branchCwd,
+            refKind: "local",
+            ...(repository === undefined ? {} : { repositoryTarget: repository.target }),
+            limit: 100,
+          },
+        })
+      : null,
+  );
+  const localDefaultResolution = needsLocalDefaultLookup
+    ? resolveLocalDefaultWorktreeBase({
+        data: localDefaultRefQuery.data,
+        mainBranchOnly,
+      })
+    : null;
+  const shouldLoadBranches =
+    isBranchMenuOpen || localDefaultResolution?.status === "needs-remote-fallback";
 
   const branchStatusQuery = useEnvironmentQuery(
     branchCwd === null
@@ -426,16 +453,22 @@ export function BranchToolbarBranchSelector({
   const isInitialBranchesLoadPending = branchRefState.isPending && branchRefState.data === null;
   const currentGitBranch = branchStatusQuery.data?.isRepo
     ? branchStatusQuery.data.refName
-    : refs.find((refName) => refName.current)?.name;
+    : (refs.find((refName) => refName.current)?.name ??
+      localDefaultRefQuery.data?.refs.find((refName) => refName.current)?.name);
   const sourceControlPresentation = getSourceControlPresentation(
     branchStatusQuery.data?.sourceControlProvider,
   );
   const SourceControlIcon = sourceControlPresentation.Icon;
+  const rememberedDefaultWorktreeBase =
+    !threadStarted && effectiveEnvMode === "worktree" && !activeWorktreePath && !activeThreadBranch
+      ? recallDefaultWorktreeBase(environmentId, branchCwd, mainBranchOnly)
+      : undefined;
   const canonicalActiveBranch = resolveBranchToolbarValue({
     envMode: effectiveEnvMode,
     activeWorktreePath,
     activeThreadBranch,
     currentGitBranch,
+    rememberedWorktreeBaseBranch: rememberedDefaultWorktreeBase?.branch,
   });
   const [branchHold, setBranchHold] = useState<BranchHold | null>(null);
   const branchHoldCurrent =
@@ -451,14 +484,33 @@ export function BranchToolbarBranchSelector({
     (_currentBranch: string | null, optimisticBranch: string | null) => optimisticBranch,
   );
   const listedActiveBranch =
-    resolvedActiveBranch === null ? null : (branchByName.get(resolvedActiveBranch) ?? null);
+    resolvedActiveBranch === null
+      ? null
+      : (branchByName.get(resolvedActiveBranch) ??
+        localDefaultRefQuery.data?.refs.find((refName) => refName.name === resolvedActiveBranch) ??
+        null);
+  const recalledActiveBranchIsRemote = recallCheckoutRefIsRemote(
+    environmentId,
+    branchCwd,
+    resolvedActiveBranch,
+  );
   const needsRemoteBranchCheck =
     branchCwd !== null &&
     resolvedActiveBranch !== null &&
     listedActiveBranch === null &&
+    !(shouldLoadBranches && branchRefState.isLoadingFirstPage) &&
+    !(
+      needsLocalDefaultLookup &&
+      localDefaultRefQuery.isPending &&
+      localDefaultRefQuery.data === null
+    ) &&
+    (recalledActiveBranchIsRemote === undefined ||
+      (mainBranchOnly && resolvedActiveBranch.includes("/"))) &&
     effectiveEnvMode === "worktree" &&
     !activeWorktreePath &&
     startFromOrigin;
+  const remoteCheckLocalOnly =
+    resolvedActiveBranch !== null && (!mainBranchOnly || !resolvedActiveBranch.includes("/"));
   const activeBranchRefQuery = useEnvironmentQuery(
     needsRemoteBranchCheck
       ? vcsEnvironment.listRefs({
@@ -466,6 +518,7 @@ export function BranchToolbarBranchSelector({
           input: {
             cwd: branchCwd,
             query: resolvedActiveBranch,
+            ...(remoteCheckLocalOnly ? { refKind: "local" as const } : {}),
             ...(repository === undefined ? {} : { repositoryTarget: repository.target }),
             limit: 10,
           },
@@ -480,7 +533,9 @@ export function BranchToolbarBranchSelector({
       ? listedActiveBranch.isRemote === true
       : queriedActiveBranch
         ? queriedActiveBranch.isRemote === true
-        : null;
+        : recalledActiveBranchIsRemote !== undefined
+          ? recalledActiveBranchIsRemote
+          : null;
   const [isBranchActionPending, startBranchActionTransition] = useTransition();
   const totalBranchCount = branchRefState.data?.totalCount ?? 0;
   const branchStatusText = branchRefState.isLoadingFirstPage
@@ -795,14 +850,46 @@ export function BranchToolbarBranchSelector({
     });
   };
 
-  const worktreeBaseBranchCandidate = isInitialBranchesLoadPending
+  const resolvedFullBaseBranchName = isInitialBranchesLoadPending
     ? null
     : (resolveDefaultWorktreeBaseBranch(refs) ??
       (isSelectingWorktreeBase && mainBranchOnly ? (refs[0]?.name ?? null) : null));
+  const worktreeBaseBranchCandidateRef =
+    localDefaultResolution?.status === "resolved"
+      ? localDefaultResolution.ref
+      : resolvedFullBaseBranchName === null
+        ? null
+        : (branchByName.get(resolvedFullBaseBranchName) ?? null);
+  const worktreeBaseBranchCandidate = worktreeBaseBranchCandidateRef?.name ?? null;
+  const liveActiveBranchRef = listedActiveBranch ?? queriedActiveBranch ?? null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- records resolved checkout ref metadata in session memory so newly opened drafts render their base branch without flashing
+  useEffect(() => {
+    if (branchCwd === null) return;
+    if (worktreeBaseBranchCandidateRef !== null) {
+      rememberDefaultWorktreeBase(environmentId, branchCwd, mainBranchOnly, {
+        branch: worktreeBaseBranchCandidateRef.name,
+        isRemote: worktreeBaseBranchCandidateRef.isRemote === true,
+      });
+    }
+    if (liveActiveBranchRef !== null) {
+      rememberCheckoutRefIsRemote(
+        environmentId,
+        branchCwd,
+        liveActiveBranchRef.name,
+        liveActiveBranchRef.isRemote === true,
+      );
+    }
+  }, [
+    branchCwd,
+    environmentId,
+    liveActiveBranchRef,
+    mainBranchOnly,
+    worktreeBaseBranchCandidateRef,
+  ]);
 
   const projectCloneDone = useProjectClone(activeProjectRef)?.phase === "done";
   const refreshStaleRefs = useEffectEvent(() => {
-    if (branchCwd === null || !shouldLoadBranches) return;
+    if (branchCwd === null || (!shouldLoadBranches && !needsLocalDefaultLookup)) return;
     void refreshLocalStatusForPicker({
       environmentId,
       input: { cwd: branchCwd },
@@ -830,8 +917,18 @@ export function BranchToolbarBranchSelector({
       if (pickerBranch === null || pickerBranch === branch) return;
       pickerCheckouts.delete(checkoutKey);
     }
-    if (!shouldLoadBranches || isInitialBranchesLoadPending) return;
-    if (branchByName.get(branch)?.current !== true) refreshStaleRefs();
+    if (shouldLoadBranches) {
+      if (isInitialBranchesLoadPending) return;
+      if (branchByName.get(branch)?.current !== true) refreshStaleRefs();
+      return;
+    }
+    if (needsLocalDefaultLookup && localDefaultRefQuery.data !== null) {
+      if (
+        localDefaultRefQuery.data.refs.find((refName) => refName.name === branch)?.current !== true
+      ) {
+        refreshStaleRefs();
+      }
+    }
   });
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reloads refs from the server once per branch live status reports that they do not list as checked out
   useEffect(() => {
@@ -884,12 +981,12 @@ export function BranchToolbarBranchSelector({
     ref,
     () => ({
       open: () => {
-        if (isInitialBranchesLoadPending || isBranchActionPending || isBranchMenuOpen) return;
+        if (isBranchActionPending || isBranchMenuOpen) return;
         closeOpenPopups();
         handleOpenChange(true);
       },
     }),
-    [handleOpenChange, isBranchActionPending, isBranchMenuOpen, isInitialBranchesLoadPending],
+    [handleOpenChange, isBranchActionPending, isBranchMenuOpen],
   );
 
   const triggerLabel = resolveBranchTriggerLabel(
@@ -1143,7 +1240,7 @@ export function BranchToolbarBranchSelector({
               )
             }
             className="min-w-0 max-w-full active:scale-100"
-            disabled={isInitialBranchesLoadPending || isBranchActionPending}
+            disabled={isBranchActionPending}
             // NVDA browse mode re-reads a combobox when its attributes change, not when its text does.
             aria-label={t("Branch: {branch}", { branch: triggerLabel })}
           >

@@ -3,12 +3,18 @@ import { describe, expect, it } from "vite-plus/test";
 import { dedupeRemoteBranchesWithLocalMatches } from "@t3tools/shared/git";
 import {
   isWorktreeChangeBlocked,
+  recallCheckoutRefIsRemote,
+  recallDefaultWorktreeBase,
+  rememberCheckoutRefIsRemote,
+  rememberDefaultWorktreeBase,
+  resetSessionBranchToolbarMemoryForTests,
   resolveBranchSelectionTarget,
   resolveDraftEnvModeAfterBranchChange,
   resolveEnvironmentSelectionAfterBranchChange,
   resolveBranchToolbarValue,
   resolveConfirmedSelectedRef,
   resolveLocalCheckoutBranchMismatch,
+  resolveLocalDefaultWorktreeBase,
   resolvePreviousWorktreeAvailability,
   sanitizeNewRefName,
   shouldIncludeBranchPickerItem,
@@ -466,5 +472,97 @@ describe("resolvePreviousWorktreeAvailability", () => {
         gitEntry: view("pending", null),
       }),
     ).toBe("checking");
+  });
+});
+
+describe("resolveLocalDefaultWorktreeBase", () => {
+  const ref = (name: string, opts: { isDefault?: boolean; current?: boolean } = {}): VcsRef => ({
+    name,
+    isRemote: false,
+    isDefault: opts.isDefault ?? false,
+    current: opts.current ?? false,
+    worktreePath: null,
+  });
+
+  it("stays pending while local refs have not loaded yet", () => {
+    expect(resolveLocalDefaultWorktreeBase({ data: null, mainBranchOnly: false })).toEqual({
+      status: "pending",
+    });
+  });
+
+  it("resolves immediately when a local default branch exists", () => {
+    const main = ref("main", { isDefault: true });
+    expect(
+      resolveLocalDefaultWorktreeBase({
+        data: { refs: [ref("feature", { current: true }), main], hasPrimaryRemote: true },
+        mainBranchOnly: false,
+      }),
+    ).toEqual({ status: "resolved", ref: main });
+  });
+
+  it("falls back to full remote refs when a primary remote exists but no local default branch matches", () => {
+    expect(
+      resolveLocalDefaultWorktreeBase({
+        data: { refs: [ref("feature", { current: true })], hasPrimaryRemote: true },
+        mainBranchOnly: false,
+      }),
+    ).toEqual({ status: "needs-remote-fallback" });
+    expect(
+      resolveLocalDefaultWorktreeBase({
+        data: { refs: [ref("develop", { isDefault: true })], hasPrimaryRemote: true },
+        mainBranchOnly: true,
+      }),
+    ).toEqual({ status: "needs-remote-fallback" });
+  });
+
+  it("uses the current local branch when there is no primary remote", () => {
+    const current = ref("feature", { current: true });
+    expect(
+      resolveLocalDefaultWorktreeBase({
+        data: { refs: [current], hasPrimaryRemote: false },
+        mainBranchOnly: false,
+      }),
+    ).toEqual({ status: "resolved", ref: current });
+  });
+});
+
+describe("session default worktree base memory", () => {
+  it("remembers default worktree base and remote status per checkout and prefers remembered base in worktree mode", () => {
+    resetSessionBranchToolbarMemoryForTests();
+    const envId = EnvironmentId.make("env-1");
+
+    expect(recallDefaultWorktreeBase(envId, "/repo", false)).toBeUndefined();
+    expect(recallCheckoutRefIsRemote(envId, "/repo", "main")).toBeUndefined();
+
+    rememberDefaultWorktreeBase(envId, "/repo", false, { branch: "main", isRemote: false });
+    expect(recallDefaultWorktreeBase(envId, "/repo", false)).toEqual({
+      branch: "main",
+      isRemote: false,
+    });
+    expect(recallDefaultWorktreeBase(envId, "/repo", true)).toBeUndefined();
+    expect(recallCheckoutRefIsRemote(envId, "/repo", "main")).toBe(false);
+
+    rememberCheckoutRefIsRemote(envId, "/repo", "origin/release", true);
+    expect(recallCheckoutRefIsRemote(envId, "/repo", "origin/release")).toBe(true);
+
+    expect(
+      resolveBranchToolbarValue({
+        envMode: "worktree",
+        activeWorktreePath: null,
+        activeThreadBranch: null,
+        currentGitBranch: "feature/other",
+        rememberedWorktreeBaseBranch: "main",
+      }),
+    ).toBe("main");
+    expect(
+      resolveBranchToolbarValue({
+        envMode: "worktree",
+        activeWorktreePath: null,
+        activeThreadBranch: "release",
+        currentGitBranch: "feature/other",
+        rememberedWorktreeBaseBranch: "main",
+      }),
+    ).toBe("release");
+    resetSessionBranchToolbarMemoryForTests();
   });
 });
