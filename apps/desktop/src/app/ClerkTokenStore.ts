@@ -8,6 +8,7 @@ const CLERK_TOKEN_DIRECTORY_MODE = 0o700;
 const CLERK_TOKEN_FILE_MODE = 0o600;
 const CLERK_TOKEN_DIRECTORY_NAME = "clerk";
 const CLERK_TOKEN_FILE_NAME = "clerk-tokens.json";
+const ENCRYPTED_TOKEN_PREFIX = "enc:";
 // Keep below client-runtime's 4 s Clerk token read timeout so a blocked OS keychain
 // surfaces a storage timeout instead of stalling token acquisition silently.
 const DEFAULT_CLERK_TOKEN_STORAGE_TIMEOUT_MS = 3_500;
@@ -24,6 +25,11 @@ export interface ClerkTokenStorageTimeoutInfo {
 export interface ClerkTokenStorageOptions {
   readonly timeoutMs?: number;
   readonly onTimeout?: (info: ClerkTokenStorageTimeoutInfo) => void;
+  /**
+   * Returns an in-flight OS keychain availability probe (e.g. macOS Keychain authorization after a
+   * self-signed update) to await before starting the storage read/write timeout.
+   */
+  readonly getPendingAvailabilityProbe?: () => Promise<boolean> | null;
 }
 
 export class ClerkTokenStorageTimeoutError extends Schema.TaggedError<
@@ -153,6 +159,47 @@ function restrictAfter<T>(
   });
 }
 
+function isEncryptedRegularTokenFile(path: string, key: string): boolean {
+  const stat = lstatIfExists(path);
+  if (stat === undefined) return false;
+  assertRegularFile(path, stat);
+  try {
+    const raw = NodeFS.readFileSync(path, "utf8");
+    const parsed: unknown = JSON.parse(raw);
+    if (typeof parsed !== "object" || parsed === null) return false;
+    const value = (parsed as Record<string, unknown>)[key];
+    return typeof value === "string" && value.startsWith(ENCRYPTED_TOKEN_PREFIX);
+  } catch {
+    return false;
+  }
+}
+
+function runAfterPendingProbe<T>(
+  operation: ClerkTokenStorageOperation,
+  pendingProbe: Promise<boolean> | null,
+  run: () => Awaitable<T>,
+  tighten: () => void,
+  timeoutMs: number,
+  onTimeout: ((info: ClerkTokenStorageTimeoutInfo) => void) | undefined,
+  returnNullWhenUnavailable = false,
+): Awaitable<T> {
+  if (pendingProbe === null) {
+    return restrictAfter(operation, run, tighten, timeoutMs, onTimeout);
+  }
+  return pendingProbe
+    .then(
+      (available) => available,
+      () => false,
+    )
+    .then((available) => {
+      if (!available && returnNullWhenUnavailable) {
+        tighten();
+        return null as T;
+      }
+      return restrictAfter(operation, run, tighten, timeoutMs, onTimeout);
+    });
+}
+
 /** Opens Clerk token storage in a private directory and keeps the file at `0600`. */
 export function openClerkTokenStorage(
   stateDir: string,
@@ -177,12 +224,53 @@ export function openClerkTokenStorage(
   const tighten = () => restrictClerkTokenFile(tokenPath);
   const timeoutMs = options?.timeoutMs ?? DEFAULT_CLERK_TOKEN_STORAGE_TIMEOUT_MS;
   const onTimeout = options?.onTimeout;
+  const getPendingAvailabilityProbe = options?.getPendingAvailabilityProbe;
+  // Keys written in this process may live in @clerk/electron's memoryFallback when OS encryption is
+  // unavailable; never block those reads on a background Keychain retry or shadow them with null.
+  const sessionKeys = new Set<string>();
   return {
-    getItem: (key) =>
-      restrictAfter("getItem", () => storage.getItem(key), tighten, timeoutMs, onTimeout),
-    setItem: (key, value) =>
-      restrictAfter("setItem", () => storage.setItem(key, value), tighten, timeoutMs, onTimeout),
-    removeItem: (key) =>
-      restrictAfter("removeItem", () => storage.removeItem(key), tighten, timeoutMs, onTimeout),
+    getItem: (key) => {
+      const activeProbe = sessionKeys.has(key) ? null : (getPendingAvailabilityProbe?.() ?? null);
+      const pendingProbe =
+        activeProbe !== null && isEncryptedRegularTokenFile(tokenPath, key) ? activeProbe : null;
+      return runAfterPendingProbe(
+        "getItem",
+        pendingProbe,
+        () => storage.getItem(key),
+        tighten,
+        timeoutMs,
+        onTimeout,
+        true,
+      );
+    },
+    setItem: (key, value) => {
+      const pendingProbe = sessionKeys.has(key) ? null : (getPendingAvailabilityProbe?.() ?? null);
+      const result = runAfterPendingProbe(
+        "setItem",
+        pendingProbe,
+        () => storage.setItem(key, value),
+        tighten,
+        timeoutMs,
+        onTimeout,
+      );
+      if (result instanceof Promise) {
+        return result.then((resolved) => {
+          sessionKeys.add(key);
+          return resolved;
+        });
+      }
+      sessionKeys.add(key);
+      return result;
+    },
+    removeItem: (key) => {
+      sessionKeys.delete(key);
+      return restrictAfter(
+        "removeItem",
+        () => storage.removeItem(key),
+        tighten,
+        timeoutMs,
+        onTimeout,
+      );
+    },
   };
 }

@@ -198,6 +198,10 @@ it.effect(
           Effect.flip,
           Effect.forkChild({ startImmediately: true }),
         );
+        assert.strictEqual(
+          ElectronSafeStorage.getPendingEncryptionAvailabilityProbe(),
+          available.promise,
+        );
         yield* TestClock.adjust("5 seconds");
         assert.instanceOf(
           yield* Fiber.join(first),
@@ -205,6 +209,11 @@ it.effect(
         );
         assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 1);
         assert.equal(notifications, 0);
+        // The native Keychain prompt is still pending even after the 5 s probe timeout.
+        assert.strictEqual(
+          ElectronSafeStorage.getPendingEncryptionAvailabilityProbe(),
+          available.promise,
+        );
 
         // Retrying while the Keychain prompt is still open must reuse the in-flight native probe.
         const second = yield* storage.isEncryptionAvailable.pipe(
@@ -221,6 +230,7 @@ it.effect(
 
         available.resolve(true);
         yield* Effect.promise(() => Promise.resolve());
+        assert.isNull(ElectronSafeStorage.getPendingEncryptionAvailabilityProbe());
         assert.equal(notifications, 1);
         assert.isTrue(yield* storage.isEncryptionAvailable);
         assert.equal(safeStorage.isAsyncEncryptionAvailable.mock.calls.length, 1);

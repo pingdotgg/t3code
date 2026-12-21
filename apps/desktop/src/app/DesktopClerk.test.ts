@@ -11,6 +11,7 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Tracer from "effect/Tracer";
 import { afterAll, beforeEach, vi } from "vite-plus/test";
 
 const clerkStateDir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-clerk-"));
@@ -41,6 +42,7 @@ import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
+import * as ElectronSafeStorage from "../electron/ElectronSafeStorage.ts";
 import * as ElectronShell from "../electron/ElectronShell.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as DesktopClerk from "./DesktopClerk.ts";
@@ -603,4 +605,117 @@ it.effect("hands web and app links to the renderer and leaves other links alone"
       ),
     );
   }),
+);
+
+it.effect("records a traced span when Clerk token storage times out", () =>
+  Effect.gen(function* () {
+    vi.useFakeTimers();
+    try {
+      const spans: Array<Tracer.Span> = [];
+      const tracer = Tracer.make({
+        span: (options) => {
+          const span = new Tracer.NativeSpan(options);
+          spans.push(span);
+          return span;
+        },
+      });
+      storageMock.mockReturnValue({
+        getItem: () => new Promise<string | null>(() => {}),
+        setItem: async () => undefined,
+        removeItem: () => undefined,
+      });
+      createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+      const electronApp = {
+        on: () => Effect.void,
+      } as unknown as ElectronApp.ElectronApp["Service"];
+
+      yield* Effect.gen(function* () {
+        const clerk = yield* DesktopClerk.DesktopClerk;
+        yield* clerk.configure();
+        const wrappedStorage = createClerkBridgeMock.mock.calls[0]?.[0]?.storage;
+        assert.isDefined(wrappedStorage);
+        const pending = Promise.resolve(wrappedStorage.getItem("__clerk_client_jwt")).catch(
+          (error: unknown) => error,
+        );
+        yield* Effect.promise(() => vi.advanceTimersByTimeAsync(3_500));
+        const error = yield* Effect.promise(() => pending);
+        assert.include(String(error), "Clerk token storage getItem");
+        yield* Effect.promise(() => Promise.resolve());
+        yield* Effect.promise(() => Promise.resolve());
+      }).pipe(
+        Effect.provide(layerDesktopClerk(true, [], "darwin")),
+        Effect.provideService(HostProcess.Arguments, ["t3"]),
+        Effect.provideService(ElectronApp.ElectronApp, electronApp),
+        Effect.provideService(ElectronDialog.ElectronDialog, ignoreDialog),
+        Effect.provideService(
+          ElectronWindow.ElectronWindow,
+          {} as ElectronWindow.ElectronWindow["Service"],
+        ),
+        Effect.provideService(DesktopWebLinks.DesktopWebLinks, ignoreWebLinks),
+        Effect.provideService(Tracer.Tracer, tracer),
+      );
+
+      const timeoutSpan = spans.find((span) => span.name === "desktop.clerk.tokenStorageTimeout");
+      assert.isDefined(timeoutSpan);
+      assert.equal(timeoutSpan.attributes.get("operation"), "getItem");
+      assert.equal(timeoutSpan.attributes.get("timeoutMs"), 3_500);
+    } finally {
+      vi.useRealTimers();
+    }
+  }),
+);
+
+it.effect(
+  "waits on ElectronSafeStorage's pending macOS Keychain probe before timing out Clerk reads",
+  () =>
+    Effect.gen(function* () {
+      vi.useFakeTimers();
+      const stateDir = NodeFS.mkdtempSync(
+        NodePath.join(NodeOS.tmpdir(), "t3-desktop-clerk-probe-"),
+      );
+      const probe = Promise.withResolvers<boolean>();
+      const probeSpy = vi
+        .spyOn(ElectronSafeStorage, "getPendingEncryptionAvailabilityProbe")
+        .mockReturnValue(probe.promise);
+      try {
+        const clerkDir = NodePath.join(stateDir, "clerk");
+        NodeFS.mkdirSync(clerkDir, { recursive: true, mode: 0o700 });
+        NodeFS.writeFileSync(
+          NodePath.join(clerkDir, "clerk-tokens.json"),
+          '{"__clerk_client_jwt":"enc:ciphertext"}\n',
+          { mode: 0o600 },
+        );
+        const getItem = vi.fn(async () => "unlocked-jwt");
+        storageMock.mockReturnValue({
+          getItem,
+          setItem: async () => undefined,
+          removeItem: () => undefined,
+        });
+        createClerkBridgeMock.mockReturnValue({ cleanup: vi.fn(), isPrimaryInstance: true });
+
+        yield* Effect.gen(function* () {
+          yield* DesktopClerk.DesktopClerk;
+          const wrappedStorage = createClerkBridgeMock.mock.calls[0]?.[0]?.storage;
+          assert.isDefined(wrappedStorage);
+
+          const pendingRead = Promise.resolve(wrappedStorage.getItem("__clerk_client_jwt"));
+          yield* Effect.promise(() => vi.advanceTimersByTimeAsync(15_000));
+          assert.equal(getItem.mock.calls.length, 0);
+
+          probeSpy.mockReturnValue(null);
+          probe.resolve(true);
+          assert.equal(yield* Effect.promise(() => pendingRead), "unlocked-jwt");
+          assert.equal(getItem.mock.calls.length, 1);
+        }).pipe(
+          Effect.scoped,
+          Effect.provide(
+            layerDesktopClerk(true, [], "darwin", undefined, undefined, undefined, stateDir),
+          ),
+        );
+      } finally {
+        probeSpy.mockRestore();
+        NodeFS.rmSync(stateDir, { recursive: true, force: true });
+        vi.useRealTimers();
+      }
+    }),
 );
