@@ -533,9 +533,22 @@ describe("evaluatePullRequestWatch", () => {
     const first = evaluatePullRequestWatch(watch(), early, noRemarks);
     assert.deepEqual(first.changes, [{ kind: "checks-passed", count: 1, required: true }]);
 
+    const incomplete = evaluatePullRequestWatch(
+      first.next,
+      detail({
+        checks: [
+          required("test", "success"),
+          { ...check("Workflow run status", "pending"), placeholder: true },
+        ],
+      }),
+      noRemarks,
+    );
+    assert.deepEqual(incomplete.changes, []);
+    assert.isTrue(incomplete.next.checksPending);
+
     // The host replaces the pending workflow with its individual jobs.
     const running = evaluatePullRequestWatch(
-      first.next,
+      incomplete.next,
       detail({ checks: [required("test", "success"), check("reader", "pending")] }),
       noRemarks,
     );
