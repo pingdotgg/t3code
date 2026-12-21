@@ -1,3 +1,4 @@
+import { mSource } from "gt-react-native";
 import { useAtomValue } from "@effect/atom-react";
 
 import type { EnvironmentId, ThreadId } from "@t3tools/contracts";
@@ -6,6 +7,7 @@ import { Atom } from "effect/reactivity";
 import { scopedThreadKey } from "../../lib/scopedEntities";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { clearReviewCommentTarget } from "./reviewCommentSelection";
+import type { MessageResolver } from "../../i18n/messages";
 import { buildReviewParsedDiff, type ReviewParsedDiff } from "./reviewModel";
 
 const EMPTY_REVIEW_SECTION_FILE_IDS = Object.freeze<
@@ -54,6 +56,7 @@ export const MAX_CACHED_REVIEW_SOURCE_CHARACTERS = 4 * 1024 * 1024;
 
 interface CachedReviewParsedDiff {
   readonly diff: string | null;
+  readonly locale: string;
   readonly parsed: ReviewParsedDiff;
   readonly sourceCharacterCount: number;
 }
@@ -119,6 +122,15 @@ export function useReviewCacheForThread(input: {
   };
 }
 
+/** Opens the thread's review on a section, as a file link's Open diff does before navigating. */
+export function setReviewSelectedSectionIdForThread(
+  ref: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId },
+  sectionId: string,
+): void {
+  const threadKey = buildThreadKey(ref);
+  if (threadKey) setReviewSelectedSectionId(threadKey, sectionId);
+}
+
 export function setReviewSelectedSectionId(threadKey: string, sectionId: string | null): void {
   // A line selection belongs to the section it was made in; switching away drops it, so
   // switching back does not bring back a range over lines that may have changed.
@@ -171,22 +183,25 @@ export function getCachedReviewParsedDiff(input: {
   readonly threadKey: string | null;
   readonly sectionId: string | null;
   readonly diff: string | null | undefined;
+  readonly resolve?: MessageResolver;
+  readonly locale: string;
 }): ReviewParsedDiff {
+  const resolve = input.resolve ?? mSource;
   if (!input.threadKey || !input.sectionId) {
-    return buildReviewParsedDiff(input.diff, input.sectionId ?? "mobile-review");
+    return buildReviewParsedDiff(input.diff, input.sectionId ?? "mobile-review", resolve);
   }
 
   const cacheKey = buildSectionCacheKey(input.threadKey, input.sectionId);
   const normalizedDiff = input.diff?.trim() ?? null;
   const cache = appAtomRegistry.get(reviewParsedDiffCacheAtom);
   const cached = cache.entries.get(cacheKey);
-  if (cached && cached.diff === normalizedDiff) {
+  if (cached && cached.diff === normalizedDiff && cached.locale === input.locale) {
     cache.entries.delete(cacheKey);
     cache.entries.set(cacheKey, cached);
     return cached.parsed;
   }
 
-  const parsed = buildReviewParsedDiff(input.diff, input.sectionId);
+  const parsed = buildReviewParsedDiff(input.diff, input.sectionId, resolve);
   if (cached) {
     cache.entries.delete(cacheKey);
     cache.sourceCharacterCount -= cached.sourceCharacterCount;
@@ -208,6 +223,7 @@ export function getCachedReviewParsedDiff(input: {
   }
   cache.entries.set(cacheKey, {
     diff: normalizedDiff,
+    locale: input.locale,
     parsed,
     sourceCharacterCount,
   });

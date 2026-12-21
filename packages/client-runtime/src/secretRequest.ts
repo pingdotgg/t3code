@@ -1,38 +1,107 @@
+import { errorDisplayMessage } from "./errors/translatable.ts";
 import {
   SecretReference,
   secretRequestPageUrl,
   type OrchestrationV2TurnItem,
   type SecretProviderId,
   type SecretRequestAnswerInput,
-  type ServerConfig,
   type ServerSettings,
 } from "@t3tools/contracts";
 import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
+import {
+  formatComposerContextHref,
+  markdownLinkExclusionRanges,
+  toComposerContextId,
+} from "@t3tools/shared/composerContextReferences";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import { mSource, msg, type Msg } from "gt-i18n";
+import type { M } from "gt-i18n";
 
 export type SecretRequestItem = Extract<
   OrchestrationV2TurnItem,
   { readonly type: "secret_request" }
 >;
 
-/** A `file` request lets the agent's commands read the value, so its card must not promise more. */
-export const secretRequestPrivacyNote = (item: Pick<SecretRequestItem, "delivery">) =>
+export const secretRequestPrivacyLabel = (
+  item: Pick<SecretRequestItem, "delivery">,
+  resolve: M = mSource,
+) =>
   item.delivery === "file"
-    ? "Kept out of chat, in a private file this agent's commands can read for 24 hours"
-    : "Stored securely, never shown to the agent";
-export const SECRET_REQUEST_DEFAULT_PLACEHOLDER = "Paste the secret";
+    ? resolve(msg("Agent access for 24h"))
+    : resolve(msg("Hidden from agent"));
+
+/** A `file` request lets the agent's commands read the value, so its card must not promise more. */
+export const secretRequestPrivacyNote = (
+  item: Pick<SecretRequestItem, "delivery" | "fields">,
+  resolve: M = mSource,
+) =>
+  item.delivery !== "file"
+    ? resolve(msg("Stored securely, never shown to the agent"))
+    : item.fields === undefined
+      ? resolve(
+          msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
+        )
+      : resolve(
+          msg("Kept out of chat, in private files this agent's commands can read for 24 hours"),
+        );
+const SECRET_REQUEST_DEFAULT_PLACEHOLDER = msg("Paste the secret");
+
+export interface SecretRequestInput {
+  /** Key in the card's values: the field name, or "" for a request without fields. */
+  readonly key: string;
+  readonly label: string;
+  readonly placeholder: string;
+  /** Masked, with a toggle to show it. */
+  readonly secret: boolean;
+  /** May be left empty. */
+  readonly optional: boolean;
+}
+
+export function secretRequestInputs(
+  item: Pick<SecretRequestItem, "label" | "placeholder" | "fields">,
+  resolve: M = mSource,
+): ReadonlyArray<SecretRequestInput> {
+  if (item.fields === undefined) {
+    return [
+      {
+        key: "",
+        label: item.label,
+        placeholder: item.placeholder ?? resolve(SECRET_REQUEST_DEFAULT_PLACEHOLDER),
+        secret: true,
+        optional: false,
+      },
+    ];
+  }
+  return item.fields.map((field) => {
+    const optional = field.optional === true;
+    return {
+      key: field.name,
+      label: optional ? resolve(msg`${{ label: field.label }} (optional)`) : field.label,
+      placeholder: field.placeholder ?? "",
+      secret: field.secret !== false,
+      optional,
+    };
+  });
+}
 
 // Backticks, <angle brackets> and markdown link targets (balanced parentheses allowed) keep their
 // exact text; a bare link drops trailing sentence punctuation.
 const REASON_LINK =
-  /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/[^\s<>"'`[\]]+)/giu;
+  /`(https?:\/\/[^`\s]+)`|<(https?:\/\/[^>\s]+)>|\]\((https?:\/\/(?:[^()\s]|\([^()\s]*\))+)\)|(https?:\/\/(?:[^\s<>"'`[\]]|\[[^\s<>"'`[\]]*\])+)/giu;
 /** Drops trailing sentence punctuation; a `)` stays when the link opened a matching `(`. */
 function trimPunctuation(link: string): string {
   let end = link.length;
+  let extraClosers = 0;
+  for (const char of link) {
+    if (char === "(") extraClosers -= 1;
+    if (char === ")") extraClosers += 1;
+  }
   while (end > 0 && ".,;:!?)".includes(link[end - 1]!)) {
-    const kept = link.slice(0, end);
-    if (link[end - 1] === ")" && kept.split("(").length > kept.split(")").length - 1) break;
+    if (link[end - 1] === ")") {
+      if (extraClosers <= 0) break;
+      extraClosers -= 1;
+    }
     end -= 1;
   }
   return link.slice(0, end);
@@ -52,28 +121,61 @@ function trimEmphasis(link: string, before: string) {
   return closed ? link : trimPunctuation(link.slice(0, -run.length));
 }
 
-/** The one distinct http(s) link in `reason`, for agents that put it there instead of in `url`. */
-function reasonLink(reason: string): string | undefined {
-  const raw = Array.from(reason.matchAll(REASON_LINK), (match) => {
+function reasonLinks(reason: string) {
+  return Array.from(reason.matchAll(REASON_LINK), (match) => {
     const [, ticked, angled, target, bare] = match;
-    if (bare === undefined) return ticked ?? angled ?? target ?? "";
-    const before = reason.slice(0, match.index);
-    let link = trimPunctuation(bare);
-    for (let next = trimEmphasis(link, before); next !== link; next = trimEmphasis(link, before)) {
-      link = next;
+    const start = match.index;
+    let link = ticked ?? angled ?? target ?? "";
+    if (bare !== undefined) {
+      const before = reason.slice(0, start);
+      link = trimPunctuation(bare);
+      for (
+        let next = trimEmphasis(link, before);
+        next !== link;
+        next = trimEmphasis(link, before)
+      ) {
+        link = next;
+      }
     }
-    return link;
+    const end = start + (bare === undefined ? match[0].length : link.length);
+    return { start, end, href: secretRequestPageUrl(link)?.href ?? link, target };
   });
-  // Two spellings of one page (`https://a.dev` and `https://a.dev/`) count once.
-  const links = new Set(raw.map((link) => secretRequestPageUrl(link)?.href ?? link));
-  return links.size === 1 ? [...links][0] : undefined;
 }
 
-/** Only http(s), so an agent cannot make the card open another scheme. */
+function requestLink(url: string | undefined, links: ReturnType<typeof reasonLinks>) {
+  const first = links[0]?.href;
+  const raw = url ?? (links.every((link) => link.href === first) ? first : undefined);
+  const page = raw === undefined ? null : secretRequestPageUrl(raw);
+  return page === null ? null : { href: page.href, host: page.host };
+}
+
 export function secretRequestLink(item: Pick<SecretRequestItem, "url" | "reason">) {
-  const raw = item.url ?? reasonLink(item.reason);
-  const url = raw === undefined ? null : secretRequestPageUrl(raw);
-  return url === null ? null : { href: url.href, host: url.host };
+  return requestLink(item.url, item.url === undefined ? reasonLinks(item.reason) : []);
+}
+
+/** Match normalized destinations, but split at the original spelling in the reason. */
+export function secretRequestReasonParts(item: Pick<SecretRequestItem, "url" | "reason">) {
+  const reason = item.reason.trim();
+  const links = reasonLinks(reason);
+  const link = requestLink(item.url, links);
+  if (link === null) return { before: reason, link, after: "" };
+  const span = links.find(({ href, end }) => href === link.href && !reason.startsWith("](", end));
+  if (span === undefined) return { before: reason === "" ? "" : reason + " ", link, after: "" };
+  const after = reason.slice(span.end);
+  const before = reason.slice(0, span.start);
+  if (span.target !== undefined) {
+    const open = before.lastIndexOf("[");
+    if (open !== -1) {
+      const label = before.slice(open + 1);
+      const prefix = before.slice(0, open);
+      return label &&
+        label.toLowerCase() !== link.host &&
+        secretRequestPageUrl(label)?.href !== link.href
+        ? { before: prefix + label + " (", link, after: ")" + after }
+        : { before: prefix, link, after };
+    }
+  }
+  return { before, link, after };
 }
 
 export type SecretRequestDisplay =
@@ -85,26 +187,7 @@ export type SecretRequestDisplay =
       readonly label: string;
     };
 
-const SAVED_DISPLAY: SecretRequestDisplay = {
-  kind: "answered",
-  outcome: "saved",
-  label: "Saved securely and kept private",
-};
-const DECLINED_DISPLAY: SecretRequestDisplay = {
-  kind: "answered",
-  outcome: "declined",
-  label: "Declined",
-};
-const ENDED_DISPLAY: SecretRequestDisplay = {
-  kind: "answered",
-  outcome: "ended",
-  label: "Request ended",
-};
 const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
-const PENDING_ELSEWHERE_DISPLAY: SecretRequestDisplay = {
-  kind: "pending-elsewhere",
-  label: "Waiting for an answer in the original thread",
-};
 
 /**
  * `visibility` is the projected row's: a request inherited from another
@@ -113,16 +196,26 @@ const PENDING_ELSEWHERE_DISPLAY: SecretRequestDisplay = {
 export function secretRequestDisplay(
   item: Pick<SecretRequestItem, "secretStatus">,
   visibility: "local" | "inherited" | "synthetic",
+  resolve: M = mSource,
 ): SecretRequestDisplay {
   switch (item.secretStatus) {
     case "pending":
-      return visibility === "local" ? PENDING_DISPLAY : PENDING_ELSEWHERE_DISPLAY;
+      return visibility === "local"
+        ? PENDING_DISPLAY
+        : {
+            kind: "pending-elsewhere",
+            label: resolve(msg("Waiting for an answer in the original thread")),
+          };
     case "saved":
-      return SAVED_DISPLAY;
+      return {
+        kind: "answered",
+        outcome: "saved",
+        label: resolve(msg("Saved securely and kept private")),
+      };
     case "declined":
-      return DECLINED_DISPLAY;
+      return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
     case "cancelled":
-      return ENDED_DISPLAY;
+      return { kind: "answered", outcome: "ended", label: resolve(msg("Request ended")) };
   }
 }
 
@@ -135,7 +228,19 @@ export interface SecretRequestSource {
   readonly invalidReferenceMessage: string;
 }
 
-const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
+// Secret provider packages author this text in English; the same English, translatable here.
+const INVALID_REFERENCE_MESSAGES: ReadonlyMap<string, string | Msg> = new Map([
+  [
+    "Use a 1Password reference like op://vault/item/field.",
+    msg`Use a 1Password reference like ${{ example: "op://vault/item/field" }}.`,
+  ],
+]);
+
+/** A secret provider's `invalidReferenceMessage` in the UI language when it is a known one. */
+export function invalidSecretReferenceText(message: string, resolve: M = mSource): string {
+  const translated = INVALID_REFERENCE_MESSAGES.get(message);
+  return translated === undefined ? message : resolve(translated);
+}
 const decodeConfigByKind = new Map(
   builtInSecretProviderDefinitions.definitions.map((definition) => [
     definition.kind,
@@ -143,17 +248,10 @@ const decodeConfigByKind = new Map(
   ]),
 );
 
-/** Empty unless the server accepts reference answers; providers this build cannot read are left out. */
-export function secretRequestSources(
-  config: Pick<ServerConfig, "secretRequestReferences"> | null | undefined,
-  providers: ServerSettings["secretProviders"],
-): ReadonlyArray<SecretRequestSource> {
-  if (config?.secretRequestReferences !== true) return NO_SOURCES;
-  return configuredSecretSources(providers);
-}
-
+/** Providers this build cannot read are left out. */
 export function configuredSecretSources(
   providers: ServerSettings["secretProviders"],
+  resolve: M = mSource,
 ): ReadonlyArray<SecretRequestSource> {
   return (Object.keys(providers) as Array<SecretProviderId>).flatMap((id) => {
     const provider = providers[id];
@@ -172,7 +270,10 @@ export function configuredSecretSources(
         label: provider.label,
         isReference: definition.isReference,
         referencePlaceholder: definition.referencePlaceholder,
-        invalidReferenceMessage: definition.invalidReferenceMessage,
+        invalidReferenceMessage: invalidSecretReferenceText(
+          definition.invalidReferenceMessage,
+          resolve,
+        ),
       },
     ];
   });
@@ -191,27 +292,43 @@ export function secretRequestReference(
     : undefined;
 }
 
+/** A card value by input key. Own keys only: a field may be named `constructor`. */
+export const secretRequestValue = (values: Readonly<Record<string, string>>, key: string) =>
+  Object.hasOwn(values, key) ? (values[key] ?? "") : "";
+
 export type SecretRequestReply =
-  | { readonly type: "save"; readonly secret: string }
+  /** Keyed by `SecretRequestInput.key`. */
+  | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
+  /** Single-value cards only: the server reads it through `source`. */
   | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
   | { readonly type: "decline" };
 
+/** Null until every required input (and at least one) has a value, or while a reference is not `source`'s syntax. */
 export function secretRequestAnswerInput(
-  item: Pick<SecretRequestItem, "id" | "threadId">,
+  item: Pick<SecretRequestItem, "id" | "threadId" | "label" | "placeholder" | "fields">,
   answer: SecretRequestReply,
 ): SecretRequestAnswerInput | null {
-  if (answer.type === "decline") {
-    return { threadId: item.threadId, turnItemId: item.id, answer: { type: "decline" } };
-  }
+  const base = { threadId: item.threadId, turnItemId: item.id };
+  if (answer.type === "decline") return { ...base, answer: { type: "decline" } };
   if (answer.type === "reference") {
-    const reference = secretRequestReference(answer.source, answer.reference);
-    return reference === undefined
-      ? null
-      : { threadId: item.threadId, turnItemId: item.id, answer: { type: "reference", reference } };
+    const reference =
+      item.fields === undefined
+        ? secretRequestReference(answer.source, answer.reference)
+        : undefined;
+    return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
   }
-  const secret = answer.secret.trim();
-  if (secret.length === 0) return null;
-  return { threadId: item.threadId, turnItemId: item.id, answer: { type: "save", secret } };
+  const entries: Array<readonly [string, string]> = [];
+  for (const input of secretRequestInputs(item)) {
+    const value = secretRequestValue(answer.values, input.key).trim();
+    if (value.length > 0) entries.push([input.key, value]);
+    else if (!input.optional) return null;
+  }
+  if (entries.length === 0) return null;
+  if (item.fields === undefined) {
+    return { ...base, answer: { type: "save", secret: entries[0]?.[1] ?? "" } };
+  }
+
+  return { ...base, answer: { type: "save", values: Object.fromEntries(entries) } };
 }
 
 const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuthorizationError"]);
@@ -220,7 +337,7 @@ const USER_FACING_FAILURE_TAGS = new Set(["SecretRequestError", "EnvironmentAuth
  * Only known server errors pass their message through: anything else (transport or encoding
  * failures) gets the generic copy, so the typed value can never surface in the UI.
  */
-export function secretRequestFailureMessage(failure: unknown): string {
+export function secretRequestFailureMessage(failure: unknown, resolve: M = mSource): string {
   if (
     typeof failure === "object" &&
     failure !== null &&
@@ -231,7 +348,234 @@ export function secretRequestFailureMessage(failure: unknown): string {
     typeof failure.message === "string" &&
     failure.message.trim().length > 0
   ) {
-    return failure.message;
+    return errorDisplayMessage(failure, resolve) ?? failure.message;
   }
-  return "Could not answer the request. Try again.";
+  return resolve(msg("Could not answer the request. Try again."));
+}
+
+interface PastedKeyShape {
+  readonly name: string;
+  /** Group 1 is the documented prefix; group 2, if any, is the random part. */
+  readonly pattern: RegExp;
+  /** The random part's alphabet, checked so camelCase names and readable slugs don't match. */
+  readonly body: "alnum" | "letters" | null;
+}
+
+// Whole-token matches on documented prefixes and lengths only: a false positive interrupts an
+// ordinary paste, so an unlisted key shape is left alone.
+const PASTED_KEY_SHAPES: ReadonlyArray<PastedKeyShape> = [
+  { name: "OPENROUTER_API_KEY", pattern: /^(sk-or-v1-)[0-9a-f]{64}$/, body: null },
+  {
+    name: "ANTHROPIC_API_KEY",
+    pattern: /^(sk-ant-(?:api03|admin01)-)([A-Za-z0-9_-]{93})AA$/,
+    body: "alnum",
+  },
+  {
+    name: "CLAUDE_CODE_OAUTH_TOKEN",
+    pattern: /^(sk-ant-oat01-)[A-Za-z0-9_-]{80,120}$/,
+    body: "alnum",
+  },
+  {
+    name: "OPENAI_API_KEY",
+    pattern:
+      /^(sk-(?:proj|svcacct|admin)-)(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})T3BlbkFJ(?:[A-Za-z0-9_-]{74}|[A-Za-z0-9_-]{58})$/,
+    body: "alnum",
+  },
+  {
+    name: "OPENAI_API_KEY",
+    pattern: /^(sk-)[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20}$/,
+    body: "alnum",
+  },
+  { name: "GITHUB_TOKEN", pattern: /^(gh[pousr]_)[A-Za-z0-9]{36}$/, body: "alnum" },
+  {
+    name: "GITHUB_TOKEN",
+    pattern: /^(github_pat_)[A-Za-z0-9]{22}_[A-Za-z0-9]{59}$/,
+    body: "alnum",
+  },
+  { name: "GOOGLE_API_KEY", pattern: /^(AIza)[0-9A-Za-z_-]{35}$/, body: "alnum" },
+  { name: "GROQ_API_KEY", pattern: /^(gsk_)[A-Za-z0-9]{52}$/, body: "alnum" },
+  { name: "XAI_API_KEY", pattern: /^(xai-)[A-Za-z0-9]{80}$/, body: "alnum" },
+  { name: "HF_TOKEN", pattern: /^(hf_)[A-Za-z]{34}$/, body: "letters" },
+  { name: "PERPLEXITY_API_KEY", pattern: /^(pplx-)[A-Za-z0-9]{48}$/, body: "alnum" },
+  { name: "REPLICATE_API_TOKEN", pattern: /^(r8_)[A-Za-z0-9]{37}$/, body: "alnum" },
+  {
+    name: "STRIPE_SECRET_KEY",
+    pattern: /^((?:sk|rk)_(?:live|test)_)[A-Za-z0-9]{24,247}$/,
+    body: "alnum",
+  },
+  { name: "NPM_TOKEN", pattern: /^(npm_)[A-Za-z0-9]{36}$/, body: "alnum" },
+  { name: "LINEAR_API_KEY", pattern: /^(lin_api_)[A-Za-z0-9]{40}$/, body: "alnum" },
+  {
+    name: "SENDGRID_API_KEY",
+    pattern: /^(SG\.)[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/,
+    body: "alnum",
+  },
+  {
+    name: "SLACK_TOKEN",
+    pattern: /^(xox[bp]-)\d{6,}-\d{6,}(?:-\d{6,})?-[A-Za-z0-9]{24,64}$/,
+    body: null,
+  },
+];
+
+// Build tools ship variables with these prefixes to the browser, so a NAME=value line using one
+// holds a value its owner already publishes.
+const PUBLIC_ENV_PREFIXES = [
+  "NEXT_PUBLIC_",
+  "NUXT_PUBLIC_",
+  "EXPO_PUBLIC_",
+  "PUBLIC_",
+  "VITE_",
+  "REACT_APP_",
+  "VUE_APP_",
+  "GATSBY_",
+  "STORYBOOK_",
+];
+
+const PASTED_ASSIGNMENT =
+  /^(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]{0,63})[ \t]*=[ \t]*(["']?)([^\s"'#]+)\2(?:[ \t]*#.*)?$/;
+
+export interface PastedSecret {
+  /** The key alone, without a `NAME=` the paste carried. */
+  readonly value: string;
+  /** The paste's own name, or one guessed from the key's shape. */
+  readonly name: string;
+}
+
+// Random bodies have both cases with two capitals in a row somewhere (and a digit, when the
+// alphabet has digits); camelCase names and Title-Case slugs almost never do.
+function looksRandom(body: string, alphabet: "alnum" | "letters") {
+  return /[a-z]/.test(body) && /[A-Z]{2}/.test(body) && (alphabet === "letters" || /\d/.test(body));
+}
+
+function matchPastedKey(value: string) {
+  for (const shape of PASTED_KEY_SHAPES) {
+    const match = shape.pattern.exec(value);
+    if (match === null) continue;
+    const prefix = match[1] ?? "";
+    const body = match[2] ?? value.slice(prefix.length);
+    if (shape.body !== null && !looksRandom(body, shape.body)) return null;
+    return shape.name;
+  }
+  return null;
+}
+
+/** The key when the whole paste is one known API key shape, optionally as a single `NAME=value`. */
+export function detectPastedSecret(text: string): PastedSecret | null {
+  const trimmed = text.trim();
+  if (trimmed.length === 0 || trimmed.length > 512) return null;
+  const assignment = PASTED_ASSIGNMENT.exec(trimmed);
+  const assigned = assignment?.[1]?.toUpperCase();
+  if (assigned !== undefined && PUBLIC_ENV_PREFIXES.some((prefix) => assigned.startsWith(prefix))) {
+    return null;
+  }
+  const value = assignment?.[3] ?? trimmed;
+  const name = matchPastedKey(value);
+  if (name === null) return null;
+  return { value, name: assignment?.[1] ?? name };
+}
+
+/** Keep detected lines out of draft text, retaining each original for an explicit plain paste. */
+export function detectPastedSecrets(text: string, formatted = text) {
+  // Link restoration preserves line breaks. Detect on plain labels and retain formatting only on other lines.
+  const lines = formatted === text ? null : formatted.split(/\r\n?|\n/);
+  let index = 0;
+  const secrets: Array<PastedSecret & { text: string }> = [];
+  const remaining = text.replace(
+    /([^\r\n]*)(\r\n?|\n|$)/g,
+    (whole, line: string, ending: string) => {
+      const restored = lines?.[index++];
+      const secret = detectPastedSecret(line);
+      if (!secret) return restored === undefined ? whole : restored + ending;
+      secrets.push({ ...secret, text: line });
+      return "";
+    },
+  );
+  return secrets.length === 0 ? null : { secrets, text: remaining.trim() ? remaining : "" };
+}
+
+/** A key name must work as an env var and must not itself look like a key. */
+export function pastedSecretNameProblem(name: string, taken: readonly string[]) {
+  if (!/^[A-Za-z_][A-Za-z0-9_]{0,63}$/.test(name) || detectPastedSecret(name)) return "invalid";
+  return taken.includes(name) ? "taken" : null;
+}
+
+/** `name`, or `name_2`, `name_3`… trimmed to stay within the 64 characters a reference allows. */
+export function uniquePastedSecretName(name: string, taken: ReadonlySet<string>) {
+  let candidate = name;
+  for (let index = 2; taken.has(candidate); index += 1) {
+    const suffix = `_${index}`;
+    candidate = name.slice(0, 64 - suffix.length) + suffix;
+  }
+  return candidate;
+}
+
+/** What `secrets.storePasted` saves: a typed key, or one read through a secret provider. */
+export type PastedSecretSource =
+  | { readonly value: string }
+  | { readonly reference: SecretReference };
+
+/** What the message carries in place of a stored key; the file path is all the agent needs. */
+export const pastedSecretReference = (name: string, file: string) =>
+  `${name} (saved in \`${file}\`; read it inside commands and never print it)`;
+
+const PASTED_SECRET_REFERENCE_FILE =
+  /\b([A-Za-z_][A-Za-z0-9_]{0,63}) \(saved in `([^`\r\n]+[\\/]secrets[\\/]files[\\/][0-9a-f]{32})`; read it inside commands and never print it\)/g;
+
+export function pastedSecretReferenceFiles(text: string) {
+  if (!text.includes("never print it)")) return [];
+  return Array.from(text.matchAll(PASTED_SECRET_REFERENCE_FILE), (match) => ({
+    name: match[1]!,
+    file: match[2]!,
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+}
+
+/**
+ * A sent message's display copy: each saved-key reference becomes a `secret` context link named
+ * by its key, whose id indexes `secrets`. Only display copies change; the prompt keeps the path.
+ */
+export function linkPastedSecretReferences(text: string) {
+  const secrets = pastedSecretReferenceFiles(text);
+  if (secrets.length === 0) return { text, secrets };
+  const excluded = markdownLinkExclusionRanges(text);
+  let linked = text;
+  for (let index = secrets.length - 1; index >= 0; index--) {
+    const { name, start, end } = secrets[index]!;
+    if (excluded.some((range) => range.start <= start && start < range.end)) continue;
+    const href = formatComposerContextHref("secret", toComposerContextId(String(index)));
+    linked = linked.slice(0, start) + `[${name}](${href})` + linked.slice(end);
+  }
+  return { text: linked, secrets };
+}
+
+// The shortest recognized key is longer than this, so typing never pays for detection.
+const PASTED_SECRET_MIN_INSERT = 20;
+
+/**
+ * The recognized keys one edit inserted, for editors that report a paste only as a text change.
+ * `start`/`end` bound the inserted text in `next`; `text` is what stays once the keys come out.
+ */
+export function pastedSecretsInEdit(previous: string, next: string) {
+  if (next.length < PASTED_SECRET_MIN_INSERT) return null;
+  let prefix = 0;
+  while (prefix < previous.length && previous[prefix] === next[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < previous.length - prefix &&
+    suffix < next.length - prefix &&
+    previous[previous.length - 1 - suffix] === next[next.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  // A replaced selection counts what was inserted, not how much the text grew.
+  if (next.length - suffix - prefix < PASTED_SECRET_MIN_INSERT) return null;
+  // Keys are whole tokens; an insert sharing letters with its neighbours must not lose them.
+  const word = (index: number) => index >= 0 && index < next.length && !/\s/u.test(next[index]!);
+  let start = prefix;
+  let end = next.length - suffix;
+  if (word(start)) while (word(start - 1)) start -= 1;
+  if (word(end - 1)) while (word(end)) end += 1;
+  const paste = detectPastedSecrets(next.slice(start, end));
+  return paste === null ? null : { start, end, ...paste };
 }

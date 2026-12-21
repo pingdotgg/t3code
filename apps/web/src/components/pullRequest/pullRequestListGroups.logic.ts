@@ -3,11 +3,14 @@ import type {
   PullRequestListFilters,
   PullRequestListResult,
 } from "@t3tools/contracts";
+import {
+  sortPullRequestsByRecency,
+  type EnvironmentPullRequestEntry,
+} from "@t3tools/client-runtime/pull-request-list-merge";
 
 import type { PullRequestTabStatusSeed } from "~/components/RightPanelTabs";
 import { pullRequestSurfaceId } from "~/rightPanelStore";
 import {
-  comparePullRequestsByRecency,
   filterPullRequestsByInvolvement,
   groupPullRequestsByInvolvement,
   matchesPullRequestFilters,
@@ -16,7 +19,6 @@ import {
   pullRequestEntryKey,
   pullRequestEntryViewer,
   rankPullRequestMatches,
-  type EnvironmentPullRequestEntry,
   type PullRequestPartitionsSnapshot,
 } from "./pullRequestList.logic";
 
@@ -72,7 +74,7 @@ export function pullRequestGroups({
   const entries = (() => {
     const narrowedEntries = narrowRows(known);
     if (text.length === 0) {
-      return narrowedEntries.toSorted(comparePullRequestsByRecency);
+      return sortPullRequestsByRecency(narrowedEntries);
     }
     // Host text searches cover fields absent from rows, so do not narrow their matches locally.
     // Filter text locally while results are pending or when the host has no text search.
@@ -88,16 +90,6 @@ export function pullRequestGroups({
     );
     return missed.length === 0 ? matched : [...matched, ...rankPullRequestMatches(missed, text)];
   })();
-
-  const listedPullRequestTabStatuses: Record<string, PullRequestTabStatusSeed> = Object.fromEntries(
-    entries.map((entry) => [
-      pullRequestSurfaceId(entry),
-      {
-        state: entry.state,
-        isDraft: entry.isDraft,
-      },
-    ]),
-  );
 
   const groups = (() => {
     if (involvement !== "all") return [{ key: "others" as const, label: "", entries }];
@@ -118,6 +110,14 @@ export function pullRequestGroups({
     return partitionPullRequestsWithPriority(entries, narrowedAuthored, narrowedReviewing);
   })();
 
+  const listedPullRequestTabStatuses: Record<string, PullRequestTabStatusSeed> = Object.fromEntries(
+    groups.flatMap((group) =>
+      group.entries.map((entry) => [
+        pullRequestSurfaceId(entry),
+        { state: entry.state, isDraft: entry.isDraft },
+      ]),
+    ),
+  );
   const entriesByStatsKey: ReadonlyMap<string, EnvironmentPullRequestEntry> = new Map(
     groups.flatMap((group) =>
       group.entries.map((entry) => [pullRequestEntryKey(entry), entry] as const),

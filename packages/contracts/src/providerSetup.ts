@@ -16,7 +16,7 @@ export type ProviderSetupInput = typeof ProviderSetupInput.Type;
 
 const SetupOperationId = TrimmedNonEmptyString.check(Schema.isMaxLength(128));
 // Environments supply these and clients open them, so a `javascript:` URL would run as the client.
-const SignInUrl = TrimmedNonEmptyString.check(
+export const SignInUrl = TrimmedNonEmptyString.check(
   Schema.isMaxLength(16_384),
   Schema.isPattern(/^https?:\/\//i),
 );
@@ -38,6 +38,8 @@ export const ProviderAuthInteraction = Schema.Union([
     url: SignInUrl,
     requiresConsent: Schema.Boolean,
     acceptsCallback: Schema.optionalKey(Schema.Boolean),
+    // What the user pastes back: the final redirect URL (the default) or a one-time code.
+    callbackKind: Schema.optionalKey(Schema.Literals(["url", "code"])),
   }),
   Schema.Struct({
     type: Schema.Literal("deviceCode"),

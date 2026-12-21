@@ -1,3 +1,5 @@
+import { type M, msg } from "gt-react-native";
+
 import type {
   EnvironmentProject,
   EnvironmentThreadShell,
@@ -42,6 +44,7 @@ export function buildShowcaseAgentActivity(
   threads: ReadonlyArray<EnvironmentThreadShell>,
   projects: ReadonlyArray<EnvironmentProject>,
   now: number,
+  m: M,
 ): AgentActivityProps | null {
   const rows: AgentActivityRowProps[] = [];
   for (const definition of SHOWCASE_AGENT_ACTIVITY_ROWS) {
@@ -68,7 +71,7 @@ export function buildShowcaseAgentActivity(
   }
   return {
     title: "T3 Code",
-    subtitle: "Agent work in progress",
+    subtitle: m(msg("Agent work in progress")),
     activeCount: rows.filter((row) => ACTIVE_PHASES.has(row.phase)).length,
     updatedAt: new Date(now).toISOString(),
     activities: rows,

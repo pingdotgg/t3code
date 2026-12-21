@@ -6,7 +6,8 @@
  * the server: request parts are encoded from endpoint schemas, client
  * middleware is applied, the HTTP request is executed, and declared success or
  * error responses are decoded. This module also includes helpers for building a
- * client for only one group, one endpoint, or only the encoded URL.
+ * client for only one group, a standalone group, one endpoint, or only the
+ * encoded URL.
  *
  * @stability unstable
  * @since 4.0.0
@@ -18,14 +19,16 @@ import type * as Context from "../Context.ts"
 import * as Effect from "../Effect.ts"
 import * as Ndjson from "../encoding/Ndjson.ts"
 import * as Sse from "../encoding/Sse.ts"
-import { identity } from "../Function.ts"
-import type * as Headers from "../http/Headers.ts"
+import { dual, identity } from "../Function.ts"
+import * as Headers from "../http/Headers.ts"
 import * as HttpBody from "../http/HttpBody.ts"
 import * as HttpClient from "../http/HttpClient.ts"
 import * as HttpClientError from "../http/HttpClientError.ts"
 import * as HttpClientRequest from "../http/HttpClientRequest.ts"
 import type * as HttpClientResponse from "../http/HttpClientResponse.ts"
 import * as HttpMethod from "../http/HttpMethod.ts"
+import { type ClientPath, CurrentClientPath, withoutTemplate } from "../http/internal/clientPath.ts"
+import * as MediaType from "../http/internal/mediaType.ts"
 import * as internalUrlParams from "../http/internal/urlParams.ts"
 import * as UrlParams from "../http/UrlParams.ts"
 import * as InternalRecord from "../internal/record.ts"
@@ -36,15 +39,16 @@ import * as SchemaIssue from "../SchemaIssue.ts"
 import * as SchemaTransformation from "../SchemaTransformation.ts"
 import type * as Socket from "../socket/Socket.ts"
 import * as Stream from "../Stream.ts"
-import type { Simplify } from "../Types.ts"
+import type { Simplify, UnionToIntersection } from "../Types.ts"
 import * as UndefinedOr from "../UndefinedOr.ts"
 import * as HttpApi from "./HttpApi.ts"
 import * as HttpApiEndpoint from "./HttpApiEndpoint.ts"
 import type * as HttpApiGroup from "./HttpApiGroup.ts"
 import type * as HttpApiMiddleware from "./HttpApiMiddleware.ts"
 import * as HttpApiSchema from "./HttpApiSchema.ts"
-import * as MediaType from "./internal/mediaType.ts"
+import type * as HttpApiSecurity from "./HttpApiSecurity.ts"
 import * as HttpApiPath from "./internal/path.ts"
+import * as internalSecurity from "./internal/securityEncode.ts"
 
 /**
  * The type-safe client shape generated from HTTP API groups, with non-top-level
@@ -421,11 +425,16 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
   Effect.gen(function*() {
     const services = yield* Effect.context()
 
+    const baseUrl = options?.baseUrl?.toString()
+    const fullPath = (path: string) =>
+      baseUrl === undefined
+        ? path
+        : internalUrlParams.toPath(HttpClientRequest.prependUrl(HttpClientRequest.get(path), baseUrl).url)
     const httpClient = options.httpClient.pipe(
-      options?.baseUrl === undefined
+      baseUrl === undefined
         ? identity
         : HttpClient.mapRequest(
-          HttpClientRequest.prependUrl(options.baseUrl.toString())
+          HttpClientRequest.prependUrl(baseUrl)
         )
     )
 
@@ -433,11 +442,18 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
       group: HttpApiGroup.Top,
       endpoint: HttpApiEndpoint.Top,
       request: HttpClientRequest.HttpClientRequest,
+      clientPath: ClientPath,
       middlewareKeys: ReadonlyArray<string>,
       index: number
     ): Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError> {
       if (index === -1) {
-        return httpClient.execute(request) as unknown as Effect.Effect<
+        // Only the endpoint request gets the template, not requests sent by middleware.
+        // Without its own redaction, it keeps the redaction of an enclosing endpoint.
+        return Effect.updateService(
+          httpClient.execute(request),
+          CurrentClientPath,
+          (inherited) => clientPath.redacted === undefined ? { ...inherited, ...clientPath } : clientPath
+        ) as unknown as Effect.Effect<
           HttpClientResponse.HttpClientResponse,
           HttpClientError.HttpClientError
         >
@@ -446,14 +462,14 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
         | HttpApiMiddleware.HttpApiMiddlewareClient<any, any, any>
         | undefined
       if (middleware === undefined) {
-        return executeMiddleware(group, endpoint, request, middlewareKeys, index - 1)
+        return executeMiddleware(group, endpoint, request, clientPath, middlewareKeys, index - 1)
       }
       return middleware({
         endpoint,
         group,
         request,
         next(request) {
-          return executeMiddleware(group, endpoint, request, middlewareKeys, index - 1)
+          return executeMiddleware(group, endpoint, request, clientPath, middlewareKeys, index - 1)
         }
       }) as Effect.Effect<HttpClientResponse.HttpClientResponse, HttpClientError.HttpClientError>
     }
@@ -507,6 +523,13 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
         )
 
         const middlewareKeys = Array.from(onEndpointOptions.middleware, (tag) => `${tag.key}/Client`)
+        const redactedNames = HttpApi.getEndpointRedactedNames(api, group, endpoint)
+        const redactedParams = HttpApi.getEndpointRedactedParams(api, group, endpoint)
+        // Names declared on the API or group may belong to other endpoints.
+        const redactsPath = redactedParams.all ||
+          redactedParams.names.some((name) => endpoint.path.includes(`:${name}`))
+
+        const declaredPath: ClientPath = { template: endpoint.path, path: endpoint.path }
 
         const endpointFn = Effect.fnUntraced(function*(
           request: {
@@ -519,12 +542,22 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
           } | undefined
         ) {
           let httpRequest = HttpClientRequest.make(endpoint.method)(endpoint.path)
+          let clientPath = declaredPath
 
           if (request !== undefined) {
             // params
             if (encodeParams !== undefined) {
               const params = (yield* encodeParams(request.params)) as Record<string, string>
-              httpRequest = HttpClientRequest.setUrl(httpRequest, makeUrl(params))
+              const path = makeUrl(params)
+              httpRequest = HttpClientRequest.setUrl(httpRequest, path)
+              clientPath = redactsPath
+                ? {
+                  template: endpoint.path,
+                  path,
+                  sent: fullPath(path),
+                  redacted: fullPath(makeUrl(params, redactedParams.all ? "*" : redactedParams.names))
+                }
+                : { template: endpoint.path, path }
             }
 
             // payload
@@ -575,13 +608,18 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
             httpRequest = HttpClientRequest.upgrade(httpRequest, upgrade.protocol)
           }
 
-          const response = yield* executeMiddleware(
+          const execute = executeMiddleware(
             group,
             endpoint,
             httpRequest,
+            clientPath,
             middlewareKeys,
             middlewareKeys.length - 1
           )
+          const named = redactedNames === undefined ? execute : withRedactedNames(execute, redactedNames)
+          const response = yield* (clientPath.redacted === undefined
+            ? named
+            : Effect.provideService(named, CurrentClientPath, withoutTemplate(clientPath)))
 
           if (request?.responseMode === "response-only") {
             return response
@@ -602,6 +640,15 @@ export const makeClient = <ApiId extends string, Groups extends HttpApiGroup.Con
       }
     })
   })
+
+const withRedactedNames = <A, E, R>(
+  effect: Effect.Effect<A, E, R>,
+  redactedNames: HttpApi.EndpointRedactedNames
+): Effect.Effect<A, E, R> =>
+  effect.pipe(
+    Effect.updateService(UrlParams.CurrentRedactedNames, (names) => [...names, ...redactedNames.query]),
+    Effect.updateService(Headers.CurrentRedactedNames, (names) => [...names, ...redactedNames.headers])
+  )
 
 /**
  * Constructs a type-safe client for an HTTP API using the `HttpClient` service,
@@ -709,6 +756,74 @@ export const group = <
     }
   }).pipe(Effect.map(() => client)) as any
 }
+
+/**
+ * Builds a typed client for an `HttpApiGroup` without an `HttpApi`.
+ *
+ * **Details**
+ *
+ * Building the client requires `HttpClient` and any required client
+ * middleware. Its methods only require the services of the endpoint schemas and
+ * of streaming request bodies. Middleware receives the group as passed in, and
+ * `topLevel` is ignored. `transformResponse` must preserve the response's
+ * success, error and service types.
+ *
+ * **Example** (Defining a client service)
+ *
+ * ```ts
+ * import { Context, Effect, Layer, Schema } from "effect"
+ * import { HttpApiClient, HttpApiEndpoint, HttpApiGroup } from "effect/http-api"
+ *
+ * const Todo = Schema.Struct({ id: Schema.Int, title: Schema.String })
+ *
+ * const Todos = HttpApiGroup.make("todos").add(
+ *   HttpApiEndpoint.get("findById", "/todos/:id", {
+ *     params: { id: Schema.Int },
+ *     success: Todo
+ *   }),
+ *   HttpApiEndpoint.get("list", "/todos", {
+ *     success: Schema.Array(Todo)
+ *   })
+ * )
+ *
+ * class TodoClient extends Context.Service<TodoClient>()("app/TodoClient", {
+ *   make: HttpApiClient.fromGroup(Todos, { baseUrl: "https://api.example.com" })
+ * }) {
+ *   // Requires HttpClient to build
+ *   static readonly layer = Layer.effect(TodoClient, TodoClient.make)
+ * }
+ *
+ * // Calling a method requires only TodoClient
+ * const program = Effect.gen(function*() {
+ *   const todos = yield* TodoClient
+ *   return yield* todos.findById({ params: { id: 123 } })
+ * })
+ * ```
+ *
+ * @see {@link group} for a client from a group declared in an `HttpApi`
+ *
+ * @stability unstable
+ * @category constructors
+ * @since 4.1.8
+ */
+export const fromGroup = <Group extends HttpApiGroup.Constraint>(
+  self: Group,
+  options?: {
+    readonly transformClient?: ((client: HttpClient.HttpClient) => HttpClient.HttpClient) | undefined
+    readonly transformResponse?: (<A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>) | undefined
+    readonly baseUrl?: URL | string | undefined
+  }
+): Effect.Effect<
+  Client.Group<Group, never, never>,
+  never,
+  HttpClient.HttpClient | HttpApiGroup.MiddlewareClient<Group>
+> =>
+  Effect.flatMap(HttpClient.HttpClient, (httpClient) =>
+    group(HttpApi.make(self.identifier).add(self), {
+      ...options,
+      group: self.identifier as HttpApiGroup.Identifier<Group>,
+      httpClient: options?.transformClient ? options.transformClient(httpClient) : httpClient
+    })) as any
 
 type EndpointReturn<
   Groups extends HttpApiGroup.Constraint,
@@ -957,21 +1072,89 @@ export const urlBuilder = <Api extends HttpApi.Constraint>(api: Api, options?: {
   return builder as UrlBuilder<Api>
 }
 
+/**
+ * Returns a request with the credential encoded according to the security scheme.
+ *
+ * **When to use**
+ *
+ * Use with `HttpApiMiddleware.layerClient` or `HttpClient.mapRequest` when
+ * you need to skip authentication or refresh a token before encoding it.
+ *
+ * **Details**
+ *
+ * - `HttpApiSecurity.basic` sets `Authorization: Basic ...`.
+ * - `HttpApiSecurity.http` and `HttpApiSecurity.bearer` set
+ *   `Authorization: <scheme> <token>`.
+ * - `HttpApiSecurity.apiKey` sets the declared header, query parameter, or
+ *   cookie. Cookie values are URI-encoded; cookies with the same name are
+ *   replaced, preserving the other cookies' order and encoded values.
+ * - When `security` is a union of schemes, `credential` must fit all of them.
+ *
+ * **Gotchas**
+ *
+ * - Browser `fetch` does not allow setting the `Cookie` header. Use browser-managed
+ *   cookies there; this encoder can set cookie credentials in non-browser clients.
+ * - `HttpClient.withCookiesRef` replaces the `cookie` header when its jar has
+ *   matching cookies, overwriting any credential already in that header.
+ * - Add custom API-key header names to `Headers.CurrentRedactedNames` to redact
+ *   them in inspection and tracing. The default names include `x-api-key`.
+ *
+ * **Example** (Skipping the credential when signed out)
+ *
+ * ```ts
+ * import { Effect, Option, Redacted } from "effect"
+ * import { HttpApiClient, HttpApiMiddleware, HttpApiSecurity } from "effect/http-api"
+ *
+ * class Auth extends HttpApiMiddleware.Service<Auth>()("Auth", {
+ *   security: { bearer: HttpApiSecurity.bearer }
+ * }) {}
+ *
+ * declare const currentToken: Effect.Effect<Option.Option<Redacted.Redacted>>
+ *
+ * const AuthClient = HttpApiMiddleware.layerClient(Auth, ({ next, request }) =>
+ *   Effect.flatMap(currentToken, (token) =>
+ *     next(
+ *       Option.isSome(token)
+ *         ? HttpApiClient.securityEncode(request, Auth.security.bearer, token.value)
+ *         : request
+ *     )
+ *   ))
+ * ```
+ *
+ * @see {@link HttpApiMiddleware.layerClientSecurity} for a layer that reads a credential and sets it on every request
+ * @stability unstable
+ * @category security
+ * @since 4.1.8
+ */
+export const securityEncode: {
+  <S extends HttpApiSecurity.HttpApiSecurity>(
+    security: S,
+    credential: UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<S>>
+  ): (self: HttpClientRequest.HttpClientRequest) => HttpClientRequest.HttpClientRequest
+  <S extends HttpApiSecurity.HttpApiSecurity>(
+    self: HttpClientRequest.HttpClientRequest,
+    security: S,
+    credential: UnionToIntersection<HttpApiSecurity.HttpApiSecurity.Type<S>>
+  ): HttpClientRequest.HttpClientRequest
+} = dual(3, internalSecurity.securityEncode)
+
 // ----------------------------------------------------------------------------
 
 const compilePath = (path: string, schema: Schema.Top | undefined) => {
   if (schema === undefined || !path.includes(":")) {
-    return (_: any) => path
+    return (_: any, _redacted?: ReadonlyArray<string> | "*") => path
   }
   const paramNames = HttpApiPath.getParamNames(schema)
-  return (params: Record<string, string | undefined>) =>
+  return (params: Record<string, string | undefined>, redacted?: ReadonlyArray<string> | "*") =>
     HttpApiPath.replaceParams(path, paramNames, (key, optional) => {
       const value = params[key]
       if (value === "." || value === "..") {
         // dot segments survive encoding and would be resolved by URL normalization
         throw new Error(`Invalid path parameter: ${key}`)
       }
-      if (value !== undefined) return encodeURIComponent(value)
+      if (value !== undefined) {
+        return redacted === "*" || redacted?.includes(key) ? "REDACTED" : encodeURIComponent(value)
+      }
       if (optional) return undefined
       throw new Error(`Missing path parameter: ${key}`)
     })
@@ -1017,7 +1200,7 @@ function toCodecArrayBufferWithHeaders(
     : HttpApiSchema.isWithHeaders(schema)
     ? { body: schema.schema, headers: schema.headers, toValue: HttpApiSchema.withHeaders }
     : { body: schema, headers: Schema.Unknown, toValue: (pair) => pair.body }
-  const decodeBody = Schema.decodeUnknownEffect(fromArrayBuffer(parts.body).pipe(Schema.decodeTo(parts.body)), options)
+  const decodeBody = Schema.decodeUnknownEffect(toBodyCodec(parts.body), options)
   const decodeHeaders = Schema.decodeUnknownEffect(parts.headers, headersOptions)
   return ResponsePair.pipe(Schema.decodeTo(
     HttpApiSchema.isWithHeaders(schema) ? schema : Schema.toType(schema),
@@ -1407,11 +1590,15 @@ const UnknownFromArrayBuffer = StringFromArrayBuffer.pipe(Schema.decodeTo(
 ))
 
 function toCodecArrayBuffer(schemas: readonly [Schema.Constraint, ...Array<Schema.Constraint>]): Schema.Top {
-  return Schema.Union(schemas.map(onSchema))
+  return Schema.Union(schemas.map(toBodyCodec))
+}
 
-  function onSchema(schema: Schema.Constraint) {
-    return fromArrayBuffer(schema).pipe(Schema.decodeTo(schema))
-  }
+function toBodyCodec(schema: Schema.Constraint): Schema.Top {
+  return fromArrayBuffer(schema).pipe(Schema.decodeTo(
+    HttpApiSchema.getResponseEncoding(schema.ast)._tag === "FormUrlEncoded"
+      ? Schema.toCodecArrayFromSingle(schema)
+      : schema
+  ))
 }
 
 function fromArrayBuffer(schema: Schema.Constraint): Schema.Top {

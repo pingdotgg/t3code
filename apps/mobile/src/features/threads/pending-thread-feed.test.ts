@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   CommandId,
-  ComposerContextId,
   EnvironmentId,
   MessageId,
   ProjectId,
+  RunId,
   ThreadId,
 } from "@t3tools/contracts";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
 import {
+  appendAcceptedThreadMessages,
   appendPendingThreadMessages,
   createThreadFeedGrouping,
-  isCompactionCommandFeedEntry,
   selectPendingAcknowledgedMessages,
 } from "./pending-thread-feed";
 
@@ -70,55 +70,35 @@ describe("pending timeline messages", () => {
     expect(steers[1]).not.toBe(singleSteer[1]);
   });
 
-  it("preserves setup, workflow, and compaction grouping boundaries", () => {
+  it("moves the assistant footer when a later answer arrives in the same run", () => {
     const group = createThreadFeedGrouping();
-    const feed = appendPendingThreadMessages([], [], [pending("first"), pending("second")]);
-    expect(group(feed, {})[0]?.userMessageGrouping.groupedWithNext).toBe(true);
-    for (const options of [{ setupAnchorIndex: 0 }, { workflowOpeningMessageId: "first" }]) {
-      const rows = group(feed, options);
-      expect(rows[0]?.userMessageGrouping.groupedWithNext).toBe(false);
-      expect(rows[1]?.userMessageGrouping.groupedWithPrevious).toBe(false);
-    }
-    const compact = appendPendingThreadMessages(
-      [],
-      [],
-      [{ ...pending("compact"), text: "/compact" }],
-    )[0]!;
-    expect(group([feed[0]!, compact], {})[0]?.userMessageGrouping.groupedWithNext).toBe(true);
-    expect(
-      group([feed[0]!, { ...compact, pendingMessage: undefined }], {})[0]?.userMessageGrouping
-        .groupedWithNext,
-    ).toBe(false);
-  });
+    const [prompt] = appendPendingThreadMessages([], [], [pending("prompt")]);
+    if (prompt?.type !== "message") throw new Error("Expected a prompt");
+    const runId = RunId.make("run");
+    const answer = (id: string) => ({
+      type: "message" as const,
+      id,
+      createdAt: prompt.createdAt,
+      message: { ...prompt.message, role: "assistant" as const, id: MessageId.make(id), runId },
+    });
+    const first = answer("first");
+    const last = answer("last");
+    const initial = group([prompt, first], {});
+    const feed = [prompt, first, last];
+    const appended = group(feed, {});
+    expect(appended[0]).toBe(initial[0]);
+    expect(appended[1]).not.toBe(initial[1]);
+    expect(initial[1]?.terminalAssistant).toBe(true);
+    expect(appended[1]?.terminalAssistant).toBe(false);
+    expect(appended[2]?.terminalAssistant).toBe(true);
 
-  it.each([false, true])(
-    "keeps a queued compact command in the pending message row (attachment: %s)",
-    (withAttachment) => {
-      const queued = {
-        ...pending("compact"),
-        text: "/compact",
-        attachments: withAttachment
-          ? [
-              {
-                id: "image-1",
-                type: "image" as const,
-                name: "photo.png",
-                mimeType: "image/png",
-                sizeBytes: 3,
-                fileUri: "file:///documents/photo.png",
-                previewUri: "file:///documents/photo.png",
-              },
-            ]
-          : [],
-      };
-      const entry = appendPendingThreadMessages([], [], [queued])[0]!;
-      expect(isCompactionCommandFeedEntry(entry)).toBe(false);
-      expect(entry.pendingMessage).toEqual(queued);
-      if (!withAttachment) {
-        expect(isCompactionCommandFeedEntry({ ...entry, pendingMessage: undefined })).toBe(true);
-      }
-    },
-  );
+    const folded = group([prompt, first], { unfoldedFeed: feed });
+    expect(folded[1]).toBe(appended[1]);
+    const failed = group(feed, { failedRunIds: new Set([runId]) });
+    expect(failed[1]).toBe(appended[1]);
+    expect(failed[2]).not.toBe(appended[2]);
+    expect(failed[2]?.failedRun).toBe(true);
+  });
 
   it("marks the synthetic creation prompt pending without duplicating it", () => {
     const queued = {
@@ -136,24 +116,12 @@ describe("pending timeline messages", () => {
     expect(result).toHaveLength(1);
     expect(result[0]?.pendingMessage).toEqual(queued);
     expect(result[0]?.acknowledged).toBe(false);
-  });
 
-  it("retains context records while a message is waiting for delivery", () => {
-    const record = {
-      version: 1 as const,
-      kind: "mention" as const,
-      contextId: ComposerContextId.make("setup-file"),
-      label: "Checkout.tsx",
-      path: "src/Checkout.tsx",
-    };
-    const context = { version: 1 as const, records: [record] };
-    const text = "[Checkout.tsx](t3-context://v1/mention/setup-file)";
-    const entries = appendPendingThreadMessages([], [], [{ ...pending("context"), text, context }]);
-    const entry = entries[0];
-    expect(entry?.type).toBe("message");
-    if (entry?.type !== "message") throw new Error("Expected a pending message");
-    expect(entry.message.text).toBe(text);
-    expect(entry.message.context).toEqual(context);
+    // An audio-only prompt has no text to anchor before the server lists its recording.
+    const accepted = appendAcceptedThreadMessages([], [queued], queued);
+    expect(accepted.map((entry) => entry.id)).toEqual([queued.messageId]);
+    expect(accepted[0]?.pendingMessage).toBe(queued);
+    expect(accepted[0]?.acknowledged).toBe(true);
   });
 
   it("keeps pending messages after newer agent activity in queue order", () => {
