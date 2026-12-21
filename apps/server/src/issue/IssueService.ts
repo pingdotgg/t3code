@@ -68,6 +68,7 @@ const SCOPE_CONCURRENCY = 4;
 // Every client polls linked issues; one shared read per window keeps them off the tracker's quota.
 const DETAIL_CACHE_TTL = Duration.seconds(30);
 const DETAIL_CACHE_CAPACITY = 512;
+const PREFIXED_ISSUE_KEY = /^[A-Za-z][A-Za-z0-9_]*-[1-9]\d*$/;
 
 /** Equal by `key` alone, so the cache can run the read it carries on a miss. */
 class DetailRead implements Equal.Equal {
@@ -883,13 +884,25 @@ const make = Effect.gen(function* () {
       return yield* new IssueUnavailableError({ reason: "tracker-unsupported" });
     }
     const named = select?.scope?.trim().toLowerCase();
-    const prefix = select?.key?.toLowerCase();
+    const key = select?.key?.trim();
+    const prefix = key?.toLowerCase();
     const own =
       named === undefined
         ? (supported.find((candidate) => prefix?.startsWith(`${candidate.scope.toLowerCase()}-`)) ??
-          supported[0])
+          (key !== undefined && PREFIXED_ISSUE_KEY.test(key)
+            ? supported.find((candidate) => registry.standaloneKinds.includes(candidate.tracker))
+            : supported[0]))
         : supported.find((candidate) => candidate.scope.toLowerCase() === named);
     if (own === undefined) {
+      if (named === undefined && key !== undefined) {
+        const tracked = [
+          ...new Set(supported.map((candidate) => `${candidate.host} (${candidate.scope})`)),
+        ].join(", ");
+        return yield* new IssueOperationError({
+          operation: "scope",
+          detail: `This project only tracks ${tracked}, not ${key}. Pass the issue's full URL or a projectId bound to its tracker.`,
+        });
+      }
       return yield* new IssueOperationError({
         operation: "scope",
         reason: "not-found",
