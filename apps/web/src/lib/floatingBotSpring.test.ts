@@ -14,6 +14,7 @@ import {
   floatingBotFitWaitMs,
   floatingBotPressMovesPanel,
   floatingBotTargetContentSize,
+  isFloatingBotCloseShortcut,
   NO_FLOATING_BOT_FEED_FADE,
   nextFloatingBotFit,
   resolveFloatingBotWorkLayout,
@@ -406,5 +407,58 @@ describe("floatingBotSpring", () => {
       width: 700,
       height: 520,
     });
+  });
+
+  it("matches Cmd+W on macOS and Ctrl+W on Windows/Linux for closing the floating bot window", () => {
+    const base = {
+      key: "w",
+      code: "KeyW",
+      metaKey: false,
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+    };
+
+    expect(isFloatingBotCloseShortcut({ ...base, metaKey: true }, "MacIntel")).toBe(true);
+    expect(isFloatingBotCloseShortcut({ ...base, key: "W", metaKey: true }, "MacIntel")).toBe(true);
+    expect(isFloatingBotCloseShortcut({ ...base, key: "ㅈ", metaKey: true }, "MacIntel")).toBe(
+      true,
+    );
+    expect(
+      isFloatingBotCloseShortcut({ ...base, key: "w", code: "KeyZ", metaKey: true }, "MacIntel"),
+    ).toBe(true);
+    expect(
+      isFloatingBotCloseShortcut({ ...base, key: "w", code: "Comma", metaKey: true }, "MacIntel"),
+    ).toBe(true);
+    expect(isFloatingBotCloseShortcut({ ...base, ctrlKey: true }, "MacIntel")).toBe(false);
+    expect(isFloatingBotCloseShortcut({ ...base, metaKey: true, shiftKey: true }, "MacIntel")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcut({ ...base, metaKey: true, altKey: true }, "MacIntel")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcut({ ...base, metaKey: true, ctrlKey: true }, "MacIntel")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcut({ ...base, key: "z", metaKey: true }, "MacIntel")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcut({ ...base, key: ",", metaKey: true }, "MacIntel")).toBe(
+      false,
+    );
+
+    expect(isFloatingBotCloseShortcut({ ...base, ctrlKey: true }, "Win32")).toBe(true);
+    expect(isFloatingBotCloseShortcut({ ...base, key: "Process", ctrlKey: true }, "Win32")).toBe(
+      true,
+    );
+    expect(isFloatingBotCloseShortcut({ ...base, key: "ㅈ", ctrlKey: true }, "Win32")).toBe(true);
+    expect(isFloatingBotCloseShortcut({ ...base, metaKey: true }, "Win32")).toBe(false);
+    expect(
+      isFloatingBotCloseShortcut(
+        { ...base, key: "ę", ctrlKey: true, getModifierState: () => true },
+        "Win32",
+      ),
+    ).toBe(false);
+    expect(isFloatingBotCloseShortcut({ ...base, ctrlKey: true }, "Linux x86_64")).toBe(true);
   });
 });

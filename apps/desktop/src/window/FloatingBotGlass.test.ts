@@ -35,6 +35,7 @@ import {
   floatingBotThrowBoxAt,
   isCursorOnScreenEdge,
   isFloatingBotBoxVisibleOnDisplays,
+  isFloatingBotCloseShortcutInput,
   isPointInsideFloatingBotFrame,
   parseFloatingBotGlassFrame,
   planFloatingBotThrow,
@@ -1272,5 +1273,46 @@ describe("FloatingBotGlass", () => {
     });
     expect(win.events).toEqual(["top:true:floating", "show", "moveTop", "focus"]);
     expect(activated).toEqual([win.handle]);
+  });
+
+  it("matches Cmd+W on macOS and Ctrl+W on Windows/Linux for floating bot input", () => {
+    const base = { key: "w", code: "KeyW", meta: false, control: false, alt: false, shift: false };
+    expect(isFloatingBotCloseShortcutInput({ ...base, meta: true }, "darwin")).toBe(true);
+    expect(isFloatingBotCloseShortcutInput({ ...base, key: "W", meta: true }, "darwin")).toBe(true);
+    expect(isFloatingBotCloseShortcutInput({ ...base, key: "ㅈ", meta: true }, "darwin")).toBe(
+      true,
+    );
+    expect(
+      isFloatingBotCloseShortcutInput({ ...base, key: "w", code: "KeyZ", meta: true }, "darwin"),
+    ).toBe(true);
+    expect(
+      isFloatingBotCloseShortcutInput({ ...base, key: "w", code: "Comma", meta: true }, "darwin"),
+    ).toBe(true);
+    expect(isFloatingBotCloseShortcutInput({ ...base, control: true }, "darwin")).toBe(false);
+    expect(isFloatingBotCloseShortcutInput({ ...base, meta: true, shift: true }, "darwin")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcutInput({ ...base, meta: true, alt: true }, "darwin")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcutInput({ ...base, meta: true, control: true }, "darwin")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcutInput({ ...base, key: "z", meta: true }, "darwin")).toBe(
+      false,
+    );
+    expect(isFloatingBotCloseShortcutInput({ ...base, key: ",", meta: true }, "darwin")).toBe(
+      false,
+    );
+
+    expect(isFloatingBotCloseShortcutInput({ ...base, control: true }, "win32")).toBe(true);
+    expect(
+      isFloatingBotCloseShortcutInput({ ...base, key: "Process", control: true }, "win32"),
+    ).toBe(true);
+    expect(isFloatingBotCloseShortcutInput({ ...base, key: "ㅈ", control: true }, "win32")).toBe(
+      true,
+    );
+    expect(isFloatingBotCloseShortcutInput({ ...base, meta: true }, "win32")).toBe(false);
+    expect(isFloatingBotCloseShortcutInput({ ...base, control: true }, "linux")).toBe(true);
   });
 });

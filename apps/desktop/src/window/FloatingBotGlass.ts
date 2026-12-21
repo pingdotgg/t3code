@@ -21,6 +21,30 @@ import {
 
 export const FLOATING_BOT_BOTTOM_MARGIN = 12;
 export const DEFAULT_FLOATING_BOT_ACCELERATOR = "Alt+`";
+
+interface FloatingBotKeyInput {
+  readonly key: string;
+  readonly code?: string;
+  readonly meta: boolean;
+  readonly control: boolean;
+  readonly alt: boolean;
+  readonly shift: boolean;
+}
+
+export function isFloatingBotCloseShortcutInput(
+  input: FloatingBotKeyInput,
+  platform: NodeJS.Platform,
+): boolean {
+  const isMac = platform === "darwin";
+  const hasModifier = isMac ? input.meta && !input.control : input.control && !input.meta;
+  if (!hasModifier || input.alt || input.shift) return false;
+  const typed = input.key.toLowerCase();
+  if (typed === "w") return true;
+  if (typed === "process") return input.code === "KeyW";
+  return (
+    /^[\p{L}\p{M}]+$/u.test(typed) && !/\p{Script=Latin}/u.test(typed) && input.code === "KeyW"
+  );
+}
 /** Feed room below which a downward height drag snaps to composer-only, and pull distance to leave it. */
 export const FLOATING_BOT_COLLAPSE_SNAP_MARGIN = 24;
 const FLOATING_BOT_COLLAPSE_HYSTERESIS = 12;

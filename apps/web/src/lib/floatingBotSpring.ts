@@ -8,7 +8,10 @@ import type {
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
 
+import { isMacPlatform } from "@t3tools/shared/keybindings";
+
 import { effectiveShortcutsForCommand } from "../keybindings";
+import { surfaceShortcutKey } from "./surfaceShortcutKey";
 
 const FLOATING_BOT_EXPANDED_CONTENT_HEIGHT = 572;
 const FLOATING_BOT_EXPANDED_EXTRA_HEIGHT = 236;
@@ -496,4 +499,22 @@ export function botToggleAcceleratorFromKeybindings(
     return keybindings.some((entry) => entry.command === "bot.toggle") ? null : "Alt+`";
   }
   return shortcutToElectronAccelerator(effective[0]!);
+}
+
+type FloatingBotCloseShortcutEvent = Pick<
+  KeyboardEvent,
+  "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
+> &
+  Partial<Pick<KeyboardEvent, "code" | "getModifierState">>;
+
+export function isFloatingBotCloseShortcut(
+  event: FloatingBotCloseShortcutEvent,
+  platform = typeof navigator === "undefined" ? "" : navigator.platform,
+): boolean {
+  const isMac = isMacPlatform(platform);
+  const hasModifier = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+  if (!hasModifier || event.altKey || event.shiftKey) return false;
+  if (event.getModifierState?.("AltGraph") && !/^[a-z0-9]$/i.test(event.key)) return false;
+  if (event.key === "Process") return event.code === "KeyW";
+  return surfaceShortcutKey(event) === "w";
 }

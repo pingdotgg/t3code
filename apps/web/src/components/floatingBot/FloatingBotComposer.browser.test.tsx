@@ -40,9 +40,17 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { useComposerDraftStore } from "~/composerDraftStore";
+import { useFloatingBotStore, type FloatingBotSurface } from "~/floatingBotStore";
 import { NO_FLOATING_BOT_FEED_FADE } from "~/lib/floatingBotSpring";
+import { isMacPlatform } from "~/lib/utils";
+import { botEnvironmentIdsAtom, botTargetAtom, botWorkspaceRootAtom } from "~/state/bot";
+import { botSync } from "~/state/botSync";
 import { useQuietThreadShell } from "~/state/entities";
-import { providersByEnvironmentIgnoringCheckedAtAtom, serverEnvironment } from "~/state/server";
+import {
+  primaryServerKeybindingsAtom,
+  providersByEnvironmentIgnoringCheckedAtAtom,
+  serverEnvironment,
+} from "~/state/server";
 import { environmentSession } from "~/state/session";
 import {
   environmentThreadDetails,
@@ -50,9 +58,10 @@ import {
   startComposerTurn,
 } from "~/state/threads";
 import type { ChatMessage } from "~/types";
-import { render } from "../../../test/render";
+import { render, stubGlobal } from "../../../test/render";
 import { BotCleanFeed } from "../chat/BotCleanFeed";
 import type { ComposerPromptEditorHandle } from "../ComposerPromptEditorTiptap";
+import { FloatingBotHost } from "../FloatingBotHost";
 import { FloatingBotComposer } from "./FloatingBotComposer";
 import { FloatingBotFeed } from "./FloatingBotFeed";
 import type { FloatingBotOptimisticMessage } from "./floatingBotTimeline";
@@ -1195,4 +1204,211 @@ it("keeps BotCleanFeed scroll position when sending or queueing while scrolled u
   } finally {
     await stack.disposeAsync();
   }
+});
+
+it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typing, using the X-button close path", async () => {
+  const idleRaw = makeRawBotShell({ status: "completed", activeRunId: null });
+  const shellAtom = Atom.make<EnvironmentThreadShell | null>(
+    presentThreadShell(ENVIRONMENT_ID, idleRaw),
+  );
+  const projectionAtom = Atom.make<EnvironmentThreadStructure | null>(
+    makeBotProjection({ rawShell: idleRaw, runStatus: "completed" }),
+  );
+  const visibleItemsAtom = Atom.make<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>(
+    makeBotConversationItems(BOT_THREAD_REF, 1),
+  );
+  const historyAtom = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META);
+  const nullSyncStatusAtom = Atom.make(null);
+
+  const hideFloatingBot = vi.fn(() => Promise.resolve());
+  const setFloatingBotFrame = vi.fn();
+  const setFloatingBotIgnoreMouseEvents = vi.fn();
+
+  await using stack = new AsyncDisposableStack();
+  stack.use(
+    stubGlobal("desktopBridge", {
+      getClientSettings: () => Promise.resolve(null),
+      getSystemLocale: () => "en-US",
+      getLocalEnvironmentEnabled: () => false,
+      getLocalEnvironmentBootstraps: () => [],
+      hideFloatingBot,
+      setFloatingBotFrame,
+      setFloatingBotIgnoreMouseEvents,
+    }),
+  );
+  stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
+      .mockReturnValue(visibleItemsAtom),
+  );
+  stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
+  stack.use(
+    vi
+      .spyOn(environmentSession, "sessionStateAtom")
+      .mockReturnValue(
+        AUTHENTICATED_SESSION_ATOM as ReturnType<typeof environmentSession.sessionStateAtom>,
+      ),
+  );
+  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
+  stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
+  stack.use(vi.spyOn(botSync, "statusValueAtom").mockReturnValue(nullSyncStatusAtom as never));
+
+  const registry = AtomRegistry.make({
+    initialValues: [
+      Atom.initialValue(providersByEnvironmentIgnoringCheckedAtAtom, new Map()),
+      Atom.initialValue(primaryServerKeybindingsAtom, []),
+      Atom.initialValue(botTargetAtom, {
+        environmentId: ENVIRONMENT_ID,
+        threadId: BOT_THREAD_ID,
+      }),
+      Atom.initialValue(botEnvironmentIdsAtom, [ENVIRONMENT_ID]),
+      Atom.initialValue(botWorkspaceRootAtom(ENVIRONMENT_ID), "/bot"),
+    ],
+  });
+  registry.mount(providersByEnvironmentIgnoringCheckedAtAtom);
+  registry.mount(primaryServerKeybindingsAtom);
+  registry.mount(botTargetAtom);
+  registry.mount(botEnvironmentIdsAtom);
+  registry.mount(botWorkspaceRootAtom(ENVIRONMENT_ID));
+  stack.defer(() => registry.dispose());
+
+  const iframe = document.createElement("iframe");
+  iframe.setAttribute("data-testid", "floating-bot-frame");
+  iframe.style.width = "480px";
+  iframe.style.height = "400px";
+  document.body.append(iframe);
+  stack.defer(() => iframe.remove());
+  const childWindow = iframe.contentWindow;
+  if (childWindow === null) throw new Error("Expected iframe contentWindow for floating bot test");
+  Object.defineProperties(childWindow.document, {
+    createElement: { value: document.createElement.bind(document) },
+    createElementNS: { value: document.createElementNS.bind(document) },
+    createTextNode: { value: document.createTextNode.bind(document) },
+    createComment: { value: document.createComment.bind(document) },
+    createDocumentFragment: { value: document.createDocumentFragment.bind(document) },
+  });
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;inset:0;width:480px;height:400px;overflow:hidden;";
+  const root = document.createElement("div");
+  root.style.cssText = "position:relative;width:100%;height:100%;";
+  const popups = document.createElement("div");
+  box.append(root, popups);
+  childWindow.document.body.append(box);
+  const surface: FloatingBotSurface = {
+    name: "t3-floating-bot:test",
+    window: childWindow,
+    box,
+    root,
+    popups,
+    stopMirroringStyles: () => {},
+  };
+
+  stack.defer(() => {
+    useFloatingBotStore.setState({
+      open: false,
+      mounted: false,
+      surface: null,
+      expanded: false,
+      composerOnly: false,
+      workOpen: false,
+      workAutoWidened: false,
+      workAutoHeightened: false,
+      stash: null,
+    });
+    useComposerDraftStore.getState().clearComposerContent(BOT_THREAD_REF);
+  });
+
+  useComposerDraftStore.getState().clearComposerContent(BOT_THREAD_REF);
+  useFloatingBotStore.setState({
+    open: true,
+    mounted: true,
+    expanded: true,
+    composerOnly: false,
+    workOpen: false,
+    workAutoWidened: false,
+    workAutoHeightened: false,
+    surface,
+    stash: null,
+  });
+
+  await using _screen = await render(
+    <RegistryContext value={registry}>
+      <FloatingBotHost />
+    </RegistryContext>,
+    { router: "/" },
+  );
+
+  const editor = await vi.waitFor(() => {
+    const node = childWindow.document.querySelector<HTMLElement>(
+      '[role="textbox"][contenteditable="true"]',
+    );
+    expect(node).not.toBeNull();
+    return node!;
+  });
+  const frameEditor = page
+    .frameLocator(page.getByTestId("floating-bot-frame"))
+    .getByRole("textbox", { name: "Message Bot" });
+  await frameEditor.click();
+  await userEvent.type(frameEditor, "draft before close");
+  await vi.waitFor(() => {
+    expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt).toBe(
+      "draft before close",
+    );
+  });
+
+  const isMac = isMacPlatform(childWindow.navigator.platform);
+  const closeMod = isMac ? { metaKey: true, ctrlKey: false } : { metaKey: false, ctrlKey: true };
+  const wrongMod = isMac ? { metaKey: false, ctrlKey: true } : { metaKey: true, ctrlKey: false };
+
+  // Main window Cmd/Ctrl+W must stay untouched while the floating bot is open.
+  const mainWindowEvent = new KeyboardEvent("keydown", {
+    key: "w",
+    code: "KeyW",
+    ...closeMod,
+    bubbles: true,
+    cancelable: true,
+  });
+  window.dispatchEvent(mainWindowEvent);
+  expect(mainWindowEvent.defaultPrevented).toBe(false);
+  expect(useFloatingBotStore.getState().open).toBe(true);
+  expect(hideFloatingBot).not.toHaveBeenCalled();
+
+  const ChildKeyboardEvent = (childWindow as Window & typeof globalThis).KeyboardEvent;
+
+  // Wrong-platform modifier inside the floating bot composer must not close it.
+  const wrongModEvent = new ChildKeyboardEvent("keydown", {
+    key: "w",
+    code: "KeyW",
+    ...wrongMod,
+    bubbles: true,
+    cancelable: true,
+  });
+  editor.dispatchEvent(wrongModEvent);
+  expect(wrongModEvent.defaultPrevented).toBe(false);
+  expect(useFloatingBotStore.getState().open).toBe(true);
+
+  // Cmd+W (macOS) / Ctrl+W (Windows/Linux) while typing in the composer closes via the X-button path.
+  const closeEvent = new ChildKeyboardEvent("keydown", {
+    key: "w",
+    code: "KeyW",
+    ...closeMod,
+    bubbles: true,
+    cancelable: true,
+  });
+  editor.dispatchEvent(closeEvent);
+  expect(closeEvent.defaultPrevented).toBe(true);
+  expect(useFloatingBotStore.getState().open).toBe(false);
+
+  // Close spring settles to hideFloatingBot + markFloatingBotClosed while preserving draft & expanded state.
+  await vi.waitFor(() => {
+    expect(hideFloatingBot).toHaveBeenCalled();
+    expect(useFloatingBotStore.getState().mounted).toBe(false);
+  });
+  expect(useComposerDraftStore.getState().getComposerDraft(BOT_THREAD_REF)?.prompt).toBe(
+    "draft before close",
+  );
+  expect(useFloatingBotStore.getState().expanded).toBe(true);
 });
