@@ -41,7 +41,7 @@ node computer-use/run.ts --vm lume@<vm-ip> --out runs/vm-opus
 The Linux desktop is a Podman container: Xfce on Xvfb (X11), AT-SPI, and T3 Code's driver started the way T3 Code starts it on X11. Its tasks are in `tasks-linux.ndjson`, and `app` is the window's `WM_CLASS` class, which focus steals are counted by. Run the runner on the Linux host, where the agent's shell and Claude Code or Codex also run:
 
 ```sh
-evals/computer-use/linux/setup.sh 0.81.1        # CUA_DRIVER_VERSION; rerun for a fresh desktop
+evals/computer-use/linux/setup.sh 0.83.0        # CUA_DRIVER_VERSION; rerun for a fresh desktop
 node computer-use/run.ts --vm bench@127.0.0.1 --ssh-port 2222 --out runs/linux-opus
 node computer-use/run.ts --vm bench@127.0.0.1 --ssh-port 2222 --provider codex --model gpt-6.1-sol --out runs/linux-sol
 ```

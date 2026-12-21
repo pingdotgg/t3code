@@ -2,33 +2,33 @@
  * The Cua Driver release T3 bundles and downloads. The catalog's SDK may trail it; it checks only
  * contract and protocol versions. To bump, copy each size and SHA-256 from the release assets.
  */
-export const CUA_DRIVER_VERSION = "0.81.1";
+export const CUA_DRIVER_VERSION = "0.83.0";
 
 const ARCHIVES = {
   "darwin-universal": {
     archiveName: `cua-driver-rs-${CUA_DRIVER_VERSION}-darwin-universal-binary.tar.gz`,
-    bytes: 47_282_311,
-    sha256: "34c931d2bc803cdc64ecc989844c1ee2775ab1591d4636aa69697b39211ffe67",
+    bytes: 46_537_810,
+    sha256: "c283fa34956c05830c54c78def1abdd1b6404e12ee0c4838762c8c68a061d4a3",
   },
   "linux-x64": {
     archiveName: `cua-driver-rs-${CUA_DRIVER_VERSION}-linux-x86_64-binary.tar.gz`,
-    bytes: 32_202_968,
-    sha256: "8df5b60b3f552e0f9800d606a029deb08e33cd2ac6d5e05b39f6cc791fd38707",
+    bytes: 31_387_249,
+    sha256: "feb2b9728dd709ddc190676330c0b60354710c6ef3d36ccd3519e0da97c743c5",
   },
   "linux-arm64": {
     archiveName: `cua-driver-rs-${CUA_DRIVER_VERSION}-linux-arm64-binary.tar.gz`,
-    bytes: 30_037_535,
-    sha256: "b0b95ecdee17120b6446a167ac2c54f236549cc8b799bb617f5e7ab545b1a039",
+    bytes: 29_398_208,
+    sha256: "bed49cc036aaa04090aafcd6502ea4b0cc89799275a046057e71fd4b9afe5a81",
   },
   "win32-x64": {
     archiveName: `cua-driver-rs-${CUA_DRIVER_VERSION}-windows-x86_64-binary.zip`,
-    bytes: 34_385_760,
-    sha256: "32e385fdd8c4ec0af95bb87bf5f1a4552f5d0d98214fb6f6663124b466641471",
+    bytes: 33_696_281,
+    sha256: "d532b60ee04f5186f585d4875b86ab079e0f07d291055d3c7530e7176300fa57",
   },
   "win32-arm64": {
     archiveName: `cua-driver-rs-${CUA_DRIVER_VERSION}-windows-arm64-binary.zip`,
-    bytes: 32_096_958,
-    sha256: "9bcce0b0d2c47970b09934621e175b5301c7f159be47d26074f6957a4d77031e",
+    bytes: 31_414_481,
+    sha256: "fe8105180f4c14ac63455d73a7487a15348449af6d61b88c6f0e56b05d9c28b4",
   },
 } as const;
 
