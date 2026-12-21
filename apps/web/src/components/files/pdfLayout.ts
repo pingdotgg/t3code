@@ -182,29 +182,23 @@ function foldPdfFindGroup(parts: readonly { text: string; run: number }[]) {
         sources.set(unit, source);
       }
   const unfolded = foldPdfFindCharacters(parts.map((part) => part.text).join(""), false);
-  const units = Array.from(unfolded, (char) => {
-    const runs: number[] = [];
-    for (const unit of char.normalize("NFD")) {
-      const source = sources.get(unit);
-      const run = source?.runs[source.next++];
-      if (run !== undefined && !runs.includes(run)) runs.push(run);
-    }
-    return Array.from(char.normalize("NFD"), (unit) => ({ unit, runs }));
-  }).flat();
-  // The Turkish dot is dropped only after tracing, so its runs go to its i and stay highlighted.
-  for (let index = units.length - 1; index > 0; index--) {
-    if (units[index]!.unit !== "\u0307" || units[index - 1]!.unit !== "i") continue;
-    const runs = new Set([...units[index - 1]!.runs, ...units[index]!.runs]);
-    units.splice(index - 1, 2, { unit: "i", runs: [...runs] });
-  }
+  // The Turkish dot is dropped only after tracing, so an i that loses it also claims its run.
+  const unfoldedChars = Array.from(unfolded);
+  const dottedI: boolean[] = [];
+  unfoldedChars.forEach((char, index) => {
+    for (const unit of char.normalize("NFD"))
+      if (unit === "i") dottedI.push(char === "i" && unfoldedChars[index + 1] === "\u0307");
+  });
+  let nextI = 0;
   const folded = unfolded.replace(/i\u0307/g, "i").normalize("NFC");
   return Array.from(folded, (char) => {
     const runs: number[] = [];
-    for (const unit of char.normalize("NFD")) {
-      const hit = units.findIndex((entry) => entry.unit === unit);
-      if (hit === -1) continue;
-      for (const run of units.splice(hit, 1)[0]!.runs) if (!runs.includes(run)) runs.push(run);
-    }
+    for (const unit of char.normalize("NFD"))
+      for (const claimed of unit === "i" && dottedI[nextI++] ? ["i", "\u0307"] : [unit]) {
+        const source = sources.get(claimed);
+        const run = source?.runs[source.next++];
+        if (run !== undefined && !runs.includes(run)) runs.push(run);
+      }
     return { char, runs: runs.length > 0 ? runs : [parts[0]!.run] };
   });
 }
