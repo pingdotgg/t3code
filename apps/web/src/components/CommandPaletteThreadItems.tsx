@@ -255,10 +255,7 @@ export function useCommandPaletteThreadItems(input: {
   const [shownOrder, setShownOrder] = useState<ShownOrder | null>(null);
   // Reads the query when picked, so the rows need not be rebuilt on every keystroke.
   const runThread = useStableCallback(
-    async (
-      thread: SidebarThreadSummary,
-      target: ScopedThreadRef = scopeThreadRef(thread.environmentId, thread.id),
-    ) => {
+    async (thread: SidebarThreadSummary, target?: ScopedThreadRef) => {
       // A pick sends its open with the query, always, so the server records
       // it; the thread view then skips its own open. The open thread is no pick.
       const isOpen =
@@ -287,7 +284,7 @@ export function useCommandPaletteThreadItems(input: {
       }
       await navigate({
         to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(target),
+        params: buildThreadRouteParams(target ?? scopeThreadRef(thread.environmentId, thread.id)),
       });
     },
   );
