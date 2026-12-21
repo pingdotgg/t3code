@@ -387,7 +387,7 @@ function findMatchingCheckpoint(text: string): number {
  * Cuts Markdown at blank lines that close every open block, preserving a stable `finished` prefix
  * array across streaming chunks until the next block closes.
  */
-export function splitMarkdownStreamBlocks(text: string): MarkdownStreamBlocks | null {
+function splitMarkdownStreamBlocks(text: string): MarkdownStreamBlocks | null {
   const matchIndex = findMatchingCheckpoint(text);
   const matched = matchIndex === -1 ? null : streamCheckpoints[matchIndex]!;
   const result = scanMarkdownBlocks(text, matched);

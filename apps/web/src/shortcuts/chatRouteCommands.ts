@@ -11,6 +11,7 @@ import { dispatchPreviewAction, type PreviewAction } from "../components/preview
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import {
   readSidebarPreferences,
+  resolveActiveExcludedEnvironmentIds,
   resolveSidebarEnvironmentId,
 } from "../components/sidebar/sidebarPreferences";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
@@ -223,7 +224,12 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         }
         const { sidebarExcludedEnvironmentIds, sidebarProjectScopeKeys } =
           useUiStateStore.getState();
-        const excludedEnvironmentIds = new Set(sidebarExcludedEnvironmentIds);
+        const excludedEnvironmentIds = resolveActiveExcludedEnvironmentIds(
+          sidebarExcludedEnvironmentIds,
+          appAtomRegistry
+            .get(environmentSummaries.identitiesAtom)
+            .map((environment) => environment.environmentId),
+        );
         const groups = readProjectGroups(null, excludedEnvironmentIds);
         const settings = getClientSettings();
         const scopeKeys = resolveSidebarProjectScopeKeys({

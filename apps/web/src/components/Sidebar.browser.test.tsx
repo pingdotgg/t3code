@@ -739,6 +739,55 @@ it("offers a way back when the environment filter hides every thread", async () 
   );
 });
 
+it("ignores removed environments in the persisted exclusion filter", async () => {
+  using stack = new DisposableStack();
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  stack.defer(() => style.remove());
+  const ui = useUiStateStore.getState();
+  stack.defer(() => useUiStateStore.setState(ui, true));
+  const local = project("web");
+  const remote = { ...project("api"), environmentId: EnvironmentId.make("remote") };
+  const removed = EnvironmentId.make("removed");
+  useUiStateStore.setState({
+    sidebarProjectScopeKeys: [],
+    sidebarExcludedEnvironmentIds: [removed],
+  });
+  vi.mocked(useEnvironmentIdentities).mockReturnValue([
+    { environmentId: local.environmentId, label: "Laptop" },
+    { environmentId: remote.environmentId, label: "Studio" },
+  ]);
+  vi.mocked(useProjects).mockReturnValue([local, remote]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    threadShell(local.id, 0),
+    { ...threadShell(remote.id, 1), environmentId: remote.environmentId },
+  ]);
+  stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  stack.defer(() => vi.mocked(useProjects).mockRestore());
+  stack.defer(() => vi.mocked(useQuietThreadShells).mockRestore());
+
+  await using screen = await render(
+    <SidebarProvider>
+      <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+    </SidebarProvider>,
+  );
+  await expect.element(screen.getByText("Thread 0").first()).toBeInTheDocument();
+  await expect.element(screen.getByText("Thread 1").first()).toBeInTheDocument();
+  await expect
+    .element(screen.getByText("No threads in the selected environments"))
+    .not.toBeInTheDocument();
+  // No ghost filter indicator dot on the project scope trigger.
+  const projectScopeTrigger = screen.getByRole("combobox", { name: "All projects", exact: true });
+  await expect.element(projectScopeTrigger).toBeInTheDocument();
+  expect(projectScopeTrigger.element().querySelector(".bg-warning")).toBeNull();
+  // Toggling a live environment strips the stale removed id instead of persisting it again.
+  await projectScopeTrigger.click();
+  await page.getByRole("button", { name: "All environments" }).click();
+  await page.getByRole("checkbox", { name: "Studio" }).click();
+  expect(useUiStateStore.getState().sidebarExcludedEnvironmentIds).toEqual([remote.environmentId]);
+});
+
 describe("sidebar render isolation", () => {
   it("reuses the sorted Settled shelf while only an active thread changes", async () => {
     const activeProject = project("active");

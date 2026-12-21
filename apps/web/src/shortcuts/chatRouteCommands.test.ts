@@ -156,6 +156,15 @@ describe("new thread commands", () => {
     expect(handleNewThread).toHaveBeenCalledWith({ environmentId: "local", projectId: "idle" });
 
     const remote = { ...project("remote"), environmentId: EnvironmentId.make("studio") };
+    const get = appAtomRegistry.get.bind(appAtomRegistry);
+    using _catalog = vi.spyOn(appAtomRegistry, "get").mockImplementation((atom) =>
+      atom === environmentSummaries.identitiesAtom
+        ? ([
+            { environmentId: EnvironmentId.make("local"), label: "Local" },
+            { environmentId: EnvironmentId.make("studio"), label: "Studio" },
+          ] as never)
+        : get(atom),
+    );
     _projects.mockReturnValue([project("idle"), remote]);
     useUiStateStore.setState({
       sidebarProjectScopeKeys: [],
@@ -166,5 +175,22 @@ describe("new thread commands", () => {
       environmentId: "studio",
       projectId: "remote",
     });
+
+    // A removed environment left in sidebarExcludedEnvironmentIds must not act as an active filter.
+    openPicker.mockClear();
+    handleNewThread.mockClear();
+    _catalog.mockImplementation((atom) =>
+      atom === environmentSummaries.identitiesAtom
+        ? ([{ environmentId: EnvironmentId.make("local"), label: "Local" }] as never)
+        : get(atom),
+    );
+    _projects.mockReturnValue([project("active"), project("idle")]);
+    useUiStateStore.setState({
+      sidebarProjectScopeKeys: [],
+      sidebarExcludedEnvironmentIds: [EnvironmentId.make("removed")],
+    });
+    start();
+    expect(handleNewThread).not.toHaveBeenCalled();
+    expect(openPicker).toHaveBeenCalledWith({ open: "new-thread-in" });
   });
 });

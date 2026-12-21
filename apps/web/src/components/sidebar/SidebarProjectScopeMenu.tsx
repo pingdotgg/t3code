@@ -5,7 +5,7 @@ import type {
   EnvironmentMachineKind,
   ResolvedKeybindingsConfig,
 } from "@t3tools/contracts";
-import { part, plural, useGT } from "gt-react";
+import { useGT } from "gt-react";
 import { CheckIcon, FolderIcon, SettingsIcon } from "lucide-react";
 import {
   type KeyboardEvent as ReactKeyboardEvent,
@@ -42,7 +42,7 @@ import {
   ComboboxTrigger,
 } from "../ui/combobox";
 import { TooltipScrollDismissArea } from "../ui/tooltip";
-import { SidebarEnvironmentFilter } from "./SidebarEnvironmentFilter";
+import { SidebarEnvironmentFilter, useEnvironmentFilterLabel } from "./SidebarEnvironmentFilter";
 import { SidebarScopeTrigger } from "./SidebarChrome";
 
 const ALL_PROJECTS_SCOPE_VALUE = "all";
@@ -114,24 +114,12 @@ export function SidebarProjectScopeMenu({
   const t = useUiTranslation();
   const gt = useGT();
   const privacyModeEnabled = usePrivacyModeEnabled();
-  const selected = environments.filter(
-    (environment) => !excludedEnvironmentIds.has(environment.environmentId),
-  );
-  const filtered = selected.length < environments.length;
+  const {
+    selected,
+    filtered,
+    label: environmentLabel,
+  } = useEnvironmentFilterLabel(environments, excludedEnvironmentIds);
   const showEnvironmentFilter = environments.length > 1 || filtered;
-  const environmentLabel = !filtered
-    ? gt`All environments`
-    : selected.length === 0
-      ? gt`No environments`
-      : selected.length === 1
-        ? selected[0]!.label
-        : gt`${plural(
-            { count: selected.length },
-            {
-              one: part`${{ count: selected.length }} environments`,
-              other: part`${{ count: selected.length }} environments`,
-            },
-          )}`;
   const [menuState, dispatchMenu] = useReducer(reduceSidebarProjectScopeMenuState, {
     open: false,
     query: "",

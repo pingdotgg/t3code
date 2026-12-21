@@ -14228,7 +14228,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         // One walk of the active index builds each live-work list once.
         assert.lengthOf(
           plan.filter((detail) =>
-            detail.includes("USING INDEX orchestration_v2_projection_runs_delegated_delivery_idx"),
+            /USING (COVERING )?INDEX orchestration_v2_projection_runs_delegated_delivery_idx/.test(
+              detail,
+            ),
           ),
           1,
           `Expected one delegated delivery list in awareness catch-up query, got: ${plan.join(" | ")}`,
@@ -14606,7 +14608,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         )).map((row) => row.detail);
         assert.isTrue(
           providerThreadPlan.some((detail) =>
-            /USING INDEX orchestration_v2_projection_provider_threads_pending_tasks_idx \(thread_id=\?\)/.test(
+            /USING (COVERING )?INDEX orchestration_v2_projection_provider_threads_pending_tasks_idx \(thread_id=\?\)/.test(
               detail,
             ),
           ),
@@ -18020,9 +18022,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           .map((row) => row.detail)
           .join("\n");
         assert.include(revisionPlan, "SEARCH wcr USING PRIMARY KEY");
-        assert.include(
+        assert.match(
           revisionPlan,
-          "SEARCH t USING INDEX orchestration_v2_projection_threads_workspace_id_idx",
+          /SEARCH t USING (COVERING )?INDEX orchestration_v2_projection_threads_workspace_id_idx/,
         );
         assert.notInclude(revisionPlan, "SCAN wcr");
         assert.notInclude(revisionPlan, "SCAN t");
@@ -18167,9 +18169,9 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         const plan = (yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${query}`))
           .map((row) => row.detail)
           .join("\n");
-        assert.include(
+        assert.match(
           plan,
-          "SCAN t USING INDEX orchestration_v2_projection_threads_active_shell_idx",
+          /SCAN t USING (COVERING )?INDEX orchestration_v2_projection_threads_active_shell_idx/,
         );
         assert.include(plan, "orchestration_v2_projection_threads_pull_request_watch_idx");
       }),

@@ -336,6 +336,7 @@ import {
   getPendingKeys,
   hasPendingKeys,
   isPendingKey,
+  usePastedSecretSaveQueue,
   usePendingKeys,
 } from "./pendingKeys";
 import { PastedSecretChips } from "./PastedSecretChips";
@@ -1144,8 +1145,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     reportFailure: false,
     reportDefect: false,
   });
-  const [savingKeys, setSavingKeys] = useState(false);
-  const savingRef = useRef(false);
   const attachmentBlockReason =
     (keys.length
       ? duplicateNames
@@ -4144,31 +4143,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       toastManager.add({ type: "error", title: gt`Could not secure all keys. Try again.` });
     }
   };
-  // A key added while another save runs is saved right after it instead of being left pending.
-  const queuedSave = useRef<{ readonly insertAt?: Parameters<typeof saveKeys>[1] } | null>(null);
-  const secureKeys = function secure(
-    pending: typeof keys = keys,
-    insertAt?: Parameters<typeof saveKeys>[1],
-  ) {
-    if (!canStorePastedSecrets || duplicateNames) return;
-    if (savingRef.current) {
-      queuedSave.current = insertAt === undefined ? {} : { insertAt };
-      return;
-    }
-    savingRef.current = true;
-    setSavingKeys(true);
-    const draftKey = attachmentTargetKey;
-    pendingDraftWork.begin(draftKey);
-    void saveKeys(pending, insertAt).finally(() => {
-      pendingDraftWork.end(draftKey);
-      savingRef.current = false;
-      setSavingKeys(false);
-      const queued = queuedSave.current;
-      queuedSave.current = null;
-      if (queued !== null) secure(getPendingKeys(draftKey), queued.insertAt);
-    });
-  };
-  const secureKeysStable = useStableCallback(secureKeys);
+  const { savingKeys, secureKeys, secureKeysStable } = usePastedSecretSaveQueue({
+    targetKey: attachmentTargetKey,
+    canSave: canStorePastedSecrets && !duplicateNames,
+    isMountedRef: composerMountedRef,
+    targetKeyRef: attachmentTargetKeyRef,
+    onBegin: pendingDraftWork.begin,
+    onEnd: pendingDraftWork.end,
+    runSave: saveKeys,
+  });
   const openAddSecret = useStableCallback(() =>
     startAddingSecret(readLiveComposerSelection().start),
   );

@@ -1,10 +1,35 @@
 import type { EnvironmentId, EnvironmentMachineKind } from "@t3tools/contracts";
-import { useGT } from "gt-react";
+import { part, plural, useGT } from "gt-react";
 import { ChevronDownIcon, ChevronUpIcon, ServerIcon } from "lucide-react";
 import { useId, useState } from "react";
 
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { Checkbox } from "../ui/checkbox";
+
+export function useEnvironmentFilterLabel(
+  environments: readonly { readonly environmentId: EnvironmentId; readonly label: string }[],
+  excludedEnvironmentIds: ReadonlySet<EnvironmentId>,
+) {
+  const gt = useGT();
+  const selected = environments.filter(
+    (environment) => !excludedEnvironmentIds.has(environment.environmentId),
+  );
+  const filtered = selected.length < environments.length;
+  const label = !filtered
+    ? gt`All environments`
+    : selected.length === 0
+      ? gt`No environments`
+      : selected.length === 1
+        ? selected[0]!.label
+        : gt`${plural(
+            { count: selected.length },
+            {
+              one: part`${{ count: selected.length }} environments`,
+              other: part`${{ count: selected.length }} environments`,
+            },
+          )}`;
+  return { selected, filtered, label };
+}
 
 export function SidebarEnvironmentFilter(props: {
   readonly label: string;
@@ -55,10 +80,7 @@ export function SidebarEnvironmentFilter(props: {
                 props.onChange(
                   checked
                     ? new Set()
-                    : new Set([
-                        ...props.excludedEnvironmentIds,
-                        ...props.environments.map((environment) => environment.environmentId),
-                      ]),
+                    : new Set(props.environments.map((environment) => environment.environmentId)),
                 )
               }
             />
@@ -72,7 +94,10 @@ export function SidebarEnvironmentFilter(props: {
               <Checkbox
                 checked={!props.excludedEnvironmentIds.has(environment.environmentId)}
                 onCheckedChange={(checked) => {
-                  const next = new Set(props.excludedEnvironmentIds);
+                  const liveIds = new Set(props.environments.map((item) => item.environmentId));
+                  const next = new Set(
+                    [...props.excludedEnvironmentIds].filter((id) => liveIds.has(id)),
+                  );
                   if (checked) next.delete(environment.environmentId);
                   else next.add(environment.environmentId);
                   props.onChange(next);

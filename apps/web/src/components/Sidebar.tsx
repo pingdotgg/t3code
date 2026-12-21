@@ -308,7 +308,11 @@ import {
 import { restoreFocusOnThreadReenter } from "../lib/terminalFocus";
 import { SidebarThreadHeader } from "./sidebar/SidebarThreadHeader";
 import { useSidebarArchivedThreads } from "./sidebar/SidebarArchivedThreads";
-import { resolveSidebarEnvironmentId, useSidebarPreferences } from "./sidebar/sidebarPreferences";
+import {
+  resolveActiveExcludedEnvironmentIds,
+  resolveSidebarEnvironmentId,
+  useSidebarPreferences,
+} from "./sidebar/sidebarPreferences";
 import {
   composerDraftHasUserContent,
   DraftId,
@@ -1069,8 +1073,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const messages = useMessages();
   const [sidebarPreferences, setSidebarPreferences] = useSidebarPreferences();
   const excludedIds = useUiStateStore((store) => store.sidebarExcludedEnvironmentIds);
-  const excludedEnvironmentIds = new Set(excludedIds);
   const environments = useEnvironmentIdentities();
+  const excludedEnvironmentIds = resolveActiveExcludedEnvironmentIds(
+    excludedIds,
+    environments.map((environment) => environment.environmentId),
+  );
   const environmentFilterId = resolveSidebarEnvironmentId(
     sidebarPreferences.environmentId,
     environments,
@@ -1396,7 +1403,11 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   const projectScopeKeys = revealWidensScope
     ? []
     : chosenProjectGroups.map((project) => project.projectKey);
-  const projectScopeKey = JSON.stringify([environmentFilterId, projectScopeKeys, excludedIds]);
+  const projectScopeKey = JSON.stringify([
+    environmentFilterId,
+    projectScopeKeys,
+    [...excludedEnvironmentIds],
+  ]);
   const changeEnvironmentFilter = useStableCallback((next: ReadonlySet<EnvironmentId>) => {
     const keys = filterSidebarProjectScopeKeysByEnvironment({
       groups: projectGroups,
@@ -3998,8 +4009,14 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
           <SidebarEnvironmentPicker
             environments={environments}
             selectedId={environmentFilterId}
+            excludedEnvironmentIds={excludedEnvironmentIds}
             onSelect={(environmentId) => {
-              if (environmentId === environmentFilterId && excludedIds.length === 0) return;
+              if (
+                environmentId === environmentFilterId &&
+                excludedEnvironmentIds.size === 0 &&
+                excludedIds.length === 0
+              )
+                return;
               suppressSidebarRouteScopeWiden(routeReveal);
               clearSelection();
               setSidebarPreferences(({ environmentId: _old, ...preferences }) => ({

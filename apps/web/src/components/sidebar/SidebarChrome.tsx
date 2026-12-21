@@ -76,6 +76,7 @@ import {
   useSidebarMobile,
 } from "../ui/sidebar";
 import { readPullRequestListPreferences } from "../pullRequest/pullRequestListPreferences";
+import { useEnvironmentFilterLabel } from "./SidebarEnvironmentFilter";
 import { SidebarHostPressureWarning } from "./SidebarHostPressureWarning";
 import { SidebarProviderUpdatePill } from "./SidebarProviderUpdatePill";
 import { SidebarThreadUndoNotice } from "./SidebarThreadUndoNotice";
@@ -146,14 +147,18 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   );
 });
 
+const EMPTY_EXCLUDED_ENVIRONMENT_IDS: ReadonlySet<EnvironmentId> = new Set();
+
 export function SidebarEnvironmentPicker({
   environments,
   selectedId,
+  excludedEnvironmentIds,
   onSelect,
   onBackdrop,
 }: {
   environments: readonly { environmentId: EnvironmentId; label: string }[];
   selectedId: EnvironmentId | null;
+  excludedEnvironmentIds?: ReadonlySet<EnvironmentId>;
   onSelect: (id: EnvironmentId | null) => void;
   onBackdrop?: boolean;
 }) {
@@ -168,7 +173,14 @@ export function SidebarEnvironmentPicker({
   const selectedEnvironment = environments.find(
     (environment) => environment.environmentId === selectedId,
   );
-  const label = selectedEnvironment?.label ?? all;
+  const multiFilter = useEnvironmentFilterLabel(
+    environments,
+    excludedEnvironmentIds ?? EMPTY_EXCLUDED_ENVIRONMENT_IDS,
+  );
+  const hasMultiFilter = selectedId === null && multiFilter.filtered;
+  const label = selectedEnvironment?.label ?? (hasMultiFilter ? multiFilter.label : all);
+  const privacyScoped =
+    selectedEnvironment !== undefined || (hasMultiFilter && multiFilter.selected.length === 1);
   return (
     <Menu>
       <MenuTrigger
@@ -178,12 +190,12 @@ export function SidebarEnvironmentPicker({
             icon={<MonitorIcon />}
             onBackdrop={effectiveOnBackdrop}
           >
-            {selectedEnvironment ? <span data-privacy="project">{label}</span> : label}
+            {privacyScoped ? <span data-privacy="project">{label}</span> : label}
           </SidebarScopeTrigger>
         }
       />
       <MenuPopup align="end">
-        <MenuRadioGroup value={selectedId ?? ""}>
+        <MenuRadioGroup value={selectedId ?? (hasMultiFilter ? null : "")}>
           <MenuRadioItem value="" closeOnClick onClick={() => onSelect(null)}>
             {all}
           </MenuRadioItem>
