@@ -1779,12 +1779,9 @@ export const layer: Layer.Layer<
                   targetRun === undefined
                     ? projection.omittedCompletedRuns === true
                     : targetRun.providerThreadId === providerThread.id &&
-                      ((targetRun.status === "completed" &&
-                        !slashCommandMessageIds.has(targetRun.userMessageId)) ||
-                        (targetRun.status !== "rolled_back" &&
-                          targetRun.status !== "failed" &&
-                          targetRun.status !== "cancelled" &&
-                          deliveredRunIds().has(targetRun.id)));
+                      targetRun.status !== "rolled_back" &&
+                      !slashCommandMessageIds.has(targetRun.userMessageId) &&
+                      (targetRun.status === "completed" || deliveredRunIds().has(targetRun.id));
                 const preservedDelivery =
                   isSideChatHandoff(fullHandoff) &&
                   delivery !== undefined &&

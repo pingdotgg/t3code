@@ -599,11 +599,14 @@ export const layer: Layer.Layer<
               discarded.delivery?.runId !== undefined &&
               discarded.delivery.runId !== discarded.targetRunId &&
               !rolledBackRunIds.has(discarded.targetRunId) &&
-              afterRollbackNativeThreadId != null
+              afterRollbackNativeThreadId != null &&
+              session.providerSession.capabilities.checkpointing.providerCanRollbackConversation
             ) {
               const targetRun = yield* projections.getRun(input.threadId, discarded.targetRunId);
               const targetMessage =
-                targetRun?.status === "completed"
+                targetRun !== undefined &&
+                targetRun.providerThreadId === providerThread.id &&
+                targetRun.status !== "rolled_back"
                   ? yield* projections.getRunMessage(input.threadId, discarded.targetRunId)
                   : undefined;
               const targetDelivered =
@@ -616,12 +619,9 @@ export const layer: Layer.Layer<
               if (
                 targetRun !== undefined &&
                 targetRun.providerThreadId === providerThread.id &&
-                ((targetRun.status === "completed" &&
-                  (targetMessage === undefined || !isSlashCommandMessage(targetMessage))) ||
-                  (targetRun.status !== "rolled_back" &&
-                    targetRun.status !== "failed" &&
-                    targetRun.status !== "cancelled" &&
-                    targetDelivered))
+                targetRun.status !== "rolled_back" &&
+                (targetMessage === undefined || !isSlashCommandMessage(targetMessage)) &&
+                (targetRun.status === "completed" || targetDelivered)
               ) {
                 preservedDelivery = {
                   delivery: {
