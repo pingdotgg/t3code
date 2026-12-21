@@ -17,11 +17,13 @@ import { codexDirectiveSources, type CodexDirectiveSource } from "./wordsHast";
  */
 export function scriptNumber(tagName: string, text: string): string | null {
   const tag = tagName.toLowerCase();
-  if ((tag !== "sup" && tag !== "sub") || !/^[+−-]?\d+$/u.test(text)) return null;
+  // A charge such as the 2+ of Ca²⁺ or the + of Na⁺ is a raised number too.
+  if (tag !== "sup" && tag !== "sub") return null;
+  if (!/^(?:[+−-]?\d+[+−-]?|[+−-])$/u.test(text)) return null;
   const [digits, plus, minus] = tag === "sup" ? ["⁰¹²³⁴⁵⁶⁷⁸⁹", "⁺", "⁻"] : ["₀₁₂₃₄₅₆₇₈₉", "₊", "₋"];
   return text
-    .replace("+", plus)
-    .replace(/[−-]/u, minus)
+    .replace(/\+/gu, plus)
+    .replace(/[−-]/gu, minus)
     .replace(/\d/gu, (digit) => digits[Number(digit)]!);
 }
 
