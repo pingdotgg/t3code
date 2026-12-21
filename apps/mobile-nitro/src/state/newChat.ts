@@ -353,6 +353,8 @@ export async function startNewChat(input: {
   readonly isGitRepo: boolean | null;
   /** A non-Git project folder whose tracked Git repositories can still get a worktree. */
   readonly tracksGitRepositories: boolean;
+  /** Includes automatic choices even when the launch leaves them up to the server. */
+  readonly selectedRepositories?: ReadonlyArray<string> | null;
 }): Promise<
   | { readonly failure: string; readonly discardDraft?: boolean }
   | { readonly failure: null; readonly queued: boolean }
@@ -403,6 +405,10 @@ export async function startNewChat(input: {
       cwd: project.workspaceRoot,
       name: branch,
       startFromOrigin,
+      selectedRepositories:
+        input.selectedRepositories ??
+        draft.repositories ??
+        (input.tracksGitRepositories ? null : []),
     });
     if (exists === false) return { failure: mNow(msg("Base branch unavailable")) };
   }

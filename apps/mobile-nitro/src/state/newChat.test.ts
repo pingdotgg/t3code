@@ -1,10 +1,10 @@
 import { pullRequestComposerContext } from "@t3tools/client-runtime/pull-request-agent-tasks";
 import { DEFAULT_SERVER_SETTINGS, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
 import { Atom } from "effect/reactivity";
 import { beforeEach, expect, it, vi } from "vite-plus/test";
 
-const { enqueueNewChat, restoreDraftAttachments, readRefExists } = vi.hoisted(() => ({
-  readRefExists: vi.fn(async () => true),
+const { enqueueNewChat, restoreDraftAttachments } = vi.hoisted(() => ({
   enqueueNewChat: vi.fn<typeof import("./threadOutbox.ts").enqueueNewChat>(async () => ({
     queued: true,
   })),
@@ -69,8 +69,19 @@ vi.mock("./preferences.ts", () => ({
   readPreferences: () => ({ useLastProjectForNewThreads: false, lastThreadProject: null }),
   savePreferences: async () => {},
 }));
-vi.mock("@t3tools/client-runtime/state/vcs", () => ({ readRefExists }));
-vi.mock("./vcs.ts", () => ({ vcsEnvironment: { readRefs: {} } }));
+vi.mock("./vcs.ts", () => ({
+  vcsEnvironment: {
+    readRefs: {
+      label: "list refs",
+      run: (_registry: unknown, { input }: { input: { cwd: string } }) =>
+        Effect.succeed({
+          refs: [{ name: input.cwd === "/api" ? "develop" : "development" }],
+          nextCursor: null,
+          hasPrimaryRemote: false,
+        }),
+    },
+  },
+}));
 vi.mock("./server.ts", () => ({ serverEnvironment: { configValueAtom: () => config } }));
 vi.mock("./threadOutbox.ts", () => ({
   readEnvironmentReady: () => true,
@@ -181,7 +192,7 @@ it("reopens only the unsent draft and leaves its content on its environment when
   expect(pending()).toEqual([]);
 });
 
-it("keeps a missing project base editable until the user picks a different branch", async () => {
+it("keeps a missing base editable until a selected repository supplies it or the user changes it", async () => {
   appAtomRegistry.set(config, {
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
@@ -195,12 +206,20 @@ it("keeps a missing project base editable until the user picks a different branc
     baseBranch: "develop",
     startFromOrigin: false,
   });
-  readRefExists.mockResolvedValueOnce(false);
   expect((await send()).failure).toBeTruthy();
   expect(enqueueNewChat).not.toHaveBeenCalled();
+  updateNewChat({ repositories: ["/web"] });
+  expect((await send()).failure).toBeTruthy();
+  expect(enqueueNewChat).not.toHaveBeenCalled();
+  updateNewChat({ repositories: ["/api"] });
+  expect((await send()).failure).toBeNull();
+  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({
+    branch: "develop",
+    repositories: ["/api"],
+  });
   updateNewChat({ baseBranch: "release" });
   expect((await send()).failure).toBeNull();
-  expect(enqueueNewChat.mock.calls[0]?.[0]).toMatchObject({ branch: "release", text: "hello" });
+  expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({ branch: "release", text: "hello" });
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

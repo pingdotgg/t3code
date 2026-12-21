@@ -8,6 +8,7 @@ import {
   type VcsStatusSubscriptionInput,
   WS_METHODS,
 } from "@t3tools/contracts";
+import { trackedRepositoryBranch } from "@t3tools/shared/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -518,31 +519,42 @@ export async function readRefExists<E>(
     readonly cwd: string;
     readonly name: string;
     readonly startFromOrigin?: boolean;
+    /** Null while the server's default selection isn't known to the client. */
+    readonly selectedRepositories?: ReadonlyArray<string> | null;
   },
 ): Promise<boolean | null> {
   const signal = AbortSignal.timeout(5_000);
-  let cursor: number | undefined;
-  do {
-    const page = await runAtomCommand(
-      registry,
-      readRefs,
-      {
-        environmentId: target.environmentId,
-        input: {
-          cwd: target.cwd,
-          query: target.name.slice(0, 256),
-          includeMatchingRemoteRefs: true,
-          // Only a refresh confirms a ref created outside T3 Code since the last listing.
-          refresh: cursor === undefined,
-          ...(cursor === undefined ? {} : { cursor }),
+  for (const cwd of [target.cwd, ...(target.selectedRepositories ?? [])]) {
+    const tracked = cwd !== target.cwd;
+    const name = tracked ? trackedRepositoryBranch(target.name) : target.name;
+    let cursor: number | undefined;
+    do {
+      const page = await runAtomCommand(
+        registry,
+        readRefs,
+        {
+          environmentId: target.environmentId,
+          input: {
+            cwd,
+            query: name.slice(0, 256),
+            includeMatchingRemoteRefs: true,
+            // Only a refresh confirms a ref created outside T3 Code since the last listing.
+            refresh: cursor === undefined,
+            ...(cursor === undefined ? {} : { cursor }),
+          },
         },
-      },
-      { signal, reportFailure: false },
-    );
-    if (page._tag !== "Success") return null;
-    if (page.value.refs.some((ref) => ref.name === target.name)) return true;
-    if (target.startFromOrigin && page.value.hasPrimaryRemote) return null;
-    cursor = page.value.nextCursor ?? undefined;
-  } while (cursor !== undefined);
-  return false;
+        { signal, reportFailure: false },
+      );
+      if (page._tag !== "Success") return null;
+      if (
+        page.value.refs.some(
+          (ref) => ref.name === (tracked && ref.isRemote ? `origin/${name}` : name),
+        )
+      )
+        return true;
+      if (target.startFromOrigin && page.value.hasPrimaryRemote) return null;
+      cursor = page.value.nextCursor ?? undefined;
+    } while (cursor !== undefined);
+  }
+  return target.selectedRepositories === null ? null : false;
 }
