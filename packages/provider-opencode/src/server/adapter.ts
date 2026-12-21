@@ -143,53 +143,6 @@ const claudeUsageLimit = (message: string | undefined) =>
     ? { resetAt: /\bResets at (\d{4}-\d\d-\d\dT[\d:.]+Z)\.?\s*$/.exec(message)?.[1] ?? null }
     : undefined;
 
-const FREE_TIER_MONTHS: Readonly<Record<string, number>> = {
-  Jan: 1,
-  Feb: 2,
-  Mar: 3,
-  Apr: 4,
-  May: 5,
-  Jun: 6,
-  Jul: 7,
-  Aug: 8,
-  Sep: 9,
-  Oct: 10,
-  Nov: 11,
-  Dec: 12,
-};
-
-// OpenCode formats the daily free-message reset in the host's local time (for example
-// "Dec 19, 2026, 10:21 PM"), not as an epoch. The CLI can relay the same notice.
-const freeTierUsageLimit = (message: string | undefined) => {
-  if (message === undefined || !/You've used today's free messages\./iu.test(message)) {
-    return undefined;
-  }
-  const match =
-    /\bThey reset at ([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}):(\d{2}) (AM|PM)\.?(?:\s|$)/u.exec(
-      message,
-    );
-  if (match === null) return { resetAt: null };
-  const month = FREE_TIER_MONTHS[match[1]!];
-  if (month === undefined) return { resetAt: null };
-  const hour = (Number(match[4]) % 12) + (match[6] === "PM" ? 12 : 0);
-  const reset = DateTime.makeZoned(
-    {
-      year: Number(match[3]),
-      month,
-      day: Number(match[2]),
-      hour,
-      minute: Number(match[5]),
-    },
-    { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
-  );
-  return {
-    resetAt: Option.match(reset, {
-      onNone: () => null,
-      onSome: (date) => DateTime.formatIso(date),
-    }),
-  };
-};
-
 const withRetryResetAt = (
   failure: OrchestrationV2ProviderFailure | undefined,
   retryFailure: OrchestrationV2ProviderFailure | undefined,
@@ -207,22 +160,18 @@ const openCodeRetryFailure = (
   const message = readableProviderErrorMessage(status.message);
   const reason = status.action?.reason;
   const claudeLimit = claudeUsageLimit(message);
-  const freeTierLimit = freeTierUsageLimit(message);
   const usageLimit =
     reason === "account_rate_limit" ||
     reason === "free_tier_limit" ||
     claudeLimit !== undefined ||
-    freeTierLimit !== undefined ||
-    /\b(?:usage|rate)[ -]?limit\b|\btoo many requests\b|\bquota\b|\busage exceeded\b/iu.test(
+    /\b(?:usage|rate)[ -]?limit\b|\btoo many requests\b|\bquota\b|\busage exceeded\b|\bfree messages\b/iu.test(
       message ?? "",
     );
   const next = Number.isFinite(status.next) ? status.next : nowMs;
+  // OpenCode words a Go limit's "reset in" and schedules its retry from the same retry-after header.
   const resetAt =
     claudeLimit?.resetAt ??
-    freeTierLimit?.resetAt ??
-    (reason === "account_rate_limit" &&
-    /\b(?:will )?reset(?:s)? in\b/iu.test(message ?? "") &&
-    next > nowMs
+    (reason === "account_rate_limit" && /\breset in \d/iu.test(message ?? "") && next > nowMs
       ? DateTime.formatIso(DateTime.makeUnsafe(next))
       : null);
   return {

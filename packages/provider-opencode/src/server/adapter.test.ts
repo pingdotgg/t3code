@@ -869,7 +869,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             status: {
               type: "retry",
               attempt,
-              message: "Go usage limit exceeded. It will reset in 1 hour.",
+              message: "Usage limit reached. It will reset in 1 hour.",
               action: {
                 reason: "account_rate_limit",
                 provider: "opencode-go",
@@ -881,13 +881,6 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
             },
           },
         });
-        const localResetAt = (month: number, day: number, hour: number, minute: number) =>
-          DateTime.formatIso(
-            DateTime.makeZonedUnsafe(
-              { year: 2026, month, day, hour, minute },
-              { timeZone: DateTime.zoneMakeLocal(), adjustForTimeZone: true },
-            ),
-          );
         const turn = yield* thread.startTurn("hello");
         const next = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
         yield* push(ev.user(promptIds[0]!), ev.status("busy"), freeTierRetry(2, next));
@@ -902,7 +895,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal(running.status, "running");
         assert.equal(running.failure.class, "usage_limit");
         assert.equal(running.failure.message, freeTierMessage);
-        assert.equal(running.failure.resetAt, localResetAt(12, 19, 22, 21));
+        assert.isUndefined(running.failure.resetAt);
         assert.equal(running.retry?.attempt, 2);
         assert.isAbove(running.retry?.retryDelayMs ?? 0, 3_500_000);
 
@@ -920,7 +913,7 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
         assert.equal((yield* turn.awaitTerminal()).status, "completed");
 
         const failedTurn = yield* thread.startTurn("second");
-        const retryNext = DateTime.toEpochMillis(yield* DateTime.now) + 60_000;
+        const retryNext = DateTime.toEpochMillis(yield* DateTime.now) + 3_600_000;
         const expectedRetryResetAt = DateTime.formatIso(DateTime.makeUnsafe(retryNext));
         yield* push(
           ev.user(promptIds[1]!),
