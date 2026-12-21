@@ -38,8 +38,7 @@ export function PullRequestInlineCommentScreen() {
   const body = editedBody ?? saved?.body ?? "";
   const detailResult = useAtomValue(pullRequests.detail(pullRequestTarget(params)));
   const pr = AsyncResult.getOrElse(detailResult, () => null);
-  const detailError =
-    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
+  const detailError = detailResult._tag === "Failure" ? formatQueryError(detailResult.cause) : null;
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
@@ -54,6 +53,8 @@ export function PullRequestInlineCommentScreen() {
     store.ready &&
     body.trim() !== "" &&
     pr !== null &&
+    !detailResult.waiting &&
+    detailError === null &&
     !stale &&
     permissions.canInlineComment &&
     !busy;
@@ -61,44 +62,53 @@ export function PullRequestInlineCommentScreen() {
   const save = async () => {
     if (pending.current || !canSave) return;
     pending.current = true;
-    dismissKeyboard();
     setBusy(true);
-    store.update((draft) => ({
-      ...draft,
-      comments: [
-        ...draft.comments.filter((comment) => comment.id !== commentId),
-        {
-          id: commentId,
-          path: params.path,
-          ...(params.oldPath ? { oldPath: params.oldPath } : {}),
-          position: params.position,
-          headSha: params.headSha,
-          code: params.code,
-          body,
-        },
-      ],
-    }));
-    // false when the write failed; the store's error says why.
-    const written = await store.flush();
-    pending.current = false;
-    setBusy(false);
-    if (written) navigation.goBack();
+    let written = false;
+    try {
+      dismissKeyboard();
+      store.update((draft) => ({
+        ...draft,
+        comments: [
+          ...draft.comments.filter((comment) => comment.id !== commentId),
+          {
+            id: commentId,
+            path: params.path,
+            ...(params.oldPath ? { oldPath: params.oldPath } : {}),
+            position: params.position,
+            headSha: params.headSha,
+            code: params.code,
+            body,
+          },
+        ],
+      }));
+      // false when the write failed; the store's error says why.
+      written = await store.flush();
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+    if (written && navigation.isFocused()) navigation.goBack();
   };
 
   const remove = async () => {
-    if (saved === undefined) return;
-    const confirmed = await confirmAlert({
-      title: mNow(msg("Delete this draft?")),
-      message: mNow(msg("Your other review comments will be kept.")),
-      confirmTitle: mNow(msg("Delete")),
-      destructive: true,
-    });
-    if (!confirmed) return;
-    store.update((draft) => ({
-      ...draft,
-      comments: draft.comments.filter((comment) => comment.id !== saved.id),
-    }));
-    navigation.goBack();
+    if (saved === undefined || pending.current) return;
+    pending.current = true;
+    try {
+      const confirmed = await confirmAlert({
+        title: mNow(msg("Delete this draft?")),
+        message: mNow(msg("Your other review comments will be kept.")),
+        confirmTitle: mNow(msg("Delete")),
+        destructive: true,
+      });
+      if (!confirmed || !navigation.isFocused()) return;
+      store.update((draft) => ({
+        ...draft,
+        comments: draft.comments.filter((comment) => comment.id !== saved.id),
+      }));
+      navigation.goBack();
+    } finally {
+      pending.current = false;
+    }
   };
 
   return (
