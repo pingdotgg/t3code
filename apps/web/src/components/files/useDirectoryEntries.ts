@@ -66,6 +66,8 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
       .then((result) => {
         // A request is dropped from `requests` when its folder disappears, so its read is stale.
         if (!active.current || !result || requests.current.get(directoryPath) !== request) return;
+        // Queued while this request is still registered, so it shares any follow-up already waiting.
+        if (joined) void load(directoryPath, true);
         if (result._tag === "Success") {
           const children = result.value.entries.filter(
             (entry) =>
@@ -145,7 +147,6 @@ export function useDirectoryEntries(environmentId: EnvironmentId, cwd: string) {
             next.delete(directoryPath);
             return next;
           });
-        if (joined && current) void load(directoryPath, true);
       });
     requests.current.set(directoryPath, request);
     return request;

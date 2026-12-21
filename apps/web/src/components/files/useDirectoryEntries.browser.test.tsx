@@ -228,3 +228,17 @@ it("reads the root again when a new explorer joins a listing a closed one left p
   await state.settle(1, [entry]);
   expect(state.view.entries).toEqual([entry]);
 });
+
+it("shares one fresh read between a joined listing and a mutation refresh queued during it", async () => {
+  const state = setup();
+  // The hook probe does not navigate.
+  await using screen = await render(<state.Probe key="first" />, { router: false });
+  await screen.rerender(<state.Probe key="second" />);
+  await act(async () => state.view.refresh());
+
+  await state.settle(0);
+  expect(state.calls).toHaveLength(2);
+  await state.settle(1);
+  expect(state.calls).toHaveLength(2);
+  expect(state.view.isPending).toBe(false);
+});
