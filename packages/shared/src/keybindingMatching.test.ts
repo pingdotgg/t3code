@@ -132,3 +132,23 @@ describe("matchesKeybindingShortcut", () => {
     expect(matchesKeybindingShortcut(ctrlNumpad2, ctrl2, "Linux")).toBe(true);
   });
 });
+
+describe("shortcutKeyFromEvent", () => {
+  const usMacOptionShiftGlyphs = "ÅıÇÎ´Ï˝ÓˆÔ\uf8ffÒÂ˜Ø∏Œ‰Íˇ¨◊„˛Á¸";
+
+  it("records macOS US Option+Shift+letter as the letter", () => {
+    [...usMacOptionShiftGlyphs].forEach((glyph, index) => {
+      const letter = String.fromCharCode(97 + index);
+      const code = `Key${letter.toUpperCase()}`;
+      const pressed = event(glyph, { code, metaKey: true, altKey: true, shiftKey: true });
+      expect(shortcutKeyFromEvent(pressed)).toBe(letter);
+    });
+  });
+
+  it("keeps an Option+Shift glyph typed on another key or without Option", () => {
+    expect(shortcutKeyFromEvent(event("Å", { code: "KeyB", altKey: true, shiftKey: true }))).toBe(
+      "å",
+    );
+    expect(shortcutKeyFromEvent(event("Å", { code: "KeyA", shiftKey: true }))).toBe("å");
+  });
+});
