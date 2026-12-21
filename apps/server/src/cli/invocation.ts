@@ -16,6 +16,31 @@ import {
 } from "../cloud/pinnedRuntime.ts";
 
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t3$/;
+const MAX_SYMLINK_HOPS = 40;
+
+const resolveSymlinkLauncher = Effect.fn("invocation.resolveSymlinkLauncher")(function* (
+  launchedAs: string,
+  firstLink: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const seen = new Set<string>();
+  let current = launchedAs;
+  let link = Option.some(firstLink);
+  for (let hops = 0; hops < MAX_SYMLINK_HOPS && Option.isSome(link); hops++) {
+    // Canonicalize each link's parent so relative `..` targets follow POSIX symlink semantics.
+    const realDir = yield* fs.realPath(path.dirname(current)).pipe(Effect.option);
+    if (Option.isNone(realDir)) return null;
+    current = path.join(realDir.value, path.basename(current));
+    if (seen.has(current)) return null;
+    seen.add(current);
+    const target = path.resolve(realDir.value, link.value);
+    if (PINNED_RUNTIME_ENTRY.test(target)) return { launcher: current, target };
+    current = target;
+    link = yield* fs.readLink(current).pipe(Effect.option);
+  }
+  return null;
+});
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
@@ -79,18 +104,24 @@ export const resolveServerInstallation = Effect.gen(function* () {
     const launchedAs = yield* resolveLauncherPath;
     if (launchedAs === undefined) return null;
     const link = yield* fs.readLink(launchedAs).pipe(Effect.option);
+    const symlinkLauncher = Option.isSome(link)
+      ? yield* resolveSymlinkLauncher(launchedAs, link.value)
+      : undefined;
+    if (symlinkLauncher === null) return null;
     // A launcher script execs the runtime itself, so look for the script that runs it.
-    const launcher = Option.isSome(link)
-      ? launchedAs
-      : yield* findPosixLauncher({
-          launchedAs,
-          versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
-        });
+    const launcher =
+      symlinkLauncher !== undefined
+        ? symlinkLauncher.launcher
+        : yield* findPosixLauncher({
+            launchedAs,
+            versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
+          });
     // None for a runtime started directly, as SSH launches do, or through a copy.
     if (launcher === undefined) return null;
-    const target = Option.isSome(link)
-      ? path.resolve(path.dirname(launcher), link.value)
-      : yield* readPosixLauncherTarget(launcher);
+    const target =
+      symlinkLauncher !== undefined
+        ? symlinkLauncher.target
+        : yield* readPosixLauncherTarget(launcher);
     // Keep the home as the launcher spells it; `t3 update` only repoints launchers into that spelling.
     const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;

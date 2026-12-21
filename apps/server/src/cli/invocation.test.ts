@@ -275,4 +275,121 @@ it.layer(NodeServices.layer)("manual server installation ownership", (it) => {
       });
     }),
   );
+
+  it.effect("follows chained launcher symlinks and rejects loops and copy chains", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const baseDir = path.join(root, ".t3");
+      const executable = path.join(root, "data/t3/runtime/versions/1.0.0/t3");
+      const launcher = path.join(root, "bin/t3");
+      const aliasDir = path.join(root, "alias-bin");
+      const outer = path.join(aliasDir, "t3");
+      const outerChain = path.join(root, "outer-bin/t3");
+      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(launcher), { recursive: true });
+      yield* fs.makeDirectory(aliasDir, { recursive: true });
+      yield* fs.makeDirectory(path.dirname(outerChain), { recursive: true });
+      yield* fs.writeFileString(executable, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(root, "data/t3"), baseDir);
+      yield* fs.symlink(path.join(baseDir, "runtime/versions/1.0.0/t3"), launcher);
+      yield* fs.symlink(launcher, outer);
+      yield* fs.symlink(outer, outerChain);
+
+      // Relative chain crossing a symlinked intermediate directory resolves `..` from its real parent.
+      const relLauncher = path.join(root, "real/nested/t3");
+      const relDirAlias = path.join(root, "nested-alias");
+      const relOuter = path.join(root, "rel-bin/t3");
+      yield* fs.makeDirectory(path.dirname(relLauncher), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(relOuter), { recursive: true });
+      yield* fs.symlink("../../.t3/runtime/versions/1.0.0/t3", relLauncher);
+      yield* fs.symlink(path.dirname(relLauncher), relDirAlias);
+      yield* fs.symlink("../nested-alias/t3", relOuter);
+
+      const loopA = path.join(root, "loop/a");
+      const loopB = path.join(root, "loop/b");
+      yield* fs.makeDirectory(path.dirname(loopA), { recursive: true });
+      yield* fs.symlink(loopB, loopA);
+      yield* fs.symlink(loopA, loopB);
+
+      const copy = path.join(root, "copy/t3");
+      const copyLink = path.join(root, "copy/link");
+      const copyAlias = path.join(root, "copy/alias");
+      yield* fs.makeDirectory(path.dirname(copy), { recursive: true });
+      yield* fs.writeFileString(copy, "", { mode: 0o755 });
+      yield* fs.symlink(copy, copyLink);
+      yield* fs.symlink(copyLink, copyAlias);
+
+      const resolve = (invokedAs: string, PATH = aliasDir) =>
+        resolveServerInstallation.pipe(
+          Effect.provideService(HostProcess.ExecutablePath, executable),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(HostProcess.InvokedAs, invokedAs),
+          Effect.provideService(HostProcess.WorkingDirectory, root),
+          Effect.provideService(HostProcess.Environment, { PATH }),
+          Effect.provideService(HostProcess.HomeDirectory, root),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+      expect(yield* resolve("t3")).toEqual({ kind: "t3-launcher", launcher, baseDir });
+      expect(yield* resolve(outer)).toEqual({ kind: "t3-launcher", launcher, baseDir });
+      expect(yield* resolve(outerChain)).toEqual({ kind: "t3-launcher", launcher, baseDir });
+      expect(yield* resolve(relOuter)).toEqual({
+        kind: "t3-launcher",
+        launcher: relLauncher,
+        baseDir,
+      });
+      expect(yield* resolve(loopA)).toBeNull();
+      expect(yield* resolve(copyAlias)).toBeNull();
+    }),
+  );
+
+  it.effect("resolves relative launcher symlinks reached through a symlinked PATH directory", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const baseDir = path.join(root, ".t3");
+      const executable = path.join(root, "data/t3/runtime/versions/1.0.0/t3");
+      const binLauncher = path.join(root, "real/nested/bin/t3");
+      const libLauncher = path.join(root, "real/nested/lib/t3");
+      const chainLauncher = path.join(root, "real/nested/alt/t3");
+      const binAlias = path.join(root, "path-alias");
+      const chainAlias = path.join(root, "chain-alias");
+      yield* fs.makeDirectory(path.dirname(executable), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(binLauncher), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(libLauncher), { recursive: true });
+      yield* fs.makeDirectory(path.dirname(chainLauncher), { recursive: true });
+      yield* fs.writeFileString(executable, "", { mode: 0o755 });
+      yield* fs.symlink(path.join(root, "data/t3"), baseDir);
+      yield* fs.symlink("../../../.t3/runtime/versions/1.0.0/t3", binLauncher);
+      yield* fs.symlink("../../../.t3/runtime/versions/1.0.0/t3", libLauncher);
+      yield* fs.symlink("../lib/t3", chainLauncher);
+      yield* fs.symlink(path.dirname(binLauncher), binAlias);
+      yield* fs.symlink(path.dirname(chainLauncher), chainAlias);
+
+      const resolve = (PATH: string) =>
+        resolveServerInstallation.pipe(
+          Effect.provideService(HostProcess.ExecutablePath, executable),
+          Effect.provideService(HostProcess.IsExecutable, true),
+          Effect.provideService(HostProcess.InvokedAs, "t3"),
+          Effect.provideService(HostProcess.WorkingDirectory, root),
+          Effect.provideService(HostProcess.Environment, { PATH }),
+          Effect.provideService(HostProcess.HomeDirectory, root),
+          Effect.provideService(HostProcess.Platform, "linux"),
+        );
+
+      expect(yield* resolve(binAlias)).toEqual({
+        kind: "t3-launcher",
+        launcher: binLauncher,
+        baseDir,
+      });
+      expect(yield* resolve(chainAlias)).toEqual({
+        kind: "t3-launcher",
+        launcher: libLauncher,
+        baseDir,
+      });
+    }),
+  );
 });
