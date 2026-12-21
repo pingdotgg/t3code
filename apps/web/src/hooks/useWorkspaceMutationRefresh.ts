@@ -14,14 +14,14 @@ export function useWorkspaceMutationRefresh(input: {
   readonly resourceKey: string;
 }): void {
   const { enabled = true, mutationId, refresh, resourceKey } = input;
-  const handledTokenRef = useRef<string | null>(null);
+  const token = workspaceMutationRefreshToken(resourceKey, mutationId);
+  const handledTokenRef = useRef<string | null>(enabled ? token : null);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- refetches the resource once per new workspace mutation token
   useEffect(() => {
     if (!enabled) return;
-    const token = workspaceMutationRefreshToken(resourceKey, mutationId);
     if (token === null || token === handledTokenRef.current) return;
     handledTokenRef.current = token;
     refresh();
-  }, [enabled, mutationId, refresh, resourceKey]);
+  }, [enabled, refresh, token]);
 }
