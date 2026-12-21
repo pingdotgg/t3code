@@ -383,11 +383,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   | ConnectionWakeups.ConnectionWakeups
 > {
   const target = entry.target;
-  const usesRelay = connectionRoutes(entry).some(
+  const relayRoute = connectionRoutes(entry).find(
     (route) => route.target._tag === "RelayConnectionTarget",
   );
   const setupTimeout = msg`${{ host: target.label }} did not respond during connection setup.`;
-  const setupTimeoutDetail = usesRelay
+  const setupTimeoutDetail = relayRoute
     ? translatableDetail(setupTimeout, NETWORK_BLOCKING_HINT)
     : translatableDetail(setupTimeout);
   yield* annotateTarget(target);
@@ -1018,7 +1018,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     nextGeneration: number,
     pendingRetry: Option.Option<PendingRetryTrace>,
   ): Effect.Effect<EstablishedLease, TracedAttemptFailure, Scope.Scope> => {
-    if (usesRelay) {
+    if (relayRoute) {
       return traceRelayEstablishment(effect, attempt, nextGeneration, pendingRetry);
     }
     return effect.pipe(
@@ -1218,35 +1218,14 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
             wokeDuringSetup = true;
           }
-          if (next.reason === "credentials-changed") {
+          if (relayRoute && next.reason === "credentials-changed") {
             yield* FiberSet.clear(retiring);
-            if (!usesRelay) break;
             yield* logManagedRelayAccountChange;
             return { resetRetry: false };
           }
           break;
       }
     }
-  });
-
-  const isRelayLease = (lease: ConnectionDriver.EnvironmentConnectionLease) =>
-    lease.prepared.target._tag === "RelayConnectionTarget";
-
-  const shouldEndLease = Effect.fnUntraced(function* (
-    next: ConnectedLeaseSignal,
-    lease: ConnectionDriver.EnvironmentConnectionLease,
-  ) {
-    if (next._tag === "DisconnectRequested") {
-      return true;
-    }
-    // A previous tunnel can still be finishing a command after a move to LAN.
-    if (next._tag === "Wakeup" && next.reason === "credentials-changed") {
-      yield* FiberSet.clear(retiring);
-      if (!isRelayLease(lease)) return false;
-      yield* logManagedRelayAccountChange;
-      return true;
-    }
-    return false;
   });
 
   const leaseRouteKind = (lease: ConnectionDriver.EnvironmentConnectionLease) =>
@@ -1389,6 +1368,22 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         : Effect.void;
     });
     yield* Effect.addFinalizer(() => cancelPreferred);
+    const shouldEndLease = Effect.fnUntraced(function* (next: ConnectedLeaseSignal) {
+      if (next._tag === "DisconnectRequested") {
+        yield* dropReplacement;
+        return true;
+      }
+      if (relayRoute && next._tag === "Wakeup" && next.reason === "credentials-changed") {
+        // Even on LAN, a tunnel with the previous account may be opening or finishing a command.
+        yield* dropReplacement;
+        if (preferred?.routeId === connectionRouteId(relayRoute.target)) yield* cancelPreferred;
+        yield* FiberSet.clear(retiring);
+        if (lease.prepared.target._tag !== "RelayConnectionTarget") return false;
+        yield* logManagedRelayAccountChange;
+        return true;
+      }
+      return false;
+    });
     // A probe answers an explicit retry here, so the retry must not also reset
     // the backoff of a later, unrelated failure.
     const takeSignal = Queue.take(signals).pipe(
@@ -1401,7 +1396,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     yield* Stream.tick(Duration.millis(BETTER_ROUTE_CHECK_INTERVAL_MS)).pipe(
       Stream.drop(1),
       Stream.runForEach(() => requestBetterRouteCheck(lease)),
-      Effect.forkScoped,
+      Effect.forkChild,
     );
     const routeKind = yield* leaseRouteKind(lease);
     // Skip idle ticks. Keep the same sampling times so a request must still
@@ -1525,7 +1520,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           return true;
         continue;
       }
-      if (yield* shouldEndLease(next, lease)) {
+      if (yield* shouldEndLease(next)) {
         return false;
       }
       if (
@@ -1607,7 +1602,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         fiber: probe,
         deadline:
           probeStartedAt +
-          Duration.toNanosUnsafe(resuming ? LONG_RESUME_PROBE_TIMEOUT : REMOTE_SILENT_SOCKET_AFTER),
+          Duration.toNanosUnsafe(
+            longResume ? LONG_RESUME_PROBE_TIMEOUT : REMOTE_SILENT_SOCKET_AFTER,
+          ),
       });
       let longResumeStartedAt = yield* Clock.monotonicTimeNanos;
       let deadline = longResumeStartedAt + Duration.toNanosUnsafe(probeTimeout);
@@ -1755,9 +1752,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           preferred = { routeId, dial, ready };
           continue;
         }
-        if (yield* shouldEndLease(probeEvent.signal, lease)) {
-          // The lease ends on request, and a replacement would carry its route and credential.
-          yield* dropReplacement;
+        if (yield* shouldEndLease(probeEvent.signal)) {
           yield* stopSilentSocketCheck;
           return false;
         }
@@ -2021,7 +2016,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           const next = yield* Queue.take(signals);
           switch (next._tag) {
             case "Wakeup": {
-              if (next.reason === "credentials-changed") yield* FiberSet.clear(retiring);
+              if (relayRoute && next.reason === "credentials-changed")
+                yield* FiberSet.clear(retiring);
               // A cold check can stall on a pooled HTTP connection from the old network.
               const previous = lastLive;
               if (
@@ -2181,6 +2177,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           refusedRouteIds: NO_REFUSED_ROUTES,
         });
         const next = yield* waitForSignal;
+        if (relayRoute && next._tag === "Wakeup" && next.reason === "credentials-changed") {
+          yield* FiberSet.clear(retiring);
+        }
         if (next._tag === "Wakeup" && ConnectionWakeups.resetsRetryBackoff(next.reason)) {
           resetRetryLadder();
         }

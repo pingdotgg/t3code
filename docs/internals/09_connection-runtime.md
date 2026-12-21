@@ -105,10 +105,13 @@ active connections stay manageable without extending the credential's lifetime.
 - Every switch needs evidence that the old socket was live. Start a probe at the switch
   if none is running. If it fails or misses its deadline, refresh reads made before the
   switch. A later switch can finish first, so track which socket served each read.
-  Retry pending or failed reads on the new socket.
+  Retry pending or failed reads on the new socket. This can repeat a read on a slow
+  live connection, but waiting for the probe would stall newly opened views on a dead one.
 - After the probe succeeds, keep the old socket only to deliver outstanding replies,
   including the last frame of a long command. A later close does not invalidate reads.
-  A T3 Connect account change must close these sockets even if the active route is now LAN.
+  For hosts with T3 Connect, an account change must also cancel pending replacements
+  and close retiring sockets even if the active route is now LAN. Direct-only hosts
+  have no account credentials to discard.
   Subscriptions, activity reports and HTTP origin checks follow the physical socket.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

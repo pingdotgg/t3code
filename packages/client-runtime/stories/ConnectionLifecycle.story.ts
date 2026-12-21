@@ -195,7 +195,8 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.settle(),
         Story.advance("400 millis"),
         Story.Client.awaitConnected(box, { minGeneration: 3 }),
-        Story.Host.configure(box, "probe continues after takeover", (host) => {
+        Story.advance("1 second"),
+        Story.Host.configure(box, "brief wake keeps the probe running", (host) => {
           expect(host.sockets.slice(-2).map((socket) => socket.readyState)).toEqual([1, 1]);
         }),
         Story.advance("1 second"),
@@ -431,6 +432,30 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.settle(),
         Connection.expectTransport(box, { allSocketsClosed: true }),
         Story.PullRequests.releaseHostGate(box, "detail"),
+      ),
+    );
+
+    it.effect("cancels a tunnel opening with the previous account while on LAN", () =>
+      run(
+        ...moving,
+        ...onLan,
+        Story.PullRequests.releaseHostGate(box, "detail"),
+        Connection.setEndpoint(box, { origin: lan, httpSilent: true, socketSilent: true }),
+        Connection.setEndpoint(box, { origin: tunnel, socketOpenDelay: "1500 millis" }),
+        Story.Network.wakeup("network-changed"),
+        Story.settle(),
+        Story.advance("800 millis"),
+        Story.Host.configure(box, "the tunnel is opening", (host) => {
+          expect(host.sockets.at(-1)?.url).toContain(new URL(tunnel).host);
+          expect(host.sockets.at(-1)?.readyState).toBe(0);
+        }),
+        Auth.setCloudState("signed-out"),
+        Story.Network.wakeup("credentials-changed"),
+        Story.settle(),
+        Story.advance("2 seconds"),
+        Story.Host.configure(box, "sign-out cancels the pending tunnel", (host) => {
+          expect(host.sockets.at(-1)?.readyState).toBe(3);
+        }),
       ),
     );
 
