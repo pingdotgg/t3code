@@ -2282,6 +2282,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow(props: AssistantMe
             text={renderedText}
             buttonSize={props.replyActionSize.button}
             iconSize={props.replyActionSize.icon}
+            windowsDrivePaths={props.markdownLinkHandlers.windowsDrivePaths}
           />
           <Text className="font-t3-medium text-xs tabular-nums text-foreground-secondary">
             {props.formatMessageTime(message.updatedAt)}

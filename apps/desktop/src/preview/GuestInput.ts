@@ -3,6 +3,10 @@
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 
+import trackCompositionScript from "./trackComposition.js?raw";
+import saveHostFocusScript from "./saveHostFocus.js?raw";
+import restoreHostFocusScript from "./restoreHostFocus.js?raw";
+
 const FOCUS_ROUTED_INPUT = new Set([
   "Input.insertText",
   "Input.dispatchKeyEvent",
@@ -140,25 +144,9 @@ const releaseObject = (debuggee: Electron.Debugger, objectId?: string, sessionId
   debuggee.sendCommand("Runtime.releaseObject", { objectId }, sessionId).catch(() => {});
 };
 
-const HOST_COMPOSITION = "globalThis.__t3PreviewComposition";
-
 /** A first press may arrive mid-composition, before we have ever captured focus. */
 export const trackHostComposition = (host: Electron.WebContents) =>
-  host.executeJavaScript(`(() => {
-    const finish = () => {
-      ${HOST_COMPOSITION}?.resolve();
-      delete ${HOST_COMPOSITION};
-    };
-    document.addEventListener("compositionstart", () => {
-      finish();
-      ${HOST_COMPOSITION} = Promise.withResolvers();
-    }, true);
-    document.addEventListener("compositionend", finish, true);
-    document.addEventListener("blur", finish, true);
-  })()`);
-
-/** Host focus shared by the presses in flight in one window, so a later press keeps the field an earlier one saved. */
-const HOST_FOCUS = "globalThis.__t3PreviewFocus";
+  host.executeJavaScript(trackCompositionScript);
 
 /** A CDP pointer press focuses the guest's native view even with focus emulation enabled. */
 const sendPointerPress = async (
@@ -170,50 +158,15 @@ const sendPointerPress = async (
   // Focus in a webview with a press in flight came from that press, so keep the earlier save.
   // Restoring focus cannot undo an IME commit caused by blur. Wait inside the pointer
   // queue, but never replay a timed-out press after the user eventually finishes typing.
-  await host.executeJavaScript(`(async () => {
-    const composition = ${HOST_COMPOSITION};
-    if (composition) {
-      const field = document.activeElement;
-      let timer;
-      try {
-        await Promise.race([composition.promise, new Promise((_, reject) => {
-          timer = setTimeout(() => reject(new Error("Text composition is still active. Retry the pointer action.")), 3000);
-        })]);
-      } finally {
-        clearTimeout(timer);
-      }
-      if (document.activeElement !== field || ${HOST_COMPOSITION}) {
-        throw new Error("The active input changed. Retry the pointer action.");
-      }
-    }
-    const state = (${HOST_FOCUS} ??= { saved: null, presses: [] });
-    const active = document.activeElement;
-    let pressed = false;
-    try {
-      pressed = active?.tagName === "WEBVIEW" && state.presses.includes(active.getWebContentsId());
-    } catch {}
-    if (!pressed) {
-      state.saved = active && active !== document.body && active.tagName !== "WEBVIEW" ? active : null;
-    }
-    state.presses.push(${webContents.id});
-  })()`);
+  await host.executeJavaScript(saveHostFocusScript.replace("__guestId__", String(webContents.id)));
   try {
     return await dispatch();
   } finally {
     if (!host.isDestroyed()) {
       // Membership check: a host reload starts a new state without this press.
-      await host.executeJavaScript(`(() => {
-        const state = ${HOST_FOCUS};
-        const index = state ? state.presses.indexOf(${webContents.id}) : -1;
-        if (index < 0) return;
-        state.presses.splice(index, 1);
-        if (state.presses.length === 0) delete ${HOST_FOCUS};
-        const current = document.activeElement;
-        try {
-          if (state.saved?.isConnected && current?.tagName === "WEBVIEW" &&
-              current.getWebContentsId() === ${webContents.id}) state.saved.focus({ preventScroll: true });
-        } catch {}
-      })()`);
+      await host.executeJavaScript(
+        restoreHostFocusScript.replace("__guestId__", String(webContents.id)),
+      );
     }
   }
 };
