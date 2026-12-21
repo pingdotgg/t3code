@@ -340,8 +340,12 @@ function labelText(node: XmlNode): string {
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
   const only = node.children.length === 1 ? node.children[0] : undefined;
-  if ((tag === "sup" || tag === "sub") && only?.name === "#text")
-    return scriptNumber(tag, only.text) ?? only.text;
+  if ((tag === "sup" || tag === "sub") && only?.name === "#text") {
+    // A space inside the tag, as in <sup>6 </sup>, stays beside the raised digits.
+    const number = only.text.trim();
+    const value = scriptNumber(tag, number);
+    return value ? only.text.replace(number, value) : only.text;
+  }
   // A MathML script such as Pandoc's $x^2$ reads the same way.
   if (tag === "msup" || tag === "msub") {
     const [base, script, extra] = node.children.filter((child) => child.name !== "#text");

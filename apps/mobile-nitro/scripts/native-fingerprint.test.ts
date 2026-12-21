@@ -56,6 +56,12 @@ it("changes only for the platform whose native inputs changed", () => {
     write("apps/mobile-nitro/Modules/Kit/src/Kit.nitro.ts", "two");
     write("pnpm-lock.yaml", "nitro-ui-core@0.4.0\neffect@4.3.0\n");
     assert.notStrictEqual(nativeFingerprint("ios", repo), iosEdited, "a spec and a Nitro UI bump");
+
+    const beforeChipIcon = both();
+    write("apps/mobile/assets/context-chip-icons/bot.png", "one");
+    const afterChipIcon = both();
+    assert.notStrictEqual(afterChipIcon[0], beforeChipIcon[0], "a context-chip icon on iOS");
+    assert.notStrictEqual(afterChipIcon[1], beforeChipIcon[1], "a context-chip icon on Android");
   } finally {
     NodeFS.rmSync(repo, { recursive: true, force: true });
   }
