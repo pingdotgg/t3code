@@ -1,6 +1,8 @@
+import "~/index.css";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
+  DEFAULT_CLIENT_SETTINGS,
   AuthSourceControlWriteScope,
   EnvironmentId,
   ProjectId,
@@ -198,6 +200,10 @@ import { PopoverCreateHandle } from "../ui/popover";
 import { ChatCanvasContext } from "./ChatCanvasContext";
 import { resolveChatCanvasLayout } from "./chatCanvasLayout";
 import { ThreadDetailsPanel } from "./ThreadDetailsPanel";
+import {
+  __resetClientSettingsPersistenceForTests,
+  __setClientSettingsForTests,
+} from "../../hooks/useSettings";
 
 const threadRef: ScopedThreadRef = {
   environmentId: EnvironmentId.make("environment"),
@@ -533,4 +539,68 @@ it("keeps the compact layout wherever it fit before the run context rows stayed 
   const panelElement = document.querySelector<HTMLElement>("[data-thread-details-panel=inline]")!;
   await expect.poll(() => panelElement.dataset.density).toBe("compact");
   await expect.element(page.getByText("This Mac")).toBeVisible();
+});
+
+it("keeps the compact layout where run context rows split a section that compact would join", async () => {
+  const repoFixture = () =>
+    setup({
+      workspaceRoot: "/work/repo",
+      folder: "/work/repo",
+      repo: {
+        currentBranch: "main",
+        refs: [{ name: "main", current: true, isDefault: true, worktreePath: "/work/repo" }],
+      },
+    });
+  const settings = (runContext: boolean) => ({
+    ...DEFAULT_CLIENT_SETTINGS,
+    threadDetailsOrder: ["branch", "environment", "workspace", "git"],
+    threadDetailsItems: { environment: runContext, workspace: runContext },
+  });
+  const fittingHeight = () => {
+    const card = document.querySelector<HTMLElement>("[data-thread-details-card]")!;
+    const content = card.querySelector<HTMLElement>("[data-slot=scroll-area-viewport] > div")!;
+    return content.offsetHeight + card.offsetHeight - card.clientHeight;
+  };
+  const shownUnits = () =>
+    Array.from(document.querySelectorAll<HTMLElement>("[data-thread-details-unit]")).filter(
+      (unit) => unit.offsetHeight > 0,
+    );
+  try {
+    // Without the run context rows, Branch and Changes share one section, which compact renders
+    // at the same height: the compact height from before those rows stayed in it.
+    __setClientSettingsForTests(settings(false));
+    let compactHeight: number;
+    {
+      using fixture = repoFixture();
+      await using _ = await render(
+        <Panel fixture={fixture} isGitRepo offersWorkspaceModes onMachines />,
+      );
+      await expect.element(page.getByText("Changes")).toBeVisible();
+      await expect.poll(() => shownUnits()).toHaveLength(1);
+      compactHeight = fittingHeight();
+    }
+
+    __setClientSettingsForTests(settings(true));
+    using fixture = repoFixture();
+    const panel = (cardHeight: number) => (
+      <Panel fixture={fixture} isGitRepo offersWorkspaceModes onMachines cardHeight={cardHeight} />
+    );
+    await using screen = await render(panel(800));
+    await expect.element(page.getByText("This Mac")).toBeVisible();
+    await expect.element(page.getByText("Changes")).toBeVisible();
+    // Branch, the run context rows, and Changes in a section of its own.
+    await expect.poll(() => shownUnits()).toHaveLength(3);
+    await screen.rerender(panel(compactHeight));
+
+    await expect
+      .poll(
+        () =>
+          document.querySelector<HTMLElement>("[data-thread-details-panel=inline]")!.dataset
+            .density,
+      )
+      .toBe("compact");
+    await expect.element(page.getByText("This Mac")).toBeVisible();
+  } finally {
+    __resetClientSettingsPersistenceForTests();
+  }
 });

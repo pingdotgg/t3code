@@ -219,21 +219,36 @@ export function ThreadDetailsCard({
 }
 
 // Compact keeps checked Environment and workspace rows but lets them scroll, so the
-// compact/essential cutoff leaves them out, as when compact did not render them.
+// compact/essential cutoff measures the layout as it would be without them: emptied
+// sections gone, and same-group neighbors they split merged into one section.
 function runContextHeight(content: HTMLElement) {
   let height = 0;
-  for (const unit of content.querySelectorAll<HTMLElement>("[data-thread-details-unit]")) {
+  let previousGroup: string | null = null;
+  let anyKept = false;
+  const units = Array.from(
+    content.querySelectorAll<HTMLElement>("[data-thread-details-unit]"),
+  ).filter((unit) => unit.offsetHeight > 0);
+  for (const [index, unit] of units.entries()) {
     const shown = Array.from(
       unit.querySelectorAll<HTMLElement>("[data-thread-details-block-id]"),
     ).filter((block) => block.offsetHeight > 0);
-    const runContext = shown.filter((block) =>
-      ["environment", "workspace"].includes(block.dataset.threadDetailsBlockId ?? ""),
+    const kept = shown.filter(
+      (block) => !["environment", "workspace"].includes(block.dataset.threadDetailsBlockId ?? ""),
     );
-    if (runContext.length === 0) continue;
-    height +=
-      runContext.length === shown.length
-        ? unit.offsetHeight
-        : runContext.reduce((sum, block) => sum + block.offsetHeight, 0);
+    const keptHeight = kept.reduce((sum, block) => sum + block.offsetHeight, 0);
+    const group = unit.dataset.threadDetailsGroup ?? null;
+    if (kept.length === 0) {
+      height += unit.offsetHeight;
+      continue;
+    }
+    if (anyKept && group !== null && group === previousGroup) {
+      height += unit.offsetHeight - keptHeight;
+    } else {
+      height += shown.reduce((sum, block) => sum + block.offsetHeight, 0) - keptHeight;
+      if (!anyKept && index > 0) height += parseFloat(getComputedStyle(unit).borderTopWidth) || 0;
+    }
+    anyKept = true;
+    previousGroup = group;
   }
   return height;
 }
