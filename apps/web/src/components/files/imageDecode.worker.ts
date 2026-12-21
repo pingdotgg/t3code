@@ -195,6 +195,8 @@ async function decode(bytes: ArrayBuffer, heif: boolean) {
   const rgba = new Uint8ClampedArray(pixels * 4);
   const scale = image.bitsPerSample === 16 ? 257 : 1;
   const palette = image.palette;
+  // Match libtiff: keep 0-255 color maps unscaled and shift 16-bit maps right by 8.
+  const paletteShift = palette?.every((color) => color.every((value) => value < 256)) ? 0 : 8;
   const alpha = image.alpha;
   const rgb = image.type === 2;
   // The tiff decoder inverts every WhiteIsZero sample, alpha included.
@@ -208,7 +210,7 @@ async function decode(bytes: ArrayBuffer, heif: boolean) {
       if (palette) {
         const color = palette[data[index]!] ?? [0, 0, 0];
         for (let channel = 0; channel < 3; channel++)
-          rgba[pixel * 4 + channel] = color[channel]! / 257;
+          rgba[pixel * 4 + channel] = color[channel]! >> paletteShift;
       } else if (rgb) {
         for (let channel = 0; channel < 3; channel++)
           rgba[pixel * 4 + channel] = data[index + channel]! / scale;
