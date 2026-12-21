@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
-import { markdownReferenceDefinitions, type MarkdownNode } from "../../lib/markdownDocument";
+import { type MarkdownNode } from "@t3tools/client-runtime/markdown-html";
+import { markdownReferenceDefinitions } from "../../lib/markdownDocument";
 import { splitPullRequestBody } from "@t3tools/client-runtime/pull-request-markdown";
 import { pullRequestDescriptionContent } from "./pullRequestDescriptionContent";
 

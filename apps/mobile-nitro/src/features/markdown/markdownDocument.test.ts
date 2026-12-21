@@ -17,6 +17,7 @@ import {
   markdownWithNativeAutolinks,
   markdownWithReadOnlyTasks,
   markdownWithHtmlImages,
+  markdownWithNativeHtml,
   preparedMarkdown,
   rewriteInlineMarkdownImageUrls,
 } from "./markdownDocument.ts";
@@ -365,12 +366,15 @@ it.each([true, false])(
         "お<ruby>茶<rt>ちゃ</rt></ruby>を飲む",
         "one<br>two",
         "<kbd>Ctrl</kbd>+<kbd>C</kbd> but `<kbd>` in code",
+        '<a href="https://x.dev/?a=1&amp;b=2">Link</a>',
       ].join("\n\n"),
       nativeAutolinks,
     );
     expect(prepared.replace("`<kbd>`", "")).not.toMatch(/<\/?(?:ruby|rt|br|kbd)\b/);
     expect(prepared).toMatch(/茶.*ちゃ.*を飲む/);
     expect(prepared).toContain("`<kbd>` in code");
+    // Android would keep the backslash of an escaped `&` in the URL.
+    expect(prepared).toContain("[Link](<https://x.dev/?a=1&b=2>)");
   },
 );
 
@@ -401,9 +405,9 @@ describe("a streaming reply", () => {
     ({ reply, nativeAutolinks }) => {
       for (let end = 0; end <= reply.length; end += 1) {
         const text = reply.slice(0, end);
-        const images = markdownWithHtmlImages(text);
+        const html = markdownWithNativeHtml(text);
         const whole = markdownWithMultilineFileLinks(
-          nativeAutolinks ? markdownWithNativeAutolinks(images) : images,
+          nativeAutolinks ? markdownWithNativeAutolinks(html) : html,
         );
         expect(preparedMarkdown(text, nativeAutolinks)).toBe(whole);
         expect([...markdownLinkUrls(whole)]).toEqual([

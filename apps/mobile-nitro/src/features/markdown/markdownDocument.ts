@@ -1,3 +1,8 @@
+import {
+  markdownHasHtml,
+  markdownWithHtml,
+  type MarkdownHtmlWriter,
+} from "@t3tools/client-runtime/markdown-html";
 import { fileLinkLabel } from "@t3tools/shared/fileLinks";
 import { resolveMarkdownFileIcon } from "@t3tools/shared/markdownFileIcon";
 import {
@@ -1016,6 +1021,18 @@ export const markdownWithHtmlImages = cached((markdown: string): string =>
   rewriteInlineMarkdownImageUrls(markdown, NO_REPLACEMENTS),
 );
 
+// Android's renderer does not unescape a destination, so `\&` would stay in the URL.
+const NATIVE_HTML_WRITER: MarkdownHtmlWriter = {
+  destination: (url) => `<${mediaDestination(url)}>`,
+  image: (url, alt) => mediaMarkdown(alt, mediaDestination(url.trim()), "image"),
+};
+
+/** The document with its HTML as Markdown, which the native renderer would show as text. */
+export const markdownWithNativeHtml = cached((markdown: string): string =>
+  // An `<img>` CommonMark reads as text, such as one with `alt=it's`, is left for the second pass.
+  markdownWithHtmlImages(markdownWithHtml(markdown, NATIVE_HTML_WRITER)),
+);
+
 const HTML_IMAGE = /<img\b/i;
 
 function wholePreparedMarkdown(
@@ -1023,7 +1040,7 @@ function wholePreparedMarkdown(
   nativeAutolinks: boolean,
   windowsDrivePaths?: boolean,
 ) {
-  const markdown = markdownWithHtmlImages(text);
+  const markdown = markdownWithNativeHtml(text);
   return markdownWithMultilineFileLinks(
     nativeAutolinks ? markdownWithNativeAutolinks(markdown) : markdown,
     windowsDrivePaths,
@@ -1035,9 +1052,10 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
   const prepared = (block: string) =>
     multilineFileLinks(nativeAutolinks ? wrapNativeAutolinks(block) : block, fileLink);
   const fold = createMarkdownBlockFold(
-    // An `<img>` is rewritten with the link definitions of the whole document.
+    // An `<img>` is rewritten with the link definitions of the whole document, and other HTML can
+    // turn into Markdown that reaches other blocks.
     (source) => {
-      if (HTML_IMAGE.test(source)) return null;
+      if (HTML_IMAGE.test(source) || markdownHasHtml(source)) return null;
       const { markdown, closed } = prepared(source);
       return closed ? { source, markdown } : null;
     },
@@ -1056,6 +1074,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
     if (
       blocks === null ||
       HTML_IMAGE.test(blocks.tail) ||
+      markdownHasHtml(blocks.tail) ||
       (blocks.finished.opensTag && mayShareUnfinishedHtmlTag.later(blocks.tail))
     ) {
       return wholePreparedMarkdown(text, nativeAutolinks, windowsDrivePaths);
@@ -1067,7 +1086,7 @@ function streamedPreparedMarkdown(nativeAutolinks: boolean, windowsDrivePaths?: 
 const preparedByOptions = new Map<string, (text: string) => string>();
 
 /**
- * The Markdown the native view is given: HTML images as Markdown images, multiline file paths as
+ * The Markdown the native view is given: HTML as Markdown, multiline file paths as
  * links, and bare URLs as `<url>` where the renderer parses with md4c (`nativeAutolinks`). A
  * reply's finished blocks are prepared once, so while it streams each update prepares only the
  * block still being written.
