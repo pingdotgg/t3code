@@ -3221,6 +3221,39 @@ index 945081000bda76cb86de3c93b04c544d1a8550e6..c30213408dfc8bdb10eb46cd65541efc
      }
    }
  
+diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt
+--- a/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt
++++ b/android/src/main/java/com/margelo/nitro/renderer/HybridPanGestureRecognizer.kt
+@@ -53,4 +53,9 @@
+   }
+-
++
++  private fun updateTranslation(event: MotionEvent, density: Float) {
++    dx = (event.rawX - startX) / density.toDouble()
++    dy = (event.rawY - startY) / density.toDouble()
++  }
++
+   override fun onTouch(host: ViewState, event: MotionEvent) {
+     if (!isEnabled) {
+@@ -73,6 +78,5 @@
+         val view = host.view
+         val density = view.resources.displayMetrics.density
+-        dx = (event.rawX - startX) / density.toDouble()
+-        dy = (event.rawY - startY) / density.toDouble()
++        updateTranslation(event, density)
+         tracker?.addMovement(event)
+         tracker?.computeCurrentVelocity(1000)
+@@ -96,7 +100,8 @@
+       }
+       MotionEvent.ACTION_UP -> {
+-        if (state == GestureRecognizerState.BEGAN || state == GestureRecognizerState.CHANGED)
++        if (state == GestureRecognizerState.BEGAN || state == GestureRecognizerState.CHANGED) {
++          updateTranslation(event, host.view.resources.displayMetrics.density)
+           emit(GestureRecognizerState.ENDED, host.owner)
+-        else state = GestureRecognizerState.FAILED
++        } else state = GestureRecognizerState.FAILED
+         tracker?.recycle()
+         tracker = null
 diff --git a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt b/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
 index c9b2da4d758a340dc79f65dce072599e1d92e8fa..4a6f255d174fdac89523b4421ecbbdadcfcabb0f 100644
 --- a/android/src/main/java/com/margelo/nitro/renderer/HybridTextInput.kt
