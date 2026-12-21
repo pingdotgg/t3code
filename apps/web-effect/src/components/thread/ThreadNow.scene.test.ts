@@ -532,8 +532,6 @@ describe("ThreadSyncStatus", () => {
   );
 });
 
-describe("BackgroundWorkLine details", () => {});
-
 describe("ShellCommandBlock", () => {
   it.effect("draws the command plain, then in the highlighter's colours", () =>
     Effect.gen(function* () {
