@@ -7,6 +7,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
@@ -302,12 +303,14 @@ interface XmlNode {
   odfSymbol?: boolean;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
+  odfControl?: boolean;
 }
 
 // ODF 1.3 Part 3 §6.1.2: paragraph character data turns TAB, CR and LF into spaces, collapses
 // space runs and trims the ends; only <text:s>, <text:tab> and <text:line-break> keep literal ones.
 function collapseOdfWhitespace(paragraph: XmlNode) {
   let afterSpace = true;
+  let afterHardSpace = false;
   let tail: { node: XmlNode; index: number; value: string } | undefined;
   const visit = (node: XmlNode) => {
     for (const [index, child] of node.children.entries()) {
@@ -320,14 +323,21 @@ function collapseOdfWhitespace(paragraph: XmlNode) {
         )
           visit(child);
         else {
+          afterHardSpace =
+            child.imageDescription === undefined && child.name !== "p" && child.name !== "h";
+          // An inline control's padding gives way to the hard space Writer saves beside it.
+          if (afterHardSpace && afterSpace && tail?.node.odfControl)
+            tail.node.children[tail.index] = tail.value.slice(0, -1);
           afterSpace = false;
           tail = undefined;
         }
         continue;
       }
       let value = child.replaceAll(/[ \t\r\n]+/g, " ");
-      if (afterSpace && value.startsWith(" ")) value = value.slice(1);
+      if ((afterSpace || (afterHardSpace && node.odfControl)) && value.startsWith(" "))
+        value = value.slice(1);
       if (value) {
+        afterHardSpace = false;
         afterSpace = value.endsWith(" ");
         tail = { node, index, value };
       }
@@ -2065,20 +2075,30 @@ function xml(
       node.children = [tag.attributes.checked === undefined ? "☐ " : "☒ "];
       node.hasText = true;
     }
-    // Writer draws a form check box with its label; the control in the text names the box by id.
+    // Writer draws a form check box or radio button with its label; the control in the text names it by id.
     if (
       extension === ".odt" &&
-      node.name === "checkbox" &&
+      (node.name === "checkbox" || node.name === "radio") &&
       node.attrs.id &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
-      const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
+      const mark =
+        node.name === "checkbox"
+          ? (node.attrs["current-state"] ?? node.attrs.state) === "checked"
+            ? "☒"
+            : "☐"
+          : XML_SCHEMA_TRUE.test(node.attrs["current-selected"] ?? "")
+            ? "◉"
+            : "○";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
+    // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
     if (
       extension === ".odt" &&
-      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      (node.name === "option" ||
+        node.name === "listbox" ||
+        node.name === "combobox" ||
+        node.name === "text") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
@@ -2102,6 +2122,7 @@ function xml(
     ) {
       odtControlChars += control.length;
       node.children.unshift(` ${control} `);
+      node.odfControl = true;
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
@@ -3465,6 +3486,8 @@ function* rtfParts(
   const characterStyle = /\*[\r\n]*\\cs-?\d/y;
   const characterStyles = new Map<number, RtfCharacterStyle>();
   let footnoteDepth: number | undefined;
+  const dropDownChoice = rtfDropDownChoices(source);
+  let shownEntry: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
   // to the decoder. A multibyte code page may use an ASCII byte as its trailing byte.
   const plainAscii = /[\u0020-\u005b\u005d-\u007a|~]+/y;
@@ -3557,8 +3580,10 @@ function* rtfParts(
           if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
-          }
+          } else if (field && !hidden(field)) shownEntry = dropDownChoice(i + 1);
         }
+        // A drop-down form field with no cached result shows the entry its instruction picks.
+        if (control === "ffl" && i + 1 === shownEntry) state.skip = false;
         if (control === "stylesheet") state.stylesheet = true;
         else if (control === "cs" && Number.isSafeInteger(value)) {
           if (state.stylesheet) {
@@ -4133,45 +4158,45 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           return id ? [[id, item.attrs] as const] : [];
         }),
       );
+      function chapterPath(href: string, isTextDocument: boolean, requireEntry: boolean) {
+        const rawPath = href.split(/[?#]/, 1)[0]!;
+        const literal = NodePath.posix.join(packageDir, rawPath);
+        const available = (entry: string) =>
+          has(entry) || (isTextDocument && hasEpubTextPart(entry));
+        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
+        try {
+          const decoded = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
+          if (available(decoded)) return decoded;
+          if (decoded !== literal && available(literal)) return literal;
+          return requireEntry ? undefined : decoded;
+        } catch {
+          return available(literal) ? literal : undefined;
+        }
+      }
       let index = 0;
       for (const item of all(packageXml, "itemref")) {
         yield `\n\n## Chapter ${++index}\n`;
         let source = items.get(item.attrs.idref?.trim() ?? "");
         const seen = new Set<string>();
         let isTextDocument = false;
+        let name: string | undefined;
         while (source) {
           const mime = source["media-type"]?.trim().toLowerCase();
           isTextDocument = EPUB_TEXT_MEDIA_TYPES.has(mime ?? "");
           const fallback = source.fallback?.trim();
-          if (!fallback || (source.href && (!mime || isTextDocument))) break;
-          if (seen.has(fallback)) {
-            source = undefined;
-            break;
+          const href = source.href?.trim();
+          if (href && (!fallback || !mime || isTextDocument)) {
+            name = chapterPath(href, isTextDocument, Boolean(fallback));
+            if (name) break;
           }
+          if (!fallback || seen.has(fallback)) break;
           seen.add(fallback);
           source = items.get(fallback);
         }
-        const href = source?.href?.trim();
-        if (!href) {
+        if (!name) {
           skip(`chapter ${index}`);
           continue;
         }
-        const rawPath = href.split(/[?#]/, 1)[0]!;
-        const literal = NodePath.posix.join(packageDir, rawPath);
-        const available = (entry: string) =>
-          has(entry) || (isTextDocument && hasEpubTextPart(entry));
-        let name: string;
-        try {
-          name = NodePath.posix.join(packageDir, decodeURIComponent(rawPath));
-        } catch {
-          if (!available(literal)) {
-            skip(`chapter ${index}`);
-            continue;
-          }
-          name = literal;
-        }
-        // Like the preview, prefer decoded paths but allow a literal % in a ZIP entry.
-        if (name !== literal && !available(name) && available(literal)) name = literal;
         if (isTextDocument) await loadEpubTextPart(name);
         const chapter = readText(name);
         yield* separateMathExpressions(paragraphs(chapter));

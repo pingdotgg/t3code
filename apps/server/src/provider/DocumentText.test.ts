@@ -230,7 +230,7 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("keeps ODT form check boxes, list boxes, and combo boxes in attachment text", () =>
+  it.effect("keeps ODT form check, radio, list, combo, and text fields in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const path = NodePath.join(config.attachmentsDir, "form.odt");
@@ -244,22 +244,31 @@ describe("DocumentText", () => {
           '<form:checkbox form:name="Check Box 3" xml:id="control3" form:id="control3" form:current-state="checked"/>' +
           '<form:checkbox form:name="Check Box 4" xml:id="control4" form:id="control4" form:label="Late" form:state="checked"/>' +
           '<form:checkbox form:name="Check Box 5" xml:id="control5" form:id="control5" form:label="Open" form:state="checked" form:current-state="unchecked"/>' +
+          '<form:radio form:name="Delivery" xml:id="radio1" form:id="radio1" form:label="Express" form:current-selected="true"/>' +
+          '<form:radio form:name="Delivery" xml:id="radio2" form:id="radio2" form:label="Standard"/>' +
+          '<form:radio form:name="Delivery" xml:id="radio3" form:id="radio3" form:current-selected="true"/>' +
+          '<form:radio form:name="Delivery" xml:id="radio4" form:id="radio4" form:label="Pickup" form:selected="true"/>' +
+          '<form:radio form:name="Delivery" xml:id="radio5" form:id="radio5" form:label="Courier" form:selected="true" form:current-selected="false"/>' +
           '<form:listbox form:name="List Box 1" xml:id="list1" form:id="list1" form:dropdown="true"><form:option form:label="Draft" form:selected="true"/><form:option form:label="Approved" form:current-selected="true"/></form:listbox>' +
           '<form:listbox form:name="List Box 2" xml:id="list2" form:id="list2"><form:option form:label="Q4" form:selected="true" form:current-selected="true"/><form:option form:label="" form:value="0" form:current-selected="true"/></form:listbox>' +
           '<form:listbox form:name="List Box 3" xml:id="list3" form:id="list3" form:multiple="true"><form:option form:label="Alpha" form:current-selected="true"/><form:option form:label="Beta" form:current-selected="true"/></form:listbox>' +
           '<form:listbox form:name="List Box 4" xml:id="list4" form:id="list4"><form:option form:label="Draft" form:selected="true"/></form:listbox>' +
           '<form:combobox form:name="Combo Box 1" xml:id="combo1" form:id="combo1" form:value="Draft" form:current-value="Published"><form:item form:label="Draft"/><form:item form:label="Published"/></form:combobox>' +
           '<form:combobox form:name="Combo Box 2" xml:id="combo2" form:id="combo2" form:value="Draft"/>' +
+          '<form:text form:name="City" xml:id="city" form:id="city" form:current-value="Brussels"/>' +
+          '<form:text form:name="Cleared" xml:id="clearedText" form:id="clearedText" form:value="Default"/>' +
           "</form:form></office:forms>" +
           '<text:p>Invoice 42</text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control1"/> in full</text:p><text:p>Copy<draw:control text:anchor-type="as-char" draw:control="control2"/>today</text:p><text:p>Signed <draw:control text:anchor-type="as-char" draw:control="control3"/></text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control4"/></text:p><text:p><draw:control text:anchor-type="as-char" draw:control="control5"/></text:p><text:p>A<draw:control text:anchor-type="as-char" draw:control="missing"/>B</text:p>' +
+          '<text:p>Delivery: <draw:control text:anchor-type="as-char" draw:control="radio1"/><text:s/>/ <draw:control text:anchor-type="as-char" draw:control="radio2"/><text:s/>/ <draw:control text:anchor-type="as-char" draw:control="radio3"/><text:s/>/<text:s/><draw:control text:anchor-type="as-char" draw:control="radio4"/> / <draw:control text:anchor-type="as-char" draw:control="radio5"/></text:p>' +
           '<text:p>Status:<draw:control text:anchor-type="as-char" draw:control="list1"/>(<draw:control text:anchor-type="as-char" draw:control="list2"/>)</text:p>' +
           '<text:p>Tags: <draw:control text:anchor-type="as-char" draw:control="list3"/>; Cleared:<draw:control text:anchor-type="as-char" draw:control="list4"/>done</text:p>' +
           '<text:p>Release: <draw:control text:anchor-type="as-char" draw:control="combo1"/> / <draw:control text:anchor-type="as-char" draw:control="combo2"/>end</text:p>' +
+          '<text:p>Ship to:<draw:control text:anchor-type="as-char" draw:control="city"/> / <draw:control text:anchor-type="as-char" draw:control="clearedText"/>done</text:p>' +
           "</office:text></office:body></office:document-content>",
       });
       NodeFS.writeFileSync(path, Buffer.concat([...local, ...central, end]));
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(
-        "Invoice 42\n☒ Paid in full\nCopy ☐ Sent today\nSigned ☒\n☒ Late\n☐ Open\nAB\nStatus: Approved ( Q4 )\nTags: Alpha, Beta ; Cleared:done\nRelease: Published / end",
+        "Invoice 42\n☒ Paid in full\nCopy ☐ Sent today\nSigned ☒\n☒ Late\n☐ Open\nAB\nDelivery: ◉ Express / ○ Standard / ◉ / ○ Pickup / ○ Courier\nStatus: Approved ( Q4 )\nTags: Alpha, Beta ; Cleared:done\nRelease: Published / end\nShip to: Brussels / done",
       );
     }).pipe(Effect.provide(layer)),
   );
@@ -290,7 +299,7 @@ describe("DocumentText", () => {
         "Angle \u03b1 = 5\u00b12 \uf061\u2192 \uf061\u2264\u2265\uf0b1 \u2192(\uf061)";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".odt"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
-      expect(sidecar).toBe(path + "-v16.txt");
+      expect(sidecar).toBe(path + "-v18.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
       // A font-face declared only in styles.xml still names the family for content.xml.
@@ -392,8 +401,8 @@ describe("DocumentText", () => {
         expect(extracted).toBe(expected);
         NodeFS.writeFileSync(path + "-v15.txt", "Price: $5\n3412\n56\n78\n90");
         const documents = yield* DocumentText.DocumentText;
-        expect(yield* documents.ensure(path)).toBe(path + "-v25.txt");
-        expect(NodeFS.readFileSync(path + "-v25.txt", "utf8")).toBe(expected);
+        expect(yield* documents.ensure(path)).toBe(path + "-v26.txt");
+        expect(NodeFS.readFileSync(path + "-v26.txt", "utf8")).toBe(expected);
         expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
       }).pipe(Effect.provide(layer)),
   );
@@ -593,6 +602,14 @@ describe("DocumentText", () => {
           "Name: fill me caf\u00e9 \u0418\u043c\u044f \u540d\u524d a {b} c\\d [shown] once",
         ],
         [
+          "drop-down-fields",
+          String.raw`{\rtf1\ansi Colour {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffhaslistbox1\ffres1{\*\ffl Red}{\*\ffl Gr\'fcn}}}}}{\fldrslt {}}}, ` +
+            String.raw`size {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres25\ffdefres1{\*\ffl Small}{\*\ffl Large}}}}}{\fldrslt }}, ` +
+            String.raw`cached {\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl Old}{\*\ffl New}}}}}{\fldrslt {\b New}}}, ` +
+            String.raw`hidden {\v{\field{\*\fldinst { FORMDROPDOWN {\*\formfield{\fftype2\ffres0{\*\ffl secret}}}}}{\fldrslt }}}end\par}`,
+          "Colour Grün, size Large, cached New, hidden end",
+        ],
+        [
           "raised-and-lowered",
           String.raw`{\rtf1\ansi Area 10{\super 6} m, Ca{\super 2+}, Fe{\super 3 +}, m{\super 2 }area, 10{\super  2}, H{\sub 2}O, H{\sub 2 }gas, 1{\super st }floor, x{\super n-1} and 10{\up6 -3}; E = mc\super 2 \nosupersub exactly\par}`,
           "Area 10⁶ m, Ca²⁺, Fe³ ⁺, m² area, 10 ², H₂O, H₂ gas, 1st floor, xn-1 and 10⁻³; E = mc² exactly",
@@ -635,6 +652,12 @@ describe("DocumentText", () => {
         if (name === "libreoffice-symbol-font") {
           const stale = path + "-v11.txt";
           NodeFS.writeFileSync(stale, "Angle \uf061 = 5\uf0b12 \uf061\uf061");
+          expect(attachmentStoragePaths(path)).toContain(stale);
+        }
+        // Text cached before drop-down choices were kept is extracted again.
+        if (name === "drop-down-fields") {
+          const stale = path + "-v14.txt";
+          NodeFS.writeFileSync(stale, "Colour , size , cached New, hidden end");
           expect(attachmentStoragePaths(path)).toContain(stale);
         }
         if (name === "character-style") {
@@ -1485,6 +1508,8 @@ describe("DocumentText", () => {
             NodeFS.writeFileSync(path + "-v8.txt", "Rows: 123≠123≠1.5≠1.5≠123.");
             NodeFS.writeFileSync(path + "-v13.txt", "Fe3 +; m2 area; H2 gas");
             NodeFS.writeFileSync(path + "-v15.txt", "Status:");
+            NodeFS.writeFileSync(path + "-v16.txt", "Ship to:");
+            NodeFS.writeFileSync(path + "-v17.txt", "Delivery:");
           }
           if (item.ext === "odp") {
             NodeFS.writeFileSync(path + "-v5.txt", "a/b′");
@@ -1554,7 +1579,7 @@ describe("DocumentText", () => {
           }
           const sidecar =
             item.ext === "odt"
-              ? path + "-v16.txt"
+              ? path + "-v18.txt"
               : item.ext === "odp"
                 ? path + "-v10.txt"
                 : item.ext === "ods"
@@ -1566,11 +1591,11 @@ describe("DocumentText", () => {
                       : item.ext === "pptx"
                         ? path + "-v27.txt"
                         : item.ext === "epub"
-                          ? path + "-v25.txt"
+                          ? path + "-v26.txt"
                           : extractedTextPath(path);
           expect(yield* documents.ensure(path)).toBe(sidecar);
           expect(NodeFS.readFileSync(sidecar, "utf8")).toBe(extracted);
-          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v15.txt");
+          if (item.ext === "odt") expect(attachmentStoragePaths(path)).toContain(path + "-v17.txt");
           if (item.ext === "odp") expect(attachmentStoragePaths(path)).toContain(path + "-v9.txt");
           if (item.ext === "ods") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
           if (item.ext === "xlsx") expect(attachmentStoragePaths(path)).toContain(path + "-v6.txt");
@@ -1733,7 +1758,8 @@ describe("DocumentText", () => {
         "EPUB/content.opf":
           '<package xmlns="http://www.idpf.org/2007/opf" version="3.0" unique-identifier="id">' +
           '<manifest><item id=" ch " href=" text/ch001.xhtml#start " media-type="application/xhtml+xml"/>' +
-          '<item id=" map " href="map.bin" media-type="application/octet-stream" fallback="ch "/></manifest>' +
+          '<item id=" map " href="map.bin" media-type="application/octet-stream" fallback="missing "/>' +
+          '<item id="missing" href="missing.xhtml" media-type="application/xhtml+xml" fallback="ch "/></manifest>' +
           '<spine><itemref idref="ch"/><itemref idref="map "/></spine></package>',
         "EPUB/text/ch001.xhtml":
           '<html xmlns="http://www.w3.org/1999/xhtml"><body><p>Harbor opens at dawn.</p></body></html>',
@@ -1828,7 +1854,7 @@ describe("DocumentText", () => {
         const expectedOdt = "## Revenue\nQ4 summary.";
         expect(yield* Effect.promise(() => extractDocumentText(odtPath, ".odt"))).toBe(expectedOdt);
         const odtSidecar = yield* documents.ensure(odtPath);
-        expect(odtSidecar).toBe(odtPath + "-v16.txt");
+        expect(odtSidecar).toBe(odtPath + "-v18.txt");
         expect(NodeFS.readFileSync(odtSidecar!, "utf8")).toBe(expectedOdt);
         expect(attachmentStoragePaths(odtPath)).toContain(staleOdt);
       }).pipe(Effect.provide(layer)),

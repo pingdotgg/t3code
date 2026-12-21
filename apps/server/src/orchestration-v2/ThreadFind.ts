@@ -17,6 +17,7 @@ import { htmlRenderFromToolItem, mcpAppFromToolItem } from "@t3tools/shared/tool
 import * as Cache from "effect/Cache";
 import * as Data from "effect/Data";
 import * as Effect from "effect/Effect";
+import * as MutableHashMap from "effect/MutableHashMap";
 import * as Option from "effect/Option";
 import * as RcRef from "effect/RcRef";
 import * as Schema from "effect/Schema";
@@ -159,6 +160,8 @@ function documentFor(row: OrchestrationV2ProjectedTurnItem, count: number): Find
 function countSegments(segments: readonly string[], query: string) {
   return segments.reduce((sum, text) => sum + countThreadSearchOccurrences(text, query), 0);
 }
+
+const LARGE_TEXT_CAPACITY = 32;
 
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 
@@ -373,14 +376,11 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
           });
     });
   });
-  const makeTextCache = (capacity: number) =>
-    Cache.make({
-      capacity,
-      lookup: (key: TextKey) =>
-        Effect.zipWith(windowsDrivePaths, loadThreadFindText, (drivePaths, threadFindText) =>
-          parseText(threadFindText, key, drivePaths, homeDirectory),
-        ),
-    });
+  const parse = (key: TextKey) =>
+    Effect.zipWith(windowsDrivePaths, loadThreadFindText, (drivePaths, threadFindText) =>
+      parseText(threadFindText, key, drivePaths, homeDirectory),
+    );
+  const makeTextCache = (capacity: number) => Cache.make({ capacity, lookup: parse });
   // Text keys are message content, so entries never go stale. Cache TTL only expires on access
   // and would keep the last searched threads forever. Each search borrows this for its whole
   // stream, and all of it is dropped once Find is idle.
@@ -389,7 +389,7 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
       // Scans visit every message; a cache smaller than the thread churns without hits.
       text: makeTextCache(8192),
       // Bounded separately because each entry can hold a large body; typing reuses the parse.
-      largeText: makeTextCache(32),
+      largeText: makeTextCache(LARGE_TEXT_CAPACITY),
       scans: Effect.sync((): CompletedScans => new Map()),
       rendered: Effect.sync((): RenderedSnapshot => ({ current: undefined })),
     }),
@@ -599,6 +599,22 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               !(row.type === "user_message" && foldedAnswerRunIds.get(row.entryId) === row.runId),
           );
         const documents = new Map<number, FindDocument & RenderedDocument>();
+        // Large bodies this scan resolved; the first LARGE_TEXT_CAPACITY are the ones it holds in
+        // the LRU. Caching more would evict one the next keystroke's scan needs first, so every
+        // lookup would miss; the rest are parsed once per scan instead.
+        const largeSeen = MutableHashMap.empty<TextKey, readonly string[]>();
+        const largeSegments = Effect.fnUntraced(function* (key: TextKey) {
+          const seen = MutableHashMap.get(largeSeen, key);
+          if (Option.isSome(seen)) return seen.value;
+          const held = yield* Cache.getOption(textCache.largeText, key);
+          const segments = Option.isSome(held)
+            ? held.value
+            : MutableHashMap.size(largeSeen) >= LARGE_TEXT_CAPACITY
+              ? yield* parse(key)
+              : yield* Cache.get(textCache.largeText, key);
+          MutableHashMap.set(largeSeen, key, segments);
+          return segments;
+        });
         const count = Effect.fnUntraced(function* (row: FindPayload | RenderedDocument) {
           const cached = documents.get(row.position);
           if (cached) return cached;
@@ -616,10 +632,9 @@ export const makeThreadFind = Effect.fn("makeThreadFind")(function* (
               row.emptyText &&
               embeddedResultRunIds.has(decoded.item.runId)
                 ? []
-                : yield* Cache.get(
-                    key.text.length <= 32_768 ? textCache.text : textCache.largeText,
-                    key,
-                  );
+                : key.text.length <= 32_768
+                  ? yield* Cache.get(textCache.text, key)
+                  : yield* largeSegments(key);
             rendered = { ...documentFor(decoded, 0), segments, sourceLength: key.text.length };
           }
           const document = {
