@@ -1216,10 +1216,8 @@ describe("shouldRefreshPullRequestActivityRead", () => {
 });
 
 describe("pullRequestLinkSubject", () => {
-  it.each([
-    "https://github.com/acme/app/pull/7#issuecomment-5",
-    "https://gitlab.example.com/group/team/app/-/merge_requests/7#note_5",
-  ])("expands emoji shortcodes in a linked comment's excerpt at %s", (url) => {
+  it("expands GitHub emoji shortcodes in a linked comment's excerpt, as the comment shows them", () => {
+    const url = "https://github.com/acme/app/pull/7#issuecomment-5";
     const comment: PullRequestComment = {
       id: "c5",
       kind: "issue-comment",

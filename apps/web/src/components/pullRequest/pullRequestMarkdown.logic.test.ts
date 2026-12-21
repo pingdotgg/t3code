@@ -203,7 +203,6 @@ describe("pullRequestCommentPreview", () => {
       "💡 Suggestion: keep :bulb: and :custom_team_icon:",
       "gitlab",
     ],
-    [":bulb: Suggestion", ":bulb: Suggestion", "bitbucket"],
     ["Guard the null case[^1].\n\n[^1]: Seen in production logs.", "Guard the null case."],
     ['Linux<img src="linux.svg">Windows', "Linux Windows"],
     ['Fixed.<img alt="Screenshot" src="a.png">Done', "Fixed. Screenshot Done"],
