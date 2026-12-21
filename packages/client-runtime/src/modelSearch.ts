@@ -100,7 +100,7 @@ function scoreParsedModelPickerSearch(
 
   for (const token of parsed.tokens) {
     let best = Number.POSITIVE_INFINITY;
-    // scoreNonFuzzyQueryMatch uses ignorePosition: true: non-fuzzy scores stay <= slot * 10 + 6 < 100 (fuzzy >= 100).
+    // Direct hits score at most slot * 10 + 6 and fuzzy hits at least 100, so the first direct hit wins.
     for (let slot = 0; slot < fields.length; slot += 1) {
       const field = fields[slot];
       if (!field) continue;
