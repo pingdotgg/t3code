@@ -15,4 +15,17 @@ describe("scoreSlashSkillQuery", () => {
     expect(scoreSlashSkillQuery(skill, "skill:한글")).not.toBeNull();
     expect(scoreSlashSkillQuery(skill, "café".normalize("NFD"))).not.toBeNull();
   });
+
+  it("matches fuzzy skill names and display names like web and the $ menu", () => {
+    const skill = {
+      name: "deploy-prod",
+      path: "/tmp/deploy-prod/SKILL.md",
+      enabled: true,
+      displayName: "Ship Production",
+    };
+
+    expect(scoreSlashSkillQuery(skill, "dpl")).toBe(112);
+    expect(scoreSlashSkillQuery(skill, "shpp")).not.toBeNull();
+    expect(scoreSlashSkillQuery(skill, "deploy")).toBeLessThan(scoreSlashSkillQuery(skill, "dpl")!);
+  });
 });
