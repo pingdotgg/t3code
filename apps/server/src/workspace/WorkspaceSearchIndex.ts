@@ -391,6 +391,10 @@ function preserveRegexWhitespace(query: string): string {
   return result;
 }
 
+function isLonePathSearchWord(word: string, wordCount: number): boolean {
+  return wordCount === 1 && /^\/.*[^/]|^[^*!].*\/$/s.test(word);
+}
+
 function foldCaseForFffLiteralQuery(query: string): string {
   const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
@@ -417,7 +421,7 @@ function foldCaseForFffLiteralQuery(query: string): string {
     const word = match[0];
     const wordStart = match.index;
     const wordEnd = wordStart + word.length;
-    if (wordCount > 1 && isGrepFilterWord(word)) {
+    if (!isLonePathSearchWord(word, wordCount) && isGrepFilterWord(word)) {
       if (runStart >= 0) {
         const separatorStart = wordStart - 1;
         flushRun(separatorStart);
@@ -464,9 +468,9 @@ function buildContentSearchQuery(input: Omit<ProjectSearchContentsInput, "cwd">)
 // fff's plain search only folds ASCII, so accented letters need an explicit regex pattern.
 // Only non-filter search words are checked; filter words (`src/`, `*.rs`, `type:rust`) stay intact.
 function foldsCase(query: string): boolean {
-  const words = [...query.matchAll(/\S+/g)].map(([word]) => word);
+  const words = [...query.matchAll(/\P{White_Space}+/gu)].map(([word]) => word);
   for (const word of words) {
-    if (words.length > 1 && isGrepFilterWord(word)) continue;
+    if (!isLonePathSearchWord(word, words.length) && isGrepFilterWord(word)) continue;
     for (const letter of word) {
       if (letter > "\x7f" && caseForms(letter).length > 1) return true;
     }

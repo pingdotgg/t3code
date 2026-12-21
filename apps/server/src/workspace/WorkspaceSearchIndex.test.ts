@@ -631,6 +631,8 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       path.join(cwd, "src", "notes.rs"),
       "café\nCAFÉ\nCafé au\nCafé  au\nfoo ÉCOLE/X\n",
     );
+    yield* fileSystem.writeFileString(path.join(cwd, "élan.txt"), "!élan\nhello\n");
+    yield* fileSystem.writeFileString(path.join(cwd, "other.txt"), "!élan\nhello\n");
     const searchIndex = yield* WorkspaceSearchIndex.make(cwd, "content");
     const search = (query: string, wholeWord = false, caseSensitive = false) =>
       searchIndex
@@ -716,6 +718,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ["café  au", [["src/notes.rs", 4]]],
       ["é\n*foo", []],
       ["É\u00a0*FOO", [["notes.md", 10]]],
+      ["!élan", [["other.txt", 1]]],
     ] as const) {
       const result = yield* searchIndex.searchContents({
         query,
