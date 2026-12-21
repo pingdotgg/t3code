@@ -1203,6 +1203,10 @@ describe("DesktopWindow", () => {
             return yield* Effect.die("expected move, minimize, and restore listeners");
           }
 
+          const afterRestoreEvent = Effect.callback<void>((resume) => {
+            setImmediate(() => resume(Effect.void));
+          });
+
           move();
           fakeWindow.isMinimized.mockReturnValue(true);
           fakeWindow.getBounds.mockReturnValue({ x: -32000, y: -32000, width: 160, height: 28 });
@@ -1213,6 +1217,8 @@ describe("DesktopWindow", () => {
           fakeWindow.getBounds.mockReturnValue(displayOne);
           move();
           restore();
+          assert.equal(fakeWindow.setBounds.mock.calls.length, 0);
+          yield* afterRestoreEvent;
 
           assert.equal(fakeWindow.unmaximize.mock.calls.length, 1);
           assert.deepEqual(fakeWindow.setBounds.mock.calls, [[displayTwoNormalBounds]]);
@@ -1236,6 +1242,7 @@ describe("DesktopWindow", () => {
           fakeWindow.isMinimized.mockReturnValue(false);
           fakeWindow.getBounds.mockReturnValue(displayOne);
           restore();
+          yield* afterRestoreEvent;
 
           assert.equal(fakeWindow.setBounds.mock.calls.length, 1);
         }).pipe(

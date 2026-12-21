@@ -1095,7 +1095,8 @@ export const make = Effect.gen(function* () {
     });
     window.on("restore", () => {
       if (environment.platform === "win32") {
-        returnToPreMinimizeDisplay();
+        // Electron drops setBounds on a maximized window while it is still emitting restore.
+        setImmediate(returnToPreMinimizeDisplay);
       }
       sendHiddenState();
     });
