@@ -17,6 +17,8 @@ const DEVICE_HUB_PACKAGE = "expo-device-hub";
 export const DEVICE_HUB_VERSION = DEVICE_TOOL_VERSIONS[DEVICE_HUB_PACKAGE];
 const AGENT_DEVICE_PACKAGE = "agent-device";
 export const AGENT_DEVICE_VERSION = DEVICE_TOOL_VERSIONS[AGENT_DEVICE_PACKAGE];
+const ARGENT_PACKAGE = "@swmansion/argent";
+export const ARGENT_VERSION = DEVICE_TOOL_VERSIONS[ARGENT_PACKAGE];
 
 const INSTALL_TIMEOUT = Duration.minutes(10);
 const installLock = Semaphore.makeUnsafe(1);
@@ -54,6 +56,7 @@ interface ToolSpec {
   readonly name: string;
   readonly version: string;
   readonly entry: ReadonlyArray<string>;
+  readonly installFlags?: ReadonlyArray<string>;
 }
 
 const HUB_SPEC: ToolSpec = {
@@ -66,6 +69,13 @@ const AGENT_DEVICE_SPEC: ToolSpec = {
   name: AGENT_DEVICE_PACKAGE,
   version: AGENT_DEVICE_VERSION,
   entry: ["bin", "agent-device.mjs"],
+};
+
+const ARGENT_SPEC: ToolSpec = {
+  name: ARGENT_PACKAGE,
+  version: ARGENT_VERSION,
+  entry: ["dist", "cli.js"],
+  installFlags: ["--omit=optional"],
 };
 
 const toolPaths = (path: Path.Path, baseDir: string, spec: ToolSpec): DeviceToolPaths => {
@@ -132,6 +142,7 @@ const installTool = Effect.fn("DeviceToolchain.installTool")(function* (
       stagingDir,
       "--no-fund",
       "--no-audit",
+      ...(spec.installFlags ?? []),
       `${spec.name}@${spec.version}`,
     ];
     const result = yield* runner
@@ -208,6 +219,37 @@ export const ensureDeviceHub = (baseDir: string) =>
 
 export const ensureAgentDevice = (baseDir: string) =>
   ensureTool(baseDir, AGENT_DEVICE_SPEC, (paths) => paths.agentDevice);
+
+export const ensureArgent = Effect.fn("DeviceToolchain.ensureArgent")(function* (baseDir: string) {
+  const path = yield* Path.Path;
+  return yield* installLock.withPermit(
+    installTool(ARGENT_SPEC, toolPaths(path, baseDir, ARGENT_SPEC)),
+  );
+});
+
+export const isArgentInstalled = Effect.fn("DeviceToolchain.isArgentInstalled")(function* (
+  baseDir: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  return yield* isInstalled(fs, toolPaths(path, baseDir, ARGENT_SPEC), ARGENT_VERSION);
+});
+
+/** Entries of every completed Argent install, the pinned one or not; never installs. */
+export const installedArgentEntries = Effect.fn("DeviceToolchain.installedArgentEntries")(
+  function* (baseDir: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const versions = yield* fs
+      .readDirectory(path.join(baseDir, "tools", ARGENT_PACKAGE))
+      .pipe(Effect.orElseSucceed((): ReadonlyArray<string> => []));
+    const pathsOf = (version: string) => toolPaths(path, baseDir, { ...ARGENT_SPEC, version });
+    const installed = yield* Effect.filter(versions, (version) =>
+      isInstalled(fs, pathsOf(version), version),
+    );
+    return installed.map((version) => pathsOf(version).entryPath);
+  },
+);
 
 const isToolInstalled = Effect.fn("DeviceToolchain.isToolInstalled")(function* (
   baseDir: string,

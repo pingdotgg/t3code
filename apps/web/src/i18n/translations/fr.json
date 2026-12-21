@@ -17426,6 +17426,10 @@
   "b54d5742ca89d371": "Mettre à jour",
   "7d9ac56125829eb1": "Vérifier les versions",
   "5be9c337d69e3d16": "Accès des agents aux appareils",
+  "5ba5723ec375df38": "Les hôtes EAS, Simlock et SSH utilisent toujours agent-device.",
+  "1263c252c02f1a8f": "Les machines sélectionnées utilisent des pilotes d’appareils différents.",
+  "335b2de342014e43": "T3 Code télécharge Argent (environ 170 Mo) la première fois que vous activez Les agents peuvent utiliser les appareils, cliquez sur Réessayer ou qu'un agent ouvre un appareil. Les hôtes EAS, Simlock et SSH utilisent toujours agent-device.",
+  "759122807f61e3d0": "Pilote d’appareils",
   "94ef5d5a3b46989b": "Autorise les agents de ce projet à utiliser le navigateur partagé. S’applique au prochain démarrage de la session de l’agent.",
   "b8769de4131b9f99": "Autorise les agents à utiliser le navigateur partagé. Les projets peuvent remplacer ce paramètre.",
   "02115dc63dd76d95": "Réinitialiser l’accès par défaut au navigateur à la valeur par défaut",
@@ -17460,6 +17464,7 @@
       "i": 1
     }
   ],
+  "fe7916c9795ede44": "Les nouvelles sessions d’agent peuvent ouvrir et piloter ces appareils.",
   "151f86b6dcd56244": [
     "Les nouvelles sessions d’agent peuvent ouvrir et piloter ces appareils. agent-device :",
     " ",
@@ -21484,6 +21489,7 @@
   "81aca3de1b2118ca": "appareil hôtes ssh distant mac mini identité clé connexion eas expo cloud simlock pool passerelle simulateurs locaux",
   "13af20be1cca2a7e": "Les agents peuvent utiliser les appareils",
   "6acc981c55b72099": "autoriser simulateur émulateur ios android piloter outils sessions",
+  "16bc2ee6ab23c200": "argent agent-device simulateur émulateur ios android téléphone pilote driver",
   "d619bbb1d51bb16b": "Utiliser les appareils",
   "3b5beae9541e613b": "hub d’appareils simulateur émulateur ios android installer démarrer version",
   "1b2f5a8deec6762f": "prise en charge simulateur xcode android studio sdk avd runtime",

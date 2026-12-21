@@ -17134,6 +17134,10 @@
   "b54d5742ca89d371": "Update",
   "7d9ac56125829eb1": "Check versions",
   "5be9c337d69e3d16": "Agent device access",
+  "5ba5723ec375df38": "EAS, Simlock and SSH hosts always use agent-device.",
+  "1263c252c02f1a8f": "The selected machines use different device drivers.",
+  "335b2de342014e43": "T3 Code downloads Argent (about 170 MB) the first time you turn on Agents can use devices, press Retry, or an agent opens a device. EAS, Simlock and SSH hosts always use agent-device.",
+  "759122807f61e3d0": "Device driver",
   "94ef5d5a3b46989b": "Allow agents in this project to use the shared browser. Applies when the agent session next starts.",
   "b8769de4131b9f99": "Allow agents to use the shared browser. Projects can override it.",
   "02115dc63dd76d95": "Reset default browser access to default",
@@ -17168,6 +17172,7 @@
       "i": 1
     }
   ],
+  "fe7916c9795ede44": "New agent sessions can open and drive these devices.",
   "151f86b6dcd56244": [
     "New agent sessions can open and drive these devices. agent-device:",
     " ",
@@ -21104,6 +21109,7 @@
   "81aca3de1b2118ca": "device hosts ssh remote mac mini identity key connection eas expo cloud simlock pool gateway local simulators",
   "13af20be1cca2a7e": "Agents can use devices",
   "6acc981c55b72099": "allow simulator emulator ios android drive tools sessions",
+  "16bc2ee6ab23c200": "argent agent-device simulator emulator ios android phone driver",
   "d619bbb1d51bb16b": "Use devices",
   "3b5beae9541e613b": "device hub simulator emulator ios android install start version",
   "1b2f5a8deec6762f": "simulator support xcode android studio sdk avd runtime",

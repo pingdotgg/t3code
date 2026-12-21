@@ -1,4 +1,5 @@
 import type {
+  DeviceAgentDriver,
   DeviceBootError,
   DeviceHostId,
   DeviceHostUnavailableError,
@@ -12,6 +13,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type { NodeRuntimeUnavailableError } from "@t3tools/shared/nodeRuntime";
+
+import type { ArgentClaimOutcome } from "./Argent.ts";
 
 export class DeviceHostError extends Schema.TaggedError<DeviceHostError>()("DeviceHostError", {
   hostId: Schema.String,
@@ -75,6 +78,8 @@ export interface AgentDeviceEndpoint {
   readonly baseUrl: string;
   readonly token: string;
   readonly entryPath: string;
+  /** Set when an Argent server drives the devices instead of an agent-device daemon. */
+  readonly driver?: "argent";
 }
 
 export type HostDevice = Omit<DeviceSummary, "hostId">;
@@ -159,6 +164,11 @@ export interface DeviceHostReady {
     session: string,
     deviceId: string,
   ) => Effect.Effect<void, DeviceOperationError>;
+  /** Holds a device for an Argent session until it releases it. Set while an Argent server runs. */
+  readonly claimAgentSession?: (
+    session: string,
+    deviceId: string,
+  ) => Effect.Effect<ArgentClaimOutcome>;
   readonly hub: DeviceHubEndpoint;
   readonly devices: DeviceOperations;
   readonly run: (
@@ -201,8 +211,10 @@ export class DeviceHost extends Context.Service<
     readonly ensureReady: (
       onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
     ) => Effect.Effect<DeviceHostReady, DeviceHostError | NodeRuntimeUnavailableError>;
+    /** Hosts other than the local one always use agent-device. */
     readonly ensureAgentReady: (
       onPhase: (phase: "installing" | "starting", detail?: string) => Effect.Effect<void>,
+      driver?: DeviceAgentDriver,
     ) => Effect.Effect<
       DeviceHostAgentReady,
       DeviceHostError | DeviceHostTimeoutError | AgentDeviceStartError | NodeRuntimeUnavailableError

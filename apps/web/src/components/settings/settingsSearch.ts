@@ -1357,6 +1357,14 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("allow simulator emulator ios android drive tools sessions")],
   },
   {
+    id: "device-agent-driver",
+    title: msg("Device driver"),
+    to: "/settings/devices",
+    targetId: "devices",
+    scope: "environment-defaults",
+    searchTerms: [msg("argent agent-device simulator emulator ios android phone driver")],
+  },
+  {
     id: "device-hub",
     title: msg("Use devices"),
     to: "/settings/devices",

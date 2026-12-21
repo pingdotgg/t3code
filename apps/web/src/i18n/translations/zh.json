@@ -16094,6 +16094,10 @@
   "b54d5742ca89d371": "更新",
   "7d9ac56125829eb1": "检查版本",
   "5be9c337d69e3d16": "智能体设备访问",
+  "5ba5723ec375df38": "EAS、Simlock 和 SSH 主机始终使用 agent-device。",
+  "1263c252c02f1a8f": "所选机器使用的设备驱动不同。",
+  "335b2de342014e43": "首次开启允许智能体使用设备、点击重试或智能体打开设备时，T3 Code 会下载 Argent（约 170 MB）。EAS、Simlock 和 SSH 主机始终使用 agent-device。",
+  "759122807f61e3d0": "设备驱动",
   "94ef5d5a3b46989b": "允许此项目中的智能体使用共享浏览器。下次启动智能体会话时生效。",
   "b8769de4131b9f99": "允许智能体使用共享浏览器。项目可以覆盖此设置。",
   "02115dc63dd76d95": "重置默认浏览器访问权限为默认值",
@@ -16128,6 +16132,7 @@
       "i": 1
     }
   ],
+  "fe7916c9795ede44": "新的智能体会话可以打开并操控这些设备。",
   "151f86b6dcd56244": [
     "新的智能体会话可以打开并操控这些设备。agent-device：",
     " ",
@@ -19973,6 +19978,7 @@
   "81aca3de1b2118ca": "设备 主机 ssh 远程 mac mini 身份 密钥 连接 eas expo 云 simlock 池 网关 本地 模拟器",
   "13af20be1cca2a7e": "允许智能体使用设备",
   "6acc981c55b72099": "允许 模拟器 ios android 操控 工具 智能体会话",
+  "16bc2ee6ab23c200": "argent agent-device 模拟器 ios android 手机 驱动 driver",
   "d619bbb1d51bb16b": "使用设备",
   "3b5beae9541e613b": "设备 hub 模拟器 ios android 安装 启动 版本",
   "1b2f5a8deec6762f": "模拟器 支持 xcode android studio sdk avd 运行时",

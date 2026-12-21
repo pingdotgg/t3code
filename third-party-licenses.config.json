@@ -118,6 +118,30 @@
     {
       "bundles": ["device-tools"],
       "includeInBundles": ["mobile", "web"],
+      "license": "Apache-2.0",
+      "name": "@swmansion/argent",
+      "sourceUrl": "https://github.com/software-mansion/argent",
+      "generatedNotices": [
+        {
+          "licenseId": "Apache-2.0",
+          "copyrights": ["Copyright 2026 Software Mansion S.A."],
+          "preamble": [
+            "Argent's native helpers (bin/simulator-server, bin/ax-service and the dylibs in dylibs/) are not under the Apache License: they are proprietary to Software Mansion S.A. and licensed only for use with this package."
+          ]
+        }
+      ]
+    },
+    {
+      "bundles": ["device-tools"],
+      "includeInBundles": ["mobile", "web"],
+      "license": "Proprietary",
+      "name": "argent-cloud",
+      "sourceUrl": "https://docs.swmansion.com/argent/docs/cloud/",
+      "noticeFile": "third-party-licenses/argent-cloud.txt"
+    },
+    {
+      "bundles": ["device-tools"],
+      "includeInBundles": ["mobile", "web"],
       "license": "MIT AND Apache-2.0 AND BSD-3-Clause",
       "name": "expo-device-hub",
       "sourceUrl": "https://github.com/expo/expo-device-hub",

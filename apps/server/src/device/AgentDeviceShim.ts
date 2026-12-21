@@ -7,9 +7,10 @@ import * as Path from "effect/Path";
 import { rawAsset } from "../rawAsset.ts";
 
 const SHIM_DIR = "device/bin";
-const TARGETS_DIR = "device/targets";
-const STALE_RUNTIME =
-  "This agent-device command is out of date because T3 Code moved or updated its runtime. Call device_open again for a fresh one.";
+export const TARGETS_DIR = "device/targets";
+export const staleRuntime = (command: string) =>
+  `This ${command} command is out of date because T3 Code moved or updated its runtime. Call device_open again for a fresh one.`;
+const STALE_RUNTIME = staleRuntime("agent-device");
 
 const quoteShell = (value: string) => "'" + value.replaceAll("'", "'\"'\"'") + "'";
 
@@ -190,31 +191,29 @@ const launcherSource = (
     }),
   );
 
-/** Writes a launcher into `dir` and returns the executable agents run. */
-const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
+/** Writes `<command>-launcher.mjs` into `dir` and returns the `command` executable agents run. */
+export const writeLauncher = Effect.fn("AgentDeviceShim.writeLauncher")(function* (input: {
   readonly stateDir: string;
   readonly dir: string;
-  readonly entryPath: string;
-  readonly boundArgs: ReadonlyArray<string>;
+  readonly command: string;
+  readonly source: (node: string, platform: NodeJS.Platform) => string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const platform = yield* HostProcess.Platform;
   const node = yield* resolveNodeExecutable("Device automation");
+  const stale = staleRuntime(input.command);
   yield* ensureDeviceDirectory(input.stateDir, input.dir);
-  const launcherPath = path.join(input.dir, "agent-device-launcher.mjs");
-  yield* fs.writeFileString(
-    launcherPath,
-    launcherSource(node, input.entryPath, input.boundArgs, platform),
-  );
+  const launcherPath = path.join(input.dir, `${input.command}-launcher.mjs`);
+  yield* fs.writeFileString(launcherPath, input.source(node, platform));
   if (platform === "win32") {
-    const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${STALE_RUNTIME} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
-    const scriptPath = path.join(input.dir, "agent-device.cmd");
+    const script = `@echo off\r\nsetlocal EnableExtensions DisableDelayedExpansion\r\nif not exist "${node}" (echo ${stale} 1>&2 & exit /b 1)\r\nset "ELECTRON_RUN_AS_NODE=1"\r\n"${node}" "${launcherPath}" %*\r\n`;
+    const scriptPath = path.join(input.dir, `${input.command}.cmd`);
     yield* fs.writeFileString(scriptPath, script);
     return scriptPath;
   }
-  const script = `#!/bin/sh\n[ -x ${quoteShell(node)} ] || { echo ${quoteShell(STALE_RUNTIME)} >&2; exit 1; }\nexport ELECTRON_RUN_AS_NODE=1\nexec ${quoteShell(node)} ${quoteShell(launcherPath)} "$@"\n`;
-  const scriptPath = path.join(input.dir, "agent-device");
+  const script = `#!/bin/sh\n[ -x ${quoteShell(node)} ] || { echo ${quoteShell(stale)} >&2; exit 1; }\nexport ELECTRON_RUN_AS_NODE=1\nexec ${quoteShell(node)} ${quoteShell(launcherPath)} "$@"\n`;
+  const scriptPath = path.join(input.dir, input.command);
   yield* fs.writeFileString(scriptPath, script);
   yield* fs.chmod(scriptPath, 0o755);
   return scriptPath;
@@ -230,8 +229,8 @@ export const ensureAgentDeviceShim = Effect.fn("AgentDeviceShim.ensure")(functio
   yield* writeLauncher({
     stateDir: input.stateDir,
     dir: shimDir,
-    entryPath: input.entryPath,
-    boundArgs: [],
+    command: "agent-device",
+    source: (node, platform) => launcherSource(node, input.entryPath, [], platform),
   });
   return shimDir;
 });
@@ -250,8 +249,8 @@ export const bindAgentDeviceLauncher = Effect.fn("AgentDeviceShim.bind")(functio
   return yield* writeLauncher({
     stateDir: input.stateDir,
     dir: path.join(input.stateDir, TARGETS_DIR, input.session),
-    entryPath: input.entryPath,
-    boundArgs: input.targetArgs,
+    command: "agent-device",
+    source: (node, platform) => launcherSource(node, input.entryPath, input.targetArgs, platform),
   });
 });
 

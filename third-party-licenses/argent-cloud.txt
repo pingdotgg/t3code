@@ -1,0 +1,9 @@
+Argent Cloud client
+Copyright (c) 2026 Software Mansion S.A.
+
+The Argent Cloud client, including the argent-cloud and sim-remote binaries
+and the argent-cloud and @swmansion/argent-cloud-* npm packages, is the
+proprietary intellectual property of Software Mansion S.A. and is licensed
+solely for use in conjunction with Argent and Argent Cloud. Decompiling,
+reverse engineering, disassembling, or redistributing it without explicit
+written permission from Software Mansion S.A. is strictly prohibited.

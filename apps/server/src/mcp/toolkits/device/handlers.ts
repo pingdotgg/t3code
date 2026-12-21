@@ -15,6 +15,7 @@ import { backgroundWorkHoldsCompletion } from "@t3tools/shared/orchestrationV2Pe
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import { ARGENT_CLAIM_IDLE_SECONDS, type ArgentClaimOutcome } from "../../../device/Argent.ts";
 import * as DeviceService from "../../../device/DeviceService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
@@ -91,14 +92,95 @@ function agentDeviceQuickStart(
     `  ${run("record start --scope device /tmp/run.mp4")}  # then record stop`,
     `  ${run("install <app> <path-to-.app-or-.apk>")}`,
     `Prefer snapshot refs over coordinates. Run ${executable} help <command> for flags and ${executable} help workflow for guides.`,
-    "Do not use simctl, idb, adb or ssh for those actions. They stay fine for builds, installs, code sync, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.",
-    "Each device_open returns its own command; opening another device does not retarget this one.",
-    ...(target === ""
+    DIRECT_TOOLS_NOTE,
+    OWN_COMMAND_NOTE,
+    ...(target === "" ? [BOUND_COMMAND_NOTE] : []),
+    platformNotes,
+  ].join("\n");
+}
+
+const DIRECT_TOOLS_NOTE =
+  "Do not use simctl, idb, adb or ssh for those actions. They stay fine for builds, installs, code sync, Metro, port forwards, logs, test runners and what this command cannot do; come back to it for every UI action and screenshot so the user can watch.";
+const OWN_COMMAND_NOTE =
+  "Each device_open returns its own command; opening another device does not retarget this one.";
+const BOUND_COMMAND_NOTE =
+  "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.";
+
+function sharedDeviceNotes(holders: ReadonlyArray<string>, inUseError: string): Array<string> {
+  if (holders.length === 0) return [];
+  return [
+    holders.length === 1
+      ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with ${inUseError}, open another device from device_list or wait for that thread.`
+      : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with ${inUseError}, open another device from device_list or wait for those threads.`,
+  ];
+}
+
+function argentClaimNote(
+  outcome: ArgentClaimOutcome | null,
+  holders: ReadonlyArray<string>,
+  executable: string,
+): string | null {
+  if (outcome === null) return null;
+  switch (outcome.status) {
+    case "claimed":
+      return [
+        `This thread has claimed the device: other sessions' commands on it fail until ${ARGENT_CLAIM_IDLE_SECONDS} s after your last command, or until you run ${executable} release-device or device_close. Run ${executable} release-device before delegating work on this device to another thread.`,
+        ...sharedDeviceNotes(holders, `"claimed by Argent session"`),
+      ].join(" ");
+    case "in-use":
+      return [
+        outcome.message,
+        ...(holders.length > 0
+          ? [
+              `Threads with it open: ${holders.join(", ")}. Call device_open again once that thread is idle.`,
+            ]
+          : []),
+        "In T3 Code, list-devices is device_list.",
+      ].join(" ");
+    case "failed":
+      return null;
+  }
+}
+
+const ARGENT_COMMANDS = [
+  "list-apps",
+  "launch-app --bundleId <bundle-or-package-id>  # restart-app relaunches it",
+  "open-url --url <deep-link-url>",
+  "describe  # element tree, system dialogs included; each element ends with its tap point @(x,y)",
+  "gesture-tap --x 0.5 --y 0.9 --capture  # x and y from describe's @(x,y); --capture prints the settled screen",
+  'fill --text "text"  # sets the focused field to this text: tap the field first',
+  "settings-permissions --action grant --permission camera --bundleId <id>",
+  "screenshot",
+  "screen-recording-start  # then screen-recording-stop",
+  "device-logs-start --grep <process>  # then device-logs",
+  "reinstall-app --bundleId <id> --appPath <path-to-.app-or-.apk>  # uninstall-app removes",
+];
+
+function argentQuickStart(
+  device: DeviceSummary,
+  command: string,
+  claim: ArgentClaimOutcome | null,
+  holders: ReadonlyArray<string>,
+  platform: NodeJS.Platform,
+): string {
+  const executable = commandWord(command, platform);
+  const claimNote = argentClaimNote(claim, holders, executable);
+  return [
+    `The user is watching ${device.name} (${device.version}) in the Device panel.`,
+    `Drive it with ${executable}, Argent's CLI bound to this device and session, so it needs no --udid. Use this exact path; login shells may reset PATH.`,
+    ...(claimNote ? [claimNote] : []),
+    "Every app launch, deep link, tap, text entry, system dialog, setting, screenshot and recording on this device goes through it. Use device_screenshot just to look.",
+    ...ARGENT_COMMANDS.map((args) => `  ${executable} ${args}`),
+    ...(device.platform === "ios" && !device.physical
       ? [
-          "The command is removed when the device closes or T3 Code restarts. If it is missing, call device_open again.",
+          `System alerts need Argent's accessibility setup, which it applies when it boots the simulator. If describe says it could not verify pre-boot accessibility settings, run ${executable} boot-device --force once; it restarts the simulator.`,
         ]
       : []),
-    platformNotes,
+    "Wait with await-ui-element instead of sleep, and run steps you know in advance in one run-sequence call. Object flags end in -json: --selector-json, --steps-json.",
+    `Tap points go stale when the screen changes: run describe again. If describe says the screen is not ready, run it again. Run ${executable} <tool> --help for flags, and ${executable} tools to list every tool, such as system-settings, keyboard, gesture-swipe and button.`,
+    DIRECT_TOOLS_NOTE,
+    OWN_COMMAND_NOTE,
+    BOUND_COMMAND_NOTE,
   ].join("\n");
 }
 
@@ -381,7 +463,11 @@ const handlers = {
           : agentDeviceTargetArgs({ ...device, id: agent.agentDeviceId })),
         ...agent.args,
       ];
-      const launcher = yield* devices.agentLauncher({ ...opened, targetArgs });
+      const launcher = yield* devices.agentLauncher({
+        ...opened,
+        targetArgs,
+        argent: agent.argent,
+      });
       if (Option.isNone(launcher)) {
         return yield* new DeviceToolUnavailableError({
           reason:
@@ -389,17 +475,23 @@ const handlers = {
         });
       }
       const command = launcher.value;
+      if (agent.argent)
+        return {
+          device,
+          agentDevice: { command, targetArgs, session: agent.session },
+          quickStart: argentQuickStart(
+            device,
+            command,
+            yield* devices.agentClaim(opened),
+            holders,
+            yield* HostProcess.Platform,
+          ),
+        };
       return {
         device,
         agentDevice: { command, targetArgs, session: agent.session },
         quickStart: [
-          ...(holders.length > 0
-            ? [
-                holders.length === 1
-                  ? `Thread ${holders[0]} also has this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for that thread.`
-                  : `Threads ${holders.join(", ")} also have this device open and may be driving it. If a command fails with DEVICE_IN_USE, open another device from device_list or wait for those threads.`,
-              ]
-            : []),
+          ...sharedDeviceNotes(holders, "DEVICE_IN_USE"),
           agentDeviceQuickStart(
             device,
             [],

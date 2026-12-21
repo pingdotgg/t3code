@@ -1,4 +1,5 @@
 {
   "agent-device": "0.22.0",
-  "expo-device-hub": "0.26.1"
+  "expo-device-hub": "0.26.1",
+  "@swmansion/argent": "0.39.0"
 }

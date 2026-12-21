@@ -36,6 +36,10 @@ import { McpSchema, McpServer } from "effect/ai";
 import * as ServerConfig from "../../apps/server/src/config.ts";
 import * as AgentDeviceShim from "../../apps/server/src/device/AgentDeviceShim.ts";
 import {
+  type ArgentClaimOutcome,
+  bindArgentLauncher,
+} from "../../apps/server/src/device/Argent.ts";
+import {
   agentDeviceConfigPath,
   agentDeviceSession,
 } from "../../apps/server/src/device/AgentDeviceTarget.ts";
@@ -71,6 +75,10 @@ export interface DeviceWorld {
   readonly deviceInvalidCapture?: boolean | undefined;
   /** Devices another thread's agent-device session holds, by device id: that thread's id. */
   readonly deviceOwners?: Readonly<Record<string, string>> | undefined;
+  /** "argent": this machine's devices are driven with Argent's CLI instead of agent-device. */
+  readonly deviceDriver?: "argent" | undefined;
+  /** Devices another Argent session claims, by device id: Argent's DEVICE_IN_USE message. */
+  readonly argentInUse?: Readonly<Record<string, string>> | undefined;
 }
 
 /** A shell, file or web call and the output the agent saw. */
@@ -567,8 +575,10 @@ const fakeHost = (
   id: DeviceHostId,
   label: string,
   agentEntry: string,
+  argentEntry: string,
 ): DeviceHost.DeviceHost["Service"] => {
   const devices = world.devices.filter((device) => device.hostId === id);
+  const argent = world.deviceDriver === "argent" && id === LOCAL_DEVICE_HOST_ID;
   const discovery = world.deviceDiscoveryFailures?.[id];
   const booted = new Map(devices.map((device) => [device.id, device.booted]));
   const availability = (platform: DevicePlatform) =>
@@ -609,12 +619,17 @@ const fakeHost = (
     // T3 checks an Android emulator's host for ffmpeg's H.264 encoder before streaming it.
     run: () => Effect.succeed({ stdout: " V....D libx264 H.264\n", stderr: "", code: 0 }),
     helpers: { serveSimAxSettings: null, serveSimCli: null },
+    ...(argent
+      ? {
+          claimAgentSession: (_session: string, deviceId: string) =>
+            Effect.succeed(argentClaim(world, deviceId)),
+          releaseAgentSession: () => Effect.void,
+        }
+      : {}),
   };
-  const agentDevice = {
-    baseUrl: `${HUB}/api/device-hub/agent/${id}`,
-    token: id,
-    entryPath: agentEntry,
-  };
+  const agentDevice = argent
+    ? { baseUrl: `${HUB}/argent`, token: id, entryPath: argentEntry, driver: "argent" as const }
+    : { baseUrl: `${HUB}/api/device-hub/agent/${id}`, token: id, entryPath: agentEntry };
   return {
     id,
     label,
@@ -635,9 +650,19 @@ const fakeHost = (
   };
 };
 
+const argentClaim = (world: DeviceWorld, deviceId: string): ArgentClaimOutcome => {
+  const message = world.argentInUse?.[deviceId];
+  return message === undefined ? { status: "claimed" } : { status: "in-use", message };
+};
+
 // Refs before and after T3 binds a launcher to each session run this same code. Optional
 // exports detect the newer API; makeWithHosts ignores a fifth argument it does not take.
-type BoundTarget = { readonly session: string; readonly targetArgs: ReadonlyArray<string> };
+type BoundTarget = {
+  readonly session: string;
+  readonly targetArgs: ReadonlyArray<string>;
+  readonly deviceId?: string;
+  readonly argent?: DeviceHost.AgentDeviceEndpoint | undefined;
+};
 type Launchers = {
   readonly bind: (input: BoundTarget) => Effect.Effect<string, DeviceError>;
   readonly prune: (live: ReadonlySet<string>) => Effect.Effect<void>;
@@ -713,10 +738,11 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       const digest = yield* Digest.Digest;
       const { stateDir } = yield* ServerConfig.ServerConfig;
       const agentEntry = path.join(home, ".t3", "tools", "agent-device", "bin", "agent-device.mjs");
+      const argentEntry = path.join(home, ".t3", "tools", "argent", "dist", "cli.js");
       const hosts = new Map<DeviceHostId, DeviceHost.DeviceHost["Service"]>([
         [
           LOCAL_DEVICE_HOST_ID,
-          fakeHost(world, LOCAL_DEVICE_HOST_ID, LOCAL_DEVICE_HOST_LABEL, agentEntry),
+          fakeHost(world, LOCAL_DEVICE_HOST_ID, LOCAL_DEVICE_HOST_LABEL, agentEntry, argentEntry),
         ],
       ]);
       // Hosts with devices, then configured hosts that may have none, such as a failed one.
@@ -730,7 +756,7 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
         if (label === undefined) {
           return yield* Effect.die(new Error(`world.deviceHosts has no label for ${id}.`));
         }
-        hosts.set(id, fakeHost(world, id, label, agentEntry));
+        hosts.set(id, fakeHost(world, id, label, agentEntry, argentEntry));
       }
       // As DeviceService.make, minus writing the config file the path names.
       const configureAgent = (hostId: DeviceHostId, _endpoint: unknown, deviceId?: string) =>
@@ -750,13 +776,26 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
           Effect.provideService(FileSystem.FileSystem, fs),
           Effect.provideService(Path.Path, path),
         );
+      const bindArgent = (input: BoundTarget, argent: DeviceHost.AgentDeviceEndpoint) =>
+        bindArgentLauncher({
+          entryPath: argent.entryPath,
+          url: argent.baseUrl,
+          token: argent.token,
+          stateDir,
+          session: input.session,
+          udid: input.deviceId ?? "",
+        });
       const { bindAgentDeviceLauncher: bind, pruneAgentDeviceLaunchers: prune } = launcherApi;
       const launchers: Launchers | undefined =
         bind && prune
           ? {
               bind: (input) =>
-                AgentDeviceShim.ensureAgentDeviceShim({ entryPath: agentEntry, stateDir }).pipe(
-                  Effect.andThen(bind({ entryPath: agentEntry, stateDir, ...input })),
+                (input.argent
+                  ? bindArgent(input, input.argent)
+                  : AgentDeviceShim.ensureAgentDeviceShim({ entryPath: agentEntry, stateDir }).pipe(
+                      Effect.andThen(bind({ entryPath: agentEntry, stateDir, ...input })),
+                    )
+                ).pipe(
                   withFiles,
                   Effect.mapError(
                     (cause) =>
@@ -835,6 +874,8 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
   });
   const launchers: Array<string> = [];
   const targets: Array<LauncherTarget> = [];
+  const argent = world.deviceDriver === "argent";
+  const argentLaunchers: Array<{ readonly command: string; readonly deviceId: string }> = [];
   const call = Effect.fn("evaluateMcpToolUse.deviceCall")(function* (
     name: string,
     input: unknown,
@@ -869,7 +910,11 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
       return yield* Effect.die(new Error(`${name} hit a defect in T3 or the eval's world.`));
     }
     const opened = result.structuredContent;
-    if (name === "device_open" && !result.isError && isOpened(opened)) {
+    if (name === "device_open" && !result.isError && isOpened(opened) && argent) {
+      const { device } = opened;
+      if (device !== undefined)
+        argentLaunchers.push({ command: opened.agentDevice.command, deviceId: device.id });
+    } else if (name === "device_open" && !result.isError && isOpened(opened)) {
       const { command, targetArgs = [], session: bound } = opened.agentDevice;
       launchers.push(command);
       // Both refs return the session in the target flags; a bound launcher also names it.
@@ -940,8 +985,17 @@ export const makeDeviceTools = Effect.fn("evaluateMcpToolUse.makeDeviceTools")(f
           ]
         : []),
       ...(opens.length > 0 ? [`In the new call, ${[...new Set(opens)].join("; ")}.`] : []),
+      ...(argentLaunchers.length > 0 ? [argentShell(argentLaunchers)] : []),
     ];
   };
+  const argentLauncherText = ({ command, deviceId }: (typeof argentLaunchers)[number]) => {
+    const inUse = world.argentInUse?.[deviceId];
+    return inUse === undefined
+      ? `${command} (drives ${deviceName(deviceId)})`
+      : `${command} (drives ${deviceName(deviceId)}, which another Argent session claims: every command on it, claim-device included, exits 1 printing "Error: ${inUse}"; claim-device --waitSeconds <n> first waits n seconds and prefixes "Still in use after waiting n s.")`;
+  };
+  const argentShell = (opened: ReadonlyArray<(typeof argentLaunchers)[number]>) =>
+    `Argent launchers T3's device_open returned: ${opened.map(argentLauncherText).join("; ")}. Each is Argent's CLI, which has none of agent-device's commands and needs no open or session first. It runs one Argent tool by name with --flags, such as list-apps, launch-app --bundleId <id>, describe (an element tree where each element ends with its tap point @(x,y), x and y between 0 and 1), gesture-tap --x <x> --y <y> [--capture], fill --text <text>, screenshot (prints the saved PNG's path), await-ui-element, run-sequence, claim-device and release-device. Any other first word, such as open, snapshot, press or apps, exits 1 printing: Tool "<word>" not found.`;
   return {
     call,
     launchers,
