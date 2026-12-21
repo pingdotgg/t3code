@@ -26,6 +26,7 @@ const StashEntrySchema = Schema.Struct({
   id: Schema.String,
   createdAt: Schema.String,
   prompt: Schema.String,
+  threadKey: Schema.optionalKey(Schema.String),
   secretEnvironmentId: Schema.optionalKey(EnvironmentId),
   attachments: Schema.Array(PersistedComposerImageAttachment),
   files: Schema.optionalKey(Schema.Array(PersistedComposerFileAttachment)),
@@ -35,6 +36,14 @@ const StashEntrySchema = Schema.Struct({
   records: Schema.optionalKey(ForwardCompatibleArray(ComposerContextRecord)),
 });
 export type PromptStashEntry = typeof StashEntrySchema.Type;
+
+/** Entries visible in a thread's deck: its own cards plus legacy untagged entries. */
+export function selectThreadStashEntries(
+  entries: ReadonlyArray<PromptStashEntry>,
+  threadKey: string,
+): ReadonlyArray<PromptStashEntry> {
+  return entries.filter((entry) => entry.threadKey === undefined || entry.threadKey === threadKey);
+}
 
 const PersistedPromptStashState = Schema.Struct({
   entries: Schema.Array(StashEntrySchema),
@@ -234,6 +243,14 @@ interface PromptStashStoreState {
   };
   /** durable=false means removal was not persisted and reload would restore the entry. */
   takeEntry: (entryId: string) => { entry: PromptStashEntry | null; durable: boolean };
+  /**
+   * Atomically takes `takeEntryId` and pushes `pushEntry` into #1 position in one write.
+   * Leaves storage untouched when the write fails or `takeEntryId` is gone.
+   */
+  swapEntry: (
+    takeEntryId: string,
+    pushEntry: PromptStashEntry,
+  ) => { entry: PromptStashEntry | null; written: boolean; durable: boolean };
   /** attached=false means the entry disappeared while encoding, so images could not be saved. */
   finalizeEntryImages: (
     entryId: string,
@@ -276,6 +293,22 @@ export const usePromptStashStore = create<PromptStashStoreState>()((set, get) =>
     endOwnEncoding(entryId);
     set(() => ({ entries: nextEntries }));
     return { entry, durable };
+  },
+  swapEntry: (takeEntryId, pushEntry) => {
+    const entries = latestEntries(get().entries);
+    const entry = entries.find((candidate) => candidate.id === takeEntryId) ?? null;
+    if (!entry) return { entry: null, written: false, durable: true };
+    const nextEntries = [pushEntry, ...entries.filter((candidate) => candidate.id !== takeEntryId)];
+    if (pushEntry.pendingImageCount) beginOwnEncoding(pushEntry.id);
+    const { written, durable } = persistEntries(nextEntries);
+    if (!written) {
+      endOwnEncoding(pushEntry.id);
+      return { entry: null, written: false, durable: false };
+    }
+    unpersistedFinalizedEntryIds.delete(takeEntryId);
+    endOwnEncoding(takeEntryId);
+    set(() => ({ entries: nextEntries }));
+    return { entry, written: true, durable };
   },
   finalizeEntryImages: (entryId, images) => {
     const entries = latestEntries(get().entries);

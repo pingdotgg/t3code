@@ -16,7 +16,11 @@ import {
   writePromptStashStorageForTest,
 } from "../../promptStashStore";
 import { ToastProvider } from "../ui/toast";
-import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
+import {
+  type DirectSendStashedEntryInput,
+  type QueuedMessageStashMove,
+  useComposerStash,
+} from "./useComposerStash";
 
 vi.mock(import("../../lib/attachmentUploadQueue"), async (importOriginal) => ({
   ...(await importOriginal()),
@@ -322,4 +326,222 @@ it("leaves the composer draft alone on Mod+S while a file editor outside the com
       "Draft stashed from the composer",
     ]);
   });
+});
+
+function DeckHarness({ input }: { input: StashInput }) {
+  const {
+    stashQueue,
+    stashCurrentPromptStable,
+    restoreStashEntryStable,
+    sendStashEntryStable,
+    deleteStashEntryStable,
+  } = useComposerStash(input);
+  return (
+    <div>
+      <button type="button" data-action="stash" onClick={() => void stashCurrentPromptStable()}>
+        Stash
+      </button>
+      {stashQueue.map((entry) => (
+        <div key={entry.id} data-card={entry.id}>
+          <button
+            type="button"
+            data-action="select"
+            onClick={() => void restoreStashEntryStable(entry)}
+          >
+            {entry.prompt}
+          </button>
+          <button type="button" data-action="send" onClick={() => void sendStashEntryStable(entry)}>
+            Send
+          </button>
+          <button type="button" data-action="delete" onClick={() => deleteStashEntryStable(entry)}>
+            Delete
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+it("swaps a non-empty front draft into #1 when clicking a card and leaves no blank card when front is empty", async () => {
+  const target = DraftId.make("stash-swap-target");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Card A" };
+  const focusAtEnd = vi.fn();
+  const baseInput = {
+    ...queuedEditInput(target, promptRef),
+    composerEditorRef: { current: { focusAtEnd } as never },
+  };
+  await using screen = await render(<DeckHarness input={baseInput} />);
+
+  // Stash Card A, then Card B -> deck is [Card B (#1), Card A (#2)].
+  await act(() => {
+    screen.container.querySelector<HTMLButtonElement>('[data-action="stash"]')!.click();
+  });
+  await vi.waitFor(() => expect(promptRef.current).toBe(""));
+
+  promptRef.current = "Card B";
+  await act(() => {
+    screen.container.querySelector<HTMLButtonElement>('[data-action="stash"]')!.click();
+  });
+  await vi.waitFor(() => {
+    expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+      "Card B",
+      "Card A",
+    ]);
+  });
+
+  // Front has active WIP text -> clicking Card A swaps WIP text into #1 without losing anything.
+  promptRef.current = "Active front WIP";
+  const cardAButton = Array.from(
+    screen.container.querySelectorAll<HTMLButtonElement>('[data-action="select"]'),
+  ).find((button) => button.textContent === "Card A")!;
+  await act(() => {
+    cardAButton.click();
+  });
+  await vi.waitFor(() => {
+    expect(promptRef.current).toBe("Card A");
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+    "Active front WIP",
+    "Card B",
+  ]);
+
+  // Empty (whitespace-only) front -> clicking Card B loads it directly with NO blank card created.
+  promptRef.current = "   \n  ";
+  const cardBButton = Array.from(
+    screen.container.querySelectorAll<HTMLButtonElement>('[data-action="select"]'),
+  ).find((button) => button.textContent === "Card B")!;
+  await act(() => {
+    cardBButton.click();
+  });
+  await vi.waitFor(() => {
+    expect(promptRef.current).toBe("Card B");
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+    "Active front WIP",
+  ]);
+});
+
+it("directly sends a stashed card without wiping the front draft and restores it on send failure", async () => {
+  const target = DraftId.make("stash-direct-send");
+  using _draft = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(target),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const promptRef = { current: "Follow-up card" };
+  let lastRequest: DirectSendStashedEntryInput | null = null;
+  const onDirectSendStashEntry = vi.fn((request: DirectSendStashedEntryInput) => {
+    lastRequest = request;
+    request.onAccepted();
+    return true;
+  });
+
+  await using screen = await render(
+    <DeckHarness
+      input={{
+        ...queuedEditInput(target, promptRef),
+        onDirectSendStashEntry,
+      }}
+    />,
+  );
+
+  await act(() => {
+    screen.container.querySelector<HTMLButtonElement>('[data-action="stash"]')!.click();
+  });
+  await vi.waitFor(() => expect(usePromptStashStore.getState().entries).toHaveLength(1));
+
+  // Keep a separate WIP draft in the front composer while directly sending the stashed card.
+  promptRef.current = "Unsent front draft";
+  await act(() => {
+    screen.container.querySelector<HTMLButtonElement>('[data-action="send"]')!.click();
+  });
+  await vi.waitFor(() => expect(onDirectSendStashEntry).toHaveBeenCalledTimes(1));
+  expect(lastRequest!.payload.prompt).toBe("Follow-up card");
+  expect(usePromptStashStore.getState().entries).toEqual([]);
+  // Front draft stays completely intact!
+  expect(promptRef.current).toBe("Unsent front draft");
+
+  // If the server rejects the send after acceptance, onFailure puts the card back in stash.
+  await act(() => {
+    lastRequest!.onFailure();
+  });
+  expect(usePromptStashStore.getState().entries.map((entry) => entry.prompt)).toEqual([
+    "Follow-up card",
+  ]);
+  expect(promptRef.current).toBe("Unsent front draft");
+});
+
+it("scopes stashed cards per thread and never auto-sends after front draft clears", async () => {
+  const threadATarget = DraftId.make("stash-thread-a");
+  const threadBTarget = DraftId.make("stash-thread-b");
+  using _draftA = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(threadATarget),
+  };
+  using _draftB = {
+    [Symbol.dispose]: () => useComposerDraftStore.getState().clearComposerContent(threadBTarget),
+  };
+  using _stash = {
+    [Symbol.dispose]: () => {
+      writePromptStashStorageForTest("");
+      removeLocalStorageItem(PROMPT_STASH_STORAGE_KEY);
+    },
+  };
+  const envId = EnvironmentId.make("stash-env");
+  const promptRefA = { current: "Thread A stashed card" };
+  const promptRefB = { current: "" };
+  const onDirectSendA = vi.fn(() => true);
+
+  await using screen = await render(
+    <div>
+      <div data-pane="thread-a">
+        <DeckHarness
+          input={{
+            ...queuedEditInput(threadATarget, promptRefA),
+            routeThreadRef: { environmentId: envId, threadId: ThreadId.make("thread-a") },
+            onDirectSendStashEntry: onDirectSendA,
+          }}
+        />
+      </div>
+      <div data-pane="thread-b">
+        <DeckHarness
+          input={{
+            ...queuedEditInput(threadBTarget, promptRefB),
+            routeThreadRef: { environmentId: envId, threadId: ThreadId.make("thread-b") },
+          }}
+        />
+      </div>
+    </div>,
+  );
+
+  await act(() => {
+    screen.container
+      .querySelector<HTMLButtonElement>('[data-pane="thread-a"] [data-action="stash"]')!
+      .click();
+  });
+  await vi.waitFor(() => {
+    expect(screen.container.querySelectorAll('[data-pane="thread-a"] [data-card]')).toHaveLength(1);
+  });
+  // Thread B stays isolated from Thread A's deck.
+  expect(screen.container.querySelectorAll('[data-pane="thread-b"] [data-card]')).toHaveLength(0);
+
+  // Simulating front composer sending & clearing never auto-sends back-row cards.
+  await act(() => {
+    useComposerDraftStore.getState().setPrompt(threadATarget, "Front message sent");
+    useComposerDraftStore.getState().clearComposerContent(threadATarget);
+  });
+  expect(onDirectSendA).not.toHaveBeenCalled();
+  expect(screen.container.querySelectorAll('[data-pane="thread-a"] [data-card]')).toHaveLength(1);
 });

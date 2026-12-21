@@ -10550,6 +10550,7 @@
   "c19f375703739cc3": "Sprawdź, czy jego środowisko jest połączone i aktualne, a następnie spróbuj ponownie.",
   "880f88aeff828c3d": "Nie udało się dodać wątku",
   "e2255e49d1938b75": "Ten serwer nie obsługuje załączników plików.",
+  "e4bec6540e9b7dc3": "Odłóż bieżący szkic",
   "986d460ef539bde2": "Rozwiń kompozytor",
   "8c0b1d41a7ce30df": "Włącz dostawcę w Ustawieniach",
   "409d88c5c6a1eabc": "Zapytaj o cokolwiek...",
@@ -10576,6 +10577,16 @@
       "v": "v"
     }
   ],
+  "378f0df12eb99c9d": [
+    "Odłóż szkic (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "2794d0ec710f06c6": "Odłóż szkic",
+  "70e6f0ba514d4084": "Odłóż",
   "bb5a5ea74c0d66a4": "Opcje Fast i Ultrafast są niedostępne przy tym połączeniu ChatGPT. Użyj istniejącego loginu Codex CLI, aby korzystać z opcji prędkości obsługiwanych przez Twoje konto.",
   "5c0eb4217bb673bd": "Użycie planu ChatGPT",
   "5ccdfad88d67abce": "Ścieżka nawigacyjna wątku",
@@ -10841,6 +10852,22 @@
   ],
   "0a4cf0287cf73528": "Zamknij schowek",
   "3c51ba8c9b444cd9": "Odłożone prompty",
+  "e29d4231b0dbde17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Pokaż jeszcze ", ["count"], " odłożony prompt"],
+        "few": ["Pokaż jeszcze ", ["count"], " odłożone prompty"],
+        "many": ["Pokaż jeszcze ", ["count"], " odłożonych promptów"],
+        "other": ["Pokaż jeszcze ", ["count"], " odłożonych promptów"]
+      }
+    ]
+  ],
+  "6210b913f9998932": "Karty odłożonych promptów",
+  "2fc43c78ebe5652c": "Oczekiwanie na zapisanie obrazów",
+  "da78394b69d3ca06": "Wyślij odłożony prompt",
+  "9edb67955a7c0d83": ["Edytuj odłożony prompt w polu wpisywania: ", ["snippet"]],
   "8fcbb4ede44956b3": ["Przywróć odłożony prompt: ", ["snippet"]],
   "8f629b89edf71eeb": [
     [
@@ -10865,6 +10892,13 @@
         "other": ["upuszczono ", ["count"], " obrazów"]
       }
     ]
+  ],
+  "784703c1401e0811": [
+    "+",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "2835d616ab00b6b4": "Usuń odłożony prompt",
   "ce0cbeabf2f6e711": "Nic jeszcze nie odłożono.",
@@ -12707,6 +12741,12 @@
     ": odłożone pliki są przechowywane 24 godziny i to przesłanie wygasło. Załącz plik ponownie."
   ],
   "742ce4cd7cd769fd": "Część załączników nie została przywrócona",
+  "00d90dd87df7a6b4": "Niektóre odłożone pliki wygasły",
+  "959b34e92b8171d8": [
+    ["names"],
+    ": kliknij kartę, aby ponownie dołączyć wygasłe pliki przed wysłaniem."
+  ],
+  "852863f3f53ad4de": "Wysłany prompt może ponownie pojawić się w schowku",
   "6ca648b265e746d8": "Wpis w schowku może wrócić",
   "989a6088ad746efc": "Pamięć przeglądarki odrzuciła usunięcie, więc ten prompt może ponownie się pojawić po odświeżeniu.",
   "fca93266dde179b4": "Przed odłożeniem szkicu zabezpiecz lub usuń oczekujące klucze.",

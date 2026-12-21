@@ -9646,6 +9646,7 @@
   "c19f375703739cc3": "Prüfe, ob seine Umgebung verbunden und aktuell ist, und versuche es dann erneut.",
   "880f88aeff828c3d": "Thread kann nicht hinzugefügt werden",
   "e2255e49d1938b75": "Dieser Server unterstützt keine Dateianhänge.",
+  "e4bec6540e9b7dc3": "Aktuellen Entwurf ablegen",
   "986d460ef539bde2": "Eingabefeld vergrößern",
   "8c0b1d41a7ce30df": "Aktiviere einen Anbieter in den Einstellungen",
   "409d88c5c6a1eabc": "Frag einfach...",
@@ -9672,6 +9673,16 @@
       "v": "v"
     }
   ],
+  "378f0df12eb99c9d": [
+    "Entwurf ablegen (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "2794d0ec710f06c6": "Entwurf ablegen",
+  "70e6f0ba514d4084": "Ablegen",
   "bb5a5ea74c0d66a4": "Fast und Ultrafast sind mit dieser ChatGPT-Verbindung nicht verfügbar. Verwende ein vorhandenes Codex-CLI-Login für die Geschwindigkeitsoptionen, die dein Konto unterstützt.",
   "5c0eb4217bb673bd": "ChatGPT-Abo wird verwendet",
   "5ccdfad88d67abce": "Thread-Pfad",
@@ -9927,6 +9938,20 @@
   ],
   "0a4cf0287cf73528": "Ablage schließen",
   "3c51ba8c9b444cd9": "Abgelegte Prompts",
+  "e29d4231b0dbde17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " weiteren abgelegten Prompt anzeigen"],
+        "other": [["count"], " weitere abgelegte Prompts anzeigen"]
+      }
+    ]
+  ],
+  "6210b913f9998932": "Abgelegte Prompt-Karten",
+  "2fc43c78ebe5652c": "Warten, bis die Bilder gespeichert sind",
+  "da78394b69d3ca06": "Abgelegten Prompt senden",
+  "9edb67955a7c0d83": ["Abgelegten Prompt im Eingabefeld bearbeiten: ", ["snippet"]],
   "8fcbb4ede44956b3": ["Abgelegten Prompt wiederherstellen: ", ["snippet"]],
   "8f629b89edf71eeb": [
     [
@@ -9947,6 +9972,13 @@
         "other": [["count"], " Bilder verworfen"]
       }
     ]
+  ],
+  "784703c1401e0811": [
+    "+",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "2835d616ab00b6b4": "Abgelegten Prompt löschen",
   "ce0cbeabf2f6e711": "Noch nichts abgelegt.",
@@ -11772,6 +11804,12 @@
     ": Abgelegte Dateien werden 24 Stunden lang aufbewahrt, und dieser Upload ist abgelaufen. Hänge die Datei erneut an."
   ],
   "742ce4cd7cd769fd": "Einige Anhänge wurden nicht wiederhergestellt",
+  "00d90dd87df7a6b4": "Einige abgelegte Dateien sind abgelaufen",
+  "959b34e92b8171d8": [
+    ["names"],
+    ": Klicke auf die Karte, um abgelaufene Dateien vor dem Senden erneut anzuhängen."
+  ],
+  "852863f3f53ad4de": "Gesendeter Prompt erscheint möglicherweise erneut in der Ablage",
   "6ca648b265e746d8": "Ablage-Eintrag kommt möglicherweise zurück",
   "989a6088ad746efc": "Der Browserspeicher hat das Löschen abgelehnt, daher könnte dieser Prompt nach dem Neuladen wieder erscheinen.",
   "fca93266dde179b4": "Schütze oder entferne die ausstehenden Schlüssel vor dem Zurücklegen.",

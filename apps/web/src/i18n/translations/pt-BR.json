@@ -9600,6 +9600,7 @@
   "c19f375703739cc3": "Verifique se o ambiente dela está conectado e atualizado e tente novamente.",
   "880f88aeff828c3d": "Não foi possível adicionar a thread",
   "e2255e49d1938b75": "Este servidor não aceita anexos de arquivo.",
+  "e4bec6540e9b7dc3": "Guardar rascunho atual",
   "986d460ef539bde2": "Expandir o editor de mensagens",
   "8c0b1d41a7ce30df": "Ative um provedor nas Configurações",
   "409d88c5c6a1eabc": "Pergunte qualquer coisa...",
@@ -9626,6 +9627,16 @@
       "v": "v"
     }
   ],
+  "378f0df12eb99c9d": [
+    "Guardar rascunho (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "2794d0ec710f06c6": "Guardar rascunho",
+  "70e6f0ba514d4084": "Guardar",
   "bb5a5ea74c0d66a4": "Fast e Ultrafast não estão disponíveis com esta conexão do ChatGPT. Use um login existente do Codex CLI para as opções de velocidade que sua conta permite.",
   "5c0eb4217bb673bd": "Usando o plano do ChatGPT",
   "5ccdfad88d67abce": "Trilha da thread",
@@ -9881,6 +9892,20 @@
   ],
   "0a4cf0287cf73528": "Fechar guardados",
   "3c51ba8c9b444cd9": "Prompts guardados",
+  "e29d4231b0dbde17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Mostrar mais ", ["count"], " prompt guardado"],
+        "other": ["Mostrar mais ", ["count"], " prompts guardados"]
+      }
+    ]
+  ],
+  "6210b913f9998932": "Cartões de prompts guardados",
+  "2fc43c78ebe5652c": "Aguardando o término do salvamento das imagens",
+  "da78394b69d3ca06": "Enviar prompt guardado",
+  "9edb67955a7c0d83": ["Editar prompt guardado no campo de mensagem: ", ["snippet"]],
   "8fcbb4ede44956b3": ["Restaurar prompt guardado: ", ["snippet"]],
   "8f629b89edf71eeb": [
     [
@@ -9901,6 +9926,13 @@
         "other": [["count"], " imagens descartadas"]
       }
     ]
+  ],
+  "784703c1401e0811": [
+    "+",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "2835d616ab00b6b4": "Excluir prompt guardado",
   "ce0cbeabf2f6e711": "Nada guardado ainda.",
@@ -11683,6 +11715,12 @@
     ": os arquivos guardados são mantidos por 24 horas e este upload expirou. Anexe o arquivo novamente."
   ],
   "742ce4cd7cd769fd": "Alguns anexos não foram restaurados",
+  "00d90dd87df7a6b4": "Alguns arquivos guardados expiraram",
+  "959b34e92b8171d8": [
+    ["names"],
+    ": clique no cartão para anexar novamente os arquivos expirados antes de enviar."
+  ],
+  "852863f3f53ad4de": "O prompt enviado pode voltar a aparecer nos itens guardados",
   "6ca648b265e746d8": "O item guardado pode voltar",
   "989a6088ad746efc": "O armazenamento do navegador rejeitou a exclusão, então este prompt pode reaparecer após recarregar.",
   "fca93266dde179b4": "Proteja ou remova as chaves pendentes antes de guardar o rascunho.",

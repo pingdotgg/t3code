@@ -9516,6 +9516,7 @@
   "c19f375703739cc3": "Kontrollera att dess miljö är ansluten och uppdaterad och försök sedan igen.",
   "880f88aeff828c3d": "Det gick inte att lägga till tråden",
   "e2255e49d1938b75": "Den här servern stöder inte filbilagor.",
+  "e4bec6540e9b7dc3": "Lägg undan aktuellt utkast",
   "986d460ef539bde2": "Expandera inmatningsfältet",
   "8c0b1d41a7ce30df": "Aktivera en leverantör i Inställningar",
   "409d88c5c6a1eabc": "Fråga vad som helst...",
@@ -9542,6 +9543,16 @@
       "v": "v"
     }
   ],
+  "378f0df12eb99c9d": [
+    "Lägg undan utkast (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "2794d0ec710f06c6": "Lägg undan utkast",
+  "70e6f0ba514d4084": "Lägg undan",
   "bb5a5ea74c0d66a4": "Snabb och Ultrasnabb är inte tillgängliga med den här ChatGPT-anslutningen. Använd en befintlig Codex CLI-inloggning för de hastighetsalternativ ditt konto stöder.",
   "5c0eb4217bb673bd": "Använder ChatGPT-abonnemang",
   "5ccdfad88d67abce": "Trådens sökväg",
@@ -9797,6 +9808,20 @@
   ],
   "0a4cf0287cf73528": "Stäng undanlagda promptar",
   "3c51ba8c9b444cd9": "Undanlagda promptar",
+  "e29d4231b0dbde17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Visa ", ["count"], " undanlagd prompt till"],
+        "other": ["Visa ", ["count"], " undanlagda promptar till"]
+      }
+    ]
+  ],
+  "6210b913f9998932": "Undanlagda promptkort",
+  "2fc43c78ebe5652c": "Väntar på att bilder ska sparas färdigt",
+  "da78394b69d3ca06": "Skicka undanlagd prompt",
+  "9edb67955a7c0d83": ["Redigera undanlagd prompt i inmatningsfältet: ", ["snippet"]],
   "8fcbb4ede44956b3": ["Återställ undanlagd prompt: ", ["snippet"]],
   "8f629b89edf71eeb": [
     [
@@ -9817,6 +9842,13 @@
         "other": [["count"], " bilder togs bort"]
       }
     ]
+  ],
+  "784703c1401e0811": [
+    "+",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "2835d616ab00b6b4": "Ta bort undanlagd prompt",
   "ce0cbeabf2f6e711": "Inget undanlagt än.",
@@ -11607,6 +11639,12 @@
     ": undanlagda filer behålls i 24 timmar och den här uppladdningen har gått ut. Bifoga filen igen."
   ],
   "742ce4cd7cd769fd": "Vissa bilagor återställdes inte",
+  "00d90dd87df7a6b4": "Vissa undanlagda filer har gått ut",
+  "959b34e92b8171d8": [
+    ["names"],
+    ": klicka på kortet för att bifoga utgångna filer igen innan du skickar."
+  ],
+  "852863f3f53ad4de": "Den skickade prompten kan komma tillbaka i utkastshögen",
   "6ca648b265e746d8": "Den undanlagda prompten kan komma tillbaka",
   "989a6088ad746efc": "Webbläsarens lagring avvisade raderingen, så prompten kan dyka upp igen efter en omladdning.",
   "fca93266dde179b4": "Skydda eller ta bort väntande nycklar innan du lägger undan utkastet.",

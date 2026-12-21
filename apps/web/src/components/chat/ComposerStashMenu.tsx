@@ -1,21 +1,17 @@
-import { mSource, msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
-import { BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
+import { T, useGT, useMessages, Var, plural, part } from "gt-react";
+import { ArrowUpIcon, BookmarkIcon, FileIcon, FileTextIcon } from "lucide-react";
 import { memo, useEffect, useEffectEvent, useRef, useState, type RefObject } from "react";
-import { assistantCitationsToPlainText } from "@t3tools/shared/assistantCitations";
-import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 
 import { RelativeTime } from "../RelativeTime";
-import type { MessageResolver } from "~/i18n/messages";
 import { isElementOfAnyWindow, useOwnerWindow } from "~/lib/ownerWindow";
 import { cn } from "~/lib/utils";
 import { markdownProseDirection } from "~/textDirection";
 import { type PromptStashEntry } from "../../promptStashStore";
+import { Button } from "../ui/button";
 import { ComposerBanner } from "./ComposerBanner";
+import { missingStashImageCount, stashEntrySnippet } from "./composerStashDeck.logic";
 
-const SNIPPET_MAX_CHARS = 90;
 const COMPOSER_TEXTBOX_SELECTOR = 'textarea, [role="textbox"]';
-const snippetGraphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // The drawer portals out of its composer, so DOM ancestry cannot name the form it serves.
 const drawerForms = new WeakMap<Element, RefObject<HTMLFormElement | null>>();
@@ -52,73 +48,27 @@ function suppressHeldKey(key: "Backspace" | "Enter", composerForm: HTMLFormEleme
   view.addEventListener("blur", () => heldKey.abort(), { signal: heldKey.signal });
 }
 
-function missingImageCount(entry: PromptStashEntry): number {
-  return entry.droppedImageNames.length + (entry.unreadableImageNames?.length ?? 0);
-}
-
-function stashEntrySnippet(entry: PromptStashEntry, resolve: MessageResolver = mSource): string {
-  const trimmed = assistantCitationsToPlainText(
-    composerFileLinksToPlainText(
-      replaceComposerContextReferences(entry.prompt, (reference) => reference.label),
-    ),
-  )
-    .trim()
-    .replace(/\s+/g, " ");
-  if (trimmed.length > 0) {
-    if (trimmed.length <= SNIPPET_MAX_CHARS) return trimmed;
-    const end =
-      snippetGraphemes.segment(trimmed).containing(SNIPPET_MAX_CHARS)?.index ?? SNIPPET_MAX_CHARS;
-    return `${trimmed.slice(0, end).trimEnd()}…`;
-  }
-  const imageCount =
-    entry.attachments.length + missingImageCount(entry) + (entry.pendingImageCount ?? 0);
-  const fileCount = entry.files?.length ?? 0;
-  const attachmentCount = imageCount + fileCount;
-  if (attachmentCount === 0) {
-    return resolve(msg("(empty)"));
-  }
-  if (imageCount > 0 && fileCount > 0) {
-    return resolve(
-      msg`${plural(
-        { count: attachmentCount },
-        {
-          one: part`(${{ count: attachmentCount }} attachment)`,
-          other: part`(${{ count: attachmentCount }} attachments)`,
-        },
-      )}`,
-    );
-  }
-  return fileCount > 0
-    ? resolve(
-        msg`${plural(
-          { count: attachmentCount },
-          {
-            one: part`(${{ count: attachmentCount }} file)`,
-            other: part`(${{ count: attachmentCount }} files)`,
-          },
-        )}`,
-      )
-    : resolve(
-        msg`${plural(
-          { count: attachmentCount },
-          {
-            one: part`(${{ count: attachmentCount }} image)`,
-            other: part`(${{ count: attachmentCount }} images)`,
-          },
-        )}`,
-      );
-}
-
 /** Window capture gives the open menu priority over composer key handlers. */
 export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
   entries: ReadonlyArray<PromptStashEntry>;
   stashShortcutLabel: string | null;
   composerFormRef: RefObject<HTMLFormElement | null>;
   onRestore: (entry: PromptStashEntry) => void;
+  onSend?: ((entry: PromptStashEntry) => void) | undefined;
+  canSend?: boolean;
   onDelete: (entry: PromptStashEntry) => void;
   onClose: () => void;
 }) {
-  const { entries, stashShortcutLabel, composerFormRef, onRestore, onDelete, onClose } = props;
+  const {
+    entries,
+    stashShortcutLabel,
+    composerFormRef,
+    onRestore,
+    onSend,
+    canSend = true,
+    onDelete,
+    onClose,
+  } = props;
   const view = useOwnerWindow();
   const gt = useGT();
   const m = useMessages();
@@ -346,13 +296,13 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                           },
                         )}`}
                       </span>
-                    ) : missingImageCount(entry) > 0 ? (
+                    ) : missingStashImageCount(entry) > 0 ? (
                       <span className="shrink-0 text-warning-foreground">
                         {gt`${plural(
-                          { count: missingImageCount(entry) },
+                          { count: missingStashImageCount(entry) },
                           {
-                            one: part`${{ count: missingImageCount(entry) }} image dropped`,
-                            other: part`${{ count: missingImageCount(entry) }} images dropped`,
+                            one: part`${{ count: missingStashImageCount(entry) }} image dropped`,
+                            other: part`${{ count: missingStashImageCount(entry) }} images dropped`,
                           },
                         )}`}
                       </span>
@@ -382,6 +332,20 @@ export const ComposerStashMenu = memo(function ComposerStashMenu(props: {
                     >
                       <RelativeTime timestamp={entry.createdAt} />
                     </time>
+                    {onSend ? (
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost-muted"
+                        className="z-10"
+                        disabled={!canSend || Boolean(entry.pendingImageCount)}
+                        aria-label={gt`Send stashed prompt`}
+                        onPointerDown={(event) => event.preventDefault()}
+                        onClick={() => onSend(entry)}
+                      >
+                        <ArrowUpIcon className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    ) : null}
                     <ComposerBanner.Dismiss
                       className="z-10"
                       aria-label={gt`Delete stashed prompt`}

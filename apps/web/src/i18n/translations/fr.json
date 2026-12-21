@@ -9622,6 +9622,7 @@
   "c19f375703739cc3": "Vérifiez que son environnement est connecté et à jour, puis réessayez.",
   "880f88aeff828c3d": "Impossible d’ajouter le fil",
   "e2255e49d1938b75": "Ce serveur ne prend pas en charge les pièces jointes.",
+  "e4bec6540e9b7dc3": "Mettre de côté le brouillon actuel",
   "986d460ef539bde2": "Agrandir la zone de saisie",
   "8c0b1d41a7ce30df": "Activez un fournisseur dans les Paramètres",
   "409d88c5c6a1eabc": "Demandez ce que vous voulez...",
@@ -9648,6 +9649,16 @@
       "v": "v"
     }
   ],
+  "378f0df12eb99c9d": [
+    "Mettre le brouillon de côté (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "2794d0ec710f06c6": "Mettre le brouillon de côté",
+  "70e6f0ba514d4084": "Réserve",
   "bb5a5ea74c0d66a4": "Fast et Ultrafast ne sont pas disponibles avec cette connexion ChatGPT. Utilisez une connexion Codex CLI existante pour les options de vitesse prises en charge par votre compte.",
   "5c0eb4217bb673bd": "Forfait ChatGPT utilisé",
   "5ccdfad88d67abce": "Fil d’Ariane du fil",
@@ -9911,6 +9922,20 @@
   ],
   "0a4cf0287cf73528": "Fermer la réserve",
   "3c51ba8c9b444cd9": "Prompts mis de côté",
+  "e29d4231b0dbde17": [
+    [
+      "count",
+      "plural",
+      {
+        "one": ["Afficher ", ["count"], " autre prompt mis de côté"],
+        "other": ["Afficher ", ["count"], " autres prompts mis de côté"]
+      }
+    ]
+  ],
+  "6210b913f9998932": "Cartes de prompts mis de côté",
+  "2fc43c78ebe5652c": "En attente de la fin de l’enregistrement des images",
+  "da78394b69d3ca06": "Envoyer le prompt mis de côté",
+  "9edb67955a7c0d83": ["Modifier le prompt mis de côté dans la zone de saisie : ", ["snippet"]],
   "8fcbb4ede44956b3": ["Restaurer le prompt mis de côté : ", ["snippet"]],
   "8f629b89edf71eeb": [
     [
@@ -9931,6 +9956,13 @@
         "other": [["count"], " images retirées"]
       }
     ]
+  ],
+  "784703c1401e0811": [
+    "+",
+    {
+      "i": 1,
+      "v": "v"
+    }
   ],
   "2835d616ab00b6b4": "Supprimer le prompt mis de côté",
   "ce0cbeabf2f6e711": "Rien de mis de côté pour l’instant.",
@@ -11723,6 +11755,12 @@
     " : les fichiers mis de côté sont conservés 24 heures et cet envoi a expiré. Joignez à nouveau le fichier."
   ],
   "742ce4cd7cd769fd": "Certaines pièces jointes n’ont pas été restaurées",
+  "00d90dd87df7a6b4": "Certains fichiers mis de côté ont expiré",
+  "959b34e92b8171d8": [
+    ["names"],
+    " : cliquez sur la carte pour joindre à nouveau les fichiers expirés avant d’envoyer."
+  ],
+  "852863f3f53ad4de": "Le prompt envoyé peut réapparaître dans la réserve",
   "6ca648b265e746d8": "L’entrée de la réserve peut revenir",
   "989a6088ad746efc": "Le stockage du navigateur a refusé la suppression ; ce prompt pourrait donc réapparaître après un rechargement.",
   "fca93266dde179b4": "Protégez ou supprimez les clés en attente avant de mettre le brouillon de côté.",

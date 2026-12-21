@@ -105,6 +105,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     buildOutgoingMessageContext,
     isCurrentSend,
     draftChangedDuringPreparation,
+    preserveComposerDraft = false,
+    onSendAccepted,
+    onSendFailure,
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
@@ -122,6 +125,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
+    readonly preserveComposerDraft?: boolean;
+    readonly onSendAccepted?: (() => void) | undefined;
+    readonly onSendFailure?: (() => void) | undefined;
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
@@ -143,10 +149,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         boundAttachmentIds(attachments, attachmentsSnapshot),
       );
       const title = deriveComposerSendTitle(sendSnapshot, m);
-      clearComposerDraftContent(composerDraftTarget);
-      if (currentRouteThreadKeyRef.current === routeThreadKey) {
-        promptRef.current = "";
-        composerRef.current?.resetCursorState();
+      if (preserveComposerDraft) {
+        onSendAccepted?.();
+      } else {
+        clearComposerDraftContent(composerDraftTarget);
+        if (currentRouteThreadKeyRef.current === routeThreadKey) {
+          promptRef.current = "";
+          composerRef.current?.resetCursorState();
+        }
       }
       clearedDraft = true;
       const clearedDraftSnapshot = useComposerDraftStore
@@ -275,7 +285,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       }
     };
     if (failedSelections.length > 0) {
-      if (canRestoreDraft() && composerRef.current) {
+      if (preserveComposerDraft) {
+        if (clearedDraft) onSendFailure?.();
+      } else if (canRestoreDraft() && composerRef.current) {
         restoreFailedDraft();
       } else if (clearedDraft) {
         const recoveryToastId = toastManager.add(

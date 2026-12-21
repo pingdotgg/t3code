@@ -4,9 +4,11 @@ import { removeLocalStorageItem } from "./hooks/useLocalStorage";
 import { createMemoryStorage } from "./lib/storage";
 
 import {
+  MAX_STASH_ENTRIES,
   PROMPT_STASH_STORAGE_KEY,
   MAX_STASH_ENTRY_ATTACHMENT_CHARS,
   partitionStashAttachments,
+  selectThreadStashEntries,
   usePromptStashStore,
   writePromptStashStorageForTest,
   type PromptStashEntry,
@@ -15,12 +17,14 @@ import {
 function makeEntry(input: {
   id: string;
   prompt?: string;
+  threadKey?: string;
   attachmentChars?: number;
 }): PromptStashEntry {
   return {
     id: input.id,
     createdAt: "2026-07-24T12:00:00.000Z",
     prompt: input.prompt ?? `prompt ${input.id}`,
+    ...(input.threadKey !== undefined ? { threadKey: input.threadKey } : {}),
     attachments:
       input.attachmentChars !== undefined
         ? [
@@ -459,5 +463,51 @@ describe("prompt stash context records", () => {
     );
     const taken = usePromptStashStore.getState().takeEntry("entry-records");
     expect(taken.entry?.records).toEqual(records);
+  });
+
+  it("scopes thread stash entries while retaining legacy untagged entries", () => {
+    const entries = [
+      makeEntry({ id: "a-1", threadKey: "env-1:thread-a" }),
+      makeEntry({ id: "b-1", threadKey: "env-1:thread-b" }),
+      makeEntry({ id: "legacy-1" }),
+      makeEntry({ id: "a-2", threadKey: "env-1:thread-a" }),
+    ];
+    expect(selectThreadStashEntries(entries, "env-1:thread-a").map((entry) => entry.id)).toEqual([
+      "a-1",
+      "legacy-1",
+      "a-2",
+    ]);
+    expect(selectThreadStashEntries(entries, "env-1:thread-b").map((entry) => entry.id)).toEqual([
+      "b-1",
+      "legacy-1",
+    ]);
+    expect(selectThreadStashEntries(entries, "env-1:coord").map((entry) => entry.id)).toEqual([
+      "legacy-1",
+    ]);
+  });
+
+  it("atomically swaps a clicked card with the front draft even at capacity", () => {
+    const store = usePromptStashStore.getState();
+    for (let index = 0; index < MAX_STASH_ENTRIES; index += 1) {
+      const result = store.stashEntry(
+        makeEntry({ id: `card-${index}`, threadKey: "env-1:thread-a" }),
+      );
+      expect(result.written).toBe(true);
+    }
+    expect(usePromptStashStore.getState().entries).toHaveLength(MAX_STASH_ENTRIES);
+
+    // Clicking a card while at MAX_STASH_ENTRIES still swaps cleanly in one write.
+    const frontDraft = makeEntry({
+      id: "front-draft",
+      prompt: "Active front draft",
+      threadKey: "env-1:thread-a",
+    });
+    const swapped = store.swapEntry("card-1", frontDraft);
+    expect(swapped.written).toBe(true);
+    expect(swapped.entry?.id).toBe("card-1");
+    const nextEntries = usePromptStashStore.getState().entries;
+    expect(nextEntries).toHaveLength(MAX_STASH_ENTRIES);
+    expect(nextEntries[0]?.id).toBe("front-draft");
+    expect(nextEntries.some((entry) => entry.id === "card-1")).toBe(false);
   });
 });

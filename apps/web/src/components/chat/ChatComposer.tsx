@@ -153,7 +153,9 @@ import {
 } from "../../composerDraftStore";
 import { buildDraftThreadRouteParams, buildThreadRouteParams } from "../../threadRoutes";
 import { ComposerStashBadge } from "./ComposerStashBadge";
+import { ComposerStashDeck } from "./ComposerStashDeck";
 import { ComposerStashMenu } from "./ComposerStashMenu";
+import { ComposerControl } from "./ComposerControl";
 import { useComposerTriggerState } from "./useComposerTriggerState";
 import { useComposerMenuItems } from "./useComposerMenuItems";
 import { useComposerMultilinePrompt } from "./useComposerMultilinePrompt";
@@ -308,12 +310,13 @@ import { observeResize } from "~/lib/observeResize";
 const isEnvironmentRequestInvalidError = Schema.is(EnvironmentRequestInvalidError);
 import { toastManager } from "../ui/toast";
 
-import { ArrowRightIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
+import { ArrowRightIcon, BookmarkPlusIcon, BuildingIcon, PlayIcon, ReplyIcon } from "lucide-react";
 import { useNavigate } from "@tanstack/react-router";
 import { assistantCitationLabel } from "@t3tools/shared/assistantCitations";
 import { openAssistantCitation, sideChatParentId } from "../../lib/assistantCitationNavigation";
 import { Button } from "../ui/button";
 import { closeOpenPopups } from "../ui/open-popups";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
@@ -375,7 +378,11 @@ import {
 } from "../../state/runtimeModeLimits";
 import { useComposerProviderModel } from "./useComposerProviderModel";
 import { useComposerImageGroups } from "./useComposerImageGroups";
-import { type QueuedMessageStashMove, useComposerStash } from "./useComposerStash";
+import {
+  type DirectSendStashedEntryInput,
+  type QueuedMessageStashMove,
+  useComposerStash,
+} from "./useComposerStash";
 import { useComposerContextImport } from "./useComposerContextImport";
 import {
   type LocalFilePathFallbackEntry,
@@ -487,7 +494,7 @@ export interface ChatComposerHandle {
     selectedProviderModels: ReadonlyArray<ServerProvider["models"][number]>;
     shownPendingApprovalIds: ReadonlyArray<RuntimeRequestId>;
   };
-  validateProviderInput: (providerInput: string) => boolean;
+  validateProviderInput: (providerInput: string, promptOverride?: string) => boolean;
   setMultipleModelSelections: (selections: ReadonlyArray<ModelSelection>) => void;
 }
 
@@ -615,6 +622,10 @@ export interface ChatComposerProps {
     detachedOverride?: {
       readonly prompt: string;
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
+      readonly preserveComposerDraft?: boolean;
+      readonly replyTo?: ResponseContextRecord | null;
+      readonly onSendAccepted?: (() => void) | undefined;
+      readonly onSendFailure?: (() => void) | undefined;
     },
   ) => void;
   onResume: () => void;
@@ -3247,12 +3258,75 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     })(key, event, isTaskItem);
   };
 
+  const directSendStashEntry = (request: DirectSendStashedEntryInput): boolean => {
+    if (
+      activePendingProgress !== null ||
+      pendingUserInputs.length > 0 ||
+      submissionBlocked ||
+      isSendBusy ||
+      composerSendHeld ||
+      voiceInputActive ||
+      isEditingQueuedMessage ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return false;
+    }
+    const detachedSend = captureDetachedSend?.() ?? null;
+    const baseSendContext = composerRef.current?.getSendContext() ?? null;
+    if (!detachedSend || !baseSendContext) return false;
+    const dispatchMode = resolveComposerDispatchMode({
+      running: phase === "running" || phase === "connecting",
+      alternateModifier: false,
+      activeTurnDefault: followUpBehavior,
+      canSteer,
+    });
+    const submission = submitComposerDraft({
+      resolve: m,
+      prompt: request.payload.prompt,
+      submissionTarget: "provider-turn",
+      event: undefined,
+      onSend: (sendEvent) => {
+        providerInputRejectedRef.current = false;
+        detachedSend(sendEvent, dispatchMode, "foreground", undefined, {
+          prompt: request.payload.prompt,
+          sendContext: {
+            ...baseSendContext,
+            answeringPendingUserInput: false,
+            prompt: request.payload.prompt,
+            images: request.payload.images,
+            files: request.payload.files,
+            terminalContexts: request.payload.terminalContexts,
+            previewAnnotations: request.payload.previewAnnotations,
+            reviewComments: request.payload.reviewComments,
+            threadContexts: request.payload.threadContexts,
+            environmentContexts: request.payload.environmentContexts,
+          },
+          preserveComposerDraft: true,
+          replyTo: request.payload.replyTo,
+          onSendAccepted: request.onAccepted,
+          onSendFailure: request.onFailure,
+        });
+        return !providerInputRejectedRef.current;
+      },
+    });
+    if (submission.validationMessage !== null) {
+      toastManager.add({
+        type: "error",
+        title: submission.validationMessage,
+      });
+    }
+    return submission.didDispatch;
+  };
+  const directSendStashEntryStable = useStableCallback(directSendStashEntry);
+
   const {
     stashQueue,
     isStashMenuOpen,
     closeStashMenu,
     stashPulseKey,
+    stashCurrentPromptStable,
     restoreStashEntryStable,
+    sendStashEntryStable,
     deleteStashEntryStable,
     toggleStashMenuStable,
   } = useComposerStash({
@@ -3293,8 +3367,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onMovedToStash: onMoveEditingQueuedMessageToStash,
           }
         : null,
+    onDirectSendStashEntry: directSendStashEntryStable,
   });
   const hasBlockingComposerTopDrawer = pendingUserInputs.length > 0;
+  const showStashDeck =
+    stashQueue.length > 0 && !isComposerCollapsedMobile && !hasBlockingComposerTopDrawer;
+  const canDirectSendStash =
+    captureDetachedSend !== undefined &&
+    activePendingProgress === null &&
+    pendingUserInputs.length === 0 &&
+    !submissionBlocked &&
+    !isSendBusy &&
+    !composerSendHeld &&
+    !voiceInputActive &&
+    !isEditingQueuedMessage &&
+    canOperateThread &&
+    !projectSelectionRequired &&
+    !noProviderAvailable &&
+    environmentUnavailable === null;
   const composerControlsCollapsed = isComposerCollapsedMobile;
   // The collapsed mobile web composer keeps a second controls row inside the card.
   const showInlineRestingControls = isComposerCollapsedMobile;
@@ -4664,32 +4754,35 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         selectedProviderModels,
       }),
       setMultipleModelSelections,
-      validateProviderInput: (providerInput: string) => {
+      validateProviderInput: (providerInput: string, promptOverride?: string) => {
+        const effectivePrompt = promptOverride ?? promptRef.current;
         const validationMessage = getComposerSubmissionValidationMessage(
           {
-            prompt: promptRef.current,
+            prompt: effectivePrompt,
             providerInput,
             submissionTarget: "provider-turn",
           },
           m,
         );
         providerInputRejectedRef.current = validationMessage !== null;
-        setProviderInputSubmissionError(
-          validationMessage === null
-            ? null
-            : {
-                message: validationMessage,
-                inputs: [
-                  composerPreviewAnnotations,
-                  composerReviewComments,
-                  composerTerminalContexts,
-                  promptRef.current,
-                  selectedModel,
-                  selectedPromptEffort,
-                  selectedProvider,
-                ] as const,
-              },
-        );
+        if (promptOverride === undefined) {
+          setProviderInputSubmissionError(
+            validationMessage === null
+              ? null
+              : {
+                  message: validationMessage,
+                  inputs: [
+                    composerPreviewAnnotations,
+                    composerReviewComments,
+                    composerTerminalContexts,
+                    promptRef.current,
+                    selectedModel,
+                    selectedPromptEffort,
+                    selectedProvider,
+                  ] as const,
+                },
+          );
+        }
         return validationMessage === null;
       },
     }),
@@ -4800,6 +4893,60 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         onRemoveFile={removeComposerFileFromDraft}
       />
     ) : null;
+  const stashShortcutLabel = shortcutLabelForCommand(keybindings, "composer.stash", {
+    context: {
+      terminalFocus: false,
+      terminalOpen,
+      modelPickerOpen: false,
+    },
+  });
+  const canStashCurrentDraft =
+    !speechInput.freezesEditor &&
+    !projectSelectionRequired &&
+    activePendingProgress === null &&
+    pendingUserInputs.length === 0 &&
+    (!isEditingQueuedMessage || canMoveEditingQueuedMessageToStash === true) &&
+    (prompt.trim().length > 0 ||
+      composerImages.length > 0 ||
+      composerFiles.length > 0 ||
+      composerTerminalContexts.length > 0 ||
+      composerPreviewAnnotations.length > 0 ||
+      composerReviewComments.length > 0 ||
+      composerThreadContexts.length > 0 ||
+      composerEnvironmentContexts.length > 0 ||
+      replyTo !== null);
+  const composerStashButton =
+    !speechInput.freezesEditor && pendingUserInputs.length === 0 ? (
+      <div className="me-1.5 shrink-0 @min-[24rem]/composer-surface:me-2">
+        <SharedTooltipTrigger
+          render={
+            <ComposerControl
+              type="button"
+              size="sm"
+              data-composer-stash-button="true"
+              disabled={!canStashCurrentDraft}
+              aria-label={gt`Stash current draft`}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => void stashCurrentPromptStable()}
+            />
+          }
+          label={
+            stashShortcutLabel ? (
+              <T>
+                Stash draft (<Var>{stashShortcutLabel}</Var>)
+              </T>
+            ) : (
+              <T>Stash draft</T>
+            )
+          }
+        >
+          <BookmarkPlusIcon aria-hidden="true" />
+          <span className="hidden text-xs font-normal @min-[28rem]/composer-surface:inline">
+            <T context="verb, saves current draft to back-row stash">Stash</T>
+          </span>
+        </SharedTooltipTrigger>
+      </div>
+    ) : null;
   const composerAttachButton =
     showComposerAttachAction && !speechInput.freezesEditor ? (
       <ComposerAttachButton
@@ -4896,9 +5043,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         // Zero height, so the composer and its banners keep their place under the floating meter.
         <div className="relative">{dictationPill}</div>
       )}
-      <ComposerBanner.Dock>
+      {showStashDeck && shelfItems.length > 0 ? (
+        <div className="mx-auto mb-2 flex w-[calc(100%-2*var(--chat-composer-drawer-inset))] flex-col gap-1">
+          <ComposerBannerStack items={shelfItems} detached />
+        </div>
+      ) : null}
+      <ComposerBanner.Dock className={showStashDeck ? "mb-2" : undefined}>
         <ComposerBanner.Column>
-          <ComposerBannerStack items={shelfItems} />
+          {showStashDeck ? null : <ComposerBannerStack items={shelfItems} />}
           <ReadAloudBar />
           {showComposerTopDrawer ? (
             <ComposerBanner.Attachment>
@@ -4925,12 +5077,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </ComposerBanner.Attachment>
           ) : null}
         </ComposerBanner.Column>
-        <ComposerStashBadge
-          count={stashQueue.length}
-          menuOpen={isStashMenuOpen}
-          pulseKey={stashPulseKey}
-          onToggleMenu={toggleStashMenuStable}
-        />
+        {showStashDeck ? null : (
+          <ComposerStashBadge
+            count={stashQueue.length}
+            menuOpen={isStashMenuOpen}
+            pulseKey={stashPulseKey}
+            onToggleMenu={toggleStashMenuStable}
+          />
+        )}
       </ComposerBanner.Dock>
       {showComposerAttachAction && !speechInput.freezesEditor ? (
         <ComposerAttachInput
@@ -4939,6 +5093,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         />
       ) : null}
       <div className="relative">
+        {showStashDeck ? (
+          <ComposerStashDeck
+            entries={stashQueue}
+            disabled={isStashMenuOpen || composerSuggestionsVisible}
+            canSend={canDirectSendStash}
+            sendDisabledReason={primaryActionSendDisabledReason}
+            overflowMenuOpen={isStashMenuOpen}
+            onSelectCard={restoreStashEntryStable}
+            onSendCard={sendStashEntryStable}
+            onDeleteCard={deleteStashEntryStable}
+            onToggleOverflowMenu={toggleStashMenuStable}
+          />
+        ) : null}
         <div
           data-chat-composer-main-surface="true"
           className={composerMainSurfaceClassName(composerProviderState.composerFrameClassName)}
@@ -5062,14 +5229,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                   <ComposerStashMenu
                     composerFormRef={composerFormRef}
                     entries={stashQueue}
-                    stashShortcutLabel={shortcutLabelForCommand(keybindings, "composer.stash", {
-                      context: {
-                        terminalFocus: false,
-                        terminalOpen,
-                        modelPickerOpen: false,
-                      },
-                    })}
+                    stashShortcutLabel={stashShortcutLabel}
                     onRestore={restoreStashEntryStable}
+                    onSend={sendStashEntryStable}
+                    canSend={canDirectSendStash}
                     onDelete={deleteStashEntryStable}
                     onClose={closeStashMenu}
                   />
@@ -5290,6 +5453,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     {composerAttachButton}
                   </div>
                 ) : null}
+                {composerStashButton}
                 {keys.length > 0 ? (
                   <Button
                     type="button"
