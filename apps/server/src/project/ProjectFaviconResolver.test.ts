@@ -322,7 +322,7 @@ it.layer(layerTest)("ProjectFaviconResolverLive", (it) => {
         yield* writeTextFile(
           jsxCwd,
           "app/root.tsx",
-          '<link rel="shortcut&Tab;icon" href="/brand/other.svg" /><link rel="icon" href="/brand/a&amp-b.svg" />',
+          '<><link rel="shortcut&Tab;icon" href="/brand/other.svg" /><link rel="icon" href="/brand/a&amp-b.svg" /></>',
         );
         yield* writeTextFile(jsxCwd, "public/brand/other.svg", "<svg>other</svg>");
         yield* writeTextFile(jsxCwd, "public/brand/a&amp-b.svg", "<svg>brand</svg>");
@@ -351,33 +351,26 @@ export const Head = () => <head>{/* <link rel="icon" href="/old.svg" /> */}</hea
           (yield* Path.Path).join(commentedCwd, "public", "current.svg"),
         );
 
-        // `<!--` is an HTML comment only inside one string or template of a script.
-        const markerCwd = yield* makeTempDir;
-        yield* writeTextFile(
-          markerCwd,
-          "app/root.tsx",
+        // Only a JSX element declares a link: one in a string or template is text, and `<!--`
+        // is no comment in a script.
+        for (const source of [
           `const open = "<!--";
 const hydration = /<!--\\$-->/;
 export const Root = () => <head><meta content="<!--" /><link rel="icon" href="/brand.svg" /></head>;`,
-        );
-        yield* writeTextFile(markerCwd, "public/brand.svg", "<svg>brand</svg>");
-        expect(yield* resolver.resolvePath(markerCwd)).toBe(
-          (yield* Path.Path).join(markerCwd, "public", "brand.svg"),
-        );
-
-        const htmlStringCwd = yield* makeTempDir;
-        yield* writeTextFile(
-          htmlStringCwd,
-          "app/root.tsx",
-          `const head = '<!-- <link rel="icon" href="/old.svg"> --><meta charset="utf-8">';
-export const page = \`<!-- \${head} <link rel="icon" href="/old.svg"> -->
-<link rel="icon" href="/current.svg">\`;`,
-        );
-        yield* writeTextFile(htmlStringCwd, "public/old.svg", "<svg>old</svg>");
-        yield* writeTextFile(htmlStringCwd, "public/current.svg", "<svg>current</svg>");
-        expect(yield* resolver.resolvePath(htmlStringCwd)).toBe(
-          (yield* Path.Path).join(htmlStringCwd, "public", "current.svg"),
-        );
+          `const example = '<link rel="icon" href="/old.svg">';
+export const Head = () => <link rel="icon" href="/brand.svg" />;`,
+          `const page = \`<!-- \${flag ? '<link rel="icon" href="/old.svg">' : ""} -->\`;
+export const Head = () => <link rel="icon" href="/brand.svg" />;`,
+          `export const Root = () => <Layout head= /* site icon */ <link rel="icon" href="/brand.svg" /> />;`,
+        ]) {
+          const scriptCwd = yield* makeTempDir;
+          yield* writeTextFile(scriptCwd, "app/root.tsx", source);
+          yield* writeTextFile(scriptCwd, "public/old.svg", "<svg>old</svg>");
+          yield* writeTextFile(scriptCwd, "public/brand.svg", "<svg>brand</svg>");
+          expect(yield* resolver.resolvePath(scriptCwd), source).toBe(
+            (yield* Path.Path).join(scriptCwd, "public", "brand.svg"),
+          );
+        }
 
         const malformedCwd = yield* makeTempDir;
         yield* writeTextFile(malformedCwd, "index.html", '<link rel="icon" href="/100%.svg">');

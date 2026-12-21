@@ -95,10 +95,11 @@ const ICON_SOURCE_FILES = [
 // backtracking cannot re-read the value as plain text.
 const LINK_TAG_SOURCE = String.raw`<link\b(?:[^<>=]|=(?=([\t\n\f\r ]*(?:"[^"]*"|'[^']*')|))\1)*>`;
 // A comment (to `-->`, `--!>` or the end) hides the links inside it, as in a browser.
-const HTML_COMMENT_SOURCE = String.raw`<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)`;
-const HTML_COMMENT_RE = new RegExp(HTML_COMMENT_SOURCE, "g");
-const HTML_LINK_RE = new RegExp(`${HTML_COMMENT_SOURCE}|${LINK_TAG_SOURCE}`, "gi");
-const JSX_LINK_RE = new RegExp(LINK_TAG_SOURCE, "gi");
+const HTML_LINK_RE = new RegExp(
+  String.raw`<!--(?:-?>|[\s\S]*?--!?>|[\s\S]*)|${LINK_TAG_SOURCE}`,
+  "gi",
+);
+const JSX_LINK_RE = new RegExp(LINK_TAG_SOURCE, "iy");
 // `rel` is an unordered, whitespace-separated token list; any `icon` token marks an icon link.
 const ICON_REL_VALUE = String.raw`(?:"(?:[^"]*[\t\n\f\r ])?icon(?=[\t\n\f\r "])|'(?:[^']*[\t\n\f\r ])?icon(?=[\t\n\f\r ']))`;
 // HTML attribute syntax: a name, then an optional double-quoted, single-quoted, or unquoted value.
@@ -223,8 +224,8 @@ export function decodeHtmlAttribute(value: string, html: boolean): string {
 
 type JsLexFrame =
   | { readonly kind: "code"; readonly closesOnBrace: boolean; depth: number }
-  | { readonly kind: "template"; chunkStart: number; inHtmlComment: boolean }
-  | { readonly kind: "tag"; readonly closing: boolean }
+  | { readonly kind: "template" }
+  | { readonly kind: "tag"; readonly closing: boolean; valueNext: boolean }
   | { readonly kind: "children" };
 
 function quotedEnd(source: string, start: number, javascript: boolean): number {
@@ -252,12 +253,18 @@ function regexLiteralEnd(source: string, start: number): number {
   return -1;
 }
 
-// Replaces JS and JSX comments with a space, so a commented-out icon is not read as declared.
+// Replaces JS and JSX comments with a space, so a commented-out icon is not read as declared,
+// and reports where JSX tags open in the result: a `<link>` in a string or template is text.
 // `//` and `/*` are ordinary text inside strings, templates, regex literals and JSX text, so the
 // scan tracks those; a `/` or `<` is a regex or JSX opener only where an expression can start.
-function maskJsComments(source: string): string {
+function scanJsSource(source: string): {
+  readonly masked: string;
+  readonly tagStarts: ReadonlyArray<number>;
+} {
   const kept: Array<string> = [];
   let keptUntil = 0;
+  let removed = 0;
+  const tagStarts: Array<number> = [];
   let index = 0;
   let expressionNext = true;
   let lastWord: string | undefined;
@@ -276,32 +283,14 @@ function maskJsComments(source: string): string {
     if (source[index] !== "/" || (next !== "/" && next !== "*")) return false;
     const close = next === "/" ? source.indexOf("\n", index) : source.indexOf("*/", index + 2);
     kept.push(source.slice(keptUntil, index), " ");
-    index = keptUntil = close === -1 ? source.length : next === "/" ? close : close + 2;
+    const end = close === -1 ? source.length : next === "/" ? close : close + 2;
+    removed += end - index - 1;
+    index = keptUntil = end;
     return true;
   };
-  // An HTML comment hides links only within the string or template holding it: `<!--` cannot
-  // hide the code after that literal. Returns whether the text ends inside a comment, which a
-  // template carries past `${...}`.
-  const maskHtmlComments = (from: number, to: number, inComment = false): boolean => {
-    let text = source.slice(from, to);
-    if (!inComment && !text.includes("<!--")) return false;
-    if (inComment) {
-      const close = /--!?>/.exec(text);
-      inComment = close === null;
-      text = close === null ? " " : ` ${text.slice(close.index + close[0].length)}`;
-    }
-    text = text.replace(HTML_COMMENT_RE, (comment) => {
-      inComment = !/--!?>$/.test(comment);
-      return " ";
-    });
-    kept.push(source.slice(keptUntil, from), text);
-    keptUntil = to;
-    return inComment;
-  };
-  const skipQuoted = (javascript: boolean) => {
-    const end = quotedEnd(source, index, javascript);
-    if (end - 1 > index + 1) maskHtmlComments(index + 1, end - 1);
-    index = end;
+  const openTag = () => {
+    tagStarts.push(index - removed);
+    stack.push({ kind: "tag", closing: false, valueNext: false });
   };
 
   while (index < source.length) {
@@ -309,11 +298,9 @@ function maskJsComments(source: string): string {
     const char = source[index]!;
     if (frame.kind === "template") {
       if (char === "`") {
-        maskHtmlComments(frame.chunkStart, index, frame.inHtmlComment);
         stack.pop();
         expressionNext = false;
       } else if (char === "$" && source[index + 1] === "{") {
-        frame.inHtmlComment = maskHtmlComments(frame.chunkStart, index, frame.inHtmlComment);
         openExpression();
         index++;
       } else if (char === "\\") {
@@ -324,19 +311,28 @@ function maskJsComments(source: string): string {
       if (char === "{") {
         openExpression();
       } else if (char === "<") {
-        const closing = source[index + 1] === "/";
-        stack.push({ kind: "tag", closing });
-        if (closing) index++;
+        if (source[index + 1] === "/") {
+          stack.push({ kind: "tag", closing: true, valueNext: false });
+          index++;
+        } else {
+          openTag();
+        }
       }
       index++;
     } else if (frame.kind === "tag") {
       if (skipComment()) continue;
       if (char === '"' || char === "'") {
-        skipQuoted(false);
+        index = quotedEnd(source, index, false);
+        frame.valueNext = false;
         continue;
       }
       const selfClosing = char === "/" && source[index + 1] === ">";
-      if (char === "{") {
+      // An element may be an attribute value without braces: `<Layout head=<link ... /> />`.
+      const valueNext = frame.valueNext;
+      if (!/\s/.test(char)) frame.valueNext = char === "=";
+      if (char === "<" && valueNext) {
+        openTag();
+      } else if (char === "{") {
         openExpression();
       } else if (selfClosing || (char === ">" && frame.closing)) {
         stack.pop();
@@ -350,7 +346,7 @@ function maskJsComments(source: string): string {
     } else {
       if (skipComment()) continue;
       if (char === '"' || char === "'") {
-        skipQuoted(true);
+        index = quotedEnd(source, index, true);
         expressionNext = false;
         continue;
       }
@@ -374,13 +370,11 @@ function maskJsComments(source: string): string {
       }
       JSX_OPEN_RE.lastIndex = index;
       if (char === "`") {
-        stack.push({ kind: "template", chunkStart: index + 1, inHtmlComment: false });
+        stack.push({ kind: "template" });
       } else if (char === "<" && expressionNext && JSX_OPEN_RE.test(source)) {
-        stack.push({ kind: "tag", closing: false });
+        openTag();
       } else if (char === "}" && frame.closesOnBrace && frame.depth === 0) {
         stack.pop();
-        const outer = stack.at(-1)!;
-        if (outer.kind === "template") outer.chunkStart = index + 1;
         expressionNext = false;
       } else if (!/\s/.test(char)) {
         if (char === "{") frame.depth++;
@@ -395,12 +389,19 @@ function maskJsComments(source: string): string {
     }
   }
   kept.push(source.slice(keptUntil));
-  return kept.join("");
+  return { masked: kept.join(""), tagStarts };
 }
 
 function* extractIconHrefs(text: string, html: boolean): Generator<string> {
-  const source = html ? text : maskJsComments(text);
-  for (const [tag] of source.matchAll(html ? HTML_LINK_RE : JSX_LINK_RE)) {
+  const script = html ? undefined : scanJsSource(text);
+  const source = script?.masked ?? text;
+  const tags = script
+    ? script.tagStarts.flatMap((start) => {
+        JSX_LINK_RE.lastIndex = start;
+        return JSX_LINK_RE.exec(source)?.[0] ?? [];
+      })
+    : Array.from(source.matchAll(HTML_LINK_RE), ([tag]) => tag);
+  for (const tag of tags) {
     if (tag.startsWith("<!--")) continue;
     const attributes = new Map<string, { value: string; quoted: boolean }>();
     for (const [, name, doubleQuoted, singleQuoted, unquoted] of tag
