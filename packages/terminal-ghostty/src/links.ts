@@ -283,6 +283,12 @@ const SANITIZER_SUMMARY_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^SUMMARY: (?:Address|UndefinedBehavior)Sanitizer: [\w-]+ )(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?(?= in(?: |$))`,
   "u",
 );
+// Biome heads each diagnostic with the file as given, its position if any, the category and a rule,
+// e.g. `my dir/a.js:2:1 lint/style/useConst  FIXABLE  ━━━━`. The path runs to the position, spaces included.
+const BIOME_LOCATION_PATTERN = new RegExp(
+  String.raw`^(?! )(?:${BARE_CHAR}|[ /])+\.\p{L}[\p{L}\p{M}\p{N}_-]*(?::\d+:\d+)?(?= (?:lint|assist|parse|format)(?:\/[\w/]+)? .*━$)`,
+  "u",
+);
 // RSpec lists each failed example to rerun with its spec as given, e.g. `rspec ./spec/my dir/a_spec.rb:2 # A eq`.
 // The path runs to the line, spaces included.
 const RSPEC_RERUN_LOCATION_PATTERN = new RegExp(
@@ -1097,6 +1103,7 @@ function extractUnframedLinks(
   const sanitizerFile = separatedLine.startsWith("SUMMARY: ")
     ? SANITIZER_SUMMARY_LOCATION_PATTERN.exec(separatedLine)
     : null;
+  const biomeFile = separatedLine.endsWith("━") ? BIOME_LOCATION_PATTERN.exec(separatedLine) : null;
   const rspecFile = separatedLine.startsWith("rspec ")
     ? RSPEC_RERUN_LOCATION_PATTERN.exec(separatedLine)
     : null;
@@ -1190,6 +1197,7 @@ function extractUnframedLinks(
     (ubsanFile?.[0].includes(" ") ? ubsanFile : null) ??
     (sanitizerFile?.[0].includes(" ") ? sanitizerFile : null) ??
     (rspecFile?.[0].includes(" ") ? rspecFile : null) ??
+    (biomeFile?.[0].includes(" ") ? biomeFile : null) ??
     (continues ? null : C_TEST_SPACED_LOCATION_PATTERN.exec(line)) ??
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (minitestFile?.[0].includes(" ") ? minitestFile : null) ??
