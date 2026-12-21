@@ -841,6 +841,127 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
       }),
   );
 
+  const streamParts = Effect.fn("streamParts")(function* (
+    suffix: string,
+    steps: ReadonlyArray<readonly [part: string, text: string, start?: number] | "complete">,
+  ) {
+    const { harness, thread, push, promptIds } = yield* openHarness({ suffix });
+    const turn = yield* thread.startTurn("hello");
+    const prompt = promptIds[0]!;
+    yield* push(ev.user(prompt), ev.status("busy"), ev.asst("msg_a", "root", prompt));
+    for (const step of steps) {
+      if (step === "complete") yield* push(ev.asst("msg_a", "root", prompt, 9));
+      else {
+        const [id, text, start] = step;
+        const type = id.startsWith("r") ? "reasoning" : "text";
+        yield* push(
+          start === undefined
+            ? {
+                type: "message.part.delta",
+                properties: {
+                  sessionID: "root",
+                  messageID: "msg_a",
+                  partID: id,
+                  field: "text",
+                  delta: text,
+                },
+              }
+            : {
+                type: "message.part.updated",
+                properties: {
+                  sessionID: "root",
+                  part: { id, sessionID: "root", messageID: "msg_a", type, text, time: { start } },
+                },
+              },
+        );
+      }
+    }
+    yield* push(ev.status("idle"));
+    yield* turn.awaitTerminal();
+    const nodes = harness
+      .eventsOf("node.updated")
+      .map((e) => e.node)
+      .filter((n) => n.kind === "reasoning" || n.kind === "assistant_message")
+      .map(
+        (n) => `${n.nativeItemRef?.nativeId} ${n.status} ${DateTime.toEpochMillis(n.startedAt!)}`,
+      );
+    return { harness, nodes };
+  });
+
+  it.effect("sends a streaming part's running node once, not on every delta", () =>
+    Effect.gen(function* () {
+      const { nodes } = yield* streamParts("delta-nodes", [
+        ["r", "", 2],
+        ...Array.from({ length: 50 }, () => ["r", "think "] as const),
+        ["t", "", 3],
+        ...Array.from({ length: 50 }, () => ["t", "word "] as const),
+      ]);
+      assert.equal(
+        nodes.filter((n) => n.includes(" running ")).length,
+        2,
+        "redundant running node updates: one per delta instead of one per part",
+      );
+    }),
+  );
+
+  it.effect("keeps every text update and each node change while deltas stream", () =>
+    Effect.gen(function* () {
+      const { harness, nodes } = yield* streamParts("delta-parity", [
+        ["r", "a", 2],
+        ["r", "b"],
+        ["r", "ab", 5],
+        ["t", "x", 3],
+        ["r", "c"],
+        ["t", "y"],
+        ["t", "z"],
+        "complete",
+        ["t", "!"],
+        ["t", "?"],
+      ]);
+      const changes = nodes.filter((n, i) => n !== nodes[i - 1]);
+      assert.deepEqual(changes, [
+        "r running 2",
+        "r running 5",
+        "t running 3",
+        "r running 5",
+        "t running 3",
+        "r completed 5",
+        "t completed 3",
+        "t running 3",
+        "r completed 5",
+        "t completed 3",
+      ]);
+      assert.deepEqual(
+        harness
+          .eventsOf("turn_item.updated")
+          .flatMap(({ turnItem: i }) =>
+            i.type === "reasoning" || i.type === "assistant_message"
+              ? [`${i.type} ${i.text} ${i.status}`]
+              : [],
+          ),
+        [
+          "reasoning a running",
+          "reasoning ab running",
+          "reasoning ab running",
+          "assistant_message x running",
+          "reasoning abc running",
+          "assistant_message xy running",
+          "assistant_message xyz running",
+          "reasoning abc completed",
+          "assistant_message xyz completed",
+          "assistant_message xyz! running",
+          "assistant_message xyz!? running",
+          "reasoning abc completed",
+          "assistant_message xyz!? completed",
+        ],
+      );
+      assert.deepEqual(
+        harness.eventsOf("message.updated").map((e) => `${e.message.text} ${e.message.streaming}`),
+        ["x true", "xy true", "xyz true", "xyz false", "xyz! true", "xyz!? true", "xyz!? false"],
+      );
+    }),
+  );
+
   it.effect(
     "keeps first-line indentation, applies policy changes, and moves session on worktree handoff",
     () =>
