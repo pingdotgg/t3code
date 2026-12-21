@@ -17088,7 +17088,6 @@
   "6a328224de0502b9": "default",
   "3a6db4ed8fb7bb53": "Search fonts…",
   "ea08337bcadd35b4": "No fonts found.",
-  "552e844450a93349": "Browser profile data is not available to clear.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Light",
   "af215abfc06b0968": "Dark",
@@ -23630,5 +23629,10 @@
     "Not connected: ",
     ["environments"],
     ". This profile's data there won't be deleted."
+  ],
+  "7c44e9bd580e3bc5": [
+    "Not connected: ",
+    ["environments"],
+    ". This profile's data there was not cleared."
   ]
 }

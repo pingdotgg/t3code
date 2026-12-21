@@ -18759,7 +18759,6 @@
   "6a328224de0502b9": "domyślna",
   "3a6db4ed8fb7bb53": "Szukaj czcionek…",
   "ea08337bcadd35b4": "Nie znaleziono czcionek.",
-  "552e844450a93349": "Brak danych profilu przeglądarki do wyczyszczenia.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Jasny",
   "af215abfc06b0968": "Ciemny",
@@ -25651,5 +25650,10 @@
     "Brak połączenia: ",
     ["environments"],
     ". Dane tego profilu nie zostaną tam usunięte."
+  ],
+  "7c44e9bd580e3bc5": [
+    "Brak połączenia: ",
+    ["environments"],
+    ". Dane tego profilu nie zostały tam wyczyszczone."
   ]
 }

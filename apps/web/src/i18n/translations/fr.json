@@ -17380,7 +17380,6 @@
   "6a328224de0502b9": "par défaut",
   "3a6db4ed8fb7bb53": "Rechercher des polices…",
   "ea08337bcadd35b4": "Aucune police trouvée.",
-  "552e844450a93349": "Aucune donnée de profil de navigateur à effacer.",
   "80015361e96c9fa9": "Système",
   "a5e20701f9d2dcdd": "Clair",
   "af215abfc06b0968": "Sombre",
@@ -24050,5 +24049,10 @@
     "Non connecté : ",
     ["environments"],
     ". Les données de ce profil n’y seront pas supprimées."
+  ],
+  "7c44e9bd580e3bc5": [
+    "Non connecté : ",
+    ["environments"],
+    ". Les données de ce profil n’y ont pas été effacées."
   ]
 }

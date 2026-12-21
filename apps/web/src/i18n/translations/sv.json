@@ -17199,7 +17199,6 @@
   "6a328224de0502b9": "standard",
   "3a6db4ed8fb7bb53": "Sök teckensnitt…",
   "ea08337bcadd35b4": "Inga teckensnitt hittades.",
-  "552e844450a93349": "Det finns inga webbläsarprofildata att rensa.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Ljust",
   "af215abfc06b0968": "Mörkt",
@@ -23767,5 +23766,6 @@
     ", så data där togs inte bort. Välj ”Ta bort ändå” för att lämna kvar den."
   ],
   "6834025c038f028b": "Ta bort ändå",
-  "071d7c6a39a1c08f": ["Inte ansluten: ", ["environments"], ". Profilens data där tas inte bort."]
+  "071d7c6a39a1c08f": ["Inte ansluten: ", ["environments"], ". Profilens data där tas inte bort."],
+  "7c44e9bd580e3bc5": ["Inte ansluten: ", ["environments"], ". Profilens data där rensades inte."]
 }

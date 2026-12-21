@@ -17287,7 +17287,6 @@
   "6a328224de0502b9": "predeterminada",
   "3a6db4ed8fb7bb53": "Buscar fuentes…",
   "ea08337bcadd35b4": "No se encontraron fuentes.",
-  "552e844450a93349": "No hay datos del perfil del navegador que borrar.",
   "80015361e96c9fa9": "Sistema",
   "a5e20701f9d2dcdd": "Claro",
   "af215abfc06b0968": "Oscuro",
@@ -23942,5 +23941,10 @@
     "Sin conexión: ",
     ["environments"],
     ". Los datos de este perfil allí no se eliminarán."
+  ],
+  "7c44e9bd580e3bc5": [
+    "Sin conexión: ",
+    ["environments"],
+    ". Los datos de este perfil allí no se borraron."
   ]
 }

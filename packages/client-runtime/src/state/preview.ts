@@ -1,16 +1,26 @@
-import { HtmlPreviewColor, WS_METHODS, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  HtmlPreviewColor,
+  WS_METHODS,
+  type EnvironmentId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import type { HtmlRenderTheme } from "@t3tools/shared/htmlRender";
+import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { Atom } from "effect/reactivity";
 
+import { ConnectionBlockedError, ConnectionTransientError } from "../connection/model.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
+import { EnvironmentRpcUnavailableError, isLostTransportCause } from "../rpc/client.ts";
 import {
+  type AtomCommandResult,
   createAtomCommandScheduler,
   createEnvironmentRpcCommand,
   createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
+import { leftOutEnvironmentIds, type WorkspaceEnvironment } from "./workspace.ts";
 
 const idleHtmlPreviewTheme = Atom.make(null);
 const isHtmlPreviewColor = Schema.is(HtmlPreviewColor);
@@ -114,5 +124,87 @@ export function createPreviewEnvironmentAtoms<R, E>(
           JSON.stringify([environmentId, input.threadId, input.tabId]),
       },
     }),
+  };
+}
+
+const isEnvironmentUnreachable = Schema.is(
+  Schema.Union([ConnectionTransientError, ConnectionBlockedError, EnvironmentRpcUnavailableError]),
+);
+
+/** Environments whose copy of a browser profile's data was not deleted. */
+export interface BrowserProfileDataOutcome {
+  /** The environment answered but could not delete its copy. */
+  readonly failed: ReadonlyArray<EnvironmentId>;
+  /** The connection failed or dropped, so the copy there remains. */
+  readonly unreachable: ReadonlyArray<EnvironmentId>;
+  /** Server copies not asked for because the machine was not expected to answer. */
+  readonly skipped: ReadonlyArray<EnvironmentId>;
+}
+
+/**
+ * Server copies a clear does not ask for. Removal skips every machine that is not connected, since
+ * its dialog names them first; a plain clear skips only the machines the workspace leaves out.
+ */
+export function browserProfileSkippedServers(
+  purpose: "remove" | "clear",
+  environments: ReadonlyArray<WorkspaceEnvironment>,
+  serverEnvironmentIds: ReadonlyArray<EnvironmentId>,
+): ReadonlyArray<EnvironmentId> {
+  if (purpose === "clear") {
+    const leftOut = leftOutEnvironmentIds(environments);
+    return serverEnvironmentIds.filter((environmentId) => leftOut.has(environmentId));
+  }
+  return serverEnvironmentIds.filter(
+    (environmentId) =>
+      environments.find((environment) => environment.environmentId === environmentId)
+        ?.connectionState !== "connected",
+  );
+}
+
+/** Clears every copy it can reach; a hard failure on an environment outranks a lost connection. */
+export async function clearBrowserProfileData(input: {
+  readonly profileId: string;
+  readonly local: {
+    readonly environmentIds: ReadonlyArray<EnvironmentId>;
+    readonly clear: (environmentId: EnvironmentId, profileId: string) => Promise<void>;
+  } | null;
+  readonly server: {
+    readonly environmentIds: ReadonlyArray<EnvironmentId>;
+    readonly skip: ReadonlyArray<EnvironmentId>;
+    readonly clear: (
+      environmentId: EnvironmentId,
+      profileId: string,
+    ) => Promise<AtomCommandResult<unknown, unknown>>;
+  };
+}): Promise<BrowserProfileDataOutcome> {
+  const failed = new Set<EnvironmentId>();
+  const unreachable = new Set<EnvironmentId>();
+  const record = (environmentId: EnvironmentId, cause: unknown) =>
+    (isEnvironmentUnreachable(cause) ? unreachable : failed).add(environmentId);
+  const asked = input.server.environmentIds.filter(
+    (environmentId) => !input.server.skip.includes(environmentId),
+  );
+  await Promise.all([
+    ...(input.local?.environmentIds ?? []).map((environmentId) =>
+      input.local!.clear(environmentId, input.profileId).catch((cause: unknown) => {
+        record(environmentId, cause);
+      }),
+    ),
+    ...asked.map(async (environmentId) => {
+      const result = await input.server.clear(environmentId, input.profileId);
+      if (result._tag === "Success") return;
+      // A socket drop or session close mid-call fails as an interrupt or RpcClientError.
+      if (isLostTransportCause(result.cause)) unreachable.add(environmentId);
+      else record(environmentId, Cause.squash(result.cause));
+    }),
+  ]);
+  const remains = (environmentId: EnvironmentId) =>
+    !failed.has(environmentId) && !unreachable.has(environmentId);
+  return {
+    failed: [...failed],
+    unreachable: [...unreachable].filter((environmentId) => !failed.has(environmentId)),
+    skipped: input.server.environmentIds.filter(
+      (environmentId) => input.server.skip.includes(environmentId) && remains(environmentId),
+    ),
   };
 }

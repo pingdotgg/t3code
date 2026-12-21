@@ -17331,7 +17331,6 @@
   "6a328224de0502b9": "padrão",
   "3a6db4ed8fb7bb53": "Pesquisar fontes…",
   "ea08337bcadd35b4": "Nenhuma fonte encontrada.",
-  "552e844450a93349": "Os dados do perfil do navegador não estão disponíveis para limpeza.",
   "80015361e96c9fa9": "Sistema",
   "a5e20701f9d2dcdd": "Claro",
   "af215abfc06b0968": "Escuro",
@@ -23951,5 +23950,10 @@
     "Não conectado: ",
     ["environments"],
     ". Os dados deste perfil lá não serão excluídos."
+  ],
+  "7c44e9bd580e3bc5": [
+    "Não conectado: ",
+    ["environments"],
+    ". Os dados deste perfil lá não foram limpos."
   ]
 }

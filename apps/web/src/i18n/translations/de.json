@@ -17383,7 +17383,6 @@
   "6a328224de0502b9": "Standard",
   "3a6db4ed8fb7bb53": "Schriften suchen…",
   "ea08337bcadd35b4": "Keine Schriften gefunden.",
-  "552e844450a93349": "Es sind keine Browser-Profildaten zum Löschen verfügbar.",
   "80015361e96c9fa9": "System",
   "a5e20701f9d2dcdd": "Hell",
   "af215abfc06b0968": "Dunkel",
@@ -24013,5 +24012,10 @@
     "Nicht verbunden: ",
     ["environments"],
     ". Die Profildaten dort werden nicht gelöscht."
+  ],
+  "7c44e9bd580e3bc5": [
+    "Nicht verbunden: ",
+    ["environments"],
+    ". Die Profildaten dort wurden nicht gelöscht."
   ]
 }
