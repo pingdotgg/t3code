@@ -154,6 +154,7 @@ const makeDriverReleasingLock = (
 it.effect("holds Git reads back while another command replaces the repository's config", () =>
   Effect.gen(function* () {
     const releaseWrite = yield* Deferred.make<void>();
+    const releaseCheckout = yield* Deferred.make<void>();
     const starts = yield* Queue.unbounded<string>();
     // `/worktree` shares the repository of `/repo`; `/elsewhere` is another one.
     const commonDir = (cwd: string) => (cwd === "/elsewhere" ? "/elsewhere/.git" : "/repo/.git");
@@ -166,14 +167,18 @@ it.effect("holds Git reads back while another command replaces the repository's 
           return makeSuccessfulHandle(`${commonDir(cwd)}\n${cwd}\n`);
         }
         yield* Queue.offer(starts, `${cwd}: ${args.join(" ")}`);
-        return args[0] === "config" && args[1] !== "--get"
-          ? ChildProcessSpawner.makeHandle({
+        const held =
+          args[0] === "config" && args[1] !== "--get"
+            ? releaseWrite
+            : args[0] === "checkout"
+              ? releaseCheckout
+              : null;
+        return held === null
+          ? makeSuccessfulHandle("")
+          : ChildProcessSpawner.makeHandle({
               ...makeSuccessfulHandle(""),
-              exitCode: Deferred.await(releaseWrite).pipe(
-                Effect.as(ChildProcessSpawner.ExitCode(0)),
-              ),
-            })
-          : makeSuccessfulHandle("");
+              exitCode: Deferred.await(held).pipe(Effect.as(ChildProcessSpawner.ExitCode(0))),
+            });
       }),
     );
     const core = yield* makeGitVcsDriverCore().pipe(
@@ -204,13 +209,9 @@ it.effect("holds Git reads back while another command replaces the repository's 
         concurrency: "unbounded",
       }).pipe(Effect.forkChild);
 
+    // Through a caller that marks its own write, so a missing mark is not hidden here.
     const write = yield* core
-      .execute({
-        operation: "test.sharedConfig",
-        cwd: "/repo",
-        args: ["config", "t3.test", "written"],
-        writesSharedConfig: true,
-      })
+      .writeConfigValue({ cwd: "/repo", key: "t3.test", value: "written" })
       .pipe(Effect.forkChild);
     assert.equal(yield* Queue.take(starts), "/repo: config t3.test written");
     // The config read comes from a sibling worktree whose repository has not been looked up yet.
@@ -228,6 +229,21 @@ it.effect("holds Git reads back while another command replaces the repository's 
       "/worktree: config --get branch.main.remote",
     ]);
     yield* Fiber.joinAll([write, reads, elsewhere]);
+
+    // A checkout that records tracking can run for minutes, and holds no read back meanwhile.
+    const checkout = yield* core
+      .execute({
+        operation: "test.sharedConfig",
+        cwd: "/repo",
+        args: ["checkout", "--track", "origin/feature"],
+        timeoutMs: null,
+        writesSharedConfig: true,
+      })
+      .pipe(Effect.forkChild);
+    assert.equal(yield* Queue.take(starts), "/repo: checkout --track origin/feature");
+    yield* core.readConfigValue("/repo", "branch.main.remote");
+    yield* Deferred.succeed(releaseCheckout, undefined);
+    yield* Fiber.join(checkout);
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );
 
@@ -9463,7 +9479,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         const spawner = ChildProcessSpawner.make((command) => {
           if (!ChildProcess.isStandardCommand(command)) return delegate.spawn(command);
           const key = command.args.map(String).join(" ");
-          if (key !== "config --get t3.test" && key !== "remote -v") {
+          if (key !== "config --get t3.test" && key !== "remote -v" && key !== "pull --ff-only") {
             return delegate.spawn(command);
           }
           const seen = attempts.get(key) ?? 0;
@@ -9477,41 +9493,24 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           Effect.provide(layerServerConfig),
         );
 
+        const run = (args: ReadonlyArray<string>) =>
+          driver.execute({ operation: "test.retry", cwd, args, allowNonZeroExit: true });
         // The retry waits on the real clock.
-        const [configValue, remotes] = yield* Effect.all([
+        const [configValue, remotes, pull] = yield* Effect.all([
           driver.readConfigValue(cwd, "t3.test"),
-          driver.execute({ operation: "test.remotes", cwd, args: ["remote", "-v"] }),
+          run(["remote", "-v"]),
+          run(["pull", "--ff-only"]),
         ]).pipe(TestClock.withLive);
 
         assert.equal(configValue, "read");
         assert.include(remotes.stdout, "origin\t/remote (fetch)");
-        assert.deepEqual([...attempts.values()], [2, 2]);
-      }),
-    );
-
-    it.effect("runs a failing hook once even when it prints Git's config-load failure", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        yield* initRepoWithCommit(cwd);
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const hookLog = path.join(cwd, "hook.log");
-        yield* writeTextFile(
-          cwd,
-          ".git/hooks/pre-commit",
-          `#!/bin/sh\necho attempt >> '${hookLog}'\n` +
-            "echo \"fatal: unable to access '.git/config': Permission denied\" >&2\n" +
-            "exit 128\n",
-        );
-        yield* fs.chmod(path.join(cwd, ".git/hooks/pre-commit"), 0o755);
-        yield* writeTextFile(cwd, "other.txt", "other\n");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-
-        yield* driver
-          .commit(cwd, "Add other", "", { stage: { filePaths: ["other.txt"] } })
-          .pipe(Effect.flip, TestClock.withLive);
-
-        assert.equal(yield* fs.readFileString(hookLog), "attempt\n");
+        // The fetch of a pull may have run before its merge failed this way: it is not repeated.
+        assert.equal(pull.exitCode, 128);
+        assert.deepEqual(Object.fromEntries(attempts), {
+          "config --get t3.test": 2,
+          "remote -v": 2,
+          "pull --ff-only": 1,
+        });
       }),
     );
 

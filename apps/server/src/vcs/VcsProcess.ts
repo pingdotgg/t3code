@@ -281,8 +281,32 @@ const isTransientGitExit = (stderr: string) =>
   /(?:unable to stat|lstat\(|error: open\()[^\n]+: no such file or directory/i.test(stderr);
 
 // A Git process that cannot open .git/config while another one renames a replacement into place
-// (a sharing violation on Windows) dies with 128 before it does anything. Only that exact output is
-// repeated: a hook can print the same lines, but its command then has an exit status of its own.
+// (a sharing violation on Windows) dies with 128. Only reads are run again: the same output can
+// come from a child process after the command did its work, as when `git pull` has fetched.
+const REPEATABLE_GIT_READS = new Set([
+  "cat-file",
+  "diff",
+  "for-each-ref",
+  "log",
+  "ls-files",
+  "ls-tree",
+  "merge-base",
+  "rev-list",
+  "rev-parse",
+  "show",
+  "show-ref",
+  "status",
+]);
+const GIT_OPTIONS_WITH_VALUE = new Set(["-C", "-c", "--git-dir", "--work-tree"]);
+const isRepeatableGitRead = (args: ReadonlyArray<string>) => {
+  let start = 0;
+  while (args[start]?.startsWith("-")) start += GIT_OPTIONS_WITH_VALUE.has(args[start]!) ? 2 : 1;
+  const [subcommand, ...rest] = args.slice(start);
+  if (subcommand === "config")
+    return rest.some((arg) => /^--(?:get|get-all|get-regexp|list)$/.test(arg));
+  if (subcommand === "remote") return rest[0] === "get-url" || rest.every((arg) => arg === "-v");
+  return subcommand !== undefined && REPEATABLE_GIT_READS.has(subcommand);
+};
 const GIT_CONFIG_LOAD_FAILURE_LINE =
   /^(?:(?:warning|fatal): unable to access '[^'\r\n]*[/\\]config': .+|fatal: unable to read config file '[^'\r\n]*[/\\]config': .+|fatal: unknown error occurred while reading the configuration files)$/i;
 const GIT_CONFIG_LOAD_RETRY_DELAYS_MS = [20, 40, 80, 160, 200];
@@ -290,12 +314,14 @@ const GIT_CONFIG_LOAD_RETRY_DELAYS_MS = [20, 40, 80, 160, 200];
 /** The delay before running a Git command again, or null when it must not run again. */
 export const gitConfigLoadRetryDelayMs = (
   attempt: number,
+  args: ReadonlyArray<string>,
   exitCode: number | null,
   stdout: string,
   stderr: string,
 ): number | null => {
   const delayMs = GIT_CONFIG_LOAD_RETRY_DELAYS_MS[attempt];
   if (delayMs === undefined || exitCode !== 128 || stdout.length > 0) return null;
+  if (!isRepeatableGitRead(args)) return null;
   const lines = stderr.split(/\r?\n/).filter((line) => line.length > 0);
   const diedReadingConfig =
     lines.at(-1)?.startsWith("fatal: ") === true &&
@@ -431,7 +457,13 @@ export const make = Effect.gen(function* () {
 
     let result = yield* spawn(input, baseError);
     for (let attempt = 0; input.command === "git"; attempt += 1) {
-      const delayMs = gitConfigLoadRetryDelayMs(attempt, result.code, result.stdout, result.stderr);
+      const delayMs = gitConfigLoadRetryDelayMs(
+        attempt,
+        input.args,
+        result.code,
+        result.stdout,
+        result.stderr,
+      );
       if (delayMs === null) break;
       yield* Effect.sleep(delayMs);
       result = yield* spawn(input, baseError);

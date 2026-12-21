@@ -3456,6 +3456,7 @@ export const make = Effect.gen(function* () {
             operation: "GitManager.openPrivatePullRequest.restorePushRemote",
             cwd,
             args: ["config", "--unset", pushRemoteKey],
+            writesSharedConfig: true,
           })
         : gitCore.writeConfigValue({ cwd, key: pushRemoteKey, value: previousPushRemote });
     }).pipe(Effect.ignore);

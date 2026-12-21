@@ -666,6 +666,7 @@ export const make = Effect.gen(function* () {
                 operation: "SourceControlRepositoryService.publishRepository.switchToHttps",
                 cwd: input.cwd,
                 args: ["remote", "set-url", remoteName, urls.url],
+                writesSharedConfig: true,
               })
               .pipe(
                 Effect.mapError(() => sshError),

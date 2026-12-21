@@ -69,7 +69,20 @@ describe("gitConfigLoadRetryDelayMs", () => {
         "fatal: unknown error occurred while reading the configuration files\r\n",
     ],
   ])("repeats %s", (_, stderr) => {
-    assert.equal(VcsProcess.gitConfigLoadRetryDelayMs(0, 128, "", stderr), 20);
+    assert.equal(VcsProcess.gitConfigLoadRetryDelayMs(0, ["remote", "-v"], 128, "", stderr), 20);
+  });
+
+  // The same failure can come from a child process after the command did its work.
+  it.each([
+    [["-C", "/repo", "config", "--null", "--get", "remote.origin.url"], 20],
+    [["--git-dir", "/repo/.git", "remote"], 20],
+    [["-c", "core.quotePath=true", "status", "--porcelain"], 20],
+    [["pull", "--ff-only"], null],
+    [["config", "remote.origin.url", "/remote"], null],
+    [["remote", "set-url", "origin", "/remote"], null],
+    [["commit", "-m", "message"], null],
+  ])("repeats only reads: %j", (args, delayMs) => {
+    assert.equal(VcsProcess.gitConfigLoadRetryDelayMs(0, args, 128, "", denied), delayMs);
   });
 
   it.each([
@@ -80,7 +93,9 @@ describe("gitConfigLoadRetryDelayMs", () => {
     ["another file", 0, 128, "", "fatal: unable to access '.git/HEAD': Permission denied\n"],
     ["a sixth failure", 5, 128, "", denied],
   ])("does not repeat a command with %s", (_, attempt, exitCode, stdout, stderr) => {
-    assert.isNull(VcsProcess.gitConfigLoadRetryDelayMs(attempt, exitCode, stdout, stderr));
+    assert.isNull(
+      VcsProcess.gitConfigLoadRetryDelayMs(attempt, ["remote", "-v"], exitCode, stdout, stderr),
+    );
   });
 });
 

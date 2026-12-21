@@ -131,19 +131,24 @@ const ReviewDiffGitWork = Context.Reference<boolean>("t3/vcs/ReviewDiffGitWork",
 const HoldsSharedConfigLock = Context.Reference<boolean>("t3/vcs/HoldsSharedConfigLock", {
   defaultValue: () => false,
 });
-// A Git process that reads .git/config while another replaces it dies, or on Windows can read
-// none of it and answer as if nothing were configured. Keyed by the common directory, which
-// worktrees share, and kept here so every Git runner in the server waits on the same lock.
-// Writers queue at `writer`, so readers arriving behind one wait for it instead of starving it.
+// A Git process that reads .git/config while another replaces it dies, or on Windows reads none
+// of it. Keyed by the common directory, which worktrees share, for every Git runner in the server.
+// One writer at a time holds `writers`. A short one also closes `gate`, so readers arriving behind
+// it wait instead of starving it, and takes every reader permit.
 const sharedConfigLocks = new Map<
   string,
-  { readonly writer: Semaphore.Semaphore; readonly readers: Semaphore.Semaphore }
+  {
+    readonly writers: Semaphore.Semaphore;
+    readonly gate: Semaphore.Semaphore;
+    readonly readers: Semaphore.Semaphore;
+  }
 >();
 const sharedConfigLock = (gitCommonDir: string) => {
   let lock = sharedConfigLocks.get(gitCommonDir);
   if (lock === undefined) {
     lock = {
-      writer: Semaphore.makeUnsafe(1),
+      writers: Semaphore.makeUnsafe(1),
+      gate: Semaphore.makeUnsafe(1),
       readers: Semaphore.makeUnsafe(Number.MAX_SAFE_INTEGER),
     };
     sharedConfigLocks.set(gitCommonDir, lock);
@@ -156,7 +161,7 @@ export const withSharedConfigReadLock = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ) => {
   const lock = sharedConfigLock(gitCommonDir);
-  return lock.writer.withPermit(Effect.void).pipe(Effect.andThen(lock.readers.withPermit(effect)));
+  return lock.gate.withPermit(Effect.void).pipe(Effect.andThen(lock.readers.withPermit(effect)));
 };
 const backgroundGitProcesses = Semaphore.makeUnsafe(2);
 // The fetch before `git worktree add` downloads everything the remote gained since
@@ -1978,7 +1983,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ).pipe(Effect.map(([stdout, stderr, exitCode]) => [stdout, stderr, exitCode] as const));
         yield* trace2Monitor.flush;
 
-        const retryDelayMs = gitConfigLoadRetryDelayMs(attempt, exitCode, stdout.text, stderr.text);
+        const retryDelayMs = gitConfigLoadRetryDelayMs(
+          attempt,
+          commandInput.args,
+          exitCode,
+          stdout.text,
+          stderr.text,
+        );
         if (retryDelayMs !== null) return retryDelayMs;
         if (!input.allowNonZeroExit && exitCode !== 0) {
           const detail = prePush?.failedDetail() ?? null;
@@ -2045,16 +2056,26 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
   };
-  const withSharedConfigLock = <A, E>(cwd: string, effect: Effect.Effect<A, E>) =>
+  // A checkout that records tracking can run for minutes: it keeps other writers out, as it
+  // always has, but not readers, which rely on the config-load retry while it runs.
+  const withSharedConfigLock = <A, E>(
+    cwd: string,
+    effect: Effect.Effect<A, E>,
+    excludesReaders = true,
+  ) =>
     resolveRepositoryPaths(cwd).pipe(
       Effect.orElseSucceed(() => null),
       Effect.flatMap((repositoryPaths) => {
         if (repositoryPaths === null) return effect;
         const lock = sharedConfigLock(repositoryPaths.gitCommonDir);
-        return lock.writer.withPermit(
-          lock.readers.withPermits(Number.MAX_SAFE_INTEGER)(
-            Effect.provideService(effect, HoldsSharedConfigLock, true),
-          ),
+        return lock.writers.withPermit(
+          excludesReaders
+            ? lock.gate.withPermit(
+                lock.readers.withPermits(Number.MAX_SAFE_INTEGER)(
+                  Effect.provideService(effect, HoldsSharedConfigLock, true),
+                ),
+              )
+            : effect,
         );
       }),
     );
@@ -2115,7 +2136,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       (execution) =>
         Effect.gen(function* () {
           if (yield* HoldsSharedConfigLock) return yield* execution;
-          if (input.writesSharedConfig) return yield* withSharedConfigLock(input.cwd, execution);
+          if (input.writesSharedConfig) {
+            return yield* withSharedConfigLock(input.cwd, execution, !longRunning);
+          }
           return yield* longRunning
             ? execution
             : withKnownSharedConfigReadLock(input.cwd, execution);
