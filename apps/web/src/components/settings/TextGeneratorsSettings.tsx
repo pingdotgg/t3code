@@ -19,7 +19,7 @@ import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfig } from "../../state/entities";
 import { serverEnvironment } from "../../state/server";
 import {
   checkTextGeneratorConfig,
@@ -90,8 +90,10 @@ export function TextGeneratorsSettings({
   const messages = useMessages();
   const settings = useEnvironmentSettings(environmentId);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
-  const acceptsUpdates =
-    useServerConfigs().get(environmentId)?.environment.capabilities.textGeneratorUpdates === true;
+  const acceptsUpdates = useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.textGeneratorUpdates === true,
+  );
   const [editing, setEditing] = useState<Editing | null>(null);
   const [removing, setRemoving] = useState<ProviderInstanceId | null>(null);
   const [viewing, setViewing] = useState<Saved | null>(null);

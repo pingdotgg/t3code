@@ -39,6 +39,13 @@ vi.mock(import("~/state/session"), async (original) => {
 });
 vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
+  useServerConfig: ((
+    environmentId: EnvironmentId | null | undefined,
+    selector: (config: unknown) => unknown,
+  ) => {
+    const serverVersion = environmentId ? testState.serverVersions.get(environmentId) : undefined;
+    return selector(serverVersion !== undefined ? { environment: { serverVersion } } : null);
+  }) as never,
   useServerConfigs: (() =>
     new Map(
       [...testState.serverVersions].map(([id, serverVersion]) => [

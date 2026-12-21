@@ -25,7 +25,7 @@ import type { ComposerThreadTarget } from "~/composerDraftStore";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
 import { usePullRequestChecksRefresh } from "~/hooks/usePullRequestChecksRefresh";
 import { cn } from "~/lib/utils";
-import { useServerConfigs } from "~/state/entities";
+import { useServerConfig } from "~/state/entities";
 import { pullRequestEnvironment } from "~/state/pullRequests";
 import { useUiStateStore } from "~/uiStateStore";
 import {
@@ -117,8 +117,7 @@ export function ThreadDetailsPrRow({
   const gt = useGT();
   const formatCount = new Intl.NumberFormat(useFormattingLocale()).format;
   const m = useMessages();
-  const serverConfigs = useServerConfigs();
-  const supportsPullRequests = serverConfigs.get(environmentId) !== undefined;
+  const supportsPullRequests = useServerConfig(environmentId, (config) => config !== null);
   const repository = sourceControlClients.repositorySelector(project?.repositoryIdentity);
   const reference: PullRequestRef | null =
     supportsPullRequests && project !== null
@@ -138,8 +137,10 @@ export function ThreadDetailsPrRow({
   // Select query parts because polling rebuilds unchanged results.
   const detailData = useEnvironmentQuerySelector(detailAtom, selectEnvironmentQueryData);
   const detailQuery = useEnvironmentQueryRefresh(detailAtom);
-  const supportsChecks =
-    serverConfigs.get(environmentId)?.environment.capabilities.pullRequestChecks === true;
+  const supportsChecks = useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.pullRequestChecks === true,
+  );
   const checksAtom =
     supportsChecks && reference !== null && detailData !== null
       ? pullRequestEnvironment.checks({ environmentId, input: reference })

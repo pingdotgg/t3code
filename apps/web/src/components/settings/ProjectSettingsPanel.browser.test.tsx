@@ -83,6 +83,14 @@ vi.mock(import("~/state/entities"), async (original) => ({
   ...(await original()),
   useProjects: (() => state.projects) as never,
   readThreadShells: () => [],
+  useServerConfig: ((
+    environmentId: EnvironmentId | null | undefined,
+    selector: (config: unknown) => unknown,
+  ) =>
+    selector(
+      environments.find((environment) => environment.environmentId === environmentId)
+        ?.serverConfig ?? null,
+    )) as never,
   useServerConfigs: (() =>
     new Map(
       environments.map((environment) => [environment.environmentId, environment.serverConfig]),

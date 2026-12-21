@@ -148,6 +148,8 @@ vi.mock("../state/entities", async (original) => ({
   useHiddenThreadKeys: () => new Set(),
   useAnyEnvironmentHiding: () => false,
   useEnvironmentThreadRefs: () => [],
+  useServerConfig: ((_environmentId: unknown, selector: (config: null) => unknown) =>
+    selector(null)) as never,
   useServerConfigs: () => new Map(),
   useProjectOrganizationEnvironmentIds: () => new Set(),
   waitForProject: scopes.waitForProject,

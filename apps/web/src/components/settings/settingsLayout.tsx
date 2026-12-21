@@ -1,9 +1,9 @@
 import { SettingsGroup } from "./SettingsGroup";
 import { textDirection } from "../../textDirection";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
-import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
+import { useEnvironmentLabel, usePrimaryEnvironmentId } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfig } from "../../state/entities";
 import { InfoIcon, Undo2Icon } from "lucide-react";
 import { isManagedSettingPath, type ServerSettings } from "@t3tools/contracts";
 import { T, useGT } from "gt-react";
@@ -582,7 +582,9 @@ export function useSettingsControlLock({
   const primarySettingsAvailable = usePrimarySettingsAvailable();
   const context = useOptionalSettingsScope();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const primaryEnvironment = usePrimaryEnvironment();
+  const primaryEnvironmentLabel = useEnvironmentLabel(
+    context === null ? primaryEnvironmentId : null,
+  );
   const primaryCanWrite = useEnvironmentScope(primaryEnvironmentId, AuthSettingsWriteScope);
   const writableIds = useEnvironmentsWithScope(
     context?.connectedEnvironments ?? [],
@@ -592,22 +594,25 @@ export function useSettingsControlLock({
     ? context.connectedEnvironments.length > 0 &&
       context.connectedEnvironments.every((target) => writableIds.has(target.environmentId))
     : primaryCanWrite;
-  const serverConfigs = useServerConfigs();
   // An administrator's lock on any target wins over every other reason a control is inert.
   const lockablePaths = [...settingKeys, ...managedPaths];
+  const primaryManagedPolicy = useServerConfig(
+    context === null && lockablePaths.length > 0 ? primaryEnvironmentId : null,
+    (config) => config?.managedPolicy,
+  );
   const managedBy =
     lockablePaths.length === 0
       ? undefined
       : (context
-          ? context.connectedEnvironments.map((environment) => environment.serverConfig)
-          : [primaryEnvironmentId === null ? undefined : serverConfigs.get(primaryEnvironmentId)]
-        )
-          .map((config) => config?.managedPolicy)
-          .find(
-            (policy) =>
-              policy !== undefined &&
-              lockablePaths.some((path) => isManagedSettingPath(policy, path)),
-          )?.organization;
+          ? context.connectedEnvironments.map(
+              (environment) => environment.serverConfig?.managedPolicy,
+            )
+          : [primaryManagedPolicy]
+        ).find(
+          (policy) =>
+            policy !== undefined &&
+            lockablePaths.some((path) => isManagedSettingPath(policy, path)),
+        )?.organization;
   const isProjectScope =
     context !== null && (context.scope.kind === "project" || context.scope.kind === "checkout");
   const scopedKeys = settingKeys.filter(isProjectScopedSettingKey);
@@ -623,7 +628,7 @@ export function useSettingsControlLock({
           .filter((target) => !writableIds.has(target.environmentId))
           .map((target) => target.label)
           .join(", ")
-      : primaryEnvironment?.label;
+      : primaryEnvironmentLabel;
     return environments
       ? gt`This connection lacks permission to change settings on ${{ environments }}.`
       : context

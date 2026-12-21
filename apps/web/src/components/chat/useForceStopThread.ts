@@ -5,7 +5,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
 import { useState } from "react";
 
-import { useServerConfigs } from "../../state/entities";
+import { useServerConfig } from "../../state/entities";
 import { orchestrationEnvironment } from "../../state/orchestration";
 import {
   isAtomCommandInterrupted,
@@ -21,8 +21,10 @@ export function useForceStopThread(environmentId: EnvironmentId) {
   const permitted = useAtomValue(
     orchestrationEnvironment.forceStopThread.permissionAtom(environmentId),
   );
-  const supported =
-    useServerConfigs().get(environmentId)?.environment.capabilities.threadForceStop === true;
+  const supported = useServerConfig(
+    environmentId,
+    (config) => config?.environment.capabilities.threadForceStop === true,
+  );
   const canForceStop = permitted && supported;
   const [stoppingThreadId, setStoppingThreadId] = useState<ThreadId | null>(null);
   /** Pass the run that ignored Stop, so a Force stop left open cannot hit a newer run. */

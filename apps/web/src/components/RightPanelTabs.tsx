@@ -13,7 +13,7 @@ import {
   type EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
 import { Atom } from "effect/reactivity";
-import { useProjects, useServerConfigs } from "~/state/entities";
+import { useProjects, useServerConfig } from "~/state/entities";
 import { environmentThreadShells } from "~/state/threads";
 import type {
   ContextMenuItem,
@@ -925,11 +925,10 @@ function PullRequestSurfaceIcon({
   const project = projects.find(
     (entry) => entry.environmentId === resolvedEnvironmentId && entry.id === surface.projectId,
   );
-  const configs = useServerConfigs();
-  const capabilities =
-    resolvedEnvironmentId === null
-      ? undefined
-      : configs.get(resolvedEnvironmentId)?.environment.capabilities;
+  const capabilities = useServerConfig(
+    resolvedEnvironmentId,
+    (config) => config?.environment.capabilities,
+  );
   const reference = resolvePullRequestReferenceHost(
     {
       projectId: surface.projectId as ProjectId,

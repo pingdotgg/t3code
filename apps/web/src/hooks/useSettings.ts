@@ -46,7 +46,11 @@ import { toastManager } from "~/components/ui/toast";
 import { isHostedStaticApp } from "~/hostedPairing";
 import { environmentCatalog } from "~/connection/catalog";
 import { primaryServerSettingsAtom, serverEnvironment } from "~/state/server";
-import { useEnvironments, usePrimaryEnvironment } from "~/state/environments";
+import {
+  readEnvironment,
+  usePrimaryEnvironment,
+  usePrimaryEnvironmentId,
+} from "~/state/environments";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { useTheme } from "./useTheme";
 import { type M, useMessages, msg } from "gt-react";
@@ -576,8 +580,7 @@ export const PRIMARY_SETTINGS_UNAVAILABLE_MESSAGE = msg(
 
 /** Hosted clients have no primary: usePrimarySettings reads defaults and cannot write. */
 export function usePrimarySettingsAvailable(): boolean {
-  const primaryEnvironment = usePrimaryEnvironment();
-  return primaryEnvironment !== null || !isHostedStaticApp();
+  return usePrimaryEnvironmentId() !== null || !isHostedStaticApp();
 }
 
 function deniedSettingsDescription(environmentLabel: string | null | undefined, m: M): string {
@@ -595,7 +598,6 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     label: "server settings update",
     reportFailure: false,
   });
-  const { environments } = useEnvironments();
   const persistServerSettings = async (
     request: Parameters<typeof persist>[0],
     onFailed?: () => void,
@@ -603,9 +605,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
     const result = await persist(request);
     if (result._tag === "Failure") onFailed?.();
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
-      const label =
-        environments.find((environment) => environment.environmentId === request.environmentId)
-          ?.label ?? request.environmentId;
+      const label = readEnvironment(request.environmentId)?.label ?? request.environmentId;
       const error = squashAtomCommandFailure(result);
       toastManager.add({
         type: "error",
@@ -638,7 +638,7 @@ function useUpdateSettingsTarget(environmentId: EnvironmentId | null) {
         type: "warning",
         title: m(msg("Setting not saved")),
         description: deniedSettingsDescription(
-          environments.find((target) => target.environmentId === environmentId)?.label,
+          environmentId === null ? undefined : readEnvironment(environmentId)?.label,
           m,
         ),
       });

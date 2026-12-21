@@ -30,7 +30,7 @@ import {
   useRightPanelStore,
 } from "../rightPanelStore";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { useQuietThreadShell, useServerConfigs } from "../state/entities";
+import { useQuietThreadShell, useServerConfig } from "../state/entities";
 import { issueEnvironment } from "../state/issues";
 import { useEnvironmentQuery } from "../state/query";
 import { environmentServerConfigsAtom } from "../state/server";
@@ -219,10 +219,10 @@ export function useActiveCopyReferenceTarget(
         ? EnvironmentId.make(activeSurface.environmentId)
         : panelEnvironmentId
       : null;
-  const serverConfigs = useServerConfigs();
-  const issuesSupported =
-    issueEnvironmentId !== null &&
-    serverConfigs.get(issueEnvironmentId)?.environment.capabilities.issues === true;
+  const issuesSupported = useServerConfig(
+    issueEnvironmentId,
+    (config) => config?.environment.capabilities.issues === true,
+  );
   const issueDetail = useEnvironmentQuery(
     activeSurface?.kind === "issue" && issueEnvironmentId !== null && issuesSupported
       ? issueEnvironment.detail({
