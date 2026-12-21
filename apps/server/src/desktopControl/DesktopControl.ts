@@ -292,9 +292,9 @@ const WAITING_REPLY = "…";
 const isWaiting = (text: string) => ["…", "..."].includes(text.trim());
 
 // The agent sees only the text, so it says where the request came from and what to reach for.
-// Readability comes first: words on a glass platter in empty space, never over text.
+// Readability comes first: a glass card beside the thing asked about, never over it.
 const ON_SCREEN =
-  ' When I ask about something specific on screen, show the answer on screen beside it instead of only under the pill: find empty space next to that element, never over existing text, draw a `platter X Y W H id answer-card` sized to fit, put the answer on it as one or a few short `label X Y "words" style title3 id answer` lines inside the platter, and add an `arrow` to the line or element it is about when that helps. Clear the previous answer first with `clear answer-card` and `clear answer`. Then reply under the pill with only a short title of a few words, not the answer again. A short reply to a general question stays under the pill only.';
+  ' When I ask about something specific on screen, show the answer on screen beside it instead of only under the pill: `callout X Y W H "answer" id answer`, where X Y W H is the box around the thing it is about, in screenshot pixels. Tandem puts the words on a readable glass card next to that box without covering it, and a new `id answer` callout replaces the last one. Keep it to a sentence or two. Then reply under the pill with only a short title of a few words, not the answer again. A short reply to a general question stays under the pill only.';
 
 // Speech can arrive in pieces; with careful voice on, an unfinished piece gets no answer at all.
 const fromPill = (text: string, patient: boolean, answerOnScreen = false) =>
@@ -1089,6 +1089,14 @@ export const make = Effect.fn("DesktopControl.make")(function* () {
           return { ...step, points: [toGlobal(ink.from), toGlobal(ink.to)] };
         case "polyline":
           return { ...step, points: ink.points.map(toGlobal) };
+        case "callout":
+          return {
+            ...step,
+            points: [toGlobal(ink.at)],
+            width: toPoints(ink.width),
+            height: toPoints(ink.height),
+            text: ink.text,
+          };
         case "highlight":
         case "rect":
         case "platter":

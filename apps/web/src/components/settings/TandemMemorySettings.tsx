@@ -25,7 +25,7 @@ export function TandemMemorySettings() {
         serverScoped
         {...searchableSetting("tandem-answer-on-screen")}
         settingKeys={["tandemAnswerOnScreen"]}
-        description={gt`When you ask the pill about something on your screen, the answer is drawn on a glass card beside it, with an arrow to what it's about. Short answers to general questions stay under the pill.`}
+        description={gt`When you ask the pill about something on your screen, the answer is written on a glass card right beside it, and the pill shows a short title. Short answers to general questions stay under the pill.`}
         control={
           <ScopedSwitch
             settingKeys={["tandemAnswerOnScreen"]}

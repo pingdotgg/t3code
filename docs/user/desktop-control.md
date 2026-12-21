@@ -30,7 +30,7 @@ With a click finder set up, agents can click things by name, such as "the Send b
 
 ## Answers on screen (optional)
 
-The reply under the pill is small and easy to miss. Turn on **Settings → Labs → Tandem → Answers on screen**, and when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card beside it, in empty space so it never covers what you're reading, with an arrow to what it's about, and the pill shows just a short title. Short answers to general questions stay under the pill.
+The reply under the pill is small and easy to miss. Turn on **Settings → Labs → Tandem → Answers on screen**, and when you ask about something on your screen, such as "what's this thread doing?", the agent writes the answer on a glass card right beside it, without covering what you're reading, and the pill shows just a short title. Short answers to general questions stay under the pill.
 
 ## Memory (optional)
 

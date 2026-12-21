@@ -165,6 +165,8 @@ describe("parseCommands", () => {
         "platter 10 20 300 120 tint #101116 radius 20 id card",
         'label 30 40 "Lunch is\\nat noon" white size 28 font "Avenir Next" bold outline wrap 260 id answer',
         'label 30 40 "Hi" on yellow',
+        'callout 300 120 80 20 "Waiting on review" style title3 id answer',
+        'callout 5 6 "Here"',
         "clear answer",
         "clear all",
       ].join("\n"),
@@ -244,10 +246,28 @@ describe("parseCommands", () => {
         kind: "ink",
         ink: { shape: "label", at: { x: 30, y: 40 }, text: "Hi", background: "#ffcc00" },
       },
+      {
+        kind: "ink",
+        ink: {
+          shape: "callout",
+          at: { x: 300, y: 120 },
+          width: 80,
+          height: 20,
+          text: "Waiting on review",
+          textStyle: "title3",
+          name: "answer",
+        },
+      },
+      {
+        kind: "ink",
+        ink: { shape: "callout", at: { x: 5, y: 6 }, width: 0, height: 0, text: "Here" },
+      },
       { kind: "clear", id: undefined, name: "answer" },
       { kind: "clear", id: undefined },
     ]);
     for (const bad of [
+      "callout 5 6",
+      'callout 5 6 "Here" wobble',
       "hold",
       "hold banana",
       "release now",

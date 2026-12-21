@@ -216,6 +216,10 @@ struct Mark {
     case "text", "label":
       guard let o = points.first else { return .zero }
       return CGRect(x: o.x, y: o.y, width: min(wrap ?? 260, 320), height: max(28, (fontSize ?? 16) * 2.2))
+    case "callout":
+      // The card sits beside the anchor on any side, so the anchor's surroundings bound it.
+      guard let o = points.first else { return .zero }
+      return CGRect(origin: o, size: size).insetBy(dx: -(wrap ?? 360) - 60, dy: -120)
     default:
       guard let first = points.first else { return .zero }
       var minX = first.x, maxX = first.x, minY = first.y, maxY = first.y
@@ -232,7 +236,7 @@ struct Mark {
       "id": id, "shape": shape, "points": points.map { ["x": $0.x, "y": $0.y] },
     ]
     if shape == "circle" || shape == "arc" { out["radius"] = radius }
-    if ["highlight", "rect", "platter"].contains(shape) {
+    if ["highlight", "rect", "platter", "callout"].contains(shape) {
       out["width"] = size.width; out["height"] = size.height
     }
     let optional: [String: Any?] = [
@@ -394,12 +398,39 @@ final class InkCursorLayer {
   }
 }
 
+/// Where a callout card goes: beside its anchor (right, then left, then below, then above),
+/// never covering it, kept on the display.
+func calloutFrame(card: NSSize, beside anchor: NSRect, within bounds: NSRect) -> NSRect {
+  let gap: CGFloat = 16
+  let margin: CGFloat = 8
+  let usable = bounds.insetBy(dx: margin, dy: margin)
+  let candidates = [
+    NSRect(x: anchor.maxX + gap, y: anchor.midY - card.height / 2, width: card.width, height: card.height),
+    NSRect(x: anchor.minX - gap - card.width, y: anchor.midY - card.height / 2, width: card.width, height: card.height),
+    NSRect(x: anchor.midX - card.width / 2, y: anchor.maxY + gap, width: card.width, height: card.height),
+    NSRect(x: anchor.midX - card.width / 2, y: anchor.minY - gap - card.height, width: card.width, height: card.height),
+  ]
+  let clamp = { (r: NSRect) -> NSRect in
+    NSRect(
+      x: min(max(r.minX, usable.minX), usable.maxX - r.width),
+      y: min(max(r.minY, usable.minY), usable.maxY - r.height),
+      width: r.width, height: r.height)
+  }
+  // Prefer a side that fits as-is; otherwise the side that covers the least of the anchor once clamped.
+  if let fits = candidates.first(where: { usable.contains($0) }) { return fits }
+  return candidates.map(clamp).min { a, b in
+    a.intersection(anchor).width * a.intersection(anchor).height
+      < b.intersection(anchor).width * b.intersection(anchor).height
+  } ?? clamp(candidates[0])
+}
+
 // MARK: - Interactive Liquid Glass Platter View (draggable + hover-dismissable)
 
 final class InteractivePlatterView: NSView {
   let markID: Int
   let glass = NSGlassEffectView()
-  private let inner = NSView()
+  /** The glass's content view: layers added here draw on top of the glass, not under it. */
+  let inner = NSView()
   var onDragged: ((CGPoint) -> Void)?
   private var dragOriginWindow: NSPoint = .zero
   private var dragOriginFrame: NSRect = .zero
@@ -414,6 +445,7 @@ final class InteractivePlatterView: NSView {
     glass.cornerRadius = min(cornerRadius, min(frame.width, frame.height) / 2)
     glass.tintColor = tint
     inner.frame = glass.bounds
+    inner.wantsLayer = true
     glass.contentView = inner
     addSubview(glass)
   }
@@ -910,6 +942,51 @@ final class LocalAnnotationBoard {
       return MarkNode(
         mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
         strokePathPoints: [], platterView: platter, textLayer: nil, fullAttributed: nil)
+
+    case "callout":
+      let anchor = NSRect(origin: local(mark.points[0]), size: mark.size)
+      var font = NSFont.preferredFont(forTextStyle: dynamicTextStyle(mark.textStyle) ?? .title3)
+      if let pt = mark.fontSize { font = NSFont.systemFont(ofSize: CGFloat(pt), weight: .semibold) }
+      if let customName = mark.font, let custom = NSFont(name: customName, size: font.pointSize) {
+        font = custom
+      }
+      if mark.bold { font = NSFontManager.shared.convert(font, toHaveTrait: .boldFontMask) }
+      let attributed = buildRichAttributedString(
+        mark.text ?? "", font: font, foreground: resolveColor(mark.color) ?? .labelColor, shadow: nil)
+      let measured = attributed.boundingRect(
+        with: NSSize(width: CGFloat(mark.wrap ?? 360), height: 10_000),
+        options: [.usesLineFragmentOrigin, .usesFontLeading])
+      let padX = max(14, font.pointSize * 0.8)
+      let padY = max(10, font.pointSize * 0.55)
+      let textSize = CGSize(width: ceil(measured.width) + 4, height: ceil(measured.height) + 4)
+      let card = NSSize(width: textSize.width + padX * 2, height: textSize.height + padY * 2)
+      let rect = calloutFrame(card: card, beside: anchor, within: NSRect(origin: .zero, size: display.bounds.size))
+      let tint = mark.background == "none" ? nil : resolveColor(mark.background)
+      let platter = InteractivePlatterView(
+        markID: mark.id, frame: rect, tint: tint, cornerRadius: CGFloat(mark.corner ?? 18))
+      let tl = CATextLayer()
+      tl.frame = CGRect(origin: CGPoint(x: padX, y: padY), size: textSize)
+      tl.isWrapped = true
+      tl.truncationMode = .none
+      tl.contentsScale = scale
+      tl.string = mark.duration > 0 ? NSAttributedString(string: "") : attributed
+      platter.inner.layer?.addSublayer(tl)
+      platter.alphaValue = mark.duration > 0 ? 0 : 1
+      if mark.duration > 0 {
+        NSAnimationContext.runAnimationGroup { ctx in
+          ctx.duration = 0.20
+          ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.12, 0.36, 1)
+          platter.animator().alphaValue = 1
+        }
+      }
+      platter.onDragged = { [weak self] delta in
+        guard let self, let idx = self.nodes.firstIndex(where: { $0.mark.id == mark.id }) else { return }
+        let old = self.nodes[idx].mark.points[0]
+        self.nodes[idx].mark.points[0] = CGPoint(x: old.x + delta.x, y: old.y + delta.y)
+      }
+      return MarkNode(
+        mark: mark, layer: platter.layer ?? CALayer(), strokeLayer: nil,
+        strokePathPoints: [], platterView: platter, textLayer: tl, fullAttributed: attributed)
 
     case "circle", "arc":
       let c = local(mark.points[0])
