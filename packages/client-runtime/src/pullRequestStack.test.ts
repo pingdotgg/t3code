@@ -167,6 +167,26 @@ describe("saved stack navigation", () => {
       stack: null,
       snapshot: { ...link.snapshot!, syncedAt: "2026-10-08T11:00:00Z" },
     };
-    expect(savedPullRequestStack([link, removed], reference)).toBeNull();
+    const newerSibling = {
+      ...link,
+      number: 1,
+      snapshot: { ...link.snapshot!, syncedAt: "2026-10-08T12:00:00Z" },
+    };
+    expect(savedPullRequestStack([link, removed, newerSibling], reference)).toBeNull();
+  });
+  it("ignores dismissed tombstones so they neither revive a stack nor shadow a live link", () => {
+    const dismissedWithStack: ThreadPullRequestLink = {
+      ...link,
+      source: "stack-dismissed",
+    };
+    expect(savedPullRequestStack([dismissedWithStack], reference)).toBeNull();
+    const newerDismissedWithoutStack: ThreadPullRequestLink = {
+      ...link,
+      source: "stack-dismissed",
+      linkedAt: "2026-10-08T12:00:00Z",
+      snapshot: null,
+      stack: null,
+    };
+    expect(savedPullRequestStack([link, newerDismissedWithoutStack], reference)?.number).toBe(10);
   });
 });
