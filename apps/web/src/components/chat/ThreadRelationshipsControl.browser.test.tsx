@@ -254,6 +254,38 @@ it("leaves an archived side chat out of Side chats", async () => {
   expect(screen.container.textContent).not.toContain("Archived side chat");
 });
 
+it("keeps Disconnect reachable when the thread's only relation is an archived side chat", async () => {
+  setup();
+  const projection = state.projection as { thread: object };
+  state.projection = {
+    ...projection,
+    thread: { ...projection.thread, lineage: { parentThreadId: null, relationshipToParent: null } },
+  };
+  state.archivedThreads = [
+    {
+      id: ThreadId.make("archived-side"),
+      title: "Archived side chat",
+      archivedAt: "2026-12-21T00:00:00Z",
+      forkedFrom: null,
+      lineage: { parentThreadId: threadId, relationshipToParent: "fork", sideChat: true },
+    },
+  ];
+  state.threadTitles = { "archived-side": "Archived side chat" };
+  await using screen = await render(
+    <ThreadRelationshipsPanel
+      environmentId={environmentId}
+      threadId={threadId}
+      showLineage
+      showSideChats={false}
+    />,
+  );
+  await screen.getByRole("button", { name: "More thread actions" }).click();
+  await expect
+    .element(page.getByRole("menuitem", { name: "Disconnect agent session" }))
+    .toBeVisible();
+  expect(screen.container.textContent).not.toContain("Archived side chat");
+});
+
 it("opens an idle child beside the thread, and in its place with the modifier", async () => {
   setup();
   const projection = makeThreadProjectionFixture();
