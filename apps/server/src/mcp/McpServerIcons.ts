@@ -19,7 +19,10 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 const MAX_ICON_BYTES = 24 * 1024;
 const MAX_REDIRECTS = 2;
 const LOOKUP_TIMEOUT_MS = 4_000;
+/** Advertised icons that stall must leave the favicon this long within the lookup. */
 const FAVICON_RESERVE_MS = 1_000;
+/** A long advertised list cannot starve the favicon fallback. */
+const MAX_ADVERTISED_ICONS = 5;
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
 
@@ -133,9 +136,6 @@ const make = Effect.gen(function* () {
     }
     return undefined;
   });
-
-  /** Cap advertised candidates so a long icon list cannot starve the lookup timeout. */
-  const MAX_ADVERTISED_ICONS = 5;
 
   /** The first icons `initialize` advertises, from a session that closes as soon as they're read. */
   const advertised = Effect.fn("McpServerIcons.advertised")(

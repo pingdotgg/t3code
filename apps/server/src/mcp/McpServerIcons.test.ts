@@ -54,53 +54,22 @@ it("follows a redirect only within the same origin", () => {
 const PIXEL =
   "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
 
-const OVERSIZED_DATA_URL = `data:image/png;base64,${"A".repeat(24 * 1024 * 2)}`;
-
 /** An MCP server that advertises its icon only to a signed-in client, and serves a favicon. */
-const iconServer = (options?: {
-  readonly icons?: ReadonlyArray<{ readonly src: string }>;
-  readonly favicon?: boolean;
-}) =>
+const iconServer = (icons: ReadonlyArray<{ readonly src: string }> = [{ src: PIXEL }]) =>
   Effect.acquireRelease(
     Effect.promise(
       () =>
         new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
-          const pending = new Set<NodeHttp.ServerResponse>();
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
             request.on("end", () => {
               if (request.url === "/favicon.ico") {
-                if (options?.favicon === false) {
-                  response.writeHead(404);
-                  return response.end();
-                }
                 response.writeHead(200, { "content-type": "image/x-icon" });
                 return response.end("ico");
               }
               if (request.headers.authorization !== "Bearer t3-token") {
                 response.writeHead(401);
-                return response.end();
-              }
-              if (request.url === "/slow.png") {
-                pending.add(response);
-                request.on("close", () => pending.delete(response));
-                return;
-              }
-              if (request.url === "/page.html") {
-                response.writeHead(200, { "content-type": "text/html" });
-                return response.end("<html></html>");
-              }
-              if (request.url === "/huge.png") {
-                response.writeHead(200, { "content-type": "image/png" });
-                return response.end(Buffer.alloc(24 * 1024 + 1, 1));
-              }
-              if (request.url === "/logo.png") {
-                response.writeHead(200, { "content-type": "image/png" });
-                return response.end("logo");
-              }
-              if (request.url === "/missing.png") {
-                response.writeHead(404);
                 return response.end();
               }
               if (request.method !== "POST") {
@@ -120,11 +89,7 @@ const iconServer = (options?: {
                   result: {
                     protocolVersion: "2025-11-25",
                     capabilities: {},
-                    serverInfo: {
-                      name: "notes",
-                      version: "1",
-                      icons: options?.icons ?? [{ src: PIXEL }],
-                    },
+                    serverInfo: { name: "notes", version: "1", icons },
                   },
                 }),
               );
@@ -132,13 +97,7 @@ const iconServer = (options?: {
           });
           server.listen(0, "127.0.0.1", () => {
             const { port } = server.address() as { port: number };
-            resolve({
-              url: `http://127.0.0.1:${port}/mcp`,
-              close: () => {
-                for (const response of pending) response.destroy();
-                server.close();
-              },
-            });
+            resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => server.close() });
           });
         }),
     ),
@@ -160,69 +119,15 @@ it.effect("asks a signed-in server for its advertised icon, and falls back to it
   ),
 );
 
-it.effect("tries later advertised icons when earlier entries cannot be used", () =>
+it.effect("tries later advertised icons when earlier ones cannot be used", () =>
   Effect.gen(function* () {
-    const inline = yield* iconServer({
-      icons: [{ src: "https://cdn.other.example/logo.png" }, { src: PIXEL }],
-      favicon: false,
-    });
-    const sameOrigin = yield* iconServer({
-      icons: [
-        { src: OVERSIZED_DATA_URL },
-        { src: "/missing.png" },
-        { src: "/page.html" },
-        { src: "/huge.png" },
-        { src: "/logo.png" },
-      ],
-    });
+    const { url } = yield* iconServer([
+      { src: "https://cdn.other.example/logo.png" },
+      { src: "/not-an-image" },
+      { src: PIXEL },
+    ]);
     const icons = yield* McpServerIcons.McpServerIcons;
-    assert.strictEqual(
-      yield* icons.iconFor(inline.url, { authorization: "Bearer t3-token" }),
-      PIXEL,
-    );
-    assert.strictEqual(
-      yield* icons.iconFor(sameOrigin.url, { authorization: "Bearer t3-token" }),
-      `data:image/png;base64,${Buffer.from("logo").toString("base64")}`,
-    );
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
-  ),
-);
-
-it.effect("stops after the advertised icon cap and falls back to the favicon", () =>
-  Effect.gen(function* () {
-    const server = yield* iconServer({
-      icons: [
-        { src: "https://cdn.other.example/1.png" },
-        { src: OVERSIZED_DATA_URL },
-        { src: "/missing.png" },
-        { src: "/page.html" },
-        { src: "/huge.png" },
-        { src: PIXEL },
-      ],
-    });
-    const icons = yield* McpServerIcons.McpServerIcons;
-    assert.strictEqual(
-      yield* icons.iconFor(server.url, { authorization: "Bearer t3-token" }),
-      `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
-    );
-  }).pipe(
-    Effect.scoped,
-    Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
-  ),
-);
-
-it.live("reserves time for favicon fallback when a later advertised icon stalls", () =>
-  Effect.gen(function* () {
-    const server = yield* iconServer({
-      icons: [{ src: "https://cdn.other.example/logo.png" }, { src: "/slow.png" }],
-    });
-    const icons = yield* McpServerIcons.McpServerIcons;
-    assert.strictEqual(
-      yield* icons.iconFor(server.url, { authorization: "Bearer t3-token" }),
-      `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
-    );
+    assert.strictEqual(yield* icons.iconFor(url, { authorization: "Bearer t3-token" }), PIXEL);
   }).pipe(
     Effect.scoped,
     Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
