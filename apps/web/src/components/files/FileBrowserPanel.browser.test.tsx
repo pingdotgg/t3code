@@ -13,7 +13,7 @@ const entries: readonly ProjectEntry[] = [
 const loadingDirectories: ReadonlySet<string> = new Set();
 const directory: {
   entries: readonly ProjectEntry[];
-  load: () => Promise<void>;
+  load: (path?: string) => Promise<void>;
   refresh: () => void;
   revalidate: (directoryPath: string) => void;
   ready: boolean;
@@ -63,6 +63,39 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
       directory.ready = true;
     },
   };
+}
+
+const EXPANDED_DIRECTORIES_KEY = "t3code.fileTreeExpandedDirectories";
+
+function storedExpandedPaths(root: string): readonly string[] | undefined {
+  const stored: { root: string; paths: string[] }[] = JSON.parse(
+    localStorage.getItem(EXPANDED_DIRECTORIES_KEY) ?? "[]",
+  );
+  return stored.find((entry) => entry.root === root)?.paths;
+}
+
+function withLoadSpy(): { calls: string[] } & Disposable {
+  const calls: string[] = [];
+  const original = directory.load;
+  directory.load = (path?: string) => {
+    calls.push(path ?? "");
+    return Promise.resolve();
+  };
+  return { calls, [Symbol.dispose]: () => void (directory.load = original) };
+}
+
+function renderExpansionPanel(cwd: string) {
+  return render(
+    <FileBrowserPanel
+      environmentId={EnvironmentId.make("env-files")}
+      cwd={cwd}
+      projectName="repo"
+      selectedPath={null}
+      selectedPathRevealId={0}
+      onOpenFile={() => {}}
+      workspaceMutationId={null}
+    />,
+  );
 }
 
 describe("FileBrowserPanel", () => {
@@ -161,5 +194,77 @@ describe("FileBrowserPanel", () => {
     await vi.waitFor(() => expect(findTreeRow("src/generated-0000.ts")).not.toBeNull());
     expect(findTreeRow("lib/generated-existing.ts")).not.toBeNull();
     await expect.element(search).toHaveValue("generated-");
+  });
+
+  it("expand and collapse all save the expanded folders once per click", async () => {
+    const folders = Array.from(
+      { length: 40 },
+      (_, index) => `dir-${String(index).padStart(2, "0")}`,
+    );
+    using _listing = withDirectoryListing(
+      folders.flatMap((path): ProjectEntry[] => [
+        { path, kind: "directory" },
+        { path: `${path}/file.ts`, kind: "file" },
+      ]),
+    );
+    await using _screen = await renderExpansionPanel("/repo-expand-all-writes");
+    await vi.waitFor(() => expect(findTreeRow("dir-00/")).not.toBeNull());
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    const writes = () =>
+      setItem.mock.calls.filter(([key]) => key === EXPANDED_DIRECTORIES_KEY).length;
+    try {
+      await page.getByRole("button", { name: "Expand all folders" }).click();
+      await expect
+        .element(page.getByRole("button", { name: "Collapse all folders" }))
+        .toBeVisible();
+      expect(writes(), "expanded folder writes for one expand all").toBe(1);
+      await page.getByRole("button", { name: "Collapse all folders" }).click();
+      await expect.element(page.getByRole("button", { name: "Expand all folders" })).toBeVisible();
+      expect(writes(), "expanded folder writes for one expand and one collapse all").toBe(2);
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  it("expand and collapse all open, load and save the same folders", async () => {
+    const root = "env-files:/repo-expand-all-parity";
+    localStorage.setItem(
+      EXPANDED_DIRECTORIES_KEY,
+      JSON.stringify([{ root: "env-files:/other", paths: ["kept/"] }]),
+    );
+    using loads = withLoadSpy();
+    using _listing = withDirectoryListing([
+      { path: "src", kind: "directory" },
+      { path: "src/a", kind: "directory" },
+      { path: "src/index.ts", kind: "file" },
+      { path: "src/a/b", kind: "directory" },
+      { path: "src/a/b/x.ts", kind: "file" },
+      { path: "node_modules", kind: "directory", ignored: true },
+      { path: "node_modules/pkg", kind: "directory", ignored: true },
+      { path: "node_modules/pkg/i.js", kind: "file", ignored: true },
+      { path: "node_modules/top.js", kind: "file", ignored: true },
+      { path: "docs", kind: "directory" },
+      { path: "docs/guide.md", kind: "file" },
+      { path: "README.md", kind: "file" },
+    ]);
+    await using _screen = await renderExpansionPanel("/repo-expand-all-parity");
+    await vi.waitFor(() => expect(findTreeRow("docs/")).not.toBeNull());
+
+    await page.getByRole("button", { name: "Expand all folders" }).click();
+    await vi.waitFor(() => expect(findTreeRow("src/a/b/x.ts")).not.toBeNull());
+    expect(findTreeRow("docs/guide.md")).not.toBeNull();
+    expect(findTreeRow("node_modules/pkg/")).toBeNull();
+    expect(loads.calls).toEqual(["src", "src/a", "src/a/b", "docs"]);
+    expect(storedExpandedPaths(root)).toEqual(["src/", "src/a/", "src/a/b/", "docs/"]);
+
+    findTreeRow("node_modules/")!.click();
+    await vi.waitFor(() => expect(findTreeRow("node_modules/pkg/")).not.toBeNull());
+    expect(loads.calls.at(-1)).toBe("node_modules");
+
+    await page.getByRole("button", { name: "Collapse all folders" }).click();
+    await vi.waitFor(() => expect(findTreeRow("src/index.ts")).toBeNull());
+    expect(findTreeRow("node_modules/pkg/")).toBeNull();
+    expect(storedExpandedPaths(root)).toBeUndefined();
+    expect(storedExpandedPaths("env-files:/other")).toEqual(["kept/"]);
   });
 });

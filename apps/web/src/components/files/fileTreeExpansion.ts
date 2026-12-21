@@ -57,6 +57,40 @@ export function subscribeOncePerTask(
   };
 }
 
+/**
+ * Subscriptions whose listeners `hold` defers until `run` returns, then calls once each.
+ * Outside `hold`, they are called synchronously like plain model subscriptions.
+ */
+export function createHeldModelEvents(model: { subscribe(listener: () => void): () => void }) {
+  let held: Set<() => void> | null = null;
+  return {
+    subscribe: (listener: () => void) => {
+      const unsubscribe = model.subscribe(() => {
+        if (held) held.add(listener);
+        else listener();
+      });
+      return () => {
+        held?.delete(listener);
+        unsubscribe();
+      };
+    },
+    hold: (run: () => void) => {
+      if (held) {
+        run();
+        return;
+      }
+      const listeners = new Set<() => void>();
+      held = listeners;
+      try {
+        run();
+      } finally {
+        held = null;
+        for (const listener of listeners) listener();
+      }
+    },
+  };
+}
+
 export function areAllDirectoriesExpanded(
   model: FileTreeExpansionModel,
   directoryPaths: readonly string[],

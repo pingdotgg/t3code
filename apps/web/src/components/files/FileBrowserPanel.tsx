@@ -7,14 +7,14 @@ import type {
   ContextMenuOpenContext as TreeContextMenuOpenContext,
 } from "@pierre/trees";
 import type { ContextMenuSource, EnvironmentId, ProjectEntry } from "@t3tools/contracts";
-import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
+import { FileTree, useFileTree, useFileTreeSearch } from "@pierre/trees/react";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { serializeComposerFileLink } from "@t3tools/shared/composerTrigger";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
 import { T, useGT, useMessages } from "gt-react";
 import { ChevronsDownUpIcon, ChevronsUpDownIcon } from "lucide-react";
-import { type Ref, useEffect, useEffectEvent, useRef, useState } from "react";
+import { type Ref, useEffect, useEffectEvent, useRef, useState, useSyncExternalStore } from "react";
 
 import { Button } from "~/components/ui/button";
 import { InputGroup, InputGroupInput } from "~/components/ui/input-group";
@@ -39,6 +39,7 @@ import { createFileTreeDragMentionController } from "./fileTreeDragMention";
 import {
   areAllDirectoriesExpanded,
   coalesceReentrantCalls,
+  createHeldModelEvents,
   onlyChildren,
   readExpandedDirectories,
   setAllDirectoriesExpanded,
@@ -391,18 +392,18 @@ export default function FileBrowserPanel({
   const search = useFileTreeSearch(model);
   // Pierre restores the unfiltered tree when a search has no matches.
   const hasNoSearchMatches = search.value.trim().length > 0 && search.matchingPaths.length === 0;
-  const allDirectoriesExpanded = useFileTreeSelector(model, (currentModel) =>
-    areAllDirectoriesExpanded(currentModel, expandableDirectoryPaths),
+  // Listeners that rescan every folder, held back while expand all emits one event per folder.
+  const [expansionEvents] = useState(() => createHeldModelEvents(model));
+  const setDirectoriesExpanded = (paths: readonly string[], expanded: boolean) =>
+    expansionEvents.hold(() => setAllDirectoriesExpanded(model, paths, expanded));
+  const allDirectoriesExpanded = useSyncExternalStore(expansionEvents.subscribe, () =>
+    areAllDirectoriesExpanded(model, expandableDirectoryPaths),
   );
   const collapsesAll = expandAll || allDirectoriesExpanded;
   const toggleAllDirectories = () => {
     const expanded = !collapsesAll;
     setExpandAll(expanded);
-    setAllDirectoriesExpanded(
-      model,
-      expanded ? expandableDirectoryPaths : directoryPaths,
-      expanded,
-    );
+    setDirectoriesExpanded(expanded ? expandableDirectoryPaths : directoryPaths, expanded);
   };
   const closeSearch = () => {
     setQuery("");
@@ -495,8 +496,16 @@ export default function FileBrowserPanel({
       }
     });
     loadExpanded();
-    return model.subscribe(loadExpanded);
-  }, [directoryEntries, directoryPaths, expansionRoot, load, model, pendingExpandedPaths]);
+    return expansionEvents.subscribe(loadExpanded);
+  }, [
+    directoryEntries,
+    directoryPaths,
+    expansionEvents,
+    expansionRoot,
+    load,
+    model,
+    pendingExpandedPaths,
+  ]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- pushes ignored-file status into the imperative Pierre tree model
   useEffect(() => {
     model.setGitStatus(
@@ -576,9 +585,8 @@ export default function FileBrowserPanel({
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- expands every directory in the Pierre tree model while expand-all is on and no search is active
   useEffect(() => {
-    if (expandAll && !query.trim())
-      setAllDirectoriesExpanded(model, expandableDirectoryPaths, true);
-  }, [expandableDirectoryPaths, expandAll, model, query]);
+    if (expandAll && !query.trim()) setDirectoriesExpanded(expandableDirectoryPaths, true);
+  }, [expandableDirectoryPaths, expandAll, query, setDirectoriesExpanded]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals an externally selected path in the Pierre tree model by expanding, selecting and scrolling
   useEffect(() => {
