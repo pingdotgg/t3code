@@ -279,13 +279,16 @@ function* gitConfigLines(configText: string) {
 }
 
 function parseGitConfigValue(raw: string): string {
+  raw = trimGitWhitespace(raw, "start");
   let out = "";
+  let end = 0;
   let quoted = false;
   for (let index = 0; index < raw.length; index += 1) {
     const char = raw[index]!;
     if (char === "\\" && index + 1 < raw.length) {
       const escape = raw[index + 1]!;
       out += escape === "t" ? "\t" : escape === "n" ? "\n" : escape === "b" ? "\b" : escape;
+      end = out.length;
       index += 1;
       continue;
     }
@@ -295,8 +298,9 @@ function parseGitConfigValue(raw: string): string {
     }
     if (!quoted && (char === "#" || char === ";")) break;
     out += char;
+    if (quoted || !GIT_WHITESPACE.has(char)) end = out.length;
   }
-  return trimGitWhitespace(out);
+  return out.slice(0, end);
 }
 
 // Git trims only ASCII whitespace; String#trim would also drop U+2028/U+2029 from a value.
