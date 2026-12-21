@@ -66,7 +66,7 @@ it("reads sharing codes from structured errors and exact turn details", () => {
 it("recognizes Codex rejecting an audio data URL as too long", () => {
   assert.isTrue(
     isCodexRejectedAudioInput({
-      code: "badRequest",
+      code: "other",
       message: JSON.stringify({
         type: "error",
         status: 400,
