@@ -1412,3 +1412,385 @@ it("closes only the focused desktop floating bot window on Cmd/Ctrl+W while typi
   );
   expect(useFloatingBotStore.getState().expanded).toBe(true);
 });
+
+it("keeps emotion dot buttons out of bot bubble body width while preserving inspector toggle across pane and floating surfaces", async () => {
+  const envId = EnvironmentId.make("env-bot-emotion-bubble-layout");
+  const threadId = botThreadId(envId);
+  const threadRef = scopeThreadRef(envId, threadId);
+  const threadKey = scopedThreadKey(threadRef);
+  const run1 = RunId.make("emotion-layout-run-1");
+  const run2 = RunId.make("emotion-layout-run-2");
+  const run3 = RunId.make("emotion-layout-run-3");
+  const settledTurnId = "emotion-layout-turn-3" as OrchestrationV2TurnItem["providerTurnId"];
+
+  const makeUserRow = (
+    position: number,
+    runId: RunId,
+    id: string,
+    text: string,
+  ): OrchestrationV2ProjectedTurnItem => {
+    const item: OrchestrationV2TurnItem = {
+      id: TurnItemId.make(id),
+      threadId,
+      runId,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: position + 1,
+      status: "completed",
+      title: null,
+      startedAt: AT,
+      completedAt: AT,
+      updatedAt: AT,
+      type: "user_message",
+      messageId: MessageId.make(`${id}-msg`),
+      text,
+      attachments: [],
+      inputIntent: "turn_start",
+      createdBy: "user",
+      creationSource: "web",
+    };
+    return {
+      position,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: item.id,
+      item,
+    };
+  };
+
+  const settledReplyText =
+    "All set on mbp-m4. The server restarted cleanly and every health check is green across the pool.";
+  const rows: ReadonlyArray<OrchestrationV2ProjectedTurnItem> = [
+    makeUserRow(0, run1, "el-user-1", "Show plain assistant message"),
+    {
+      position: 1,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("el-plain-assistant"),
+      item: {
+        id: TurnItemId.make("el-plain-assistant"),
+        threadId,
+        runId: run1,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 2,
+        status: "completed",
+        title: null,
+        startedAt: AT,
+        completedAt: AT,
+        updatedAt: AT,
+        type: "assistant_message",
+        messageId: MessageId.make("el-plain-assistant-msg"),
+        text: "Plain assistant reply without send_message metadata for left-edge alignment baseline.",
+        streaming: false,
+      },
+    },
+    makeUserRow(2, run2, "el-user-2", "Check port 54551"),
+    {
+      position: 3,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("el-update-concerned"),
+      item: {
+        id: TurnItemId.make("el-update-concerned"),
+        threadId,
+        runId: run2,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 4,
+        status: "completed",
+        title: null,
+        startedAt: AT,
+        completedAt: AT,
+        updatedAt: AT,
+        type: "dynamic_tool",
+        toolName: "send_message",
+        input: {
+          message: "Checking port 54551 and recent worker logs now.",
+          emotion: { label: "concerned" as const },
+          final: false,
+        },
+        output: {
+          sentMessage: "Checking port 54551 and recent worker logs now.",
+          emotion: { label: "concerned" as const },
+          final: false,
+        },
+      },
+    },
+    {
+      position: 4,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("el-final-apologetic"),
+      item: {
+        id: TurnItemId.make("el-final-apologetic"),
+        threadId,
+        runId: run2,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 5,
+        status: "completed",
+        title: null,
+        startedAt: AT,
+        completedAt: AT,
+        updatedAt: AT,
+        type: "dynamic_tool",
+        toolName: "send_message",
+        input: {
+          message: "Sorry, failed.",
+          emotion: { label: "apologetic" as const },
+          final: true,
+        },
+        output: {
+          sentMessage: "Sorry, failed.",
+          emotion: { label: "apologetic" as const },
+          final: true,
+        },
+      },
+    },
+    makeUserRow(5, run3, "el-user-3", "Retry restart"),
+    {
+      position: 6,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("el-settled-sent"),
+      item: {
+        id: TurnItemId.make("el-settled-sent"),
+        threadId,
+        runId: run3,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: settledTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 7,
+        status: "completed",
+        title: null,
+        startedAt: AT,
+        completedAt: AT,
+        updatedAt: AT,
+        type: "dynamic_tool",
+        toolName: "send_message",
+        input: {
+          message: settledReplyText,
+          emotion: { label: "happy" as const },
+          final: true,
+        },
+        output: {
+          sentMessage: settledReplyText,
+          emotion: { label: "happy" as const },
+          final: true,
+        },
+      },
+    },
+    {
+      position: 7,
+      visibility: "local",
+      sourceThreadId: threadId,
+      sourceItemId: TurnItemId.make("el-settled-assistant"),
+      item: {
+        id: TurnItemId.make("el-settled-assistant"),
+        threadId,
+        runId: run3,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: settledTurnId,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 8,
+        status: "completed",
+        title: null,
+        startedAt: AT,
+        completedAt: AT,
+        updatedAt: AT,
+        type: "assistant_message",
+        messageId: MessageId.make("el-settled-assistant-msg"),
+        text: settledReplyText,
+        streaming: false,
+      },
+    },
+  ];
+
+  const idleRaw = makeRawBotShell({ id: threadId, status: "completed", activeRunId: null });
+  const shellAtom = Atom.make<EnvironmentThreadShell | null>(presentThreadShell(envId, idleRaw));
+  const projectionAtom = Atom.make<EnvironmentThreadStructure | null>(
+    makeBotProjection({ rawShell: idleRaw, runStatus: "completed" }),
+  );
+  const visibleItemsAtom = Atom.make<ReadonlyArray<OrchestrationV2ProjectedTurnItem>>(rows);
+  const historyAtom = Atom.make<ThreadHistoryMeta>(EMPTY_THREAD_HISTORY_META);
+
+  await using stack = new AsyncDisposableStack();
+  stack.use(vi.spyOn(environmentThreadShells, "quietThreadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadShells, "threadShellAtom").mockReturnValue(shellAtom));
+  stack.use(vi.spyOn(environmentThreadDetails, "quietThreadAtom").mockReturnValue(projectionAtom));
+  stack.use(
+    vi
+      .spyOn(environmentThreadDetails, "timelineVisibleTurnItemsAtom")
+      .mockReturnValue(visibleItemsAtom),
+  );
+  stack.use(vi.spyOn(environmentThreadDetails, "historyAtom").mockReturnValue(historyAtom));
+  stack.use(vi.spyOn(serverEnvironment, "configValueAtom").mockReturnValue(NULL_CONFIG_ATOM));
+  stack.use(vi.spyOn(serverEnvironment, "settingsValueAtom").mockReturnValue(NULL_SETTINGS_ATOM));
+
+  const registry = createComposerRegistry();
+  stack.defer(() => registry.dispose());
+
+  const noop = () => {};
+  const listRef = { current: null };
+  const fadeRef = { current: NO_FLOATING_BOT_FEED_FADE };
+
+  await page.viewport(960, 620);
+  await using screen = await render(
+    <RegistryContext value={registry}>
+      <div className="flex gap-6 bg-background p-4">
+        <div
+          data-testid="surface-pane"
+          className="flex h-[540px] w-[520px] flex-col border border-border bg-background"
+        >
+          <BotCleanFeed
+            threadDetailRef={threadRef}
+            entriesInput={{ optimisticMessages: [] }}
+            draftEntries={null}
+            activeThreadKey={threadKey}
+            syncing={false}
+            detailLoading={false}
+            isWorking={false}
+            listRef={listRef}
+            latestRun={null}
+            turnDiffSummaries={[]}
+            routeThreadKey={threadKey}
+            onOpenThread={noop}
+            supportsConversationRollback={false}
+            onRevertToTurnCount={noop}
+            isRevertingCheckpoint={false}
+            onImageExpand={noop}
+            activeThreadEnvironmentId={envId}
+            markdownCwd={undefined}
+            resolvedTheme="light"
+            timestampFormat="24-hour"
+            workspaceRoot={undefined}
+            runs={[]}
+            anchorMessageId={null}
+            onAnchorReady={noop}
+            onAnchorSizeChanged={noop}
+            contentInsetEndAdjustment={0}
+            onIsAtEndChange={noop}
+            liveFollowEnabled
+            emptyPlaceholderInset={0}
+          />
+        </div>
+        <div
+          data-testid="surface-floating"
+          className="flex h-[540px] w-[360px] flex-col rounded-2xl border border-border bg-muted/40 p-3"
+        >
+          <FloatingBotFeed
+            threadRef={threadRef}
+            open
+            desktopPanel={false}
+            optimisticMessages={[]}
+            working={false}
+            onPruneOptimisticMessages={noop}
+            onExpandImage={noop}
+            onOpenFile={noop}
+            fadeRef={fadeRef}
+            onGeometryChange={noop}
+            onGeometryFrame={noop}
+          />
+        </div>
+      </div>
+    </RegistryContext>,
+  );
+
+  const rectsOverlap = (a: DOMRect, b: DOMRect) =>
+    Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
+    Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5;
+
+  for (const surfaceId of ["surface-pane", "surface-floating"] as const) {
+    const surface = screen.container.querySelector<HTMLElement>(`[data-testid="${surfaceId}"]`)!;
+    const bubbles = await vi.waitFor(() => {
+      const found = [
+        ...surface.querySelectorAll<HTMLElement>('[data-slot="floating-bot-assistant-bubble"]'),
+      ];
+      expect(found).toHaveLength(4);
+      return found;
+    });
+
+    // 1. Plain assistant bubble has no emotion dot.
+    expect(bubbles[0]!.querySelector('[data-slot="bot-emotion-dot"]')).toBeNull();
+    const plainBubbleRect = bubbles[0]!.getBoundingClientRect();
+    const plainBodyRect = bubbles[0]!
+      .querySelector<HTMLElement>(".chat-markdown")!
+      .getBoundingClientRect();
+    const expectedLeftInset = plainBodyRect.left - plainBubbleRect.left;
+
+    // 2. Every bubble with botMessage keeps the exact same left inset as the plain assistant bubble
+    //    and places the dot without overlapping either the message body or the copy button.
+    const expectedDots = [
+      { index: 1, emotion: "concerned", finalText: "final: false" },
+      { index: 2, emotion: "apologetic", finalText: "final: true" },
+      { index: 3, emotion: "happy", finalText: "final: true" },
+    ] as const;
+
+    for (const { index, emotion, finalText } of expectedDots) {
+      const bubble = bubbles[index]!;
+      const dot = bubble.querySelector<HTMLButtonElement>('[data-slot="bot-emotion-dot"]');
+      expect(dot).not.toBeNull();
+      expect(dot!.dataset.botEmotion).toBe(emotion);
+      expect(dot!.getAttribute("aria-label")).toContain(emotion);
+      expect(dot!.getAttribute("aria-expanded")).toBe("false");
+
+      const bubbleRect = bubble.getBoundingClientRect();
+      const bodyEl = bubble.querySelector<HTMLElement>(".chat-markdown")!;
+      const bodyRect = bodyEl.getBoundingClientRect();
+      const dotRect = dot!.getBoundingClientRect();
+      const copyButton = bubble.querySelector<HTMLButtonElement>(
+        'button[aria-label="Copy message"]',
+      )!;
+      const copyRect = copyButton.getBoundingClientRect();
+
+      expect(Math.abs(bodyRect.left - bubbleRect.left - expectedLeftInset)).toBeLessThanOrEqual(1);
+      expect(rectsOverlap(dotRect, bodyRect)).toBe(false);
+      expect(rectsOverlap(dotRect, copyRect)).toBe(false);
+
+      // Mid-turn update keeps muted body treatment while keeping dot accessible.
+      if (index === 1) {
+        expect(bodyEl.parentElement?.className).toContain("opacity-80");
+      }
+
+      // Clicking opens the inspector without stretching the bubble or shifting the dot button.
+      await userEvent.click(dot!);
+      await vi.waitFor(() => {
+        expect(dot!.getAttribute("aria-expanded")).toBe("true");
+        const inspectors = surface.querySelectorAll('[data-slot="bot-emotion-inspector"]');
+        expect(inspectors).toHaveLength(1);
+        expect(inspectors[0]!.textContent).toContain("send_message");
+        expect(inspectors[0]!.textContent).toContain(`emotion: ${emotion}`);
+        expect(inspectors[0]!.textContent).toContain(finalText);
+      });
+
+      const bubbleRectAfter = bubble.getBoundingClientRect();
+      const dotRectAfter = dot!.getBoundingClientRect();
+      expect(Math.abs(bubbleRectAfter.width - bubbleRect.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(dotRectAfter.left - dotRect.left)).toBeLessThanOrEqual(1);
+
+      // Keyboard toggle closes the inspector from the focused dot button.
+      await userEvent.keyboard("{Enter}");
+      await vi.waitFor(() => {
+        expect(dot!.getAttribute("aria-expanded")).toBe("false");
+        expect(surface.querySelectorAll('[data-slot="bot-emotion-inspector"]')).toHaveLength(0);
+      });
+    }
+  }
+});

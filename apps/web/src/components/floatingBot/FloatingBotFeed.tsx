@@ -1431,29 +1431,21 @@ function FloatingBotAssistantBubble({
   const showCopy = !bubble.streaming && text.length > 0;
 
   return (
-    <div className="flex w-full items-end justify-start">
-      <div
-        data-slot="floating-bot-assistant-bubble"
-        data-floating-bubble-id={bubble.id}
-        data-floating-glass-rect="bubble"
-        data-floating-glass-radius="16"
-        className={cn(
-          "floating-bot-glass-island floating-bot-bubble-assistant peer group relative min-w-0 rounded-2xl text-foreground",
-          pane
-            ? "max-w-[min(86%,calc(100%-5.5rem))] px-3.5 py-2 text-sm leading-relaxed"
-            : "max-w-[min(78%,calc(100%-5.25rem))] px-2.5 py-1.5 text-xs leading-snug",
-        )}
-      >
-        <div className="flex items-start gap-1">
-          {bubble.botMessage !== undefined ? (
-            <BotEmotionDotButton
-              meta={bubble.botMessage}
-              expanded={inspectorOpen}
-              onToggle={() => setInspectorOpen((open) => !open)}
-              className={pane ? "mt-[3px] -ml-0.5" : "-ml-0.5"}
-            />
-          ) : null}
-          <div className={cn("min-w-0 flex-1", bubble.botMessage?.final === false && "opacity-80")}>
+    <div className="flex w-full flex-col items-start">
+      <div className="flex w-full items-end justify-start">
+        <div
+          data-slot="floating-bot-assistant-bubble"
+          data-floating-bubble-id={bubble.id}
+          data-floating-glass-rect="bubble"
+          data-floating-glass-radius="16"
+          className={cn(
+            "floating-bot-glass-island floating-bot-bubble-assistant peer group relative min-w-0 rounded-2xl text-foreground",
+            pane
+              ? "max-w-[min(86%,calc(100%-5.5rem))] px-3.5 py-2 text-sm leading-relaxed"
+              : "max-w-[min(78%,calc(100%-5.25rem))] px-2.5 py-1.5 text-xs leading-snug",
+          )}
+        >
+          <div className={cn("min-w-0", bubble.botMessage?.final === false && "opacity-80")}>
             {text.length > 0 ? (
               <ChatMarkdown
                 text={text}
@@ -1470,10 +1462,15 @@ function FloatingBotAssistantBubble({
                 {gt`Thinking…`}
               </span>
             )}
-            {bubble.botMessage !== undefined && inspectorOpen ? (
-              <BotEmotionInspector meta={bubble.botMessage} />
-            ) : null}
           </div>
+          {bubble.botMessage !== undefined ? (
+            <BotEmotionDotButton
+              meta={bubble.botMessage}
+              expanded={inspectorOpen}
+              onToggle={() => setInspectorOpen((open) => !open)}
+              className={cn("absolute", pane ? "-top-1 -right-1" : "-top-0.5 -right-0.5 size-3")}
+            />
+          ) : null}
           {showCopy ? (
             <span
               className={cn(
@@ -1492,14 +1489,23 @@ function FloatingBotAssistantBubble({
             </span>
           ) : null}
         </div>
+        <BotBubbleTimestamp
+          createdAt={bubble.createdAt}
+          timestampFormat={timestampFormat}
+          pane={pane}
+          side="right"
+          afterCopyButton={showCopy}
+        />
       </div>
-      <BotBubbleTimestamp
-        createdAt={bubble.createdAt}
-        timestampFormat={timestampFormat}
-        pane={pane}
-        side="right"
-        afterCopyButton={showCopy}
-      />
+      {bubble.botMessage !== undefined && inspectorOpen ? (
+        <div
+          data-floating-glass-rect={pane ? undefined : "bubble"}
+          data-floating-glass-radius={pane ? undefined : "6"}
+          className={cn("inline-flex max-w-full", pane ? "mt-1.5" : "mt-1")}
+        >
+          <BotEmotionInspector meta={bubble.botMessage} className="mt-0" />
+        </div>
+      ) : null}
     </div>
   );
 }
