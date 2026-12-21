@@ -429,6 +429,21 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    [" --> my crate/m.rs:2:18", "my crate/m.rs:2:18", 5],
+    ["   --> crates/my crate/src/lib.rs:3:5", "crates/my crate/src/lib.rs:3:5", 7],
+    [" --> /Users/dev/My App/src/main.rs:2:18", "/Users/dev/My App/src/main.rs:2:18", 5],
+    [
+      " --> C:\\Users\\Jane Doe\\app\\src\\main.rs:2:18",
+      "C:\\Users\\Jane Doe\\app\\src\\main.rs:2:18",
+      5,
+    ],
+  ])("opens the spaced source of the rustc location %j at its line", (line, text, start) => {
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text, start, end: start + text.length },
+    ]);
+  });
+
   it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
     expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
   });
