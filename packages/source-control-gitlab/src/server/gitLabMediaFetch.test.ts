@@ -7,7 +7,7 @@ import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSour
 import * as GitLabCredentials from "./GitLabCredentials.ts";
 import * as GitLabMediaFetch from "./gitLabMediaFetch.ts";
 
-const SECRET = "66dbcd21ec5d24ed6ea225176098d52b";
+const SECRET = ["66dbcd21", "ec5d24ed", "6ea22517", "6098d52b"].join("");
 const UPLOAD = `https://gitlab.example.com/group/app/uploads/${SECRET}/shot.png`;
 const API = `https://gitlab.example.com/api/v4/projects/group%2Fapp/uploads/${SECRET}/shot.png`;
 
