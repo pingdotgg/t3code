@@ -62,6 +62,7 @@ import { MCP_APP_OUTPUT_KEY, readMcpAppReference } from "@t3tools/shared/mcpApp"
 
 import { resolveAttachmentPath, resolveAttachmentPathById } from "../../attachmentStore.ts";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import { isCodexAudio } from "../../provider/CodexAudio.ts";
 import * as ModelManifest from "../../provider/ModelManifest.ts";
 import { resolveProviderCompatibility } from "../../provider/providerCompatibility.ts";
 import * as ProviderReplayHarness from "../../../testkit/ProviderReplayHarness.ts";
@@ -2914,6 +2915,63 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
+  it.effect("checks 64-bit ISO box sizes in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const box64 = (type: string, data: string | Buffer = "", largeSize?: bigint) => {
+        const payload = Buffer.isBuffer(data) ? data : Buffer.from(data, "latin1");
+        const header = Buffer.alloc(16);
+        header.writeUInt32BE(1, 0);
+        header.write(type, 4, 4, "latin1");
+        header.writeBigUInt64BE(largeSize ?? BigInt(16 + payload.length), 8);
+        return Buffer.concat([header, payload]);
+      };
+      const check = (bytes: Buffer) =>
+        fs.writeFile(`${dir}/sample.m4a`, bytes).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", bytes.length)),
+          Effect.scoped,
+        );
+      const ftyp = Buffer.from(box("ftyp", "isom\0\0\0\0"), "latin1");
+      const audioMoov = Buffer.from(box("moov", track("soun")), "latin1");
+      const videoMoov = Buffer.from(box("moov", track("soun") + track("vide")), "latin1");
+      const hdlr64 = box64("hdlr", "\0".repeat(8) + "soun");
+      const moov64 = box64("moov", box64("trak", box64("mdia", hdlr64)));
+      assert.isTrue(yield* check(Buffer.concat([ftyp, box64("mdat", "abc"), audioMoov])));
+      assert.isTrue(yield* check(Buffer.concat([ftyp, box64("mdat"), moov64])));
+      assert.isFalse(yield* check(Buffer.concat([ftyp, box64("mdat", "abc"), videoMoov])));
+      assert.isFalse(
+        yield* check(Buffer.concat([ftyp, box64("mdat", "", 0x100000010n), audioMoov])),
+      );
+      assert.isFalse(yield* check(Buffer.concat([ftyp, box64("mdat").subarray(0, 12)])));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("accepts a trailing size-0 moov box in M4A audio files", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      // ISO BMFF size 0: the box runs to the end of the file.
+      const box0 = (type: string, data = "") => "\0\0\0\0" + type + data;
+      const check = (data: string) =>
+        fs.writeFile(`${dir}/sample.m4a`, Buffer.from(data, "latin1")).pipe(
+          Effect.andThen(fs.open(`${dir}/sample.m4a`)),
+          Effect.flatMap((file) => isCodexAudio(file, ".m4a", data.length)),
+          Effect.scoped,
+        );
+      const head = box("ftyp", "isom\0\0\0\0") + box("mdat", "abc");
+      assert.isTrue(yield* check(head + box0("moov", track("soun"))));
+      assert.isFalse(yield* check(head + box0("moov", track("soun") + track("vide"))));
+      assert.isFalse(yield* check(head + box0("moov", box0("trak", track("soun")))));
+      assert.isFalse(
+        yield* check(
+          box("ftyp", "isom\0\0\0\0") + box0("mdat", "abc") + box("moov", track("soun")),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
   // regression: #60027 five 16 kHz recordings fit in 50 MiB on disk but not Codex's decoded budget
   it.effect.each(["wav", "mp3"])("skips over-budget native audio (%s)", (format) =>
     Effect.gen(function* () {
@@ -3356,7 +3414,47 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       yield* unload;
       yield* unload;
       assert.equal(controller.requests().filter((r) => r.method === "thread/archive").length, 1);
+      assert.isFalse(controller.requests().some((r) => r.method === "thread/list"));
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["archived", "active", "unrelated", "unsupported"] as const)(
+    "checks a previous session's archive before unloading a child (%s)",
+    (state) =>
+      Effect.gen(function* () {
+        const previous = yield* openCodexHarness({ scenario: "codex-previous-session" });
+        const providerThread = previous.thread.currentProviderThread();
+        const id = previous.nativeThreadId();
+        const { harness, controller } = yield* openCodexHarness({
+          scenario: "codex-restarted-session",
+          ensureThread: false,
+          client: {
+            onRequest: (method, params, _ctrl, fallback) => {
+              if (method === "thread/list") {
+                assert.deepInclude(params, { archived: true, includedThreadIds: [id], limit: 1 });
+                if (state === "unsupported") {
+                  return Effect.fail(codexRpcError(method, -32602, "unknown parameter"));
+                }
+                return Effect.succeed({
+                  data: state === "active" ? [] : [{ id: state === "archived" ? id : "other" }],
+                });
+              }
+              if (method === "thread/archive") return Effect.succeed({});
+              return fallback();
+            },
+          },
+        });
+        const archive = harness.session.unloadThread!({ providerThread, archive: true });
+        yield* archive;
+        yield* archive;
+        assert.isTrue(harness.session.isThreadArchived!(providerThread));
+        const requests = controller.requests().map((request) => request.method);
+        assert.equal(requests.filter((method) => method === "thread/list").length, 1);
+        assert.equal(
+          requests.filter((method) => method === "thread/archive").length,
+          state === "archived" ? 0 : 1,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 
   // regression: #56610 a rollout archived before this session opened is refused once, not per pass
@@ -3485,6 +3583,56 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
       const resumed = yield* thread.resume();
       assert.equal(resumed.nativeThreadRef?.nativeId, nativeThreadId());
       assert.equal(resumeAttempts, 2);
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  // regression: #60618 one thread's slow resume held every other thread's rename and turn/start
+  it.effect("sends renames made during another thread's resume once it ends", () =>
+    Effect.gen(function* () {
+      const resumeSent = yield* Deferred.make<void>();
+      const releaseResume = yield* Deferred.make<void>();
+      const renameSent = yield* Deferred.make<void>();
+      const { harness, thread, controller } = yield* openCodexHarness({
+        scenario: "rename-during-slow-resume",
+        client: {
+          onRequest: (method, _params, _ctrl, fallback) => {
+            if (method === "thread/resume") {
+              return Deferred.succeed(resumeSent, undefined).pipe(
+                Effect.andThen(Deferred.await(releaseResume)),
+                Effect.andThen(fallback()),
+              );
+            }
+            if (method === "thread/name/set") {
+              return Deferred.succeed(renameSent, undefined).pipe(Effect.andThen(fallback()));
+            }
+            return fallback();
+          },
+        },
+      });
+      const other = yield* harness.ensureThread({ threadId: ThreadId.make("thread-other") });
+      const renames = () =>
+        controller
+          .requests()
+          .filter((request) => request.method === "thread/name/set")
+          .map((request) => request.params);
+      yield* harness.session.unloadThread!({ providerThread: thread.currentProviderThread() });
+      const resuming = yield* thread.resume().pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(resumeSent);
+
+      const { terminal } = yield* other.turn("work");
+      assert.equal(terminal.status, "completed");
+      yield* other.applyTitle("New title");
+      assert.deepEqual(renames(), []);
+
+      yield* Deferred.succeed(releaseResume, undefined);
+      yield* Fiber.join(resuming);
+      yield* Deferred.await(renameSent);
+      assert.deepEqual(renames(), [
+        {
+          threadId: other.currentProviderThread().nativeThreadRef?.nativeId,
+          name: "New title",
+        },
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
 

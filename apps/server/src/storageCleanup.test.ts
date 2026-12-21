@@ -35,6 +35,7 @@ import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as Settings from "./serverSettings.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
+import * as ThreadCommandExecutor from "./orchestration-v2/ThreadCommandExecutor.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
 import * as ProviderSessionManager from "./orchestration-v2/ProviderSessionManager.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
@@ -393,7 +394,10 @@ const cleanupFixture = (
     let fullStatusCalls = 0;
     let statusCommands = 0;
     let gitInspections = 0;
-    const worktreeListCalls: Array<string> = [];
+    const worktreeListCalls: Array<{
+      cwd: string;
+      include: ((worktree: string) => boolean) | undefined;
+    }> = [];
     let snapshotReads = 0;
     let terminals: TerminalSummary[] = [];
     let taskFolders: Pick<TaskFolders.TaskFolders["Service"], "find" | "remove"> = {
@@ -401,6 +405,7 @@ const cleanupFixture = (
       remove: () => Effect.succeed({ removed: [], kept: [] }),
     };
     let events: Stream.Stream<OrchestrationV2DomainEvent> = Stream.empty;
+    const threadCommands = yield* ThreadCommandExecutor.make;
     const activated = yield* Deferred.make<void>();
     const context = yield* Layer.build(StorageCleanup.layer).pipe(
       Effect.provideService(GitVcsDriver.GitVcsDriver, {
@@ -418,9 +423,9 @@ const cleanupFixture = (
           fullStatusCalls++;
           return git.statusDetailsLocal(...args);
         },
-        listWorktreePaths: (cwd) => {
-          worktreeListCalls.push(cwd);
-          return git.listWorktreePaths(cwd);
+        listWorktreePaths: (cwd, include) => {
+          worktreeListCalls.push({ cwd, include });
+          return git.listWorktreePaths(cwd, include);
         },
       }),
       Effect.provideService(Settings.ServerSettingsService, {
@@ -501,7 +506,7 @@ const cleanupFixture = (
           }).pipe(Effect.tap(() => Effect.suspend(() => onLiveCheck))),
       } as unknown as ProviderSessionManager.ProviderSessionManagerV2["Service"]),
       Effect.provideService(Orchestrator.OrchestratorV2, {
-        streamDomainEvents: Stream.suspend(() => events),
+        streamReactorEvents: () => Stream.suspend(() => events),
       } as unknown as Orchestrator.OrchestratorV2["Service"]),
       Effect.provideService(
         SqlClient.SqlClient,
@@ -578,6 +583,7 @@ const cleanupFixture = (
         settle: () => Effect.void,
         isPersisted: () => Effect.succeed(false),
       }),
+      Effect.provideService(ThreadCommandExecutor.ThreadCommandExecutor, threadCommands),
       Effect.provideService(ServerActivation, Deferred.await(activated)),
       Effect.provideService(TaskFolders.TaskFolders, {
         find: (target: string) => taskFolders.find(target),
@@ -756,10 +762,11 @@ const legacyCheckpointRef = (threadId: string, turn: number) =>
 
 const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(function* (
   sqlOverride?: SqlClient.SqlClient,
+  storageCleanup: StorageCleanupSettings = DEFAULT_SERVER_SETTINGS.storageCleanup,
 ) {
   const sql = yield* SqlClient.SqlClient;
   const git = yield* GitVcsDriver.GitVcsDriver;
-  const fixture = yield* cleanupFixture(DEFAULT_SERVER_SETTINGS.storageCleanup, sqlOverride ?? sql);
+  const fixture = yield* cleanupFixture(storageCleanup, sqlOverride ?? sql);
   const { repo, worktree, command } = fixture;
   const timestamp = DateTime.formatIso(at(0));
   yield* sql`INSERT INTO projection_projects ${sql.insert({
@@ -808,6 +815,7 @@ const checkpointCleanupFixture = Effect.fn("test.checkpointCleanupFixture")(func
       : [
           yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 0 }),
           yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 1 }),
+          `${yield* checkpointRefForScopeOrdinal({ scopeId, ordinalWithinScope: 2 })}-start`,
           legacyCheckpointRef(id, 0),
         ];
     for (const ref of refs) yield* command(repo, ["update-ref", ref, "HEAD"]);
@@ -1018,6 +1026,42 @@ describe("checkpoint ref cleanup", () => {
           text.includes("DELETE FROM orchestration_v2_projection_checkpoint_scopes"),
         );
         expect(batchDelete).not.toMatch(/SCAN orchestration_v2_projection_threads/);
+      }).pipe(Effect.provide(Sqlite.layerMemory)),
+    ),
+  );
+
+  it.live("reads only deleted threads that still have a worktree, by index", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        const statements: Array<Statement.Statement<unknown>> = [];
+        const { service, addThread } = yield* checkpointCleanupFixture(
+          new Proxy(sql, {
+            apply(target, thisArg, args) {
+              const statement = Reflect.apply(target, thisArg, args);
+              if (Array.isArray(args[0])) statements.push(statement);
+              return statement;
+            },
+          }),
+          { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeOnDelete: true },
+        );
+        yield* addThread("active");
+        yield* addThread("deleted", { deleted: true });
+        yield* service.runNow;
+        const statement = statements.find((candidate) => {
+          const text = candidate.compile()[0];
+          return (
+            text.includes('SELECT t.payload_json, p.workspace_root AS "workspaceRoot"') &&
+            text.includes("t.deleted_at IS NOT NULL")
+          );
+        });
+        expect(statement).toBeDefined();
+        const [text, params] = statement!.compile();
+        const plan = yield* sql
+          .unsafe<{ detail: string }>(`EXPLAIN QUERY PLAN ${text}`, params)
+          .pipe(Effect.map((rows) => rows.map((row) => row.detail)));
+        // A bare SCAN reads and decodes every live thread and worktree-less tombstone.
+        expect(plan).not.toContain("SCAN t");
       }).pipe(Effect.provide(Sqlite.layerMemory)),
     ),
   );
@@ -2666,6 +2710,27 @@ describe("deleted thread worktrees", () => {
 });
 
 describe("orphan worktree reports", () => {
+  it.live("reports a linked worktree inside a plain folder and probes only those", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const fixture = yield* cleanupFixture();
+        fixture.setThreads([]);
+        const replay = `${fixture.config.worktreesDir}/repository/replay`;
+        const nested = `${replay}/1376`;
+        yield* fixture.command(fixture.repo, ["worktree", "add", "-b", "nested", nested]);
+        for (const folder of [nested, replay]) yield* fixture.fs.utimes(folder, 1, 1);
+        const { entries } = yield* fixture.service.runNow;
+        expect(entries.map(({ path, reason }) => ({ path, reason }))).toEqual([
+          { path: nested, reason: "No thread uses this worktree" },
+        ]);
+        const [call, ...rest] = fixture.worktreeListCalls();
+        expect(rest).toEqual([]);
+        expect(call?.include?.(nested)).toBe(true);
+        expect(call?.include?.(fixture.worktree)).toBe(false);
+      }),
+    ),
+  );
+
   it.live.each(["nested", "direct", "annexed"] as const)(
     "reports a linked orphan's size without removing its files (%s)",
     (location) =>
