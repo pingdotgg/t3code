@@ -716,6 +716,10 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
     setAccessory(null);
   }
   const hideAccessory = useCallback(() => setAccessory(null), []);
+  // Kept out of activityMenuItems: the inspector preview's menu omits Agents, as apps/mobile does.
+  const agentsMenuItems = hasSubagents
+    ? [{ id: "thread-agents", title: m(msg("Agents")), icon: "person.2", onPress: openAgents }]
+    : [];
   const activityMenuItems = [
     ...(canShowSideChats
       ? [
@@ -1315,16 +1319,7 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
                     title: gitMenu.title,
                     icon: "point.topleft.down.curvedto.point.bottomright.up",
                     items: [
-                      ...(hasSubagents
-                        ? [
-                            {
-                              id: "thread-agents",
-                              title: m(msg("Agents")),
-                              icon: "person.2",
-                              onPress: openAgents,
-                            },
-                          ]
-                        : []),
+                      ...agentsMenuItems,
                       ...activityMenuItems,
                       ...gitMenu.items,
                       ...threadMenuItems,
