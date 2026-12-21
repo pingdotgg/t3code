@@ -241,6 +241,7 @@ describe("detectPastedSecret", () => {
   const hex = (length: number) => "0123456789abcdef".repeat(8).slice(0, length);
   const base62 = (length: number) => "aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(8).slice(0, length);
   const aiza = `AIza${base62(35)}`;
+  const aq = `AQ.${base62(50)}`;
 
   it("names a known key shape", () => {
     const key = `sk-or-v1-${hex(64)}`;
@@ -255,6 +256,7 @@ describe("detectPastedSecret", () => {
     );
     expect(detectPastedSecret(`hf_${"aBCdefGH".repeat(5).slice(0, 34)}`)?.name).toBe("HF_TOKEN");
     expect(detectPastedSecret(aiza)?.name).toBe("GOOGLE_API_KEY");
+    expect(detectPastedSecret(aq)).toEqual({ value: aq, name: "GOOGLE_API_KEY" });
   });
 
   it("keeps the name of a single NAME=value line", () => {
@@ -303,6 +305,8 @@ describe("detectPastedSecret", () => {
       "sk_test_RunIntegrationSuiteV2Final",
       "hf_DownloadPretrainedWeightsV2Local12",
       `ghp_${"a".repeat(36)}`,
+      `AQ.${base62(49)}`,
+      `AQ.${"Quarterly-Planning-Notes-2024-".repeat(2).slice(0, 50)}`,
       `API_KEY=${hex(40)}`,
       base62(48),
     ]) {

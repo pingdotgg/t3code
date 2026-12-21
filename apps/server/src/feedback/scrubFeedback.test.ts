@@ -28,6 +28,18 @@ describe("scrubFeedback", () => {
       "[redacted] [redacted] [redacted]",
     ],
     [
+      "Google AI Studio AQ. keys, even after a word character and with few digits",
+      `GEMINI_API_KEY=AQ.${"aB3dEF5gH7jK9mN1pQ2rS4tU6vW8xY0zA".repeat(2).slice(0, 50)} key_AQ.${"aBcDeFgHiJkLmNoPqRsTuVwXyZ".repeat(2).slice(0, 50)}`,
+      [],
+      "GEMINI_API_KEY=[redacted] key_[redacted]",
+    ],
+    [
+      "nothing that only starts like a Google AI Studio key",
+      "DBMS_AQ.DEQUEUE_ARRAY fails, aq.task_done() hangs, see FAQ.markdown and AQ.abc",
+      [],
+      "DBMS_AQ.DEQUEUE_ARRAY fails, aq.task_done() hangs, see FAQ.markdown and AQ.abc",
+    ],
+    [
       "long random runs, not long identifiers or paths",
       "aB3dE5fG7hI9jK1lM3nO5pQ7rS9tU1vW t3_environment_preferences_update apps/server/src/persistence/Migrations/088",
       [],
