@@ -272,6 +272,12 @@ function attachCodexDirectives(this: Processor) {
 
   return (tree: unknown, file: MarkdownFile) => {
     const source = String(file.value);
+    if (
+      !source.includes(`:${CODEX_FILE_CITATION_NAME}`) &&
+      !source.includes(`:${CODEX_FOLLOW_UP_NAME}`) &&
+      !source.includes(`::${CODEX_ARTIFACT_TEMPLATE_NAME}`)
+    )
+      return;
     transformCodexDirectives(tree as MarkdownAstNode, source.slice(bomLength(source)));
   };
 }
