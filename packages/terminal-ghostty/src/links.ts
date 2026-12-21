@@ -275,6 +275,10 @@ const BOX_ARROW_LOCATION_PATTERN = new RegExp(
 );
 // checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
 // The path runs to the line, spaces included.
+const FISH_SPACED_FILE_PATTERN = new RegExp(
+  String.raw`^(?=[^:]* )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.fish(?= \(line \d+\):)`,
+  "u",
+);
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
@@ -1164,6 +1168,10 @@ function extractUnframedLinks(
     continues || !separatedLine.includes("┌─ ")
       ? null
       : BOX_ARROW_LOCATION_PATTERN.exec(separatedLine.trimEnd());
+  const fishFile =
+    continues || !separatedLine.includes(" (line ")
+      ? null
+      : FISH_SPACED_FILE_PATTERN.exec(separatedLine);
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1233,6 +1241,7 @@ function extractUnframedLinks(
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
     (boxArrowFile?.[0].includes(" ") ? boxArrowFile : null) ??
+    (fishFile?.[0].includes(" ") ? fishFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??

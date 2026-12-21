@@ -2644,6 +2644,15 @@ describe("extractTerminalLinks", () => {
       end: 30,
     });
   });
+  it("links spaced fish script errors at their line", () => {
+    const line = "my dir/build.fish (line 3): Missing end";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/build.fish:3",
+      start: 0,
+      end: 17,
+    });
+  });
 });
 
 describe("collectWrappedTerminalLinkLine", () => {
