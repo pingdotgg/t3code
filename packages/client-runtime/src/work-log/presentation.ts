@@ -850,44 +850,13 @@ function toolGroupActionLabel(action: ToolGroupAction, count: number, resolve: M
   }
 }
 
-const clauseListFormatters = new Map<string, Intl.ListFormat>();
-
-function getClauseListFormatter(locale: string | undefined): Intl.ListFormat | null {
-  if (typeof Intl === "undefined" || typeof Intl.ListFormat !== "function") {
-    return null;
-  }
-  const effectiveLocale = locale?.trim() || "en";
-  // Chinese narrow conjunction uses enumeration comma (、) without spaces or awkward "和".
-  const style = /^zh(?:-|$)/i.test(effectiveLocale) ? "narrow" : "long";
-  const cacheKey = `${effectiveLocale}\0${style}`;
-  let formatter = clauseListFormatters.get(cacheKey);
-  if (formatter === undefined) {
-    try {
-      formatter = new Intl.ListFormat(effectiveLocale, { style, type: "conjunction" });
-    } catch {
-      try {
-        formatter = new Intl.ListFormat("en", { style: "long", type: "conjunction" });
-      } catch {
-        return null;
-      }
-    }
-    clauseListFormatters.set(cacheKey, formatter);
-  }
-  return formatter;
-}
-
 function joinClauses(items: ReadonlyArray<string>, locale: string | undefined, resolve: M): string {
   const trimmed = items.map((item) => item.trim()).filter((item) => item.length > 0);
   if (trimmed.length < 2) return trimmed[0] ?? "";
-  const formatter = getClauseListFormatter(locale);
-  if (formatter !== null) {
-    return formatter.format(trimmed);
-  }
   const effectiveLocale = locale?.trim() || "en";
-  if (/^zh(?:-|$)/i.test(effectiveLocale)) {
-    return trimmed.join("、");
-  }
-  return formatConjunctionList(trimmed, effectiveLocale, resolve);
+  // Chinese narrow conjunction uses enumeration comma (、) without spaces or awkward "和".
+  const style = /^zh(?:-|$)/i.test(effectiveLocale) ? "narrow" : "long";
+  return formatConjunctionList(trimmed, effectiveLocale, resolve, style);
 }
 
 function t3ToolSummaryCall(entry: WorkLogPresentationEntry): T3ToolSummaryCall {

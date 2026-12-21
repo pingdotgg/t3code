@@ -457,6 +457,15 @@ describe("summarizeToolGroup follow-on clauses", () => {
           "zh-CN",
         ).summary,
       ).toBe("已更改 1 个文件、已运行 1 条命令、已执行 1 项其他操作");
+
+      const resolveDe: M = (message, options) => {
+        const english = mSource(message, options);
+        const text = String(english);
+        return (german[text] ?? text.replace(" and ", " und ")) as typeof english;
+      };
+      expect(summarizeToolGroup(entries, resolveDe, "de-DE").summary).toBe(
+        "1 Befehl ausgeführt und Code 1-mal durchsucht",
+      );
     } finally {
       if (descriptor) {
         Object.defineProperty(Intl, "ListFormat", descriptor);
