@@ -127,6 +127,17 @@ export const make = Effect.gen(function* () {
         }
         if (yield* isProjectWorktree(projectId, real)) return true;
       }
+      // Also allow Git worktrees belonging to any registered project even before a server thread exists.
+      for (const project of projects) {
+        const listed =
+          projectWorktrees.get(project.id) ??
+          (yield* git.listWorktreePaths(project.workspaceRoot).pipe(
+            Effect.flatMap((paths) => Effect.forEach(paths, (root) => resolveRoot(root, false))),
+            Effect.map((paths) => paths.filter((listedPath) => listedPath !== null)),
+            Effect.orElseSucceed((): ReadonlyArray<string> => []),
+          ));
+        if (listed.some(within)) return true;
+      }
       return false;
     },
   );
