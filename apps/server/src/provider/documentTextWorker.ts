@@ -3483,6 +3483,11 @@ const RTF_SYMBOLS = new Map([
   ["_", "\u2011"],
   ["-", ""],
 ]);
+// Word's Symbol and Wingdings list bullets, decoded as the web preview does.
+const RTF_LIST_BULLETS = new Map([
+  [0xf0b7, "\u2022"],
+  [0xf0a7, "\u25aa"],
+]);
 // A raised or lowered run that holds only a number, e.g. LibreOffice's `{\cs22\super\r\n2+}` or
 // Word's `{\super\u8722\'2d3}`. Fallback text after \u is skipped by the \uc count in effect.
 const RTF_SCRIPT_TOKEN = /\\([a-z]+)(-?\d+)? ?|\\'([\da-fA-F]{2})|[^\\{}]/y;
@@ -3588,6 +3593,7 @@ function* rtfParts(
     font: 0,
     fontTable: false,
     fontFile: false,
+    listText: false,
     stylesheet: false,
     definedStyle: undefined as RtfCharacterStyle | undefined,
     decoder: ansiDecoder,
@@ -3607,6 +3613,7 @@ function* rtfParts(
   const fontCodePages = new Map<number, RtfDecoder>();
   // LibreOffice writes Symbol-font text as U+F020 to U+F0FF, as Word and Writer store it.
   const symbolFonts = new Set<number>();
+  const symbolCharsetFonts = new Set<number>();
   let defaultFont = 0;
   const decoder = () =>
     fontCodePages.get(state.font) ?? fontCharsets.get(state.font) ?? state.decoder;
@@ -3626,10 +3633,15 @@ function* rtfParts(
     return state.script ? scriptNumber(char, state.script) : char;
   };
   function* emitByte(byte: number): Generator<string, void> {
+    const bullet =
+      state.listText &&
+      symbolCharsetFonts.has(state.font) &&
+      !fontCodePages.has(state.font) &&
+      RTF_LIST_BULLETS.get(0xf000 + byte);
     // No supported multibyte code page uses bytes below 0x30 as trail bytes.
-    if ((!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
+    if (bullet || (!encodedLength && byte < 128) || (encodedLength && byte < 0x30)) {
       yield* flushBytes();
-      yield textCharacter(byte);
+      yield bullet || textCharacter(byte);
       return;
     }
     // GB18030 spends up to 4 bytes per UTF-16 unit, so a full buffer decodes past MAX_OUTPUT.
@@ -3763,6 +3775,7 @@ function* rtfParts(
           if (state.fontTable) {
             fontCharsets.delete(value);
             fontCodePages.delete(value);
+            symbolCharsetFonts.delete(value);
             // The entry's name is its own text before ";", outside groups such as {\*\panose}.
             const entry = /^(?:\{[^{}]*\}|[^{};])*;/.exec(source.slice(i + 1, i + 400))?.[0] ?? "";
             const name = entry.replaceAll(/\{[^{}]*\}|\\[a-z]+-?\d* ?/gi, "").trim();
@@ -3773,10 +3786,13 @@ function* rtfParts(
           const codePage = FONT_CODE_PAGES.get(value);
           if (value === 1) fontCharsets.delete(state.font);
           else if (codePage) fontCharsets.set(state.font, rtfDecoder(codePage));
+          if (!state.fontFile && value === 2) symbolCharsetFonts.add(state.font);
+          else if (!state.fontFile) symbolCharsetFonts.delete(state.font);
         } else if (control === "cpg" && state.fontTable && !state.fontFile) {
           const fontDecoder = rtfCodePageDecoder(value);
           if (fontDecoder) fontCodePages.set(state.font, fontDecoder);
         }
+        if (control === "listtext" || control === "pntext") state.listText = true;
         // \intbl is a paragraph property, so it lasts until \pard resets the paragraph.
         if (control === "intbl") state.inTable = true;
         else if (control === "pard") state.inTable = false;
@@ -3816,7 +3832,9 @@ function* rtfParts(
           state.uc = value;
         } else if (control === "u") {
           const code = value < 0 ? value + 65536 : value;
-          const glyph = symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16));
+          const glyph =
+            (state.listText && RTF_LIST_BULLETS.get(code)) ||
+            (symbolFonts.has(state.font) && wordSymbolText("Symbol", code.toString(16)));
           if (!hidden()) yield glyph || textCharacter(code);
           fallback = state.uc;
         } else if (!hidden() && ["par", "line", "sect", "page", "column"].includes(control))
