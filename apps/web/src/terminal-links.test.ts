@@ -540,6 +540,16 @@ describe("extractTerminalLinks", () => {
     ]);
   });
 
+  it.each([
+    ["== [my dir/a.sql] FAIL", "my dir/a.sql"],
+    ["== [/tmp/my dir/models/a.sql] PASS", "/tmp/my dir/models/a.sql"],
+    ["== [models/a.sql] FAIL", "models/a.sql"],
+  ])("opens the spaced file of the SQLFluff header %j", (line, text) => {
+    expect(extractTerminalLinks(line, "/w")).toEqual([
+      { kind: "path", text, start: 4, end: 4 + text.length },
+    ]);
+  });
+
   it("leaves a bare name in brackets that is not a valgrind frame unlinked", () => {
     expect(extractTerminalLinks("see the notes (notes.md:3)")).toEqual([]);
   });
