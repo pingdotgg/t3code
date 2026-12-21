@@ -21,7 +21,7 @@ import {
   Card,
   Facts,
   useWorkflowSessionId,
-  useWorkflowStepThreadTarget,
+  useWorkflowThreadTarget,
   workflowQueryError,
   workflowRunFeedOf,
   workflowRunTitle,
@@ -77,7 +77,7 @@ export function WorkflowStepScreen() {
       : liveResult._tag === "Failure"
         ? workflowQueryError(liveResult.cause, m)
         : null;
-  const thread = useWorkflowStepThreadTarget(environmentId, beat?.thread);
+  const thread = useWorkflowThreadTarget(environmentId, beat?.thread);
 
   return (
     <View layout={{ flex: 1 }} style={{ background: theme.sheet }}>

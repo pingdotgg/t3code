@@ -67,8 +67,6 @@ function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
   readonly canAnswer: boolean;
-  /** Null where this device cannot open the question's thread. */
-  readonly onOpenThread: (() => void) | null;
   /** Under its step in the timeline, which already says that it asks. */
   readonly inline?: boolean;
   /** Held by the run: the card is made again under its step once the steps load. */
@@ -79,6 +77,8 @@ function QuestionCard(props: {
   const m = useMessages();
   const { question, reason, onReason: setReason } = props;
   const view = readWorkflowQuestion(question);
+  const thread = useWorkflowThreadTarget(props.environmentId, question.thread);
+  const openThread = useOpenWorkflowThread();
   const [busy, setBusy] = useState<string | null>(null);
   const choose = async ({ value: choice, requireReason }: WorkflowQuestionChoice) => {
     if (busy !== null || !props.canAnswer) return;
@@ -175,8 +175,12 @@ function QuestionCard(props: {
             )}
           </View>
         )}
-        {props.onOpenThread === null ? null : (
-          <Button tone="text" label={m(msg("Ask the agent first"))} onPress={props.onOpenThread} />
+        {thread === null ? null : (
+          <Button
+            tone="text"
+            label={m(msg("Ask the agent first"))}
+            onPress={() => openThread(thread, view.title)}
+          />
         )}
       </View>
       {props.canAnswer ? null : (
@@ -196,8 +200,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const sessionId = useWorkflowSessionId(environmentId);
   const subjectOpener = useWorkflowSubjectOpener(environmentId);
-  const threadTarget = useWorkflowThreadTarget(environmentId);
-  const openThread = useOpenWorkflowThread();
   const detailResult = useAtomValue(
     serverEnvironment.workflowRun({ environmentId, input: { runId: run.runId } }),
   );
@@ -264,7 +266,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
     (question) => !beats.some((beat) => questionOf(beat) === question),
   );
   const question = (asked: WorkflowQuestion, inline = false) => {
-    const thread = asked.thread === null ? null : threadTarget(asked.thread);
     // A step asked again is a new question, so what was typed for the last one does not follow.
     const reasonKey = `${asked.name}:${asked.askedAt}`;
     return (
@@ -274,9 +275,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         environmentId={environmentId}
         question={asked}
         canAnswer={canOperate}
-        onOpenThread={
-          thread === null ? null : () => openThread(thread, readWorkflowQuestion(asked).title)
-        }
         reason={reasons[reasonKey] ?? null}
         onReason={(next) => setReasons((current) => ({ ...current, [reasonKey]: next }))}
       />

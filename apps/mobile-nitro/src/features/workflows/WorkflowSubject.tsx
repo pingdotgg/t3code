@@ -4,12 +4,13 @@ import {
   workflowReferencePullRequest,
   workflowReferenceThreadId,
 } from "@t3tools/client-runtime/workflows";
-import type { EnvironmentId, WorkflowRunSubject } from "@t3tools/contracts";
+import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { type EnvironmentId, ThreadId, type WorkflowRunSubject } from "@t3tools/contracts";
 import { type StackNavigationProp, useNavigation } from "nitro-ui-navigation";
 
 import { openUrl } from "../../platform/native.ts";
 import type { DetailRoutes } from "../../routes.ts";
-import { useWorkflowThreadTarget, type WorkflowThreadOpen } from "./WorkflowStepCard.tsx";
+import type { WorkflowThreadOpen } from "./WorkflowStepCard.tsx";
 
 /** What a subject is called in one line: its label, then its title when that says more. */
 export function workflowSubjectLine(subject: WorkflowRunSubject): string {
@@ -43,7 +44,6 @@ export function useOpenWorkflowThread(mode: "push" | "replace" = "push") {
 export function useWorkflowSubjectOpener(environmentId: EnvironmentId) {
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
   const openThread = useOpenWorkflowThread();
-  const threadTarget = useWorkflowThreadTarget(environmentId);
   return (subject: WorkflowRunSubject): (() => void) | null => {
     const title = subject.title === "" ? workflowReferenceLabel(subject) : subject.title;
     const issue = workflowReferenceIssue(subject);
@@ -73,9 +73,10 @@ export function useWorkflowSubjectOpener(environmentId: EnvironmentId) {
         });
     }
     const threadId = workflowReferenceThreadId(subject);
+    // A subject thread is always on the run's own environment, so it opens directly.
     if (threadId !== null) {
-      const target = threadTarget({ threadId, environmentId: null });
-      return target === null ? null : () => openThread(target, title);
+      const ref = scopeThreadRef(environmentId, ThreadId.make(threadId));
+      return () => openThread({ kind: "direct", ref }, title);
     }
     const url = subject.url;
     return url === null ? null : () => openUrl(url);

@@ -184,42 +184,26 @@ export type WorkflowThreadOpen =
       readonly label: string;
     };
 
-/**
- * apps/mobile's useWorkflowThreadOpener: how this device opens a step's thread from a run on
- * `environmentId`: directly where it is paired, else read-only through the run's environment when
- * that links to it. Null where it can do neither.
- */
-export function useWorkflowThreadTarget(environmentId: EnvironmentId) {
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const offered = offersLinkedEnvironments(presentations.get(environmentId)?.serverConfig);
-  const names = useAtomValue(
-    offered ? peerLinkEnvironment.names({ environmentId, input: {} }) : NO_LINK_NAMES,
-  );
-  const links = AsyncResult.getOrElse(names, () => null)?.links ?? [];
-  return (thread: NonNullable<WorkflowBeat["thread"]>): WorkflowThreadOpen | null => {
-    const ref = workflowThreadRef(environmentId, thread);
-    const own = presentations.get(ref.environmentId);
-    return workflowThreadOpen(
-      environmentId,
-      ref,
-      own && { connected: own.connection.phase === "connected" },
-      links.find((candidate) => candidate.environmentId === ref.environmentId)?.label,
-    );
-  };
-}
-
 const NO_CONNECTION_PHASE_ATOM = Atom.make<undefined>(undefined);
 const NO_PRESENTATION_ATOM = Atom.make<undefined>(undefined);
 
 /**
- * `useWorkflowThreadTarget` for the one thread a step shows. It watches only that thread's
- * environment, and none when the thread is on the run's own environment.
+ * apps/mobile's useWorkflowThreadOpener: how this device opens a step's thread from a run on
+ * `environmentId`: directly where it is paired, else read-only through the run's environment when
+ * that links to it. Null where it can do neither. It watches only the thread's environment, and none
+ * when that is the run's own.
  */
-export function useWorkflowStepThreadTarget(
+export function useWorkflowThreadTarget(
   environmentId: EnvironmentId,
   thread: WorkflowBeat["thread"] | undefined,
 ): WorkflowThreadOpen | null {
-  const ref = thread == null ? null : workflowThreadRef(environmentId, thread);
+  const ref =
+    thread == null
+      ? null
+      : scopeThreadRef(
+          thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
+          ThreadId.make(thread.threadId),
+        );
   const other = ref === null || ref.environmentId === environmentId ? null : ref.environmentId;
   const connected = useAtomValue(
     other === null ? NO_CONNECTION_PHASE_ATOM : environmentPresentations.connectionPhaseAtom(other),
@@ -235,40 +219,18 @@ export function useWorkflowStepThreadTarget(
     offered ? peerLinkEnvironment.names({ environmentId, input: {} }) : NO_LINK_NAMES,
   );
   if (ref === null) return null;
-  const links = AsyncResult.getOrElse(names, () => null)?.links ?? [];
-  return workflowThreadOpen(
-    environmentId,
-    ref,
-    connected === undefined ? undefined : { connected },
-    links.find((candidate) => candidate.environmentId === ref.environmentId)?.label,
-  );
-}
-
-function workflowThreadRef(
-  environmentId: EnvironmentId,
-  thread: NonNullable<WorkflowBeat["thread"]>,
-): ScopedThreadRef {
-  return scopeThreadRef(
-    thread.environmentId === null ? environmentId : EnvironmentId.make(thread.environmentId),
-    ThreadId.make(thread.threadId),
-  );
-}
-
-function workflowThreadOpen(
-  viaEnvironmentId: EnvironmentId,
-  ref: ScopedThreadRef,
-  own: { readonly connected: boolean } | undefined,
-  label: string | undefined,
-): WorkflowThreadOpen | null {
+  const label = AsyncResult.getOrElse(names, () => null)?.links.find(
+    (candidate) => candidate.environmentId === ref.environmentId,
+  )?.label;
   const how = resolveLinkedThreadOpen({
     environmentId: ref.environmentId,
-    viaEnvironmentId,
-    own,
+    viaEnvironmentId: environmentId,
+    own: connected === undefined ? undefined : { connected },
     linked: label !== undefined,
   });
   if (how === "unavailable") return null;
   if (how === "linked" && label !== undefined) {
-    return { kind: "linked", ref, viaEnvironmentId, label };
+    return { kind: "linked", ref, viaEnvironmentId: environmentId, label };
   }
   return { kind: "direct", ref };
 }

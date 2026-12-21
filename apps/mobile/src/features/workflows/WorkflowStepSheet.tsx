@@ -20,7 +20,7 @@ import {
   BeatCard,
   Card,
   Facts,
-  useWorkflowStepThreadOpener,
+  useWorkflowThreadOpener,
   workflowRunFeedOf,
 } from "./WorkflowStepCard";
 
@@ -59,7 +59,7 @@ export function WorkflowStepSheet({ route }: StaticScreenProps<WorkflowStepParam
   );
   const quickSteps = quick?.kind === "quick" ? quick.steps : [];
   // A thread or a run replaces the leaf sheet so workspace back navigation still works.
-  const openThread = useWorkflowStepThreadOpener(
+  const openThread = useWorkflowThreadOpener(
     environmentId,
     beat?.thread ?? null,
     (thread) => navigation.dispatch(StackActions.replace("Thread", thread)),

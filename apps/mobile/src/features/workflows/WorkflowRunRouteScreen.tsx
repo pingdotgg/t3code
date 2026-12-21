@@ -13,7 +13,7 @@ import {
   type WorkflowRunNode,
   withWorkflowRun,
 } from "@t3tools/client-runtime/workflows";
-import { EnvironmentId, type WorkflowQuestion } from "@t3tools/contracts";
+import { EnvironmentId, type ScopedThreadRef, type WorkflowQuestion } from "@t3tools/contracts";
 import { StackActions, useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, Var, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
@@ -57,8 +57,7 @@ function QuestionCard(props: {
   readonly environmentId: EnvironmentId;
   readonly question: WorkflowQuestion;
   readonly canAnswer: boolean;
-  /** Null where this device cannot open the question's thread. */
-  readonly onOpenThread: ((thread: NonNullable<WorkflowBeat["thread"]>) => void) | null;
+  readonly onOpenDirect: (thread: ScopedThreadRef) => void;
   /** Under its step in the timeline, which already says that it asks. */
   readonly inline?: boolean;
   /** Held by the run: the card is made again under its step once the steps load. */
@@ -93,7 +92,11 @@ function QuestionCard(props: {
     setBusy(null);
     reportFailure(gt`Could not send the answer`, result);
   };
-  const thread = question.thread;
+  const openThread = useWorkflowThreadOpener(
+    props.environmentId,
+    question.thread,
+    props.onOpenDirect,
+  );
   return (
     <Card tone="input">
       {props.inline === true ? null : (
@@ -153,12 +156,8 @@ function QuestionCard(props: {
             )}
           </View>
         )}
-        {thread === null || props.onOpenThread === null ? null : (
-          <Button
-            tone="text"
-            label={gt`Ask the agent first`}
-            onPress={() => props.onOpenThread?.(thread)}
-          />
+        {openThread === null ? null : (
+          <Button tone="text" label={gt`Ask the agent first`} onPress={openThread} />
         )}
       </View>
       {props.canAnswer ? null : (
@@ -235,9 +234,6 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         ),
     );
   const openSubject = run.subject === undefined ? null : subjectOpener(run.subject);
-  const threadOpener = useWorkflowThreadOpener(environmentId, (thread) =>
-    navigation.dispatch(StackActions.push("Thread", thread)),
-  );
   const openStep = (step: string) =>
     navigation.dispatch(
       StackActions.push("WorkflowStep", { environmentId, runId: run.runId, step }),
@@ -265,7 +261,7 @@ function RunBody(props: { readonly environmentId: EnvironmentId; readonly node: 
         environmentId={environmentId}
         question={asked}
         canAnswer={canOperate}
-        onOpenThread={asked.thread === null ? null : threadOpener(asked.thread)}
+        onOpenDirect={(thread) => navigation.dispatch(StackActions.push("Thread", thread))}
         reason={reasons[reasonKey] ?? null}
         onReason={(next) => setReasons((current) => ({ ...current, [reasonKey]: next }))}
       />
