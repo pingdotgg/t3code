@@ -10,7 +10,7 @@ import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebo
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
-import { keepUnsafeInteger } from "../utils/jsonIntegers.ts";
+import { keepUnsafeInteger, RawJson } from "../utils/jsonIntegers.ts";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -3144,7 +3144,7 @@ function* notebook(source: string): Generator<TextPart, void> {
   }
   for (const [index, cell] of book.cells.entries()) {
     if (index >= 10_000) throw new Truncation("Notebook cell limit");
-    if (!cell || typeof cell !== "object") continue;
+    if (!cell || typeof cell !== "object" || RawJson.isRawJSON(cell)) continue;
     const cellType = "cell_type" in cell ? cell.cell_type : undefined;
     const kind = NOTEBOOK_CELL_TYPES.find((type) => type === cellType) ?? "markdown";
     yield {
