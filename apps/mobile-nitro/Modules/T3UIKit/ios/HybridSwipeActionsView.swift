@@ -193,7 +193,10 @@ final class SwipeActionsHostView: UIView, UIGestureRecognizerDelegate {
     pan.isEnabled = actionProvider != nil ? hasActions : !actions.isEmpty
   }
 
+  /// A closed row asks again on each reveal so time-based entries (snooze times) are current;
+  /// an open or settling tray keeps the actions it shows.
   private func resolveLazyActions() {
+    if reveal == 0, animator == nil, !dismissed { actionsStale = true }
     guard let actionProvider, actionsStale else { return }
     actionsStale = false
     let next = (try? actionProvider.callSync(())) ?? []
