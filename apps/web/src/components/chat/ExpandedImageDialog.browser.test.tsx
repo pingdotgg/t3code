@@ -143,6 +143,120 @@ describe("ExpandedImageDialog", () => {
     await expect.element(page.getByRole("button", { name: "Draw on image" })).toHaveFocus();
   });
 
+  it("undoes annotations with Mod+Z on non-Latin layouts but keeps Dvorak and text entry intact", async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 120;
+    const src = canvas.toDataURL("image/png");
+    const file = new File([await (await fetch(src)).blob()], "shot.png", { type: "image/png" });
+    const save = vi.fn(async (saved: File) => ({ src, file: saved }));
+    const edit = { file, name: "shot.png", mimeType: "image/png", save };
+    await using screen = await render(
+      <ExpandedImageDialog
+        preview={{ images: [{ src, name: "shot.png", mimeType: "image/png", edit }], index: 0 }}
+        onClose={vi.fn()}
+      />,
+      { router: false },
+    );
+
+    await userEvent.click(screen.getByRole("button", { name: "Draw on image" }));
+    const overlay = screen.getByRole("img", { name: "Draw on shot.png" });
+    await expect.element(overlay).toBeVisible();
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: frame.left + x,
+        y: frame.top + y,
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: 1,
+      });
+    const strokeCount = () => overlay.element().querySelectorAll(":scope > path").length;
+    const drawStroke = async (yOffset = 20) => {
+      const before = strokeCount();
+      const box = overlay.element().getBoundingClientRect();
+      await mouse("mousePressed", box.left + 10, box.top + yOffset);
+      await mouse("mouseMoved", box.left + 45, box.top + yOffset);
+      await mouse("mouseReleased", box.left + 45, box.top + yOffset);
+      await vi.waitFor(() => expect(strokeCount()).toBe(before + 1));
+    };
+    const isMac = isMacPlatform(navigator.platform);
+    const modMask = isMac ? 4 : 2;
+    const otherModMask = isMac ? 2 : 4;
+    const press = async (key: string, code: string, vk: number, modifiers: number) => {
+      await act(async () => {
+        await cdp().send("Input.dispatchKeyEvent", {
+          type: "rawKeyDown",
+          key,
+          code,
+          modifiers,
+          windowsVirtualKeyCode: vk,
+        });
+        await cdp().send("Input.dispatchKeyEvent", {
+          type: "keyUp",
+          key,
+          code,
+          modifiers,
+          windowsVirtualKeyCode: vk,
+        });
+      });
+    };
+
+    // Russian, Russian CapsLock and Greek layouts report a localized key with physical code KeyZ.
+    for (const key of ["я", "Я", "ζ"]) {
+      await drawStroke();
+      await press(key, "KeyZ", 90, modMask);
+      await vi.waitFor(() => expect(strokeCount()).toBe(0));
+    }
+
+    // On Dvorak physical KeyZ types ";", so it must not undo; physical Slash types "z" and does.
+    await drawStroke();
+    await press(";", "KeyZ", 186, modMask);
+    expect(strokeCount()).toBe(1);
+    await press("z", "Slash", 90, modMask);
+    await vi.waitFor(() => expect(strokeCount()).toBe(0));
+
+    // Extra or platform-foreign modifiers never trigger undo, even on a non-Latin layout.
+    await drawStroke();
+    await press("Я", "KeyZ", 90, modMask | 8);
+    await press("я", "KeyZ", 90, modMask | 1);
+    await press("я", "KeyZ", 90, otherModMask);
+    expect(strokeCount()).toBe(1);
+    await press("я", "KeyZ", 90, modMask);
+    await vi.waitFor(() => expect(strokeCount()).toBe(0));
+
+    // Mod+Z while typing a text label belongs to the input, not to the drawing history.
+    await drawStroke();
+    await userEvent.click(screen.getByRole("button", { name: "Add a text label (T)" }));
+    const box = overlay.element().getBoundingClientRect();
+    await mouse("mousePressed", box.left + 40, box.top + 40);
+    await mouse("mouseReleased", box.left + 40, box.top + 40);
+    const input = screen.getByRole("textbox", { name: "Text label" });
+    await expect.element(input).toBeVisible();
+    await userEvent.type(input, "Note");
+    await press("я", "KeyZ", 90, modMask);
+    expect(strokeCount()).toBe(1);
+    await expect.element(input).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await expect.element(input).not.toBeInTheDocument();
+    expect(strokeCount()).toBe(1);
+    await press("я", "KeyZ", 90, modMask);
+    await vi.waitFor(() => expect(strokeCount()).toBe(0));
+
+    // A committed text label is undone by the same non-Latin shortcut.
+    await userEvent.click(screen.getByRole("button", { name: "Add a text label (T)" }));
+    await mouse("mousePressed", box.left + 40, box.top + 40);
+    await mouse("mouseReleased", box.left + 40, box.top + 40);
+    const secondInput = screen.getByRole("textbox", { name: "Text label" });
+    await userEvent.type(secondInput, "Note{Enter}");
+    await vi.waitFor(() =>
+      expect(overlay.element().querySelector("text")?.textContent).toBe("Note"),
+    );
+    await press("я", "KeyZ", 90, modMask);
+    await vi.waitFor(() => expect(overlay.element().querySelector("text")).toBeNull());
+  });
+
   it("picking a color swatch while typing a text label recolors the preview and saved image", async () => {
     const canvas = document.createElement("canvas");
     canvas.width = 400;
