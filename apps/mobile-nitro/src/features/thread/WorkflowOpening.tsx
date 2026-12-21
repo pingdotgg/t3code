@@ -7,7 +7,6 @@ import {
   workflowOpeningParentThreadId,
 } from "@t3tools/client-runtime/state/subagentRuntime";
 import type { ScopedThreadRef } from "@t3tools/contracts";
-import { serializeCodeBlockToMarkdown } from "@t3tools/shared/markdownClipboard";
 import { Atom } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { Text, View } from "nitro-ui-renderer";
@@ -17,8 +16,9 @@ import { useMessages } from "../../i18n/messages.ts";
 import { environmentThreadDetails } from "../../state/threads.ts";
 import { Icon } from "../../ui/Icon.tsx";
 import { Pressable } from "../../ui/Pressable.tsx";
+import { useAppearanceTypography } from "../../ui/fonts.ts";
 import { useTheme } from "../../ui/theme.ts";
-import { MessageMarkdown } from "./MessageMarkdown.tsx";
+import { CopyButton } from "./Timeline.tsx";
 import { ThreadWorkflowGroup } from "./ThreadWorkflowGroup.tsx";
 
 const FOLDED_SCRIPT_LINES = 10;
@@ -90,6 +90,7 @@ function WorkflowOpeningBlock(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
+  const typography = useAppearanceTypography();
   const { opening, coordinator } = props.value;
   const headline = workflowOpeningHeadline(opening, m);
   const [expanded, setExpanded] = useState(false);
@@ -134,22 +135,39 @@ function WorkflowOpeningBlock(props: {
           onOpen={props.onOpen}
         />
       ) : null}
-      <MessageMarkdown
-        threadRef={props.threadRef}
-        text={serializeCodeBlockToMarkdown(shown, "javascript")}
-      />
-      {canFold ? (
-        <Pressable
-          onPress={() => setExpanded((value) => !value)}
-          layout={{ minHeight: 32, justifyContent: "center", alignSelf: "flex-start" }}
+      {/* Plain text, not a markdown code block: the block's own copy button would copy only the folded lines. */}
+      <View
+        layout={{ paddingLeft: 12, paddingRight: 12, paddingTop: 10, paddingBottom: 10 }}
+        style={{ background: theme.codeBackground, cornerRadius: 8 }}
+      >
+        <Text
+          fontSize={12}
+          lineHeight={18}
+          color={theme.foreground}
+          {...(typography.monoFont === undefined ? {} : { font: typography.monoFont })}
         >
-          <Text fontSize={13} fontWeight="medium" color={theme.muted} iosRenderer="label">
-            {expanded
-              ? m(msg({ context: "collapses the workflow script" })`Show less`)
-              : m(msg("Show full script"))}
-          </Text>
-        </Pressable>
-      ) : null}
+          {shown}
+        </Text>
+      </View>
+      <View
+        layout={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
+      >
+        {canFold ? (
+          <Pressable
+            onPress={() => setExpanded((value) => !value)}
+            layout={{ minHeight: 32, justifyContent: "center" }}
+          >
+            <Text fontSize={13} fontWeight="medium" color={theme.muted} iosRenderer="label">
+              {expanded
+                ? m(msg({ context: "collapses the workflow script" })`Show less`)
+                : m(msg("Show full script"))}
+            </Text>
+          </Pressable>
+        ) : (
+          <View />
+        )}
+        <CopyButton text={script} />
+      </View>
     </View>
   );
 }
