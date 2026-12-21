@@ -34,6 +34,12 @@ export const PinnedGitHubCredential = Context.Reference<{
   defaultValue: () => null,
 });
 
+/** Runs when GitHub refuses the app something, which the user's own login may answer instead. */
+export const OnAppRefused = Context.Reference<Effect.Effect<void>>(
+  "@t3tools/source-control-github/server/GitHubRequestPolicy/OnAppRefused",
+  { defaultValue: () => Effect.void },
+);
+
 /**
  * Which repository the requests inside are about, set by `withRepositoryAccount`, and the
  * credential chosen for it there; GraphQL batches split by its fingerprint so one batch never
@@ -587,6 +593,7 @@ export const make = Effect.gen(function* () {
               }),
             );
             if (held.fromApp && refusedToApp(answer)) {
+              yield* yield* OnAppRefused;
               const personal = yield* Effect.option(
                 personalCredential(host, (yield* GitHubCredentialRepository)?.repository ?? null),
               );

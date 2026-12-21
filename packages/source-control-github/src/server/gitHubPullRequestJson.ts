@@ -4,6 +4,7 @@ import * as Exit from "effect/Exit";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { GraphQL } from "effect/graphql";
+import type { KnownWorkflowRun } from "./gitHubConditionalChecks.ts";
 import type {
   PullRequestStackMembership,
   PullRequestActor,
@@ -264,6 +265,9 @@ const RawWorkflowRunsSchema = Schema.Struct({
       name: Schema.optional(Schema.NullOr(Schema.String)),
       html_url: Schema.optional(Schema.NullOr(Schema.String)),
       status: Schema.optional(Schema.NullOr(Schema.String)),
+      conclusion: Schema.optional(Schema.NullOr(Schema.String)),
+      event: Schema.optional(Schema.NullOr(Schema.String)),
+      head_branch: Schema.optional(Schema.NullOr(Schema.String)),
     }),
   ),
 });
@@ -1304,14 +1308,24 @@ const UNFINISHED_WORKFLOW_RUN_STATUSES = new Set([
   "in_progress",
 ]);
 
-/** Workflow runs GitHub has not finished, which may have no check runs on the head yet. */
-export function decodeUnfinishedWorkflowRunsJson(
+export const decodeListLength = (raw: string) =>
+  Result.map(decodeUnknownList(raw), (list) => list.length);
+
+export interface GitHubHeadWorkflowRuns {
+  /** Those that GitHub has not finished, which may have no check runs on the head yet. */
+  readonly unfinished: ReadonlyArray<GitHubWorkflowRunApproval>;
+  /** Those of pull requests. The ones that wait for approval are among them. */
+  readonly forPullRequests: ReadonlyArray<KnownWorkflowRun>;
+}
+
+export function decodeHeadWorkflowRunsJson(
   raw: string,
-): Result.Result<ReadonlyArray<GitHubWorkflowRunApproval>, DecodeFailure> {
+): Result.Result<GitHubHeadWorkflowRuns, DecodeFailure> {
   const decoded = decodeWorkflowRuns(raw);
   if (!Result.isSuccess(decoded)) return Result.fail(decoded.failure);
-  return Result.succeed(
-    decoded.success.workflow_runs
+  const runs = decoded.success.workflow_runs;
+  return Result.succeed({
+    unfinished: runs
       .filter((run) => UNFINISHED_WORKFLOW_RUN_STATUSES.has(run.status ?? ""))
       .map((run) => ({
         pullRequestNumbers: run.pull_requests?.map((pr) => pr.number) ?? [],
@@ -1319,7 +1333,8 @@ export function decodeUnfinishedWorkflowRunsJson(
         name: trimmed(run.name) ?? `Workflow run ${run.id}`,
         url: trimmed(run.html_url),
       })),
-  );
+    forPullRequests: runs.filter((run) => run.event === "pull_request"),
+  });
 }
 
 export function toPullRequestHeads(result: PullRequestHeads.Result): {

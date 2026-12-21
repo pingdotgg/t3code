@@ -90,7 +90,8 @@ import {
   decodeCommitFilesJson,
   pullRequestChecksFromContexts,
   decodeWorkflowRunsJson,
-  decodeUnfinishedWorkflowRunsJson,
+  decodeHeadWorkflowRunsJson,
+  decodeListLength,
   type GitHubPullRequestCore,
   type GitHubPullRequestFileStat,
   type GitHubPullRequestWatchFingerprint,
@@ -139,6 +140,7 @@ import {
   toConversationPage,
   type GitHubPullRequestActivity,
   type GitHubPullRequestActivityPage,
+  type GitHubHeadWorkflowRuns,
   type GitHubWorkflowRunPage,
   type GitHubPullRequestListItem,
   type GitHubPullRequestSearchItem,
@@ -689,6 +691,15 @@ export class GitHubPullRequestApi extends Context.Service<
 
     readonly revalidateChecks: Effect.Success<typeof makeChecksRevalidator>;
 
+    /** A question about `path`, which GitHub answers for free while its answer stays the same. */
+    readonly revalidate: (input: {
+      readonly cwd: string;
+      readonly host: string;
+      readonly path: string;
+      /** The answer is a list, up to a hundred entries a page and the oldest first. */
+      readonly isList: boolean;
+    }) => Effect.Effect<RevalidatedAnswer<number>, GitHubPullRequestApiError>;
+
     readonly getPullRequestDetail: (input: {
       readonly cwd: string;
       readonly repository: string;
@@ -717,13 +728,13 @@ export class GitHubPullRequestApi extends Context.Service<
       readonly isCrossRepository: boolean;
     }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
 
-    /** The head's workflow runs that have not finished, the latest 100. */
-    readonly listUnfinishedWorkflowRuns: (input: {
+    /** The latest 100 workflow runs of a head commit. */
+    readonly listHeadWorkflowRuns: (input: {
       readonly cwd: string;
       readonly repository: string;
       readonly host: string;
       readonly headSha: string;
-    }) => Effect.Effect<ReadonlyArray<GitHubWorkflowRunApproval>, GitHubPullRequestApiError>;
+    }) => Effect.Effect<RevalidatedAnswer<GitHubHeadWorkflowRuns>, GitHubPullRequestApiError>;
 
     readonly getPullRequestStack: (input: {
       readonly cwd: string;
@@ -1247,6 +1258,18 @@ interface RestReadInput<A> {
   readonly decode: (raw: string) => Result.Result<A, unknown>;
 }
 
+export interface RevalidatedAnswer<A> {
+  readonly value: A;
+  /** When this server last saw the answer change. */
+  readonly changedAt: number;
+  /** GitHub charges a request for every answer but "not modified". */
+  readonly charged: boolean;
+  /** False for the first page of a list that is or can get longer. */
+  readonly complete: boolean;
+  /** The end of GitHub's hour in which this was asked, zero when it does not say. */
+  readonly hourEndsAt: number;
+}
+
 /** @public */
 export const make = Effect.gen(function* () {
   const api = yield* GitHubRest.GitHubRest;
@@ -1563,10 +1586,12 @@ export const make = Effect.gen(function* () {
     capacity: 512,
     timeToLive: "1 hour",
     lookup: (_key: string) =>
-      Effect.succeed(Option.none<{ readonly etag: string; readonly value: unknown }>()),
+      Effect.succeed(
+        Option.none<{ readonly etag: string; readonly answer: RevalidatedAnswer<unknown> }>(),
+      ),
   });
   const revalidatedRestRead = Effect.fn("GitHubPullRequestApi.revalidatedRestRead")(function* <A>(
-    input: RestReadInput<A>,
+    input: RestReadInput<A> & Pick<GitHubRest.GitHubRestInput, "discardSuccessBody" | "timeout">,
   ) {
     const host = normalizeHost(input.host);
     const { token, fingerprint } = yield* api.credential(host);
@@ -1578,6 +1603,8 @@ export const make = Effect.gen(function* () {
         operation: input.operation,
         path: input.path,
         ...(Option.isSome(previous) ? { ifNoneMatch: previous.value.etag } : {}),
+        ...(input.discardSuccessBody === true ? { discardSuccessBody: true } : {}),
+        ...(input.timeout === undefined ? {} : { timeout: input.timeout }),
       })
       .pipe(
         Effect.provideService(GitHubRequestPolicy.PinnedGitHubCredential, {
@@ -1586,17 +1613,27 @@ export const make = Effect.gen(function* () {
           credentialFingerprint: fingerprint,
         }),
       );
+    const hourEndsAt = Number(response.headers["x-ratelimit-reset"] ?? 0) * 1_000;
     if (response.status === 304 && Option.isSome(previous)) {
-      yield* Cache.set(validators, key, previous);
+      // Pull requests share the question about a base branch, so another one can know more by now.
+      const latest = Option.orElse(yield* Cache.get(validators, key), () => previous);
+      yield* Cache.set(validators, key, latest);
       // Each operation has one decoder, and the key includes the operation.
-      return previous.value.value as A;
+      const { answer } = Option.getOrElse(latest, () => previous.value);
+      return { ...(answer as RevalidatedAnswer<A>), charged: false, hourEndsAt };
     }
-    const decoded = yield* decodeWith(input.cwd, input.operation, input.decode, response.body);
+    const answer: RevalidatedAnswer<A> = {
+      value: yield* decodeWith(input.cwd, input.operation, input.decode, response.body),
+      changedAt: yield* Clock.currentTimeMillis,
+      charged: true,
+      complete: !/rel="next"/.test(response.headers["link"] ?? ""),
+      hourEndsAt,
+    };
     const etag = response.headers["etag"]?.trim();
     yield* etag
-      ? Cache.set(validators, key, Option.some({ etag, value: decoded }))
+      ? Cache.set(validators, key, Option.some({ etag, answer }))
       : Cache.invalidate(validators, key);
-    return decoded;
+    return answer;
   });
 
   const diffFilesPage = (input: {
@@ -2246,6 +2283,19 @@ export const make = Effect.gen(function* () {
   return GitHubPullRequestApi.of({
     withVerifiedCredential,
     revalidateChecks,
+    revalidate: Effect.fn("GitHubPullRequestApi.revalidate")(function ({ isList, ...input }) {
+      return revalidatedRestRead({
+        ...input,
+        operation: "revalidate",
+        decode: isList ? decodeListLength : () => Result.succeed(0),
+        discardSuccessBody: !isList,
+        // A slow answer is no use: the full read does not need it.
+        timeout: "5 seconds",
+      }).pipe(
+        // A full page stays the same when the list grows past it.
+        Effect.map((answer) => ({ ...answer, complete: answer.complete && answer.value < 100 })),
+      );
+    }),
     getRoutingIdentity,
     getViewerLogin: Effect.fn("GitHubPullRequestApi.getViewerLogin")(function (input) {
       return getRoutingIdentity(input).pipe(Effect.map((identity) => identity.viewer));
@@ -2521,19 +2571,17 @@ export const make = Effect.gen(function* () {
       },
     ),
     listWorkflowRunsRequiringApproval,
-    listUnfinishedWorkflowRuns: Effect.fn("GitHubPullRequestApi.listUnfinishedWorkflowRuns")(
-      function (input) {
-        const { owner, name } = parseRepositorySelector(input.repository);
-        // Read with every pull request detail, so revalidate it.
-        return revalidatedRestRead({
-          cwd: input.cwd,
-          host: input.host,
-          operation: "listUnfinishedWorkflowRuns",
-          path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
-          decode: decodeUnfinishedWorkflowRunsJson,
-        });
-      },
-    ),
+    listHeadWorkflowRuns: Effect.fn("GitHubPullRequestApi.listHeadWorkflowRuns")(function (input) {
+      const { owner, name } = parseRepositorySelector(input.repository);
+      // Read with every pull request detail, so revalidate it.
+      return revalidatedRestRead({
+        cwd: input.cwd,
+        host: input.host,
+        operation: "listHeadWorkflowRuns",
+        path: `repos/${owner}/${name}/actions/runs?head_sha=${encodeURIComponent(input.headSha)}&per_page=100`,
+        decode: decodeHeadWorkflowRunsJson,
+      });
+    }),
 
     getPullRequestStack: Effect.fn("GitHubPullRequestApi.getPullRequestStack")(function (input) {
       const { owner, name } = parseRepositorySelector(input.repository);
@@ -2545,6 +2593,7 @@ export const make = Effect.gen(function* () {
         path: `repos/${owner}/${name}/stacks?pull_request=${input.number}`,
         decode: decodePullRequestStacksJson,
       }).pipe(
+        Effect.map(({ value }) => value),
         // oxlint-disable-next-line effecttsgo/flat-map-conditional-to-filter-or-fail -- the fallback needs a non-null stack, which a predicate that also reads includeDetails cannot refine.
         Effect.flatMap((stack) => {
           if (!input.includeDetails || stack === null) return Effect.succeed(stack);

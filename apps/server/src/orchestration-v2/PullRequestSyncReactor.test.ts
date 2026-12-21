@@ -234,6 +234,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
   const stackCalls = yield* Ref.make<ReadonlyArray<PullRequestRef>>([]);
   const domainEvents = yield* Queue.unbounded<OrchestrationV2DomainEvent>();
   const stateChanges = yield* Queue.unbounded<ThreadPullRequestKey>();
+  const hostCommandsEnded = yield* Ref.make(0);
 
   const summary: PullRequestService.PullRequestService["Service"]["summary"] = (
     input,
@@ -315,6 +316,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
       summary,
       stack,
       invalidate: options.invalidate ?? (() => Effect.void),
+      hostCommandEnded: Ref.update(hostCommandsEnded, (count) => count + 1),
       subscribeStateChanges: Effect.succeed(Stream.fromQueue(stateChanges)),
     }),
     gitManagerTestLayer(),
@@ -338,6 +340,7 @@ const makeHarness = Effect.fn("makePullRequestSyncHarness")(function* (options: 
     stackCalls,
     domainEvents,
     stateChanges,
+    hostCommandsEnded,
     layer: seededReactor,
   };
 });
@@ -1070,6 +1073,7 @@ describe("PullRequestSyncReactor", () => {
         yield* Ref.set(fixture.summaryCalls, []);
 
         yield* Queue.offerAll(fixture.domainEvents, [
+          commandRan(ThreadId.make("other"), "node github.ts 'list.push(1)'", undefined, "test"),
           commandRan(ThreadId.make("other"), "gh pr view 9"),
           runUpdated(ThreadId.make("other"), "completed"),
           commandRan(ThreadId.make("agent"), mergeCommand),
@@ -1080,6 +1084,8 @@ describe("PullRequestSyncReactor", () => {
         yield* reactor.drain;
 
         assert.deepStrictEqual(yield* Ref.get(invalidated), [7]);
+        // The merge, but neither the script nor the plain read.
+        assert.strictEqual(yield* Ref.get(fixture.hostCommandsEnded), 1);
         assert.deepStrictEqual(
           (yield* Ref.get(fixture.summaryCalls)).map((call) => call.number),
           [7],

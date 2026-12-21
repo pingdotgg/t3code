@@ -207,6 +207,103 @@ it.effect("asks the host, not the provider's own copy, once a cached detail has 
   }),
 );
 
+it.effect("gives what a provider held for a view to no other read", () => {
+  let reads = 0;
+  return Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.map(SourceControlRateLimit.ViewPoll, (isPoll) => {
+              reads++;
+              return {
+                ...hostedChangeRequest(isPoll ? "held" : "fresh"),
+                ...(isPoll ? { held: -60_000 } : {}),
+              };
+            }),
+          getChangeRequestChecks: () => Effect.die("The held detail has just answered this."),
+        }),
+      ],
+    });
+    const reference = {
+      projectId: "web" as ProjectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+      allowStale: false,
+    };
+    const read = service
+      .detail(reference)
+      .pipe(Effect.map(({ body, observedAt }) => [body, observedAt]));
+    const poll = Effect.provideService(read, SourceControlRateLimit.ViewPoll, true);
+
+    const [held, fresh] = [
+      ["held", -60_000],
+      ["fresh", 0],
+    ];
+    assert.deepStrictEqual(
+      [yield* poll, yield* read, yield* read, yield* poll],
+      [held, fresh, fresh, held],
+    );
+    assert.strictEqual(reads, 2);
+    // The checks in it are as new as the poll, so they count for the usual 15 seconds. A full read
+    // beside it renews them for whoever asks next.
+    for (const [number, readAfter, askAfter] of [
+      [2, null, 14],
+      [3, 16, 0],
+      [4, 5, 11],
+    ] as const) {
+      const other = { ...reference, number };
+      yield* Effect.provideService(service.detail(other), SourceControlRateLimit.ViewPoll, true);
+      if (readAfter !== null) {
+        yield* TestClock.adjust(readAfter * 1000);
+        yield* service.detail(other);
+      }
+      yield* TestClock.adjust(askAfter * 1000);
+      assert.deepStrictEqual((yield* service.checks(other))?.checks, []);
+    }
+    assert.strictEqual(reads, 7);
+  });
+});
+
+it.effect("tells the provider about a write, but not about a turn that wrote nothing", () =>
+  Effect.gen(function* () {
+    const written: Array<number | "all"> = [];
+    const provider = fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+      updateChangeRequest: () => Effect.void,
+      noteWrite: (scope) => Effect.sync(() => void written.push(scope?.number ?? "all")),
+    });
+    const service = yield* makeService({
+      projects: [
+        project({ id: "web", title: "web", workspaceRoot: "/web", repository: "acme/web" }),
+      ],
+      providers: [
+        {
+          ...provider,
+          capabilities: { ...provider.capabilities, edit: { changeRequest: true, comment: true } },
+        },
+      ],
+    });
+    const projectId = "web" as ProjectId;
+
+    yield* service.refreshAfterTurn(projectId);
+    assert.deepStrictEqual(written, []);
+    yield* service.hostCommandEnded;
+    yield* service.refreshAfterTurn(projectId, { pushed: true });
+    yield* service.update({
+      projectId,
+      host: "github.com",
+      repository: "acme/web",
+      number: 1,
+      body: "New description",
+    });
+    assert.deepStrictEqual(written, ["all", "all", 1]);
+  }),
+);
+
 function unusable(provider: SourceControlProviderKind, reason: "missing-tool" | "unauthenticated") {
   return new PullRequestProviderError({
     provider,

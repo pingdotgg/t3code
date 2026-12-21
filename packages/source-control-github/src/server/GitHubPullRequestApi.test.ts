@@ -1422,7 +1422,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
         ],
       });
       const read = Effect.flatMap(GitHubPullRequestApi.GitHubPullRequestApi, (cli) =>
-        cli.listUnfinishedWorkflowRuns({
+        cli.listHeadWorkflowRuns({
           cwd: "/w",
           repository: "acme/web",
           host: "github.com",
@@ -1433,11 +1433,30 @@ layer("GitHubPullRequestApi.layer", (it) => {
         Effect.succeed(output(runs, false, false, { etag: 'W/"runs"' })),
       );
       const first = yield* read;
-      mockedExecute.mockReturnValueOnce(Effect.succeed(output("", false, false, {}, 304)));
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output("", false, false, { "x-ratelimit-reset": "1800000000" }, 304)),
+      );
       const second = yield* read;
 
       expect(callAt(1)).toMatchObject({ ifNoneMatch: 'W/"runs"' });
-      expect(second).toBe(first);
+      expect(second.value).toBe(first.value);
+      expect([first.charged, second.charged]).toEqual([true, false]);
+      expect([first.hourEndsAt, second.hourEndsAt]).toEqual([0, 1_800_000_000_000]);
+    }),
+  );
+
+  it.effect("does not take a full page for a whole list, which can grow without changing it", () =>
+    Effect.gen(function* () {
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const isComplete = (length: number) => {
+        mockedExecute.mockReturnValueOnce(
+          Effect.succeed(output(encodeJson(Array.from({ length }, () => ({}))))),
+        );
+        return cli
+          .revalidate({ cwd: "/w", host: "github.com", path: `events-${length}`, isList: true })
+          .pipe(Effect.map(({ complete }) => complete));
+      };
+      expect([yield* isComplete(99), yield* isComplete(100)]).toEqual([true, false]);
     }),
   );
 

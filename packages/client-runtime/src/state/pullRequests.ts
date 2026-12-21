@@ -1593,7 +1593,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: detailLabel,
         persistence: detailPersistence,
         tag: WS_METHODS.pullRequestsDetail,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, input),
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsDetail, { ...input, poll: true }),
         staleTimeMs: 60_000,
         // No server event reports an edit made on the host, and never final: a merged pull
         // request's title and description stay editable. Longer than the server's 60 s detail
@@ -1777,7 +1777,8 @@ export function createPullRequestEnvironmentAtoms<R, E>(
       label: "environment-data:pull-requests:review-guide",
       persistence: persistQuery(PullRequestReviewGuideResult),
       tag: WS_METHODS.pullRequestsReviewGuide,
-      execute: (input) => routedRequest(WS_METHODS.pullRequestsReviewGuide, input),
+      execute: (input) =>
+        routedRequest(WS_METHODS.pullRequestsReviewGuide, { ...input, poll: true }),
       staleTimeMs: 60_000,
       refreshTrigger: refRefreshTrigger,
       ...(onAnswer.reviewGuide === undefined ? {} : { onAnswer: onAnswer.reviewGuide }),
@@ -1890,7 +1891,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         label: checksLabel,
         persistence: checksPersistence,
         tag: WS_METHODS.pullRequestsChecks,
-        execute: (input) => routedRequest(WS_METHODS.pullRequestsChecks, input),
+        execute: (input) => routedRequest(WS_METHODS.pullRequestsChecks, { ...input, poll: true }),
         staleTimeMs: 45_000,
         refreshTrigger: refRefreshTrigger,
         ...(onAnswer.checks === undefined ? {} : { onAnswer: onAnswer.checks }),
@@ -2093,6 +2094,13 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.projectId, input.repository, input.number]),
       },
+    }),
+    /** To decide about an action. `detail` polls, so it can get the last read again. */
+    readDetail: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:read-detail",
+      tag: WS_METHODS.pullRequestsDetail,
+      execute: (input) =>
+        routedRequest(WS_METHODS.pullRequestsDetail, { ...input, allowStale: false }),
     }),
     runAction: showWhileInFlight(
       createEnvironmentRpcCommand(runtime, {

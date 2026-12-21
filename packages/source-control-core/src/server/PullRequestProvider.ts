@@ -273,6 +273,8 @@ export interface ProviderChangeRequestStat {
 }
 
 export interface ProviderChangeRequestDetail extends ProviderChangeRequest {
+  /** The time of the last read, when the provider gives it again. Only for a `ViewPoll`. */
+  readonly held?: number;
   readonly maintainerCanModify?: boolean;
   readonly headSha?: string | null;
   readonly body: string;
@@ -509,6 +511,15 @@ export interface PullRequestProviderApi {
   readonly forgetChangeRequestReads?: (scope?: {
     readonly repository: string;
     readonly number?: number;
+  }) => Effect.Effect<void>;
+  /**
+   * Something may have been written to the host, which can say "nothing moved" for a moment after
+   * that. For a provider that answers a `ViewPoll` with its last read. No scope means any change
+   * request.
+   */
+  readonly noteWrite?: (scope?: {
+    readonly repository: string;
+    readonly number: number;
   }) => Effect.Effect<void>;
 
   readonly getChangeRequestPreview?: (

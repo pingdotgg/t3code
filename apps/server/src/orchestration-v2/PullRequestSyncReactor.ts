@@ -81,6 +81,11 @@ const PUSH_COMMAND = new RegExp(
   "u",
 );
 
+// A command that can write to the host. A match costs the full reads that each finished turn cost
+// before, so neither a script's `list.push(…)` nor a plain read such as `gh pr view` may match.
+const MAY_CHANGE_HOST =
+  /(?<![\w.-])gh(?:\.exe)?\s+(?!\w+\s+(?:view|list|checks|diff|status|watch)\b)|\b(?:git|jj|gt|sl|cafe)\b[^\n;&|]{0,200}\s(?:push|submit)\b|\bapi\.github\.com\b/u;
+
 // Codex runs each command as `/bin/zsh -lc <script>`, quoting the script in pieces such as
 // `"a "'`b`'" c"`.
 const SHELL_WRAPPER = /^\s*(?:\S*\/)?(?:ba|z|da|k)?sh\s+-l?c\s+(?=["'])([\s\S]*)$/u;
@@ -1029,7 +1034,12 @@ export const make = Effect.gen(function* () {
               }
             }
             // Every reaction skips a running command, so only an ended one forks.
-            return active ? Effect.void : inThreadOrder(event.threadId, reaction);
+            return active
+              ? Effect.void
+              : Effect.andThen(
+                  MAY_CHANGE_HOST.test(item.input) ? pullRequests.hostCommandEnded : Effect.void,
+                  inThreadOrder(event.threadId, reaction),
+                );
           }
           // Settled threads are not swept, so read their links once to settle with fresh status.
           case "thread.settled":

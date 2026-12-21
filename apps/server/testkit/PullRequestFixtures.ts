@@ -133,6 +133,7 @@ export function pullRequestServiceTestLayer(
     subscribeLinkedThreadRefreshes: Stream.empty,
     notifyLinkedThreadsChanged: Effect.void,
     refreshAfterTurn: () => Effect.void,
+    hostCommandEnded: Effect.void,
     withSharedProjectReads: (effect) => effect,
     detail: unused("PullRequestService.detail"),
     preview: unused("PullRequestService.preview"),

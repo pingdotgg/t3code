@@ -813,6 +813,10 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
           expectedHeadSha: "shown-head",
         }),
         PullRequests.expectTrace({ pinnedHeadShas: ["checked-head", "shown-head"] }),
+        PullRequests.mutate(ORIGIN_HOST, "readDetail", ref),
+        PullRequests.mount(ORIGIN_HOST, [{ kind: "detail", as: "detail", input: ref }]),
+        // Only a view can get the server's last read again, not a decision about an action.
+        PullRequests.expectTrace({ detailPolls: [undefined, undefined, undefined, true] }),
       );
     });
 

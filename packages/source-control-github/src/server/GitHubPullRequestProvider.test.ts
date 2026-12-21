@@ -1,4 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
@@ -10,20 +11,38 @@ import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import type {
+  GitHubHeadWorkflowRuns,
   GitHubPullRequestCore,
   GitHubPullRequestSearchItem,
 } from "./gitHubPullRequestJson.ts";
+import type { PullRequestProviderError } from "@t3tools/source-control-core/server/PullRequestProvider";
+import { KnownWorkflowRuns } from "./gitHubConditionalChecks.ts";
 import { gitHubViewerPermissions, make } from "./GitHubPullRequestProvider.ts";
 
 const mockGitHubPullRequestApi = Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi);
 /** The API with a policy that runs every call as it is: these tests map answers, not accounts. */
-const mockApi = (api: Parameters<typeof mockGitHubPullRequestApi>[0]) =>
+const mockApi = (
+  api: Parameters<typeof mockGitHubPullRequestApi>[0],
+  account = () => "fingerprint",
+) =>
   Layer.merge(
     mockGitHubPullRequestApi(api),
     Layer.mock(GitHubRequestPolicy.GitHubRequestPolicy)({
       withRepositoryAccount: (_input, effect) => effect,
+      credential: () =>
+        Effect.sync(() => ({ token: Redacted.make("token"), fingerprint: account() })),
     }),
   );
+
+const headRuns = (
+  unfinished: GitHubHeadWorkflowRuns["unfinished"],
+): GitHubPullRequestApi.RevalidatedAnswer<GitHubHeadWorkflowRuns> => ({
+  value: { unfinished, forPullRequests: [] },
+  changedAt: 0,
+  charged: true,
+  complete: true,
+  hourEndsAt: 0,
+});
 
 const coreFields = {
   maintainerCanModify: true,
@@ -365,7 +384,7 @@ describe("gitHubViewerPermissions", () => {
               comments: [],
               commits: [],
             }),
-          listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+          listHeadWorkflowRuns: () => Effect.succeed(headRuns([])),
           listWorkflowRunsRequiringApproval: () =>
             Effect.succeed([
               {
@@ -459,21 +478,23 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
         getPullRequestDetail: () =>
           Effect.succeed({ ...openDetail, isCrossRepository: false, checks: sameRepositoryChecks }),
         // Run 201 is represented by its running job; run 202 is queued before any job exists.
-        listUnfinishedWorkflowRuns: () =>
-          Effect.succeed([
-            {
-              pullRequestNumbers: [],
-              id: 201,
-              name: "Lint",
-              url: "https://github.com/acme/web/actions/runs/201",
-            },
-            {
-              pullRequestNumbers: [],
-              id: 202,
-              name: "CI",
-              url: "https://github.com/acme/web/actions/runs/202",
-            },
-          ]),
+        listHeadWorkflowRuns: () =>
+          Effect.succeed(
+            headRuns([
+              {
+                pullRequestNumbers: [],
+                id: 201,
+                name: "Lint",
+                url: "https://github.com/acme/web/actions/runs/201",
+              },
+              {
+                pullRequestNumbers: [],
+                id: 202,
+                name: "CI",
+                url: "https://github.com/acme/web/actions/runs/202",
+              },
+            ]),
+          ),
         listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
         getViewerAccess: () =>
           Effect.succeed({
@@ -488,6 +509,274 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
     ),
   ),
 );
+
+it.effect(
+  "finds the runs that wait for approval in the list, unless a gate already knows them",
+  () => {
+    const gate = { headSha: "abc123", runs: [] };
+    const seen: Array<typeof KnownWorkflowRuns.Service> = [];
+    let isRefused = false;
+    return Effect.gen(function* () {
+      const provider = yield* make;
+      const read = provider.getChangeRequest({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+      });
+      const gated = Effect.provideService(read, KnownWorkflowRuns, gate);
+      yield* read;
+      yield* gated;
+      isRefused = true;
+      // Their own request can still answer: it falls back to the user's login, the list does not.
+      expect((yield* read).workflowApprovalsRequired).toBe(0);
+      expect(seen).toEqual([{ headSha: "abc123", runs: [] }, gate, null]);
+      expect(seen[1]).toBe(gate);
+    }).pipe(
+      Effect.provide(
+        mockApi({
+          getPullRequestDetail: () => Effect.succeed(openDetail),
+          listHeadWorkflowRuns: () =>
+            isRefused
+              ? Effect.fail(
+                  new GitHubRequestPolicy.GitHubApiResponseError({
+                    host: "github.com",
+                    operation: "listHeadWorkflowRuns",
+                    status: 403,
+                  }),
+                )
+              : Effect.succeed(headRuns([])),
+          listWorkflowRunsRequiringApproval: () =>
+            Effect.map(KnownWorkflowRuns, (known) => {
+              seen.push(known);
+              return [];
+            }),
+        }),
+      ),
+    );
+  },
+);
+
+describe("held reads", () => {
+  const input = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+  const hour = 60 * 60_000;
+  const runs = "runs";
+  const checkRuns = "commits/abc123/check-runs?per_page=100";
+  const paths = [
+    "issues/7/events?per_page=100",
+    "issues/7",
+    "git/ref/heads/main",
+    checkRuns,
+    "commits/abc123/status?per_page=100",
+    runs,
+  ];
+
+  /** Charges for an answer that changed since it was asked last, as GitHub does. */
+  const fakeHost = (
+    checkRunsAre: "readable" | "refused" | "too many" | "missing" = "readable",
+    detail: GitHubPullRequestCore = openDetail,
+  ) => {
+    const changedAt = new Map<string, number>();
+    const seenAt = new Map<string, number>();
+    const count = { detail: 0, requests: 0 };
+    const state = { title: "Pull request 7", account: "own", refusesApp: false, hasRuns: true };
+    const ask = (path: string) =>
+      Effect.gen(function* () {
+        yield* Effect.yieldNow;
+        if (path === checkRuns && checkRunsAre === "missing") return yield* Effect.never;
+        const now = yield* Clock.currentTimeMillis;
+        const seen = seenAt.get(path);
+        const charged = seen === undefined || (changedAt.get(path) ?? 0) > seen;
+        if (charged) count.requests++;
+        if (path === checkRuns && checkRunsAre === "refused") {
+          return yield* new GitHubRequestPolicy.GitHubApiResponseError({
+            host: input.host,
+            operation: "revalidate",
+            status: 403,
+          });
+        }
+        if (charged) seenAt.set(path, now);
+        return {
+          value: 0,
+          changedAt: seenAt.get(path)!,
+          charged,
+          complete: path !== checkRuns || checkRunsAre === "readable",
+          hourEndsAt: (Math.floor(now / hour) + 1) * hour,
+        };
+      });
+    return {
+      count,
+      state,
+      change: (path: string) =>
+        Effect.map(Clock.currentTimeMillis, (now) => {
+          changedAt.set(path, now);
+          state.title = path;
+        }),
+      layer: mockApi(
+        {
+          revalidateChecks: (_input, read) => read,
+          revalidate: ({ path }) => ask(path.replace("repos/acme/web/", "")),
+          listHeadWorkflowRuns: () =>
+            state.hasRuns
+              ? Effect.map(ask(runs), (answer) => ({ ...answer, value: headRuns([]).value }))
+              : Effect.fail(
+                  new GitHubRequestPolicy.GitHubApiResponseError({
+                    host: input.host,
+                    operation: "listHeadWorkflowRuns",
+                    status: 502,
+                  }),
+                ),
+          listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+          getPullRequestDetail: () =>
+            Effect.sleep("1 second").pipe(
+              Effect.andThen(GitHubRequestPolicy.OnAppRefused),
+              Effect.tap((refused) => (state.refusesApp ? refused : Effect.void)),
+              Effect.map(() => {
+                count.detail++;
+                return { ...detail, title: state.title };
+              }),
+            ),
+        },
+        () => state.account,
+      ),
+    };
+  };
+  /** What the next poll of a view costs. */
+  const poll = Effect.fnUntraced(function* (
+    host: ReturnType<typeof fakeHost>,
+    read: Effect.Effect<{ readonly title: string }, PullRequestProviderError>,
+    seconds = 60,
+  ) {
+    const before = { ...host.count };
+    const polling = yield* read.pipe(
+      Effect.provideService(SourceControlRateLimit.ViewPoll, true),
+      Effect.delay((seconds - 1) * 1000),
+      Effect.forkChild,
+    );
+    yield* TestClock.adjust(seconds * 1000);
+    const { title } = yield* Fiber.join(polling);
+    return {
+      title,
+      detail: host.count.detail - before.detail,
+      requests: host.count.requests - before.requests,
+    };
+  });
+
+  it.effect("costs nothing while nothing moves, and at most one more request per read", () => {
+    const host = fakeHost();
+    return Effect.gen(function* () {
+      const provider = yield* make;
+      const read = provider.getChangeRequest(input);
+      const polls = [];
+      for (let index = 1; index <= 13; index++) {
+        polls.push(yield* poll(host, read));
+        // The first list of the head's runs, and what each read saves because of that list.
+        expect(host.count.requests).toBeLessThanOrEqual(1 + index);
+      }
+      // The first reads learn the answers. After five minutes one looks for what no answer reports.
+      expect(polls.map(({ detail }) => detail)).toEqual([1, 1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0]);
+
+      for (const path of paths) {
+        yield* host.change(path);
+        const next = [];
+        for (let index = 0; index < 4; index++) next.push(yield* poll(host, read));
+        // The read that notices, and the one that confirms it.
+        expect(next.map(({ detail }) => detail)).toEqual([1, 1, 0, 0]);
+        expect(next.map(({ title }) => title)).toEqual([path, path, path, path]);
+        expect(next.map(({ requests }) => requests)).toEqual([1, 0, 0, 0]);
+      }
+
+      // What was saved does not pay in GitHub's next hour. Only the full read asks for its list.
+      for (const path of paths) yield* host.change(path);
+      expect(yield* poll(host, read, 60 * 60)).toMatchObject({ detail: 1, requests: 1 });
+    }).pipe(Effect.provide(host.layer));
+  });
+
+  it.effect("shares the answers between the detail and the checks that one event wakes", () => {
+    const host = fakeHost();
+    return Effect.gen(function* () {
+      const provider = yield* make;
+      const both = Effect.map(
+        Effect.all([provider.getChangeRequest(input), provider.getChangeRequestChecks!(input)], {
+          concurrency: 2,
+        }),
+        ([detail]) => detail,
+      );
+      for (let index = 1; index <= 7; index++) {
+        yield* poll(host, both);
+        expect(host.count.requests).toBeLessThanOrEqual(1 + 2 * index);
+      }
+      expect(yield* poll(host, both)).toMatchObject({ detail: 0, requests: 0 });
+
+      // Fifty of these fill the minute with 300 questions, so the next one reads in full.
+      const details = [];
+      for (let index = 0; index < 51; index++) details.push((yield* poll(host, both, 1.1)).detail);
+      expect(details.findIndex((count) => count > 0)).toBe(50);
+      expect((yield* poll(host, both)).detail).toBe(0);
+    }).pipe(Effect.provide(host.layer));
+  });
+
+  it.effect("reads in full after a write, and when another account can answer", () => {
+    const host = fakeHost();
+    return Effect.gen(function* () {
+      const provider = yield* make;
+      const read = provider.getChangeRequest(input);
+      const cost = (seconds?: number) =>
+        Effect.map(poll(host, read, seconds), ({ detail }) => detail);
+      for (let index = 0; index < 7; index++) yield* cost();
+      expect(yield* cost()).toBe(0);
+      yield* provider.noteWrite!({ repository: "Acme/Web", number: 8 });
+      expect(yield* cost()).toBe(0);
+      yield* provider.noteWrite!({ repository: "Acme/Web", number: 7 });
+      // GitHub can answer the first of these from a copy that is older than the write.
+      expect([yield* cost(5), yield* cost(), yield* cost()]).toEqual([1, 1, 0]);
+
+      host.state.account = "another";
+      expect(yield* cost()).toBe(1);
+      host.state.account = "own";
+      expect(yield* cost()).toBe(0);
+
+      // Without its list of runs a read can miss some, so it is not the one to hold.
+      host.state.hasRuns = false;
+      yield* provider.noteWrite!({ repository: "Acme/Web", number: 7 });
+      expect([yield* cost(), yield* cost()]).toEqual([1, 1]);
+      host.state.hasRuns = true;
+      expect([yield* cost(), yield* cost()]).toEqual([1, 0]);
+    }).pipe(Effect.provide(host.layer));
+  });
+
+  it.effect.each([
+    { read: "the check before a merge", provide: { poll: false } },
+    { read: "the poll of a client of another machine", provide: { pinned: true } },
+    { read: "an answer for which GitHub refused the app", provide: { refusal: true } },
+    { read: "a poll on GitHub Enterprise Server", input: { host: "github.example.com" } },
+    { read: "a poll without the right to read checks", checkRunsAre: "refused" as const },
+    { read: "a poll with more checks than one page", checkRunsAre: "too many" as const },
+    { read: "a poll that misses an answer, nor makes it wait", checkRunsAre: "missing" as const },
+    { read: "an unknown merge state", detail: { ...openDetail, mergeability: "unknown" as const } },
+  ])("never holds $read", ({ provide, input: other, checkRunsAre, detail }) => {
+    const host = fakeHost(checkRunsAre, detail);
+    host.state.refusesApp = provide?.refusal === true;
+    return Effect.gen(function* () {
+      const provider = yield* make;
+      let read = provider.getChangeRequest({ ...input, ...other });
+      if (provide?.poll === false) {
+        read = Effect.provideService(read, SourceControlRateLimit.ViewPoll, false);
+      }
+      if (provide?.pinned === true) {
+        read = Effect.provideService(read, GitHubRequestPolicy.PinnedGitHubCredential, {
+          host: input.host,
+          token: Redacted.make("token"),
+          credentialFingerprint: "another machine",
+        });
+      }
+      for (let index = 0; index < 12; index++) {
+        expect((yield* poll(host, read)).detail).toBe(1);
+      }
+      expect(host.count.requests).toBeLessThanOrEqual(6);
+    }).pipe(Effect.provide(host.layer));
+  });
+});
 
 describe("getViewerPermissions", () => {
   const layerWithDetail = (

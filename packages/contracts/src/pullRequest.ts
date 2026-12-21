@@ -470,6 +470,8 @@ export const PullRequestRef = Schema.Struct({
   host: Schema.optional(TrimmedNonEmptyString),
   expectedAccountId: Schema.optional(TrimmedNonEmptyString),
   allowStale: Schema.optional(Schema.Boolean),
+  /** Set by a view that asks again and again. The server may then answer with its last read. */
+  poll: Schema.optional(Schema.Boolean),
   repository: TrimmedNonEmptyString,
   number: PositiveInt,
 });

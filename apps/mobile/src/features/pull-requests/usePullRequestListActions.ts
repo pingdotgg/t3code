@@ -1,11 +1,7 @@
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import * as Dialog from "../../components/ui/Dialog";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  executeAtomQuery,
-  settlePromise,
-  squashAtomCommandFailure,
-} from "@t3tools/client-runtime/state/runtime";
+import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentId, PullRequestAction } from "@t3tools/contracts";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { useGT, useMessages, select as gtSelect } from "gt-react-native";
@@ -48,6 +44,7 @@ export function usePullRequestListActions(
   const writableEnvironments = useAtomValue(
     writableEnvironmentsAtom(JSON.stringify(environmentIds)),
   );
+  const read = useAtomCommand(composerPullRequests.readDetail, { reportFailure: false });
   const run = useAtomCommand(composerPullRequests.runAction, { reportFailure: false });
   const pending = useRef(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -71,10 +68,7 @@ export function usePullRequestListActions(
     const result = await settlePromise(async () => {
       const target = pullRequestTarget(params(entry));
       // List rows do not subscribe to expensive detail reads.
-      const response = await executeAtomQuery(registry, composerPullRequests.detail(target), {
-        refresh: true,
-        reportFailure: false,
-      });
+      const response = await read(target);
       if (response._tag === "Failure") throw squashAtomCommandFailure(response);
       const pr = response.value;
       if (action === "request-review") {
@@ -94,6 +88,8 @@ export function usePullRequestListActions(
               },
             )}.`,
           );
+        // The picker shows the shared detail. The server has this read in its cache.
+        registry.refresh(composerPullRequests.detail(target));
         openDetail(
           { name: "PullRequest", params: params(entry) },
           { name: "PullRequestReviewers", params: params(entry) },

@@ -3478,6 +3478,8 @@ const layerWsRpc = (
           SourceControlRateLimit.Interactive,
           true,
         );
+        const pollOfView = ({ poll }: PullRequestRef) =>
+          Effect.provideService(SourceControlRateLimit.ViewPoll, poll === true);
         const processDiagnostics = yield* ProcessDiagnostics.ProcessDiagnostics;
         const triage = yield* TriageService.TriageService;
         const hostResources = yield* HostResources.HostResources;
@@ -4434,11 +4436,14 @@ const layerWsRpc = (
               ),
             ),
           [WS_METHODS.pullRequestsDetail]: (input) =>
-            withPullRequestViewer(input, openedPullRequestRead(pullRequests.detail(input))),
+            withPullRequestViewer(
+              input,
+              openedPullRequestRead(pullRequests.detail(input)).pipe(pollOfView(input)),
+            ),
           [WS_METHODS.pullRequestsPreview]: (input) =>
             withPullRequestViewer(input, pullRequests.preview(input)),
           [WS_METHODS.pullRequestsChecks]: (input) =>
-            withPullRequestViewer(input, pullRequests.checks(input)),
+            withPullRequestViewer(input, pullRequests.checks(input).pipe(pollOfView(input))),
           [WS_METHODS.pullRequestsActivity]: (input) =>
             withPullRequestViewer(input, openedPullRequestRead(pullRequests.activity(input))),
           [WS_METHODS.pullRequestsArtifacts]: (input) =>
@@ -4468,7 +4473,7 @@ const layerWsRpc = (
               }),
             ),
           [WS_METHODS.pullRequestsReviewGuide]: (input) =>
-            withPullRequestViewer(input, reviewGuides.get(input)),
+            withPullRequestViewer(input, reviewGuides.get(input).pipe(pollOfView(input))),
           [WS_METHODS.pullRequestsGenerateReviewGuide]: (input) =>
             withPullRequestViewer(input, reviewGuides.generate(input)),
           [WS_METHODS.pullRequestsThreadComments]: (input) =>

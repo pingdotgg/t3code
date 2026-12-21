@@ -424,6 +424,7 @@ type RoutedInputs = {
   readonly invalidate: PullRequestInvalidateInput;
 };
 type MutationInputs = {
+  readonly readDetail: PullRequestRef;
   readonly runAction: RunActionInput;
   readonly update: PullRequestUpdateInput;
   readonly setLabels: SetLabelsInput;
@@ -521,6 +522,7 @@ const makeEmptyTrace = () => ({
   mutationInputs: [] as Array<unknown>,
   localIdentityInputs: [] as Array<unknown>,
   summaryAllowStale: [] as Array<boolean | undefined>,
+  detailPolls: [] as Array<boolean | undefined>,
   identities: [] as Array<string>,
   mutations: [] as Array<{
     readonly environment: string;
@@ -694,8 +696,10 @@ const installHostHandlers = (host: FakeHost, sim: HostSim, trace: StoryTrace) =>
     return Effect.gen(function* () {
       const payload = (request.payload ?? {}) as {
         readonly number?: number;
+        readonly poll?: boolean;
         readonly repository?: string;
       };
+      trace.detailPolls.push(payload.poll);
       recordRead("detail", "detail");
       if (cfg.crossRepo !== null && payload.repository === cfg.crossRepo.repository) {
         sim.counts.crossDetail += 1;
@@ -1399,15 +1403,20 @@ export const PullRequests = {
               session.registry,
               target as { environmentId: EnvironmentId; input: RunActionInput },
             )
-          : kind === "update"
-            ? session.atoms.update.run(
+          : kind === "readDetail"
+            ? session.atoms.readDetail.run(
                 session.registry,
-                target as { environmentId: EnvironmentId; input: PullRequestUpdateInput },
+                target as { environmentId: EnvironmentId; input: PullRequestRef },
               )
-            : session.atoms.setLabels.run(
-                session.registry,
-                target as { environmentId: EnvironmentId; input: SetLabelsInput },
-              );
+            : kind === "update"
+              ? session.atoms.update.run(
+                  session.registry,
+                  target as { environmentId: EnvironmentId; input: PullRequestUpdateInput },
+                )
+              : session.atoms.setLabels.run(
+                  session.registry,
+                  target as { environmentId: EnvironmentId; input: SetLabelsInput },
+                );
       return runOrFork(session, effect, options);
     });
   },
@@ -1589,6 +1598,7 @@ export const PullRequests = {
     readonly localIdentityInputs?: ReadonlyArray<unknown>;
     readonly mutationInputs?: ReadonlyArray<unknown>;
     readonly summaryAllowStale?: ReadonlyArray<boolean | undefined>;
+    readonly detailPolls?: ReadonlyArray<boolean | undefined>;
     readonly alternateContacted?: number;
     readonly probeCount?: number;
     readonly identityCountFor?: readonly [string, number];
@@ -1608,6 +1618,7 @@ export const PullRequests = {
         "localIdentityInputs",
         "mutationInputs",
         "summaryAllowStale",
+        "detailPolls",
         "alternateContacted",
         "probeCount",
       ] as const) {

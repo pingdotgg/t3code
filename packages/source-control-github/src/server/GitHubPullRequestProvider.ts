@@ -15,6 +15,8 @@ import type {
 } from "@t3tools/contracts";
 
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
+import { KnownWorkflowRuns } from "./gitHubConditionalChecks.ts";
+import * as GitHubHeldReads from "./gitHubHeldReads.ts";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
 import * as GitHubRequestPolicy from "./GitHubRequestPolicy.ts";
 import {
@@ -268,6 +270,7 @@ class SearchCoverage {
 export const make = Effect.gen(function* () {
   const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
   const policy = yield* GitHubRequestPolicy.GitHubRequestPolicy;
+  const heldReads = yield* GitHubHeldReads.make;
 
   // A cold list can start GitHub's calculation. Recheck just unresolved IDs once,
   // without fetching reviews, checks and diff stats or forking a fiber per row.
@@ -371,6 +374,31 @@ export const make = Effect.gen(function* () {
   const readChecks = (input: ProviderRepositoryRef & { readonly number: number }) =>
     cli.getPullRequestDetail(input).pipe(
       Effect.flatMap((pullRequest) =>
+        (pullRequest.state !== "open" || pullRequest.headSha == null
+          ? Effect.succeed(null)
+          : cli.listHeadWorkflowRuns({ ...input, headSha: pullRequest.headSha }).pipe(
+              Effect.catchIf(
+                (error) =>
+                  error._tag !== "GitHubApiRateLimitError" &&
+                  error._tag !== "SourceControlRateLimitPausedError",
+                () => Effect.succeed(null),
+              ),
+            )
+        ).pipe(
+          Effect.zipWith(KnownWorkflowRuns, (headRuns, known) => ({
+            pullRequest,
+            headRuns,
+            unfinishedRuns: headRuns?.value.unfinished ?? [],
+            // The whole list also names the runs that wait for approval, which saves their request.
+            known:
+              known ??
+              (headRuns?.complete === true
+                ? { headSha: pullRequest.headSha ?? "", runs: headRuns.value.forPullRequests }
+                : null),
+          })),
+        ),
+      ),
+      Effect.flatMap(({ pullRequest, headRuns, unfinishedRuns, known }) =>
         (pullRequest.state !== "open"
           ? Effect.succeed({
               runs: [] as ReadonlyArray<GitHubWorkflowRunApproval>,
@@ -403,20 +431,8 @@ export const make = Effect.gen(function* () {
                   }),
                 )
         ).pipe(
-          Effect.zip(
-            pullRequest.state !== "open" || pullRequest.headSha == null
-              ? Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>)
-              : cli.listUnfinishedWorkflowRuns({ ...input, headSha: pullRequest.headSha }).pipe(
-                  Effect.catchIf(
-                    (error) =>
-                      error._tag !== "GitHubApiRateLimitError" &&
-                      error._tag !== "SourceControlRateLimitPausedError",
-                    () => Effect.succeed([] as ReadonlyArray<GitHubWorkflowRunApproval>),
-                  ),
-                ),
-            { concurrent: true },
-          ),
-          Effect.map(([workflowApprovals, unfinishedRuns]) => ({
+          Effect.provideService(KnownWorkflowRuns, known),
+          Effect.map((workflowApprovals) => ({
             ...pullRequest,
             author: withAvatar(pullRequest.author, new Map(), input.host),
             checks: withWorkflowApprovals(
@@ -424,6 +440,10 @@ export const make = Effect.gen(function* () {
               workflowApprovals.runs,
               workflowApprovals.unavailable,
             ),
+            savedUntil:
+              headRuns?.complete === true && !workflowApprovals.unavailable
+                ? headRuns.hourEndsAt
+                : 0,
             ...(workflowApprovals.unavailable
               ? {}
               : { workflowApprovalsRequired: workflowApprovals.runs.length }),
@@ -566,8 +586,10 @@ export const make = Effect.gen(function* () {
     getChangeRequestPreview: (input) =>
       cli.getPullRequestPreview(input).pipe(Effect.mapError(fail("getChangeRequestPreview"))),
 
+    noteWrite: heldReads.noteWrite,
+
     getChangeRequestChecks: (input) =>
-      cli.revalidateChecks(input, readChecks(input)).pipe(
+      cli.revalidateChecks(input, heldReads.detail(input, readChecks(input))).pipe(
         Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
           state,
           checks,
@@ -577,7 +599,7 @@ export const make = Effect.gen(function* () {
       ),
 
     getChangeRequest: (input) =>
-      readChecks(input).pipe(
+      heldReads.detail(input, readChecks(input)).pipe(
         Effect.map((pullRequest): ProviderChangeRequestDetail => ({
           ...pullRequest,
           author: withAvatar(pullRequest.author, new Map<string, string>(), input.host),

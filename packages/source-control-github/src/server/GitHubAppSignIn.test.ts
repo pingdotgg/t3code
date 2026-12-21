@@ -401,8 +401,14 @@ describe("GitHub requests with the app sign-in", () => {
           ? { status: 403, body: { message: "Resource not accessible by integration" } }
           : answerUser(sent),
     });
+    let refusals = 0;
     return Effect.gen(function* () {
-      yield* readUser;
+      yield* Effect.provideService(
+        readUser,
+        GitHubRequestPolicy.OnAppRefused,
+        Effect.sync(() => void refusals++),
+      );
+      expect(refusals).toBe(1);
       expect(requests.map((sent) => sent.token)).toEqual(["ghu_current", "gh-token"]);
     }).pipe(Effect.provide(layer));
   });

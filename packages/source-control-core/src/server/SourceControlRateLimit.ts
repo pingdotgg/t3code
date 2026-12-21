@@ -22,6 +22,16 @@ export const CredentialScope = Context.Reference<string>(
   },
 );
 
+/**
+ * Set for the polls of an open view. A provider may answer those with its last read, marked as
+ * `held`, once the host said that nothing moved. That says nothing about permissions and merge
+ * settings, so no other read gets such a detail, also not from a cache.
+ */
+export const ViewPoll = Context.Reference<boolean>(
+  "@t3tools/source-control-core/server/SourceControlRateLimit/ViewPoll",
+  { defaultValue: () => false },
+);
+
 /** Interactive requests may use reserved quota and bypass pauses caused by background reads. */
 export const Interactive = Context.Reference<boolean>(
   "@t3tools/source-control-core/server/SourceControlRateLimit/Interactive",

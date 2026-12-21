@@ -262,6 +262,8 @@ export class PullRequestService extends Context.Service<
         readonly pushed?: boolean;
       },
     ) => Effect.Effect<void>;
+    /** An agent's shell command that can change a pull request ended. */
+    readonly hostCommandEnded: Effect.Effect<void>;
     /** Project and remote lookups inside `effect` read once per filter, e.g. across one sync sweep. */
     readonly withSharedProjectReads: <A, E, R>(
       effect: Effect.Effect<A, E, R>,
@@ -700,6 +702,7 @@ function withRateLimitBackoff(
     ...(api.forgetChangeRequestReads === undefined
       ? {}
       : { forgetChangeRequestReads: api.forgetChangeRequestReads }),
+    ...(api.noteWrite === undefined ? {} : { noteWrite: api.noteWrite }),
     ...(api.getChangeRequestPreview === undefined
       ? {}
       : { getChangeRequestPreview: wrap("getChangeRequestPreview", api.getChangeRequestPreview) }),
@@ -2423,6 +2426,7 @@ const make = Effect.gen(function* () {
             deletions: changeRequest.deletions,
             changedFiles: changeRequest.changedFiles,
             headBranch: changeRequest.headBranch,
+            ...(changeRequest.held === undefined ? {} : { held: true }),
             ...(changeRequest.headRepositoryNameWithOwner === undefined
               ? {}
               : { headRepositoryNameWithOwner: changeRequest.headRepositoryNameWithOwner }),
@@ -2430,7 +2434,7 @@ const make = Effect.gen(function* () {
             baseBranch: changeRequest.baseBranch,
             createdAt: changeRequest.createdAt,
             updatedAt: changeRequest.updatedAt,
-            observedAt,
+            observedAt: changeRequest.held ?? observedAt,
             mergedAt: changeRequest.mergedAt,
             ...(changeRequest.mergeCommitSha
               ? { mergeCommitSha: changeRequest.mergeCommitSha }
@@ -4017,7 +4021,9 @@ const make = Effect.gen(function* () {
   );
 
   const detailCache = yield* Cache.makeWith(
-    (key: string) => {
+    (cacheKey: string) => {
+      // Without the time that a full read beside a held one has at the end of its key.
+      const key = cacheKey.slice(0, cacheKey.lastIndexOf("]") + 1);
       const statsKey = statsCacheKey(key);
       const ref = refOfCacheKey(key);
       return detailUncached(ref).pipe(
@@ -4025,16 +4031,21 @@ const make = Effect.gen(function* () {
           Effect.fn("PullRequestService.recordDetailStats")(function* (value: PullRequestDetail) {
             // GitHub and Azure detail include the same checks; the checks TTL counts from their observation.
             // Azure detail answers a failed policy read with no checks, which must not be cached.
+            // A full read also replaces older checks, such as those of the held detail beside it.
+            const known = yield* Cache.getSuccess(checksCache, key);
             if (
               (value.provider === "github" ||
                 (value.provider === "azure-devops" && value.checks.length > 0)) &&
               value.observedAt !== undefined &&
-              !(yield* Cache.has(checksCache, key))
+              ("held" in value || Option.isNone(known)
+                ? !(yield* Cache.has(checksCache, key))
+                : (known.value?.observedAt ?? 0) <= value.observedAt)
             ) {
               yield* Cache.set(checksCache, key, {
                 state: value.state,
                 checks: value.checks,
-                observedAt: value.observedAt,
+                // The host just confirmed the checks of a held detail.
+                observedAt: "held" in value ? yield* Clock.currentTimeMillis : value.observedAt,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
                   : { workflowApprovalsRequired: value.workflowApprovalsRequired }),
@@ -4161,8 +4172,17 @@ const make = Effect.gen(function* () {
     );
   const detail: PullRequestService["Service"]["detail"] = (input) => {
     const key = refCacheKey(input);
+    // What the provider held for a view is not fresh enough for any other read. Those share one of
+    // their own beside it, so that the view's entry still ends in time for its next poll.
+    const current = Effect.zip(Cache.get(detailCache, key), SourceControlRateLimit.ViewPoll).pipe(
+      Effect.flatMap(([detail, isPoll]) =>
+        isPoll || !("held" in detail)
+          ? Effect.succeed(detail)
+          : Cache.get(detailCache, `${key}${detail.observedAt}`),
+      ),
+    );
     // Skip reads older than strict summaries; caching them would preserve regressions without asking the host again.
-    const read = Cache.get(detailCache, key).pipe(
+    const read = current.pipe(
       Effect.tap((value) => {
         if (value.state === "merged") noteMerged(input);
         const summary = summaryFromDetail(value, lastGoodSummary.peek(key));
@@ -4494,6 +4514,10 @@ const make = Effect.gen(function* () {
       (provider) => provider.forgetChangeRequestReads?.(scope) ?? Effect.void,
       { discard: true },
     );
+  const noteWrite = (scope?: { readonly repository: string; readonly number: number }) =>
+    Effect.forEach(registry.loaded(), (provider) => provider.noteWrite?.(scope) ?? Effect.void, {
+      discard: true,
+    });
 
   const invalidateRefCache = (ref: PullRequestRef) => {
     const repoScope = repoRefScope(ref);
@@ -4621,6 +4645,7 @@ const make = Effect.gen(function* () {
     } else if (ref.host !== undefined) {
       addRepository(ref.host, ref.repository);
     }
+    yield* noteWrite({ repository: ref.repository, number: ref.number });
     yield* invalidateRefCache(ref);
     const epoch = bumpRefEpoch(ref);
     const invalidatedRepoRefScopes = new Set<string>();
@@ -4728,6 +4753,7 @@ const make = Effect.gen(function* () {
       { discard: true },
     );
     yield* forgetProviderReads();
+    yield* noteWrite();
     yield* readCache.invalidate(EVERY_READ_SCOPE);
     listingsEpoch = ++epochCounter;
     everyRefEpoch = listingsEpoch;
@@ -4754,6 +4780,7 @@ const make = Effect.gen(function* () {
     // change request reached through another repository, and no epoch may move until those
     // reads are gone, or a reader in between keeps the old one under the new epoch.
     yield* forgetProviderReads();
+    if (options?.pushed === true || options?.knownRepository !== undefined) yield* noteWrite();
     // The epochs below move only this project's repositories, and the pull request a turn
     // edited with the host's CLI can be in any other, also one this project has no remote for.
     yield* Cache.invalidateAll(detailCache);
@@ -5216,6 +5243,7 @@ const make = Effect.gen(function* () {
     ),
     notifyLinkedThreadsChanged,
     refreshAfterTurn,
+    hostCommandEnded: Effect.suspend(() => noteWrite()),
     detail: credentialCached(detail),
     checks: credentialCached((input) => Cache.get(checksCache, refCacheKey(input))),
     pollsChecks: (kind) =>
