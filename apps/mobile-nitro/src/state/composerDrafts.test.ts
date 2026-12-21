@@ -1,3 +1,4 @@
+import * as Effect from "effect/Effect";
 import {
   EnvironmentId,
   MessageId,
@@ -161,7 +162,11 @@ vi.mock("./threads.ts", () => ({
     threadRefsAtom: Atom.make([ref]),
     quietThreadShellAtom: () => shell,
   },
-  threadEnvironment: { snapshotAtom: () => Atom.make(null) },
+  threadEnvironment: {
+    snapshotAtom: () => Atom.make(null),
+    // The server holds the message, so the edit opens.
+    holdQueuedRunForEdit: { run: () => Effect.succeed(true) },
+  },
   environmentThreadDetails: {
     statusAtom: () => Atom.make("live"),
     quietThreadAtom: () => detail,
@@ -180,7 +185,7 @@ it("keeps a queued message's existing mention when the run starts during the edi
   const text = `Read ${formatComposerContextReference(record)}`;
   const target = { ...ref, threadId: ThreadId.make("queued-thread") };
   const threadKey = composerDraftKey(target);
-  beginQueuedRunEdit(target, {
+  await beginQueuedRunEdit(target, {
     runId,
     messageId: MessageId.make("message"),
     originalText: text,
