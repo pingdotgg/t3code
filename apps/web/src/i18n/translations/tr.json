@@ -6447,7 +6447,7 @@
   "a5f4d16e788288fe": "Aktarım istemcisi yüklenemedi.",
   "ec010ae84682fb57": "Aktarım istemcisi kurulumu son durum olmadan tamamlandı.",
   "c13f974f7fad12e5": "Kurulumdan sonra aktarım istemcisi hâlâ kullanılamıyor.",
-  "070330891adff2ed": [["message"], ":", ["detail"]],
+  "070330891adff2ed": [["message"], ": ", ["detail"]],
   "702ff6b513e4f343": "Aktarım farklı bir ortam için kimlik bilgileri döndürdü.",
   "5cf4c79bd08492bb": "Aktarım farklı bir uç nokta sağlayıcısı için kimlik bilgileri döndürdü.",
   "30a9390efc0600cb": "Ortama ulaşılamadı.",
@@ -12234,7 +12234,7 @@
       "i": 1,
       "v": "v"
     },
-    ":",
+    ": ",
     {
       "i": 2,
       "v": "v"
@@ -12420,7 +12420,7 @@
   "1f1e6490165e046e": "Tablo",
   "34c43b7f8aa5b66c": "Önceki satırlar",
   "3d3c54f5aafdcebf": "0 satır",
-  "5345d290bf65406b": [["start"], "–", ["end"], " /", ["total"]],
+  "5345d290bf65406b": [["start"], "–", ["end"], " / ", ["total"]],
   "b86e4d5a4bc96353": "Sonraki satırlar",
   "6211869de9f3fca2": "… sütun",
   "adaba1f556e715e1": "Arşiv öğeleri",
@@ -12892,7 +12892,7 @@
   "44f66a3d0b227aa6": "Atandı",
   "483ba9a20f8226cc": "Bu sorun yüklenemedi",
   "49e9fd60a80f16b4": ["Sorun durumu, ", ["state"]],
-  "03d3f7ee253e43a3": [["issue"], " sorununu", ["provider"], " üzerinde aç"],
+  "03d3f7ee253e43a3": [["issue"], " sorununu ", ["provider"], " üzerinde aç"],
   "a246ca71ed45239b": "Sorunu yenile",
   "920a5aff23fb3601": "Bu sorun yenilenemedi",
   "3ae8121f7b01bef0": "Sorun başlığı",
@@ -15585,7 +15585,7 @@
         "other": [["workflows"], " iş akışı"]
       }
     ],
-    " ve",
+    " ve ",
     [
       "checks",
       "plural",
@@ -17358,7 +17358,7 @@
     ["label"],
     " tarafından tutulan bağlantıları okuyamıyor olabilir."
   ],
-  "33eebd6e0005965c": [["label"], " tarafından tutulan bağlantılar yüklenemedi:", ["error"]],
+  "33eebd6e0005965c": [["label"], " tarafından tutulan bağlantılar yüklenemedi: ", ["error"]],
   "e0817800dcff657b": "Bağlı ortamlar yükleniyor…",
   "795a90347cecb382": "Süresi doldu. Yeni bir eşleştirme koduyla tekrar bağlayın.",
   "5b60debdda719afc": "Şu anda yanıt vermiyor.",
@@ -17980,7 +17980,7 @@
       }
     ]
   ],
-  "835d9da2ac7f5b02": [["filtered"], " /", ["total"]],
+  "835d9da2ac7f5b02": [["filtered"], " / ", ["total"]],
   "5446e5374cd0f737": "Açık kaynak lisanslarında ara",
   "e9eacd84866775f5": "Lisanslarda ara",
   "625344d95c2375c8": "Üçüncü taraf bildirimleri",
@@ -18322,7 +18322,7 @@
   "8e728d2eab98cf3d": "Kimlik doğrulamaya devam et",
   "a6f85db69fe94dc7": [
     "Bu örnek, bu derlemede bulunmayan",
-    "",
+    " ",
     {
       "c": {
         "i": 2,
@@ -19133,7 +19133,7 @@
   "3c99f6570374198e": "Varsayılan",
   "4a83e6aa0f812ca9": [
     ["summary"],
-    " ·",
+    " · ",
     [
       "count",
       "plural",
@@ -19774,7 +19774,7 @@
   "136571175c7b2f33": "Herhangi bir uygulamadan yakalanacak pencereyi seçin.",
   "b175cd9604759e53": "Uygulama değiştirmeden kullandığınız pencereyi yakalayın.",
   "095abb3f0fdaa0a3": "Yakalama başladığında çalınacak sesi seçin.",
-  "5d8d78631b06ce9e": ["Anlık görüntü sesi:", ["sound"]],
+  "5d8d78631b06ce9e": ["Anlık görüntü sesi: ", ["sound"]],
   "65b917d2bf3013e0": "Whoosh çal",
   "b016de90ff290505": "Tıklama çal",
   "ba7d1fb6196c7ebd": "Yakalanan pencerede hafif bir görsel işaret gösterin.",
@@ -20670,7 +20670,7 @@
   "aa7d39bce794d76c": "Bir öğe seçin · İptal için Esc",
   "4bc9bf76738fd405": [
     ["label"],
-    " ·",
+    " · ",
     [
       "count",
       "plural",
@@ -22403,7 +22403,7 @@
   "7c77c69eb7aa0d05": "Kullanımı görmek için bir ortam bağlayın.",
   "748868c96e771b99": "Limitleri görmek için bir ortam seçin.",
   "9f69134e21a5865e": "Kullanımı görmek için bir ortam seçin.",
-  "451292eabe8e5d5a": [["environment"], ":", ["error"]],
+  "451292eabe8e5d5a": [["environment"], ": ", ["error"]],
   "fb8d1b27c581abb5": [
     [
       "count",
@@ -23340,7 +23340,7 @@
     ["free"],
     " boş"
   ],
-  "0ac46648469c172c": [["used"], " /", ["total"], " kullanıldı (%", ["percent"], ")"],
+  "0ac46648469c172c": [["used"], " / ", ["total"], " kullanıldı (%", ["percent"], ")"],
   "dad537d19fd2b20d": [["total"], " içinde ", ["free"], " boş"],
   "5e392fe6184a9cfd": ["%", ["percent"], " kullanıldı"],
   "41301931ddd142c7": [["total"], " içinde ", ["used"], " kullanıldı, ", ["free"], " boş"],
@@ -23469,14 +23469,14 @@
       "i": 1,
       "v": "v"
     },
-    "",
+    " ",
     {
       "c": [
         {
           "i": 3,
           "v": "v"
         },
-        "",
+        " ",
         "üzerinden"
       ],
       "i": 2,
