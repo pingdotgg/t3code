@@ -1201,7 +1201,7 @@ function ProjectsSection({
               </Button>
             </div>
           </div>
-          <ScrollArea scrollFade className="mt-1 h-auto max-h-80">
+          <ScrollArea scrollFade chainVerticalScroll className="mt-1 h-auto max-h-80">
             <div className="space-y-0.5 pr-3">
               <ImportCandidateList
                 candidates={candidates}

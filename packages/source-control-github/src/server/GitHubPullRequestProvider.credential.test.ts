@@ -91,6 +91,7 @@ it.effect("keeps branch deletion on the credential that passed source repository
                   autoMergeAllowed: true,
                   viewerPermission: "READ",
                   pullRequest: {
+                    headRefOid: "abc123",
                     viewerCanUpdate: false,
                     viewerDidAuthor: false,
                     headRepository: { viewerPermission: "WRITE" },
