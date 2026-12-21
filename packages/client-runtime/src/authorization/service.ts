@@ -443,20 +443,24 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
         dpopProof: bootstrapProof,
         clientMetadata: presentation.metadata,
       }).pipe(
+        // A descriptor failure still wins, as when the read ran first, so the
+        // attempt keeps the same retry or blocked path.
         Effect.catch((error) =>
-          error._tag === "EnvironmentConnectApprovalPendingError"
-            ? readDescriptor().pipe(
-                Effect.flatMap((descriptor) =>
-                  Effect.fail(approvalPendingError(descriptor.label, thumbprint, error.traceId)),
-                ),
-              )
-            : Effect.fail(mapRemoteDpopEnvironmentError(error)),
+          readDescriptor().pipe(
+            Effect.flatMap((descriptor) =>
+              Effect.fail(
+                error._tag === "EnvironmentConnectApprovalPendingError"
+                  ? approvalPendingError(descriptor.label, thumbprint, error.traceId)
+                  : mapRemoteDpopEnvironmentError(error),
+              ),
+            ),
+          ),
         ),
         Effect.provideService(HttpClient.HttpClient, httpClient),
         Effect.withSpan("environment.authorization.accessToken.exchange"),
       );
-      const descriptor = yield* readDescriptor();
       const issuedAt = yield* Clock.currentTimeMillis;
+      const descriptor = yield* readDescriptor();
       const token = new TokenStore.RemoteDpopAccessToken({
         environmentId: descriptor.environmentId,
         accountId: identity.accountId,
