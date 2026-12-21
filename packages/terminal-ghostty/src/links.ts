@@ -1031,6 +1031,10 @@ function extractUnframedLinks(
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
     ? CHECKBASHISMS_FILE_PATTERN.exec(separatedLine)
     : null;
+  const terraformFile =
+    continues || !separatedLine.includes(" line ")
+      ? null
+      : TERRAFORM_FILE_PATTERN.exec(separatedLine);
   // A line cut off by the viewport does not show where its message ends.
   const dashScript = continues ? null : DASH_SCRIPT_NAME_PATTERN.exec(separatedLine);
   const groovyFile = continues ? null : GROOVY_FILE_PATTERN.exec(separatedLine);
@@ -1068,13 +1072,14 @@ function extractUnframedLinks(
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
+    (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
   // Any space in a tsc, bash, Icarus Verilog, codespell, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Raku, Perl, groovyc, dash, pdb or webpack path
-  // or a Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
+  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
+  // pdb or webpack path or a Go frame may instead separate a build prefix or other paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
@@ -1144,10 +1149,6 @@ function extractUnframedLinks(
       ? XSLTPROC_FILE_PATTERN.exec(separatedLine)
       : null;
   const codespellFile = CODESPELL_LOCATION_PATTERN.exec(separatedLine);
-  const terraformFile =
-    continues || !separatedLine.includes(" line ")
-      ? null
-      : TERRAFORM_FILE_PATTERN.exec(separatedLine);
   const chktexFile = separatedLine.includes(" line ")
     ? CHKTEX_FILE_PATTERN.exec(separatedLine)
     : null;
@@ -1193,7 +1194,7 @@ function extractUnframedLinks(
       ...(codespellFile ? [codespellFile] : []),
       ...(roffFile && roffFile !== spaced ? [roffFile] : []),
       ...(m4File && m4File !== spaced ? [m4File] : []),
-      ...(terraformFile ? [terraformFile] : []),
+      ...(terraformFile && terraformFile !== spaced ? [terraformFile] : []),
       ...(chktexFile ? [chktexFile] : []),
       ...(cpplintFile && cpplintFile !== spaced ? [cpplintFile] : []),
       ...(cSourceFile ? [cSourceFile] : []),
