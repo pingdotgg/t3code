@@ -6665,7 +6665,8 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
       const homePath = yield* fileSystem.makeTempDirectoryScoped();
-      let answer: Effect.Effect<void> = Effect.never;
+      const late = yield* Deferred.make<void>();
+      let answer: Effect.Effect<void> = Deferred.await(late);
       let gatewayEnabled = true;
       const h = yield* makeClaudeHarness({
         promptSuggestions: true,
@@ -6684,13 +6685,18 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
           },
         });
       // The first message of a new process does not wait for Claude's answer to the switch.
-      // Without one, the next turn switches again.
       yield* h.startTurn("Review this change.", agent);
       assertSwitchedTo("false");
       yield* h.finishTurn();
-      answer = Effect.void;
+      answer = Effect.never;
       yield* h.startTurn("Run the tests.");
       assertSwitchedTo("");
+      yield* h.finishTurn();
+      // The older answer comes now, the newer one never does. So the next turn switches again.
+      yield* Deferred.succeed(late, undefined);
+      answer = Effect.void;
+      yield* h.startTurn("Review it again.", agent);
+      assertSwitchedTo("false");
       yield* h.finishTurn();
       // An opt-out in Claude's own settings counts from the next message on.
       yield* fileSystem.writeFileString(
