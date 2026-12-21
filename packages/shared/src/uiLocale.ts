@@ -413,6 +413,9 @@ const zhCN: Readonly<Record<string, string>> = {
   "Run on your computer:": "在你的计算机上运行：",
   "Or download the desktop app": "或下载桌面应用",
   "Retry T3 Connect": "重试 T3 Connect",
+  "T3 Connect not signed in": "T3 Connect 未登录",
+  "T3 Connect failed to load": "T3 Connect 加载失败",
+  "Dismiss T3 Connect notice": "关闭 T3 Connect 提示",
   "The T3 Connect address answered with HTTP 200 but did not identify this environment.":
     "T3 Connect 地址返回了 HTTP 200，但响应未能确认是当前环境。",
   "Check that the tunnel points to this T3 Code server.": "请检查隧道是否指向当前 T3 Code 服务器。",

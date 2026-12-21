@@ -31,6 +31,7 @@ import {
   getThreadAutoSettlementSearchAvailability,
   isSettingsSearchScopeAvailable,
 } from "../components/settings/settingsSearch";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useUiTranslation } from "../hooks/useUiTranslation";
 import { cn } from "../lib/utils";
 
@@ -118,6 +119,8 @@ function SettingsContentLayout() {
   const pathname = useRenderedSettingsPathname();
   const { search, environment } = useSettingsScope();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  // Below sm (40rem) the modal fills the viewport with no backdrop area to click; keep a close button only there.
+  const isFullScreenModal = useMediaQuery("(width < 40rem)");
   const escapeClearRef = useRef<(() => boolean) | null>(null);
   const contentScopeKey =
     pathname === "/settings/diagnostics" ||
@@ -144,7 +147,7 @@ function SettingsContentLayout() {
         <SettingsSidebarNav
           pathname={navPathname}
           mobileOpen={mobileMenuOpen}
-          mobileHeaderAction={<AppRouteModalClose />}
+          mobileHeaderAction={isFullScreenModal ? <AppRouteModalClose /> : undefined}
           onMobileSectionSelect={() => setMobileMenuOpen(false)}
           escapeClearRef={escapeClearRef}
         />
@@ -152,7 +155,7 @@ function SettingsContentLayout() {
           {...contentArea}
           className={cn("flex min-h-0 min-w-0 flex-1 flex-col", mobileMenuOpen && "max-md:hidden")}
         >
-          <header className="flex shrink-0 items-start gap-3 border-b bg-sidebar/55 py-1.5 ps-5 pe-2">
+          <header className="flex shrink-0 items-start gap-3 border-b bg-sidebar/55 py-1.5 ps-5 pe-2 sm:pe-5">
             <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1.5">
               <div className="flex min-h-9 min-w-0 items-center gap-1.5">
                 <Button
@@ -169,9 +172,11 @@ function SettingsContentLayout() {
               </div>
               <SettingsScopeSentence pathname={pathname} className="max-w-full" />
             </div>
-            <div className="flex min-h-9 shrink-0 items-center">
-              <AppRouteModalClose />
-            </div>
+            {isFullScreenModal ? (
+              <div className="flex min-h-9 shrink-0 items-center">
+                <AppRouteModalClose />
+              </div>
+            ) : null}
           </header>
           <div key={contentScopeKey} className="min-h-0 flex flex-1 flex-col">
             <SettingsScopeBoundary pathname={pathname}>

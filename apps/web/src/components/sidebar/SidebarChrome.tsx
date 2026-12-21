@@ -32,9 +32,10 @@ import {
 } from "lucide-react";
 import { useGT } from "gt-react";
 import type { ComponentProps, ReactNode } from "react";
-import { memo, useEffect, useRef, useState } from "react";
+import { lazy, memo, Suspense, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 
+import { hasCloudPublicConfig } from "../../cloud/publicConfig";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { useHiddenNavigationEntries } from "../../hooks/useHiddenNavigationEntries";
 import { useAtomValue } from "@effect/atom-react";
@@ -83,6 +84,12 @@ import { PullRequestGlyph } from "~/components/pullRequest/pullRequestIcons";
 import { observeResize } from "~/lib/observeResize";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
+
+const T3ConnectMainSidebarNotice = lazy(() =>
+  import("../clerk/T3ConnectSidebarSignIn").then((module) => ({
+    default: module.T3ConnectMainSidebarNotice,
+  })),
+);
 
 export const SidebarChromeHeader = memo(function SidebarChromeHeader({
   isElectron,
@@ -693,6 +700,11 @@ export const SidebarChromeFooter = memo(function SidebarChromeFooter({
     <SidebarFooter className="@container">
       {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
       <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+        {hasCloudPublicConfig() ? (
+          <Suspense fallback={null}>
+            <T3ConnectMainSidebarNotice />
+          </Suspense>
+        ) : null}
         <SidebarProviderUpdatePill />
         <SidebarUpdateArchitectureWarning />
         <SidebarThreadUndoNotice inSidebar />
