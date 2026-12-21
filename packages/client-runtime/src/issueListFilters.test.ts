@@ -10,6 +10,12 @@ import {
   issueSearchQuery,
   unofferedIssueFilters,
 } from "./issueList.ts";
+import {
+  DEFAULT_PR_LIST_CONTROLS,
+  pullRequestViewMatches,
+  type PullRequestSavedView,
+} from "./pullRequestList.ts";
+import { savedViewSelection } from "./savedViews.ts";
 
 it("keeps the picks the listed scopes no longer offer", () => {
   const offered = { labels: [{ name: "bug" }], assignees: [{ login: "alice" }] };
@@ -91,4 +97,42 @@ it("lists each issues-capable project separately, keeping scratch and selected p
     [local, "scratch", "No project"],
   ]);
   expect(issueProjectChoiceKey(local, ProjectId.make("p1"))).toBe('["env-local","p1"]');
+});
+
+it("latches a matched saved view across filter edits and clears deleted selections", () => {
+  const view: PullRequestSavedView = {
+    id: "v1",
+    name: "Reviews",
+    environmentId: "env-1",
+    query: "bug",
+    controls: { ...DEFAULT_PR_LIST_CONTROLS, involvement: "reviewing" },
+  };
+  const fallback: PullRequestSavedView = {
+    ...view,
+    id: "v2",
+    name: "All open",
+    query: "",
+    controls: DEFAULT_PR_LIST_CONTROLS,
+  };
+  const initialScope = { environmentId: "env-1", query: "bug", controls: view.controls };
+  const editedScope = { ...initialScope, query: "bug fix" };
+  const match = (scope: typeof initialScope) => (item: PullRequestSavedView) =>
+    pullRequestViewMatches(item, scope);
+  const initial = savedViewSelection([view, fallback], null, match(initialScope));
+  expect(initial).toEqual({ view, modified: false, latchId: "v1" });
+  const edited = savedViewSelection([view, fallback], initial.latchId, match(editedScope));
+  expect(edited).toEqual({ view, modified: true, latchId: "v1" });
+  const reverted = savedViewSelection([view, fallback], edited.latchId, match(initialScope));
+  expect(reverted).toEqual({ view, modified: false, latchId: "v1" });
+  expect(savedViewSelection([fallback], "deleted", match(editedScope))).toEqual({
+    view: undefined,
+    modified: false,
+    latchId: null,
+  });
+  const fallbackScope = { environmentId: "env-1", query: "", controls: DEFAULT_PR_LIST_CONTROLS };
+  expect(savedViewSelection([fallback], "deleted", match(fallbackScope))).toEqual({
+    view: fallback,
+    modified: false,
+    latchId: "v2",
+  });
 });

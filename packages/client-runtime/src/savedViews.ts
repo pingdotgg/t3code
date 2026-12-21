@@ -26,3 +26,20 @@ export function savedViewNameError(
     ? resolve(msg("A view with this name already exists."))
     : null;
 }
+
+export function savedViewSelection<View extends { readonly id: string }>(
+  views: ReadonlyArray<View>,
+  selectedId: string | null,
+  matches: (view: View) => boolean,
+): {
+  readonly view: View | undefined;
+  readonly modified: boolean;
+  readonly latchId: string | null;
+} {
+  const selected = selectedId === null ? undefined : views.find((view) => view.id === selectedId);
+  if (selected !== undefined) {
+    return { view: selected, modified: !matches(selected), latchId: selected.id };
+  }
+  const matched = views.find(matches);
+  return { view: matched, modified: false, latchId: matched?.id ?? null };
+}
