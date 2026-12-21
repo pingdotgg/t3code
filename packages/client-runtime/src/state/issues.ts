@@ -64,22 +64,30 @@ export const issueListPersistence: QueryPersistence<IssueListResult> = {
 };
 
 /**
+ * These issues can hold notes that only the team may read, and not every server marks them. The
+ * sidebar and a hover read details too, so the device keeps the details of none of them.
+ */
+const TRACKERS_WITH_INTERNAL_NOTES: ReadonlySet<string> = new Set(["jira", "gitlab"]);
+
+/**
  * State, text, labels and people are written whole, so a write that starts from a saved copy undoes
  * newer changes. A comment only adds, and a tracker takes the same reaction twice, so both stay.
  */
 export const issueDetailPersistence: QueryPersistence<IssueDetail> = {
   load: savedDetail.load,
   save: (environmentId, key, value) =>
-    savedDetail.save(environmentId, key, {
-      ...value,
-      viewerPermissions: {
-        ...value.viewerPermissions,
-        setState: false,
-        edit: false,
-        labels: false,
-        assignees: false,
-      },
-    }),
+    TRACKERS_WITH_INTERNAL_NOTES.has(value.tracker)
+      ? Effect.void
+      : savedDetail.save(environmentId, key, {
+          ...value,
+          viewerPermissions: {
+            ...value.viewerPermissions,
+            setState: false,
+            edit: false,
+            labels: false,
+            assignees: false,
+          },
+        }),
 };
 
 type IssueCommentDraft = {

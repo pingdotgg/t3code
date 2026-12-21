@@ -230,6 +230,11 @@ describe("saved issues", () => {
           },
         }),
       );
+      // Their comments can be internal notes, and a read in the background saves as well.
+      for (const tracker of ["jira", "gitlab"].map((kind) => IssueTrackerKind.make(kind))) {
+        yield* issueDetailPersistence.save(environmentId, tracker, { ...issue, tracker });
+        expect(yield* issueDetailPersistence.load(environmentId, tracker)).toEqual(Option.none());
+      }
     }).pipe(
       Effect.provideService(EnvironmentQueryStore, {
         load: (_, key) => Effect.sync(() => Option.fromUndefinedOr(records.get(key))),
