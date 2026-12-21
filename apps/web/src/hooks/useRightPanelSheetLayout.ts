@@ -16,7 +16,7 @@ function subscribe(callback: () => void) {
   };
 }
 
-function getSnapshot() {
+export function readRightPanelSheetLayout() {
   if (document.fullscreenElement) return sheetLayoutBeforeFullscreen;
   sheetLayoutBeforeFullscreen = window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches;
   return sheetLayoutBeforeFullscreen;
@@ -27,5 +27,5 @@ function getServerSnapshot() {
 }
 
 export function useRightPanelSheetLayout(): boolean {
-  return useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot);
+  return useSyncExternalStore(subscribe, readRightPanelSheetLayout, getServerSnapshot);
 }
