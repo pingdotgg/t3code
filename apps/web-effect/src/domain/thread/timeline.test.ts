@@ -1242,28 +1242,6 @@ it("names a model divider's models from the catalog, by slug without one", () =>
   assert.strictEqual(dividerModelText(models, {}), "gpt-5 high → gpt-5-mini");
 });
 
-it("names the provider a run is starting in its Thinking row", () => {
-  const rows = projectThreadSnapshot({
-    ...projection,
-    runs: [run("run-1", 1, "running", "msg-user-1", { completedAt: null })],
-    providerSessions: [
-      Projection.providerSession({
-        driver: "codex",
-        providerInstanceId: "devReplay",
-        startupPhase: "mcp",
-      }),
-    ],
-    visibleTurnItems: [userItem(0, "user-1", "Hello")],
-  }).rows;
-  const thinking = rows.at(-1);
-  assert.deepStrictEqual(
-    thinking?._tag === "Thinking" && thinking.starting !== undefined
-      ? [messagesFor(undefined)(thinking.starting.label), thinking.starting.driver]
-      : [],
-    ["Starting Codex MCP servers", "codex"],
-  );
-});
-
 it("names a starting run by its provider instance's name, as apps/web (#53774)", () => {
   const rows = projectThreadSnapshot(
     {

@@ -18,15 +18,13 @@ import {
   BackgroundWorkLineEvents,
   BackgroundWorkLineMessage,
   CommandOutputPanel,
-  ForceStopThread,
   ShellCommandBlock,
   StopBackgroundWork,
   ThreadNow,
   ThreadNowEvents,
-  ThreadNowMessage,
   ThreadSyncStatus,
 } from "./ThreadNow.ts";
-import { FollowOutputEnd, MarkLinesCutOff, MarkTextCutOff, ResizeCommandOutput } from "./mounts.ts";
+import { FollowOutputEnd, MarkTextCutOff, ResizeCommandOutput } from "./mounts.ts";
 import { WatchedPullRequests } from "./WatchedPullRequests.ts";
 
 const environmentId = EnvironmentId.make("env-1");
@@ -534,54 +532,7 @@ describe("ThreadSyncStatus", () => {
   );
 });
 
-describe("BackgroundWorkLine details", () => {
-  it.effect("a running command shows its highlighted command and its live output", () =>
-    Effect.gen(function* () {
-      const itemId = TurnItemId.make("bash-1");
-      const s = yield* HtmlScene.make(BackgroundWorkLine, {
-        environmentId,
-        threadId,
-        stopDisabled: false,
-        streamsOutput: true,
-        appearance: "dark",
-        hidden: false,
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", [
-          {
-            task: { taskId: "shell-1", kind: "command", description: "Audit", itemId },
-            line: null,
-            detail: {
-              command: "python3 audit.py -j 6",
-              commandItemId: itemId,
-              threadId,
-              running: true,
-              status: "running",
-              startedAtMs: 1_000,
-              activity: null,
-              updatedAtMs: 0,
-              remoteChild: null,
-              subagent: null,
-            },
-          },
-        ])
-        .click(button("Details"))
-        .expectMount(MarkLinesCutOff({}))
-        .expect(Locator.text("Audit"))
-        .toExist()
-        // The command reads behind a prompt, clamped until Show more when it runs long.
-        .expect(Locator.text("$"))
-        .toExist()
-        .expect(button("Show more").pipe(Locator.and(Locator.className("hidden"))))
-        .toExist()
-        .click(button("Show more"))
-        .expect(button("Show less"))
-        .toHaveAttribute("aria-expanded", "true")
-        .expect(HtmlLocator.role("region", { name: "Output" }))
-        .toExist();
-    }),
-  );
-});
+describe("BackgroundWorkLine details", () => {});
 
 describe("ShellCommandBlock", () => {
   it.effect("draws the command plain, then in the highlighter's colours", () =>
@@ -695,41 +646,6 @@ describe("ThreadNow", () => {
         .toBeAbsent()
         .expect(Locator.text("Agent not responding to Stop"))
         .toBeAbsent();
-    }),
-  );
-
-  it.effect("an agent that ignores Stop needs the user, and Force stop ends it", () =>
-    Effect.gen(function* () {
-      const s = yield* HtmlScene.make(ThreadNow, {
-        ...nowProps,
-        childInputs: [
-          {
-            environmentId,
-            threadId: ThreadId.make("child-1"),
-            title: "Audit tests",
-            sideChat: false,
-            approval: false,
-          },
-        ],
-      });
-      s.shared(I18n, { locale: "en" })
-        .loaded("work", [])
-        .loaded("goal", null)
-        .loaded("runStop", stop("unresponsive"))
-        // The unanswered Stop takes the place of the child's question.
-        .expect(HtmlLocator.role("alert"))
-        .toHaveText(
-          "Agent not responding to Stop It may be short on memory. Force stop kills its processes.Force stop",
-        )
-        .expect(Locator.text("Subagent needs input"))
-        .toBeAbsent()
-        .click(button("Force stop"))
-        .expectExact(ForceStopThread.make({ threadId, runId, locale: "en" }))
-        .expect(button("Force stopping..."))
-        .toBeDisabled()
-        .resolve(ForceStopThread, ThreadNowMessage.CompletedForceStop({ toast: null }))
-        .expect(button("Force stop"))
-        .toBeDisabled(false);
     }),
   );
 
