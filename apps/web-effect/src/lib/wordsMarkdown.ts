@@ -625,6 +625,36 @@ const parseChatThreadLinkHref = (href: string, serverOrigin?: string | undefined
     ...(serverOrigin === undefined ? [] : [serverOrigin]),
   ]);
 
+function isInlineImage(node: Node): boolean {
+  if (!(node instanceof Element)) return false;
+  if (node.tagName === "IMG") return true;
+  if (node.tagName !== "A") return false;
+  const children = [...node.childNodes].filter(
+    (child) => !(child instanceof Text) || child.data.trim() !== "",
+  );
+  const child = children[0];
+  return children.length === 1 && child instanceof Element && child.tagName === "IMG";
+}
+
+// Labels of neighbouring badge images get a space; an empty image neither adds nor breaks one.
+function inlineChildrenText(children: ReadonlyArray<Node>): string {
+  let text = "";
+  let afterLabeledImage = false;
+  for (const child of children) {
+    const value = renderedText(child);
+    if (child instanceof Element && BLOCK_CHILDREN.has(child.tagName)) {
+      text += ` ${value} `;
+      afterLabeledImage = false;
+      continue;
+    }
+    const image = isInlineImage(child);
+    if (image && value === "") continue;
+    text += image && afterLabeledImage ? ` ${value}` : value;
+    afterLabeledImage = image;
+  }
+  return text;
+}
+
 function renderedText(node: Node): string {
   if (node instanceof Text) return node.data;
   if (!(node instanceof Element)) {
@@ -632,19 +662,17 @@ function renderedText(node: Node): string {
   }
   if (node.tagName === "BR") return " ";
   if (node.tagName === "IMG") return node.getAttribute("alt") ?? "";
+  // A task list's checkbox reads as copied text does.
+  if (node instanceof HTMLInputElement && node.type === "checkbox") {
+    return node.hasAttribute("checked") ? "[x]" : "[ ]";
+  }
   // Footnote markers and the footnote list are not part of the message's prose.
   if (node.hasAttribute("data-footnotes") || node.hasAttribute("data-footnote-ref")) return "";
   if (node instanceof HTMLElement && node.hasAttribute("data-codex-artifact-template")) {
     return artifactTemplateBlockText(node, mSource);
   }
   const text = INLINE_PARENTS.has(node.tagName)
-    ? [...node.childNodes]
-        .map((child) =>
-          child instanceof Element && BLOCK_CHILDREN.has(child.tagName)
-            ? ` ${renderedText(child)} `
-            : renderedText(child),
-        )
-        .join("")
+    ? inlineChildrenText([...node.childNodes])
     : [...node.childNodes].map(renderedText).join(" ");
   // Like copied text: 10<sup>6</sup> is not 106.
   if ([...node.childNodes].every((child) => child instanceof Text)) {

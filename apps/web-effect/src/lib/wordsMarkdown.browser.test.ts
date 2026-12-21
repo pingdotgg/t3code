@@ -207,6 +207,22 @@ it("keeps raised and lowered numbers apart from the digits before them, as apps/
   ).toBe("Capacity is 10⁶ rows of H₂O, decay 10⁻³");
 });
 
+it("keeps task list markers, as copied text does, as apps/web's minimap (#61115)", () => {
+  expect(markdownPlainText("- [x] Ship it\n- [ ] Tell people", true)).toBe(
+    "[x] Ship it [ ] Tell people",
+  );
+  expect(markdownPlainText("- [x] Tests\n\n- [ ] Docs", false)).toBe("[x] Tests [ ] Docs");
+});
+
+it("keeps adjacent badge labels apart, linked or not, as apps/web's minimap (#61233)", () => {
+  expect(
+    markdownPlainText(
+      "[![build](https://x/b.svg)](https://x/ci)[![coverage](https://x/c.svg)](https://x/cov)![](https://x/e.svg)![license](https://x/l.svg)",
+      false,
+    ),
+  ).toBe("build coverage license");
+});
+
 it.live(
   "treats a thread link on the app's own origin as a thread, not a web page, as apps/web (#53431)",
   () =>
