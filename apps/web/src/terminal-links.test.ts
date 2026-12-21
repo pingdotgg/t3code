@@ -101,6 +101,10 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(`see ${quote}${atText}${quote}.`)).toEqual([
       { kind: "path", text: atText, start: 5, end: 5 + atText.length },
     ]);
+    const copy = "C++/main.cpp copy.cpp";
+    expect(extractTerminalLinks(`${quote}${copy}${quote}`)).toEqual([
+      { kind: "path", text: copy, start: 1, end: 1 + copy.length },
+    ]);
   });
 
   it.each([
@@ -277,10 +281,28 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    ['  on my dir/main.tf line 3, in resource "foo" "bar":', "my dir/main.tf", ["dir/main.tf:3"]],
+    ["on error in src/foo.ts line 3:", "error in src/foo.ts", ["src/foo.ts:3"]],
+  ])(
+    "opens the spaced file of the Terraform error %j, with its bare paths as fallbacks",
+    (line, path, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((match) => match.text),
+        ]),
+      ).toEqual([[`${path}:3`, line.indexOf(path), inner]]);
+    },
+  );
+
+  it.each([
     ["Makefile:2: *** missing separator.  Stop.", "Makefile:2"],
     ["GNUmakefile:14: *** recipe commences before first target.  Stop.", "GNUmakefile:14"],
     ["rules.mk:7: *** unterminated variable reference.  Stop.", "rules.mk:7"],
-  ])("opens the makefile of the GNU Make error %j at its line", (line, text) => {
+    ["Makefile:5: warning: overriding recipe for target 'all'", "Makefile:5"],
+    ["rules.mk:2: warning: ignoring old recipe for target 'build'", "rules.mk:2"],
+  ])("opens the makefile of the GNU Make diagnostic %j at its line", (line, text) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start: 0, end: text.length },
     ]);
@@ -380,6 +402,7 @@ describe("extractTerminalLinks", () => {
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
     ["  in sub at at t.raku line 1", "t.raku", "t.raku:1"],
+    ["  in block <unit> at Foo.rakumod line 2", "Foo.rakumod", "Foo.rakumod:2"],
   ])("opens the script of the Raku stack frame %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
@@ -390,6 +413,8 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  in block <unit> at my dir/t.raku line 2", "my dir/t.raku"],
     ["  in sub f at /home/dev/my app/t.raku line 1", "/home/dev/my app/t.raku"],
+    ["  in sub f at my dir/Foo.rakumod line 1", "my dir/Foo.rakumod"],
+    ["  in block <unit> at my dir/01-basic.rakutest line 5", "my dir/01-basic.rakutest"],
   ])("opens the spaced script of the Raku stack frame %j at its line", (line, path) => {
     const start = line.indexOf(path);
     const row = line.slice(-1);
@@ -684,6 +709,38 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [" ❯ tests/my dir/a.test.ts:3:13", "tests/my dir/a.test.ts:3:13", 3],
+    [" ❯ helper tests/my dir/util.ts:2:9", "tests/my dir/util.ts:2:9", 10],
+  ])("opens the spaced file of the Vitest error frame %j at its position", (line, text, start) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start, end: start + text.length }]);
+    expect(resolveTerminalLinkTarget(text, "/w")).toBe(`/w/${text}`);
+  });
+
+  it.each([
+    [
+      "my dir/t.rb:1:1: C: [Correctable] Style/FrozenStringLiteralComment: Missing frozen string literal comment.",
+      "my dir/t.rb:1:1",
+    ],
+    [
+      "my dir/t.rb:2:3: W: Lint/UselessAssignment: Useless assignment to variable - x.",
+      "my dir/t.rb:2:3",
+    ],
+    [
+      "/tmp/my dir/t.rb:3:8: C: [Correctable] Style/StringLiterals: Prefer single-quoted strings when you don't need string interpolation or special symbols.",
+      "/tmp/my dir/t.rb:3:8",
+    ],
+  ])("opens the spaced file of the RuboCop offense %j at its position", (line, text) => {
+    const [link] = extractTerminalLinks(line);
+    expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
+      text,
+      start: 0,
+      end: text.length,
+    });
+  });
+
+  it.each([
     [
       "my dir/Dockerfile:1 DL3006 warning: Always tag the version of an image explicitly",
       "my dir/Dockerfile:1",
@@ -711,6 +768,25 @@ describe("extractTerminalLinks", () => {
       ).toEqual([[text, 0, inner]]);
     },
   );
+
+  it.each([
+    ["TestA#test_eq [t_test.rb:4]:", "t_test.rb:4", []],
+    ["TestA#test_eq [my dir/t_test.rb:4]:", "my dir/t_test.rb:4", ["dir/t_test.rb:4"]],
+    [
+      "TestA#test_eq [/tmp/my dir/t_test.rb:4]:",
+      "/tmp/my dir/t_test.rb:4",
+      ["/tmp/my", "dir/t_test.rb:4"],
+    ],
+    ["A#test_0001_adds one [my dir/a_test.rb:6]:", "my dir/a_test.rb:6", ["dir/a_test.rb:6"]],
+  ])("opens the Ruby test of the minitest failure %j at its line", (line, text, inner) => {
+    expect(
+      extractTerminalLinks(line).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, line.indexOf(text), inner]]);
+  });
 
   it("links nothing for hadolint's standard input", () => {
     expect(extractTerminalLinks("-:2 DL3008 warning: Pin versions in apt get install.")).toEqual(
@@ -835,6 +911,21 @@ describe("extractTerminalLinks", () => {
       extractTerminalLinks(line)
         .filter((match) => match.start === 0)
         .map(({ text, start, end }) => ({ text, start, end })),
+    ).toEqual([{ text, start: 0, end: text.length }]);
+  });
+
+  it.each([
+    [
+      "/tmp/my dir/t.swift:1:5: error: Identifier Name Violation: Variable name 'x' should be between 3 and 40 characters long (identifier_name)",
+      "/tmp/my dir/t.swift:1:5",
+    ],
+    [
+      "/tmp/my dir/t.swift:1:11: warning: Trailing Semicolon Violation: Lines should not have trailing semicolons (trailing_semicolon)",
+      "/tmp/my dir/t.swift:1:11",
+    ],
+  ])("opens the spaced file of the SwiftLint violation %j at its position", (line, text) => {
+    expect(
+      extractTerminalLinks(line).map(({ text, start, end }) => ({ text, start, end })),
     ).toEqual([{ text, start: 0, end: text.length }]);
   });
 
@@ -997,6 +1088,19 @@ describe("extractTerminalLinks", () => {
   );
 
   it.each([
+    ["./spec/my dir/a_spec.rb:2", ["./spec/my", "dir/a_spec.rb:2"]],
+    ["/tmp/spec/my dir/a_spec.rb:2", ["/tmp/spec/my", "dir/a_spec.rb:2"]],
+  ])("opens the spaced spec of the RSpec rerun line for %j at its line", (text, inner) => {
+    expect(
+      extractTerminalLinks(`rspec ${text} # A eq`).map((link) => [
+        link.text,
+        link.start,
+        (link.inner ?? []).map((path) => path.text),
+      ]),
+    ).toEqual([[text, 6, inner]]);
+  });
+
+  it.each([
     ["possible bashism in build.sh line 3 (exponentiation is not POSIX):", "build.sh"],
     ["possible bashism in postinst line 3 (exponentiation is not POSIX):", "postinst"],
   ])("opens the script of the checkbashisms warning %j at its line", (line, path) => {
@@ -1103,6 +1207,12 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     ["error: parse error near line 3 of file /home/dev/a.m", "/home/dev/a.m", "3"],
+    ["error: parse error near line 3 of file /my dir/a.m", "/my dir/a.m", "3"],
+    [
+      String.raw`error: parse error near line 3 of file C:\my dir\a.m`,
+      String.raw`C:\my dir\a.m`,
+      "3",
+    ],
     ["I was expecting a `,' or a `}'---line 3 of file refs.bib", "refs.bib", "3"],
     ["--line 5 of file bib/refs.bib", "bib/refs.bib", "5"],
   ])("opens the file of the Octave or BibTeX error %j at its line", (line, path, row) => {
@@ -1287,6 +1397,30 @@ describe("extractTerminalLinks", () => {
   });
 
   it.each([
+    [
+      "thread 'tests::eq' (13029533) panicked at my crate/src/lib.rs:6:9:",
+      "my crate/src/lib.rs:6:9",
+      ["crate/src/lib.rs:6:9"],
+    ],
+    [
+      "thread 'main' panicked at /tmp/my crate/src/main.rs:2:5:",
+      "/tmp/my crate/src/main.rs:2:5",
+      ["/tmp/my", "crate/src/main.rs:2:5"],
+    ],
+  ])(
+    "opens the spaced Rust source of the panic %j, with its bare paths as fallbacks",
+    (line, text, inner) => {
+      expect(
+        extractTerminalLinks(line).map((link) => [
+          link.text,
+          link.start,
+          (link.inner ?? []).map((path) => path.text),
+        ]),
+      ).toEqual([[text, line.indexOf(text), inner]]);
+    },
+  );
+
+  it.each([
     ["Main.hx:3: characters 5-8 : Unknown identifier : foo", "Main.hx:3"],
     ["Main.hx:5: hello", "Main.hx:5"],
   ])("opens the Haxe file in %j at its line", (line, text) => {
@@ -1416,6 +1550,7 @@ describe("extractTerminalLinks", () => {
 
   it.each([
     "Makefile:2: warning: overriding recipe",
+    "Makefile:2: warning: overriding recipe for target 'all",
     "see Makefile:2: *** missing separator",
     "make[1]: *** [Makefile:2: all] Error 1",
   ])("leaves the makefile in %j unlinked", (line) => {
@@ -1468,6 +1603,7 @@ describe("extractTerminalLinks", () => {
       [["Bad config, config/app.yaml:12 and src/a.ts", ["config/app.yaml:12", "src/a.ts"]]],
     ],
     ['sh -c "cd app && ./run.sh"', [["cd app && ./run.sh", ["./run.sh"]]]],
+    ['sh -c "$ cat src/a.ts"', [["$ cat src/a.ts", ["src/a.ts"]]]],
     [
       'echo "Bad config, a/b redis://host/0 src/a.ts"',
       [
@@ -2252,6 +2388,103 @@ describe("extractTerminalLinks", () => {
     [`end of a wrapped string" then "src/my file.ts"`, ["src/my file.ts"]],
   ])("pairs only the quotes that enclose a path in %s", (line, texts) => {
     expect(extractTerminalLinks(line).map((match) => match.text)).toEqual(texts);
+  });
+  it("links spaced ShellCheck finding file paths under a folder at their line", () => {
+    const line = "In my dir/build.sh line 3:";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/build.sh:3",
+      start: 3,
+      end: 18,
+      inner: [{ kind: "path", text: "dir/build.sh:3", start: 6, end: 18 }],
+    });
+    expect(extractTerminalLinks("In file src/a.sh line 3:")[0]?.inner).toEqual([
+      { kind: "path", text: "src/a.sh:3", start: 8, end: 16 },
+    ]);
+  });
+  it("links spaced CMake error file paths at their line", () => {
+    const line = "CMake Error at my dir/CMakeLists.txt:3 (project):";
+    expect(extractTerminalLinks(line)).toEqual([
+      { kind: "path", text: "my dir/CMakeLists.txt:3", start: 15, end: 38 },
+    ]);
+  });
+  it("links spaced ksh bracketed script locations", () => {
+    const line = "./my dir/deploy.ksh[4]: foo: not found";
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: "./my dir/deploy.ksh[4]",
+        start: 0,
+        end: 22,
+        fallback: { text: "./my dir/deploy.ksh:4", end: 22 },
+        inner: [
+          { kind: "path", text: "./my", start: 0, end: 4 },
+          {
+            kind: "path",
+            text: "dir/deploy.ksh[4]",
+            start: 5,
+            end: 22,
+            fallback: { text: "dir/deploy.ksh:4", end: 22 },
+          },
+        ],
+      },
+    ]);
+  });
+  it("keeps inner fallback for prefixed ksh lines and preserves escaped spaces", () => {
+    expect(extractTerminalLinks("INFO ./scripts/deploy.ksh[4]: foo")[0]?.inner).toEqual([
+      {
+        kind: "path",
+        text: "./scripts/deploy.ksh[4]",
+        start: 5,
+        end: 28,
+        fallback: { text: "./scripts/deploy.ksh:4", end: 28 },
+      },
+    ]);
+    expect(extractTerminalLinks("./my dir/deploy.ksh[4]: a\\ b")[0]?.text).toBe(
+      "./my dir/deploy.ksh[4]",
+    );
+    expect(extractTerminalLinks("./my\\ dir/deploy.ksh[4]: foo")).toEqual([
+      {
+        kind: "path",
+        text: "./my dir/deploy.ksh[4]",
+        start: 0,
+        end: 23,
+        fallback: { text: "./my dir/deploy.ksh:4", end: 23 },
+      },
+    ]);
+  });
+  it("links spaced JSHint error file paths under a folder at their line", () => {
+    const line = "my dir/a.js: line 3, col 5, Missing semicolon.";
+    expect(extractTerminalLinks(line)).toEqual([
+      {
+        kind: "path",
+        text: "my dir/a.js:3",
+        start: 0,
+        end: 11,
+        inner: [{ kind: "path", text: "dir/a.js:3", start: 3, end: 11 }],
+      },
+    ]);
+  });
+  it("keeps the bare path inner fallback for prefixed JSHint-like lines", () => {
+    const line = "worker - src/a.js: line 3, col 5, Missing semicolon.";
+    expect(extractTerminalLinks(line)[0]?.inner).toEqual([
+      { kind: "path", text: "src/a.js:3", start: 9, end: 17 },
+    ]);
+  });
+  it("links spaced Prettier syntax error paths with line and column", () => {
+    const line = "[error] my dir/bad.js: SyntaxError: Unexpected token (2:11)";
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: "my dir/bad.js:2:11",
+      start: 8,
+      end: 21,
+      inner: [{ kind: "path", text: "dir/bad.js", start: 11, end: 21 }],
+    });
+    expect(
+      extractTerminalLinks(
+        "[error] Failed to compile src/bad.js: SyntaxError: Unexpected token (2:11)",
+      )[0]?.inner,
+    ).toEqual([{ kind: "path", text: "src/bad.js", start: 26, end: 36 }]);
   });
 });
 

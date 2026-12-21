@@ -45,6 +45,7 @@ import {
   OrchestratorProjectionError,
   OrchestratorProviderSelectionBusyError,
   OrchestratorQueuedMessageChangedError,
+  OrchestratorThreadMovedError,
 } from "../../orchestration-v2/Orchestrator.ts";
 import * as ProviderAdapterRegistry from "../../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadManagement from "../../orchestration-v2/ThreadManagementService.ts";
@@ -277,6 +278,18 @@ it("bounds public command rejections and redacts internal dispatch causes", () =
     code: "queued_message_changed",
     message: changed.message,
   });
+  for (const state of ["departed", "departing"] as const) {
+    const moved = new OrchestratorThreadMovedError({
+      commandId: command.commandId,
+      threadId,
+      label: "MacBook Pro",
+      state,
+    });
+    expect(dispatchFailure(moved)).toMatchObject({
+      code: "thread_not_sendable",
+      message: moved.message,
+    });
+  }
   for (const cause of [
     undefined,
     "",

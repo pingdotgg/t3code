@@ -124,6 +124,17 @@ describe("wordsHast", () => {
     expect(wordsHtml(markdown)).toBe(html);
   });
 
+  it("keeps IPv6 host brackets in Markdown links and autolinks without decoding the path or query", () => {
+    expect(wordsHtml("[Preview](http://[::1]:5173/)")).toContain('href="http://[::1]:5173/"');
+    expect(wordsHtml("<https://[2001:db8::1]/a[b]?q=%5Bx%5D>")).toContain(
+      'href="https://[2001:db8::1]/a%5Bb%5D?q=%5Bx%5D"',
+    );
+    expect(wordsHtml("[other](https://[::1]@example.test/)")).toContain(
+      'href="https://%5B::1%5D@example.test/"',
+    );
+    expect(wordsHtml("[invalid](http://[dead:beef]/)")).toContain('href="http://%5Bdead:beef%5D/"');
+  });
+
   it("keeps an escaped warning marker literal and ordinary warnings tagged", () => {
     expect(wordsHtml("> \\[!WARNING\\]\n> Body text.")).toBe(
       '<blockquote dir="ltr">\n<p>[!WARNING]\nBody text.</p>\n</blockquote>',
@@ -499,6 +510,18 @@ describe("wordsHast", () => {
     expect(html).not.toContain("<svg ");
     expect(html).toContain("[Endpoint MFE] text, (foo bar)");
     expect(wordsHtml("$x^2$", { math: true, extensions: { changeRequest } })).toContain("<svg ");
+  });
+
+  it("resolves an issue's GitLab uploads on its project and still typesets its math", () => {
+    const upload = `/uploads/${"0".repeat(32)}/shot.png`;
+    const html = wordsHtml(`![shot](${upload}) \\(x^2\\)`, {
+      math: true,
+      extensions: {
+        mediaPage: { provider: "gitlab", url: "https://gitlab.example.com/group/app/-/issues/3" },
+      },
+    });
+    expect(html).toContain(`src="https://gitlab.example.com/group/app${upload}"`);
+    expect(html).toContain("<svg ");
   });
 
   it.each([
