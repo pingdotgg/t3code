@@ -4,6 +4,7 @@ import { PencilIcon, XIcon } from "lucide-react";
 import { useRef, useState } from "react";
 import { flushSync } from "react-dom";
 
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { resolveHour12 } from "../../timestampFormat";
 import { useFormattingLocale } from "../../i18n/I18nProvider";
@@ -71,6 +72,12 @@ export function UsageCustomWindow({
   const [editing, setEditing] = useState<Endpoint>("start");
   const [month, setMonth] = useState(() => new Date());
   const [now, setNow] = useState(() => new Date());
+  const minute = useNowMinute();
+  const [seenMinute, setSeenMinute] = useState(minute);
+  if (minute !== seenMinute) {
+    setSeenMinute(minute);
+    setNow(() => new Date());
+  }
   const initialFocus = useRef<HTMLButtonElement>(null);
   const startTimeRef = useRef<HTMLInputElement>(null);
   const endTimeRef = useRef<HTMLInputElement>(null);
@@ -163,6 +170,9 @@ export function UsageCustomWindow({
             bounds={bounds}
             recent={usableRecent}
             onSelect={(entry) => {
+              const selectNow = new Date();
+              setNow(selectNow);
+              if (customUsageBoundsError(entry, selectNow.getTime())) return;
               onSave(entry);
               setOpen(false);
             }}
