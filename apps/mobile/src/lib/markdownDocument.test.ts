@@ -89,6 +89,14 @@ describe("ruby annotations", () => {
   });
 });
 
+describe("superscripts and subscripts", () => {
+  it("keep raised and lowered numbers apart from their neighbours", () => {
+    expect(render("Cache holds 10<sup>6</sup> entries and the formula is H<sub>2</sub>O.")).toBe(
+      "Cache holds 10⁶ entries and the formula is H₂O.",
+    );
+  });
+});
+
 describe("ruby annotations inside emphasis", () => {
   it.each([
     ["**<ruby>茶<rt>ちゃ</rt></ruby>**を", "**茶 (ちゃ)​**を"],
