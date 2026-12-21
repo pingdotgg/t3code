@@ -2,7 +2,10 @@ import { assert, describe, it } from "@effect/vitest";
 import * as Digest from "effect/crypto/Digest";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as TanStackSourceApi from "./TanStackSourceApi.ts";
 import * as Credentials from "./TanStackSourceCredentials.ts";
@@ -94,17 +97,15 @@ const api = TanStackSourceApi.TanStackSourceApi.of({
   response: () => Effect.die("unexpected response read"),
 });
 
+const credentials = Credentials.TanStackSourceCredentials.of({
+  get: (host) => Effect.succeed({ host, token: Redacted.make("token"), source: "src" as const }),
+  invalidate: () => Effect.void,
+});
+
 const provider = TanStackSourcePullRequestProvider.make.pipe(
   Effect.provide(Digest.layerWebCrypto),
   Effect.provideService(TanStackSourceApi.TanStackSourceApi, api),
-  Effect.provideService(
-    Credentials.TanStackSourceCredentials,
-    Credentials.TanStackSourceCredentials.of({
-      get: (host) =>
-        Effect.succeed({ host, token: Redacted.make("token"), source: "src" as const }),
-      invalidate: () => Effect.void,
-    }),
-  ),
+  Effect.provideService(Credentials.TanStackSourceCredentials, credentials),
   Effect.provideService(
     HttpClient.HttpClient,
     HttpClient.make(() => Effect.die("unexpected http request")),
@@ -112,6 +113,29 @@ const provider = TanStackSourcePullRequestProvider.make.pipe(
 );
 
 describe("TanStackSourcePullRequestProvider.getChangeRequest", () => {
+  it.effect.each([
+    ["Thu, 01 Jan 1970 00:02:01 GMT", 121_000],
+    ["0", 1_000],
+  ] as const)("reports the retry time for a 429 with Retry-After %s", ([retryAfter, expected]) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(1_000);
+      const response = new Response(null, { status: 429, headers: { "Retry-After": retryAfter } });
+      const http = HttpClient.make((request) =>
+        Effect.succeed(HttpClientResponse.fromWeb(request, response)),
+      );
+      const client = yield* TanStackSourcePullRequestProvider.make.pipe(
+        Effect.provide(Layer.merge(TanStackSourceApi.layer, Digest.layerWebCrypto)),
+        Effect.provideService(Credentials.TanStackSourceCredentials, credentials),
+        Effect.provideService(HttpClient.HttpClient, http),
+      );
+      const error = yield* Effect.flip(
+        client.getChangeRequest({ host: HOST, repository: "acme/web", number: 42, cwd: "/repo" }),
+      );
+      assert.strictEqual(error.reason, "rate-limited");
+      assert.strictEqual(error.retryAt, expected);
+    }),
+  );
+
   // A client without this host's definition percent-encodes the owner's `@`; stored links
   // keep the web's own spelling, and older ones name the companion that holds the branch.
   it.effect.each(["acme/web", "acme/web.private"])(

@@ -1,3 +1,4 @@
+import { retryAtFromHeader } from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -134,8 +135,9 @@ const redirectTarget = (
 };
 
 const retryAtFrom = (headers: Readonly<Record<string, string>>, now: number) => {
-  const seconds = Number(headers["retry-after"]);
-  return Number.isFinite(seconds) && seconds >= 0 ? now + seconds * 1_000 : undefined;
+  const value = headers["retry-after"]?.trim();
+  // PR sync applies failed-read backoff when the retry time is missing, even for an explicit zero.
+  return value && /^0+$/u.test(value) ? now : retryAtFromHeader(value, now);
 };
 
 /** @public */
