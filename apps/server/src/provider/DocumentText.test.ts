@@ -230,7 +230,7 @@ describe("DocumentText", () => {
     }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("keeps ODT form check, radio, list, combo, and text fields in attachment text", () =>
+  it.effect("keeps ODT form control values in attachment text", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const path = NodePath.join(config.attachmentsDir, "form.odt");
