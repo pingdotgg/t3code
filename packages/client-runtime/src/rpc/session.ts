@@ -11,6 +11,7 @@ import {
   type ServerConfigStreamEvent,
   type ServerProvider,
   type UsageLimitSourceSnapshot,
+  WsRpcGroup,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -43,6 +44,7 @@ import * as Stream from "effect/Stream";
 import type * as Rpc from "effect/rpc/Rpc";
 import * as RpcClient from "effect/rpc/RpcClient";
 import * as RpcClientError from "effect/rpc/RpcClientError";
+import * as RpcSchema from "effect/rpc/RpcSchema";
 import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 
@@ -296,6 +298,28 @@ function withIdleOnlyClientPings(
   });
 }
 
+const querySessions = new WeakMap<RpcSession, number>();
+let nextQuerySession = 0;
+
+/** A live route change keeps settled reads, but streams still follow the physical session. */
+export function querySessionId(session: RpcSession): number {
+  const existing = querySessions.get(session);
+  if (existing !== undefined) return existing;
+  const id = ++nextQuerySession;
+  querySessions.set(session, id);
+  return id;
+}
+
+export function continueQueries(previous: RpcSession, next: RpcSession) {
+  querySessions.set(next, querySessionId(previous));
+}
+
+const streamingMethods: ReadonlySet<string> = new Set(
+  [...WsRpcGroup.requests.values()]
+    .filter((rpc) => RpcSchema.isStreamSchema(rpc.successSchema))
+    .map((rpc) => rpc._tag),
+);
+
 export interface RpcSession {
   readonly client: WsRpcProtocolClient;
   readonly initialConfig: Effect.Effect<ServerConfig, ConnectionAttemptError>;
@@ -310,6 +334,8 @@ export interface RpcSession {
   readonly awaitingReply: Effect.Effect<boolean>;
   /** Wakes the supervisor on the first request after a frame, including one already sent. */
   readonly awaitRequest?: Effect.Effect<void>;
+  /** Unlike the liveness latch, unrelated inbound frames do not complete a request. */
+  readonly awaitIdle?: Effect.Effect<void>;
   readonly closed: Effect.Effect<never, ConnectionAttemptError>;
 }
 
@@ -585,6 +611,13 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
     // from this session's one socket.
     let inboundFrames = 0;
     const awaitingReply = yield* Latch.make();
+    const idle = yield* Latch.make(true);
+    const requests = new Set<string>();
+    const finishRequest = (id: string) => {
+      if (requests.delete(id) && requests.size === 0) idle.openUnsafe();
+      byteWindowedRequests.delete(id);
+      ackedChunksByRequest.delete(id);
+    };
     const countingWebSocketConstructor: typeof webSocketConstructor = (url, options) => {
       const socket = webSocketConstructor(url, options);
       socket.addEventListener("message", () => {
@@ -643,9 +676,10 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
                   }
                 } else if (message._tag === "Exit") {
                   const id = String(message.requestId);
-                  byteWindowedRequests.delete(id);
-                  ackedChunksByRequest.delete(id);
+                  finishRequest(id);
                 } else if (message._tag === "Defect" || message._tag === "ClientProtocolError") {
+                  requests.clear();
+                  idle.openUnsafe();
                   byteWindowedRequests.clear();
                   ackedChunksByRequest.clear();
                 }
@@ -657,22 +691,24 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               if (request._tag === "Request") {
                 awaitingReply.openUnsafe();
                 const id = String(request.id);
+                if (!streamingMethods.has(request.tag)) {
+                  requests.add(id);
+                  idle.closeUnsafe();
+                }
                 if (SOCKET_BYTE_WINDOWED_STREAMS.has(request.tag)) {
                   byteWindowedRequests.add(id);
                 }
                 return protocol.send(clientId, request, transferables).pipe(
                   Effect.onError(() =>
                     Effect.sync(() => {
-                      byteWindowedRequests.delete(id);
-                      ackedChunksByRequest.delete(id);
+                      finishRequest(id);
                     }),
                   ),
                 );
               }
               if (request._tag === "Interrupt") {
                 const id = String(request.requestId);
-                byteWindowedRequests.delete(id);
-                ackedChunksByRequest.delete(id);
+                finishRequest(id);
               }
               if (Deferred.isDoneUnsafe(disconnected)) {
                 return Effect.void;
@@ -1136,6 +1172,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
       inboundFrames: Effect.sync(() => inboundFrames),
       awaitingReply: Effect.sync(() => awaitingReply.isOpen()),
       awaitRequest: awaitingReply.await,
+      awaitIdle: idle.await,
       // The config stream also fails on disconnect, and only it can report a decode failure.
       closed: Deferred.await(configSubscriptionClosed),
     } satisfies RpcSession;

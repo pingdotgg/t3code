@@ -49,7 +49,7 @@ import {
   subscribe,
 } from "../rpc/client.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
-import type * as RpcSession from "../rpc/session.ts";
+import * as RpcSession from "../rpc/session.ts";
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 const isDispatchError = Schema.is(OrchestrationV2DispatchCommandError);
@@ -718,7 +718,7 @@ function environmentConnectionAtoms<R, ER>(
 
 const queryConnectionAtomsByRuntime = new WeakMap<
   object,
-  (environmentId: EnvironmentIdType) => Atom.Atom<EnvironmentConnection | null>
+  (environmentId: EnvironmentIdType) => Atom.Atom<EnvironmentConnection | number | null>
 >();
 
 /**
@@ -732,14 +732,10 @@ function queryConnectionAtoms<R, ER>(
   if (existing !== undefined) return existing;
   const connectionAtom = environmentConnectionAtoms(runtime);
   const family = Atom.family((environmentId: EnvironmentIdType) =>
-    Atom.make((get): EnvironmentConnection | null => {
+    Atom.make((get) => {
       const next = AsyncResult.getOrElse(get(connectionAtom(environmentId)), () => null);
-      const previous = Option.getOrNull(get.self<EnvironmentConnection | null>());
-      // A seamless replacement publishes the session before its generation. While connected,
-      // only a new session changes where the query runs. Keep the public state unfiltered.
-      if (previous?.[0].phase !== "connected" || next?.[0].phase !== "connected") return next;
-      return Option.getOrUndefined(previous[1]) === Option.getOrUndefined(next[1])
-        ? previous
+      return next?.[0].phase === "connected" && Option.isSome(next[1])
+        ? RpcSession.querySessionId(next[1].value)
         : next;
     }),
   );
@@ -817,7 +813,10 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
         | EnvironmentRegistry.EnvironmentNotRegisteredError
         | EnvironmentRpcUnavailableError
       >((get) => {
-        const connection = get(connectionAtom(target.environmentId));
+        const key = get(connectionAtom(target.environmentId));
+        const transport = environmentConnectionAtom(runtime, target.environmentId);
+        const connection =
+          typeof key === "number" ? AsyncResult.getOrElse(get.once(transport), () => null) : key;
         // A refetch that returns equal content keeps the previous value's
         // references, so readers of the data skip re-rendering on idle polls.
         const share = (value: A): A =>
@@ -848,22 +847,32 @@ export function createEnvironmentQueryAtomFamily<R, ER, Input, A, E>(
           if (connection === null) return Effect.never;
           const [connectionState, session] = connection;
           switch (connectionState.phase) {
-            case "connected":
-              return Option.isSome(session)
-                ? runInEnvironment(
-                    target.environmentId,
-                    options
-                      .execute(
-                        target.input,
-                        emit,
-                        Option.flatMap(
-                          get.self<AsyncResult.AsyncResult<A, unknown>>(),
-                          AsyncResult.value,
-                        ),
-                      )
-                      .pipe(pendingOnceSessionReplaced(session.value)),
+            case "connected": {
+              if (Option.isNone(session)) return Effect.never;
+              // Watch the physical socket only until this read finishes. The
+              // query session stays the same across a live move.
+              const stop = get.registry.subscribe(transport, (result) => {
+                const next = AsyncResult.getOrElse(result, () => null);
+                if (next?.[0].phase !== "connected" || Option.isNone(next[1])) return;
+                const current = next[1].value;
+                if (current !== session.value && RpcSession.querySessionId(current) === key) {
+                  get.refreshSelf();
+                }
+              });
+              return runInEnvironment(
+                target.environmentId,
+                options
+                  .execute(
+                    target.input,
+                    emit,
+                    Option.flatMap(
+                      get.self<AsyncResult.AsyncResult<A, unknown>>(),
+                      AsyncResult.value,
+                    ),
                   )
-                : Effect.never;
+                  .pipe(pendingOnceSessionReplaced(session.value)),
+              ).pipe(Effect.ensuring(Effect.sync(stop)));
+            }
             case "connecting":
             case "backoff":
               // A retry can take minutes. A query with an answer keeps showing it while it

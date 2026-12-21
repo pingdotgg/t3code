@@ -16,7 +16,7 @@ import {
   subscribe,
   subscribeDynamicWithSession,
 } from "../rpc/client.ts";
-import type { RpcSession } from "../rpc/session.ts";
+import { querySessionId } from "../rpc/session.ts";
 import { followStreamInEnvironment } from "./runtime.ts";
 import * as SharedSubscriptions from "./sharedSubscriptions.ts";
 
@@ -199,8 +199,6 @@ const make = Effect.gen(function* () {
       ),
     idleTimeToLive: IDLE_TIME_TO_LIVE,
   });
-  const sessionIds = new WeakMap<RpcSession, number>();
-  let nextSessionId = 0;
   const linkedThreadChanges = yield* SharedSubscriptions.make({
     lookup: (environmentId: EnvironmentId) =>
       Stream.suspend(() =>
@@ -211,14 +209,7 @@ const make = Effect.gen(function* () {
           ),
         ),
       ).pipe(
-        Stream.map(([session, revision]) => {
-          let sessionId = sessionIds.get(session);
-          if (sessionId === undefined) {
-            sessionId = nextSessionId += 1;
-            sessionIds.set(session, sessionId);
-          }
-          return `${sessionId}:${revision}`;
-        }),
+        Stream.map(([session, revision]) => `${querySessionId(session)}:${revision}`),
         Stream.changes,
       ),
     idleTimeToLive: IDLE_TIME_TO_LIVE,

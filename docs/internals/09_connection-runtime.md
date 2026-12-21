@@ -18,13 +18,13 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   time after the dial finishes. The silence check can end either wait sooner. Ignore queued
   frames until that check starts counting new traffic. Drop a replacement that closes while it waits.
   A network change alone starts the dial but keeps the route's usual silence rules. A faster
-  handshake cannot prove a live socket failed, and switching sessions refetches mounted queries.
+  handshake cannot prove a live socket failed. Once a fresh host check proves the old
+  address works but the socket is silent, prefer that address over a pending fallback.
   On resume, dial the last live route while checking higher-priority addresses. In both
   route orders, hold a ready session for the rest of the route check window measured from
   resume or the latest change of network type. Checks run together. Choose in saved
   order even among addresses of the same kind, as later route checks do. At the deadline
-  use the highest-ranked answer so far. Publishing a lower route too soon makes the next
-  route check switch sessions and refresh mounted queries again.
+  use the highest-ranked answer so far.
   Overlap public host checks when route selection or authorization needs HTTP so a dead
   pooled connection cannot stall the only request.
   When the radio is still starting, all routes can fail immediately. Limit fast retries to
@@ -98,5 +98,10 @@ active connections stay manageable without extending the credential's lifetime.
   bounded page over HTTP. A subscription would keep the provider session loaded.
   Update only the saved copy, and only if absent or older at write time. Skip threads with a
   reader or resume snapshot because that state seeds the next open and can overwrite the copy.
+- Moving between two live routes preserves settled queries. Dial only the checked address
+  while keeping the old socket live. A probe takes priority over this move. Give outstanding
+  requests time to finish, then retry unfinished reads on the new socket. A real outage
+  still invalidates the reads. Subscriptions, activity reports and HTTP origin checks
+  follow the physical socket even when both sockets share one query session.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

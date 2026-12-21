@@ -314,6 +314,80 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
     );
   });
 
+  it.effect("moves open PRs to a learned LAN and retries only the unanswered read", () => {
+    const tunnel = "https://mobile.example.test";
+    const lan = "http://192.168.1.50:3773";
+    const box = Story.Host.define("move-pr", {
+      label: "Workstation",
+      httpBaseUrl: tunnel,
+      aliasOrigins: [lan],
+      dpopEnabled: true,
+    });
+    const input = { ...Story.PullRequests.ACTION_REFERENCE, host: "github.com" };
+    return Story.make({
+      name: "move-mounted-queries",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.PullRequests.setupHost(box, { refreshStream: "silent", gateDetailOnRead: 2 }),
+      Story.Relay.linkHost(box, { httpBaseUrl: tunnel }),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box),
+      Story.PullRequests.openClient(),
+      Story.PullRequests.mount(box, [{ kind: "detail", as: "settled", input }]),
+      Story.PullRequests.expectAtom("settled", { number: 1 }),
+      Story.PullRequests.mount(
+        box,
+        [{ kind: "detail", as: "pending", input: { ...input, number: 2 } }],
+        { load: "none" },
+      ),
+      Story.PullRequests.awaitHostGate(box, "detail"),
+      Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+      Story.settle(),
+      Story.advance("1 second"),
+      Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrl: tunnel } }),
+      Connection.stepUntil(box, { step: "250 millis", maxSteps: 28, preparedUrlIncludes: lan }),
+      Connection.expectState(box, { phase: "connected", prepared: { httpBaseUrlContains: lan } }),
+      Story.PullRequests.expectAtom("pending", { number: 2 }),
+      Story.PullRequests.expectHostStats(box, { detailByNumber: { 1: 1, 2: 2 } }),
+      Story.PullRequests.releaseHostGate(box, "detail"),
+    );
+  });
+
+  it.effect("keeps the live tunnel when a checked LAN fails its socket upgrade", () => {
+    const tunnel = "https://mobile.example.test";
+    const lan = "http://192.168.1.50:3773";
+    const box = Story.Host.define("failed-move", {
+      label: "Workstation",
+      httpBaseUrl: tunnel,
+      aliasOrigins: [lan],
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "failed-live-move",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box, { httpBaseUrl: tunnel }),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box),
+      Story.settle(),
+      Connection.setEndpoint(box, { origin: lan, failSocketOpen: true }),
+      Connection.pushDiscovery(box, { directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }] }),
+      Story.settle(),
+      Story.advance("1 second"),
+      Connection.expectTransport(box, { socketCount: 2 }),
+      Connection.setEndpoint(box, { origin: lan, failSocketOpen: false }),
+      Story.advance("60 seconds"),
+      Connection.expectState(box, {
+        phase: "connected",
+        generation: 1,
+        prepared: { httpBaseUrl: tunnel },
+      }),
+      Connection.expectTransport(box, { socketCount: 2 }),
+    );
+  });
+
   it.effect(
     "switches from silent LAN HTTP origin to answering tailnet route on checkHttpOrigin",
     () => {
