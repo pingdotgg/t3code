@@ -1621,7 +1621,12 @@ function ComposerPromptEditorTiptapInner(
       return true;
     }
     let text = importPastedComposerText(paste, readCallbacks().importContextFragment);
-    const tokens = literalText ? [] : collectComposerPromptInlineTokens(`${text}\n`);
+    // Text pasted at the prompt's start can begin with a command its provider runs as a skill.
+    const skillCommandAtStart =
+      readCallbacks().skillCommandAtStart && !onNewLine && view.state.selection.from === 1;
+    const tokens = literalText
+      ? []
+      : collectComposerPromptInlineTokens(`${text}\n`, undefined, { skillCommandAtStart });
     const isChip = (token: (typeof tokens)[number] | undefined) =>
       token?.type === "secret" ||
       token?.type === "mention" ||
@@ -1664,7 +1669,14 @@ function ComposerPromptEditorTiptapInner(
       insertMarkdownParagraphs(
         text,
         skillLabelFor,
-        { styling: richText, blocks: !nested, literalText, literalLength, isKnownModel },
+        {
+          styling: richText,
+          blocks: !nested,
+          literalText,
+          literalLength,
+          isKnownModel,
+          skillCommandAtStart,
+        },
         (content) => {
           editorInstance
             .chain()
@@ -2796,6 +2808,7 @@ function insertMarkdownParagraphs(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    skillCommandAtStart?: boolean;
   },
   insertContent: (content: JSONContent[] | JSONContent) => void,
 ): void {

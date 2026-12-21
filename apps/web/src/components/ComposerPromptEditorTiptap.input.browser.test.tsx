@@ -498,12 +498,17 @@ it("keeps unknown dollar names editable when restoring and pasting a draft", asy
   expect(serializeEditorDoc(editor.state.doc).value).toBe(value);
 });
 
-// regression: #58719 a leading skill command chip stayed a chip after text was typed before it
-it("turns a leading skill command chip back into text once typing moves it off the start", async () => {
+// regression: #58719 a leading skill command showed as text, and stayed a chip once text was typed before it
+it("chips a pasted leading skill command and unchips it once typing moves it off the start", async () => {
   await using screen = await render(
-    <Composer value="/babysit please" richTextEnabled skills={[babysit]} skillCommandAtStart />,
+    <Composer value="" richTextEnabled skills={[babysit]} skillCommandAtStart />,
   );
   const editor = editorIn(screen.container);
+  await act(async () => {
+    const clipboardData = new DataTransfer();
+    clipboardData.setData("text/plain", "/babysit please");
+    editor.view.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData, cancelable: true }));
+  });
   const skillChips = () => {
     let count = 0;
     editor.state.doc.descendants((node) => {
