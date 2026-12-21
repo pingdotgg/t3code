@@ -25,6 +25,7 @@ import { foldSearchQuery } from "@t3tools/shared/paletteSearch";
 import { createInboxReturnTracker } from "@t3tools/client-runtime/state/thread-inbox";
 import {
   buildProjectFolderSections,
+  createMemoizedSectionThreadSorters,
   createMemoizedSettledThreadSorter,
   createThreadListTimeLabelResolver,
   deriveThreadListShelves,
@@ -56,10 +57,6 @@ import {
   resolveThreadListStatus,
   type ThreadListStatus,
 } from "@t3tools/client-runtime/state/thread-status";
-import {
-  sortActiveThreadsByOrderKey,
-  sortPinnedThreadsByOrderKey,
-} from "@t3tools/client-runtime/state/thread-sort";
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import type { SnoozePresetSetting } from "@t3tools/contracts/settings";
 
@@ -292,6 +289,9 @@ export function threadListRowAccessibilityLabel(
     .join(", ");
 }
 
+// Shared by getThreadListOrderedSection and the layout so a shell update sorts each section once.
+const sortSectionsReusingLast = createMemoizedSectionThreadSorters<EnvironmentThreadShell>();
+
 export function getThreadListOrderedSection(input: {
   readonly threads: readonly EnvironmentThreadShell[];
   readonly section: "pinned" | "active";
@@ -316,8 +316,8 @@ export function getThreadListOrderedSection(input: {
   });
   const ordered =
     input.section === "pinned"
-      ? sortPinnedThreadsByOrderKey(threads)
-      : sortActiveThreadsByOrderKey(threads, undefined, visible);
+      ? sortSectionsReusingLast.pinned(threads)
+      : sortSectionsReusingLast.active(threads, visible);
   const pending =
     input.pendingOrder?.section === input.section
       ? reconcilePendingThreadOrder(input.pendingOrder, ordered)
@@ -710,6 +710,7 @@ export function buildThreadListItems(input: {
     isWorking: input.isWorking,
     inboxReturnAt: input.inboxReturnAt,
     sortSettled: sortSettledThreadsReusingLast,
+    sortSections: sortSectionsReusingLast,
   });
 
   if (foldSearchQuery(input.searchQuery).length > 0) {
