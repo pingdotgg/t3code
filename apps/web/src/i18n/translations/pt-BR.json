@@ -12893,7 +12893,7 @@
   "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
   "7392c0b1eae05da5": "Este esquema nunca pode ser permitido.",
   "ac472532e1b7f572": "Este esquema exige uma regra exata: host e caminho sem curingas.",
-  "5457983ab571fb07": "Use o formato myapp://host/caminho/*",
+  "5457983ab571fb07": "Use o formato myapp://host/path/*",
   "2589bc340e815f12": "Links do chat que começam com o esquema de outro app, como myapp://open/thing, não fazem nada a menos que uma regra os permita. * corresponde a qualquer texto. Adicione ?* ou #* para permitir também consulta ou fragmento. Remova uma regra para revogar a autorização.",
   "15b7be5f90da121a": "Remover todas as regras de links personalizados",
   "aff55f5e374a783b": ["Remover regra ", ["_gt_1"]],

@@ -13720,7 +13720,7 @@
   "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
   "7392c0b1eae05da5": "Tego schematu nigdy nie można zezwolić.",
   "ac472532e1b7f572": "Ten schemat wymaga dokładnej reguły: hosta i ścieżki bez symboli wieloznacznych.",
-  "5457983ab571fb07": "Użyj formatu myapp://host/ścieżka/*",
+  "5457983ab571fb07": "Użyj formatu myapp://host/path/*",
   "2589bc340e815f12": "Linki w czacie zaczynające się od schematu innej aplikacji, na przykład myapp://open/thing, nic nie robią, dopóki reguła ich nie zezwoli. * pasuje do dowolnego tekstu. Dodaj ?* lub #*, aby zezwolić także na zapytanie lub fragment. Usuń regułę, aby cofnąć zgodę.",
   "15b7be5f90da121a": "Usuń wszystkie reguły niestandardowych linków",
   "aff55f5e374a783b": ["Usuń regułę ", ["_gt_1"]],

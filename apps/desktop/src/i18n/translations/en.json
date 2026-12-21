@@ -193,5 +193,6 @@
   "9836bb67559ddebc": "Open downloads",
   "5a1ec70ef4454dc8": ["Open this ", ["protocol"], " link in ", ["appName"], "?"],
   "9897c1637494d509": ["Your link rule ", ["rule"], " allows this link:\n\n", ["url"]],
-  "2a583c98c21ca477": "Don’t ask again for this rule"
+  "2a583c98c21ca477": "Don’t ask again for this rule",
+  "8d28684bc4019cba": "Could not save approval. T3 Code will ask again after restart."
 }

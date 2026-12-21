@@ -193,5 +193,6 @@
   "9836bb67559ddebc": "Öppna nedladdningssidan",
   "5a1ec70ef4454dc8": ["Öppna den här ", ["protocol"], "-länken i ", ["appName"], "?"],
   "9897c1637494d509": ["Din länkregel ", ["rule"], " tillåter den här länken:\n\n", ["url"]],
-  "2a583c98c21ca477": "Fråga inte igen för den här regeln"
+  "2a583c98c21ca477": "Fråga inte igen för den här regeln",
+  "8d28684bc4019cba": "Det gick inte att spara godkännandet. T3 Code frågar igen efter omstart."
 }

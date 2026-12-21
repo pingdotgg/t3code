@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 
-import { retainLinkApprovals } from "../../electron/ElectronShell.ts";
+import { retainLinkApprovals, withLinkSettings } from "../../electron/ElectronShell.ts";
 import { DesktopAppSettings } from "../../settings/DesktopAppSettings.ts";
 import { applyLanguage } from "../../i18n/messages.ts";
 import * as DesktopClientSettings from "../../settings/DesktopClientSettings.ts";
@@ -29,8 +29,12 @@ export const setClientSettings = DesktopIpc.makeIpcMethod({
     const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
     const snapShot = yield* DesktopSnapShot.DesktopSnapShot;
     const appSettings = yield* DesktopAppSettings;
-    yield* retainLinkApprovals(appSettings, settings.customUrlSchemeRules);
-    yield* clientSettings.set(settings);
+    yield* withLinkSettings(
+      Effect.gen(function* () {
+        yield* retainLinkApprovals(appSettings, settings.customUrlSchemeRules);
+        yield* clientSettings.set(settings);
+      }),
+    );
     yield* snapShot.configure(settings);
     yield* applyLanguage(settings.language);
   }),

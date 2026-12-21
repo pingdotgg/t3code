@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import { beforeEach, vi } from "vite-plus/test";
 
@@ -135,21 +137,33 @@ describe("ElectronShell", () => {
       const rules = ["portfolio://ws/*"];
 
       assert.equal(yield* electronShell.openExternal("portfolio://ws/schema"), false);
-      assert.equal(yield* electronShell.openExternal("portfolio://other/schema", rules), false);
       assert.equal(
-        yield* electronShell.openExternal("javascript://ws/x%0Aalert(1)", ["javascript://"]),
+        yield* electronShell.openExternal("portfolio://other/schema", Effect.succeed(rules)),
+        false,
+      );
+      assert.equal(
+        yield* electronShell.openExternal(
+          "javascript://ws/x%0Aalert(1)",
+          Effect.succeed(["javascript://"]),
+        ),
         false,
       );
       assert.equal(openExternalMock.mock.calls.length, 0);
       assert.equal(showMessageBoxMock.mock.calls.length, 0);
 
-      assert.equal(yield* electronShell.openExternal("portfolio://ws/schema", rules), true);
+      assert.equal(
+        yield* electronShell.openExternal("portfolio://ws/schema", Effect.succeed(rules)),
+        true,
+      );
       assert.deepEqual(openExternalMock.mock.calls, [["portfolio://ws/schema"]]);
       assert.equal(showMessageBoxMock.mock.calls.length, 1);
       assert.include(showMessageBoxMock.mock.calls[0]![0].message, "Portfolio");
 
       // The rule was confirmed once; later opens go straight through.
-      assert.equal(yield* electronShell.openExternal("portfolio://ws/other", rules), true);
+      assert.equal(
+        yield* electronShell.openExternal("portfolio://ws/other", Effect.succeed(rules)),
+        true,
+      );
       assert.equal(showMessageBoxMock.mock.calls.length, 1);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
@@ -159,7 +173,11 @@ describe("ElectronShell", () => {
       openExternalMock.mockResolvedValue(undefined);
       const store = yield* DesktopAppSettings.DesktopAppSettings;
       const rule = "notes://open/*";
-      const open = ElectronShell.make.openExternal("notes://open/one", [rule], store);
+      const open = ElectronShell.make.openExternal(
+        "notes://open/one",
+        Effect.succeed([rule]),
+        store,
+      );
       showMessageBoxMock
         .mockResolvedValueOnce({ response: 1, checkboxChecked: true })
         .mockResolvedValueOnce({ response: 0, checkboxChecked: true })
@@ -176,13 +194,112 @@ describe("ElectronShell", () => {
     }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
   );
 
+  it.effect("a click during removal reads the committed rules before prompting", () =>
+    Effect.gen(function* () {
+      const store = yield* DesktopAppSettings.DesktopAppSettings;
+      let rules = ["queue://open/*"];
+      const writing = yield* Deferred.make<void>();
+      const commit = yield* Deferred.make<void>();
+      const removal = yield* Effect.forkChild(
+        ElectronShell.withLinkSettings(
+          Effect.gen(function* () {
+            yield* ElectronShell.retainLinkApprovals(store, []);
+            yield* Deferred.succeed(writing, undefined);
+            yield* Deferred.await(commit);
+            rules = [];
+          }),
+        ),
+      );
+      yield* Deferred.await(writing);
+      const click = yield* ElectronShell.make
+        .openExternal(
+          "queue://open/item",
+          Effect.sync(() => rules),
+          store,
+        )
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.succeed(commit, undefined);
+      yield* Fiber.join(removal);
+      assert.isFalse(yield* Fiber.join(click));
+      assert.equal(showMessageBoxMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
+  );
+
+  it.effect("a stale confirmation cannot approve a re-added rule or consume its new prompt", () =>
+    Effect.gen(function* () {
+      const store = yield* DesktopAppSettings.DesktopAppSettings;
+      const rule = "tasks://open/*";
+      const open = ElectronShell.make.openExternal(
+        "tasks://open/item",
+        Effect.succeed([rule]),
+        store,
+      );
+      const first = Promise.withResolvers<void>();
+      const second = Promise.withResolvers<void>();
+      const stale = Promise.withResolvers<{ response: number; checkboxChecked: boolean }>();
+      const current = Promise.withResolvers<{ response: number; checkboxChecked: boolean }>();
+      openExternalMock.mockResolvedValue(undefined);
+      showMessageBoxMock
+        .mockImplementationOnce(() => {
+          first.resolve();
+          return stale.promise;
+        })
+        .mockImplementationOnce(() => {
+          second.resolve();
+          return current.promise;
+        });
+      const oldClick = yield* Effect.forkChild(open);
+      yield* Effect.promise(() => first.promise);
+      yield* ElectronShell.withLinkSettings(ElectronShell.retainLinkApprovals(store, []));
+      const newClick = yield* Effect.forkChild(open);
+      yield* Effect.promise(() => second.promise);
+      stale.resolve({ response: 0, checkboxChecked: true });
+      assert.isFalse(yield* Fiber.join(oldClick));
+      assert.deepEqual((yield* store.get).approvedLinkRules, []);
+      current.resolve({ response: 0, checkboxChecked: false });
+      assert.isTrue(yield* Fiber.join(newClick));
+      assert.equal(openExternalMock.mock.calls.length, 1);
+    }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
+  );
+
+  it.effect("warns on a failed save but keeps the launch and session approval", () =>
+    Effect.gen(function* () {
+      const store = yield* DesktopAppSettings.DesktopAppSettings;
+      const open = ElectronShell.make.openExternal(
+        "calendar://open/event",
+        Effect.succeed(["calendar://open/*"]),
+        {
+          get: store.get,
+          updateApprovedLinkRules: () =>
+            Effect.fail(
+              new DesktopAppSettings.DesktopSettingsWriteError({
+                operation: "replace-settings-file",
+                path: "settings.json",
+                cause: new Error("disk full"),
+              }),
+            ),
+        },
+      );
+      showMessageBoxMock
+        .mockResolvedValueOnce({ response: 0, checkboxChecked: true })
+        .mockResolvedValueOnce({ response: 0 });
+      openExternalMock.mockResolvedValue(undefined);
+      assert.isTrue(yield* open);
+      assert.equal(showMessageBoxMock.mock.calls[1]![0].type, "warning");
+      assert.isTrue(yield* open);
+      assert.equal(showMessageBoxMock.mock.calls.length, 2);
+    }).pipe(Effect.provide(DesktopAppSettings.layerTest())),
+  );
+
   it.effect("skips the dialog only for a saved rule that is still allowed", () =>
     Effect.gen(function* () {
       openExternalMock.mockResolvedValue(undefined);
       const store = yield* DesktopAppSettings.DesktopAppSettings;
       const url = "reader://book/one";
-      assert.isFalse(yield* ElectronShell.make.openExternal(url, [], store));
-      assert.isTrue(yield* ElectronShell.make.openExternal(url, ["reader://book/*"], store));
+      assert.isFalse(yield* ElectronShell.make.openExternal(url, Effect.succeed([]), store));
+      assert.isTrue(
+        yield* ElectronShell.make.openExternal(url, Effect.succeed(["reader://book/*"]), store),
+      );
       assert.equal(showMessageBoxMock.mock.calls.length, 0);
     }).pipe(
       Effect.provide(
@@ -201,7 +318,7 @@ describe("ElectronShell", () => {
       const electronShell = yield* ElectronShell.ElectronShell;
 
       assert.equal(
-        yield* electronShell.openExternal("myapp://open/thing", ["myapp://open/*"]),
+        yield* electronShell.openExternal("myapp://open/thing", Effect.succeed(["myapp://open/*"])),
         false,
       );
       assert.equal(openExternalMock.mock.calls.length, 0);

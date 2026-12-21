@@ -193,5 +193,6 @@
   "9836bb67559ddebc": "Otwórz stronę pobierania",
   "5a1ec70ef4454dc8": ["Otworzyć ten link ", ["protocol"], " w aplikacji ", ["appName"], "?"],
   "9897c1637494d509": ["Twoja reguła linku ", ["rule"], " zezwala na ten link:\n\n", ["url"]],
-  "2a583c98c21ca477": "Nie pytaj ponownie dla tej reguły"
+  "2a583c98c21ca477": "Nie pytaj ponownie dla tej reguły",
+  "8d28684bc4019cba": "Nie udało się zapisać zgody. T3 Code zapyta ponownie po uruchomieniu."
 }

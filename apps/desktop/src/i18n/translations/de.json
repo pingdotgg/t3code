@@ -193,5 +193,6 @@
   "9836bb67559ddebc": "Downloads öffnen",
   "5a1ec70ef4454dc8": ["Diesen ", ["protocol"], "-Link in ", ["appName"], " öffnen?"],
   "9897c1637494d509": ["Deine Link-Regel ", ["rule"], " erlaubt diesen Link:\n\n", ["url"]],
-  "2a583c98c21ca477": "Für diese Regel nicht mehr fragen"
+  "2a583c98c21ca477": "Für diese Regel nicht mehr fragen",
+  "8d28684bc4019cba": "Die Genehmigung konnte nicht gespeichert werden. T3 Code fragt nach dem Neustart erneut."
 }

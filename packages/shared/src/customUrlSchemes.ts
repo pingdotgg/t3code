@@ -56,12 +56,13 @@ export type ParsedCustomUrlSchemeRule =
   | { readonly ok: false; readonly error: CustomUrlSchemeRuleError };
 
 export function parseCustomUrlSchemeRule(text: string): ParsedCustomUrlSchemeRule {
-  const match = RULE_PATTERN.exec(text.trim());
+  const match = RULE_PATTERN.exec(text.trim().toWellFormed());
   if (match === null) return { ok: false, error: "invalid" };
   const protocol = `${match[1]!.toLowerCase()}:`;
   if (NEVER_OPEN_PROTOCOLS.has(protocol)) return { ok: false, error: "blocked-scheme" };
-  const host = match[2]!.toLowerCase();
-  const path = match[3]!;
+  // Serialize literal components like URL.host and URL.pathname without resolving dot segments.
+  const host = match[2]!.replace(/[^\p{ASCII}]+/gu, encodeURIComponent).toLowerCase();
+  const path = match[3]!.replace(/[^\p{ASCII}]|["<>`{}^]/gu, encodeURIComponent);
   if (path !== "" && !path.startsWith("/")) return { ok: false, error: "invalid" };
   const allowQuery = match[4] !== undefined;
   const allowHash = match[5] !== undefined;

@@ -193,5 +193,6 @@
   "9836bb67559ddebc": "Voir les téléchargements",
   "5a1ec70ef4454dc8": ["Ouvrir ce lien ", ["protocol"], " dans ", ["appName"], " ?"],
   "9897c1637494d509": ["Votre règle de lien ", ["rule"], " autorise ce lien :\n\n", ["url"]],
-  "2a583c98c21ca477": "Ne plus demander pour cette règle"
+  "2a583c98c21ca477": "Ne plus demander pour cette règle",
+  "8d28684bc4019cba": "Impossible d’enregistrer l’autorisation. T3 Code vous la redemandera après le redémarrage."
 }

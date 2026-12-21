@@ -450,10 +450,17 @@ export const openExternal = DesktopIpc.makeIpcMethod({
   handler: Effect.fn("desktop.ipc.window.openExternal")(function* (url) {
     const shell = yield* ElectronShell.ElectronShell;
     const clientSettings = yield* DesktopClientSettings.DesktopClientSettings;
-    const settings = yield* clientSettings.get.pipe(Effect.orElseSucceed(Option.none));
     return yield* shell.openExternal(
       url,
-      Option.match(settings, { onNone: () => [], onSome: (value) => value.customUrlSchemeRules }),
+      clientSettings.get.pipe(
+        Effect.map((settings) =>
+          Option.match(settings, {
+            onNone: () => [],
+            onSome: (value) => value.customUrlSchemeRules,
+          }),
+        ),
+        Effect.orElseSucceed(() => []),
+      ),
       yield* DesktopAppSettings.DesktopAppSettings,
     );
   }),

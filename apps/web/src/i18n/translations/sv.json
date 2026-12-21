@@ -12673,7 +12673,7 @@
   "18865b1ff5d8d40d": "Annars startar agenterna den första gången de använder ett av dess verktyg. Slå på det för en server som bevakar filer eller öppnar en port.",
   "7392c0b1eae05da5": "Det här schemat kan aldrig tillåtas.",
   "ac472532e1b7f572": "Det här schemat kräver en exakt regel: värd och sökväg utan jokertecken.",
-  "5457983ab571fb07": "Använd formen myapp://värd/sökväg/*",
+  "5457983ab571fb07": "Använd formen myapp://host/path/*",
   "2589bc340e815f12": "Chattlänkar som börjar med en annan apps schema, som myapp://open/thing, gör ingenting om inte en regel tillåter dem. * matchar vilken text som helst. Lägg till ?* eller #* för att även tillåta fråga eller fragment. Ta bort en regel för att återkalla godkännandet.",
   "15b7be5f90da121a": "Ta bort alla anpassade länkregler",
   "aff55f5e374a783b": ["Ta bort regeln ", ["_gt_1"]],

@@ -9,6 +9,7 @@ import { findCustomUrlSchemeRule } from "@t3tools/shared/customUrlSchemes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Semaphore from "effect/Semaphore";
 import * as Option from "effect/Option";
 
 import * as Electron from "electron";
@@ -84,11 +85,13 @@ export function parseSafeExternalUrl(
 
 type ApprovalStore = Pick<DesktopAppSettings["Service"], "get" | "updateApprovedLinkRules">;
 const confirmedRules = new Set<string>();
-const pendingRules = new Set<string>();
+const pendingRules = new Map<string, symbol>();
+// Serialize rule snapshots and approval commits with settings writes, never with the dialog.
+export const withLinkSettings = Semaphore.makeUnsafe(1).withPermits(1);
 
 export const retainLinkApprovals = (store: ApprovalStore, rules: readonly string[]) => {
   for (const rule of confirmedRules) if (!rules.includes(rule)) confirmedRules.delete(rule);
-  for (const rule of pendingRules) if (!rules.includes(rule)) pendingRules.delete(rule);
+  for (const rule of pendingRules.keys()) if (!rules.includes(rule)) pendingRules.delete(rule);
   return store.updateApprovedLinkRules((approved) =>
     approved.every((rule) => rules.includes(rule))
       ? approved
@@ -131,7 +134,7 @@ export class ElectronShell extends Context.Service<
   {
     readonly openExternal: (
       rawUrl: unknown,
-      customUrlSchemeRules?: ReadonlyArray<string>,
+      readRules?: Effect.Effect<readonly string[]>,
       store?: ApprovalStore,
     ) => Effect.Effect<boolean>;
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
@@ -144,35 +147,65 @@ export class ElectronShell extends Context.Service<
 export const make = ElectronShell.of({
   openExternal: Effect.fn("ElectronShell.openExternal")(function* (
     rawUrl,
-    customUrlSchemeRules = [],
+    readRules = Effect.succeed([]),
     store,
   ) {
-    const parsed = parseSafeExternalUrl(rawUrl, customUrlSchemeRules);
-    if (Option.isNone(parsed)) return false;
-    const url = new URL(parsed.value);
-    const rule = isBuiltInSafeUrl(url)
-      ? undefined
-      : findCustomUrlSchemeRule(url, customUrlSchemeRules);
-    if (
-      rule !== undefined &&
-      !confirmedRules.has(rule) &&
-      !(store && (yield* store.get).approvedLinkRules.includes(rule))
-    ) {
-      if (pendingRules.has(rule)) return false;
-      pendingRules.add(rule);
+    const request = yield* withLinkSettings(
+      Effect.gen(function* () {
+        const rules = yield* readRules;
+        const parsed = parseSafeExternalUrl(rawUrl, rules);
+        if (Option.isNone(parsed)) return null;
+        const url = new URL(parsed.value);
+        const rule = isBuiltInSafeUrl(url) ? undefined : findCustomUrlSchemeRule(url, rules);
+        if (
+          rule === undefined ||
+          confirmedRules.has(rule) ||
+          (store && (yield* store.get).approvedLinkRules.includes(rule))
+        ) {
+          return { url, prompt: null };
+        }
+        if (pendingRules.has(rule)) return null;
+        const token = Symbol();
+        pendingRules.set(rule, token);
+        return { url, prompt: { rule, token } };
+      }),
+    );
+    if (!request) return false;
+    const { url, prompt } = request;
+    if (prompt) {
+      const { rule, token } = prompt;
       const decision = yield* Effect.promise(() =>
         confirmCustomUrlOpen(url, rule).catch(() => null),
       );
-      if (!pendingRules.delete(rule) || decision?.response !== 0) return false;
-      confirmedRules.add(rule);
-      if (store && decision.checkboxChecked) {
-        yield* store
-          .updateApprovedLinkRules((rules) => (rules.includes(rule) ? rules : [...rules, rule]))
-          .pipe(Effect.ignore);
+      const result = yield* withLinkSettings(
+        Effect.gen(function* () {
+          if (pendingRules.get(rule) !== token) return "cancel";
+          pendingRules.delete(rule);
+          if (decision?.response !== 0) return "cancel";
+          confirmedRules.add(rule);
+          if (store && decision.checkboxChecked) {
+            const saved = yield* store
+              .updateApprovedLinkRules((rules) => (rules.includes(rule) ? rules : [...rules, rule]))
+              .pipe(Effect.isSuccess);
+            if (!saved) return "session";
+          }
+          return "open";
+        }),
+      );
+      if (result === "cancel") return false;
+      if (result === "session") {
+        yield* Effect.promise(() =>
+          Electron.dialog
+            .showMessageBox({
+              type: "warning",
+              message: m(msg("Could not save approval. T3 Code will ask again after restart.")),
+            })
+            .catch(() => undefined),
+        );
       }
     }
     return yield* Effect.promise(() =>
-      Electron.shell.openExternal(parsed.value).then(
+      Electron.shell.openExternal(url.href).then(
         () => true,
         () => false,
       ),

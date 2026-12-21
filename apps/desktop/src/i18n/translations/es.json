@@ -193,5 +193,6 @@
   "9836bb67559ddebc": "Abrir descargas",
   "5a1ec70ef4454dc8": ["¿Abrir este enlace ", ["protocol"], " en ", ["appName"], "?"],
   "9897c1637494d509": ["Tu regla de enlace ", ["rule"], " permite este enlace:\n\n", ["url"]],
-  "2a583c98c21ca477": "No volver a preguntar por esta regla"
+  "2a583c98c21ca477": "No volver a preguntar por esta regla",
+  "8d28684bc4019cba": "No se pudo guardar la autorización. T3 Code volverá a preguntar al reiniciar."
 }

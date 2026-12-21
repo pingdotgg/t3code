@@ -20,6 +20,12 @@ describe("custom URL scheme rules", () => {
     expect(allowed("myapp://open/thing", "myapp://open/thing")).toBe(true);
   });
 
+  it("matches serialized Unicode hosts and paths without decoding escaped separators", () => {
+    expect(allowed("myapp://hôte/café", "myapp://hôte/café")).toBe(true);
+    expect(allowed("myapp://h%C3%B4te/caf%C3%A9/test", "myapp://hôte/café/*")).toBe(true);
+    expect(allowed("myapp://open/a%2Fb", "myapp://open/a/b")).toBe(false);
+  });
+
   it("matches repeated wildcards without reusing text or backtracking on a long host", () => {
     expect(allowed("myapp://ab/path", "myapp://ab*b/*")).toBe(false);
     expect(allowed("myapp://aXXbYYc/path", "myapp://a**b*c/*")).toBe(true);
