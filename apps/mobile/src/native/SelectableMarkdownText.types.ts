@@ -76,6 +76,8 @@ export interface SelectableMarkdownTextProps {
   readonly userMessage?: boolean;
   readonly textStyle: NativeMarkdownTextStyle;
   readonly skills?: ReadonlyArray<SelectableMarkdownSkill>;
+  /** The `/name` this user message starts with and ran as a skill; it draws as that skill's chip. */
+  readonly skillCommand?: string | undefined;
   readonly models?: ReadonlyArray<SelectableMarkdownModel>;
   readonly preserveSoftBreaks?: boolean;
   readonly onLinkPress?: (href: string) => void;

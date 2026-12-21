@@ -2,6 +2,7 @@ import {
   collectComposerModelMentions,
   formatComposerModelMention,
 } from "@t3tools/client-runtime/composer-model-mentions";
+import { skillCommandLinkPattern } from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 
 import { type MarkdownLinkEntry, markdownLinkPill } from "../markdown/markdownDocument.ts";
@@ -11,6 +12,12 @@ export interface MentionSkill {
   readonly name: string;
   readonly displayName?: string | undefined;
   readonly path?: string | undefined;
+}
+
+/** The `/name` a user message starts with and its provider ran as `skill`. */
+export interface MentionSkillCommand {
+  readonly source: string;
+  readonly skill: MentionSkill;
 }
 
 /** A model a message names as `model:<instance>/<slug>`. */
@@ -115,8 +122,11 @@ function alternatives(values: ReadonlyArray<string>): string {
 export function mentionLinkPattern(
   skills: ReadonlyArray<MentionSkill>,
   models: ReadonlyArray<MentionModel>,
+  /** The message's text and the skill command it starts with. */
+  command?: { readonly text: string; readonly source: string },
 ): string | null {
   const patterns: string[] = [];
+  if (command) patterns.push(skillCommandLinkPattern(command.text, command.source));
   if (skills.length > 0) {
     patterns.push(
       `(?<![A-Za-z0-9_-])(?<!\\p{Sc})\\p{Sc}(?:${alternatives(skills.map((skill) => skill.name))})(?![A-Za-z0-9_-])`,
@@ -146,6 +156,7 @@ export function mentionLinkTarget(
   url: string,
   skills: ReadonlyArray<MentionSkill>,
   models: ReadonlyArray<MentionModel>,
+  command?: MentionSkillCommand,
 ): MentionLinkTarget | null {
   const model = models.find((candidate) => candidate.source === url);
   if (model !== undefined) {
@@ -155,9 +166,14 @@ export function mentionLinkTarget(
       details: `${model.providerLabel}\n${model.source}`,
     };
   }
-  // Only `$name`: that is the spelling each skill's pill is keyed on.
+  // Only `$name` and the message's own command: the spellings a skill's pill is keyed on.
   const name = /^\p{Sc}(.+)$/u.exec(url)?.[1];
-  const skill = name === undefined ? undefined : skills.find((entry) => entry.name === name);
+  const skill =
+    url === command?.source
+      ? command.skill
+      : name === undefined
+        ? undefined
+        : skills.find((entry) => entry.name === name);
   if (skill === undefined) return null;
   const path = skill.path && !/^[a-z][a-z\d+.-]*:\/\//i.test(skill.path) ? skill.path : undefined;
   return {
@@ -181,13 +197,26 @@ export function mentionLinksJson(
     readonly color: (accent: string | undefined) => string;
     readonly fontFamily: string;
   },
+  command?: MentionSkillCommand & { readonly text: string },
 ): string {
-  const pattern = mentionLinkPattern(skills, models);
+  const pattern = mentionLinkPattern(skills, models, command);
   if (pattern === null) return "";
   const font = look.fontFamily === "" ? {} : { fontFamily: look.fontFamily };
   const entries: Array<MarkdownLinkEntry | { readonly textLinkPattern: string }> = [
     { textLinkPattern: pattern },
   ];
+  if (command) {
+    const color = look.color(SKILL_CHIP_ACCENT);
+    // The text keeps `/name`, so selecting and copying the message gives the command back.
+    entries.push({
+      url: command.source,
+      color,
+      ...font,
+      icon: SKILL_CHIP_ICON,
+      iconTint: color,
+      pill: markdownLinkPill(formatProviderSkillDisplayName(command.skill)),
+    });
+  }
   for (const skill of skills) {
     const color = look.color(SKILL_CHIP_ACCENT);
     entries.push({

@@ -57,8 +57,13 @@ const cache = new Map<string, string>();
  * bubble shows as plain text; context references read as their labels in both. The typed line
  * breaks stay as written: the bubble's view keeps them (`preserveSoftBreaks`).
  */
-export function userMessageMarkdown(source: string, shown: string): string | null {
-  if (!MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown)) return null;
+export function userMessageMarkdown(
+  source: string,
+  shown: string,
+  /** The message starts with a `/name` that draws as a skill's chip. */
+  skillCommand = false,
+): string | null {
+  if (!skillCommand && !MARKDOWN_HINT.test(shown) && !SKILL_MENTION.test(shown)) return null;
   let markdown = cache.get(source);
   if (markdown === undefined) {
     if (cache.size >= MAX_CACHED) cache.delete(cache.keys().next().value!);

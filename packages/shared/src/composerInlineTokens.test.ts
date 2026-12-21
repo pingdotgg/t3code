@@ -91,6 +91,26 @@ describe("collectComposerInlineTokens", () => {
     ]);
   });
 
+  // regression: #58719 a provider's leading skill command was never read as a skill
+  it("reads a leading `/name` as a skill only when asked, and only at the start", () => {
+    const sources = (text: string, options?: Parameters<typeof collectComposerInlineTokens>[1]) =>
+      collectComposerInlineTokens(text, options).map((token) => token.source);
+    expect(sources("/file-pr $babysit, then /file-pr ")).toEqual(["$babysit"]);
+    expect(sources("/file-pr $babysit, then /file-pr ", { skillCommandAtStart: true })).toEqual([
+      "/file-pr",
+      "$babysit",
+    ]);
+    expect(sources("/file-pr", { skillCommandAtStart: true })).toEqual([]);
+    expect(sources("hi /file-pr ", { skillCommandAtStart: true })).toEqual([]);
+    // Backspace keeps the chip, but not for a provider that does not run the command.
+    const [command] = collectComposerInlineTokens("/file-pr ", { skillCommandAtStart: true });
+    const preserveTrailingFrom = command ? [command] : [];
+    expect(sources("/file-pr", { skillCommandAtStart: true, preserveTrailingFrom })).toEqual([
+      "/file-pr",
+    ]);
+    expect(sources("/file-pr", { preserveTrailingFrom })).toEqual([]);
+  });
+
   it("does not convert incomplete trailing tokens", () => {
     expect(collectComposerInlineTokens("Use $ui")).toEqual([]);
     expect(collectComposerInlineTokens("Inspect @AGENTS.md")).toEqual([]);

@@ -21,6 +21,7 @@ import type { SelectableMarkdownTextProps } from "./SelectableMarkdownText.types
 import { useAppearancePreferences } from "../features/settings/appearance/AppearancePreferencesProvider";
 import { Menu } from "../components/ui/Menu";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
+import { skillCommandLinkPattern } from "@t3tools/client-runtime/providerSkills";
 import { useEnrichedLinkVariants } from "./useEnrichedLinkVariants";
 import { useRetryingImageSource } from "./useRetryingImageSource";
 import * as Dialog from "../components/ui/Dialog";
@@ -283,8 +284,14 @@ export function MobileEnrichedMarkdownText(props: SelectableMarkdownTextProps) {
     );
   };
   const textLinkRegex = useMemo(
-    () => enrichedTextLinkRegex(props.skills, props.models),
-    [props.skills, props.models],
+    () =>
+      enrichedTextLinkRegex(
+        props.skills,
+        props.models,
+        // The text itself keeps `/name`, so selecting and copying it gives the command back.
+        props.skillCommand ? skillCommandLinkPattern(props.markdown, props.skillCommand) : null,
+      ),
+    [props.skills, props.models, props.skillCommand, props.markdown],
   );
   // Recognized text links are added as the text is drawn, so
   // onLinksChange never reports them. Joined so a streaming tick keeps the value.

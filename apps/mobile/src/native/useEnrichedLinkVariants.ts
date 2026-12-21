@@ -68,7 +68,10 @@ export function withChipIcon(
 
 function presentation(
   url: string,
-  props: Pick<SelectableMarkdownTextProps, "linkCustomization" | "skills" | "models" | "textStyle">,
+  props: Pick<
+    SelectableMarkdownTextProps,
+    "linkCustomization" | "skills" | "skillCommand" | "models" | "textStyle"
+  >,
 ): MarkdownLinkCustomization | undefined {
   const custom = props.linkCustomization?.(url);
   if (custom) return custom;
@@ -81,7 +84,7 @@ function presentation(
     };
   const context = enrichedContextLinkCustomization(url);
   if (context) return context;
-  const skill = enrichedSkillReference(url, props.skills);
+  const skill = enrichedSkillReference(url, props.skills, url === props.skillCommand);
   if (skill)
     return {
       label: formatProviderSkillDisplayName(skill),

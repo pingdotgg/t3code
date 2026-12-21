@@ -45,6 +45,8 @@ export interface CollectComposerInlineTokensOptions {
   readonly findMath?: FindMathRanges;
   /** The text's own `collectComposerContextReferences` result, when the caller already has it. */
   readonly contextReferences?: ReadonlyArray<{ start: number; end: number }>;
+  /** Read a leading `/name` as a skill, for a provider that runs skills as its own commands. */
+  readonly skillCommandAtStart?: boolean | undefined;
 }
 
 export const SKILL_TRAILING_PUNCTUATION = `*~.,;:!?…)]}"'’”»`;
@@ -63,6 +65,16 @@ export const SKILL_MENTION_PATTERN = new RegExp(
   `${SKILL_MENTION_SOURCE}${SKILL_TRAILING_BOUNDARY}`,
   "gu",
 );
+// Such a provider runs `/name` only as the prompt's first word. Like `$name`, a draft waits for the space.
+const SKILL_COMMAND_NAME = String.raw`\/([a-zA-Z0-9][a-zA-Z0-9_-]*(?::[a-zA-Z0-9_-]+)*)`;
+const DRAFT_SKILL_COMMAND_REGEX = new RegExp(String.raw`^${SKILL_COMMAND_NAME}(?=\s)`);
+const SENT_SKILL_COMMAND_REGEX = new RegExp(String.raw`^${SKILL_COMMAND_NAME}(?=\s|$)`);
+
+/** The `/name` a sent prompt starts with, which a provider that runs skills as commands invokes. */
+export function leadingSkillCommand(text: string) {
+  const match = SENT_SKILL_COMMAND_REGEX.exec(text);
+  return match ? { name: match[1] ?? "", source: match[0], start: 0, end: match[0].length } : null;
+}
 // Markers that wrap a formula from the left: `($x$)`, `（$x$）`, `**$a + b$**`.
 const FORMULA_OPEN_MARKERS = "(（*~";
 const WRAPPED_FORMULA_REGEX = /\$\$[^$]+\$\$|\$(?!\s)[^$\r\n]*[^$\s]\$/y;
@@ -321,6 +333,17 @@ export function collectComposerInlineTokens(
 ): ReadonlyArray<ComposerInlineToken> {
   const matches = collectMentionTokens(text);
 
+  const command = options.skillCommandAtStart ? DRAFT_SKILL_COMMAND_REGEX.exec(text) : null;
+  if (command) {
+    matches.push({
+      type: "skill",
+      value: command[1] ?? "",
+      source: command[0],
+      start: 0,
+      end: command[0].length,
+    });
+  }
+
   if (/\p{Sc}/u.test(text)) {
     for (const match of text.matchAll(SKILL_TOKEN_REGEX)) {
       const fullMatch = match[0];
@@ -345,6 +368,8 @@ export function collectComposerInlineTokens(
     if (
       token.end === text.length &&
       text.slice(token.start, token.end) === token.source &&
+      // A command chip read for another provider does not carry over.
+      (options.skillCommandAtStart || token.type !== "skill" || !token.source.startsWith("/")) &&
       !matches.some(
         (match) =>
           match.type === token.type && match.start === token.start && match.end === token.end,

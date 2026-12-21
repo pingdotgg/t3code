@@ -227,7 +227,8 @@ import {
   renderHastWithIslands,
   withProperties,
 } from "./chat/markdownIslands";
-import type { Element as HastElement } from "hast";
+import type { Element as HastElement, Root as HastRoot } from "hast";
+import { leadingSkillCommand } from "@t3tools/shared/composerInlineTokens";
 import { matchInlineSkills } from "@t3tools/shared/inlineSkills";
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
 import {
@@ -287,6 +288,8 @@ interface ChatMarkdownProps {
   /** Identifies a reply to keep its blocks on completion and avoid replaying the fade on remount. */
   streamingId?: string | undefined;
   skills?: ReadonlyArray<ProviderMentionSkill>;
+  /** A user prompt whose provider runs a leading `/name` as its skill. */
+  skillCommandAtStart?: boolean;
   className?: string;
   lineBreaks?: boolean;
   parseRawHtml?: boolean;
@@ -767,6 +770,7 @@ function useChatMarkdownState(
     isStreaming = false,
     previewMarkdownFences = false,
     skills = EMPTY_MARKDOWN_SKILLS,
+    skillCommandAtStart = false,
     onUseArtifactTemplate,
     onRunShellCommand,
     imageBaseDir,
@@ -1380,6 +1384,7 @@ function useChatMarkdownState(
     pullRequestsEnabled,
     issuesEnabled,
     skills,
+    skillCommandAtStart,
     threadRef,
     updateThreadPullRequestLink,
     windowsDrivePaths,
@@ -1399,6 +1404,9 @@ const ChatMarkdownRendererContext = React.createContext<
 
 // Isolate streamed source text from the renderer context; only offset-based renderers need it.
 const ChatMarkdownTextContext = React.createContext("");
+
+// The paragraph the message starts with, where a provider's skill command can stand.
+const ChatMarkdownLeadingContext = React.createContext<HastElement | null>(null);
 
 // A quote card is a block. These say nothing else shares its paragraph or list item on that side.
 const LIST_MARKER = String.raw`(?:[-*+]|\d+[.)])[ \t]+`;
@@ -1482,11 +1490,20 @@ const CHAT_MARKDOWN_COMPONENTS = {
     }
     return <div {...props}>{children}</div>;
   },
-  p: function MarkdownParagraph({ node: _node, children, ...props }) {
-    const { skills, threadRef, environmentId } = use(ChatMarkdownRendererContext);
+  p: function MarkdownParagraph({ node, children, ...props }) {
+    const { skills, skillCommandAtStart, threadRef, environmentId } = use(
+      ChatMarkdownRendererContext,
+    );
+    const leading = use(ChatMarkdownLeadingContext);
     return (
       <p {...props}>
-        {renderSkillInlineMarkdownChildren(children, skills, threadRef, environmentId)}
+        {renderSkillInlineMarkdownChildren(
+          children,
+          skills,
+          threadRef,
+          environmentId,
+          skillCommandAtStart && node !== undefined && node === leading,
+        )}
       </p>
     );
   },
@@ -2394,6 +2411,25 @@ function hastTextHasChip(node: HastElement, skills: ReadonlyArray<ProviderMentio
   );
 }
 
+// Paragraphs carry no source position, so this only says the paragraph could start the message.
+function hastStartsWithSkillCommand(
+  node: HastElement,
+  skills: ReadonlyArray<ProviderMentionSkill>,
+): boolean {
+  const first = node.children[0];
+  if (first?.type !== "text") return false;
+  const command = leadingSkillCommand(first.value);
+  return command !== null && skills.some((skill) => skill.name === command.name);
+}
+
+function leadingParagraph(tree: HastRoot): HastElement | null {
+  for (const child of tree.children) {
+    if (child.type === "text" && !child.value.trim()) continue;
+    return child.type === "element" && child.tagName === "p" ? child : null;
+  }
+  return null;
+}
+
 const HEADING_LEVELS: Record<string, number> = { h1: 1, h2: 2, h3: 3, h4: 4, h5: 5, h6: 6 };
 
 const markdownIslandOptionsByState = new WeakMap<
@@ -2413,12 +2449,20 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
     inlineCodeFileLinkMetaByText,
     onTaskListChange,
     skills,
+    skillCommandAtStart,
   } = state;
   const options: MarkdownIslandOptions = {
     components: CHAT_MARKDOWN_COMPONENTS,
     variant: String(headingLevelOffset),
     // The inline code map only holds spans the resolver below accepts, so it cannot change an island.
-    islandInputs: [skills, cwd, imageBaseDir ?? cwd, homeDirectory, onTaskListChange !== undefined],
+    islandInputs: [
+      skills,
+      skillCommandAtStart,
+      cwd,
+      imageBaseDir ?? cwd,
+      homeDirectory,
+      onTaskListChange !== undefined,
+    ],
     isIsland: (node) => {
       switch (node.tagName) {
         case "a":
@@ -2443,6 +2487,10 @@ function markdownIslandOptions(state: ChatMarkdownComponentState): MarkdownIslan
           );
         }
         case "p":
+          return (
+            hastTextHasChip(node, skills) ||
+            (skillCommandAtStart && hastStartsWithSkillCommand(node, skills))
+          );
         case "li":
           return hastTextHasChip(node, skills);
         default:
@@ -2500,11 +2548,18 @@ const MarkdownSource = memo(function MarkdownSource({
     if (cache) render.remember(entry);
   }, [render, entry, cache]);
   const islandState = use(ChatMarkdownRendererContext);
+  // The source must start with the command too: `\/name` renders the same but is not one.
+  const leading =
+    offset === 0 && islandState?.skillCommandAtStart && leadingSkillCommand(text)
+      ? leadingParagraph(entry.tree)
+      : null;
   return (
     <ChatMarkdownTextContext value={text}>
-      {islandState
-        ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
-        : render.element(entry)}
+      <ChatMarkdownLeadingContext value={leading}>
+        {islandState
+          ? renderHastWithIslands(entry.tree, markdownIslandOptions(islandState))
+          : render.element(entry)}
+      </ChatMarkdownLeadingContext>
     </ChatMarkdownTextContext>
   );
 });

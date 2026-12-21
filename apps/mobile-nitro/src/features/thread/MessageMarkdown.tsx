@@ -89,7 +89,12 @@ import {
 } from "../markdown/markdownDocument.ts";
 import { useTimelineEmbedWidth } from "./embedWidth.ts";
 import { openThreadPullRequest } from "./git/threadGit.ts";
-import { hasMentionCandidates, type MentionLinkTarget, useMentionLinks } from "./mentionLinks.ts";
+import {
+  hasMentionCandidates,
+  type MentionLinkTarget,
+  type MentionSkillCommand,
+  useMentionLinks,
+} from "./mentionLinks.ts";
 import {
   type MessageLinkMenuItemId,
   type MessageLinkTarget,
@@ -870,6 +875,8 @@ interface MessageMarkdownProps {
   readonly mediaSizes?: OrchestrationV2MessageMediaSizes | undefined;
   /** Optional workspace root from TimelineContext to avoid redundant atom subscriptions per cell. */
   readonly workspaceRoot?: string | null;
+  /** The skill command a user message starts with, which draws as that skill's chip. */
+  readonly skillCommand?: MentionSkillCommand | undefined;
 }
 
 const EMPTY_MEDIA_STATE = {
@@ -894,7 +901,7 @@ function MessageMarkdownWithWorkspaceRoot(
  * every other row costs no subscription.
  */
 export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkdownProps) {
-  if (hasThreadLinks(props.text) || hasMentionCandidates(props.text)) {
+  if (props.skillCommand || hasThreadLinks(props.text) || hasMentionCandidates(props.text)) {
     return <LiveLinkMarkdown {...props} />;
   }
   return props.workspaceRoot === undefined ? (
@@ -906,7 +913,7 @@ export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkd
 
 function LiveLinkMarkdown(props: MessageMarkdownProps) {
   const chips = useThreadLinkChips(props.text, props.threadRef.environmentId, props.variant);
-  const mentions = useMentionLinks(props.threadRef, props.text, props.variant);
+  const mentions = useMentionLinks(props.threadRef, props.text, props.variant, props.skillCommand);
   return props.workspaceRoot === undefined ? (
     <MessageMarkdownWithWorkspaceRoot
       {...props}

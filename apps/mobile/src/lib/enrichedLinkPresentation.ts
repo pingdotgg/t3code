@@ -109,11 +109,13 @@ export function enrichedSkillLinkRegex(skills?: ReadonlyArray<SelectableMarkdown
   );
 }
 
+/** `commands` also reads `/name`, the spelling a provider runs at the start of a prompt. */
 export function enrichedSkillReference(
   url: string,
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
+  commands = false,
 ) {
-  const match = /^\p{Sc}(.+)$/u.exec(url);
+  const match = (commands ? /^(?:\p{Sc}|\/)(.+)$/u : /^\p{Sc}(.+)$/u).exec(url);
   return match ? skills?.find((skill) => skill.name === match[1]) : undefined;
 }
 
@@ -192,9 +194,15 @@ export function enrichedModelDetails(model: SelectableMarkdownModel) {
 export function enrichedTextLinkRegex(
   skills?: ReadonlyArray<SelectableMarkdownSkill>,
   models?: ReadonlyArray<SelectableMarkdownModel>,
+  /** `skillCommandLinkPattern` for a message that ran its leading `/name` as a skill. */
+  skillCommandPattern?: string | null,
 ) {
-  const patterns = [enrichedSkillLinkRegex(skills), enrichedModelLinkRegex(models)]
-    .filter((pattern) => pattern !== null)
-    .map((pattern) => `(?:${pattern.source})`);
+  const patterns = [
+    skillCommandPattern,
+    enrichedSkillLinkRegex(skills)?.source,
+    enrichedModelLinkRegex(models)?.source,
+  ]
+    .filter((pattern) => pattern != null)
+    .map((pattern) => `(?:${pattern})`);
   return patterns.length ? new RegExp(patterns.join("|"), "u") : null;
 }

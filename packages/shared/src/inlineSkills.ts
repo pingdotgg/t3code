@@ -1,5 +1,5 @@
 import type { ServerProviderSkill } from "@t3tools/contracts";
-import { SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
+import { leadingSkillCommand, SKILL_MENTION_PATTERN } from "./composerInlineTokens.ts";
 
 export type InlineSkill = Pick<ServerProviderSkill, "name" | "displayName">;
 
@@ -12,7 +12,13 @@ export function formatProviderSkillDisplayName(
 export function* matchInlineSkills<Skill extends InlineSkill>(
   text: string,
   skills: readonly Skill[],
+  options?: { readonly skillCommandAtStart?: boolean | undefined },
 ) {
+  const command = options?.skillCommandAtStart ? leadingSkillCommand(text) : null;
+  const commandSkill = command && skills.find((candidate) => candidate.name === command.name);
+  if (command && commandSkill) {
+    yield { start: command.start, end: command.end, skill: commandSkill, rawText: command.source };
+  }
   const byName = new Map<string, Skill | undefined>();
   for (const match of text.matchAll(SKILL_MENTION_PATTERN)) {
     const name = match[2] ?? "";

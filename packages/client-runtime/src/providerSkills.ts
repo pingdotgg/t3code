@@ -12,6 +12,7 @@ import {
 import { Atom } from "effect/reactivity";
 
 import { deadlineStore } from "./clock.ts";
+import { leadingSkillCommand } from "@t3tools/shared/composerInlineTokens";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { getProviderClient } from "./providerClients.ts";
 import type { RetainedSkillMentions } from "./state/environmentServers.ts";
@@ -93,6 +94,41 @@ export function getProviderSlashCommandsForSlashMenu(
 
   const skillNames = new Set(skills.filter(isProviderSkillUserInvocable).map(skillNameKey));
   return slashCommands.filter((command) => !skillNames.has(skillNameKey(command)));
+}
+
+/** Whether a prompt that starts with `/name` runs the provider's skill `name`. */
+export function providerRunsSkillCommands(driver: ServerProvider["driver"] | null | undefined) {
+  return getProviderClient(driver)?.nativeCommandsShadowSkills === true;
+}
+
+/**
+ * The skill command a sent prompt ran, when its bubble still starts with it. `prompt` is the text
+ * the provider received and `shown` what the bubble draws: a guest's words or a prompt whose
+ * leading file quote is shown apart start with a `/name` the provider never read as a command.
+ */
+export function sentSkillCommand<Skill extends Pick<ServerProviderSkill, "name">>(input: {
+  readonly runsSkillCommands: boolean;
+  readonly prompt: string;
+  readonly shown: string;
+  readonly skills: ReadonlyArray<Skill>;
+}): { readonly source: string; readonly skill: Skill } | null {
+  if (!input.runsSkillCommands) return null;
+  const command = leadingSkillCommand(input.prompt);
+  if (!command || leadingSkillCommand(input.shown)?.source !== command.source) return null;
+  const skill = input.skills.find((candidate) => candidate.name === command.name);
+  return skill ? { source: command.source, skill } : null;
+}
+
+const escapeRegExp = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * A pattern for renderers that link text one run at a time (both mobile clients), matching the
+ * command `shown` starts with. A later line starts a run too, so the pattern also asks for the
+ * plain word after the command when there is one. ICU, java.util.regex and JS all read it.
+ */
+export function skillCommandLinkPattern(shown: string, source: string): string {
+  const following = /^ +[\p{L}\p{N}]+(?=[ \n]|$)/u.exec(shown.slice(source.length))?.[0] ?? "";
+  return `^${escapeRegExp(source)}(?=\\s|$)(?=${escapeRegExp(following)})`;
 }
 
 export function dedupeSlashMenuItems<

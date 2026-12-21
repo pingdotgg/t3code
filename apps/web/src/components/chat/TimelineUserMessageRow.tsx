@@ -1,4 +1,7 @@
-import type { ProviderMentionSkill } from "@t3tools/client-runtime/providerSkills";
+import {
+  type ProviderMentionSkill,
+  sentSkillCommand,
+} from "@t3tools/client-runtime/providerSkills";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -1357,6 +1360,14 @@ function UserTimelineRow({
                     quotes={body.quotes}
                     renderContextReference={renderContextReference}
                     skills={ctx.skills}
+                    skillCommandAtStart={
+                      sentSkillCommand({
+                        runsSkillCommands: ctx.skillCommandAtStart,
+                        prompt: row.message.text,
+                        shown: body.text,
+                        skills: ctx.skills,
+                      }) !== null
+                    }
                     markdownCwd={ctx.markdownCwd}
                     collapsible={!folded}
                   />
@@ -1467,6 +1478,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
   quotes: ReturnType<typeof splitUserMessageFileQuotes>["quotes"];
   renderContextReference: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
+  skillCommandAtStart: boolean;
   markdownCwd: string | undefined;
   collapsible?: boolean;
 }) {
@@ -1509,6 +1521,7 @@ const CollapsibleUserMessageBody = memo(function CollapsibleUserMessageBody(prop
               text={props.text}
               renderContextReference={props.renderContextReference}
               skills={props.skills}
+              skillCommandAtStart={props.skillCommandAtStart}
               markdownCwd={props.markdownCwd}
             />
             {props.quotes.map(({ record, start }) => (
@@ -1546,6 +1559,8 @@ const UserMessageBody = memo(function UserMessageBody(props: {
   text: string;
   renderContextReference?: (reference: ChatMarkdownContextReference) => ReactNode;
   skills: ReadonlyArray<ProviderMentionSkill>;
+  /** The prompt ran its leading `/name` as a skill, so that command shows as the skill's chip. */
+  skillCommandAtStart?: boolean;
   markdownCwd: string | undefined;
 }) {
   const ctx = use(TimelineRowCtx);
@@ -1574,6 +1589,7 @@ const UserMessageBody = memo(function UserMessageBody(props: {
       cwd={props.markdownCwd}
       threadRef={ctx.threadRef ?? undefined}
       skills={props.skills}
+      skillCommandAtStart={props.skillCommandAtStart === true}
       className="text-message-foreground user-message-markdown"
       lineBreaks
       parseRawHtml={false}

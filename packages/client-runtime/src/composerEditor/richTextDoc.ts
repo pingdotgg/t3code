@@ -55,7 +55,7 @@ import {
   collectComposerContextReferences,
   type ComposerContextReferenceOccurrence,
 } from "@t3tools/shared/composerContextReferences";
-import { composerMathRanges } from "@t3tools/shared/composerInlineTokens";
+import { composerMathRanges, leadingSkillCommand } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "./markdownMath.ts";
 
 export type SkillMeta = { label: string; description: string | null };
@@ -858,6 +858,8 @@ function atomJsonForSegment(
         skillName: segment.name,
         skillLabel: meta.label,
         skillDescription: meta.description,
+        // A leading `/name` keeps that spelling: its provider runs it only as a command.
+        ...(segment.source.startsWith("/") ? { source: segment.source } : {}),
       },
     };
   }
@@ -952,6 +954,8 @@ export function buildTiptapContent(
     literalText?: boolean;
     literalLength?: number;
     isKnownModel?: IsKnownModel;
+    /** `value` starts the prompt of a provider that runs a leading `/name` as its skill. */
+    skillCommandAtStart?: boolean;
   },
 ): Record<string, unknown>[] {
   const chips = { skill: skillLabelFor, model: options?.isKnownModel ?? NO_MODELS };
@@ -988,13 +992,14 @@ export function buildTiptapContent(
   // Math stays editable source. Shield its commands and Markdown-like markers
   // from styling and context-chip parsing, then restore ordinary text nodes.
   const text = chunks
-    .map((chunk) => {
+    .map((chunk, index) => {
       if ("source" in chunk) {
         atoms.push(textJsonForSpan(chunk.source, []));
         atomSources.push(chunk.source);
         return sentinel;
       }
-      return splitPromptIntoComposerSegments(chunk.text)
+      const skillCommandAtStart = options?.skillCommandAtStart && index === 0 && literal === "";
+      return splitPromptIntoComposerSegments(chunk.text, undefined, { skillCommandAtStart })
         .map((segment) => {
           if (segment.type === "text") return segment.text;
           const atom = atomJsonForSegment(segment, chips);
@@ -1226,7 +1231,12 @@ export function buildTiptapContent(
 export function buildDocJson(
   value: string,
   skillLabelFor: (name: string) => SkillMeta | null,
-  options?: { styling?: boolean; literalText?: boolean; isKnownModel?: IsKnownModel },
+  options?: {
+    styling?: boolean;
+    literalText?: boolean;
+    isKnownModel?: IsKnownModel;
+    skillCommandAtStart?: boolean;
+  },
 ) {
   const content = buildTiptapContent(value, skillLabelFor, options);
   if (content.at(-1)?.type === "horizontalRule") content.push({ type: "paragraph" });
@@ -1267,6 +1277,7 @@ function readAtomSource(node: ProseMirrorNode): string {
     case "composer-context-reference":
       return typeof attrs.source === "string" ? attrs.source : "";
     case "composer-skill": {
+      if (typeof attrs.source === "string" && attrs.source) return attrs.source;
       const name = typeof attrs.skillName === "string" ? attrs.skillName : "";
       return name ? `$${name}` : "";
     }
@@ -1982,6 +1993,29 @@ function isStaleChip(node: ProseMirrorNode, chips: ChipResolver): boolean {
   return false;
 }
 
+function skillCommandSource(node: ProseMirrorNode): string | null {
+  const { source } = node.attrs as Record<string, unknown>;
+  return node.type.name === "composer-skill" && typeof source === "string" && source !== ""
+    ? source
+    : null;
+}
+
+/**
+ * Whether the document opens with a skill command chip or with text that may become one: the
+ * cheap test before an edit is checked against the serialized prompt.
+ */
+export function mayLeadWithSkillCommand(doc: ProseMirrorNode): boolean {
+  let lead = doc.firstChild;
+  while (lead && !lead.isInline) lead = lead.firstChild;
+  if (!lead) return false;
+  return skillCommandSource(lead) !== null || (lead.text?.startsWith("/") ?? false);
+}
+
+/** A replacement that makes or unmakes a skill command chip, not a `$name` or model chip. */
+export function isSkillCommandReplacement({ node }: SkillChipReplacement): boolean {
+  return skillCommandSource(node) !== null || (node.text?.startsWith("/") ?? false);
+}
+
 /**
  * Use the same Markdown token boundaries as draft restoration. Apply edits
  * last-first so positions stay valid and unrelated citation nodes keep their keys.
@@ -1990,21 +2024,32 @@ export function skillChipReplacements(
   doc: ProseMirrorNode,
   skillLabelFor: (name: string) => SkillMeta | null,
   isKnownModel: IsKnownModel = NO_MODELS,
+  skillCommandAtStart = false,
 ): SkillChipReplacement[] {
   const chips = { skill: skillLabelFor, model: isKnownModel };
   const schema = doc.type.schema;
   const replacements: SkillChipReplacement[] = [];
+  const map = serializeEditorDoc(doc);
+  // A command chip stands only while the prompt itself starts with that command: text typed
+  // before or against it, or a heading or list marker around it, leaves a `/name` no provider runs.
+  const command = skillCommandAtStart ? leadingSkillCommand(map.value) : null;
+  const lead = map.runs[0];
+  const commandPos =
+    command && lead?.kind === "token" && lead.mdStart === 0 && lead.openLen === 0 ? lead.pmPos : -1;
   doc.descendants((node, pos) => {
-    if (!isStaleChip(node, chips)) return;
+    const source = skillCommandSource(node);
+    const strayCommand = source !== null && (pos !== commandPos || source !== command?.source);
+    if (!strayCommand && !isStaleChip(node, chips)) return;
     replacements.push({
       from: pos,
       to: pos + node.nodeSize,
       node: schema.text(readAtomSource(node), node.marks),
     });
   });
-  const map = serializeEditorDoc(doc);
   let end = 0;
-  for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences)) {
+  for (const segment of splitPromptIntoComposerSegments(map.value, map.contextReferences, {
+    skillCommandAtStart,
+  })) {
     const start = end;
     end += segment.type === "text" ? segment.text.length : segment.source.length;
     if (segment.type !== "skill" && segment.type !== "model") continue;

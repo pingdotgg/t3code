@@ -223,7 +223,8 @@ export function ComposerEditor({
   const selectedCitation = selected
     ? collectAssistantCitations(selected.source)[0]?.citation
     : undefined;
-  const selectedSkillName = selected?.source.match(/^\p{Sc}(.+)$/u)?.[1];
+  // A skill chip is `$name`, or the `/name` command a provider runs at the prompt's start.
+  const selectedSkillName = selected?.source.match(/^(?:\p{Sc}|\/)(.+)$/u)?.[1];
   const selectedSkill = selectedSkillName
     ? props.skills?.find((skill) => skill.name === selectedSkillName)
     : undefined;

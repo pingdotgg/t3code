@@ -108,6 +108,7 @@ import {
   userMessageMarkdown,
   withSecretNames,
 } from "./userMessageText.ts";
+import { type MentionSkillCommand, useSentSkillCommand } from "./mentionLinks.ts";
 import { HomeWidgetCard } from "./HomeWidgetCard.tsx";
 import { TimelineHtmlRender } from "./HtmlRender.tsx";
 import { TimelineMcpApp } from "./McpApp.tsx";
@@ -490,6 +491,7 @@ function UserMessageBubbleContent(props: {
   readonly bubbleViews: Map<string, NativeView>;
   readonly mediaWidth: number;
   readonly markdown: string | null;
+  readonly skillCommand: MentionSkillCommand | null;
   readonly text: string;
   readonly shown: string;
   readonly quotes: ReadonlyArray<{
@@ -570,6 +572,7 @@ function UserMessageBubbleContent(props: {
           workspaceRoot={workspaceRoot}
           text={props.markdown}
           variant="userBubble"
+          skillCommand={props.skillCommand ?? undefined}
         />
       ) : props.text.length > 0 ? (
         <Text fontSize={16} lineHeight={22} color={theme.userBubbleForeground}>
@@ -667,6 +670,7 @@ const AutomationMessage = memo(function AutomationMessage(props: {
                 bubbleViews={bubbleViews}
                 mediaWidth={mediaWidth}
                 markdown={markdown}
+                skillCommand={null}
                 text={text}
                 shown={shown}
                 quotes={body.quotes}
@@ -715,6 +719,14 @@ const UserMessage = memo(function UserMessage(props: {
   // The column right of USER_OUTER_LAYOUT's 56 pt inset.
   const mediaWidth = Math.max(0, useTimelineEmbedWidth() - 40);
   const bubbleViews = useState(() => new Map<string, NativeView>())[0];
+  const presentation = resolveUserMessagePresentation(message);
+  const body = splitUserMessageFileQuotes(
+    withSecretNames(
+      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
+    ),
+    message.context?.records,
+  );
+  const skillCommand = useSentSkillCommand(threadRef, message.text, body.text);
   const modelSwitch =
     message.projectedItem?.item.type === "user_message"
       ? message.projectedItem.item.modelSwitch
@@ -737,13 +749,6 @@ const UserMessage = memo(function UserMessage(props: {
       </View>
     );
   }
-  const presentation = resolveUserMessagePresentation(message);
-  const body = splitUserMessageFileQuotes(
-    withSecretNames(
-      withoutVoiceReferences(presentation.text, message.context, message.attachments ?? []),
-    ),
-    message.context?.records,
-  );
   const citations = collectAssistantCitations(body.text);
   // Context chips, such as review comments, read as their labels.
   const withoutRefs = replaceComposerContextReferences(
@@ -753,7 +758,8 @@ const UserMessage = memo(function UserMessage(props: {
   const shown = citations.length > 0 ? assistantCitationsToPlainText(withoutRefs) : withoutRefs;
   const text = shown.trim();
   // Null for text that markdown would draw the same, which keeps its plain text node.
-  const markdown = text.length > 0 ? userMessageMarkdown(body.text, shown) : null;
+  const markdown =
+    text.length > 0 ? userMessageMarkdown(body.text, shown, skillCommand !== null) : null;
   const attachments = message.attachments ?? [];
   // apps/mobile: media stands above the bubble, and a message of only files is file cards.
   const standaloneMedia =
@@ -858,6 +864,7 @@ const UserMessage = memo(function UserMessage(props: {
               bubbleViews={bubbleViews}
               mediaWidth={mediaWidth}
               markdown={markdown}
+              skillCommand={skillCommand}
               text={text}
               shown={shown}
               quotes={body.quotes}

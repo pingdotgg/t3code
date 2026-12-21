@@ -17,6 +17,8 @@ import {
   isProviderWorkspaceSnapshotScanning,
   resolveProviderMentionSkillsForCwd,
   resolveProviderSkillsForCwd,
+  sentSkillCommand,
+  skillCommandLinkPattern,
   resolveProviderSlashCommandsForCwd,
   resolveProvidersForCwd,
 } from "./providerSkills.ts";
@@ -112,6 +114,38 @@ describe("getProviderSlashCommandsForSlashMenu", () => {
     expect(dedupeSlashMenuItems([skillItem, commandItem])).toEqual([commandItem]);
     expect(dedupeSlashMenuItems([skillItem])).toEqual([skillItem]);
     expect(getProviderSlashCommandsForSlashMenu([command], [skill], driver, false)).toEqual([]);
+  });
+});
+
+// regression: #58719 a leading skill command showed as text, and the first fix rewrote it to `$name`
+describe("sent skill commands", () => {
+  const skills = [{ name: "babysit" }];
+  const sent = (prompt: string, shown = prompt, runsSkillCommands = true) =>
+    sentSkillCommand({ runsSkillCommands, prompt, shown, skills })?.source ?? null;
+
+  it("reads only a command the stored prompt starts with and the bubble still shows first", () => {
+    expect(sent("/babysit please")).toBe("/babysit");
+    expect(sent("/babysit")).toBe("/babysit");
+    expect(sent("/babysit please", undefined, false)).toBeNull();
+    expect(sent("/compact please")).toBeNull();
+    expect(sent("/babysitter please")).toBeNull();
+    // A guest's words and a prompt whose leading file quote is shown apart were not commands.
+    expect(sent("Guest Ada says: /babysit please", "/babysit please")).toBeNull();
+    expect(sent("[a.ts](t3-context://v1/review-comment/c1) /babysit", "/babysit")).toBeNull();
+  });
+
+  it("links the command in the first text run and leaves the text as written", () => {
+    const shown = "/babysit please\n/babysit again\nplease /babysit";
+    const pattern = new RegExp(skillCommandLinkPattern(shown, "/babysit"), "u");
+    // Mobile renderers match each run by itself; the selectable text stays `/babysit please`.
+    expect(shown.split("\n").map((run) => pattern.exec(run)?.[0] ?? null)).toEqual([
+      "/babysit",
+      null,
+      null,
+    ]);
+    expect(new RegExp(skillCommandLinkPattern("/babysit", "/babysit")).exec("/babysit")?.[0]).toBe(
+      "/babysit",
+    );
   });
 });
 

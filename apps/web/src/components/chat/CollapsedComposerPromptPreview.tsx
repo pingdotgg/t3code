@@ -65,6 +65,7 @@ function resolvedContextRecord(
 export function CollapsedComposerPromptPreview(props: {
   prompt: string;
   skills: ReadonlyArray<ServerProviderSkill>;
+  skillCommandAtStart?: boolean | undefined;
   contextRecords: ComposerDraftContextRecords;
   theme: Theme;
 }) {
@@ -76,7 +77,9 @@ function renderSegments(
   m: ReturnType<typeof useMessages>,
 ): ReactNode[] {
   let offset = 0;
-  return splitPromptIntoComposerSegments(props.prompt).map((segment) => {
+  return splitPromptIntoComposerSegments(props.prompt, undefined, {
+    skillCommandAtStart: props.skillCommandAtStart,
+  }).map((segment) => {
     const key = offset;
     offset += segment.type === "text" ? segment.text.length : segment.source.length;
     switch (segment.type) {

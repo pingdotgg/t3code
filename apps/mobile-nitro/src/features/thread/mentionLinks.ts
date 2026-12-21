@@ -1,6 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
-import { resolveProviderMentionSkillsForCwd } from "@t3tools/client-runtime/providerSkills";
+import {
+  providerRunsSkillCommands,
+  resolveProviderMentionSkillsForCwd,
+  sentSkillCommand,
+} from "@t3tools/client-runtime/providerSkills";
 import { EnvironmentId, type ScopedThreadRef, ThreadId } from "@t3tools/contracts";
+import { leadingSkillCommand } from "@t3tools/shared/composerInlineTokens";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { Atom } from "effect/reactivity";
@@ -25,10 +30,11 @@ import {
   type MentionModel,
   mentionModels,
   type MentionSkill,
+  type MentionSkillCommand,
 } from "./mentionLinks.logic.ts";
 import { messageChipColor, messageTextColor } from "./threadLinkChips.logic.ts";
 
-export type { MentionLinkTarget };
+export type { MentionLinkTarget, MentionSkillCommand };
 
 const NO_SKILLS: ReadonlyArray<MentionSkill> = [];
 const NO_MODELS: ReadonlyArray<MentionModel> = [];
@@ -75,6 +81,42 @@ const threadSkillsAtom = Atom.family((key: string) => {
   }).pipe(Atom.withLabel(`nitro:thread-skills:${key}`));
 });
 
+/** Whether the thread's provider runs a prompt's leading `/name` as its skill. */
+const threadRunsSkillCommandsAtom = Atom.family((key: string) => {
+  const [environmentId, threadId] = decodeThreadKey(JSON.parse(key));
+  return Atom.make((get) => {
+    const shell = get(environmentThreadShells.quietThreadShellAtom({ environmentId, threadId }));
+    const instanceId = shell?.modelSelection.instanceId;
+    const provider = (get(serverEnvironment.providersValueAtom(environmentId)) ?? []).find(
+      (candidate) => candidate.instanceId === instanceId,
+    );
+    return providerRunsSkillCommands(provider?.driver);
+  }).pipe(Atom.withLabel(`nitro:thread-skill-commands:${key}`));
+});
+const noSkillCommandsAtom = Atom.make(false);
+
+/**
+ * The skill command a sent prompt ran, as apps/mobile's thread feed reads it: `prompt` is the
+ * stored text and `shown` what the bubble draws. Only a prompt that starts with a command
+ * subscribes to the thread's provider and skills.
+ */
+export function useSentSkillCommand(
+  threadRef: ScopedThreadRef,
+  prompt: string,
+  shown: string,
+): MentionSkillCommand | null {
+  const key = JSON.stringify([threadRef.environmentId, threadRef.threadId]);
+  const leading = leadingSkillCommand(prompt) !== null;
+  const runsSkillCommands = useAtomValue(
+    leading ? threadRunsSkillCommandsAtom(key) : noSkillCommandsAtom,
+  );
+  const skills = useAtomValue(runsSkillCommands ? threadSkillsAtom(key) : noSkillsAtom);
+  return useMemo(
+    () => sentSkillCommand({ runsSkillCommands, prompt, shown, skills }),
+    [runsSkillCommands, prompt, shown, skills],
+  );
+}
+
 /** apps/mobile's modelMentionsAtom: the models a message names, by its environment and sources. */
 const modelMentionsAtom = Atom.family((key: string) => {
   const [environment = "", ...sources] = key.split("\n");
@@ -116,6 +158,8 @@ export function useMentionLinks(
   threadRef: ScopedThreadRef,
   text: string,
   variant?: MarkdownStyleVariant,
+  /** The skill command the message starts with, which draws as that skill's chip. */
+  command?: MentionSkillCommand,
 ): {
   readonly linksJson: string;
   readonly target: (url: string) => MentionLinkTarget | null;
@@ -139,11 +183,16 @@ export function useMentionLinks(
     const skills = mentionedSkills(text, threadSkills);
     const body = messageTextColor(theme, variant);
     return {
-      linksJson: mentionLinksJson(skills, models, {
-        color: (accent) => (accent === undefined ? body : messageChipColor(theme, accent, body)),
-        fontFamily: medium === regular ? "" : medium,
-      }),
-      target: (url: string) => mentionLinkTarget(url, skills, models),
+      linksJson: mentionLinksJson(
+        skills,
+        models,
+        {
+          color: (accent) => (accent === undefined ? body : messageChipColor(theme, accent, body)),
+          fontFamily: medium === regular ? "" : medium,
+        },
+        command && { ...command, text },
+      ),
+      target: (url: string) => mentionLinkTarget(url, skills, models, command),
     };
-  }, [text, threadSkills, models, theme, variant, regular, medium]);
+  }, [text, threadSkills, models, theme, variant, regular, medium, command]);
 }

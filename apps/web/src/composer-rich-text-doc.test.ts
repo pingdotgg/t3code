@@ -61,6 +61,7 @@ const schema = getSchemaByResolvedExtensions(
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: null },
     }),
     stubAtom("composer-model", {
       instanceId: { default: "" },
@@ -131,6 +132,7 @@ const plainSchema = getSchemaByResolvedExtensions(
       skillName: { default: "" },
       skillLabel: { default: "" },
       skillDescription: { default: null },
+      source: { default: null },
     }),
     stubAtom("composer-model", {
       instanceId: { default: "" },
@@ -241,6 +243,36 @@ describe("composer rich text document model", () => {
       const map = roundTrip(value);
       expect(map.value).toBe(value);
       expect(map.runs.filter((run) => run.nodeName === "composer-skill")).toHaveLength(3);
+    }
+  });
+
+  it("keeps a leading skill command the command its provider runs", () => {
+    const value = "/file-pr $babysit-pr, then /file-pr";
+    const known = (name: string) => ({ label: name, description: null });
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(value, known, { skillCommandAtStart: true }),
+    );
+    const map = serializeEditorDoc(doc);
+    expect(map.value).toBe(value);
+    expect(map.runs.filter((run) => run.nodeName === "composer-skill")).toHaveLength(2);
+    expect(skillChipReplacements(doc, known, undefined, true)).toEqual([]);
+    // Under a provider without native skill commands, the chip turns back into its text.
+    const stale = skillChipReplacements(doc, known, undefined, false);
+    expect(stale.map((replacement) => replacement.node.text)).toEqual(["/file-pr"]);
+    // So does a chip that text was typed against or before: neither prompt starts with the command.
+    const chip = doc.firstChild!.firstChild!.toJSON();
+    for (const content of [
+      [chip, { type: "text", text: "rest" }],
+      [{ type: "text", text: "Hi " }, chip],
+    ]) {
+      const edited = ProseMirrorNode.fromJSON(schema, {
+        type: "doc",
+        content: [{ type: "paragraph", content }],
+      });
+      expect(
+        skillChipReplacements(edited, known, undefined, true).map(({ node }) => node.text),
+      ).toEqual(["/file-pr"]);
     }
   });
 
