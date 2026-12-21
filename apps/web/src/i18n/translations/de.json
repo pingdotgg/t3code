@@ -13184,5 +13184,14 @@
   "bd119eaca90fe559": ["Abgemeldet werden: ", ["clients"], "."],
   "33a463528e3f883a": "Auch unbenutzte Kopplungslinks funktionieren dann nicht mehr.",
   "bac62ec12d456c64": "Mit jeder Sitzung starten",
-  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen."
+  "18865b1ff5d8d40d": "Sonst starten Agenten ihn, sobald sie zum ersten Mal eines seiner Tools nutzen. Schalte das für Server ein, die Dateien überwachen oder einen Port öffnen.",
+  "7392c0b1eae05da5": "Dieses Schema kann nie erlaubt werden.",
+  "ac472532e1b7f572": "Dieses Schema braucht eine exakte Regel: Host und Pfad ohne Platzhalter.",
+  "5457983ab571fb07": "Verwende die Form myapp://host/pfad/*",
+  "c8dd354ae9c03363": "Links im Chat, die mit dem Schema einer anderen App beginnen, etwa myapp://open/thing, bewirken nichts, solange keine Regel sie erlaubt. * steht für beliebigen Text. Mit ?* oder #* erlaubst du auch Query oder Fragment. T3 Code fragt nach, bevor der erste Link einer Regel nach jedem Start geöffnet wird.",
+  "15b7be5f90da121a": "Alle benutzerdefinierten Link-Regeln entfernen",
+  "aff55f5e374a783b": ["Regel ", ["_gt_1"], " entfernen"],
+  "97769cd6b3bd421f": "Neue benutzerdefinierte Link-Regel",
+  "a8d3c4ad89ab2202": "Benutzerdefinierte Link-Regeln",
+  "7bed88a5a0d3b140": "Deep Link URL-Schema App öffnen erlauben Protokoll Allowlist myapp"
 }

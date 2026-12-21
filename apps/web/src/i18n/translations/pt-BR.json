@@ -12890,5 +12890,14 @@
   "bd119eaca90fe559": ["Serão desconectados: ", ["clients"], "."],
   "33a463528e3f883a": "Os links de pareamento não usados também deixam de funcionar.",
   "bac62ec12d456c64": "Iniciar a cada sessão",
-  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta."
+  "18865b1ff5d8d40d": "Caso contrário, os agentes o iniciam ao usar uma das ferramentas dele pela primeira vez. Ative para um servidor que monitora arquivos ou abre uma porta.",
+  "7392c0b1eae05da5": "Este esquema nunca pode ser permitido.",
+  "ac472532e1b7f572": "Este esquema exige uma regra exata: host e caminho sem curingas.",
+  "5457983ab571fb07": "Use o formato myapp://host/caminho/*",
+  "c8dd354ae9c03363": "Links do chat que começam com o esquema de outro app, como myapp://open/thing, não fazem nada a menos que uma regra os permita. * corresponde a qualquer texto. Adicione ?* ou #* para permitir também consulta ou fragmento. O T3 Code pergunta antes de abrir o primeiro link de uma regra a cada inicialização.",
+  "15b7be5f90da121a": "Remover todas as regras de links personalizados",
+  "aff55f5e374a783b": ["Remover regra ", ["_gt_1"]],
+  "97769cd6b3bd421f": "Nova regra de link personalizado",
+  "a8d3c4ad89ab2202": "Regras de links personalizados",
+  "7bed88a5a0d3b140": "deep link esquema url app abrir permitir protocolo lista de permissões myapp"
 }

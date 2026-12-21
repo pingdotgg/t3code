@@ -190,5 +190,7 @@
   "4188ef53a7b02ef1": "Imagens",
   "c38ec1ad5100c82e": "Atualização manual necessária",
   "50423d47fe8e463f": "Esta cópia não pode instalar atualizações. Execute o AppImage diretamente ou instale o pacote .deb no Ubuntu ou Debian.",
-  "9836bb67559ddebc": "Abrir página de downloads"
+  "9836bb67559ddebc": "Abrir página de downloads",
+  "5a1ec70ef4454dc8": ["Abrir este link ", ["protocol"], " em ", ["appName"], "?"],
+  "9897c1637494d509": ["Sua regra de link ", ["rule"], " permite este link:\n\n", ["url"]]
 }

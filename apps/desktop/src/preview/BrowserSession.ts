@@ -1,3 +1,4 @@
+import { NEVER_OPEN_PROTOCOLS } from "@t3tools/shared/customUrlSchemes";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
 import { app, BrowserWindow, session, systemPreferences } from "electron";
@@ -40,25 +41,11 @@ const ALLOWED_PREVIEW_PERMISSIONS: ReadonlySet<string> = new Set([
   // Deny notifications: pages could impersonate T3 Code; app notifications use the default session.
 ]);
 
-const NEVER_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set([
-  "about:",
-  "blob:",
-  "chrome:",
-  "data:",
-  "devtools:",
-  "file:",
-  "filesystem:",
-  "http:",
-  "https:",
-  "javascript:",
-  "view-source:",
-]);
-
 const externalProtocolPromptUrl = (rawUrl: string | undefined): string | null => {
   if (!rawUrl) return null;
   try {
     const url = new URL(rawUrl);
-    return NEVER_EXTERNAL_PROTOCOLS.has(url.protocol) ? null : url.href;
+    return NEVER_OPEN_PROTOCOLS.has(url.protocol) ? null : url.href;
   } catch {
     return null;
   }

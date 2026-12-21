@@ -12396,5 +12396,14 @@
   "bd119eaca90fe559": ["This signs out: ", ["clients"], "."],
   "33a463528e3f883a": "Unused pairing links stop working too.",
   "bac62ec12d456c64": "Start with every session",
-  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port."
+  "18865b1ff5d8d40d": "Agents otherwise start it when they first use one of its tools. Turn this on for a server that watches files or opens a port.",
+  "7392c0b1eae05da5": "This scheme can never be allowed.",
+  "ac472532e1b7f572": "This scheme needs an exact rule: a host and path with no wildcards.",
+  "5457983ab571fb07": "Use the form myapp://host/path/*",
+  "c8dd354ae9c03363": "Chat links that start with another app's scheme, like myapp://open/thing, do nothing unless a rule allows them. * matches any text. Add ?* or #* to also allow a query or fragment. T3 Code asks before a rule's first link opens each time it starts.",
+  "15b7be5f90da121a": "Remove all custom link rules",
+  "aff55f5e374a783b": ["Remove rule ", ["_gt_1"]],
+  "97769cd6b3bd421f": "New custom link rule",
+  "a8d3c4ad89ab2202": "Custom link rules",
+  "7bed88a5a0d3b140": "deep link url scheme app open allow protocol allowlist myapp"
 }

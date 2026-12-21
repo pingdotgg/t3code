@@ -1,10 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import { beforeEach, vi } from "vite-plus/test";
 
-const { openExternalMock, writeTextMock } = vi.hoisted(() => ({
+const { openExternalMock, writeTextMock, showMessageBoxMock, appNameMock } = vi.hoisted(() => ({
   openExternalMock: vi.fn(),
   writeTextMock: vi.fn(),
+  showMessageBoxMock: vi.fn(),
+  appNameMock: vi.fn(),
 }));
 
 vi.mock("electron", () => ({
@@ -14,6 +17,9 @@ vi.mock("electron", () => ({
   clipboard: {
     writeText: writeTextMock,
   },
+  app: { getApplicationNameForProtocol: appNameMock },
+  dialog: { showMessageBox: showMessageBoxMock },
+  BrowserWindow: { getFocusedWindow: () => null },
 }));
 
 import * as ElectronShell from "./ElectronShell.ts";
@@ -22,6 +28,8 @@ describe("ElectronShell", () => {
   beforeEach(() => {
     openExternalMock.mockReset();
     writeTextMock.mockReset();
+    showMessageBoxMock.mockReset();
+    appNameMock.mockReset();
   });
 
   it.effect("opens remote SSH editor URLs", () =>
@@ -116,4 +124,55 @@ describe("ElectronShell", () => {
       assert.equal(openExternalMock.mock.calls.length, 0);
     }).pipe(Effect.provide(ElectronShell.layer)),
   );
+
+  it.effect("opens custom scheme links only when a user rule allows them", () =>
+    Effect.gen(function* () {
+      openExternalMock.mockResolvedValue(undefined);
+      appNameMock.mockResolvedValue("Portfolio");
+      showMessageBoxMock.mockResolvedValue({ response: 0 });
+      const electronShell = yield* ElectronShell.ElectronShell;
+      const rules = ["portfolio://ws/*"];
+
+      assert.equal(yield* electronShell.openExternal("portfolio://ws/schema"), false);
+      assert.equal(yield* electronShell.openExternal("portfolio://other/schema", rules), false);
+      assert.equal(
+        yield* electronShell.openExternal("javascript://ws/x%0Aalert(1)", ["javascript://"]),
+        false,
+      );
+      assert.equal(openExternalMock.mock.calls.length, 0);
+      assert.equal(showMessageBoxMock.mock.calls.length, 0);
+
+      assert.equal(yield* electronShell.openExternal("portfolio://ws/schema", rules), true);
+      assert.deepEqual(openExternalMock.mock.calls, [["portfolio://ws/schema"]]);
+      assert.equal(showMessageBoxMock.mock.calls.length, 1);
+      assert.include(showMessageBoxMock.mock.calls[0]![0].message, "Portfolio");
+
+      // The rule was confirmed once; later opens go straight through.
+      assert.equal(yield* electronShell.openExternal("portfolio://ws/other", rules), true);
+      assert.equal(showMessageBoxMock.mock.calls.length, 1);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it.effect("does not open a custom scheme link the user declines", () =>
+    Effect.gen(function* () {
+      showMessageBoxMock.mockResolvedValue({ response: 1 });
+      appNameMock.mockResolvedValue("");
+      const electronShell = yield* ElectronShell.ElectronShell;
+
+      assert.equal(
+        yield* electronShell.openExternal("myapp://open/thing", ["myapp://open/*"]),
+        false,
+      );
+      assert.equal(openExternalMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(ElectronShell.layer)),
+  );
+
+  it("keeps popup and navigation parsing free of custom rules", () => {
+    assert.isTrue(Option.isNone(ElectronShell.parseSafeExternalUrl("portfolio://ws/schema")));
+    assert.isTrue(
+      Option.isSome(
+        ElectronShell.parseSafeExternalUrl("portfolio://ws/schema", ["portfolio://ws/*"]),
+      ),
+    );
+  });
 });

@@ -190,5 +190,7 @@
   "4188ef53a7b02ef1": "Obrazy",
   "c38ec1ad5100c82e": "Wymagana ręczna aktualizacja",
   "50423d47fe8e463f": "Ta kopia nie może instalować aktualizacji. Uruchom plik AppImage bezpośrednio lub zainstaluj pakiet .deb w Ubuntu lub Debianie.",
-  "9836bb67559ddebc": "Otwórz stronę pobierania"
+  "9836bb67559ddebc": "Otwórz stronę pobierania",
+  "5a1ec70ef4454dc8": ["Otworzyć ten link ", ["protocol"], " w aplikacji ", ["appName"], "?"],
+  "9897c1637494d509": ["Twoja reguła linku ", ["rule"], " zezwala na ten link:\n\n", ["url"]]
 }

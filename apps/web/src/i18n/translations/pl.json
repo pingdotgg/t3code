@@ -13717,5 +13717,14 @@
   "bd119eaca90fe559": ["Zostaną wylogowani: ", ["clients"], "."],
   "33a463528e3f883a": "Nieużyte linki parowania też przestaną działać.",
   "bac62ec12d456c64": "Uruchamiaj z każdą sesją",
-  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port."
+  "18865b1ff5d8d40d": "W przeciwnym razie agenci uruchamiają go przy pierwszym użyciu jednego z jego narzędzi. Włącz dla serwera, który obserwuje pliki lub otwiera port.",
+  "7392c0b1eae05da5": "Tego schematu nigdy nie można zezwolić.",
+  "ac472532e1b7f572": "Ten schemat wymaga dokładnej reguły: hosta i ścieżki bez symboli wieloznacznych.",
+  "5457983ab571fb07": "Użyj formatu myapp://host/ścieżka/*",
+  "c8dd354ae9c03363": "Linki w czacie zaczynające się od schematu innej aplikacji, na przykład myapp://open/thing, nic nie robią, dopóki reguła ich nie zezwoli. * pasuje do dowolnego tekstu. Dodaj ?* lub #*, aby zezwolić także na zapytanie lub fragment. T3 Code pyta przed otwarciem pierwszego linku danej reguły po każdym uruchomieniu.",
+  "15b7be5f90da121a": "Usuń wszystkie reguły niestandardowych linków",
+  "aff55f5e374a783b": ["Usuń regułę ", ["_gt_1"]],
+  "97769cd6b3bd421f": "Nowa reguła niestandardowego linku",
+  "a8d3c4ad89ab2202": "Reguły niestandardowych linków",
+  "7bed88a5a0d3b140": "deep link schemat url aplikacja otwórz zezwól protokół lista dozwolonych myapp"
 }

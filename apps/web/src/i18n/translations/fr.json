@@ -12989,5 +12989,14 @@
   "bd119eaca90fe559": ["Seront déconnectés : ", ["clients"], "."],
   "33a463528e3f883a": "Les liens d’appairage non utilisés cessent aussi de fonctionner.",
   "bac62ec12d456c64": "Démarrer à chaque session",
-  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port."
+  "18865b1ff5d8d40d": "Sinon, les agents le démarrent à la première utilisation d’un de ses outils. Activez cette option pour un serveur qui surveille des fichiers ou ouvre un port.",
+  "7392c0b1eae05da5": "Ce schéma ne peut jamais être autorisé.",
+  "ac472532e1b7f572": "Ce schéma exige une règle exacte : un hôte et un chemin sans caractères génériques.",
+  "5457983ab571fb07": "Utilisez le format myapp://hôte/chemin/*",
+  "c8dd354ae9c03363": "Les liens du chat qui commencent par le schéma d'une autre app, comme myapp://open/thing, ne font rien tant qu'une règle ne les autorise pas. * correspond à n'importe quel texte. Ajoutez ?* ou #* pour autoriser aussi une requête ou un fragment. T3 Code demande confirmation avant l'ouverture du premier lien d'une règle à chaque démarrage.",
+  "15b7be5f90da121a": "Supprimer toutes les règles de liens personnalisés",
+  "aff55f5e374a783b": ["Supprimer la règle ", ["_gt_1"]],
+  "97769cd6b3bd421f": "Nouvelle règle de lien personnalisé",
+  "a8d3c4ad89ab2202": "Règles de liens personnalisés",
+  "7bed88a5a0d3b140": "lien profond schéma url app ouvrir autoriser protocole liste d'autorisation myapp"
 }

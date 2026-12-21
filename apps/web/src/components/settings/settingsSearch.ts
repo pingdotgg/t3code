@@ -1119,6 +1119,13 @@ const SETTINGS_SEARCH_ITEMS = [
     desktopOnly: true,
   },
   {
+    id: "custom-url-scheme-rules",
+    title: msg("Custom link rules"),
+    to: "/settings/general",
+    searchTerms: [msg("deep link url scheme app open allow protocol allowlist myapp")],
+    desktopOnly: true,
+  },
+  {
     id: "text-generation-model",
     title: msg("Text generation model"),
     to: "/settings/threads",

@@ -17,6 +17,8 @@ import {
   markdownImageSizeKey,
   safeDecodeURIComponent,
 } from "@t3tools/shared/markdownLinks";
+import { appLinkUrl } from "@t3tools/shared/appLinks";
+import { isCustomUrlSchemeAllowed } from "@t3tools/shared/customUrlSchemes";
 import { maskMarkdownFrontmatter } from "@t3tools/shared/markdownFrontmatter";
 import { isHostPath, isWindowsDrivePath, resolveWorkspaceFilePath } from "@t3tools/shared/path";
 import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
@@ -475,7 +477,7 @@ function safeUrl(value: string): string {
 const parseChatThreadLinkHref = (href: string, environmentId: EnvironmentId | null) =>
   parseThreadLinkHref(href, threadLinkOrigins(environmentId));
 
-function markdownUrlTransform(href: string) {
+function baseMarkdownUrlTransform(href: string) {
   if (parseAssistantCitationHref(href)) return href;
   if (parseComposerContextHref(href)) return href;
   if (parseThreadLinkHref(href)) return href;
@@ -483,6 +485,17 @@ function markdownUrlTransform(href: string) {
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
+}
+
+/** A `scheme://` link the transform keeps on desktop; the anchor drops it unless a user rule allows it. */
+const isCustomSchemeCandidate = (href: string) => {
+  const url = isElectron ? URL.parse(href) : null;
+  return url !== null && appLinkUrl(href) !== null && url.href.startsWith(`${url.protocol}//`);
+};
+
+function markdownUrlTransform(href: string, key: string) {
+  const safe = baseMarkdownUrlTransform(href);
+  return safe === "" && key === "href" && isCustomSchemeCandidate(href) ? href : safe;
 }
 
 const NO_MARKDOWN_EDITORS: ReadonlyArray<EditorId> = [];
@@ -1018,6 +1031,7 @@ function useChatMarkdownState(
     });
   // Subscribe so hydrated settings apply before the anchor synchronously decides whether to intercept _blank.
   const linkTargetPreference = useClientSettings((settings) => settings.browserLinkTarget);
+  const customUrlSchemeRules = useClientSettings((settings) => settings.customUrlSchemeRules);
   const mathEnabled = useClientSettings((settings) => settings.mathRenderingEnabled);
   // Keyed by the file links found, not the text, so streamed text that adds none keeps the
   // renderer context, and every block reading it, unchanged.
@@ -1381,6 +1395,7 @@ function useChatMarkdownState(
     isStreaming,
     previewMarkdownFences,
     linkTargetPreference,
+    customUrlSchemeRules,
     markdownFileLinkMetaByHref,
     onTaskListChange,
     onUseArtifactTemplate,
@@ -1607,7 +1622,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       />
     );
   },
-  a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
+  a: function MarkdownAnchor({ node, href: rawHref, children, title: _title, ...props }) {
     const m = useMessages();
     const gt = useGT();
     const {
@@ -1626,6 +1641,7 @@ const CHAT_MARKDOWN_COMPONENTS = {
       openIssueLink,
       openDeferredMarkdownLink,
       linkTargetPreference,
+      customUrlSchemeRules,
       openExternalLink,
       openExternalLinkInPreview,
       projectId,
@@ -1642,6 +1658,15 @@ const CHAT_MARKDOWN_COMPONENTS = {
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    // Custom-scheme links stay inert text until one of the user's rules names them.
+    const isCustomSchemeLink =
+      rawHref !== undefined &&
+      baseMarkdownUrlTransform(rawHref) === "" &&
+      isCustomSchemeCandidate(rawHref);
+    const href =
+      isCustomSchemeLink && !(rawHref && isCustomUrlSchemeAllowed(rawHref, customUrlSchemeRules))
+        ? undefined
+        : rawHref;
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
@@ -1830,6 +1855,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
               return;
             }
             if (event.defaultPrevented) return;
+            if (isCustomSchemeLink) {
+              // Only a click reaches here, and the desktop shell checks the rules again.
+              event.preventDefault();
+              event.stopPropagation();
+              void openExternalLink(href);
+              return;
+            }
             if (
               resolveLinkTarget({
                 url: href,

@@ -5,12 +5,16 @@ import {
   remoteSchemeForEditor,
 } from "@t3tools/contracts/editor";
 import type { SystemSettingsPane } from "@t3tools/contracts/ipc";
+import { findCustomUrlSchemeRule } from "@t3tools/shared/customUrlSchemes";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
 import * as Electron from "electron";
+import { msg } from "gt-i18n";
+
+import { m } from "../i18n/messages.ts";
 
 // Remote editor deep links and local editor file links must reach the OS handler.
 const SAFE_WEB_PROTOCOLS = new Set(["http:", "https:"]);
@@ -49,23 +53,62 @@ const isRemoteEditorUrl = (url: URL) =>
         url.pathname.startsWith("/ssh-remote+") &&
         url.pathname.length > "/ssh-remote+".length);
 
-export function parseSafeExternalUrl(rawUrl: unknown): Option.Option<string> {
+const isBuiltInSafeUrl = (url: URL) =>
+  SAFE_WEB_PROTOCOLS.has(url.protocol) ||
+  isAppLaunchUrl(url) ||
+  isRemoteEditorUrl(url) ||
+  isLocalEditorFileUrl(url);
+
+/**
+ * `customUrlSchemeRules` are the user's allow rules. Only callers that act on a click the user
+ * made pass them; popup and navigation handlers cannot tell a click from a script.
+ */
+export function parseSafeExternalUrl(
+  rawUrl: unknown,
+  customUrlSchemeRules: ReadonlyArray<string> = [],
+): Option.Option<string> {
   if (typeof rawUrl !== "string") {
     return Option.none();
   }
 
   try {
     const url = new URL(rawUrl);
-    return SAFE_WEB_PROTOCOLS.has(url.protocol) ||
-      isAppLaunchUrl(url) ||
-      isRemoteEditorUrl(url) ||
-      isLocalEditorFileUrl(url)
+    return isBuiltInSafeUrl(url) || findCustomUrlSchemeRule(url, customUrlSchemeRules) !== undefined
       ? Option.some(url.href)
       : Option.none();
   } catch {
     return Option.none();
   }
 }
+
+// Rules already confirmed since launch. Settings stay the only persisted consent.
+const confirmedRules = new Set<string>();
+
+const confirmCustomUrlOpen = async (url: URL, rule: string): Promise<boolean> => {
+  if (confirmedRules.has(rule)) return true;
+  const appName = await Electron.app.getApplicationNameForProtocol(`${url.protocol}//`);
+  const options: Electron.MessageBoxOptions = {
+    type: "question",
+    buttons: [m(msg({ context: "button, opens a link in another app" })`Open`), m(msg("Cancel"))],
+    defaultId: 1,
+    cancelId: 1,
+    message: appName
+      ? m(msg`Open this ${{ protocol: url.protocol.slice(0, -1) }} link in ${{ appName }}?`)
+      : m(msg`Open this ${{ protocol: url.protocol.slice(0, -1) }} link?`),
+    detail: m(
+      msg`Your link rule ${{ rule }} allows this link:
+
+${{ url: url.href.slice(0, 500) }}`,
+    ),
+  };
+  const parent = Electron.BrowserWindow.getFocusedWindow();
+  const { response } = await (parent
+    ? Electron.dialog.showMessageBox(parent, options)
+    : Electron.dialog.showMessageBox(options));
+  if (response !== 0) return false;
+  confirmedRules.add(rule);
+  return true;
+};
 
 /** Links that open in the browser, for callers such as popups that carry no identity. */
 export const parseWebExternalUrl = (rawUrl: unknown): Option.Option<string> =>
@@ -76,7 +119,10 @@ export const parseWebExternalUrl = (rawUrl: unknown): Option.Option<string> =>
 export class ElectronShell extends Context.Service<
   ElectronShell,
   {
-    readonly openExternal: (rawUrl: unknown) => Effect.Effect<boolean>;
+    readonly openExternal: (
+      rawUrl: unknown,
+      customUrlSchemeRules?: ReadonlyArray<string>,
+    ) => Effect.Effect<boolean>;
     readonly openSystemSettings: (pane: SystemSettingsPane) => Effect.Effect<boolean>;
     readonly copyText: (text: string) => Effect.Effect<void>;
     readonly showItemInFolder: (path: string) => Effect.Effect<void>;
@@ -85,16 +131,23 @@ export class ElectronShell extends Context.Service<
 
 /** @public */
 export const make = ElectronShell.of({
-  openExternal: Effect.fn("ElectronShell.openExternal")(function (rawUrl) {
-    return Option.match(parseSafeExternalUrl(rawUrl), {
+  openExternal: Effect.fn("ElectronShell.openExternal")(function (rawUrl, customUrlSchemeRules) {
+    return Option.match(parseSafeExternalUrl(rawUrl, customUrlSchemeRules), {
       onNone: () => Effect.succeed(false),
       onSome: (externalUrl) =>
-        Effect.promise(() =>
-          Electron.shell.openExternal(externalUrl).then(
-            () => true,
-            () => false,
-          ),
-        ),
+        Effect.promise(async () => {
+          const url = new URL(externalUrl);
+          const rule = isBuiltInSafeUrl(url)
+            ? undefined
+            : findCustomUrlSchemeRule(url, customUrlSchemeRules ?? []);
+          try {
+            if (rule !== undefined && !(await confirmCustomUrlOpen(url, rule))) return false;
+            await Electron.shell.openExternal(externalUrl);
+            return true;
+          } catch {
+            return false;
+          }
+        }),
     });
   }),
   openSystemSettings: Effect.fn("ElectronShell.openSystemSettings")(function (pane) {
