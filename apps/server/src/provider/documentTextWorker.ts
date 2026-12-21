@@ -108,7 +108,7 @@ const DRAWING_PICTURE_NAMESPACES = new Set([
   "http://schemas.openxmlformats.org/drawingml/2006/picture",
   "http://purl.oclc.org/ooxml/drawingml/picture",
 ]);
-const WORD_RUN_PROPERTIES = new Set(["vertAlign", "rFonts", "cs", "rtl"]);
+const WORD_RUN_PROPERTIES = new Set(["vertAlign", "rFonts", "cs", "rtl", "rStyle"]);
 const WORD_STYLE_ELEMENTS = new Set([
   "styles",
   "docDefaults",
@@ -272,8 +272,7 @@ interface XmlNode {
   officeHiddenContent?: boolean;
   wordPictureDescription?: string;
   wordScript?: "superscript" | "subscript";
-  wordSymbol?: boolean;
-  wordFonts?: { main?: boolean; csFont?: boolean; cs?: boolean; rtl?: boolean };
+  wordFonts?: Partial<Record<"ok" | "main" | "csFont" | "cs" | "rtl" | "styled", boolean>>;
   spaceCount?: number;
   wordOutlineHeadingLevel?: number;
   wordMergeCovered?: boolean;
@@ -1287,6 +1286,7 @@ function xml(
   odfHiddenLayers?: Set<string>,
   partial = false,
   odfFormula?: (href: string) => XmlNode | undefined,
+  docCs = false,
 ): XmlNode {
   const odf = [".odt", ".ods", ".odp"].includes(extension);
   const office = extension === ".docx" || extension === ".pptx";
@@ -1348,6 +1348,8 @@ function xml(
     const parent = stack.at(-1)!;
     parent.children.push(node);
     stack.push(node);
+    if (parent.wordFonts?.ok && name === "t")
+      node.odfSymbol = WORDPROCESSINGML_NAMESPACES.has(namespaceOf(tag.name, stack) ?? "");
     if (extension === ".docx" && name === "sym") {
       const namespace = namespaceOf(tag.name, stack);
       if (namespace && WORDPROCESSINGML_NAMESPACES.has(namespace)) {
@@ -1659,18 +1661,18 @@ function xml(
           ([name]) => name.endsWith(":val") && namespaceOf(name, scope) === namespace,
         )?.[1];
         if (node.name !== "vertAlign") {
-          const fonts = (parent.wordFonts ??= {});
-          const attr = (key: string) => odfAttribute(tag.attributes, key, scope, namespace)?.trim();
-          const isSymbol = (slot: string, theme = `${slot}Theme`) =>
-            !attr(theme) && attr(slot)?.toLowerCase() === "symbol";
-          if (node.name === "rFonts") {
-            fonts.csFont = isSymbol("cs", "cstheme");
-            fonts.main = attr("hint") === "eastAsia" ? isSymbol("eastAsia") : isSymbol("hAnsi");
-          } else {
-            fonts[node.name === "cs" ? "cs" : "rtl"] =
-              wordVanish(value === undefined ? {} : { val: value }) ?? false;
+          const f = (run.wordFonts ??= {});
+          if (node.name === "cs" || node.name === "rtl")
+            f[node.name] = value === undefined || Boolean(wordVanish({ val: value }));
+          else if (node.name === "rStyle") f.styled = Boolean(value?.trim());
+          else {
+            const a = (k: string) => odfAttribute(tag.attributes, k, scope, namespace)?.trim();
+            const sym = (k: string, t = `${k}Theme`) => !a(t) && a(k)?.toLowerCase() === "symbol";
+            f.csFont = sym("cs", "cstheme");
+            f.main = sym(a("hint") === "eastAsia" ? "eastAsia" : "hAnsi");
           }
-          run.wordSymbol = Boolean(fonts.cs || fonts.rtl ? fonts.csFont : fonts.main);
+          const cs = f.cs || f.rtl || ((docCs || f.styled) && (f.cs !== false || f.rtl !== false));
+          f.ok = Boolean(cs ? f.csFont && (f.cs || f.rtl || f.main) : f.main);
         } else if (value === "superscript" || value === "subscript") run.wordScript = value;
       }
     }
@@ -2239,12 +2241,7 @@ function xml(
     // XHTML can place the sign on either side of the digits, as in 10⁻³ and Ca²⁺.
     if (node.epubScript && value.length <= MAX_OUTPUT && /^[\d+−\s-]+$/u.test(value))
       value = scriptNumber(value, node.epubScript);
-    if (
-      node.odfSymbol ||
-      (stack.at(-2)?.wordSymbol &&
-        WORDPROCESSINGML_NAMESPACES.has(namespaceOf(openTags.at(-1)!.name, stack) ?? "") &&
-        node.name === "t")
-    )
+    if (node.odfSymbol)
       value = value.replace(
         /[\uf020-\uf0ff]/g,
         (char) => wordSymbolText("Symbol", char.charCodeAt(0).toString(16)) ?? char,
@@ -3788,6 +3785,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
     const notes: string[] = [];
     const skip = (name: string) =>
       notes.push(`\n[Skipped document part: ${name} (missing or invalid XML).]\n`);
+    let docCs = false;
     const read = (
       name: string,
       wordStyles?: WordStyleRunHidden | "definitions",
@@ -3807,6 +3805,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           odfHiddenLayers,
           partial,
           odfFormula,
+          docCs,
         );
       } catch (error) {
         if (error instanceof Truncation) throw error;
@@ -3862,6 +3861,10 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
         .resolve(dir, relationTarget("styles") || "styles.xml")
         .slice(1);
       const styles = has(stylesPath) ? read(stylesPath, "definitions") : undefined;
+      docCs = has(stylesPath) && !childNamed(styles, "styles");
+      for (const s of children(childNamed(styles, "styles")))
+        if (s.attrs.type !== "character")
+          docCs ||= all(s, ["cs", "rtl"], ["rPrChange"]).some((n) => wordVanish(n.attrs));
       const styleRunHidden = styles && wordStyleVisibility(styles);
       const numberingPath = NodePath.posix
         .resolve(dir, relationTarget("numbering") || "numbering.xml")

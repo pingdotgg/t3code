@@ -74,6 +74,9 @@ describe("DocumentText", () => {
       const path = NodePath.join(config.attachmentsDir, "symbols.docx");
       const ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
       const { local, central, end } = buildZip({
+        "word/styles.xml":
+          `<d:styles xmlns:d="${ns}"><d:style d:type="character" d:styleId="RTL">` +
+          '<d:rPr><d:rtl/><d:rFonts d:cs="Wingdings"/></d:rPr></d:style></d:styles>',
         "word/document.xml":
           `<d:document xmlns:d="${ns}" xmlns:s="${ns}" xmlns:x="urn:other"><d:body><d:p><d:r>` +
           '<d:sym s:font="Symbol" s:char="F061"/><d:t> = 5</d:t><d:sym s:font="Symbol" s:char="00b1" x:char="F062"/><d:t>2</d:t><d:sym s:font="Symbol" s:char="F0E2"/>' +
@@ -93,6 +96,9 @@ describe("DocumentText", () => {
           '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:hint="eastAsia" d:eastAsia="Wingdings"/></d:rPr><d:t>\uf061</d:t></d:r>' +
           '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:hint="eastAsia" d:eastAsia="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
           '<d:r><d:rPr><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:hAnsiTheme="minorHAnsi"/></d:rPr><d:t>\uf061</d:t></d:r>' +
+          '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol"/></d:rPr><d:t>\uf061</d:t></d:r>' +
+          '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol"/><d:cs d:val="0"/><d:rtl d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
+          '<d:r><d:rPr><d:rStyle d:val="RTL"/><d:rFonts d:ascii="Symbol" d:hAnsi="Symbol" d:cs="Symbol"/></d:rPr><d:t>\uf062</d:t></d:r>' +
           '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol" d:val="superscript"/></d:rPr><d:t>2</d:t></d:r>' +
           '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:vertAlign d:val="superscript"/></d:rPr><d:t>\uf02d2</d:t></d:r></d:p></d:body></d:document>',
       });
@@ -100,12 +106,28 @@ describe("DocumentText", () => {
       const stale = path + "-v26.txt";
       NodeFS.writeFileSync(stale, "= 52");
       const expected =
-        "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf0612⁻²";
+        "α = 5±2®\nα a±≤\uf0ae\uf0e0\uf061\uf0e0\uf061\uf061\uf061αβ\uf061\uf061β\uf061\uf061αβ2⁻²";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".docx"))).toBe(expected);
       const sidecar = yield* documents.ensure(path);
       expect(sidecar).toBe(path + "-v33.txt");
       expect(NodeFS.readFileSync(sidecar!, "utf8")).toBe(expected);
       expect(attachmentStoragePaths(path)).toContain(stale);
+      const rtlPath = NodePath.join(config.attachmentsDir, "symbols-rtl.docx");
+      const rtlZip = buildZip({
+        "word/styles.xml":
+          `<d:styles xmlns:d="${ns}"><d:style d:type="paragraph" d:styleId="Arabic">` +
+          "<d:rPr><d:rtl/></d:rPr></d:style></d:styles>",
+        "word/document.xml":
+          `<d:document xmlns:d="${ns}"><d:body><d:p><d:pPr><d:pStyle d:val="Arabic"/></d:pPr>` +
+          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/></d:rPr><d:t>\uf061</d:t></d:r>' +
+          '<d:r><d:rPr><d:rFonts d:hAnsi="Symbol"/><d:cs d:val="0"/><d:rtl d:val="0"/></d:rPr><d:t>\uf061</d:t></d:r>' +
+          "</d:p></d:body></d:document>",
+      });
+      NodeFS.writeFileSync(
+        rtlPath,
+        Buffer.concat([...rtlZip.local, ...rtlZip.central, rtlZip.end]),
+      );
+      expect(yield* Effect.promise(() => extractDocumentText(rtlPath, ".docx"))).toBe("\uf061α");
     }).pipe(Effect.provide(layer)),
   );
 
