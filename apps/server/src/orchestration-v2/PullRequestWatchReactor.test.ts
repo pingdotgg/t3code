@@ -1131,7 +1131,11 @@ it.layer(layerTest)("PullRequestWatchReactor", (it) => {
         holdRead = Deferred.await(release);
         checks = [...green, { name: "bot", status: "pending", description: null, url: null }];
         yield* Queue.clear(detailReads);
-        yield* Queue.offer(events, undefined);
+        yield* orchestrator.dispatch({
+          type: "thread.pull-request-watch.checks-reopen",
+          commandId: CommandId.make("pr-watch-ci-rerun"),
+          threadId,
+        });
         yield* Queue.take(detailReads);
         // Only the agent sees the short description rerun while that sweep is in flight.
         checks = green;

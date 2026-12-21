@@ -285,7 +285,7 @@ const make = Effect.gen(function* () {
       const watch = threadPullRequestsOf(thread).find((link) =>
         threadPullRequestKeysEqual(link, target),
       )?.watch;
-      if (watch?.until !== "merged" || watch.passedChecks.length === 0) return;
+      if (watch?.until !== "merged") return;
       const pending = detail.checks
         .filter((check) => check.status === "pending" && !check.placeholder)
         .map((check) => check.name);

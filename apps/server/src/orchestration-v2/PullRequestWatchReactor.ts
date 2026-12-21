@@ -258,6 +258,7 @@ function planRead(
 
 // A push can supersede a read even when the previous push already cleared the checks.
 const checksBeforeOf = ({ watch }: WatchTarget) => ({
+  owedChecksBefore: Boolean(watch.owedChecks?.length),
   ...(watch.checksPending !== undefined && { checksPendingBefore: watch.checksPending }),
   ...(watch.pushedAt !== undefined && { pushedAtBefore: watch.pushedAt }),
 });
