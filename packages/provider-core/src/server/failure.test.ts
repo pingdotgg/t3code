@@ -138,14 +138,14 @@ it("preserves actionable T3 errors wrapped by turn startup", () => {
 
 it("explains ACP sign-in and MCP startup failures without exposing agent details", () => {
   const providerSessionId = ProviderSessionId.make("provider-session:private-id");
-  const sessionOpenFailure = (code: number, details?: string) => ({
+  const sessionOpenFailure = (code: number, details?: string, method = "session/new") => ({
     _tag: "ProviderSessionOpenError",
     cause: new ProviderAdapter.ProviderAdapterOpenSessionError({
       driver: ProviderDriverKind.make("acpRegistry"),
       providerSessionId,
       cause: Cause.fail({
         _tag: "AcpRequestError",
-        method: "session/new",
+        method,
         code,
         errorMessage: "Private agent text",
         data: { details },
@@ -159,13 +159,17 @@ it("explains ACP sign-in and MCP startup failures without exposing agent details
   );
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603)));
   assert.isUndefined(knownProviderFailureMessage(sessionOpenFailure(-32603, "fetch failed")));
-  assert.equal(
-    makeProviderFailure({
-      cause: Cause.fail(
-        sessionOpenFailure(-32603, "MCP private-name initialize failed: HTTP 401: private details"),
-      ),
-    }).message,
-    "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+  const details = "MCP private-name initialize failed: HTTP 401: private details";
+  for (const method of ["session/new", "session/load", "session/resume", "session/fork"]) {
+    assert.equal(
+      makeProviderFailure({
+        cause: Cause.fail(sessionOpenFailure(-32603, details, method)),
+      }).message,
+      "The agent could not initialize an MCP server. Check the agent's MCP server settings and reconnect.",
+    );
+  }
+  assert.isUndefined(
+    knownProviderFailureMessage(sessionOpenFailure(-32603, details, "session/prompt")),
   );
 });
 

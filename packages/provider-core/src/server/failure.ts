@@ -217,7 +217,13 @@ function curatedCauseMessages(cause: unknown): {
         // ACP reserves -32000 for auth_required; the agent's own text is not shown.
         case "AcpRequestError": {
           const request = cause as Record<string, unknown>;
-          if (request.code === -32603 && request.method === "session/new") {
+          if (
+            request.code === -32603 &&
+            (request.method === "session/new" ||
+              request.method === "session/load" ||
+              request.method === "session/resume" ||
+              request.method === "session/fork")
+          ) {
             // The server name and diagnostic can contain private configuration.
             // Recognize the failure without echoing either into the thread.
             const details = stringField(request.data, "details");
