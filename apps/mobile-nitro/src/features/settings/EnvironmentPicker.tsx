@@ -4,6 +4,7 @@ import type {
   EnvironmentServerConfig,
 } from "@t3tools/client-runtime/connection";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { hasToolsSettings } from "@t3tools/client-runtime/tools-settings";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -44,17 +45,9 @@ export const settingsTargetsAtom = Atom.make((get): ReadonlyArray<SettingsTarget
   return targets;
 }).pipe(Atom.withLabel("nitro:settings-targets"));
 
-/** No target yet, but an environment is connecting or its server config is still arriving. */
-export const settingsConfigPendingAtom = Atom.make((get): boolean => {
-  if (get(settingsTargetsAtom).length > 0) return false;
-  for (const { connection, serverConfig } of get(
-    environmentPresentations.presentationsAtom,
-  ).values()) {
-    if (connection.phase === "connecting") return true;
-    if (connection.phase === "connected" && serverConfig === null) return true;
-  }
-  return false;
-}).pipe(Atom.withLabel("nitro:settings-config-pending"));
+export const settingsConfigPendingAtom = Atom.make((get): boolean =>
+  isSettingsConfigPending(get(environmentPresentations.presentationsAtom).values()),
+).pipe(Atom.withLabel("nitro:settings-config-pending"));
 
 /** `null` means every connected environment is selected (multi-environment scope). */
 const selectedEnvironmentIdsAtom = Atom.make<ReadonlySet<EnvironmentId> | null>(null).pipe(
@@ -102,6 +95,13 @@ export function useSettingsScopeFilter() {
   const availableTargets = useAtomValue(settingsTargetsAtom);
   const selectedIds = useAtomValue(selectedEnvironmentIdsAtom);
   const selectedProjectKey = useAtomValue(selectedSettingsProjectKeyAtom);
+  const configPending = useAtomValue(environmentPresentations.presentationsAtom, (presentations) =>
+    isSettingsConfigPending(
+      Array.from(presentations).flatMap(([environmentId, presentation]) =>
+        selectedIds === null || selectedIds.has(environmentId) ? [presentation] : [],
+      ),
+    ),
+  );
   const projects = useAtomValue(environmentProjects.projectsAtom);
   const groupingMode = useAtomValue(preferencesAtom, (p) => p.projectGroupingMode);
   const m = useMessages();
@@ -145,6 +145,7 @@ export function useSettingsScopeFilter() {
   return {
     availableTargets,
     selectedTargets,
+    configPending,
     selectedIds,
     projectGroups,
     selectableProjectGroups,

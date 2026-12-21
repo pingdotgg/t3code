@@ -1,5 +1,6 @@
 import type { EnvironmentId } from "@t3tools/contracts";
 import { buildProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
+import { isSettingsConfigPending } from "@t3tools/client-runtime/state/shared-settings";
 import { useLocale, useMessages } from "gt-react-native";
 import {
   createContext,
@@ -143,15 +144,11 @@ export function useSettingsEnvironmentFilter() {
       ),
     [availableTargets, selectedIds],
   );
-  // Nothing to show yet, but a selected environment is connecting or its config is still arriving.
-  const configPending =
-    selectedTargets.length === 0 &&
-    environments.some(
-      ({ environmentId, connection, serverConfig }) =>
-        (selectedIds === null || selectedIds.has(environmentId)) &&
-        (connection.phase === "connecting" ||
-          (connection.phase === "connected" && serverConfig === null)),
-    );
+  const configPending = isSettingsConfigPending(
+    environments.filter(
+      ({ environmentId }) => selectedIds === null || selectedIds.has(environmentId),
+    ),
+  );
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
