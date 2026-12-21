@@ -55,7 +55,6 @@ import {
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
-  parseWorktreeBaseRef,
 } from "@t3tools/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -504,15 +503,24 @@ const make = Effect.gen(function* () {
     }
   });
 
-  const hasLocalBase = (cwd: string, baseRef: string, requireLocalBranch: boolean) => {
-    // Git treats `-` as the previous checkout and `:/text` as a commit search.
-    if (baseRef.startsWith(":")) return Effect.succeed(true);
-    if (requireLocalBranch) {
-      const base = parseWorktreeBaseRef(baseRef);
-      if (base.kind === "remote") return Effect.succeed(false);
-      return git.hasCommit({ cwd, refName: `refs/heads/${base.name}` });
+  const resolveLocalBase = (
+    cwd: string,
+    strategy: Extract<ThreadLaunchWorkspaceStrategy, { type: "worktree" }>,
+    configuredBase: boolean,
+  ) => {
+    const { baseRef } = strategy;
+    if (configuredBase) {
+      return git.resolveWorktreeBaseBranch({
+        cwd,
+        refName: baseRef,
+        allowRemoteTracking: !strategy.startFromOrigin,
+      });
     }
-    return git.hasCommit({ cwd, refName: baseRef === "-" ? "@{-1}" : baseRef });
+    // Git treats `-` as the previous checkout and `:/text` as a commit search.
+    if (baseRef.startsWith(":")) return Effect.succeed(baseRef);
+    return git
+      .hasCommit({ cwd, refName: baseRef === "-" ? "@{-1}" : baseRef })
+      .pipe(Effect.map((exists) => (exists ? baseRef : null)));
   };
 
   const checkWorktreeBase: ThreadLaunchService["Service"]["checkWorktreeBase"] = Effect.fn(
@@ -572,14 +580,11 @@ const make = Effect.gen(function* () {
       if (configuredBase) yield* checkSelectedBase();
       return;
     }
-    // A cached tracking ref can outlive the remote branch. Only an exact local branch lets
-    // a configured remote base skip the fetch before the caller gives up its draft.
-    const needsFreshBase = configuredBase && strategy.startFromOrigin === true;
     // Errors keep their order below: missing repository, then base ref, then branch exists or conflicts.
-    const [repositoryRoot, hasBaseCommit, localBranches] = yield* Effect.all(
+    const [repositoryRoot, localBase, localBranches] = yield* Effect.all(
       [
         git.repositoryRoot(cwd).pipe(Effect.orElseSucceed(() => undefined)),
-        hasLocalBase(cwd, baseRef, needsFreshBase).pipe(Effect.orElseSucceed(() => true)),
+        resolveLocalBase(cwd, strategy, configuredBase).pipe(Effect.orElseSucceed(() => baseRef)),
         branch !== undefined
           ? git
               .listLocalBranchNames(cwd)
@@ -612,7 +617,7 @@ const make = Effect.gen(function* () {
       if (yield* git.hasRefNamed({ cwd, refName: baseRef })) return true;
       return !(yield* git.hasCommit({ cwd, refName: "HEAD" }));
     });
-    if (!hasBaseCommit && !(yield* resolvesAtRoot().pipe(Effect.orElseSucceed(() => true)))) {
+    if (localBase === null && !(yield* resolvesAtRoot().pipe(Effect.orElseSucceed(() => true)))) {
       yield* checkSelectedBase();
     }
     if (branch === undefined) return;
@@ -911,14 +916,19 @@ const make = Effect.gen(function* () {
           requestedBaseRef ===
             (yield* projectSettings(project.id).pipe(Effect.mapError(fail)))
               .defaultWorktreeBaseBranch;
-        const projectHasBase =
-          fetchedBase ||
-          (projectIsRepository &&
-            (yield* hasLocalBase(
-              project.workspaceRoot,
-              startRef,
-              configuredBase && startFromOrigin,
-            ).pipe(Effect.mapError(fail))));
+        const localBase =
+          projectIsRepository && !fetchedBase
+            ? yield* resolveLocalBase(
+                project.workspaceRoot,
+                input.workspaceStrategy,
+                configuredBase,
+              ).pipe(Effect.mapError(fail))
+            : null;
+        if (localBase !== null) {
+          startRef = localBase;
+          baseRefName = localBase;
+        }
+        const projectHasBase = fetchedBase || localBase !== null;
         const needsTrackedBase = !projectHasBase && configuredBase;
         if (
           needsTrackedBase &&

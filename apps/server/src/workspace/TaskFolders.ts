@@ -867,7 +867,7 @@ const make = Effect.gen(function* () {
     const name = trackedRepositoryBranch(baseRef);
     const localRef = `refs/heads/${name}`;
     const matches = Effect.fnUntraced(function* (cwd: string) {
-      if (yield* git.hasCommit({ cwd, refName: localRef })) return true;
+      if (yield* git.resolveWorktreeBaseBranch({ cwd, refName: localRef })) return true;
       if (startFromOrigin) {
         return (yield* git.fetchWorktreeBaseCommit({ cwd, refName: localRef })) !== null;
       }
@@ -898,7 +898,7 @@ const make = Effect.gen(function* () {
       // Clients send `HEAD` when no base was chosen; as a name it would match `origin/HEAD`.
       if (!branchName || branchName === "HEAD") return null;
       const localRef = `refs/heads/${branchName}`;
-      const local = yield* git.hasCommit({ cwd, refName: localRef });
+      const local = (yield* git.resolveWorktreeBaseBranch({ cwd, refName: localRef })) !== null;
       if (
         !local &&
         !(yield* git.remoteBranchExists({ cwd, remoteName: "origin", refName: branchName }))

@@ -14,7 +14,6 @@ import {
   type VcsListRefsInput,
   type VcsListRefsResult,
 } from "@t3tools/contracts";
-import { parseWorktreeBaseRef } from "@t3tools/shared/git";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -283,18 +282,25 @@ const make = Effect.gen(function* () {
         startedFromOrigin = true;
       }
     }
-    const base = parseWorktreeBaseRef(baseRef);
-    const missingProjectBase =
+    const needsConfiguredBase =
       input.baseRef === undefined &&
       settings.defaultWorktreeBaseBranch !== null &&
-      !startedFromOrigin &&
-      (base.kind === "remote" || !localBranchNames.includes(base.name)) &&
-      (!projectIsRepository ||
-        startFromOrigin ||
-        base.kind === "local" ||
-        !(yield* gitWorkflow
-          .hasCommit({ cwd: projectCwd, refName: `refs/remotes/${base.name}` })
-          .pipe(asOperationFailed("Unable to check the default base branch"))));
+      !startedFromOrigin;
+    const localBase =
+      needsConfiguredBase && projectIsRepository
+        ? yield* gitWorkflow
+            .resolveWorktreeBaseBranch({
+              cwd: projectCwd,
+              refName: baseRef,
+              allowRemoteTracking: !startFromOrigin,
+            })
+            .pipe(asOperationFailed("Unable to check the default base branch"))
+        : null;
+    if (localBase !== null) {
+      worktreeBaseRef = localBase;
+      baseRefName = localBase;
+    }
+    const missingProjectBase = needsConfiguredBase && localBase === null;
     if (
       missingProjectBase &&
       !(yield* taskFolders

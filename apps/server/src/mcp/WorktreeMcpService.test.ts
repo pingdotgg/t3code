@@ -504,13 +504,19 @@ describe("t3_worktree_handoff", () => {
       const harness = makeHarness({
         worktreeBaseMissing: true,
         defaultWorktreeBaseBranch: base,
-        git: { hasCommit: ({ refName }) => Effect.succeed(refName === "refs/remotes/origin/dev") },
+        git: {
+          resolveWorktreeBaseBranch: ({ refName, allowRemoteTracking }) =>
+            Effect.succeed(refName === "refs/heads/dev" || allowRemoteTracking ? refName : null),
+        },
       });
       return Effect.gen(function* () {
         const result = yield* runHandoff(harness, {
           branch: "feature/qualified",
           startFromOrigin,
         });
+        expect(harness.createWorktree).toHaveBeenCalledWith(
+          expect.objectContaining({ refName: base, baseRefName: base }),
+        );
         expect(result.baseRef).toBe(base);
         expect(result.startedFromOrigin).toBe(false);
       });

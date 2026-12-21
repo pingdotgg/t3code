@@ -547,6 +547,22 @@ it.live("a missing local default fails preflight but a saved schedule keeps its 
       const settled = yield* preparationSettled(launched.threadId);
       assert.equal(settled.runs[0]?.status, "starting");
       assert.isNotNull(settled.thread.worktreePath);
+
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["tag", "release"] });
+      assert.equal((yield* Effect.flip(check("release")))._tag, "ThreadLaunchBaseRefError");
+      yield* check("refs/tags/release");
+      const direct = yield* launches.launch(
+        launchInput({
+          command: "command:missing-branch",
+          message: "Start",
+          workspace: { type: "worktree", baseRef: "release", startFromOrigin: false },
+        }),
+      );
+      const rejected = yield* preparationSettled(direct.threadId);
+      assert.equal(rejected.runs[0]?.status, "failed");
+      assert.isNull(rejected.thread.worktreePath);
+      yield* git.execute({ operation: "launch-test", cwd: repo, args: ["branch", "release"] });
+      yield* check("release");
     }).pipe(Effect.provide(fixture.layer));
   }),
 );
