@@ -202,8 +202,8 @@ describe("DesktopHomeOwner.homeOwnedMessage", () => {
       Option.some({ pid: 24684, port: 3773, serviceManaged: true, serverVersion: "0.1.16" }),
       "C:\\Users\\me\\.t3",
     );
-    assert.match(message, /t3 service uninstall --base-dir \S+/);
-    assert.include(message, 't3 service uninstall --base-dir "C:\\Users\\me\\.t3"');
+    assert.match(message, /mn service uninstall --base-dir \S+/);
+    assert.include(message, 'mn service uninstall --base-dir "C:\\Users\\me\\.t3"');
   });
 
   it("names a known home when no owner is recorded, and stays generic when the home is unknown", () => {

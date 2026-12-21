@@ -15,6 +15,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { useRef, useState } from "react";
 import {
   AuthAccessWriteScope,
+  AgentFeedbackMode,
   type DesktopUpdateChannel,
   IDLE_COMPACTION_MODES,
   type IdleCompactionMode,
@@ -528,6 +529,13 @@ export function useSettingsRestore(onRestored?: () => void) {
     ...(settings.notificationMode !== DEFAULT_UNIFIED_SETTINGS.notificationMode
       ? [gt`Thread notifications`]
       : []),
+    ...(settings.notificationsOnlyWhenNeeded !==
+    DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded
+      ? [gt`Only when a thread needs you`]
+      : []),
+    ...(isElectron && !settings.hostRequestNotificationsEnabled
+      ? [gt`OpenConnect join requests`]
+      : []),
     ...(settings.inAppNotificationsEnabled !== DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled
       ? [gt`In-app notifications`]
       : []),
@@ -733,7 +741,9 @@ export function useSettingsRestore(onRestored?: () => void) {
       usageLimitsShowUsed: DEFAULT_UNIFIED_SETTINGS.usageLimitsShowUsed,
       timestampFormat: DEFAULT_UNIFIED_SETTINGS.timestampFormat,
       notificationMode: DEFAULT_UNIFIED_SETTINGS.notificationMode,
+      hostRequestNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.hostRequestNotificationsEnabled,
       inAppNotificationsEnabled: DEFAULT_UNIFIED_SETTINGS.inAppNotificationsEnabled,
+      notificationsOnlyWhenNeeded: DEFAULT_UNIFIED_SETTINGS.notificationsOnlyWhenNeeded,
       wordWrap: DEFAULT_UNIFIED_SETTINGS.wordWrap,
       persistComposerContextStrip: DEFAULT_UNIFIED_SETTINGS.persistComposerContextStrip,
       sharedPanelWidth: DEFAULT_UNIFIED_SETTINGS.sharedPanelWidth,
@@ -890,6 +900,20 @@ export function GeneralSettingsPanel() {
       <SettingsSection id="notifications" title={gt`Notifications`}>
         <NotificationSettings />
         <SettingsRow
+          {...setting("notifications-only-when-needed")}
+          description={<T>Approvals, questions and failures. Finished turns stay quiet.</T>}
+          control={
+            <Switch
+              checked={settings.notificationsOnlyWhenNeeded}
+              disabled={settings.notificationMode === "off"}
+              onCheckedChange={(checked) =>
+                updateSettings({ notificationsOnlyWhenNeeded: checked })
+              }
+              aria-label={gt`Only when a thread needs you`}
+            />
+          }
+        />
+        <SettingsRow
           {...setting("in-app-notifications")}
           description={
             <T>
@@ -905,6 +929,26 @@ export function GeneralSettingsPanel() {
             />
           }
         />
+        {isElectron ? (
+          <SettingsRow
+            {...setting("host-request-notifications")}
+            description={
+              <T>
+                Show a notification when a machine asks to join. Dismissing or rejecting a request
+                silences new notifications for 24 hours.
+              </T>
+            }
+            control={
+              <Switch
+                checked={settings.hostRequestNotificationsEnabled}
+                onCheckedChange={(checked) =>
+                  updateSettings({ hostRequestNotificationsEnabled: checked })
+                }
+                aria-label={gt`OpenConnect join requests`}
+              />
+            }
+          />
+        ) : null}
       </SettingsSection>
 
       <SettingsSection id="sidebar" title={gt`Sidebar`}>
@@ -2666,12 +2710,83 @@ const TEXT_GENERATION_FALLBACK_LABELS: Record<TextGenerationFallback, string> = 
   none: msg("Don't fall back"),
 };
 
+const AGENT_FEEDBACK_MODES = AgentFeedbackMode.literals;
+const AGENT_FEEDBACK_MODE_LABELS: Record<AgentFeedbackMode, string> = {
+  off: msg("Off"),
+  "on-request": msg("When I ask"),
+  auto: msg("Automatic"),
+};
+const AGENT_FEEDBACK_MODE_DESCRIPTIONS: Record<AgentFeedbackMode, string> = {
+  off: msg("Agents send no feedback to the mncode team."),
+  "on-request": msg(
+    "When you ask, agents show you a short report about mncode and send it to the mncode team if you approve.",
+  ),
+  auto: msg(
+    "Agents also report mncode problems they hit on their own, such as a mncode tool that failed.",
+  ),
+};
+
+function AgentFeedbackRow() {
+  const searchableSetting = useSearchableSetting();
+  const { scope, connectedEnvironments } = useSettingsScope();
+  const settings = useScopedSettings();
+  const updateSettings = useUpdateScopedSettings();
+  const gt = useGT();
+  const m = useMessages();
+  const mixed = useScopedSettingsMixed(["agentFeedback"]);
+  if (
+    scope.kind === "project" ||
+    scope.kind === "checkout" ||
+    connectedEnvironments.length === 0 ||
+    connectedEnvironments.some(
+      (environment) => environment.serverConfig?.environment.capabilities.agentFeedback !== true,
+    )
+  )
+    return null;
+  return (
+    <SettingsRow
+      serverScoped
+      {...searchableSetting("agent-feedback")}
+      settingKeys={["agentFeedback"]}
+      description={
+        mixed
+          ? gt`The selected machines use different agent feedback modes.`
+          : m(AGENT_FEEDBACK_MODE_DESCRIPTIONS[settings.agentFeedback.mode])
+      }
+      control={
+        <Select
+          value={mixed ? null : settings.agentFeedback.mode}
+          onValueChange={(mode) => {
+            if (mode !== null) updateSettings({ agentFeedback: { mode } });
+          }}
+        >
+          <div className="w-full sm:w-40">
+            <SelectTrigger size="sm" aria-label={gt`Agent feedback`}>
+              <SelectValue>
+                {(mode: AgentFeedbackMode | null) =>
+                  mode === null ? gt`Mixed` : m(AGENT_FEEDBACK_MODE_LABELS[mode])
+                }
+              </SelectValue>
+            </SelectTrigger>
+          </div>
+          <SelectPopup align="end" alignItemWithTrigger={false}>
+            {AGENT_FEEDBACK_MODES.map((mode) => (
+              <SelectItem key={mode} hideIndicator value={mode}>
+                {m(AGENT_FEEDBACK_MODE_LABELS[mode])}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      }
+    />
+  );
+}
 export function MaintenanceSettingsPanel() {
   const setting = useSearchableSetting();
   const gt = useGT();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
-  const { scope, environment, connectedEnvironments } = useSettingsScope();
+  const { scope, environment, connectedEnvironments, configPending } = useSettingsScope();
   const environmentId = environment?.environmentId ?? null;
   const isEnvironmentScope = scope.environmentIds.length === 1 && environmentId !== null;
   const hasServerTargets = connectedEnvironments.length > 0;
@@ -2714,7 +2829,7 @@ export function MaintenanceSettingsPanel() {
           settingKeys={["continueThreadsAfterServerUpdate"]}
           description={gt`Automatically resume interrupted threads after an update, crash, or machine restart on the selected environments.`}
           status={
-            !hasServerTargets
+            !configPending && !hasServerTargets
               ? gt`All selected connected environments must support restart continuation.`
               : undefined
           }
@@ -2783,6 +2898,7 @@ export function MaintenanceSettingsPanel() {
       <StorageCleanupSections />
 
       <SettingsSection id="diagnostics-section" title={gt`Diagnostics`}>
+        <AgentFeedbackRow />
         <SettingsRow
           {...setting("diagnostics")}
           description={

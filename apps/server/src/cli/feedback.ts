@@ -141,7 +141,7 @@ export const feedbackCommand = Command.make("feedback", {
   ),
   subject: Flag.String("subject").pipe(
     Flag.withDescription(
-      "The mncode tool name, t3 command such as `t3 thread send`, or `general`.",
+      "The mncode tool name, mn command such as `mn thread send`, or `general`.",
     ),
   ),
   expected: Flag.String("expected").pipe(Flag.withDescription("What you expected.")),
@@ -152,7 +152,7 @@ export const feedbackCommand = Command.make("feedback", {
   ),
 }).pipe(
   Command.withDescription(
-    "Send feedback about mncode to the mncode team. Needs Agent feedback set to Automatic in Settings > Labs; to approve a report first, ask your agent in a thread.",
+    "Send feedback about mncode to the mncode team. Set Agent feedback to Automatic in Settings > Maintenance to send from the CLI. To review a report first, ask your agent in a thread.",
   ),
   Command.withHandler(({ baseDir, kind, subject, expected, actual, workaround }) =>
     withThreadTools(

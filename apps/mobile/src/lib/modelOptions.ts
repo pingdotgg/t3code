@@ -40,6 +40,7 @@ export type ModelOption = {
   readonly providerKey: string;
   readonly providerLabel: string;
   readonly providerDriver: string;
+  readonly supportsAudioInput?: boolean;
   readonly supportedRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly providerIconUrl?: string | undefined;
   readonly providerBadge?: {
@@ -492,6 +493,7 @@ function computeModelOptions(
         providerKey: provider.instanceId,
         providerLabel,
         providerDriver: provider.driver,
+        ...(model.supportsAudioInput ? { supportsAudioInput: true } : {}),
         providerBadge,
         ...(provider.supportedRuntimeModes === undefined
           ? {}

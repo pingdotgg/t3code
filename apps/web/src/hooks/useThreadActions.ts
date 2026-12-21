@@ -320,7 +320,11 @@ function clearDeletedThreadPanelState(ref: ScopedThreadRef) {
 export function canTurnThreadIntoProject(threadRef: ScopedThreadRef): boolean {
   const thread = readThreadShell(threadRef);
   const config = appAtomRegistry.get(environmentServerConfigsAtom).get(threadRef.environmentId);
-  if (!thread?.worktreePath || config?.environment.capabilities.threadProjectFromScratch !== true) {
+  if (
+    !thread?.worktreePath ||
+    thread.lineage.sideChat ||
+    config?.environment.capabilities.threadProjectFromScratch !== true
+  ) {
     return false;
   }
   const project = readProject({
@@ -1060,16 +1064,13 @@ export function useThreadActions() {
       ].join("\n"),
     );
 
-  const requestBulkUnpinConfirmation = (count: number) =>
+  const requestThreadsUnpinConfirmation = (count: number) =>
     requestUnpinConfirmation(
       [
         m(
           msg`${plural(
             { count },
-            {
-              one: part`Unpin ${{ count }} thread?`,
-              other: part`Unpin ${{ count }} threads?`,
-            },
+            { one: part`Unpin ${{ count }} thread?`, other: part`Unpin ${{ count }} threads?` },
           )}`,
         ),
         m(msg("This will move these threads out of your pinned section.")),
@@ -1273,7 +1274,7 @@ export function useThreadActions() {
     unpinThread,
     confirmAndUnpinThread,
     requestThreadGroupUnpinConfirmation,
-    requestBulkUnpinConfirmation,
+    requestThreadsUnpinConfirmation,
     reorderPinnedThread,
     reorderActiveThread,
     markThreadUnread,

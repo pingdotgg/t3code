@@ -16,10 +16,45 @@ import {
 } from "../cloud/pinnedRuntime.ts";
 
 const PINNED_RUNTIME_ENTRY = /^(.*)\/runtime\/versions\/[^/]+\/t3$/;
+const MAX_SYMLINK_HOPS = 40;
+
+/** Follows a chain of links to the one that points into a runtime/versions dir, like the kernel would. */
+const followLauncherSymlinks = Effect.fn("invocation.followLauncherSymlinks")(function* (
+  launchedAs: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  let current = launchedAs;
+  for (let hop = 0; hop < MAX_SYMLINK_HOPS; hop++) {
+    const link = yield* fs.readLink(current).pipe(Effect.option);
+    if (Option.isNone(link)) return undefined;
+    // A relative target resolves from the link's real directory, not the spelling that reached it.
+    const realDir = yield* fs.realPath(path.dirname(current)).pipe(Effect.option);
+    if (Option.isNone(realDir)) return undefined;
+    const target = path.resolve(realDir.value, link.value);
+    if (PINNED_RUNTIME_ENTRY.test(target)) {
+      return { launcher: path.join(realDir.value, path.basename(current)), target };
+    }
+    current = target;
+  }
+  return undefined;
+});
+
+/** A launcher script execs the runtime itself, so look for the script that runs it. */
+const findLauncherScript = Effect.fn("invocation.findLauncherScript")(function* (
+  launchedAs: string,
+  versionsDir: string,
+) {
+  const launcher = yield* findPosixLauncher({ launchedAs, versionsDir });
+  // None for a runtime started directly, as SSH launches do, or through a copy.
+  if (launcher === undefined) return undefined;
+  const target = yield* readPosixLauncherTarget(launcher);
+  return target === undefined ? undefined : { launcher, target };
+});
 
 export type CliRunner = "npx" | "pnpm dlx" | "bunx";
 
-/** Detection is best-effort; callers must fail closed to a plain `t3` command. */
+/** Detection is best-effort; callers must fail closed to a plain `mn` command. */
 export function detectCliRunner(entryPath: string): CliRunner | null {
   const path = entryPath.replaceAll("\\", "/");
   if (path.includes("/_npx/")) {
@@ -41,13 +76,15 @@ export function detectCliRunner(entryPath: string): CliRunner | null {
 const InstallManifest = Schema.Struct({
   name: Schema.String,
   version: Schema.String,
-  bin: Schema.optionalKey(Schema.Struct({ t3: Schema.String })),
+  bin: Schema.optionalKey(
+    Schema.Struct({ t3: Schema.String, mn: Schema.optionalKey(Schema.String) }),
+  ),
 });
 const decodeInstallManifest = Schema.decodeUnknownEffect(Schema.fromJsonString(InstallManifest));
 
 /**
  * `T3CODE_NPM_LAUNCHER_PATH` is inherited by child shells, so accept it only for this package
- * version to avoid claiming another `t3` invocation is the npm install.
+ * version to avoid claiming another `mn` invocation is the npm install.
  */
 export const resolveEntryPath = Effect.gen(function* () {
   const npmLauncher = (yield* HostProcess.Environment).T3CODE_NPM_LAUNCHER_PATH?.trim();
@@ -78,21 +115,14 @@ export const resolveServerInstallation = Effect.gen(function* () {
   if (runtime) {
     const launchedAs = yield* resolveLauncherPath;
     if (launchedAs === undefined) return null;
-    const link = yield* fs.readLink(launchedAs).pipe(Effect.option);
-    // A launcher script execs the runtime itself, so look for the script that runs it.
-    const launcher = Option.isSome(link)
-      ? launchedAs
-      : yield* findPosixLauncher({
-          launchedAs,
-          versionsDir: path.join(runtime[1] || "/", "runtime/versions"),
-        });
-    // None for a runtime started directly, as SSH launches do, or through a copy.
-    if (launcher === undefined) return null;
-    const target = Option.isSome(link)
-      ? path.resolve(path.dirname(launcher), link.value)
-      : yield* readPosixLauncherTarget(launcher);
-    // Keep the home as the launcher spells it; `t3 update` only repoints launchers into that spelling.
-    const linked = target === undefined ? null : PINNED_RUNTIME_ENTRY.exec(target);
+    const isLink = yield* fs.readLink(launchedAs).pipe(Effect.isSuccess);
+    const found = isLink
+      ? yield* followLauncherSymlinks(launchedAs)
+      : yield* findLauncherScript(launchedAs, path.join(runtime[1] || "/", "runtime/versions"));
+    if (found === undefined) return null;
+    const { launcher, target } = found;
+    // Keep the home as the launcher spells it; `mn update` only repoints launchers into that spelling.
+    const linked = PINNED_RUNTIME_ENTRY.exec(target);
     if (!linked || (yield* fs.realPath(linked[1] || "/")) !== (runtime[1] || "/")) return null;
     return {
       kind: "t3-launcher",
@@ -140,7 +170,7 @@ function formatCliCommand(input: {
 }): string {
   const runner = detectCliRunner(input.entryPath);
   if (runner === null) {
-    return `t3 ${input.subcommand}`;
+    return `mn ${input.subcommand}`;
   }
   return `${runner} ${suggestedPackageSpec(input.version)} ${input.subcommand}`;
 }
@@ -176,7 +206,7 @@ const resolveInstallLauncher = Effect.gen(function* () {
 });
 
 /**
- * Uses this install's `t3` on PATH, the originating runner, or its absolute launcher path.
+ * Uses this install's `mn` on PATH, the originating runner, or its absolute launcher path.
  * Arguments are quoted for POSIX shells or PowerShell on Windows.
  */
 export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand")(function* (
@@ -186,12 +216,13 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
 ) {
   const platform = yield* HostProcess.Platform;
   const withArgs = (prefix: string) =>
-    // An empty subcommand names the root `t3` command.
+    // An empty subcommand names the root `mn` command.
     [prefix.trimEnd(), ...args.map((arg) => hostShellWord(platform, arg))].join(" ");
   const command = yield* resolveCliCommand(subcommand);
-  if (command !== `t3 ${subcommand}`) return { command: withArgs(command), launcher: false };
-  const onPath = yield* resolveCommandPath("t3");
+  if (command !== `mn ${subcommand}`) return { command: withArgs(command), launcher: false };
+  const onPath = yield* resolveCommandPath("mn");
   if (onPath !== null) {
+    const path = yield* Path.Path;
     const shim = (yield* HostProcess.Environment).T3CODE_CLI_PATH?.trim();
     const fs = yield* FileSystem.FileSystem;
     const real = (file: string) => fs.realPath(file).pipe(Effect.orElseSucceed(() => null));
@@ -205,10 +236,18 @@ export const resolveHostCliCommand = Effect.fn("invocation.resolveHostCliCommand
             ),
           )
         : null;
-    if (own === null || own === (yield* real(onPath))) {
-      const path = yield* Path.Path;
+    const realOnPath = own === null ? null : yield* real(onPath);
+    const launcherTarget =
+      own === null || realOnPath === null || realOnPath === own || platform === "win32"
+        ? undefined
+        : yield* readPosixLauncherTarget(realOnPath);
+    const matchesLauncher =
+      launcherTarget !== undefined &&
+      path.isAbsolute(launcherTarget) &&
+      (yield* real(launcherTarget)) === own;
+    if (own === null || realOnPath === own || matchesLauncher) {
       const searchPath = (yield* HostProcess.Environment).PATH ?? "";
-      // With an empty or relative PATH entry, plain `t3` depends on the directory it runs from.
+      // With an empty or relative PATH entry, plain `mn` depends on the directory it runs from.
       const cwdDependent =
         platform !== "win32" &&
         searchPath.length > 0 &&
@@ -242,7 +281,7 @@ export const resolveHostCliHint = (
 
 /**
  * `sudo` resets PATH on most distributions, which drops a user-installed Node
- * (nvm, fnm, a tarball) and with it `npx` or a global `t3`, so the command
+ * (nvm, fnm, a tarball) and with it `npx` or a global `mn`, so the command
  * carries PATH through unless Node is on root's PATH too. An absolute launcher
  * needs neither.
  */

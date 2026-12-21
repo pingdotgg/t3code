@@ -8,8 +8,8 @@ import {
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
 
-/** None while agent feedback is off, so users who never opt in pay no context for it. */
-const AGENT_FEEDBACK_INSTRUCTIONS = {
+/** Omit feedback instructions when the tool is disabled. */
+export const AGENT_FEEDBACK_INSTRUCTIONS = {
   off: "",
   "on-request": "Use `mn_feedback` only when the user asks you to send T3 feedback.",
   auto: "`mn_feedback` reports are wanted and cheap. Send one, then continue, when a T3 tool or `t3` command fails or gives a wrong result, the user corrects how you use T3 Code, or a T3 capability you looked for is missing. Once per problem; also when the user asks. Only about T3 Code, never the user's code or other tools.",
@@ -28,7 +28,7 @@ export const PULL_REQUEST_LINKING_INSTRUCTIONS = buildPullRequestLinkingInstruct
   DEFAULT_AGENT_RULES_SETTINGS,
 );
 
-/** Omit model and effort when the harness manages them dynamically. */
+/** Omit model and effort when the harness can change them without resending this text. */
 export function buildRuntimeInstructions(runtime: {
   readonly harness: string;
   readonly agentFeedback?: AgentFeedbackMode;
@@ -48,8 +48,8 @@ export function buildRuntimeInstructions(runtime: {
   const effort = toSingleLine(runtime.reasoningEffort ?? "");
   const modelLabel =
     modelName && modelName !== model ? `${modelName} (model slug: ${model})` : model;
-  const modelInfo = model && model !== "auto" && model !== "default" ? `, as ${modelLabel}` : "";
-  const effortInfo = effort ? ` with ${effort} reasoning effort` : "";
+  const modelInfo = model && !isUnnamedSetting(model) ? `, as ${modelLabel}` : "";
+  const effortInfo = effort && !isUnnamedSetting(effort) ? ` with ${effort} reasoning effort` : "";
   const appLabel = rules.strictMode ? "T3 Code" : "mncode";
   const runtimeRuleBody = getResolvedAgentRuleText("6.1", rules);
   const runtimeInfo =
@@ -81,6 +81,8 @@ export function buildRuntimeInstructions(runtime: {
     .filter((part) => part.length > 0)
     .join("\n\n");
 }
+
+const isUnnamedSetting = (value: string) => /^(auto|default)$/i.test(value);
 
 function toSingleLine(value: string): string {
   return value.replaceAll(/\s+/g, " ").trim();

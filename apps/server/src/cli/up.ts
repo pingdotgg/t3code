@@ -58,7 +58,7 @@ interface Setup {
   readonly service: BootService.BootServiceStatus;
   /** Null in builds without OpenConnect. Off when OpenConnect revoked the link. */
   readonly connect: boolean | null;
-  /** OpenConnect revoked the link; `t3 connect` links again. */
+  /** OpenConnect revoked the link; `mn connect` links again. */
   readonly connectRevoked: boolean;
   readonly lan: boolean;
   /** An installed service with no T3CODE_LAN or T3CODE_HOST keeps the old default: on. */
@@ -111,7 +111,7 @@ const readSetup = Effect.fn("cli.up.read_setup")(function* () {
 });
 
 /**
- * The routes `t3 up` starts from. With no route flag it asks about every
+ * The routes `mn up` starts from. With no route flag it asks about every
  * route, starting a machine with no service from OpenConnect. Any route flag
  * means it asks nothing and keeps the routes not named as they are.
  */
@@ -297,7 +297,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       cause: "routes",
       userMessage: `No terminal. Choose access with ${
         before.connect === null ? "--lan" : "--connect or --lan"
-      }, or use --yes for the default. See \`t3 up --help\`.`,
+      }, or use --yes for the default. See \`mn up --help\`.`,
     });
   }
   if (routes.connect && !current.connect) yield* requireConnectAllowed;
@@ -362,7 +362,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
       ? (yield* disconnect).status === "failed"
       : false;
   const previousLan = (yield* CliService.readServiceEnv(baseDir)).entries.T3CODE_LAN;
-  // Also with no service manager: the file records the choice that `t3 status` shows.
+  // Also with no service manager: the file records the choice that `mn status` shows.
   yield* CliService.writeServiceEnv(baseDir, { T3CODE_LAN: String(routes.lan) });
   // When the service step fails, an installed service still runs with the old
   // value, so the file goes back to match it.
@@ -461,7 +461,7 @@ const setUp = Effect.fn("cli.up")(function* (flags: {
         }
         if (outcome === "skipped") {
           yield* Console.log(
-            "The installed service was not restarted. Run `t3 service status` to see why.",
+            "The installed service was not restarted. Run `mn service status` to see why.",
           );
         }
         started = outcome === "restarted";
@@ -508,12 +508,12 @@ export const upCommand = Command.make("up", {
     "Set up remote access and the mncode background service. Access flags skip the question, and routes not named keep their settings. Without a terminal, a needed restart runs without asking and stops running agent turns.",
   ),
   Command.withExamples([
-    { command: "t3 up", description: "Choose remote access." },
-    { command: "t3 up --connect", description: "Turn on OpenConnect. Keep other settings." },
-    { command: "t3 up --lan", description: "Allow LAN access with pairing codes." },
-    { command: "t3 up --no-lan", description: "Stop LAN access." },
-    { command: "t3 up --yes", description: "Take the defaults with no questions." },
-    { command: "t3 status --json", description: "Read the settings from a script." },
+    { command: "mn up", description: "Choose remote access." },
+    { command: "mn up --connect", description: "Turn on OpenConnect. Keep other settings." },
+    { command: "mn up --lan", description: "Allow LAN access with pairing codes." },
+    { command: "mn up --no-lan", description: "Stop LAN access." },
+    { command: "mn up --yes", description: "Take the defaults with no questions." },
+    { command: "mn status --json", description: "Read the settings from a script." },
   ]),
   Command.withHandler((flags) => runCloudCommand(flags, setUp(flags), { quietLogs: true })),
 );
@@ -524,15 +524,15 @@ export const connectCommand = Command.make("connect", {
   ...hostRequestFlags,
 }).pipe(
   Command.withDescription(
-    "Set up OpenConnect for this machine. Same as `t3 up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
+    "Set up OpenConnect for this machine. Same as `mn up --connect`. With --for, ask a signed-in device to add it instead of signing in here.",
   ),
   Command.withExamples([
-    { command: "t3 connect", description: "Sign in here and turn on OpenConnect." },
+    { command: "mn connect", description: "Sign in here and turn on OpenConnect." },
     {
-      command: "t3 connect --for you@example.com --json",
+      command: "mn connect --for you@example.com --json",
       description: "Ask to join that account. Approve from a signed-in device, even hours later.",
     },
-    { command: "t3 connect request status", description: "Check that request." },
+    { command: "mn connect request status", description: "Check that request." },
   ]),
   Command.withHandler((flags) =>
     runCloudCommand(
@@ -564,7 +564,7 @@ export const connectCommand = Command.make("connect", {
   Command.withSubcommands([...connectSubcommands, connectRequestCommand]),
 );
 
-/** `t3 status --json`, for scripts and agents. */
+/** `mn status --json`, for scripts and agents. */
 const setupJson = (setup: Setup) =>
   JSON.stringify(
     {
@@ -595,8 +595,8 @@ export const statusCommand = Command.make("status", {
 }).pipe(
   Command.withDescription("Show service setup and remote access settings."),
   Command.withExamples([
-    { command: "t3 status", description: "Show the settings." },
-    { command: "t3 status --json", description: "Print them for scripts and agents." },
+    { command: "mn status", description: "Show the settings." },
+    { command: "mn status --json", description: "Print them for scripts and agents." },
   ]),
   Command.withHandler(
     Effect.fn("cli.status")(function* (flags) {

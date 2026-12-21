@@ -16,7 +16,7 @@ import { Pressable, Text, View } from "react-native";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import * as Dialog from "../../components/ui/Dialog";
 import { useNowMinuteMs } from "../../lib/clock";
-import { relativeTime } from "../../lib/time";
+import { formatRelativeTimeSentence, requestedAgo } from "@t3tools/client-runtime/relative-time";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   decideManagedRelayHostRequestCommand,
@@ -71,6 +71,7 @@ export function HostRequestsSection() {
         const code = verifiedHostRequestCode(request);
         const observed = hostRequestObservedLabel(request);
         const { hostName, platform, arch, version } = request.reported;
+        const requested = formatRelativeTimeSentence(request.createdAt, requestedAgo, m, now);
         const busy = pendingId !== null;
         return (
           <View
@@ -89,9 +90,9 @@ export function HostRequestsSection() {
                 {gt`Seen from ${{ observed }}`}
               </Text>
             ) : null}
-            <Text className="text-sm text-clerk-foreground-muted">
-              {gt`Requested ${{ time: relativeTime(request.createdAt, now, m) }}`}
-            </Text>
+            {requested ? (
+              <Text className="text-sm text-clerk-foreground-muted">{requested}</Text>
+            ) : null}
             {code ? (
               <>
                 <Text selectable className="pt-1 font-mono text-base text-clerk-foreground">

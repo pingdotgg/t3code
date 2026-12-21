@@ -26,6 +26,7 @@ import type { CDPSession, ConsoleMessage, Frame, Locator, Page } from "playwrigh
 import * as NodeCrypto from "node:crypto";
 import * as NodeUtil from "node:util";
 import { BrowserControlInterrupted } from "./SessionControl.ts";
+import { rawAsset } from "../rawAsset.ts";
 
 const isBrowserControlInterrupted = Schema.is(BrowserControlInterrupted);
 
@@ -194,14 +195,7 @@ const targetPoint = async (
   return { x: (viewport?.width ?? 0) / 2, y: (viewport?.height ?? 0) / 2 };
 };
 
-const SNAPSHOT_SCRIPT = `(() => {
-  return {
-    url: location.href,
-    title: document.title,
-    loading: document.readyState !== "complete",
-    visibleText: document.body?.innerText || "",
-  };
-})()`;
+const SNAPSHOT_SCRIPT = rawAsset("preview/snapshot.raw.js");
 
 const MASKED_VALUE = "••••••••";
 
@@ -256,23 +250,7 @@ const SNAPSHOT_TIMEOUT_MS = 10_000;
 const FRAME_ANSWER_MS = 1_000;
 
 // Include password and CSS-masked text in open shadow roots, normalized like accessible text.
-const DOTTED_SCRIPT = `(() => {
-  const values = [];
-  const visit = (root) => {
-    for (const element of root.querySelectorAll("*")) {
-      if (element.shadowRoot) visit(element.shadowRoot);
-      const field = element.localName === "input" || element.localName === "textarea";
-      if (!field && !element.isContentEditable) continue;
-      const dots = getComputedStyle(element).getPropertyValue("-webkit-text-security");
-      if (element.type !== "password" && (dots === "none" || dots === "")) continue;
-      // Raw as page text shows it, and normalized as the tree does.
-      for (const value of field ? [element.value, element.defaultValue] : [element.textContent ?? ""])
-        values.push(value, value.replace(/[\\u200b\\u00ad]/g, "").trim().replace(/\\s+/g, " "));
-    }
-  };
-  visit(document);
-  return [...new Set(values.filter((value) => value.trim()))];
-})()`;
+const DOTTED_SCRIPT = rawAsset("preview/maskedText.raw.js");
 
 const pageChanged = () =>
   new ServerBrowserOperationError({
@@ -551,21 +529,7 @@ const readPageMetrics = async (cdp: CDPSession) => {
 };
 
 /** Runs in the page's own isolated world, as the server has no image library. */
-const SHRINK_IMAGE = `async function (encoded, mimeType, width, height, quality) {
-  const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-  const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
-  // Namespaced, as an XML document's createElement makes a plain element with no getContext.
-  const canvas = document.createElementNS("http://www.w3.org/1999/xhtml", "canvas");
-  canvas.width = width;
-  canvas.height = height;
-  const context = canvas.getContext("2d");
-  context.imageSmoothingQuality = "high";
-  context.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close();
-  const prefix = "data:" + mimeType + ";base64,";
-  const url = quality === undefined ? canvas.toDataURL(mimeType) : canvas.toDataURL(mimeType, quality);
-  return url.slice(prefix.length);
-}`;
+const SHRINK_IMAGE = rawAsset("preview/shrinkImage.raw.js");
 
 const shrinkImage = async (
   cdp: CDPSession,
@@ -981,6 +945,20 @@ type FocusCandidate = EventTarget & {
   readonly parentElement?: FocusCandidate | null;
   readonly shadowRoot?: { readonly activeElement: FocusCandidate | null } | null;
   readonly focus?: () => void;
+  readonly ownerDocument?: {
+    readonly defaultView?: {
+      getSelection?: () => {
+        readonly rangeCount: number;
+        readonly anchorNode: unknown;
+        removeAllRanges: () => void;
+        addRange: (range: unknown) => void;
+      } | null;
+    } | null;
+    createRange?: () => {
+      selectNodeContents: (node: unknown) => void;
+      collapse: (toStart: boolean) => void;
+    };
+  } | null;
   closest(selector: string): { readonly control?: FocusCandidate | null } | null;
   getRootNode(): { readonly activeElement?: FocusCandidate | null };
   contains(other: FocusCandidate): boolean;
@@ -988,6 +966,11 @@ type FocusCandidate = EventTarget & {
 
 // Serialized into the page's main world, so it must not reference module scope.
 const textTarget = (target: FocusCandidate | null, fill = false) => {
+  const editingHost = (node: FocusCandidate): FocusCandidate => {
+    let host = node;
+    while (host.parentElement?.isContentEditable) host = host.parentElement;
+    return host;
+  };
   // Resolve labels before fill, whose input event can move focus to another field.
   if (target && fill) {
     if (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
@@ -1000,7 +983,7 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
       .activeElement;
   if (target === null) {
     while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
-    // Focus inside a frame cannot be checked from here, and an editable frame would pass as contentEditable.
+    // focusedTextTarget looks inside frames; an editable frame would pass as contentEditable here.
     if (element && ["IFRAME", "FRAME", "FENCEDFRAME", "OBJECT", "EMBED"].includes(element.tagName))
       return null;
   }
@@ -1021,12 +1004,136 @@ const textTarget = (target: FocusCandidate | null, fill = false) => {
   const textControl =
     element.tagName === "TEXTAREA" ||
     (element.tagName === "INPUT" && !nonText.includes(element.type ?? "text"));
-  if (!(textControl || element.isContentEditable) || element.disabled || element.readOnly) {
-    return null;
+  if (!(textControl || element.isContentEditable)) return null;
+  const host = textControl ? element : editingHost(element);
+  if (host.disabled || host.readOnly) return null;
+  host.focus?.();
+  const active = host.getRootNode().activeElement;
+  if (active == null || !(active === host || host.contains(active))) return null;
+  if (textControl) return active;
+  const doc = host.ownerDocument;
+  const selection = doc?.defaultView?.getSelection?.();
+  if (
+    selection &&
+    doc?.createRange &&
+    (selection.rangeCount === 0 ||
+      !(selection.anchorNode && host.contains(selection.anchorNode as FocusCandidate)))
+  ) {
+    const range = doc.createRange();
+    range.selectNodeContents(target ?? host);
+    range.collapse(false);
+    selection.removeAllRanges();
+    selection.addRange(range);
   }
-  element.focus?.();
-  const active = element.getRootNode().activeElement;
-  return active != null && (active === element || element.contains(active)) ? active : null;
+  return active;
+};
+
+type FrameFocus = { activeElement: { focus?: () => void } | null };
+type FrameSelection = {
+  readonly rangeCount: number;
+  getRangeAt: (index: number) => { cloneRange: () => unknown };
+  removeAllRanges: () => void;
+  addRange: (range: unknown) => void;
+} | null;
+
+// Focusing an element inside a cross-origin OOPIF in a hidden desktop tab does not always move
+// the parent document's activeElement onto the <iframe>; focusing the frame chain top-down keeps
+// main-frame focus aligned so CDP key routing reaches the child frame. Focusing an <iframe> resets
+// the element focused inside it, so a frame already focused is left alone and the rest restored.
+const focusFrameChain = async (page: Page, frame: Frame, remaining: () => number) => {
+  const chain: Array<Frame> = [];
+  for (let current: Frame | null = frame; current && current !== page.mainFrame();) {
+    chain.push(current);
+    current = current.parentFrame();
+  }
+  chain.reverse();
+  await using saved = await pageAnswer(
+    frame.evaluateHandle(() => {
+      const scope = globalThis as unknown as {
+        document: FrameFocus;
+        getSelection: () => FrameSelection;
+      };
+      const selection = scope.getSelection();
+      return {
+        element: scope.document.activeElement,
+        range: selection && selection.rangeCount > 0 ? selection.getRangeAt(0).cloneRange() : null,
+      };
+    }),
+    remaining(),
+  );
+  let moved = false;
+  for (const child of chain) {
+    await using frameElement = await pageAnswer(child.frameElement(), remaining());
+    const focused = await pageAnswer(
+      frameElement.evaluate((element) => {
+        const target = element as unknown as {
+          focus?: () => void;
+          ownerDocument: FrameFocus;
+        };
+        if (target.ownerDocument.activeElement === target) return false;
+        target.focus?.();
+        return true;
+      }),
+      remaining(),
+    );
+    moved ||= focused;
+  }
+  if (!moved) return;
+  await pageAnswer(
+    saved.evaluate(({ element, range }) => {
+      element?.focus?.();
+      const selection = (
+        globalThis as unknown as { getSelection: () => FrameSelection }
+      ).getSelection();
+      if (range === null || selection === null) return;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }),
+    remaining(),
+  );
+};
+
+// A frame still loading has no context to answer from, and one that does not answer at once is
+// not where the agent is typing; it must not hold the key back for the whole deadline.
+const FRAME_FOCUS_PROBE_MS = 500;
+
+const activeTagName = (frame: Frame, remaining: () => number) =>
+  pageAnswer(
+    frame.evaluate(
+      () =>
+        (
+          globalThis as unknown as {
+            document: { activeElement: { readonly tagName: string } | null };
+          }
+        ).document.activeElement?.tagName ?? null,
+    ),
+    Math.min(remaining(), FRAME_FOCUS_PROBE_MS),
+  ).catch(() => null);
+
+const holdsFocus = (tagName: string | null) =>
+  tagName !== null && tagName !== "BODY" && tagName !== "HTML";
+
+// In a hidden desktop tab, a routed click into a cross-origin OOPIF can focus its editor without
+// moving the parent's activeElement onto the <iframe>, so ask the frames. Chromium resets a frame's
+// activeElement to <body> when the frame loses focus.
+const focusedChildFrame = async (page: Page, remaining: () => number) => {
+  const children = page
+    .frames()
+    .filter((frame) => frame !== page.mainFrame() && !frame.isDetached());
+  const tags = await Promise.all(children.map((frame) => activeTagName(frame, remaining)));
+  const focused = children.filter((_, index) => holdsFocus(tags[index] ?? null));
+  // The focused frame's ancestors report its <iframe> as their activeElement.
+  return focused.find((frame) => !focused.some((other) => other.parentFrame() === frame)) ?? null;
+};
+
+const focusedTextTarget = async (page: Page, remaining: () => number) => {
+  const main = await pageAnswer(page.evaluateHandle(textTarget, null), remaining());
+  if (main.asElement() || page.frames().length === 1) return main;
+  await main.dispose().catch(constVoid);
+  const frame = await focusedChildFrame(page, remaining);
+  if (frame === null) return null;
+  await focusFrameChain(page, frame, remaining);
+  return await pageAnswer(frame.evaluateHandle(textTarget, null), remaining());
 };
 
 // Playwright's own timeout covers finding the element, not a page that stops answering the evaluation.
@@ -1108,19 +1215,26 @@ export const type = async (page: Page, input: PreviewAutomationTypeInput) => {
   const remaining = () => Math.max(1, deadline - Date.now());
   const locator = targetLocator(page, input);
   const timeout = remaining();
-  await using field = await pageAnswer(
+  await using field =
     locator === null
       ? // A `*:focus` locator needs Playwright's utility world, which some desktop tabs never get.
-        page.evaluateHandle(textTarget, null)
-      : locator.evaluateHandle(textTarget, input.clear, { timeout }),
-    timeout,
-  );
-  const element = field.asElement();
-  if (!element) {
+        await focusedTextTarget(page, remaining)
+      : await pageAnswer(locator.evaluateHandle(textTarget, input.clear, { timeout }), timeout);
+  const element = field?.asElement() ?? null;
+  if (!field || !element) {
     throw new ServerBrowserOperationError({
       tag: "PreviewAutomationTargetNotEditableError",
       message: "The target is not an enabled text field, so no text was typed.",
     });
+  }
+  if (locator !== null) {
+    const ownerFrame = await pageAnswer(element.ownerFrame(), remaining());
+    if (ownerFrame && ownerFrame !== page.mainFrame()) {
+      await focusFrameChain(page, ownerFrame, remaining);
+      if (!input.clear) {
+        await pageAnswer(element.focus(), remaining());
+      }
+    }
   }
 
   if (input.clear && locator !== null) {
@@ -1296,6 +1410,12 @@ export const setInputFiles = async (page: Page, input: PreviewAutomationUploadIn
 };
 
 export const press = async (page: Page, input: PreviewAutomationPressInput) => {
+  const deadline = Date.now() + DEFAULT_TIMEOUT_MS;
+  const remaining = () => Math.max(1, deadline - Date.now());
+  if (page.frames().length > 1 && !holdsFocus(await activeTagName(page.mainFrame(), remaining))) {
+    const frame = await focusedChildFrame(page, remaining);
+    if (frame !== null) await focusFrameChain(page, frame, remaining);
+  }
   await page.keyboard.press([...(input.modifiers ?? []), input.key].join("+"));
 };
 
@@ -1453,178 +1573,13 @@ export const parseNetError = (errorText: string) => {
 /** How long a recorded agent cursor eases toward its target; actions wait for it before dispatching. */
 export const RECORDING_CURSOR_GLIDE_MS = 300;
 
-export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) => `(() => {
-  const canvas = document.createElement("canvas");
-  const context = canvas.getContext("2d");
-  const chunks = [];
-  let recorder = null;
-  let started = null;
-  let stopped = null;
-  let sizeBytes = 0;
-  let tooLarge = false;
-  let frame = null;
-  let cursor = null;
-  let ring = null;
-  const AGENT_CURSOR_PATH = new Path2D("M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z");
-  let ringTimer = null;
-  let idleTimer = null;
-  let scale = 1;
-  let offsetX = 0;
-  let offsetY = 0;
-  const cursorAt = (now) => {
-    const t = Math.min(1, Math.max(0, (now - cursor.at) / ${RECORDING_CURSOR_GLIDE_MS}));
-    const eased = 1 - (1 - t) ** 3;
-    return { x: cursor.fromX + (cursor.x - cursor.fromX) * eased, y: cursor.fromY + (cursor.y - cursor.fromY) * eased };
-  };
-  const paint = () => {
-    if (!frame) return;
-    const now = performance.now();
-    const fit = Math.min(canvas.width / frame.width, canvas.height / frame.height);
-    const width = frame.width * fit;
-    const height = frame.height * fit;
-    offsetX = (canvas.width - width) / 2;
-    offsetY = (canvas.height - height) / 2;
-    if (width < canvas.width || height < canvas.height) {
-      context.fillStyle = "#000";
-      context.fillRect(0, 0, canvas.width, canvas.height);
-    }
-    context.drawImage(frame, offsetX, offsetY, width, height);
-    scale = (width / frame.width) * frame.cssScale;
-    if (ring) {
-      const age = (now - ring.at) / 400;
-      if (age >= 0 && age < 1) {
-        context.beginPath();
-        context.arc(offsetX + ring.x * scale, offsetY + ring.y * scale, (8 + 18 * age) * scale, 0, Math.PI * 2);
-        context.strokeStyle = "rgba(59,130,246," + (0.9 * (1 - age)) + ")";
-        context.lineWidth = 3 * scale;
-        context.stroke();
-      }
-    }
-    if (cursor) {
-      // The agent cursor (lucide MousePointer2, as in the live panel), never the human arrow.
-      const s = 20 / 24 * scale;
-      const point = cursorAt(now);
-      context.save();
-      context.translate(offsetX + point.x * scale - 2 * scale, offsetY + point.y * scale - 2 * scale);
-      context.scale(s, s);
-      context.lineWidth = 2;
-      context.lineJoin = "round";
-      context.lineCap = "round";
-      context.fillStyle = "#fff";
-      context.strokeStyle = "#2563eb";
-      context.shadowColor = "rgba(0,0,0,0.25)";
-      context.shadowBlur = 2;
-      context.fill(AGENT_CURSOR_PATH);
-      context.shadowColor = "transparent";
-      context.stroke(AGENT_CURSOR_PATH);
-      context.restore();
-    }
-  };
-  window.__t3Recorder = {
-    async frame(base64, cssWidth) {
-      if (tooLarge) return false;
-      // A per-character atob copy costs ~30 ms on a 3200x1800 frame and throttles recordings.
-      const bytes = Uint8Array.fromBase64(base64);
-      const bitmap = await createImageBitmap(new Blob([bytes], { type: "image/jpeg" }));
-      if (tooLarge) { bitmap.close(); return false; }
-      if (!recorder) {
-        canvas.width = bitmap.width;
-        canvas.height = bitmap.height;
-        const mimeType = ["video/mp4;codecs=avc1.640033", "video/webm;codecs=vp9", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
-        const bitsPerSecond = Math.min(50e6, Math.max(2.5e6, bitmap.width * bitmap.height * ${frameRate} * 0.05));
-        recorder = new MediaRecorder(canvas.captureStream(${frameRate}), { mimeType, videoBitsPerSecond: bitsPerSecond });
-        started = new Promise((resolve, reject) => {
-          recorder.onstart = resolve;
-          recorder.onerror = (event) => reject(event.error);
-        });
-        stopped = new Promise((resolve) => { recorder.onstop = resolve; });
-        recorder.ondataavailable = (event) => {
-          if (tooLarge || event.data.size === 0) return;
-          if (sizeBytes + event.data.size > ${PROVIDER_SEND_TURN_MAX_FILE_BYTES}) {
-            // Keep the chunks under the attachment limit; a prefix of the stream still plays.
-            tooLarge = true;
-            clearInterval(ringTimer);
-            clearInterval(idleTimer);
-            frame?.close();
-            frame = null;
-            if (recorder.state !== "inactive") recorder.stop();
-            for (const track of recorder.stream.getTracks()) track.stop();
-            return;
-          }
-          sizeBytes += event.data.size;
-          chunks.push(event.data);
-        };
-        recorder.start(1000);
-        // captureStream only emits on a paint; repainting an idle frame lets the encoder sharpen it.
-        idleTimer = setInterval(paint, 1000 / ${frameRate});
-      }
-      // Frame px per page CSS px, before fitting into the canvas.
-      bitmap.cssScale = bitmap.width / cssWidth;
-      frame?.close();
-      frame = bitmap;
-      paint();
-      await started;
-      return true;
-    },
-    cursor(x, y, click) {
-      if (tooLarge) return;
-      const now = performance.now();
-      // The idle repaint animates the glide; a retarget eases on from wherever the cursor is.
-      const from = cursor ? cursorAt(now) : { x, y };
-      if (!cursor || cursor.x !== x || cursor.y !== y) cursor = { fromX: from.x, fromY: from.y, x, y, at: now };
-      if (click) {
-        ring = { x, y, at: Math.max(now, cursor.at + ${RECORDING_CURSOR_GLIDE_MS}) };
-        clearInterval(ringTimer);
-        ringTimer = setInterval(() => {
-          paint();
-          if (performance.now() - ring.at > 400) { ring = null; clearInterval(ringTimer); paint(); }
-        }, 33);
-      }
-      paint();
-    },
-    async stop() {
-      if (!recorder) return { mimeType: null, count: 0, bytes: 0 };
-      if (recorder.state !== "inactive") {
-        // Consume the cached frame, then wait for the final paint to reach the
-        // capture stream. Animation ticks alone can stop before it is delivered.
-        const video = document.createElement("video");
-        video.muted = true;
-        video.srcObject = recorder.stream;
-        const nextFrame = () => Promise.race([
-          new Promise(resolve => video.requestVideoFrameCallback(resolve)),
-          stopped,
-        ]);
-        const initial = nextFrame();
-        void video.play().catch(() => {});
-        await initial;
-        if (recorder.state !== "inactive") {
-          const delivered = nextFrame();
-          recorder.stream.getVideoTracks()[0].requestFrame();
-          paint();
-          await delivered;
-        }
-        video.pause();
-        video.srcObject = null;
-        if (recorder.state !== "inactive") recorder.stop();
-      }
-      clearInterval(idleTimer);
-      await stopped;
-      return { mimeType: recorder.mimeType, count: chunks.length, bytes: sizeBytes };
-    },
-    async chunk(index) {
-      const bytes = new Uint8Array(await chunks[index].arrayBuffer());
-      if (typeof bytes.toBase64 === "function") return bytes.toBase64();
-      let binary = "";
-      for (let offset = 0; offset < bytes.length; offset += 0x8000) {
-        binary += String.fromCharCode(...bytes.subarray(offset, offset + 0x8000));
-      }
-      return btoa(binary);
-    },
-    download() {
-      const link = document.createElement("a");
-      link.href = URL.createObjectURL(new Blob(chunks, { type: recorder.mimeType }));
-      link.download = "recording";
-      link.click();
-    },
-  };
-})()`;
+const recordingTemplate = rawAsset("preview/recordingEncoder.raw.js");
+
+export const recordingEncoderScript = (frameRate: BrowserRecordingFrameRate) =>
+  recordingTemplate.replace("__options__", () =>
+    JSON.stringify({
+      frameRate,
+      glideMs: RECORDING_CURSOR_GLIDE_MS,
+      maxBytes: PROVIDER_SEND_TURN_MAX_FILE_BYTES,
+    }),
+  );

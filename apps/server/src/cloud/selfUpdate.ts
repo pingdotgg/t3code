@@ -13,6 +13,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
+import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -41,6 +42,7 @@ import {
   ensurePinnedRuntimeInstalled,
   isUnpublishedRelease,
   pinnedRuntimePaths,
+  PinnedRuntimePreflightBlockedError,
   prunePinnedRuntimes,
 } from "./pinnedRuntime.ts";
 import { bootServiceProgramOf, bootServiceUnitPath } from "./bootService.ts";
@@ -51,6 +53,8 @@ import {
   decodeServiceUnit,
   isExactServiceVersion,
 } from "./serviceProtocol.ts";
+
+const isPreflightBlocked = Schema.is(PinnedRuntimePreflightBlockedError);
 
 export function resolveServerSelfUpdateCapability(input: {
   readonly desktopManaged: boolean;
@@ -80,7 +84,7 @@ export class ServerSelfUpdate extends Context.Service<
 /**
  * A server starting from the runtime its launcher settled on means runtimes left by earlier
  * updates can go. The boot service says so through its IPC context. The SSH launcher and the
- * install script's `t3` start this home's pinned runtime directly, without one.
+ * install script's `mn` start this home's pinned runtime directly, without one.
  */
 export const pruneRuntimes = Effect.fn("cloud.server_self_update.prune")(function* (input: {
   readonly baseDir: string;
@@ -120,7 +124,7 @@ export const pruneRuntimes = Effect.fn("cloud.server_self_update.prune")(functio
     references,
   });
   if (removed.length > 0) {
-    yield* Effect.logInfo("Removed unused t3 runtimes.", { versions: removed });
+    yield* Effect.logInfo("Removed unused mn runtimes.", { versions: removed });
   }
   return removed;
 });
@@ -210,7 +214,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     const launcherProtocol = launcher.protocol;
     if (capability === null || launcherProtocol === undefined) {
       return yield* failWith(
-        "Remote updates require the mncode background service. Run `t3 service install` on the server machine.",
+        "Remote updates require the mncode background service. Run `mn service install` on the server machine.",
       );
     }
 
@@ -218,7 +222,7 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     if (unsafeCrossing !== null) return yield* failWith(unsafeCrossing);
     const targetVersion = input.targetVersion.trim();
     if (!isExactServiceVersion(targetVersion)) {
-      return yield* failWith(`'${targetVersion}' is not an exact t3 version.`);
+      return yield* failWith(`'${targetVersion}' is not an exact mn version.`);
     }
     // The pinned runtime lock serializes preparation. A click can wait for staging, but only
     // one request may hand off to the launcher.
@@ -325,6 +329,8 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
     managedUpdateRefusal(policy.document, channel) === undefined
   ) {
     let staged: string | undefined;
+    // A refused runtime is deleted, so staging it again would download it every hour.
+    let refused: string | undefined;
     const stageLatest = Effect.fn("cloud.server_self_update.stage_latest")(function* () {
       if (yield* Ref.get(installing)) return;
       const targetVersion = yield* mirror === undefined
@@ -332,10 +338,17 @@ export const make = Effect.fn("cloud.server_self_update.make")(function* () {
         : resolveMirrorVersion(mirror, channel);
       if (
         !isExactServiceVersion(targetVersion) ||
+        targetVersion === refused ||
         compareExactServiceVersions(targetVersion, staged ?? packageJson.version) <= 0
       )
         return;
-      yield* update({ targetVersion, stageOnly: true });
+      yield* update({ targetVersion, stageOnly: true }).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => {
+            if (isPreflightBlocked(error.cause)) refused = targetVersion;
+          }),
+        ),
+      );
       staged = targetVersion;
       yield* Effect.logInfo("Server update ready to install.", { targetVersion });
       // A long-running nightly service can see many releases between restarts.

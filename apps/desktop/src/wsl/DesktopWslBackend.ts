@@ -128,7 +128,7 @@ export const layer = Layer.effect(
             failure.kind === "incompatible-database" ? recordRefusal(failure.reason) : Effect.void,
           onStateDirOwned: () =>
             recordRefusal(
-              "Another mncode server is using this distro's mncode home, or an older background service is set up for it. Stop that server or pair with it, or try `t3 update` in the distro. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI in the distro. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's mncode home to each command.",
+              "Another mncode server is using this distro's mncode home, or an older background service is set up for it. Stop that server or pair with it, or try `mn update` in the distro. If the older launcher cannot update, run `mn service uninstall` and optionally reinstall with `mn service install` from a current CLI in the distro. Use `npx t3@latest` if `mn` is missing or outdated, and pass `--base-dir` with the service's mncode home to each command.",
             ),
           onReady: () =>
             Ref.set(refusedInstanceRef, Option.none()).pipe(

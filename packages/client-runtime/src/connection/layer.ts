@@ -121,37 +121,26 @@ const wakeBackedOffDiscoveredEnvironments = Effect.fn(
 
 /**
  * Saves every compatible environment the OpenConnect account lists, so a signed-in client
- * connects to all of them. A listing saves only in the relay generation it started in, so a
- * listing still in memory does not undo the sign-out cleanup.
+ * connects to all of them. Each state carries the relay generation captured when its refresh
+ * started, so a listing queued across sign-out cannot re-adopt old environments.
  */
 const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnvironments")(
   function* () {
     const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
     const discovery = yield* RelayEnvironmentDiscovery.RelayEnvironmentDiscovery;
-    // Unset until a listing starts here: what discovery already holds may predate a sign-out.
-    let listingGeneration: number | undefined;
     let asked = false;
     const scope = yield* Effect.scope;
     yield* SubscriptionRef.changes(discovery.state).pipe(
-      // Stamped ahead of the buffer, so a listing that waits behind a slow save keeps the
-      // generation it started in and a sign-out cleanup in between still rejects it.
-      Stream.mapEffect(
+      Stream.runForEach(
         Effect.fnUntraced(function* (current) {
           if (!asked) {
             // The first state replays what discovery holds. Discovery lists only on request, and
             // nothing else asks before a settings page opens, so ask once this subscription is live.
             asked = true;
             yield* discovery.refresh.pipe(Effect.forkIn(scope));
-          } else if (!current.listed && current.refreshing) {
-            // Only a refresh that starts. A reset or an offline update is not a new listing.
-            listingGeneration = yield* registry.relayGeneration;
+            return;
           }
-          return { current, generation: listingGeneration };
-        }),
-      ),
-      Stream.buffer({ capacity: "unbounded" }),
-      Stream.runForEach(
-        Effect.fnUntraced(function* ({ current, generation }) {
+          const generation = current.relayGeneration;
           if (!current.listed || generation === undefined) return;
           const saved = yield* SubscriptionRef.get(registry.entries);
           for (const { environment, availability, status } of current.environments.values()) {
@@ -195,7 +184,13 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
-  const layerDiscovery = RelayEnvironmentDiscovery.layer;
+  let readRelayGeneration: Effect.Effect<number> = Effect.succeed(0);
+  const layerDiscovery = Layer.effect(
+    RelayEnvironmentDiscovery.RelayEnvironmentDiscovery,
+    RelayEnvironmentDiscovery.make({
+      readRelayGeneration: Effect.suspend(() => readRelayGeneration),
+    }),
+  );
   const layerResolver = ConnectionResolver.layer.pipe(Layer.provide(layerDiscovery));
   const layerDriver = ConnectionDriver.layer.pipe(
     Layer.provide(
@@ -217,6 +212,7 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
   const layerConnectionStartup = Layer.effectDiscard(
     Effect.gen(function* () {
       const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+      readRelayGeneration = registry.relayGeneration;
       const platformSource = yield* PlatformConnectionSource.PlatformConnectionSource;
       yield* watchDiscoveredCompatibility().pipe(Effect.forkScoped);
       yield* registry.start;

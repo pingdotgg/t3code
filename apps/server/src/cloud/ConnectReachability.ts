@@ -95,14 +95,14 @@ export function classifyReachability(
     fix: string,
     hint: string | null = null,
   ): Unreachable => ({ status: "unreachable", checkedAt, cause, reason, hint, fix });
-  const restart = "Restart mncode. If it stays, run `t3 connect` again.";
+  const restart = "Restart mncode. If it stays, run `mn connect` again.";
 
   if (!facts.managedTunnelConfigured) {
-    // A running server reads the link `t3 connect` stores only at startup.
+    // A running server reads the link `mn connect` stores only at startup.
     return fail(
       "not_linked",
       "The server has not set up a OpenConnect tunnel.",
-      "Run `t3 connect`, then restart mncode so it applies the link.",
+      "Run `mn connect`, then restart mncode so it applies the link.",
     );
   }
   if (connector === null) {
@@ -173,7 +173,7 @@ export function classifyReachability(
     return fail(
       "dns_failed",
       "The OpenConnect address no longer points to this machine's tunnel (Cloudflare error 1016). OpenConnect may have removed this environment.",
-      "Link this environment again. Turn OpenConnect off and on in Settings > Sharing & access, or run `t3 connect link` and then restart mncode.",
+      "Link this environment again. Turn OpenConnect off and on in Settings > Sharing & access, or run `mn connect link` and then restart mncode.",
     );
   }
   if (status !== null) {
@@ -501,19 +501,10 @@ const make = Effect.gen(function* () {
   // Runs inside the check span; the runtime restart has its own. Returns the streak a dead
   // connector just started and when to confirm it.
   const restartDeadConnector = Effect.fnUntraced(function* (
-    facts: ReachabilityFacts,
-    result: EnvironmentConnectReachability,
+    dead: ManagedEndpointRuntime.ConnectorFacts | null,
     order: number,
   ) {
     const now = yield* Clock.currentTimeMillis;
-    const { connector } = facts;
-    const dead =
-      result.status === "unreachable" &&
-      result.cause === "no_connector" &&
-      connector !== null &&
-      (connector.readyConnections ?? 0) > 0
-        ? connector
-        : null;
     return yield* SynchronizedRef.modifyEffect(deadConnectorRef, (current) =>
       Effect.gen(function* () {
         const healthy = yield* Ref.get(lastHealthyOrder);
@@ -579,7 +570,13 @@ const make = Effect.gen(function* () {
         : [current, Option.some({ order, tunnel, result, hostname })],
     );
     if (previous === null) return result;
-    const started = yield* restartDeadConnector(facts, result, order);
+    const dead =
+      result.status === "unreachable" &&
+      result.cause === "no_connector" &&
+      (facts.connector?.readyConnections ?? 0) > 0
+        ? facts.connector
+        : null;
+    const started = yield* restartDeadConnector(dead, order);
     // Nothing else would look again until the next periodic check.
     if (started !== null) {
       const confirm = SynchronizedRef.get(deadConnectorRef).pipe(
@@ -589,8 +586,9 @@ const make = Effect.gen(function* () {
       );
       yield* Effect.sleep(started.after).pipe(Effect.andThen(confirm), Effect.forkIn(scope));
     }
-    // On wake the route can return without cloudflared ever changing readiness.
-    if (retryNetwork && facts.endpoint?.kind === "network_unreachable") {
+    // The edge can catch up after registration, or the route can return after wake,
+    // without cloudflared ever changing readiness.
+    if (retryNetwork && (dead !== null || facts.endpoint?.kind === "network_unreachable")) {
       yield* Effect.sleep(NETWORK_RECHECK_DELAY).pipe(
         Effect.andThen(Ref.get(checkCounter)),
         Effect.flatMap((latest) => (latest === order ? runCheck(false) : Effect.void)),

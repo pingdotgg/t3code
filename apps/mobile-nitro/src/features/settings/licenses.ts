@@ -1,3 +1,4 @@
+import { foldSearchText } from "@t3tools/shared/path";
 import { msg, type Msg } from "gt-i18n";
 
 import type { MessageResolver } from "../../i18n/messages.ts";
@@ -194,13 +195,13 @@ export function filterNitroLicenses(
   query: string,
   resolve: MessageResolver,
 ): ReadonlyArray<LicenseEntry> {
-  const needle = query.trim().toLocaleLowerCase();
-  if (!needle) return entries;
+  const terms = foldSearchText(query.trim()).split(/\s+/).filter(Boolean);
+  if (terms.length === 0) return entries;
   return entries.filter((entry) => {
-    const haystack = [entry.name, resolve(entry.version), entry.license, entry.source]
-      .join(" ")
-      .toLocaleLowerCase();
-    return haystack.includes(needle);
+    const haystack = foldSearchText(
+      [entry.name, resolve(entry.version), entry.license, entry.source].join(" "),
+    );
+    return terms.every((term) => haystack.includes(term));
   });
 }
 

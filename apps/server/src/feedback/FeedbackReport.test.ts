@@ -18,11 +18,12 @@ const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArra
 };
 
 describe("resolveFeedbackSubject", () => {
-  it.effect("keeps every listed t3 command as the subject", () =>
+  it.effect("keeps every listed mn command and legacy t3 command as the subject", () =>
     Effect.gen(function* () {
       const paths = listedPaths(yield* makeCli({ cloudEnabled: true }), "");
-      expect(paths).toContain("t3 thread send");
+      expect(paths).toContain("mn thread send");
       expect(paths.filter((path) => resolveFeedbackSubject(path, []) !== path)).toEqual([]);
+      expect(resolveFeedbackSubject("t3 thread send", [])).toBe("t3 thread send");
     }),
   );
 

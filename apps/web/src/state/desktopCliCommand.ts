@@ -19,7 +19,7 @@ class DesktopCliCommandUnavailableError extends Schema.TaggedError<DesktopCliCom
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("The t3 command is unavailable.")];
+    return [msg("The mn command is unavailable.")];
   }
 }
 
@@ -32,7 +32,7 @@ class DesktopCliCommandLoadError extends Schema.TaggedError<DesktopCliCommandLoa
   }
 
   get i18nMessage(): MarkedText {
-    return [msg("Failed to load the t3 command state.")];
+    return [msg("Failed to load the mn command state.")];
   }
 }
 

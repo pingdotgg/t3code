@@ -147,6 +147,11 @@ describe("isBareGitConfig", () => {
     expect(isBareGitConfig("[core]\nbare = 2\nbare = 0\n")).toBe(false);
     expect(isBareGitConfig("[core]\nbare = false\nbare = -2\n")).toBe(true);
   });
+
+  it("keeps reading past U+2028 and U+2029 inside comments", () => {
+    expect(isBareGitConfig("[core] # note\u2028more\nbare = true\n")).toBe(true);
+    expect(isBareGitConfig("[core]\nbare # note\u2029more\n")).toBe(true);
+  });
 });
 
 describe("parseOriginUrlFromGitConfig", () => {
@@ -187,6 +192,11 @@ describe("parseOriginUrlFromGitConfig", () => {
     expect(parseOriginUrlFromGitConfig(`${moved}\nurl = "" # clear`)).toBe(
       "https://example.com/acme/upstream.git",
     );
+  });
+
+  it("decodes the escapes Git writes into config values", () => {
+    const config = '[remote "origin"]\n\turl = "/srv/a\\tb\\nc\\bd\\\\e\\"f.git"';
+    expect(parseOriginUrlFromGitConfig(config)).toBe('/srv/a\tb\nc\bd\\e"f.git');
   });
 
   it("reads a remote header that follows a UTF-8 BOM", () => {
@@ -298,12 +308,13 @@ describe("resolveAutoFeatureBranchName", () => {
   });
 
   // regression: #15615 generated branch namespaces are preserved
-  it.each([["fix/name", ["fix"], "fix-2/name"]])(
-    "resolves %s against namespace blockers %j",
-    (preferredBranch, existingNames, expected) => {
-      expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
-    },
-  );
+  it.each([
+    ["fix/name", ["fix"], "fix-2/name"],
+    ["fix/name", ["fix/name/sub", "FIX/name-2/sub", "fix/name-3-extra/sub"], "fix/name-3"],
+    ["fix/name", ["fix", "fix-2/name/sub"], "fix-2/name-2"],
+  ])("resolves %s against namespace blockers %j", (preferredBranch, existingNames, expected) => {
+    expect(resolveAutoFeatureBranchName(existingNames, preferredBranch)).toBe(expected);
+  });
 });
 
 describe("formatGeneratedBranchName", () => {

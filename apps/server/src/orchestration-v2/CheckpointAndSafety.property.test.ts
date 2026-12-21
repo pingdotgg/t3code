@@ -276,13 +276,20 @@ describe("OrchestrationV2 checkpoint safety, guest share, command policy & secre
                   fileSystem: fakeFs,
                   path: pathService,
                   projections: {
-                    getShellSnapshot: () =>
-                      Effect.succeed({
-                        schemaVersion: 1,
-                        snapshotSequence: 0,
-                        threads: [otherShell] as never,
-                        archivedThreads: [],
-                      }),
+                    getRestoreIsolationThreads: (
+                      requestThreadId: string,
+                      requestWorktreePath: string,
+                    ) => {
+                      const nonDeleted = otherShell.deletedAt === null ? [otherShell] : [];
+                      return Effect.succeed({
+                        threads: nonDeleted as never,
+                        peers: nonDeleted.filter(
+                          (candidate) =>
+                            candidate.id !== requestThreadId &&
+                            candidate.worktreePath === requestWorktreePath,
+                        ) as never,
+                      });
+                    },
                     getCheckpointScopeCwds: () => Effect.succeed(new Map()),
                     getLiveSessionCwds: () =>
                       Effect.succeed(

@@ -528,6 +528,7 @@ export const make = Effect.gen(function* () {
     },
   ) =>
     Stream.suspend(() => {
+      // Only removal resets; a replacement supervisor for the same environment keeps cached state.
       // Stays set until `onRemoved` finishes so a rapid re-add that interrupts a pending reset
       // still runs `onRemoved` before starting the replacement supervisor's stream.
       let hadSupervisor = false;
@@ -550,7 +551,7 @@ export const make = Effect.gen(function* () {
           (previous, current) => Option.getOrNull(previous) === Option.getOrNull(current),
         ),
         Stream.switchMap((current) => {
-          if (hadSupervisor) needsReset = true;
+          if (hadSupervisor && Option.isNone(current)) needsReset = true;
           hadSupervisor = Option.isSome(current);
           const reset =
             needsReset && options?.onRemoved !== undefined

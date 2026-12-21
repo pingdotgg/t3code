@@ -468,6 +468,129 @@
   "fdd298e5952bda51": "キューに入れたメッセージを編集するには質問に回答してください",
   "efe351f7ec99eea8": "この応答を読み上げられませんでした。",
   "15dd6ee655517763": "読み上げを再開できませんでした。",
+  "e91952ce5869d80c": "たった今",
+  "a97d902d2ae15d65": [["count"], "分"],
+  "0cb3ef0a31d378bd": [["count"], "時間"],
+  "1c5bbc27975de5fd": [["count"], "日"],
+  "b14f3ea04823081f": "たった今",
+  "e8218ab1e3f848fe": [["count"], "分前"],
+  "2ca22ce96f00d9a1": [["count"], "時間前"],
+  "fa500368c74b6c98": [["count"], "日前"],
+  "72cd46bcad05b934": "前",
+  "9f42ea1a264a99bd": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前にオープン"],
+        "minutes": [["count"], "分前にオープン"],
+        "now": "たった今オープン",
+        "other": [["count"], "日前にオープン"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前にクローズ"],
+        "minutes": [["count"], "分前にクローズ"],
+        "now": "たった今クローズ",
+        "other": [["count"], "日前にクローズ"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に更新"],
+        "minutes": [["count"], "分前に更新"],
+        "now": "たった今更新",
+        "other": [["count"], "日前に更新"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "リクエスト ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前"],
+        "minutes": [["count"], "分前"],
+        "now": "たった今",
+        "other": [["count"], "日前"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に質問"],
+        "minutes": [["count"], "分前に質問"],
+        "now": "たった今質問",
+        "other": [["count"], "日前に質問"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に回答"],
+        "minutes": [["count"], "分前に回答"],
+        "now": "たった今回答",
+        "other": [["count"], "日前に回答"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "自分、",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前"],
+        "minutes": [["count"], "分前"],
+        "now": "たった今",
+        "other": [["count"], "日前"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    ["who"],
+    "、",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前"],
+        "minutes": [["count"], "分前"],
+        "now": "たった今",
+        "other": [["count"], "日前"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "時間前に開始"],
+        "minutes": [["count"], "分前に開始"],
+        "now": "たった今開始",
+        "other": [["count"], "日前に開始"]
+      }
+    ]
+  ],
   "84207cfdd492fd97": "コンテキストのみ、コードなし",
   "79ffc779b271fe0b": [
     [
@@ -485,6 +608,15 @@
   "a49146194dd37d55": "現在のターンが終わるのを待ってから、新しいターンを開始します。",
   "db00c929f2ff47c0": "軌道修正または開始",
   "8f978068b714399f": "現在のターンが新しい入力を受け付けられるときは軌道修正します。それ以外は「キューに追加」と同じように動作し、スレッドがアイドル状態なら新しいターンを開始します。",
+  "e28153207f21dbf5": "毎日 02:00",
+  "c7ad0565a997b609": "夜間の依存関係チェック",
+  "a9578aef80c2bf95": "古い依存関係を更新し、テストが通ったら PR を作成します。",
+  "e8026bc1ecebaeb9": "平日 09:30",
+  "6e3e60deba762662": "新しい Issue をトリアージ",
+  "4d9fd9a664938601": "昨日以降に作成された Issue にラベルを付けて要約します。",
+  "3a213909e52af774": "6 時間ごと",
+  "6cb54d08789d796f": "不安定なテストを監視",
+  "0b56144cfba079e9": "不安定なテストスイートを再実行し、2 回失敗したテストを報告します。",
   "e72bf3694ce42fdd": "等しい",
   "128f0ff976464016": "等しくない",
   "5b87f053a6eade85": "いずれかに一致",
@@ -2536,6 +2668,34 @@
   "b069ded57ef01684": "オンボーディングの文言を見直す",
   "01f591cca48d38b4": "エディターを新しい API に移行",
   "10205cfa484b5416": "分割表示でウィンドウをリサイズするとサイドバーが跳ねる原因を調べる",
+  "cbf47c59b0ae22c4": "サインイン済み",
+  "a41f942a5d5544d7": "サインインが必要",
+  "c7b3ae5f93e6f973": "その他のサーバー",
+  "e68dd637d9cfef4e": "MCP ゲートウェイがオフのため、ここではサインインできません。",
+  "ebdbdde697bb064d": "MCP ゲートウェイがオフのため、エージェントはこれらのサインインを使いません。",
+  "8fe865d8891b046f": "MCP ゲートウェイがオフです。ここでサインインを使うには試験的機能でオンにしてください。",
+  "62f675cebd956a18": "オフ",
+  "58cb7cae496df02c": "設定でオフになっています。mncode はサインインを保持しています。",
+  "0462bb0803bc46c8": "ローカル",
+  "ae59ceecbda39dcf": "このマシンで動作します。mncode はサインインを保持しています。",
+  "4fb23f60717d69d3": "暗号化なし HTTP",
+  "e22c515869f944a5": "別のマシンへの暗号化されていない HTTP のため、mncode はサインイン情報を送りません。mncode はサインインを保持しています。",
+  "500ee9f256ddaf2f": "信頼されていない証明書",
+  "c338f3135ff88517": "mncode はサインイン方法の確認時に MCP サーバーの TLS 証明書を検証できませんでした。プライベート認証局を使用している場合は、NODE_EXTRA_CA_CERTS にその認証局の PEM ファイルのパスを設定し、mncode サーバーを再起動してください。",
+  "eb18941d08cbd941": "接続不可",
+  "56f2dbd498ad43c7": "サインインの有無を確認するために接続できませんでした。",
+  "6e26e63dc5feafca": "ヘッダー使用",
+  "2c61b7165fa9c4bb": "ここで設定したヘッダーを使います。このプロジェクトのすべてのエージェントが利用できます。",
+  "f32721eb9465ffc3": "ここで設定したヘッダーを使います。すべてのエージェントが利用できます。",
+  "599789f783e8fee1": "サインイン不要",
+  "c81395b5770debd2": "サインインは不要です。このプロジェクトのすべてのエージェントが利用できます。",
+  "9eac33b5dfe37339": "サインインは不要です。すべてのエージェントが利用できます。",
+  "df44fd2648fe2216": "このマシンで動作し、エージェントが自分で起動します。",
+  "326a66d0955b5d05": "別のマシンへの暗号化されていない HTTP のため、mncode はサインイン情報を送りません。",
+  "87f474254f5564fe": "設定でオフになっています。",
+  "d6064ab3de2ceb9b": "この送信の記録を削除しますか？",
+  "95f6e6eb39eb739a": "配信を確認できません。元のメッセージが後から届く可能性があります。",
+  "5862b59a59f2ffb3": "下書きはここに残ります。この記録を削除すると、次に送信したときに別のサイドチャットが始まります。",
   "df4fdf30955a7955": "キャッシュの期限切れ前に圧縮しています…",
   "01072a167f10eb08": "圧縮しています…",
   "cd7b04b6cf312a8e": "キャッシュの期限切れ前に自動圧縮しました",
@@ -3536,16 +3696,6 @@
   "39891c18520e4314": "Contract paused",
   "0308bab3285da649": "Snoozed",
   "4399fe8874c01256": "Archived or settled",
-  "914c456caa0095e0": [["provider"], " のプラグインを読み込み中"],
-  "51922e4821d3a5fd": [["provider"], " の MCP サーバーを起動中"],
-  "c357fbf49a743a2a": [["provider"], " のフックを読み込み中"],
-  "9fe662d0d3580421": [["provider"], " のルールとスキルを読み込み中"],
-  "40672ba298cf084b": [["provider"], " のセッションを再開中"],
-  "8d197b81c6f5e184": [["provider"], " に接続中"],
-  "050c92d7ab3abe95": [["provider"], " を起動中"],
-  "f000b56920d8deae": "起動中",
-  "552052a11ae4c14c": "アイドル",
-  "522d9cf03359e241": "待機中",
   "a9085ba0260e7e7b": "完了",
   "d5e1f1f4867ff04b": "Approval pending",
   "b6d4bd8e9541eaa7": "Question pending",
@@ -3638,6 +3788,16 @@
   "11a0783d87f2c099": "Critical",
   "7b2845727b8a729c": "Warning",
   "efbc744f44e658fb": "Info",
+  "914c456caa0095e0": [["provider"], " のプラグインを読み込み中"],
+  "51922e4821d3a5fd": [["provider"], " の MCP サーバーを起動中"],
+  "c357fbf49a743a2a": [["provider"], " のフックを読み込み中"],
+  "9fe662d0d3580421": [["provider"], " のルールとスキルを読み込み中"],
+  "40672ba298cf084b": [["provider"], " のセッションを再開中"],
+  "8d197b81c6f5e184": [["provider"], " に接続中"],
+  "050c92d7ab3abe95": [["provider"], " を起動中"],
+  "f000b56920d8deae": "起動中",
+  "552052a11ae4c14c": "アイドル",
+  "522d9cf03359e241": "待機中",
   "8faa4d870b9d92cd": "中断",
   "50961c67ff831d25": "キャンセル済み",
   "ca61934875e62c42": "開始中",
@@ -3727,13 +3887,12 @@
   ],
   "a1dbcb6bfbe48af8": ["OpenAI にフィードバックを送信できませんでした。\n\n", ["errorMessage"]],
   "4f6f8b15315d1da7": "エラーが発生しました。",
-  "7c3356f5c9b20257": "1分未満",
-  "be0b1613de92e6ea": [["count"], "分"],
-  "2623428ac6566efa": [["count"], "時間"],
-  "0494da6b334ce1dc": [["count"], "日"],
   "41c31c6ea26aba37": "整理",
   "cdba86ce40c29852": "引き継ぐ",
   "99176868269d7231": "その他",
+  "57496b93966ad0f7": "このスレッドはあなたの対応を待っています。スヌーズする前に保留中のリクエストに応答してください。",
+  "945d51eefb352167": "ゲストがこのスレッドにメッセージを送信しました。スレッドをスヌーズする前に確認してください。",
+  "1e7db752035af50b": "このスレッドはまだターンを開始中です。実行が始まってからもう一度お試しください。",
   "768276567a03861e": "対応済みにする",
   "9d8419ae066f8832": "並べ替え",
   "a0e3354bdf2fe7d5": "ピン留め",
@@ -3983,6 +4142,39 @@
   "9993eae2878cea04": "コンテキストを圧縮しています",
   "652d49a870f94e28": ["コンテキストを圧縮しました (", ["before"], " → ", ["after"], " トークン)"],
   "16c02d4e869171fd": "コンテキストを圧縮しました",
+  "499d4cb718be8538": "使用量の上限に達しました",
+  "257edec5a125ff6e": "プロバイダーのエラー",
+  "8d7d4c2cb1e435e6": ["プロバイダーを再試行しています (", ["progress"], ")"],
+  "263afa19a3ef31de": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": ["プロバイダーが復旧しました (再試行 ", ["progress"], " 回)"]
+      }
+    ]
+  ],
+  "52d574b7f1eaf3ce": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": [["progress"], " 回の再試行後に使用量の上限に達しました"]
+      }
+    ]
+  ],
+  "a0b431fe56ba143a": [
+    [
+      "attempt",
+      "plural",
+      {
+        "other": [["progress"], " 回の再試行後にプロバイダーエラーが発生しました"]
+      }
+    ]
+  ],
+  "aa136a6a72e0aa8b": ["プロバイダーの再試行を停止しました (", ["progress"], ")"],
+  "e30ed48a0b98a0ca": [["delay"], " ミリ秒後に再試行します。"],
+  "6a566abbb26c0730": [["delay"], " 秒後に再試行します。"],
   "5ef0f0c490befdec": ["拒否 · ", ["label"]],
   "dd7a0e610bf902ea": ["停止 · ", ["label"]],
   "9853fc48123a72bc": ["失敗 · ", ["label"]],
@@ -5720,8 +5912,6 @@
   "8ddb4a77c3d05bb4": "チェックポイントを作成しました",
   "e2927f34730718d0": "中断をリクエストしました",
   "bd4f319919f61b8c": "実行が中断されました",
-  "499d4cb718be8538": "使用量の上限に達しました",
-  "257edec5a125ff6e": "プロバイダーのエラー",
   "dd4c9171aa1932db": "コンテキストを引き継ぎました",
   "93518930036bf744": "スレッドをフォークしました",
   "680804065f42e3a9": "スレッドを作成しました",
@@ -6073,6 +6263,8 @@
   "68a6002c522ab033": ["ファイルと他 ", ["count"], " 件を読み取りました"],
   "27b24e3e8eaada60": [["path"], " と他 ", ["count"], " 件を読み取りました"],
   "1eda8f0046341481": [["path"], " を読み取りました"],
+  "15166c1be00d83be": "利用不可",
+  "9934be8a15d616f3": [["amount"], "（一部）"],
   "730cbd27813906fc": [
     [
       "count",
@@ -6219,37 +6411,6 @@
   "c1301f048c3acc87": "対象の環境はこのデバイスでは利用できません。",
   "6e4e458bf87aab2f": "プロバイダーに戻って、もう一度お試しください。",
   "6201064c845571c1": "環境に再接続して、もう一度お試しください。",
-  "8d7d4c2cb1e435e6": ["プロバイダーを再試行しています (", ["progress"], ")"],
-  "bbcaa620cee86923": [
-    [
-      "attempt",
-      "plural",
-      {
-        "other": ["プロバイダーが復旧しました (再試行 ", ["progress"], " 回)"]
-      }
-    ]
-  ],
-  "4eabca0c205a03e4": [
-    [
-      "attempt",
-      "plural",
-      {
-        "other": [["progress"], " 回の再試行後に使用量の上限に達しました"]
-      }
-    ]
-  ],
-  "16c4ec04bb4ced1f": [
-    [
-      "attempt",
-      "plural",
-      {
-        "other": [["progress"], " 回の再試行後にプロバイダーエラーが発生しました"]
-      }
-    ]
-  ],
-  "aa136a6a72e0aa8b": ["プロバイダーの再試行を停止しました (", ["progress"], ")"],
-  "e30ed48a0b98a0ca": [["delay"], " ミリ秒後に再試行します。"],
-  "6a566abbb26c0730": [["delay"], " 秒後に再試行します。"],
   "47f95f4de9ad6ad4": "スレッドを作成しました",
   "087a8b438583ce99": "思考中",
   "506b8c7398c3eba8": "コマンド",
@@ -6284,14 +6445,6 @@
   "c93553a31cf568c7": ["昨日 ", ["time"]],
   "268dae0b09025f0b": ["明日 ", ["time"]],
   "8f8ba5038bf094fa": [["count"], "秒"],
-  "a97d902d2ae15d65": [["count"], "分"],
-  "0cb3ef0a31d378bd": [["count"], "時間"],
-  "1c5bbc27975de5fd": [["count"], "日"],
-  "b14f3ea04823081f": "たった今",
-  "e8218ab1e3f848fe": [["count"], "分前"],
-  "2ca22ce96f00d9a1": [["count"], "時間前"],
-  "fa500368c74b6c98": [["count"], "日前"],
-  "72cd46bcad05b934": "前",
   "3b920b9d4a91546f": "期限切れ",
   "8cdd7f00d12998d9": "まもなく期限切れ",
   "6d29eb163aa86dc7": [["duration"], " 後に期限切れ"],
@@ -6740,6 +6893,8 @@
   "94dd8557c6472b2a": "アプリのメッセージを送信できませんでした。",
   "25a950d77f966619": "このスレッドはアーカイブ済みです",
   "fb4844fc3855e8b4": "会話を続けるには復元してください。",
+  "ac6cda4a07280973": "スレッドのアーカイブを解除できませんでした",
+  "23b9335e655cc1be": "アーカイブを解除",
   "a3bf0c85c10be78d": "サイドチャットからサイドチャットは開始できません。",
   "809d0e3585ae77f9": "サブエージェントのスレッドではサイドチャットを開始できません。",
   "2bf8fbd744403f7e": "サイドチャットの準備がまだできていません。しばらくしてからもう一度お試しください。",
@@ -6788,6 +6943,15 @@
   "775104da56d9c000": "パスを入力 (例: ~/projects/my-app)",
   "68c3690b2351b448": "Git のクローン URL を入力",
   "5b6e3b63f0dad1df": [["source"], " のリポジトリを入力 (", ["hint"], ")"],
+  "4ed38c1a6fa4aa3a": "新しいリポジトリのホスト",
+  "feb51d2aa0bc4416": "新しいプロジェクト",
+  "7c3adb711cde1998": [["path"], " を作成します"],
+  "14bbcad4e392e8f7": [["environment"], " に ", ["path"], " を作成します"],
+  "6eec45bef8f0e62d": [["root"], " 内に作成"],
+  "9866fe39429ead09": [["environment"], " の ", ["root"], " 内に作成"],
+  "640914bc91985c4c": "リポジトリ",
+  "50582c6b45965a9f": "移動",
+  "480646ceb98c7163": "閉じる",
   "f24a9891c7178b0b": "テーマを変更",
   "aecd9dc9516169d2": "ファイル選択",
   "864582083b8105a8": "プロジェクトの内容を検索",
@@ -6795,7 +6959,6 @@
   "302a342c960809a4": "この接続ではホストのフォルダーを参照できません。",
   "49d1fea9aeb4b81f": "ローカルフォルダー",
   "ea32f6cc2405afb2": "ディスク上のフォルダーを参照",
-  "feb51d2aa0bc4416": "新しいプロジェクト",
   "cf93d7faa23297bd": "名前を指定して新しい Git リポジトリを作成",
   "51ad61d5f3c5a30e": [["source"], " のリポジトリ"],
   "50202720d8a9c7b6": "リモート URL からクローン",
@@ -6920,14 +7083,6 @@
   ],
   "dbc0288da29ce1d4": "メッセージを検索しています…",
   "360702bf29668cf7": "フォルダーを読み込んでいます...",
-  "4ed38c1a6fa4aa3a": "新しいリポジトリのホスト",
-  "7c3adb711cde1998": [["path"], " を作成します"],
-  "14bbcad4e392e8f7": [["environment"], " に ", ["path"], " を作成します"],
-  "6eec45bef8f0e62d": [["root"], " 内に作成"],
-  "9866fe39429ead09": [["environment"], " の ", ["root"], " 内に作成"],
-  "640914bc91985c4c": "リポジトリ",
-  "50582c6b45965a9f": "移動",
-  "480646ceb98c7163": "閉じる",
   "28084be4401eb99b": "ローカル",
   "d5fd2016193915a0": [["label"], " (ローカル)"],
   "d475af445162f952": ["ポート ", ["port"], " を転送しました"],
@@ -7507,19 +7662,19 @@
   "bc8ab792af1d656f": "コンピューターで実行:",
   "0ba14e4e920cfa00": "またはデスクトップアプリをダウンロード",
   "0e79b7a6508a6286": "次に",
-  "363b9991fa23d36b": [
+  "c8a74c98c38d62ff": [
     "すでに ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     " がある場合はインストールを省略できます。インストール後に",
     " ",
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     " が見つからない場合は、インストーラーが示すフォルダーを PATH に追加してください。"
   ],
@@ -7942,7 +8097,7 @@
   "ec8df24926ead85a": [["serverLabel"], " の更新に失敗しました"],
   "29a18fcd5f9d57b0": [["serverLabel"], " を更新しました"],
   "4b827101f8a6eebf": ["デスクトップアプリを ", ["version"], " で再起動しました。"],
-  "a3bb3a0a88263cca": ["t3@", ["version"], " で再接続しました。"],
+  "e60ea5f3d292d744": ["mn@", ["version"], " で再接続しました。"],
   "90d7f42565532a9d": "更新コマンドをコピーする際にクリップボード API を利用できませんでした。",
   "a44c52a5872e5f6a": "更新コマンドをクリップボードにコピーできませんでした。",
   "d301890d58e8e79d": "再起動コマンドをコピーする際にクリップボード API を利用できませんでした。",
@@ -7953,17 +8108,17 @@
   ],
   "fcd997c4fbc229c5": "更新コマンドをコピーしました",
   "8b21f11b7c0996f8": "再起動コマンドをコピーしました",
-  "9aebed060b7e8b35": [
+  "54bb84bbf1dfbcc7": [
     ["serverLabel"],
     " で `",
     ["command"],
-    "` を実行してから、いつものオプションで t3 を再起動してください。"
+    "` を実行してから、いつものオプションで mn を再起動してください。"
   ],
-  "966bdcf0e0beaf09": [
+  "56a61249460785c9": [
     ["serverLabel"],
-    " で t3 を停止してから、同じサブコマンドとオプションで `",
+    " で mn を停止してから、同じサブコマンドとオプションで `",
     ["command"],
-    "` を使って再起動してください。インストール済みの t3 コマンドは更新されません。"
+    "` を使って再起動してください。インストール済みの mn コマンドは更新されません。"
   ],
   "bb3c0629dd10fa7b": "更新コマンドをコピーできませんでした",
   "218fe49ba13e97fe": [
@@ -8068,6 +8223,7 @@
   "58be89b53188dea6": "このスレッドの会話履歴が完全に消去されます。",
   "2713f967f437f01d": "スレッドを削除できませんでした",
   "7b0aa21dde485b57": "開く",
+  "d63271c7d563fbea": "削除",
   "ec7b0cdfbad3781b": "最近の検索",
   "864ca44018ff0359": "検索履歴を消去",
   "67869bdb794465ef": "Thread search results",
@@ -8094,8 +8250,10 @@
   "663f4b255cfd45d7": "対応済み",
   "3fa8f2db539948b2": "読み込み中",
   "b655b62eded46c1a": "Could not load older threads. Retry",
+  "9e0e71048f2e77ca": "アーカイブ済み",
   "6392f9e0f61ae70c": "No projects yet",
   "19df05d390e2c3ae": "すべてのプロジェクトを表示",
+  "2c9a9539e606d4fd": "選択した環境にスレッドはありません",
   "84fa7d3765db7e84": "スレッドはまだありません",
   "5a1318ba39deca58": [
     {
@@ -8998,7 +9156,6 @@
   "bc7f37aa902e403d": "プロバイダーがアクティブな間はアーカイブできません。",
   "00fd39155f15d018": "この環境のサーバーはまだ対応済みをサポートしていません。対応済みを使うにはサーバーを更新してください。",
   "2fe165f267edbf80": "この環境のサーバーはまだスヌーズをサポートしていません。スヌーズを使うにはサーバーを更新してください。",
-  "57496b93966ad0f7": "このスレッドはあなたの対応を待っています。スヌーズする前に保留中のリクエストに応答してください。",
   "c773f8ffc9995bd7": "この環境のサーバーは、スレッドごとの自動対応済みのオフにまだ対応していません。使用するにはサーバーを更新してください。",
   "9ade536105186bfc": "この環境のサーバーはまだピン留めをサポートしていません。ピン留めを使うにはサーバーを更新してください。",
   "9f6d295cdaf7958b": "この環境のサーバーはまだピン留めしたスレッドの並べ替えをサポートしていません。並べ替えるにはサーバーを更新してください。",
@@ -9298,6 +9455,7 @@
   ],
   "5ac1024352ce36a5": "設定の内容",
   "dc06ede61ff5d1cc": "デバイスのデフォルトに戻す",
+  "5a0125dd9241cdec": "読み込んでいます…",
   "dc82afec0b71a847": [
     "設定を変更するには ",
     {
@@ -9334,8 +9492,8 @@
   "1b97c33e42a717f1": "下書きの環境を利用できないため、文字起こしを整形できません。",
   "1db011556ef33d67": "元の文字起こしを追加しました。",
   "6efe47ed9a984825": "文字起こしの整形に失敗しました",
-  "148bdf408bc16284": "t3 コマンドを利用できません。",
-  "1fd1fd941607f813": "t3 コマンドの状態を読み込めませんでした。",
+  "039f232677df2484": "mn コマンドを利用できません。",
+  "a1cd6eb298233683": "mn コマンドの状態を読み込めませんでした。",
   "9b0bc9933df21dd0": "デスクトップのネットワークアクセスを利用できません。",
   "cd762e21e23327b2": "デスクトップサーバーの公開状態を読み込めませんでした。",
   "fdc822182cb2f080": "公開されているデスクトップのエンドポイントを読み込めませんでした。",
@@ -9470,13 +9628,13 @@
   ],
   "c54cc9c75db9dc58": "自分で開始したばかりのサインインだけを承認してください。",
   "e9f4b93c4ec30453": "サインインコード",
-  "d53fc597040684e4": [
+  "3872d09d0827e7b1": [
     "[他のアプリで mncode を使用 (MCP)]、[設定] → [共有とアクセス]、またはこのマシンで",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "mn auth pairing create"
     },
     " を実行して取得します。"
   ],
@@ -9900,7 +10058,6 @@
   "0c383155910c7e2c": "Loading bot...",
   "f4bf89ed2fa788be": "Bot not found",
   "80142438cbc27501": "All Bots",
-  "9e0e71048f2e77ca": "アーカイブ済み",
   "ded43a280aed9f20": "スレッドを開く",
   "f5b66c481aa3e4df": "編集",
   "41ba908228a2785a": "Start chatting with this bot",
@@ -9940,6 +10097,12 @@
   "5498ac801c1d2d35": "Could not create Hatch.",
   "02a8c118fc55d3b9": "Failed to start Hatch thread",
   "0b3d219c87a237ac": "Could not ensure main thread.",
+  "8d152cc8a5489b5d": "値",
+  "34aabf4a37fed1e5": "シークレットを追加",
+  "cabc718fa1a5c436": "値",
+  "706af922fb7e59d9": "このメッセージには同じ名前のキーがすでにあります。",
+  "27418c5d14b935cf": "英字、数字、アンダースコアを使い、英字またはアンダースコアで始めてください。",
+  "b2df1f5aabfaddb7": "メッセージに追加",
   "4ece402ab42212cd": [["seconds"], "秒"],
   "8e4c1631604e90ae": [["minutes"], "分", ["seconds"], "秒"],
   "bd43ef78050fc7b2": [["hours"], "時間", ["minutes"], "分"],
@@ -10163,11 +10326,13 @@
   ],
   "a13e3bbafd7c8946": "ファイルを添付",
   "0ebf9046d78c81e0": "ファイルまたはフォルダーを添付",
+  "e5c66582b2bd9e12": "ファイルまたはシークレットを添付",
+  "6b9a9acebe42c1e4": "添付",
   "3e04fb123bbf31b4": "下書きの添付ファイルをローカルに保存できなかったため、移動すると失われる可能性があります。",
   "81709882b9996586": "ファイルを添付",
-  "4b560e8031503fc3": "ファイルまたはフォルダーを添付",
   "5f1018e6ac1d0b37": "ファイル…",
   "5170ee5a3814cc69": "フォルダー…",
+  "faa1b39d65f7cb62": "シークレット…",
   "7f8baa751c911108": "通知の詳細",
   "40a8b4e2270637a2": ["タイトル全体を表示: ", ["title"]],
   "2deeb2e7526036bb": "タイトルの詳細を表示",
@@ -10382,6 +10547,7 @@
   "9957144726c82027": "Open continuity",
   "6933db3a4cc94450": "Define completion",
   "b2c8031172c7f3ea": "Edit contract",
+  "224e9839195b63b2": "取り消す",
   "348af08b0abfeedd": "プロジェクトを追加",
   "4c363d865e9f082e": "プロジェクトを選択",
   "3054a3b9fe618eeb": ["グループ「", ["name"], "」内"],
@@ -10712,28 +10878,9 @@
   "af6bc7ae73374c91": "作業履歴を読み込んでいます",
   "015a485547489ae6": "まだメッセージはありません",
   "70267e0b78c1df51": "メッセージを送信して会話を始めましょう。",
-  "8c2d81e40e6a8454": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    {
-      "t": "ArrowRightIcon",
-      "i": 3
-    },
-    {
-      "i": 4,
-      "v": "v"
-    },
-    " トークン"
-  ],
-  "1ef62b9636671aea": [
-    "コンテキストを圧縮しました ",
+  "34cd7ecdba15034c": "コンテキストを圧縮しました",
+  "6e66ea25a61c51a4": [
+    "(",
     {
       "i": 1,
       "v": "v"
@@ -10746,7 +10893,7 @@
       "i": 3,
       "v": "v"
     },
-    " トークン"
+    " トークン)"
   ],
   "5e304d3afa0b58f1": "軌道修正で中断",
   "a060187e70ab99ff": "新しいモデル",
@@ -10804,7 +10951,6 @@
   "1a0c999db1e9896a": "プロバイダーを追加",
   "d567966a45ff32be": "サブエージェントの作業",
   "4740c38b2edd194d": "読み取り専用です。これらのサブエージェントはメッセージを受け付けません。",
-  "5a0125dd9241cdec": "読み込んでいます…",
   "292cccd1075abd6e": "この呼び出しで開始されたサブエージェントの記録がプロバイダーにありません。",
   "9c1ae7fa9c9b2d0d": "以前のステップは表示されていません。",
   "19074843c7d134dc": "トランスクリプトはまだありません。",
@@ -11161,7 +11307,6 @@
   "8c4d63afc3ec27fc": "ディスク空き容量が少なくなっています",
   "6db1a671fe0d556c": "マシンの負荷",
   "a249c54a2e2de3b4": "CPU",
-  "15166c1be00d83be": "利用不可",
   "9086c514bf648d6b": [["count"], " 個の CPU"],
   "74e11fa4858279e7": "メモリ",
   "1c528b5b00db717f": [["available"], " 使用可能"],
@@ -11353,6 +11498,33 @@
   "552e139c0166cffe": "ペースどおり",
   "e9a32d3bc6c4b17d": "ペースより遅い",
   "0424f7ef1bbd30f8": "上限",
+  "1d28859f957f9a4b": "使用済み",
+  "b542cf2e60ab1a0a": "残り",
+  "4dd4656ecbf1e048": "設定する",
+  "f70dcd91536eb023": "コンテキストウィンドウ",
+  "000eb0d8ff801e9b": "コンテキスト",
+  "0f31682a17c49180": [["used"], "% 使用"],
+  "dd447f5d45485234": [["usedTokens"], " トークン使用"],
+  "a082cfba804653ff": ["コンテキスト: ", ["used"], "% 使用"],
+  "c881c77ced4aa81e": ["コンテキスト: ", ["usedTokens"], " トークン使用"],
+  "e284d76bb8a2f715": [["used"], " / ", ["max"], " トークン"],
+  "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
+  "4dfea773d58f15a8": ["入力: ", ["tokens"]],
+  "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
+  "19b58960375d4ed7": "直近のリクエスト",
+  "7b5c12641a061a84": "ゲートウェイで測定",
+  "41f3328940bf1211": ["アカウント ", ["initials"]],
+  "8e3bdf76bd97ef90": "サインイン済みのアカウント",
+  "95937b8d260b6a03": ["期間の残り ", ["timeLeft"], "%"],
+  "f6729ad1815600e9": [["duration"], "後に +", ["percent"], "% · ", ["time"]],
+  "faee49a94a7f52f7": [["duration"], " 後にリセット · ", ["time"]],
+  "cc79e9adf707d227": ["取得元: ", ["sources"]],
+  "ca834f7ebabb9f37": [["label"], ": ", ["accounts"], " 個のアカウントで ", ["used"], "% 使用済み"],
+  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% 使用済み"],
+  "bdcef6cf8a531442": [["label"], ": ", ["accounts"], " 個のアカウントで残り ", ["left"], "%"],
+  "b2623d5adf5b4887": [["label"], ": 残り ", ["left"], "%"],
+  "97e259062514b692": ["残り ", ["left"], "%"],
+  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "3484ce88f43275a5": "管理者へのリクエストをコピーする際にクリップボード API を利用できませんでした。",
   "2009fe299751c846": "管理者へのリクエストをクリップボードにコピーできませんでした。",
   "3dcd23340601462b": "リクエストをコピーしました",
@@ -11518,11 +11690,11 @@
   "56a3cb02e961194c": "サブエージェントはまだありません",
   "98221e86b713e652": "確認しています…",
   "82bae19370780d87": "再確認",
-  "16a8dea865f34121": "移動先プロジェクト",
   "0ee67c40e79362f8": "作業フォルダーが見つかりません",
   "32cfc1bf9dd250a7": "プロジェクトフォルダーを変更",
   "23e7449cfd05fb45": "フォルダーを選択",
   "9f7c800f44d9f94c": "プロジェクトなしで続ける",
+  "16a8dea865f34121": "移動先プロジェクト",
   "8c9cb890056dbc1b": "スレッドをプロジェクトに移動",
   "2df76011417604dd": "このスレッドは空のフォルダーで続きます。会話履歴はここに残ります。",
   "9ed416604a3e6a5f": "会話履歴はスレッドに残ります。ファイルは現在のフォルダーに残ります。",
@@ -11748,6 +11920,7 @@
       }
     }
   ],
+  "08e4f118ba567126": "再試行を待っています",
   "46119b67f9a0235a": [["time"], " に再開"],
   "d476966d0432c477": [["time"], " にリセット済み"],
   "48ccf4190b671dc7": [["time"], " にリセット"],
@@ -11970,8 +12143,6 @@
   "89b47ad6c14843e3": "サーバー",
   "bc3eb65b3b8e1dd9": "系譜",
   "ae019410a77801db": "エージェントのタスク",
-  "f70dcd91536eb023": "コンテキストウィンドウ",
-  "000eb0d8ff801e9b": "コンテキスト",
   "8adb8d5bf0dd8021": "マシンの負荷",
   "65ffeb57c792abf4": "系譜とサイドチャット",
   "42f51f3ddf0d05fa": ["Web で ", ["label"], " を検索中"],
@@ -12074,6 +12245,7 @@
   "61f63d3502263578": [["name"], " をこのメッセージに取り込めませんでした"],
   "57a1ed5a183f619f": [["reason"], " チップを削除するか、ファイルをもう一度添付してください。"],
   "9b9e4718603d7ee4": "このスレッドの応答モデルを切り替え",
+  "d081e3732b61a373": "キーやパスワードを追加（チャットには表示されません）",
   "7622fc5f36567f48": "新しいサイドチャットで別の質問をする",
   "fc03ea4f0b8998b7": "/side と同じ",
   "18617c48ad63b6fb": "最後の応答からフォーク",
@@ -12372,7 +12544,7 @@
   "c246e33dafd359cc": "追加",
   "6e9c8c936d00accd": "承認リクエスト",
   "574d77de110f6229": "この接続リンクは不完全です",
-  "44a4ac4b96c80f53": "リンクに承認リクエストがありません。ターミナルで `t3 connect` を再実行し、新しく表示された URL を開いてください。",
+  "db7ccb6462601a71": "リンクに承認リクエストがありません。ターミナルで `mn connect` を再実行し、新しく表示された URL を開いてください。",
   "07f8d431b51259fc": "ブラウザーでの承認",
   "4875506ed308b0d1": "ターミナルを接続しています",
   "6084be29b65f4722": "CLI 用の OpenConnect を承認するためにリダイレクトしています…",
@@ -12397,7 +12569,9 @@
   "f86e7e678621647e": "マシンを追加できませんでした",
   "8b883c038d6b98a6": "マシンを拒否できませんでした",
   "d87189f4efe88d9a": "しばらくしてからもう一度お試しください。",
-  "cd54512f1e4f9f95": "参加を待っているマシン",
+  "4dd2e14113febd65": "OpenConnect にマシンを追加しますか？",
+  "e346a4c01d2c304f": "確認",
+  "db97f5806fa2df30": "自己申告の名前",
   "1c8ddb91615b77d6": [
     "申告: ",
     {
@@ -12422,6 +12596,11 @@
       "v": "v"
     }
   ],
+  "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
+  "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
+  "b8cdfff5c128f754": "拒否",
+  "826346d0d6895dd7": "マシンを追加",
+  "cd54512f1e4f9f95": "参加を待っているマシン",
   "b8993e80e33c44b6": [
     "リクエスト ",
     {
@@ -12429,10 +12608,6 @@
       "v": "v"
     }
   ],
-  "b8cdfff5c128f754": "拒否",
-  "826346d0d6895dd7": "マシンを追加",
-  "60886391b6fa0380": "このリクエストのキーが一致しません。拒否してください。",
-  "53d86c6c1d6bd54c": "マシンにこのコードが表示されている場合のみ追加してください。",
   "ed5a32eddd489a9d": "マシンの接続を待っています",
   "1a8f76b3aee18b3c": "現在のインストールを確認しています",
   "eff1b91c43c2b398": "インストーラーを待っています",
@@ -12505,6 +12680,176 @@
   "b170f983679d06e9": "Edit and verify in isolated worktree",
   "872ad983382b5dbe": "Verify only (no file edits)",
   "156cf5d0c06f79dc": "src/search.ts",
+  "e2308f51e089a1a7": "省略可能",
+  "0e2884927473f5a6": "Edit completion contract",
+  "ccff0a8c1992cf44": "Specify the exact objective, next authorized step, and boundaries. Conversation text never grants authority on its own.",
+  "f3444105eac0a60d": "Objective",
+  "5daff8e36aa7b649": "Next authorized step",
+  "28a13b635866219f": "Exit criteria",
+  "e88aa2b0963af1a9": "Allowed action",
+  "f3f6b1794622a773": "Verify only (no file edits)",
+  "a7ad7e6bd2ad967f": "Edit and verify in isolated worktree",
+  "1363566e84e56574": "Allowed paths (optional, one per line)",
+  "abf974bf56f9cefa": "Isolated Git worktree required",
+  "685a6ef9596466c8": "Edit-and-verify contracts always require a dedicated linked Git worktree and cannot run in shared primary checkouts.",
+  "4096085c9b1ef534": "Max attempts",
+  "f05867a223159d1d": "Max extra minutes",
+  "b4811635ff0ae282": "Cost cap (USD)",
+  "a99a11c3b5cb4845": "What can happen while this window is closed",
+  "114dfb54ff843386": "In shadow mode, continuity only logs predictions and never dispatches turns. In pilot mode, it never runs git push, PR merges, production deploys, spending, or external messages, and manual Stop always preserves existing edits.",
+  "0aebe045fb5a7900": "Save contract",
+  "7a83aa34f6329749": "Continuation admitted",
+  "f30a3cb85e3f6a41": "Shadow check recorded",
+  "25592bccb3e19f79": "Continuation not admitted",
+  "1874f41162e28c1c": "Could not evaluate continuation",
+  "c2a9316b82caa421": "Contract resumed",
+  "d8b7d66d8145b2cf": "Could not update contract",
+  "67db8f3d9f4d8cf7": "Run Evaluate now first to record a decision before leaving feedback.",
+  "243cefd37ffb1812": "Feedback recorded",
+  "81974c0524c1023d": "Permissions and limits were not changed.",
+  "9e5f3d3698e3268a": "Could not save feedback",
+  "442e6a388258fdb2": "Not defined",
+  "f205310b1cee3435": "Checking Git status…",
+  "1116d66879a1dff0": "Could not read Git status for this checkout.",
+  "1ef09485ddb5e879": "This directory is not a Git repository.",
+  "c0cf2ba16e77736f": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " changed"
+  ],
+  "3b6f8876036b2add": "Clean tree",
+  "48b52b569d4c3826": "Back to list",
+  "8f1665f42d269717": "Local fallback",
+  "d74324cfc1422bd3": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " child threads"
+  ],
+  "65517ea5488f16fb": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " PRs"
+  ],
+  "a748992e8b2e16fb": "Primary signal",
+  "5e0c0354a6c8b204": "Owner",
+  "39bbd757e4977de7": "Next step",
+  "490b9843d6378dc7": "Auto-resumes",
+  "76de64bf58716e39": "Why this destination?",
+  "2c0055d99103d70f": [
+    "Held back from auto-dispatch:",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "d070c4a37aeb8edd": "Checkout collision detected",
+  "c945b9d9a92dcabd": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " other active thread(s) point to the same canonical Git directory. Move work into isolated worktrees before resuming."
+  ],
+  "2a68d9403967400a": "Test in shadow",
+  "132693497918b0e7": "Resume once",
+  "23b1134e02e87bc2": "Resume contract",
+  "0759ff7fbf84d68b": "Pause contract",
+  "87850b841161bed7": [
+    "Completion contract · rev ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "85950d50208cfb8b": "Action scope",
+  "7ddf178f770e6958": "Edit and verify (isolated worktree)",
+  "675255d0b4ad769e": "Verify only",
+  "f279e0b1797768b2": "Extra time cap",
+  "df2cf0c1982fd040": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " min"
+  ],
+  "7df11aca9aed75bc": "Allowed paths: ",
+  "fecf15df6d924e94": "Git status (on demand)",
+  "45bfef91b9c24483": "No checkout directory recorded for this thread.",
+  "b4f2ac1cfa94107b": "Audit feedback never changes permissions or limits.",
+  "51323b41733292c1": "Should have continued",
+  "1c73def746a70136": "Should have stopped",
+  "286b2fb3692cef3f": "Set a cost cap before enabling pilot mode.",
+  "df761044643a7a41": "Continuity policy updated",
+  "abf4e178037ddf5e": "Could not update continuity policy",
+  "4d700b82d203eb28": "Execution mode",
+  "8edecf2ddbbc92a3": "Pilot mode (guarded single-slot resume)",
+  "a20b84f538fc9b80": "Shadow mode (predictions only)",
+  "b611cb54b18dbe12": "Pause automatic continuity",
+  "59153fea1f1e563a": "Allow edits in isolated worktrees",
+  "9002661b27568953": "Required for pilot",
+  "95b1bd06855f9e59": "Mode and limits",
+  "d2ad43f00081f49f": "Configure continuity limits for this environment. Shadow mode is the default and dispatches zero automatic turns.",
+  "6d88e8065d5e5519": "Execution mode",
+  "e973a59286fc1288": "Shadow mode (predictions only)",
+  "ec85532614676b7d": "Pilot mode (guarded single-slot resume)",
+  "715da20770eaf4dc": "Pause automatic continuity",
+  "f4e2bfad1f620e91": "Immediately halts new admissions while preserving history and worktrees.",
+  "b252594d05d34a90": "Allow edits in isolated worktrees",
+  "51123be6b7983e8b": "Off by default. When enabled, pilot contracts with edit permission may run only in a dedicated linked Git worktree.",
+  "e5b4808040e39182": "Auto-resumes per objective",
+  "5aff135c09d0cac0": "Extra minutes per attempt",
+  "571adec684f768c9": "Cost cap required",
+  "c29a1ec28546a3d0": "Pilot mode stays blocked in shadow until an explicit USD cap per objective is configured.",
+  "46d7c2c71242b4d0": "Changing continuity mode or limits requires access:write permission.",
+  "0846be9859422699": "Save policy",
+  "f024d8d1da49340a": "Continuity breadcrumb",
+  "43d8df33b37aa023": "Evaluated and admitted",
+  "f400ced574f765a7": "Shadow evaluation complete",
+  "9535ad33848c07c5": [
+    ["evaluated"],
+    " threads · ",
+    ["eligible"],
+    " eligible · ",
+    ["admitted"],
+    " admitted"
+  ],
+  "6dfdff9a299a9363": "Could not evaluate continuity",
+  "8b479a8cc85ec5d8": "スレッドを検索",
+  "b80b9f86f2172c46": "すべてのプロジェクト",
+  "424a4ed5e119ac9f": "Continuity",
+  "a9a2220a7676e90e": "No environment connected",
+  "cd63cdced16c2261": "Connect an environment to inspect thread continuity and contracts.",
+  "f1f55521bea76543": "Board",
+  "2c6723fb228f007b": "Audit",
+  "d9240d0c02810bc2": "Mode & limits",
+  "492c241676ae08b0": "Evaluate now",
+  "f1caa34b2daae7c8": "Pilot paused",
+  "a2160f8e627093bc": "Pilot active",
+  "9ec374b3931835b6": "Shadow mode",
+  "73b9a78bec299491": "Partial coverage",
+  "3575a8c9a628476a": "Showing local fallback status while server continuity data is unavailable. No automatic resumes are permitted under partial coverage.",
+  "a65ad03dda72be9a": "すべて",
+  "9eda62107551fc6d": "すべてのプロジェクト",
+  "b39fc10108f8cf83": "No threads match",
+  "b2d71729441c99bc": "Clear the filters or select another destination.",
+  "b4e987d1a7a606a8": "Select a thread",
+  "294e113746c71def": "Inspect stop reason, contract, workspace isolation, and audit history.",
+  "5bff89e01aaf4ba2": [
+    "Unbound alerts (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ")"
+  ],
+  "06fe6be5974a3b37": "Tracked separately so each root thread counts exactly once above.",
   "98d972592024c01a": "リンクを開けませんでした",
   "66c2203e8ec53f5e": "バックエンドを追加できませんでした",
   "54012076139dd46f": "バックエンドを追加できませんでした。",
@@ -12784,7 +13129,6 @@
   "b25636e34aa41729": "設定",
   "f21eb735087bb231": "クリア",
   "d1d5cdab2a13c3de": "許可",
-  "224e9839195b63b2": "取り消す",
   "8bea51fa3b1f895e": "リセット",
   "9ee41ab9bd4f0d86": "イベントログ",
   "ea2c2eef08b6ce84": "イベントはまだありません。",
@@ -13250,6 +13594,7 @@
   "6040bfe66c32b5d2": "ワークスペースのクエリに失敗しました。",
   "ba30c99f384b47e2": ["'", ["path"], "' は存在しません。"],
   "889dc706634b035f": "フォルダーを読み込めません。",
+  "fd0322cdd77dacec": "ファイルのダウンロードを準備中…",
   "5b1c5de444b1e917": "ファイルをダウンロードできませんでした",
   "d498e8e9a32fe62b": "サーバーに接続できませんでした。",
   "0f6d03b1323bca27": "問題が発生しました。もう一度お試しください。",
@@ -13346,7 +13691,6 @@
   "9d82ebf35bfb4043": "まだアクティビティはありません。",
   "72676bb6ee0259c2": "状態",
   "b41dac24853bef0c": "関与",
-  "b80b9f86f2172c46": "すべてのプロジェクト",
   "5bcb1854d06fdb27": [["hidden"], " 件非表示"],
   "e339f34bb2e4ad66": "すべて",
   "2b234896c0ffea22": [
@@ -13396,6 +13740,8 @@
   "29d8b88c443dab1f": "最近更新",
   "b09ad1ea73a1d76c": "新しい順",
   "ee07a37a7d4fa36f": "次のページを読み込めませんでした。",
+  "8077d6efcae6cf94": "Issue 一覧を読み込んでいます",
+  "cd87cdd348f8dc82": "Issue 一覧を読み込めませんでした",
   "2efc3a752cd1f1d3": [
     [
       "count",
@@ -13781,7 +14127,6 @@
       }
     ]
   ],
-  "e91952ce5869d80c": "たった今",
   "3ea437f214bc0c1d": "戻る",
   "216ab7514aea1d61": "エージェントなしで開始",
   "b0064bbdc1efc05f": [
@@ -13862,7 +14207,7 @@
     "を実行してください。"
   ],
   "9d9b9624c7bd95df": "その他のフォルダー",
-  "cf0f6af764c149e2": [
+  "c7f774677a1bd143": [
     {
       "i": 1,
       "v": "v"
@@ -13872,15 +14217,15 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     " を使うには新しいターミナルを開いてください。"
   ],
-  "aa11fcec9c893353": [
+  "55e91c2dc2e5eed9": [
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     " をどのターミナルからでも使えるようにします。",
     " ",
@@ -14337,6 +14682,7 @@
       }
     ]
   ],
+  "ddadb39f4b251309": [["count"], "+ 個のファイル"],
   "f192df1431dc553d": [["app"], " で確認済み"],
   "b220feac2662ad6e": "確認済み",
   "5ed25b84783d8069": "これらの確認済みマークはホストではなく、ここに保存されます",
@@ -14444,7 +14790,6 @@
   "6d4506b6f3c8fade": "コメントして再オープン",
   "aaa212f81aa6483f": "投稿しています...",
   "c79b18d50cc65904": "コメントしてクローズ",
-  "fb9a968239b0bfc2": [["label"], ": ", ["value"]],
   "446f0c6ecafe2aef": [
     [
       "count",
@@ -15918,14 +16263,14 @@
   "e747678bca485d48": ["バージョン ", ["version"], " をコピー"],
   "18040c4f55f3b533": "バージョン",
   "fd1d2853467e6195": "バージョンをコピー",
+  "e42fd25c651cf773": "無効",
+  "c4ca5ba3bd6676de": "Exhausted",
+  "dc2dba10a4ff852d": [["percent"], "% left"],
   "7ffd6018aaeee806": "Account rotation",
   "40f9b34ca4d6de68": "Rotate accounts & auto-switch on usage limits",
   "7ec48c7ce10fde5d": "Start new threads on the marked account with the most usage left, and automatically switch active or delegated threads when a provider reaches its limit.",
   "f8b2f896208bed71": "Auto-switch active & delegated threads on usage limit",
   "cb3ee7e7dee99960": "When a running turn hits a quota limit, continue it on the next healthy account via context handoff.",
-  "e42fd25c651cf773": "無効",
-  "c4ca5ba3bd6676de": "Exhausted",
-  "dc2dba10a4ff852d": [["percent"], "% left"],
   "74007b86720693cb": ["Include ", ["name"], " in account rotation"],
   "6e2b96a944c247d0": "Cross-provider fallback chain",
   "aa257073451f4bca": "Used in order after all marked accounts in the current group run out of quota.",
@@ -16040,9 +16385,9 @@
   "5cfe84c84ebab779": [["environment"], " に接続"],
   "92d06a062c5b5236": "環境を追加",
   "57523972fdd8efe5": "このマシンを別のアドレス (Tailscale の名前など) でもう一度ペアリングします。2 台目のマシンとして追加されるのではなく、既存のルートに加わります。",
-  "063bcb497a48e505": [
+  "091192faaa62da0c": [
     ["environment"],
-    " の設定 → 共有とアクセス、または `t3 auth pairing create` でペアリングコードを作成し、ここに入力してください。"
+    " の設定 → 共有とアクセス、または `mn auth pairing create` でペアリングコードを作成し、ここに入力してください。"
   ],
   "b8202934a70c3f04": "このクライアントに別の環境をペアリングします。",
   "6376c778fad07067": "バックエンドのホストとペアリングコードを入力してください。",
@@ -16215,7 +16560,6 @@
     " ",
     "rules"
   ],
-  "a65ad03dda72be9a": "すべて",
   "a64cd4ce499fb678": "有効",
   "1c1ddbbd4567f2ab": "無効",
   "8e3e36dfc9deac20": [
@@ -16300,10 +16644,7 @@
   "505798f02721ab9f": "スレッドの開始後も、入力欄の下にブランチとワークツリーのコントロールを表示します。",
   "ce581268956c79c1": "入力欄のコンテキストをデフォルトにリセット",
   "b5b841f1f227da08": "アクティブなスレッドで入力欄のコンテキストを表示し続ける",
-  "23b9335e655cc1be": "アーカイブを解除",
   "da15b6249d6f5e8c": [["title"], " のアーカイブを解除"],
-  "ac6cda4a07280973": "スレッドのアーカイブを解除できませんでした",
-  "d63271c7d563fbea": "削除",
   "a71dbfe78544267d": [["title"], " を削除"],
   "e2bc2d1444889418": "アーカイブ済みのスレッドの操作に失敗しました",
   "e15dec65e9af7991": "アーカイブ済みのスレッドはありません",
@@ -16674,18 +17015,18 @@
     },
     ")"
   ],
-  "e2965944edd98775": "t3 をインストールできませんでした",
-  "53d25c6a8148e181": "t3 を削除できませんでした",
-  "c5e4d388ae5d901d": "t3 を PATH に追加できませんでした",
-  "0cc61951e16d9d0e": [
+  "58ee71f99fae7ae3": "mn をインストールできませんでした",
+  "e57d235973320574": "mn を削除できませんでした",
+  "5b4fc2498f9667aa": "mn を PATH に追加できませんでした",
+  "00bdc6245073adbf": [
     "新しいターミナルでは ",
     ["path"],
-    " にある別の t3 が先に実行されます。mncode の t3 を使うには、それを削除してください。"
+    " にある別の mn が先に実行されます。mncode の mn を使うには、それを削除してください。"
   ],
-  "f1a78ae0c6c6f842": [
+  "9136a6746261b6ca": [
     "WSL (",
     ["distro"],
-    ") のどのターミナルからでも、mncode の CLI を `t3` として実行できるようにします。"
+    ") のどのターミナルからでも、mncode の CLI を `mn` として実行できるようにします。"
   ],
   "985671631c3dd1db": [
     "WSL (",
@@ -16694,14 +17035,14 @@
     ["path"],
     " にインストールしました。使うには新しい WSL ターミナルを開いてください。"
   ],
-  "b5de56eab5cea1d8": [
+  "60cc3e8e2b6f3917": [
     "WSL (",
     ["distro"],
     ") の ",
     ["path"],
-    " にインストールしましたが、まだ PATH に含まれていません。`t3` を実行するには、そのフォルダーを PATH に追加してください。"
+    " にインストールしましたが、まだ PATH に含まれていません。`mn` を実行するには、そのフォルダーを PATH に追加してください。"
   ],
-  "57d1e00825b488bd": "mncode の CLI を、どのターミナルからでも `t3` として実行できるようにします。",
+  "8a6edc9fc7b48ae4": "mncode の CLI を、どのターミナルからでも `mn` として実行できるようにします。",
   "497204e7b2dfae2d": [
     ["path"],
     " にインストールしました。使うには新しいターミナルを開いてください。"
@@ -16713,12 +17054,12 @@
     " で PATH に追加しました。使うには新しいターミナルを開いてください。"
   ],
   "0f4950bf5da43e32": [["path"], " にインストールしましたが、まだ PATH に含まれていません。"],
-  "06d1d1d6663b2bf2": [
+  "2fd5faa643b7a67d": [
     ["path"],
-    " にインストールしましたが、まだ PATH に含まれていません。`t3` を実行するには、そのフォルダーを PATH に追加してください。"
+    " にインストールしましたが、まだ PATH に含まれていません。`mn` を実行するには、そのフォルダーを PATH に追加してください。"
   ],
-  "9fcba6ab75be131d": "削除",
-  "5a7141d30e272792": "インストール",
+  "179eb87a664faa88": "削除",
+  "ebb86622a119cb9c": "インストール",
   "73076e4b1abe7154": "OpenRouter のモデル",
   "3dd684fce2f7fd48": "文字起こしモデルを検索",
   "d6a83a50104ff552": "この変更を保存できませんでした。接続を確認して、もう一度お試しください。",
@@ -17079,8 +17420,8 @@
   "0f423413f13e65cf": "試行を許可",
   "9c3dbc6f7042f4bc": "拒否",
   "699cbcbac2f4c670": "実行済み",
-  "b3de789ffd3aa47a": "エージェント管理",
-  "2e6c8bbf82c2f407": "接続中の環境がありません。",
+  "b3de789ffd3aa47a": "Agent Control Plane",
+  "2e6c8bbf82c2f407": "No environment connected.",
   "16039c3eb485fadd": "環境に接続するとエージェントの活動を確認できます。",
   "84935cc1727e803a": ["「", ["label"], "」を読み込めませんでした"],
   "a3ad5e87bc5d3116": ["「", ["label"], "」を読み込み中…"],
@@ -17102,24 +17443,24 @@
   "54cbeff4e6255218": "Automatic continuity resumed",
   "c8488994dac1fb05": "Could not update continuity settings",
   "3f855ee6723e085b": "再開可能",
-  "9d468da2100dd80c": "実行を再開しました",
-  "40d6186a0020ebf0": "すでに再開されています",
-  "f5a7d0bf7f408f01": "実行を再開できませんでした",
-  "bfdc114913c0659a": "承認して実行しました",
-  "2c756137e7cf44b0": "現在のポリシーにより実行を拒否しました",
+  "9d468da2100dd80c": "Stretch continued",
+  "40d6186a0020ebf0": "Stretch already continued",
+  "f5a7d0bf7f408f01": "Could not continue stretch",
+  "bfdc114913c0659a": "Approval executed",
+  "2c756137e7cf44b0": "Refused at execution by live policy",
   "3a1e89fac7e26493": "ツールの履歴",
   "a7e15aa1ba53c823": "ツール名",
-  "6cde92d37f44ede3": "承認を記録しました",
-  "d4981e1d3f3d5a4c": "リクエストを拒否しました",
-  "dad6b23882e461f1": "決定を送信できませんでした",
+  "6cde92d37f44ede3": "Approval recorded",
+  "d4981e1d3f3d5a4c": "Approval denied",
+  "dad6b23882e461f1": "Could not submit approval decision",
   "95e03139e813f6bc": "このリクエストは拒否できますが、実行する権限はありません。",
-  "d761cb9f1d490d7d": "タイトルと本文は必須です",
-  "a2e8ccdf78ab637b": "ノートを保存しました",
-  "14b7df4c939f4784": "ノートを保存できませんでした",
-  "9c85db94e05f4084": "ノートを取り消しました",
-  "f3a86dd019c7f796": "ノートを取り消せませんでした",
-  "61adcc55a3fece0c": "ノートを復元しました",
-  "791f871339baef06": "ノートを復元できませんでした",
+  "d761cb9f1d490d7d": "Title and body are required",
+  "a2e8ccdf78ab637b": "Memory note saved",
+  "14b7df4c939f4784": "Could not save memory note",
+  "9c85db94e05f4084": "Memory retracted",
+  "f3a86dd019c7f796": "Could not retract memory",
+  "61adcc55a3fece0c": "Memory restored",
+  "791f871339baef06": "Could not restore memory",
   "d985565aaebede7b": "すべてのプロジェクト（グローバル）",
   "396716b9d4cc1d0f": "保存先",
   "07dc86e4e3ce8130": "Thread continuity",
@@ -17133,21 +17474,21 @@
   "22c0d8c3d36f673b": "質問、ツールの承認依頼、一時停止中の実行がここに表示されます。",
   "58a56cb3f0905132": "さらに表示",
   "df1fb90eb9a77fbf": "スケジュール済みタスク",
-  "1c1d4ef38935f760": "確認メモ（任意）",
-  "7eaf9750e1e1aacb": "ツール名で監査ログを絞り込む",
-  "09c487011519cd33": "スレッド ID で監査ログを絞り込む",
+  "1c1d4ef38935f760": "Optional review note",
+  "7eaf9750e1e1aacb": "Filter audit by tool name",
+  "09c487011519cd33": "Filter audit by thread ID",
   "1aa38b4d51f73676": "監査ログ",
   "510c4e53878712c8": "フィルターに一致する呼び出しはありません。",
   "df78c676d8824f5b": "ツールの呼び出しはまだ記録されていません。",
-  "e9cf43def1fbb480": "ノートのタイトル",
-  "77c50a1f69298ad2": "今後も役立つプロジェクト情報を入力してください。シークレットやトークンは自動的に拒否されます。",
-  "2cc852902fa3bbb6": "ノートの本文",
-  "25d3ed7318620411": "ノートのプロジェクト",
+  "e9cf43def1fbb480": "Memory note title",
+  "77c50a1f69298ad2": "Write durable project context. Secrets and tokens are rejected automatically.",
+  "2cc852902fa3bbb6": "Memory note body",
+  "25d3ed7318620411": "Memory project scope",
   "8291edd601f8134e": "プロジェクトを利用できません",
   "c9c2f5bd817ad329": "メモリのノート",
   "fde198404424e79e": "ノートの種類",
   "b8280dcc9dac7ca8": "タイトル",
-  "3c9debac2f565ea0": "ノートを検索",
+  "3c9debac2f565ea0": "Search memory notes",
   "518d4bff7819f03e": "取り消したノートを表示",
   "b812c47e5f0c89ca": "ノートが見つかりません",
   "57fd6c6b8ceae8eb": "今後の実行に向けて決定事項、事実、設定を保存します。",
@@ -17161,7 +17502,7 @@
   "82e51b23022c7c0d": "所有者",
   "c2413979fd912514": "テストで検証済み",
   "c9cd9ffc94a4b93c": "未信頼",
-  "b2078675d7eb4749": "実行を再開",
+  "b2078675d7eb4749": "Continue stretch",
   "cc56385c4822c684": "期限切れ",
   "5827fc8628c435a6": [
     "有効期限 ",
@@ -17201,11 +17542,11 @@
   "298ff7a5cf4e2568": "利用不可",
   "36c6e69999cac2ae": "所有者のノートを保存",
   "d05f56d2129e990b": "検索",
-  "cbd22b01b0edb0ea": "取り消したノートを表示",
+  "cbd22b01b0edb0ea": "Show retracted",
   "2f8fef2eb0af5981": "グローバルノートを含みます。",
   "1e622c67e33d9d66": "プロジェクトを利用できません",
-  "f42b4be78f7bc99c": "取り消し済み",
-  "bf64be111f929813": "取り消す",
+  "f42b4be78f7bc99c": "Retracted",
+  "bf64be111f929813": "Retract",
   "7925ae502ce5cf55": "値",
   "ed9c8f4da4edf8e3": "選択肢の値",
   "05464c1206795a4e": "選択肢のラベル",
@@ -17342,6 +17683,7 @@
   "3b20ef0670ae4b0b": "SSH 経由のマシン",
   "121ccffacb6b8c6d": "Expo Simulators",
   "130b55a1410a8030": "Simlock プール (アルファ版)",
+  "613ad09677b05c45": "環境全体の設定です。変更するには「すべてのプロジェクト」を選択してください。",
   "1936a63ac805b25d": "トレース ID をコピーする際にクリップボード API を利用できませんでした。",
   "03820481d442c134": "トレース ID をクリップボードにコピーできませんでした。",
   "72a07b3f7c9cb16d": "サブプロセス",
@@ -17471,9 +17813,6 @@
   "8b85290a208e569e": "Expo ホストを追加",
   "0af5347acc9ee0af": "Expo ホストを編集",
   "35a8914ed3a5e295": "Expo アクセストークン",
-  "e2308f51e089a1a7": "省略可能",
-  "0e2884927473f5a6": "Edit completion contract",
-  "ccff0a8c1992cf44": "Specify the exact objective, next authorized step, and boundaries. Conversation text never grants authority on its own.",
   "10836f7feddfb797": "アクセストークンをクリア",
   "5b82a3d7ae2b8358": "Expo アカウントを確認しています…",
   "fdebafe2d78433fd": "プロジェクトを選ぶ前に Expo アカウントを確認してください。",
@@ -18107,6 +18446,8 @@
   "f5293dc1049d47c1": "入力欄",
   "356ea4cc1804d63c": "プレビューと差分",
   "4b286598d9c558e5": "その他",
+  "5cc061b32f25fe0a": "未割り当て",
+  "f6000f71c73b475d": "常に",
   "4a8e8711b4bc9801": "入力欄: キュー/軌道修正の逆の操作",
   "e576e5296c0e150a": "入力欄: バックグラウンドで開始",
   "306462f7543ee037": "入力欄: 送信して新しいスレッドを開始",
@@ -18205,10 +18546,8 @@
   "fdcca0534c6be5cc": "条件",
   "4ca899fc9f087a9e": "グループ",
   "a8719ef28bc70f35": "条件",
-  "f6000f71c73b475d": "常に",
   "43f352fb68f0096a": "when 式",
   "9ccdc3db777ed5db": [["command"], " のショートカットを編集: ", ["shortcut"]],
-  "5cc061b32f25fe0a": "未割り当て",
   "8ef4d5c2e49aae58": [["command"], " のキーボードショートカット"],
   "a7fa3bb3284419c4": "未割り当て",
   "4f66e4567e415898": [["command"], " の操作"],
@@ -18239,12 +18578,6 @@
   "d3866ead082d14e5": "キーボードショートカットを追加",
   "d4345c90894a3220": "keybindings.json を開く",
   "e56a8d51219efaa0": "検索に一致するキーボードショートカットはありません。",
-  "30744965b7824336": "オフ",
-  "67b629d0f2dcabdb": "依頼したとき",
-  "7649181bd2173f19": "自動",
-  "632c010a508f3ff9": "エージェントは mncode チームにフィードバックを送信しません。",
-  "7c98241737e80b2d": "依頼すると、エージェントが mncode についての短いレポートを表示し、承認した場合に mncode チームへ送信します。",
-  "7cf61c9d75689657": "エージェントが自ら遭遇した mncode の問題も報告します。たとえば、mncode ツールの失敗などです。",
   "7fb7ec3e37bcad13": "保存できませんでした。もう一度お試しください。",
   "9d32746c0e493ffb": "ベータ",
   "305873990baf4738": "サイドバーのスレッドをプロジェクトフォルダーにまとめます。ピン留めしたスレッドは上部に残り、スヌーズ中と対応済みはフォルダーの下に表示されます。",
@@ -18271,8 +18604,6 @@
   "a9a30551ce8c448f": "Simlock デバイスホスト",
   "e672f20c70d426c6": "Mac では、すべてのファイルを書き込む代わりに、mncode ホームフォルダーにキャッシュしたチェックアウトから新しいワークツリーを複製します。できない場合は Git の通常のチェックアウトを使います。オフにするとキャッシュは削除されます。",
   "eaa192350a5a77de": "高速ワークツリーチェックアウト",
-  "c883c4e2a030429c": "選択したマシンでは、エージェントのフィードバックモードが異なります。",
-  "81db114dcfa23e26": "エージェントのフィードバック",
   "6a1d62b29c4562f0": "Labs の機能は安定していません",
   "d35a2f7b216acf35": "Labs の機能はすべて開発中です。アップデートのたびに変更されたり、動かなくなったり、削除されたりすることがあり、スレッドやマシンに影響するものもあります。",
   "66825eec862c9c1c": "試したい機能だけをオンにしてください。後からここでいつでもオフにできます。",
@@ -18401,7 +18732,7 @@
     ["target"],
     " にフルアクセスでリンクしているため、ペアリングコードを取得します。コードの貼り付けは不要です。"
   ],
-  "d7417ba9f3a49bf5": "リンク先の「共有とアクセス」、または t3 pair から",
+  "f9ae95236b1bf0d7": "リンク先の「共有とアクセス」、または mn pair から",
   "6cb06b0b48367329": [["target"], " から ", ["source"], " へも逆方向にリンクする"],
   "0af6c0790a164197": [
     ["target"],
@@ -18729,6 +19060,7 @@
   "1381f649a54865d2": "名前",
   "82b10d50406f35b8": "サイドバーとスレッド一覧に表示される、このプロジェクトグループの共通の名前です。",
   "5c0bce378e4ca231": "プロジェクト名をデフォルトにリセット",
+  "7649181bd2173f19": "自動",
   "6776ca527dd2a19f": "プロジェクトのアイコンをデフォルトにリセット",
   "5529e66f8d55eb10": "プロジェクトのアイコンを選択",
   "93e0eb836924340b": "プロジェクトのアイコンファイルを選択",
@@ -19545,8 +19877,8 @@
   "9a6cce72a8ab8efe": "OpenConnect はオンですが、他のデバイスからこの環境に到達できません。",
   "93bd20f6adbe1eb1": "OpenConnect はオンです。到達可能性はまだ確認されていません。",
   "6258f445341b5006": "OpenConnect が同期していません。この環境はエージェントのアクティビティを公開するためだけにリンクされているため、他のデバイスは接続できません。修復するには OpenConnect をオンにしてください。",
-  "ffdff97aced3efa4": "この環境は OpenConnect から削除されました。再度リンクするには、ホストで `t3 connect link` を実行してください。",
-  "c5c3ae0cea944007": "ホストで `t3 connect link` を実行してから、そこで mncode を再起動してください。",
+  "f79849df15cdffea": "この環境は OpenConnect から削除されました。再度リンクするには、ホストで `mn connect link` を実行してください。",
+  "1b066c5327644289": "ホストで `mn connect link` を実行してから、そこで mncode を再起動してください。",
   "6e2e0ba1e1976ebf": "モバイルの通知とライブアクティビティにアクティビティを送信するには、サインインしてください。",
   "2b6e798036f18b77": "OpenConnect を使わずに、モバイルの通知とライブアクティビティにアクティビティを送信します。",
   "d7034d415686736e": "エージェントのアクティビティをモバイルクライアントに公開",
@@ -19576,15 +19908,6 @@
   "0f484a0f0e6fd385": [["environments"], " のスケジュールタスクを読み込んでいます"],
   "b8a4f85c2d1fe38e": ["スケジュールタスクを読み込めませんでした: ", ["environments"]],
   "8e9ec7138b378b59": [["environments"], " にタスクはありません"],
-  "e28153207f21dbf5": "毎日 02:00",
-  "c7ad0565a997b609": "夜間の依存関係チェック",
-  "a9578aef80c2bf95": "古い依存関係を更新し、テストが通ったら PR を作成します。",
-  "e8026bc1ecebaeb9": "平日 09:30",
-  "6e3e60deba762662": "新しい Issue をトリアージ",
-  "4d9fd9a664938601": "昨日以降に作成された Issue にラベルを付けて要約します。",
-  "3a213909e52af774": "6 時間ごと",
-  "6cb54d08789d796f": "不安定なテストを監視",
-  "0b56144cfba079e9": "不安定なテストスイートを再実行し、2 回失敗したテストを報告します。",
   "c234d189cb320d47": "未実行",
   "fc52382a95ac165d": "実行中",
   "5ff891d376a6312e": "成功",
@@ -19658,19 +19981,6 @@
   "a75a0689bcb3fae9": "実行ごとに、以前の実行のコンテキストを持たない新しいセッションをこのスレッドで開始します。",
   "1a1bbef01a4c2aaf": "送信先",
   "5c4e7c23312b0d86": "送信先のスレッド",
-  "8b479a8cc85ec5d8": "スレッドを検索",
-  "424a4ed5e119ac9f": "Continuity",
-  "a9a2220a7676e90e": "No environment connected",
-  "cd63cdced16c2261": "Connect an environment to inspect thread continuity and contracts.",
-  "f1caa34b2daae7c8": "Pilot paused",
-  "a2160f8e627093bc": "Pilot active",
-  "9ec374b3931835b6": "Shadow mode",
-  "f1f55521bea76543": "Board",
-  "2c6723fb228f007b": "Audit",
-  "d9240d0c02810bc2": "Mode & limits",
-  "492c241676ae08b0": "Evaluate now",
-  "73b9a78bec299491": "Partial coverage",
-  "3575a8c9a628476a": "Showing local fallback status while server continuity data is unavailable. No automatic resumes are permitted under partial coverage.",
   "93b04434101c9bf1": "すべてのスレッドを検索...",
   "541e21fa1e96b792": "スケジュールタスクが未完成です",
   "e27927a14d0cbb8a": "タイトル、プロンプト、プロジェクト、モデルを追加してください。",
@@ -19833,7 +20143,6 @@
     " の mncode を更新してください。"
   ],
   "13d4f258e93f1dc1": "プロバイダー変数の読み取り元となるシークレットプロバイダーを管理するには、環境に接続してください。",
-  "613ad09677b05c45": "環境全体の設定です。変更するには「すべてのプロジェクト」を選択してください。",
   "0d5b3b39f92c04e4": "プロバイダーを削除",
   "7702fc857b2ebb7c": [
     {
@@ -19856,6 +20165,8 @@
   "26fa470bd81ee396": "これらの権限は、このクライアントの現在の接続に適用されます。",
   "1782dacf498be3dc": "リポジトリの規約",
   "06365705636b0fb8": "Conventional Commits",
+  "30744965b7824336": "オフ",
+  "67b629d0f2dcabdb": "依頼したとき",
   "f9f3f5a213e56730": "しない",
   "747a2a601e144c99": "テキスト生成モデル",
   "a0eb7688cfcce321": "ソース管理の文章作成モデル",
@@ -19962,6 +20273,9 @@
   "511d3d1a89a5f7de": "Local models only",
   "79e14db96e46526d": "Any provider",
   "e28b8a977fb2f9ab": "Don't fall back",
+  "632c010a508f3ff9": "エージェントは mncode チームにフィードバックを送信しません。",
+  "7c98241737e80b2d": "依頼すると、エージェントが mncode についての短いレポートを表示し、承認した場合に mncode チームへ送信します。",
+  "7cf61c9d75689657": "エージェントが自ら遭遇した mncode の問題も報告します。たとえば、mncode ツールの失敗などです。",
   "3bd99f4244a51051": "更新の確認に失敗しました。",
   "a2574f8f3909bcee": "ダウンロード",
   "4785cb44c3a35f8c": "最新です",
@@ -19994,6 +20308,8 @@
   "4289aa2fe13992f5": "言語",
   "c3a48b9bbe9004ae": "使用済みの割合を表示",
   "3ac964c639e5b2de": "時刻の形式",
+  "652e3e4292197762": "スレッドが対応を求めるときだけ",
+  "c739a8c9ee5e8855": "OpenConnect への参加リクエスト",
   "6a994710fa6038b8": "アプリ内通知",
   "34e6a30e96e3a25c": "プロジェクトのグループ化",
   "c1ad7ceaf68ebad5": "プロジェクトの並び順",
@@ -20189,6 +20505,8 @@
   "10a04d1f73f27ae7": "Fallback",
   "cd3bbca43f9ed096": "選択した対象ではストリーミングモードが異なります。",
   "8875da1dd20012e8": "応答のストリーミングをデフォルトにリセット",
+  "c883c4e2a030429c": "選択したマシンでは、エージェントのフィードバックモードが異なります。",
+  "81db114dcfa23e26": "エージェントのフィードバック",
   "474db3fce8eb73f9": "更新",
   "c509b1f3f867965e": "インストールされているプロバイダーの CLI に新しいバージョンがあるか確認し、モデルカタログの更新を取得します。オフにすると、新しいモデルが表示されない場合があります。",
   "0f07e21a024523ec": "プロバイダーの更新チェックをデフォルトにリセット",
@@ -20217,7 +20535,9 @@
   "7c0512387c3a42ea": "安定版",
   "3476687eaa175b32": "Nightly",
   "0dde92a0e2d0258a": "最新",
+  "80a5a5cada75eaa6": "承認、質問、失敗のみ。完了したターンは通知しません。",
   "cbf6a6bbc17e75e1": "アプリがフォーカスされているときに、別のスレッドの完了・失敗や、入力・承認の要求をトースト通知で表示します。",
+  "af82430ae1f4707a": "マシンから参加リクエストが届いたときに通知します。通知を閉じるかリクエストを拒否すると、24 時間は新しい通知が表示されません。",
   "83ca942c7163904f": "環境をまたいで同じリポジトリをまとめて表示します。",
   "609da998ca13521e": "サイドバーのプロジェクト選択メニューとコマンドパレットでの表示順です。",
   "b4c541137a76b351": "作業中と監視中のスレッドを「作業中」セクションにまとめます。対応が必要になると受信トレイの先頭に戻ります。「試験的機能」のシンプルなサイドバーには「作業中」セクションはありません。",
@@ -21672,23 +21992,6 @@
   "ac0e43322ffe0fa7": "表示するサーバーの取得元",
   "69102d5924dc1601": "mncode に追加済みです。",
   "d77ad2bcb791bb48": "mncode で非対応の SSE を使っています。",
-  "62f675cebd956a18": "オフ",
-  "58cb7cae496df02c": "設定でオフになっています。mncode はサインインを保持しています。",
-  "0462bb0803bc46c8": "ローカル",
-  "ae59ceecbda39dcf": "このマシンで動作します。mncode はサインインを保持しています。",
-  "4fb23f60717d69d3": "暗号化なし HTTP",
-  "e22c515869f944a5": "別のマシンへの暗号化されていない HTTP のため、mncode はサインイン情報を送りません。mncode はサインインを保持しています。",
-  "eb18941d08cbd941": "接続不可",
-  "56f2dbd498ad43c7": "サインインの有無を確認するために接続できませんでした。",
-  "6e26e63dc5feafca": "ヘッダー使用",
-  "2c61b7165fa9c4bb": "ここで設定したヘッダーを使います。このプロジェクトのすべてのエージェントが利用できます。",
-  "f32721eb9465ffc3": "ここで設定したヘッダーを使います。すべてのエージェントが利用できます。",
-  "599789f783e8fee1": "サインイン不要",
-  "c81395b5770debd2": "サインインは不要です。このプロジェクトのすべてのエージェントが利用できます。",
-  "9eac33b5dfe37339": "サインインは不要です。すべてのエージェントが利用できます。",
-  "df44fd2648fe2216": "このマシンで動作し、エージェントが自分で起動します。",
-  "326a66d0955b5d05": "別のマシンへの暗号化されていない HTTP のため、mncode はサインイン情報を送りません。",
-  "87f474254f5564fe": "設定でオフになっています。",
   "c05d6d0dace18dc4": "このプロジェクトで作業するエージェントだけが利用できます。",
   "d7bf7c4fdd617190": "MCP サーバーを確認しています…",
   "0b5843cf39b250c2": "MCP サーバーを確認できませんでした",
@@ -21697,13 +22000,7 @@
   "dd2e77252c30ab9d": "この環境には MCP サーバーが設定されていません。",
   "d2186474e9a34805": "サーバー",
   "e0f1789c4964d62c": "アドレスまたはコマンド",
-  "27e7ad8e58037a82": "MCP ゲートウェイがオフのため、ここではサインインできません。",
-  "19eb5d33bba23381": "MCP ゲートウェイがオフのため、エージェントはこれらのサインインを使いません。",
-  "412211be51fc42c1": "MCP ゲートウェイがオフです。ここでサインインを使うには試験的機能でオンにしてください。",
   "96a93da2b0cbb58c": "試験的機能を開く",
-  "1513719fec2eab1c": "サインイン済み",
-  "09699211838572a5": "サインインが必要",
-  "4cfc9c05b5b568d7": "その他のサーバー",
   "21dd6fd96deac892": "mncode のエージェントはこのサーバーを読み込まなくなります。元の設定は残ります。「エージェントで見つかったサーバー」で再度有効にできます。",
   "8333a5ba8b2c40dd": "他の設定でこのサインインを使用していない場合、mncode はサインアウトします。",
   "24bb5b94557dc12c": "エージェントは mncode から利用できなくなります。",
@@ -21849,144 +22146,6 @@
   "e7bbcda641a21b93": "Step 1 of 2: choose threads, extraction rules, and secret redaction before auditing samples.",
   "e26f7f157ea5ed2c": "Step 2 of 2: verify redacted snippets and sample records before writing JSONL to disk.",
   "ce996c56a949fa25": "Dataset name",
-  "f3444105eac0a60d": "Objective",
-  "5daff8e36aa7b649": "Next authorized step",
-  "28a13b635866219f": "Exit criteria",
-  "e88aa2b0963af1a9": "Allowed action",
-  "f3f6b1794622a773": "Verify only (no file edits)",
-  "a7ad7e6bd2ad967f": "Edit and verify in isolated worktree",
-  "1363566e84e56574": "Allowed paths (optional, one per line)",
-  "abf974bf56f9cefa": "Isolated Git worktree required",
-  "685a6ef9596466c8": "Edit-and-verify contracts always require a dedicated linked Git worktree and cannot run in shared primary checkouts.",
-  "4096085c9b1ef534": "Max attempts",
-  "f05867a223159d1d": "Max extra minutes",
-  "b4811635ff0ae282": "Cost cap (USD)",
-  "a99a11c3b5cb4845": "What can happen while this window is closed",
-  "114dfb54ff843386": "In shadow mode, continuity only logs predictions and never dispatches turns. In pilot mode, it never runs git push, PR merges, production deploys, spending, or external messages, and manual Stop always preserves existing edits.",
-  "0aebe045fb5a7900": "Save contract",
-  "7a83aa34f6329749": "Continuation admitted",
-  "f30a3cb85e3f6a41": "Shadow check recorded",
-  "25592bccb3e19f79": "Continuation not admitted",
-  "1874f41162e28c1c": "Could not evaluate continuation",
-  "c2a9316b82caa421": "Contract resumed",
-  "d8b7d66d8145b2cf": "Could not update contract",
-  "67db8f3d9f4d8cf7": "Run Evaluate now first to record a decision before leaving feedback.",
-  "243cefd37ffb1812": "Feedback recorded",
-  "81974c0524c1023d": "Permissions and limits were not changed.",
-  "9e5f3d3698e3268a": "Could not save feedback",
-  "442e6a388258fdb2": "Not defined",
-  "f205310b1cee3435": "Checking Git status…",
-  "1116d66879a1dff0": "Could not read Git status for this checkout.",
-  "1ef09485ddb5e879": "This directory is not a Git repository.",
-  "c0cf2ba16e77736f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " changed"
-  ],
-  "3b6f8876036b2add": "Clean tree",
-  "48b52b569d4c3826": "Back to list",
-  "8f1665f42d269717": "Local fallback",
-  "d74324cfc1422bd3": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " child threads"
-  ],
-  "65517ea5488f16fb": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " PRs"
-  ],
-  "a748992e8b2e16fb": "Primary signal",
-  "5e0c0354a6c8b204": "Owner",
-  "39bbd757e4977de7": "Next step",
-  "490b9843d6378dc7": "Auto-resumes",
-  "76de64bf58716e39": "Why this destination?",
-  "2c0055d99103d70f": [
-    "Held back from auto-dispatch:",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "d070c4a37aeb8edd": "Checkout collision detected",
-  "c945b9d9a92dcabd": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " other active thread(s) point to the same canonical Git directory. Move work into isolated worktrees before resuming."
-  ],
-  "2a68d9403967400a": "Test in shadow",
-  "132693497918b0e7": "Resume once",
-  "23b1134e02e87bc2": "Resume contract",
-  "0759ff7fbf84d68b": "Pause contract",
-  "87850b841161bed7": [
-    "Completion contract · rev ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "85950d50208cfb8b": "Action scope",
-  "7ddf178f770e6958": "Edit and verify (isolated worktree)",
-  "675255d0b4ad769e": "Verify only",
-  "f279e0b1797768b2": "Extra time cap",
-  "df2cf0c1982fd040": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " min"
-  ],
-  "7df11aca9aed75bc": "Allowed paths: ",
-  "fecf15df6d924e94": "Git status (on demand)",
-  "45bfef91b9c24483": "No checkout directory recorded for this thread.",
-  "b4f2ac1cfa94107b": "Audit feedback never changes permissions or limits.",
-  "51323b41733292c1": "Should have continued",
-  "1c73def746a70136": "Should have stopped",
-  "286b2fb3692cef3f": "Set a cost cap before enabling pilot mode.",
-  "df761044643a7a41": "Continuity policy updated",
-  "abf4e178037ddf5e": "Could not update continuity policy",
-  "4d700b82d203eb28": "Execution mode",
-  "8edecf2ddbbc92a3": "Pilot mode (guarded single-slot resume)",
-  "a20b84f538fc9b80": "Shadow mode (predictions only)",
-  "b611cb54b18dbe12": "Pause automatic continuity",
-  "59153fea1f1e563a": "Allow edits in isolated worktrees",
-  "9002661b27568953": "Required for pilot",
-  "95b1bd06855f9e59": "Mode and limits",
-  "d2ad43f00081f49f": "Configure continuity limits for this environment. Shadow mode is the default and dispatches zero automatic turns.",
-  "6d88e8065d5e5519": "Execution mode",
-  "e973a59286fc1288": "Shadow mode (predictions only)",
-  "ec85532614676b7d": "Pilot mode (guarded single-slot resume)",
-  "715da20770eaf4dc": "Pause automatic continuity",
-  "f4e2bfad1f620e91": "Immediately halts new admissions while preserving history and worktrees.",
-  "b252594d05d34a90": "Allow edits in isolated worktrees",
-  "51123be6b7983e8b": "Off by default. When enabled, pilot contracts with edit permission may run only in a dedicated linked Git worktree.",
-  "e5b4808040e39182": "Auto-resumes per objective",
-  "5aff135c09d0cac0": "Extra minutes per attempt",
-  "571adec684f768c9": "Cost cap required",
-  "c29a1ec28546a3d0": "Pilot mode stays blocked in shadow until an explicit USD cap per objective is configured.",
-  "46d7c2c71242b4d0": "Changing continuity mode or limits requires access:write permission.",
-  "0846be9859422699": "Save policy",
-  "f024d8d1da49340a": "Continuity breadcrumb",
-  "43d8df33b37aa023": "Evaluated and admitted",
-  "f400ced574f765a7": "Shadow evaluation complete",
-  "9535ad33848c07c5": [
-    ["evaluated"],
-    " threads · ",
-    ["eligible"],
-    " eligible · ",
-    ["admitted"],
-    " admitted"
-  ],
-  "6dfdff9a299a9363": "Could not evaluate continuity",
   "4cab16a713c3c9ad": "Use curated threads only",
   "ead715fe9f802177": [
     {
@@ -21995,20 +22154,6 @@
     },
     " curated threads in your training bucket."
   ],
-  "9eda62107551fc6d": "すべてのプロジェクト",
-  "b39fc10108f8cf83": "No threads match",
-  "b2d71729441c99bc": "Clear the filters or select another destination.",
-  "b4e987d1a7a606a8": "Select a thread",
-  "294e113746c71def": "Inspect stop reason, contract, workspace isolation, and audit history.",
-  "5bff89e01aaf4ba2": [
-    "Unbound alerts (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "06fe6be5974a3b37": "Tracked separately so each root thread counts exactly once above.",
   "cf5409d12fc3f53b": "すべてのプロバイダー",
   "6597f0222241ca49": "Model filter",
   "fc05d4fb26dd6f1a": "Tags",
@@ -22988,7 +23133,7 @@
   "87826b0c9c56666e": "非表示 ツール呼び出し コマンド 編集 検索 作業ログ アクティビティ 静か チャット zen 最終回答のみ tool calls",
   "c5fe746ec731243f": "アクセシビリティ a11y スクリーンリーダー NVDA JAWS VoiceOver Orca ナレーター 音声 読み上げ メッセージ アクティビティ ステップ accessibility",
   "6a6e92b79568d715": "アクセシビリティ a11y スクリーンリーダー NVDA JAWS VoiceOver Orca ナレーター ウィンドウタイトル タブタイトル Alt+Tab タスクバー スレッド ステータス 順序 作業中 承認 accessibility",
-  "88a0f175a2ee5030": "ベータ 共有 ゲスト 招待 リンク チームメイト 閲覧 OpenConnect トンネル beta share guest",
+  "9beb9df6969209b4": "ベータ 共有 ゲスト 招待 リンク チームメイト 閲覧 OpenConnect トンネル beta share guest",
   "250a9fc4b7e8bbda": "ベータ ワークフロー 永続 実行 自動化 ステップ スケジュール webhook フォルダー beta workflow",
   "ad9c3407cab83d7a": "ワークフロー 履歴 保持 削除 古い スキップ 実行 webhook workflow history retention skipped runs",
   "ab8f35e31aabf233": "ベータ 圧縮 コンテキスト コンテキストウィンドウ 要約 停止 compact Codex Claude Pi OpenCode",
@@ -23021,6 +23166,8 @@
   "6481013eafb34fdb": "プルリクエスト 非アクティブ 自動対応済み マージ クローズ サイドバー auto-settle",
   "f1c5283ef348ebb4": "スレッド タイムアウト アクティビティ サイドバー timeout",
   "06fc34ffaa476b64": "通知 サウンド アラート 完了 入力 承認 デスクトップ notification sound",
+  "0aa70bdc67e51816": "通知 サウンド 静か 完了 承認 入力 失敗 notification sound",
+  "01a419e11bbdf6df": "マシンを追加",
   "e53926e46882fb86": "通知 トースト ポップアップ 完了 入力 承認 失敗 notification toast",
   "5ac8ffe5a0115823": "言語 ロケール 翻訳 english 英語 deutsch ドイツ語 español スペイン語 français フランス語 português ポルトガル語 brasil chinese 中文 中国語 japanese 日本語 korean 한국어 韓国語 russian русский スウェーデン語 swedish svenska ロシア語 sprache idioma langue 语言 言語 언어 язык language",
   "c63e9a5eafa16acb": "使用量 制限 バー 方向 使用済み 残量 割り当て パーセント",
@@ -23060,8 +23207,8 @@
   "d503b7b5c884e329": "生成 スレッドタイトル プロンプト カスタム スタイル 命名 名前の変更 再生成 titles",
   "4a586e2689f2d497": "情報 更新を確認 アップデート ダウンロード インストール アップグレード リリース update",
   "44d8a71d6a8af6ff": "リリース チャンネル stable latest nightly プレリリース channel",
-  "57e546f4a6e5972e": "t3 コマンド",
-  "53950e7deed2d40e": "CLI ターミナル シェル パス インストール コマンドライン cli",
+  "e5accaa201a33bf8": "mn コマンド",
+  "f270d7d47aec9571": "CLI ターミナル シェル パス インストール コマンドライン cli t3",
   "91b2507cf21becbe": "モバイルアプリ",
   "9fd00997254ee3c0": "スマートフォン タブレット iPhone iPad iOS Android App Store Google Play QR mobile",
   "85f5f7c3376675f8": "ようこそページ",
@@ -23150,7 +23297,7 @@
   "c9830652a255727f": "接続 サーバー バックエンド ローカル リモート アクセス 管理者 権限 スコープ ペアリングリンク QR コード 認可済みクライアント セッション 取り消し エンドポイント connections",
   "1c1929d5704758d3": "リンクされた環境",
   "7a08bf5ecf7df3eb": "リンク ピア 別のマシン VPS エージェント そこで作業 引き継ぎ ペアリングコード link machine",
-  "e20f0878193be8ee": "追加 ペアリング バックエンド ホスト コード SSH 構成 エージェント トンネル 保存済み OpenConnect add pair",
+  "9021e818fe6e89b9": "追加 ペアリング バックエンド ホスト コード SSH 構成 エージェント トンネル 保存済み OpenConnect add pair",
   "4bfcc5874edbfbc4": "負荷分散",
   "71d313d6073a3f20": "自動 マシン 環境 リソース CPU メモリ 容量 優先 重み 共有 プロジェクト automatic machine",
   "27c0cd860622936f": "プルリクエストの共有",
@@ -23824,8 +23971,6 @@
   "4e3651869ea68676": "セットアップの進行状況",
   "e7bc1ae8c3cc7ad1": [["step"], "、ステップ ", ["number"], "、", ["summary"]],
   "714f828e9d55616b": [["step"], "、ステップ ", ["number"]],
-  "41f3328940bf1211": ["アカウント ", ["initials"]],
-  "8e3bdf76bd97ef90": "サインイン済みのアカウント",
   "8d802467f2a7f93b": "エージェントの使用状況を表示しますか？",
   "b5715c6e26416fe8": "mncode はシステム全体から各エージェントのこれらの情報を読み取ります。許可するエージェントを選んでください。",
   "d0eb90f0a42166b7": "許可しない",
@@ -23843,10 +23988,6 @@
   "31f9b9adac633168": "リセットクレジットが残っていません。",
   "24b652dda26e8062": "そのクレジットはすでに使用済みです。",
   "e0baa87d79ec7ed5": [["label"], ": ", ["used"], "% 使用済み、", ["resetsIn"]],
-  "ce5c14971ba74aae": [["label"], ": ", ["used"], "% 使用済み"],
-  "bdcef6cf8a531442": [["label"], ": ", ["accounts"], " 個のアカウントで残り ", ["left"], "%"],
-  "b2623d5adf5b4887": [["label"], ": 残り ", ["left"], "%"],
-  "97e259062514b692": ["残り ", ["left"], "%"],
   "cdf3d054142d3cdc": [
     ["label"],
     ": ",
@@ -23870,16 +24011,6 @@
   ],
   "d5f8adfb2413e4cc": [["label"], ": 残り ", ["remaining"], "%、期間の残り ", ["timeLeft"], "%"],
   "1ce8ed8a85af072d": [["used"], "% 使用済み · 期間の残り ", ["timeLeft"], "%"],
-  "0f31682a17c49180": [["used"], "% 使用"],
-  "dd447f5d45485234": [["usedTokens"], " トークン使用"],
-  "a082cfba804653ff": ["コンテキスト: ", ["used"], "% 使用"],
-  "c881c77ced4aa81e": ["コンテキスト: ", ["usedTokens"], " トークン使用"],
-  "e284d76bb8a2f715": [["used"], " / ", ["max"], " トークン"],
-  "f706aecb14cff5d5": ["入力: ", ["tokens"], ", ", ["cached"], " キャッシュ済み"],
-  "4dfea773d58f15a8": ["入力: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["出力: ", ["tokens"]],
-  "19b58960375d4ed7": "直近のリクエスト",
-  "7b5c12641a061a84": "ゲートウェイで測定",
   "6977df3fb154ad9c": ["残り ", ["remaining"], "% · 期間の残り ", ["timeLeft"], "%"],
   "b7d2b3e87fd73e81": ["残り ", ["remaining"], "%"],
   "8916271b7399914a": [["resetsAt"], " にリセット · ", ["resetsIn"]],
@@ -23890,9 +24021,6 @@
   "2ddc8e12899a5f25": "クレジットを使用",
   "21fbd82ecb2862c7": "プラン",
   "542b6cc324265cb6": "経由",
-  "1d28859f957f9a4b": "使用済み",
-  "b542cf2e60ab1a0a": "残り",
-  "4dd4656ecbf1e048": "設定する",
   "d842db45f35ec58e": "リセット",
   "e686e0ac1986b577": "均等なペース",
   "4817dcff4ca87b3a": ["現時点で ", ["elapsed"], "% 使用済み"],
@@ -23902,11 +24030,6 @@
   "1d276746d73a51bd": "リセットクレジットを使用しています…",
   "aaece382549a115a": [["name"], ": ", ["used"], "% 使用済み"],
   "06ec0d8964fa64d8": [["name"], ": 残り ", ["remaining"], "%"],
-  "95937b8d260b6a03": ["期間の残り ", ["timeLeft"], "%"],
-  "f6729ad1815600e9": [["duration"], "後に +", ["percent"], "% · ", ["time"]],
-  "faee49a94a7f52f7": [["duration"], " 後にリセット · ", ["time"]],
-  "cc79e9adf707d227": ["取得元: ", ["sources"]],
-  "ca834f7ebabb9f37": [["label"], ": ", ["accounts"], " 個のアカウントで ", ["used"], "% 使用済み"],
   "a8a79aa2f38c0d46": "セグメント",
   "6bbf019322d4310a": "上限 $0",
   "809a44f7d19a7a67": "使用量を管理",
@@ -24098,14 +24221,28 @@
   "d1d1a52cef61e4ec": "標準",
   "713e62905a105d79": "高速",
   "b451c62a2d45932a": "超高速",
-  "f8bfe6b9e3a7d662": [
-    ["target"],
-    " がこのモデルをマッピングしています。先に「適用先」から外すか、そのマッピングをクリアしてください。"
-  ],
   "bb2db27d3ed868e3": "別のモデルにマッピングしてください。",
-  "71d97f138542bbf4": [["target"], " では ", ["field"], " が必須です。"],
   "e54f751c41b4342b": "価格には 0 以上の数値を使用してください。",
+  "479fd7841e2bcf7c": [["field"], " は必須です。"],
+  "71d97f138542bbf4": [["target"], " では ", ["field"], " が必須です。"],
+  "49a7a4ee4cebf518": "モデルのマッピングを循環させることはできません。",
   "ffcc98184d347eb2": [["target"], " ではモデルのマッピングを循環させることはできません。"],
+  "c3de9d2c72180c5a": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": [
+          ["target"],
+          " がこのモデルをマッピングしています。先に「適用先」から外すか、そのマッピングをクリアしてください。"
+        ],
+        "other": [
+          ["target"],
+          " がこのモデルをマッピングしています。先に「適用先」から外すか、それぞれのマッピングをクリアしてください。"
+        ]
+      }
+    ]
+  ],
   "bb73dd0d9c91a45a": "モデルをマッピングするにはサーバーを更新してください",
   "00933e00ea3ba26b": "保存できませんでした。もう一度お試しください。",
   "99a4c3e88fad5453": "上限",

@@ -231,16 +231,16 @@ export const unknownHomeOwnerMessage = (baseDir: string | null): string =>
   baseDir === null
     ? m(
         msg(
-          "Another mncode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `t3 update`. If the older launcher cannot update, run `t3 service uninstall` and optionally reinstall with `t3 service install` from a current CLI. Use `npx t3@latest` if `t3` is missing or outdated, and pass `--base-dir` with the service's mncode home to each command. Then reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.",
+          "Another mncode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try `mn update`. If the older launcher cannot update, run `mn service uninstall` and optionally reinstall with `mn service install` from a current CLI. Use `npx t3@latest` if `mn` is missing or outdated, and pass `--base-dir` with the service's mncode home to each command. Then reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.",
         ),
       )
     : m(
-        msg`Another mncode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`t3 update\`. If the older launcher cannot update, run \`t3 service uninstall\` and optionally reinstall with \`t3 service install\` from a current CLI. Use \`npx t3@latest\` if \`t3\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.`,
+        msg`Another mncode server, such as the background service, is using this data directory, or an older background service is set up for it. Stop that server or try \`mn update\`. If the older launcher cannot update, run \`mn service uninstall\` and optionally reinstall with \`mn service install\` from a current CLI. Use \`npx t3@latest\` if \`mn\` is missing or outdated, and pass \`${{ flag: `--base-dir "${baseDir}"` }}\` to each command. Then reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.`,
       );
 
 /** `baseDir` is the mncode home itself, not its `userdata` state directory. */
 export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: string): string => {
-  const uninstallCommand = `t3 service uninstall --base-dir "${baseDir}"`;
+  const uninstallCommand = `mn service uninstall --base-dir "${baseDir}"`;
   return Option.match(owner, {
     onNone: () => unknownHomeOwnerMessage(baseDir),
     onSome: (owner) => {
@@ -260,10 +260,10 @@ export const homeOwnedMessage = (owner: Option.Option<HomeOwner>, baseDir: strin
       }
       return owner.serverVersion
         ? m(
-            msg`Another mncode server (for example \`t3 serve\`, or one started over SSH) is using this mncode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a mncode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.`,
+            msg`Another mncode server (for example \`mn serve\`, or one started over SSH) is using this mncode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}, version ${{ version: variables.version }}). If a mncode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.`,
           )
         : m(
-            msg`Another mncode server (for example \`t3 serve\`, or one started over SSH) is using this mncode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a mncode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.`,
+            msg`Another mncode server (for example \`mn serve\`, or one started over SSH) is using this mncode home (PID ${{ pid: variables.pid }}, port ${{ port: variables.port }}). If a mncode app on another machine started it over SSH, that app restarts it: remove or disconnect that SSH environment there, or quit that app. Then stop the server, and reopen mncode. You can also set a separate T3CODE_HOME and pair with the running server.`,
           );
     },
   });

@@ -42,6 +42,8 @@ const SKIP_DIRS = new Set(["translations", "node_modules", "dist", "dist-electro
 const SKIP_FILES = new Set([
   "DesktopUserData.ts",
   "DesktopCliShim.ts",
+  "DesktopCliCommand.ts",
+  "wslCliCommand.ts",
   "DesktopLegacyLinuxEntries.ts",
   "productIdentity.ts",
 ]);

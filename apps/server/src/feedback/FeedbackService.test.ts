@@ -587,7 +587,7 @@ it.effect("stores nothing and fails when agent feedback is off", () =>
       const feedback = yield* Feedback.FeedbackService;
       const error = yield* Effect.flip(feedback.submit(input, fromThread));
       expect(error._tag).toBe("FeedbackOffError");
-      expect(error.message).toContain("Settings > Labs");
+      expect(error.message).toContain("Settings > Maintenance");
       expect((yield* Effect.flip(listFeedbackReports))._tag).toBe("FeedbackOffError");
       expect(yield* Ref.get(events)).toEqual([]);
     }),
