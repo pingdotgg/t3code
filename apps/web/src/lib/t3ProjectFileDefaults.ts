@@ -44,6 +44,7 @@ export async function readT3ProjectFile(
   const lastRead = Option.getOrNull(AsyncResult.value(current));
   const refreshWait = AbortSignal.timeout(REFRESH_WAIT_MS);
   const result = await executeAtomQuery(appAtomRegistry, query, {
+    // This read settles on a cached failure and unmounts before revalidate-on-mount can retry it.
     refresh: AsyncResult.isFailure(current) && !current.waiting,
     reportDefect: false,
     reportFailure: false,
