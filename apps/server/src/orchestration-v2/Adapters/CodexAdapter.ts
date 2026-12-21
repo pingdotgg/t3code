@@ -233,7 +233,6 @@ type CodexFileChangeKinds = Readonly<
   Record<string, CodexSchema.V2ItemStartedNotification__PatchChangeKind>
 >;
 
-// Always quoted, so whitespace in a path stays inside its token.
 // Codex cannot edit a goal; setting "edit <text>" would replace the current one.
 function parseCodexGoalCommand(
   message: Parameters<typeof parseGoalCommand>[0],
@@ -244,6 +243,7 @@ function parseCodexGoalCommand(
     : command;
 }
 
+// Always quoted, so whitespace in a path stays inside its token.
 function quotedPatchPath(path: string): string {
   const quoted = quoteGitPatchPath(path);
   return quoted.startsWith('"') ? quoted : `"${quoted}"`;
