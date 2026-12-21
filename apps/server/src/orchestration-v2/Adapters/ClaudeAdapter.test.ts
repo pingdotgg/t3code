@@ -73,6 +73,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -5170,6 +5171,54 @@ describe("ClaudeAdapter MCP apps, startup status & elicitations", () => {
         mcpRequests.some((r) => typeof r === "object" && r !== null && "arguments" in r),
         row.called,
       );
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("retries a timed-out MCP command until it connects or its wait expires", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness({
+        query: {
+          mcp: {
+            mcpServerStatus: Effect.succeed([
+              { name: "docs", status: "failed", error: "connection timed out" },
+            ]),
+          },
+        },
+      });
+      yield* (yield* McpProviderSessions.McpProviderSessions).set(
+        makeMcpSession(h.threadId, {
+          tools: {
+            servers: [
+              { name: "docs", transport: { type: "stdio", command: "docs", args: [], env: [] } },
+            ],
+            disabledSkills: [],
+            fingerprint: "docs",
+          },
+        }),
+      );
+      const launch = Effect.fn(function* (status: "failed" | "connected", customWait = false) {
+        const environment = {
+          RUN: Redacted.make(String(h.claude.processCount())),
+          ...(customWait && { MCP_TIMEOUT: Redacted.make("10000") }),
+        };
+        yield* h.startTurn("Read docs", { runtimePolicy: { environment } });
+        const opened = h.claude.openedInputs().at(-1)!;
+        const retry = opened.retryMcpInBackground?.("docs") ?? false;
+        yield* h.claude.emitAndWait(
+          F.init({
+            claude_code_version: "2.1.326",
+            mcp_servers: [{ name: "docs", status }],
+          }),
+        );
+        yield* h.finishTurn();
+        return retry;
+      });
+      assert.isFalse(yield* launch("failed"));
+      assert.isFalse(yield* launch("failed", true));
+      assert.isTrue(yield* launch("connected"));
+      assert.isFalse(yield* launch("failed"));
+      yield* TestClock.adjust("15 minutes");
+      assert.isFalse(yield* launch("failed"));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

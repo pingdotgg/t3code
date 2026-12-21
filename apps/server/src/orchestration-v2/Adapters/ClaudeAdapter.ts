@@ -2054,7 +2054,13 @@ export const makeClaudeQueryRunner = (
                   ...(background.length > 0 && {
                     mcpServersDelivery: "initialize" as const,
                     mcpServers: Object.fromEntries(background),
-                    env: { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "0", ...options.env },
+                    // Use Claude's five-second startup wait as on resume. A positive
+                    // STARTUP_WAIT_MS also delays each live message while a server is pending.
+                    env: {
+                      MCP_CONNECTION_NONBLOCKING: "0",
+                      CLAUDE_CODE_MCP_STARTUP_WAIT_MS: "0",
+                      ...options.env,
+                    },
                   }),
                   spawnClaudeCodeProcess,
                 },
@@ -2093,6 +2099,9 @@ export const makeClaudeQueryRunner = (
                   const foreground = { ...mcpServers };
                   if (initialized?.mcp_servers_applied) {
                     for (const [name] of background) delete foreground[name];
+                  } else if (background.length) {
+                    // A wrapper or downgrade can replace the CLI without changing its path.
+                    input.forgetMcpTimeouts?.();
                   }
                   // Errors and mcp_status can echo headers; log only server names.
                   const failed = yield* Effect.tryPromise({
@@ -2164,6 +2173,7 @@ export const makeClaudeQueryRunner = (
         Array.from(routes?.values() ?? []).flatMap((route) => (route.failed() ? [route.name] : []));
       return {
         ...(stdio && { failedStdio, lostStdioRoute: stdio.lostStdioRoute }),
+        retriedMcpServers: background.map(([name]) => name),
         messages: Stream.fromAsyncIterable(
           claudeQueryMessages(queryRuntime),
           (cause) => cause,
@@ -6849,7 +6859,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       }
       return undefined;
     };
-    return { contents, readEnv };
+    return { contents, readEnv, envSources };
   });
   const mcpWaitVariables = [
     "MCP_TIMEOUT",
@@ -6857,17 +6867,24 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
     "MCP_CONNECT_TIMEOUT_MS",
     "CLAUDE_CODE_MCP_STARTUP_WAIT_MS",
   ];
+  const hasMcpWait = (env: Readonly<Record<string, unknown>> | undefined) =>
+    env !== undefined &&
+    Object.keys(env).some(
+      (name) =>
+        env[name] !== undefined &&
+        mcpWaitVariables.includes(hostPlatform === "win32" ? name.toUpperCase() : name),
+    );
   const resolveStartupSettings = Effect.fn("ClaudeAdapter.resolveStartupSettings")(function* (
     cwd: string | null,
     launchArgSettings: ClaudeSdkSettings | undefined,
   ) {
     const launchValue = launchArgSettings?.env?.ENABLE_TOOL_SEARCH;
     if (!stalledMcpServers.size && typeof launchValue === "string")
-      return { toolSearchOverride: claudeToolSearchOverride(launchValue), customMcpWait: false };
-    const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
+      return { toolSearchOverride: claudeToolSearchOverride(launchValue), allowMcpRetry: false };
+    const { readEnv, envSources } = yield* readSettingsSnapshot(cwd, launchArgSettings);
     return {
       toolSearchOverride: claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH")),
-      customMcpWait: mcpWaitVariables.some((name) => readEnv(name) !== undefined),
+      allowMcpRetry: stalledMcpServers.size > 0 && !envSources.some(hasMcpWait),
     };
   });
   // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
@@ -10526,6 +10543,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   version &&
                   parseSemver(version) &&
                   compareSemverVersions(version, "2.1.326") >= 0 &&
+                  !liveQuery.query.retriedMcpServers?.includes(status.name) &&
                   !stalledMcpServers.has(key)
                 )
                   stalledMcpServers.set(key, (yield* Clock.currentTimeMillis) + 15 * 60_000);
@@ -15980,7 +15998,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               ],
               { concurrency: "unbounded" },
             );
-          const { toolSearchOverride, customMcpWait } = startupEnvSettings;
+          const { toolSearchOverride, allowMcpRetry } = startupEnvSettings;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -16101,12 +16119,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const now = yield* Clock.currentTimeMillis;
           for (const [key, until] of stalledMcpServers)
             if (until <= now) stalledMcpServers.delete(key);
-          const canRetry =
-            stalledMcpServers.size > 0 &&
-            !customMcpWait &&
-            !mcpWaitVariables.some(
-              (name) => turnInput.runtimePolicy.environment?.[name] !== undefined,
-            );
+          const canRetry = allowMcpRetry && !hasMcpWait(turnInput.runtimePolicy.environment);
           // After MCP setup, restore the launch or resume label until Claude's first message.
           const openPhase = shouldResume ? "resume" : "launch";
           // Read right before opening so an update during startup counts too.
@@ -16120,6 +16133,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   options: queryOptions,
                   mcpSession,
                   ...(canRetry && {
+                    forgetMcpTimeouts: () => stalledMcpServers.clear(),
                     retryMcpInBackground: (name) =>
                       stalledMcpServers.has(startupKey(queryOptions, program, name)),
                   }),
