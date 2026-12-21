@@ -799,9 +799,10 @@ export const Composer = memo(function Composer(props: {
     latestReplaceDraft.current = replaceDraft;
   });
 
-  // A composer that opened before the saved drafts were read takes its own once they are.
+  // A composer that opened before the saved drafts were read takes its own once they are. A layout
+  // effect, so a suggestion can't be accepted over it first.
   const draftsReady = useComposerDraftsReady();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!draftsReady || draftRef.current !== "") return;
     const saved = readComposerDraft(draftKey).text;
     if (saved !== "") latestReplaceDraft.current(saved);
