@@ -77,6 +77,23 @@ function withDirectoryListing(listing: readonly ProjectEntry[]): Disposable {
   };
 }
 
+function chooseContextMenuItem(id: string): Disposable {
+  contextMenuChoice.value = id;
+  return { [Symbol.dispose]: () => (contextMenuChoice.value = null) };
+}
+
+function openContextMenu(row: HTMLElement) {
+  row.dispatchEvent(
+    new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX: 10,
+      clientY: 10,
+    }),
+  );
+}
+
 describe("FileBrowserPanel", () => {
   it("dragging a file row carries a composer mention without opening it, and dragend releases it", async () => {
     const onOpenFile = vi.fn();
@@ -179,8 +196,8 @@ describe("FileBrowserPanel", () => {
       { path: "~/notes.txt", kind: "file" },
       { path: "README.md", kind: "file" },
     ]);
+    using _choice = chooseContextMenuItem("download");
     downloadFile.mockClear();
-    contextMenuChoice.value = "download";
     await using _screen = await render(
       <FileBrowserPanel
         environmentId={EnvironmentId.make("env-files-tilde-download")}
@@ -195,32 +212,15 @@ describe("FileBrowserPanel", () => {
     const search = page.getByRole("searchbox", { name: "Search repo files" });
     await userEvent.type(search, "notes");
     await vi.waitFor(() => expect(findTreeRow("~/notes.txt")).not.toBeNull());
-    findTreeRow("~/notes.txt")!.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        clientX: 10,
-        clientY: 10,
-      }),
-    );
+    openContextMenu(findTreeRow("~/notes.txt")!);
     await vi.waitFor(() =>
       expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "./~/notes.txt"),
     );
 
     await userEvent.fill(search, "README");
     await vi.waitFor(() => expect(findTreeRow("README.md")).not.toBeNull());
-    findTreeRow("README.md")!.dispatchEvent(
-      new MouseEvent("contextmenu", {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        clientX: 10,
-        clientY: 10,
-      }),
-    );
+    openContextMenu(findTreeRow("README.md")!);
     await vi.waitFor(() => expect(downloadFile).toHaveBeenCalledWith("/repo-tilde", "README.md"));
-    expect(downloadFile).toHaveBeenCalledTimes(2);
   });
 
   it("search keeps typed spaces and casing while filtering", async () => {

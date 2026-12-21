@@ -297,7 +297,6 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          // Tree entries are workspace-relative; keep a literal `~` folder from reading as home.
           downloadFile?.(cwd, projectPanelPath(relativePath));
           return;
         }
