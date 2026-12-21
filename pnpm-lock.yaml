@@ -1476,6 +1476,9 @@ importers:
       effect:
         specifier: 4.2.2
         version: 4.2.2(patch_hash=56284d6ab36bc45823fbb5f078926d462f6a3c6e566c5eeefc6b1808d67156cf)
+      entities:
+        specifier: 8.1.0
+        version: 8.1.0
       gt-i18n:
         specifier: 1.0.40
         version: 1.0.40(patch_hash=5126b6d63c869104ca0c002d982627211d0c6d246eb648e1e020227020c2343c)

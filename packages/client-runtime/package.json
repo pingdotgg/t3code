@@ -23,6 +23,10 @@
       "types": "./src/assemblyHighlighting.ts",
       "default": "./src/assemblyHighlighting.ts"
     },
+    "./xml-document": {
+      "types": "./src/xmlDocument.ts",
+      "default": "./src/xmlDocument.ts"
+    },
     "./zip/bounded-zip": {
       "types": "./src/zip/boundedZip.ts",
       "default": "./src/zip/boundedZip.ts"
@@ -816,6 +820,7 @@
     "@t3tools/source-control-definitions": "workspace:*",
     "@zip.js/zip.js": "2.25.0",
     "effect": "catalog:",
+    "entities": "8.1.0",
     "gt-i18n": "1.0.40",
     "jszip": "3.10.1",
     "three": "0.180.0",
