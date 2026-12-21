@@ -118,6 +118,7 @@ it("drops unfinished CSI sequences canceled by a later escape", () => {
   expect(notebookStreamText("status: \u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe("status: OK\n");
   expect(notebookStreamText("status: \u009b12;34\u001b[32mOK\u001b[K\n")).toBe("status: OK\n");
   expect(notebookPlainText("status: \u001b[12;34\u001b[32mOK\u001b[0m\n")).toBe("status: OK\n");
+  expect(notebookPlainText("a\u001b[12;34\n\u001b[32mOK\u001b[0m\n")).toBe("a\nOK\n");
   expect(notebookStripEscStrings("a\u001b[12;34\u001b]0;title\u001b\\b")).toBe(
     "a\u001b]0;title\u001b\\b",
   );
