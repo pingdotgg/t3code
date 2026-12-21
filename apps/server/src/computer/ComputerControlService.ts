@@ -1168,9 +1168,15 @@ const windowMatchesAppHint = (win: ComputerWindow, app: string): boolean => {
     win.appName.toLowerCase() === lower ||
     win.appName.toLowerCase() === cleanLower ||
     win.appName.toLowerCase().includes(lower) ||
-    win.bundleId?.toLowerCase() === lower
+    win.bundleId?.toLowerCase() === lower ||
+    windowTitledAs(win, lower)
   );
 };
+
+// Windows names a window's app after its executable (Win32calc), or the frame host for a UWP
+// app, so the title is often the only place the name the agent launched it by appears.
+const windowTitledAs = (win: ComputerWindow, lowerApp: string): boolean =>
+  win.title?.trim().toLowerCase() === lowerApp;
 
 const HUMAN_KEY_NAME_MAP: Readonly<Record<string, string>> = {
   " ": "Space",
@@ -2180,7 +2186,10 @@ const make = Effect.fn("ComputerControlService.make")(function* (
         const match =
           pickFrontmostWindow(exactBundle) ??
           pickFrontmostWindow(exactName) ??
-          pickFrontmostWindow(partialName);
+          pickFrontmostWindow(partialName) ??
+          pickFrontmostWindow(
+            windows.filter((win) => windowTitledAs(win, trimmedApp.toLowerCase())),
+          );
         if (match === undefined) {
           const denyReason = SurfacePolicy.checkHardDeny({
             surface: "computer",
@@ -3252,14 +3261,31 @@ const make = Effect.fn("ComputerControlService.make")(function* (
                   delivery_mode: deliveryMode,
                 });
               case "type": {
-                // Linux writes into the element by token over AT-SPI: GTK text fields have no
-                // click action, and a background select-all needs a uinput keyboard.
-                const linuxToken =
-                  platform === "linux" &&
-                  resolvedRefPayload !== undefined &&
-                  "element_token" in resolvedRefPayload
+                const elementToken =
+                  resolvedRefPayload !== undefined && "element_token" in resolvedRefPayload
                     ? resolvedRefPayload
                     : undefined;
+                // Linux writes into the element by token over AT-SPI: GTK text fields have no
+                // click action, and a background select-all needs a uinput keyboard.
+                const linuxToken = platform === "linux" ? elementToken : undefined;
+                // Windows refuses a background select-all for most window classes, so a field
+                // that takes a value has its text replaced through UI Automation instead.
+                const replaced =
+                  platform === "win32" && elementToken !== undefined && action.clear === true
+                    ? await client.callTool("set_value", { ...elementToken, value: action.text })
+                    : undefined;
+                if (replaced !== undefined && !replaced.isError) {
+                  if (!action.submit) return replaced;
+                  const afterSetErr = await verifyLiveWithinClient(client, signal);
+                  if (afterSetErr !== null) {
+                    return { isError: true, text: afterSetErr, images: [] };
+                  }
+                  return client.callTool("press_key", {
+                    target: targetPayload,
+                    key: "Return",
+                    delivery_mode: deliveryMode,
+                  });
+                }
                 if (resolvedRefPayload !== undefined && linuxToken === undefined) {
                   const focusClick = await client.callTool("click", {
                     ...noWait,
