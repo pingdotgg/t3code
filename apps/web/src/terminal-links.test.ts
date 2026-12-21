@@ -366,6 +366,11 @@ describe("extractTerminalLinks", () => {
     ],
     ["Died at my dir/app.pl line 3.", "my dir/app.pl", "my dir/app.pl:3"],
     [
+      "Died at /work/assembly line 2/app.pl line 3.",
+      "/work/assembly line 2/app.pl",
+      "/work/assembly line 2/app.pl:3",
+    ],
+    [
       "Died at my dir/app.pl line 3. See other dir/b.pl line 4.",
       "my dir/app.pl",
       "my dir/app.pl:3",
