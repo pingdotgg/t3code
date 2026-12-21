@@ -2,9 +2,11 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   AuthSessionId,
   RpcClientId,
+  type BackgroundActivityProfile,
   type HostPowerSnapshot,
   type ClientActivityReportInput,
 } from "@t3tools/contracts";
+import { getBackgroundActivityPresetSettings } from "@t3tools/shared/backgroundActivitySettings";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -45,11 +47,8 @@ function makeReport(overrides: Partial<ClientActivityReportInput> = {}): ClientA
   };
 }
 
-function layerFor(
-  hostPower: HostPowerSnapshot,
-  settingsOverrides: Parameters<typeof ServerSettings.layerTest>[0] = {},
-) {
-  const layerHost = Layer.effect(
+function hostPowerLayer(hostPower: HostPowerSnapshot) {
+  return Layer.effect(
     HostPowerMonitor.HostPowerMonitor,
     Effect.gen(function* () {
       const changes = yield* PubSub.sliding<HostPowerSnapshot>(1);
@@ -64,8 +63,16 @@ function layerFor(
       });
     }),
   );
+}
+
+function layerFor(
+  hostPower: HostPowerSnapshot,
+  settingsOverrides: Parameters<typeof ServerSettings.layerTest>[0] = {},
+) {
   return BackgroundPolicy.layer.pipe(
-    Layer.provide(Layer.merge(layerHost, ServerSettings.layerTest(settingsOverrides))),
+    Layer.provide(
+      Layer.merge(hostPowerLayer(hostPower), ServerSettings.layerTest(settingsOverrides)),
+    ),
   );
 }
 
@@ -217,5 +224,97 @@ describe("BackgroundPolicy", () => {
         ),
       ),
     ),
+  );
+
+  it.effect(
+    "keeps the chosen base profile and hidden-client policy when custom values match another preset",
+    () =>
+      Effect.gen(function* () {
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const policy = yield* BackgroundPolicy.BackgroundPolicy;
+        const scope = { type: "vcs-status", cwd: "/repo" } as const;
+        yield* policy.reportClientActivity(
+          AuthSessionId.make("session-1"),
+          RpcClientId.make(1),
+          makeReport({ visible: false, focused: false, recentlyInteracted: false }),
+        );
+
+        const overridesFor = (profile: BackgroundActivityProfile) => {
+          const { profile: _profile, ...overrides } = getBackgroundActivityPresetSettings(profile);
+          return overrides;
+        };
+
+        // Tuning Balanced to match Performance keeps Balanced active for hidden clients.
+        yield* settingsService.updateSettings({
+          backgroundActivity: {
+            schemaVersion: 1,
+            profile: "custom",
+            baseProfile: "balanced",
+            overrides: overridesFor("performance"),
+          },
+        });
+        const balancedAsPerf = yield* settingsService.getSettings;
+        assert.equal(balancedAsPerf.backgroundActivity.profile, "custom");
+        assert.equal(balancedAsPerf.backgroundActivity.baseProfile, "balanced");
+        assert.equal(balancedAsPerf.backgroundActivityProfile, "balanced");
+        assert.equal(yield* policy.shouldRunScopeWork(scope), false);
+
+        // Switching Shared policy to Performance with those values collapses to Performance.
+        yield* settingsService.updateSettings({
+          backgroundActivity: {
+            schemaVersion: 1,
+            profile: "custom",
+            baseProfile: "performance",
+            overrides: overridesFor("performance"),
+          },
+        });
+        const collapsedPerf = yield* settingsService.getSettings;
+        assert.deepStrictEqual(collapsedPerf.backgroundActivity, {
+          schemaVersion: 1,
+          profile: "performance",
+          overrides: {},
+        });
+        assert.equal(yield* policy.shouldRunScopeWork(scope), true);
+
+        // Tuning Performance to match Balanced keeps Performance active for hidden clients.
+        yield* settingsService.updateSettings({
+          backgroundActivity: {
+            schemaVersion: 1,
+            profile: "custom",
+            baseProfile: "performance",
+            overrides: overridesFor("balanced"),
+          },
+        });
+        const perfAsBalanced = yield* settingsService.getSettings;
+        assert.equal(perfAsBalanced.backgroundActivity.profile, "custom");
+        assert.equal(perfAsBalanced.backgroundActivity.baseProfile, "performance");
+        assert.equal(perfAsBalanced.backgroundActivityProfile, "performance");
+        assert.equal(yield* policy.shouldRunScopeWork(scope), true);
+
+        // Switching Shared policy back to Balanced collapses cleanly.
+        yield* settingsService.updateSettings({
+          backgroundActivity: {
+            schemaVersion: 1,
+            profile: "custom",
+            baseProfile: "balanced",
+            overrides: overridesFor("balanced"),
+          },
+        });
+        const collapsedBalanced = yield* settingsService.getSettings;
+        assert.deepStrictEqual(collapsedBalanced.backgroundActivity, {
+          schemaVersion: 1,
+          profile: "balanced",
+          overrides: {},
+        });
+        assert.equal(yield* policy.shouldRunScopeWork(scope), false);
+      }).pipe(
+        Effect.provide(
+          BackgroundPolicy.layer.pipe(
+            Layer.provideMerge(
+              Layer.merge(hostPowerLayer(nominalHostPower), ServerSettings.layerTest()),
+            ),
+          ),
+        ),
+      ),
   );
 });
