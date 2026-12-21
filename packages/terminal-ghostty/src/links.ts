@@ -380,6 +380,10 @@ const RUBOCOP_SPACED_LOCATION_PATTERN = new RegExp(
   String.raw`^(?=[^:]* )(?!\s)(?:${BARE_CHAR}|[ /])+:\d+:\d+(?=: [CRIWEF]: (?:\[\w+\] )?[A-Z]\w*(?:\/\w+)+: )`,
   "u",
 );
+// pylint does not quote them either, with its message id after the position, e.g.
+// `my dir/a.py:1:0: C0114: Missing module docstring (missing-module-docstring)`.
+const PYLINT_SPACED_LOCATION_PATTERN =
+  /^(?:[A-Za-z]:(?=[\\/]))?(?=[^:]* )(?!\s)[^:"`<>]+\.py:\d+:\d+(?=: [CRWEFI]\d{4}: )/u;
 // tsc (pretty and plain) and pyright print unquoted paths with spaces in `path:line:col - error` rows, and
 // so do the C#, F#, VB and MSVC compilers in their `(line,col)` or `(line)` form, which the .NET terminal
 // logger indents.
@@ -1173,6 +1177,7 @@ function extractUnframedLinks(
     IVERILOG_SPACED_LOCATION_PATTERN.exec(line) ??
     CODESPELL_SPACED_LOCATION_PATTERN.exec(line) ??
     RUBOCOP_SPACED_LOCATION_PATTERN.exec(line) ??
+    (line.includes(".py:") ? PYLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
     (flawfinderFile?.[0].includes(" ") ? flawfinderFile : null) ??
     (cpplintFile?.[0].includes(" ") ? cpplintFile : null) ??
     (line.includes(" Violation: ") ? SWIFTLINT_SPACED_LOCATION_PATTERN.exec(line) : null) ??
@@ -1202,10 +1207,10 @@ function extractUnframedLinks(
     (dashScript?.[0].includes(" ") ? dashScript : null) ??
     (pdbFrame?.[0].includes(" ") ? pdbFrame : null) ??
     (goFrame?.[1] ? { 0: line.slice(...goFrame[1]), index: goFrame[1][0] } : null);
-  // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, flawfinder, cpplint, Docutils, pydocstyle,
-  // roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl, groovyc, dash,
-  // pdb, webpack or Node path or a Go frame may instead separate a build prefix or other paths, so its bare
-  // paths stay fallbacks.
+  // Any space in a tsc, bash, Icarus Verilog, codespell, RuboCop, pylint, flawfinder, cpplint, Docutils,
+  // pydocstyle, roff, m4, SWIG, Google Test, doctest, hadolint, checkbashisms, Terraform, Raku, Perl,
+  // groovyc, dash, pdb, webpack or Node path or a Go frame may instead separate a build prefix or other
+  // paths, so its bare paths stay fallbacks.
   const mayIncludeProse = (match: TerminalLinkMatch) =>
     match.start === spaced?.index || QUOTED_PROSE_PATTERN.test(match.text);
   const delimitedMatches = collectMatches(line, "path", spaced ? [spaced, ...quoted] : quoted, [
