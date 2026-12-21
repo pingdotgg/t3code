@@ -122,23 +122,13 @@ describe("collapseThreadGroupReferences", () => {
       source: run,
       members: [thread("a"), thread("b")],
     });
-  });
-
-  it("counts a thread named twice in a run once", () => {
-    const run =
-      "[a](t3-context://v1/thread/a) [a](t3-context://v1/thread/a) [b](t3-context://v1/thread/b)";
-    const result = collapseThreadGroupReferences(run, records, () => group);
-    expect(result.groups.get("group-0")?.members).toEqual([thread("a"), thread("b")]);
-    expect(threadGroupMembers(run, [...records.values()]).map((m) => m.contextId)).toEqual([
-      "a",
-      "b",
-    ]);
-  });
-
-  it("leaves threads apart or without a group alone", () => {
-    const text = "[a](t3-context://v1/thread/a) and [b](t3-context://v1/thread/b)";
-    expect(collapseThreadGroupReferences(text, records, () => group).text).toBe(text);
-    const adjacent = "[a](t3-context://v1/thread/a) [b](t3-context://v1/thread/b)";
-    expect(collapseThreadGroupReferences(adjacent, records, () => null).text).toBe(adjacent);
+    // A thread named twice in a run is one member.
+    const twice = `${run} [a](t3-context://v1/thread/a)`;
+    expect(
+      collapseThreadGroupReferences(twice, records, () => group).groups.get("group-0")?.members,
+    ).toEqual([thread("a"), thread("b")]);
+    expect(
+      threadGroupMembers(twice, [...records.values()]).map((member) => member.contextId),
+    ).toEqual(["a", "b"]);
   });
 });

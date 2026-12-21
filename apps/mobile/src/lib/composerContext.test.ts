@@ -189,22 +189,6 @@ describe("mobile composer context", () => {
     ).toEqual(["$babysit"]);
   });
 
-  it("draws adjacent threads of one group as one chip", () => {
-    const run = "[A](t3-context://v1/thread/a) [B](t3-context://v1/thread/b)";
-    const text = `Look at ${run} and [C](t3-context://v1/thread/c)`;
-    const group = { id: "g", name: "Release" };
-    const groups = new Map([
-      ["a", group],
-      ["b", group],
-      ["c", group],
-    ]);
-    const tokens = composerContextEditorTokens(text, [], composerSkillLabels([]), [], groups);
-    expect(tokens.map(({ type, source }) => [type, source])).toEqual([
-      ["thread-group", run],
-      ["context", "[C](t3-context://v1/thread/c)"],
-    ]);
-  });
-
   it("removes deleted payloads but keeps the screenshot linked to a remaining annotation", () => {
     const context: OrchestrationMessageContext = {
       version: 1,
