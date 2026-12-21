@@ -1171,6 +1171,7 @@ export function ThreadListSearchRemainderRow(props: {
   readonly remainder: Exclude<ThreadSearchRemainder, null>;
   readonly onShowMore: () => void;
 }) {
+  const gt = useGT();
   const sidebarPane = props.pane === "sidebar";
   const textClassName = cn(
     "min-w-0 flex-1 text-sm",
@@ -1186,8 +1187,10 @@ export function ThreadListSearchRemainderRow(props: {
       </View>
     );
   }
+  const label = props.remainder === "loading" ? gt`Searching messages…` : gt`Show more results`;
   return (
     <Pressable
+      accessibilityLabel={label}
       accessibilityRole="button"
       disabled={props.remainder === "loading"}
       onPress={props.onShowMore}
@@ -1202,9 +1205,7 @@ export function ThreadListSearchRemainderRow(props: {
         }
         type="monochrome"
       />
-      <Text className={textClassName}>
-        {props.remainder === "loading" ? <T>Searching messages…</T> : <T>Show more results</T>}
-      </Text>
+      <Text className={textClassName}>{label}</Text>
     </Pressable>
   );
 }
