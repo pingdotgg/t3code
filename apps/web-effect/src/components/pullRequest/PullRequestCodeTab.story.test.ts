@@ -262,6 +262,13 @@ it("lists GitHub commits newest first even when they share a timestamp", () => {
     ),
     ["third", "second", "first"],
   );
+  // Another host's commits at one instant also list the later-listed one first, as apps/web.
+  assert.deepStrictEqual(
+    newestCommitsFirst({ commits, provider: SourceControlProviderKind.make("gitlab") }).map(
+      (commit) => commit.oid,
+    ),
+    ["third", "second", "first"],
+  );
 });
 
 it.effect(

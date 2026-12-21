@@ -12,6 +12,7 @@ import {
   SourceControlProviderKind,
 } from "@t3tools/contracts";
 import { orderDiffFilesForReview } from "@t3tools/client-runtime/diff-file-order";
+import { orderByTime } from "@t3tools/client-runtime/time-order";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
 import { textDirection } from "@t3tools/shared/textDirection";
 import * as Effect from "effect/Effect";
@@ -176,12 +177,9 @@ export function newestCommitsFirst({
   readonly commits: ReadonlyArray<PullRequestCommit>;
   readonly provider?: SourceControlProviderKind | undefined;
 }) {
-  // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
+  // GitHub lists a PR's commits oldest first in topological order; committer dates can disagree.
   if (provider === "github") return commits.toReversed();
-  // GitLab keeps UTC offsets, so compare instants.
-  return commits.toSorted(
-    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-  );
+  return orderByTime(commits, (commit) => commit.committedDate, true);
 }
 
 const OpenMenu = Schema.NullOr(Schema.Literals(["commits", "options"]));
