@@ -12,8 +12,9 @@ type KoffiModule = Pick<typeof import("koffi"), "load" | "sizeof" | "decode">;
 
 export interface WindowsSecretAclService {
   /**
-   * Replaces the directory's access list with one that grants only the current user and SYSTEM,
-   * and makes everything already inside inherit it. Returns `false` when the volume keeps no
+   * Makes the current user the owner of the directory and of everything already inside, replaces
+   * its access list with one that grants only the current user and SYSTEM, and makes everything
+   * inside inherit it. Returns `false` when the volume keeps no
    * access lists. Throws when a native call fails.
    */
   readonly restrictToCurrentUser: (directory: string) => boolean;
@@ -26,6 +27,7 @@ export interface WindowsSecretAclService {
 }
 
 const SE_FILE_OBJECT = 1;
+const OWNER_SECURITY_INFORMATION = 0x1;
 const DACL_SECURITY_INFORMATION = 0x4;
 const PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000;
 const UNPROTECTED_DACL_SECURITY_INFORMATION = 0x20000000;
@@ -119,6 +121,9 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
         "bool ConvertSecurityDescriptorToStringSecurityDescriptorW(void *descriptor, uint32 revision, uint32 securityInfo, _Out_ void **sddl, void *length)",
       ),
       decodeString: (pointer: unknown) => koffi.decode(pointer, "char16_t", -1) as string,
+      getSecurityDescriptorOwner: advapi32.func(
+        "bool GetSecurityDescriptorOwner(void *descriptor, _Out_ void **owner, _Out_ int *defaulted)",
+      ),
       setNamedSecurityInfo: advapi32.func(
         "uint32 SetNamedSecurityInfoW(str16 name, int objectType, uint32 securityInfo, void *owner, void *group, void *dacl, void *sacl)",
       ),
@@ -141,7 +146,9 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
     return (flags[0] & FILE_PERSISTENT_ACLS) !== 0;
   };
 
-  const currentUserSid = (): string => {
+  let userSid: string | undefined;
+  const currentUserSid = (): string => (userSid ??= readCurrentUserSid());
+  const readCurrentUserSid = (): string => {
     const token: [unknown] = [null];
     if (!native().openProcessToken(native().getCurrentProcess(), TOKEN_QUERY, token)) {
       throw failed("OpenProcessToken");
@@ -168,29 +175,39 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
     }
   };
 
-  const setDacl = (target: string, sddl: string, inheritance: number): number => {
+  // The owner of an object may rewrite its access list whatever the list says, so an object
+  // another account created is taken over along with the list.
+  const setDacl = (target: string, dacl: string, inheritance: number): number => {
     const descriptor: [unknown] = [null];
+    const sddl = `O:${currentUserSid()}${dacl}`;
     if (!native().convertSecurityDescriptor(sddl, SDDL_REVISION_1, descriptor, null)) {
       throw failed("ConvertStringSecurityDescriptorToSecurityDescriptorW");
     }
     try {
       const present: [number] = [0];
-      const dacl: [unknown] = [null];
+      const list: [unknown] = [null];
+      const owner: [unknown] = [null];
       const defaulted: [number] = [0];
       if (
-        !native().getSecurityDescriptorDacl(descriptor[0], present, dacl, defaulted) ||
+        !native().getSecurityDescriptorDacl(descriptor[0], present, list, defaulted) ||
         present[0] === 0 ||
-        dacl[0] === null
+        list[0] === null
       ) {
         throw failed("GetSecurityDescriptorDacl");
+      }
+      if (
+        !native().getSecurityDescriptorOwner(descriptor[0], owner, defaulted) ||
+        owner[0] === null
+      ) {
+        throw failed("GetSecurityDescriptorOwner");
       }
       return native().setNamedSecurityInfo(
         target,
         SE_FILE_OBJECT,
-        DACL_SECURITY_INFORMATION | inheritance,
+        OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION | inheritance,
+        owner[0],
         null,
-        null,
-        dacl[0],
+        list[0],
         null,
       ) as number;
     } finally {
