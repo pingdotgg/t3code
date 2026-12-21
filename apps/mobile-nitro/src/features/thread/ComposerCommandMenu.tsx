@@ -80,7 +80,13 @@ import { MACHINE_SYMBOLS } from "../settings/EnvironmentRows.tsx";
 import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
 import { openAppLink } from "../../navigation/rootNavigation.ts";
 import { randomUUID } from "../../platform/native.ts";
-import { addComposerDraftRecord, setFreshSessionPending } from "../../state/composerDrafts.ts";
+import { draftImportsPending, readDraftAttachments } from "../../state/composerAttachments.ts";
+import {
+  addComposerDraftRecord,
+  composerDraftContext,
+  readComposerDraft,
+  setFreshSessionPending,
+} from "../../state/composerDrafts.ts";
 import { environmentPresentations } from "../../state/environments.ts";
 import { pullRequests } from "../../state/forge.ts";
 import { peerLinkEnvironment } from "../../state/peerLinks.ts";
@@ -216,6 +222,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       prefixBase: 2,
       boundaryBase: 4,
       includesBase: 6,
+      fuzzyBase: 100,
       boundaryMarkers: ["-", "_", "/"],
     }),
     scoreQueryMatch({
@@ -225,6 +232,7 @@ function scoreSlashSkillQuery(skill: ServerProviderSkill, query: string): number
       prefixBase: 3,
       boundaryBase: 5,
       includesBase: 7,
+      fuzzyBase: 110,
     }),
     scoreQueryMatch({
       value: providerSkillSearchText(skill.shortDescription),
@@ -608,7 +616,11 @@ const SKILL_SOURCE_SYMBOL: Record<ProviderSkillSourceKind, string> = {
 
 function ItemIcon(props: { readonly item: CommandItem; readonly theme: Theme }) {
   const { item, theme } = props;
-  if (item.type === "model") return <ProviderIcon driver={item.option.driver} size={16} />;
+  if (item.type === "model") {
+    return (
+      <ProviderIcon driver={item.option.driver} iconUrl={item.option.providerIconUrl} size={16} />
+    );
+  }
   if (item.type === "pull-request") {
     const status = pullRequestStatus(item.pullRequest);
     return <Icon name={status.icon} size={14} color={toneColor(theme, status.tone)} />;
@@ -920,7 +932,15 @@ function MenuPopover(props: {
         break;
     }
     if (item.type === "command" && item.command === "fork") {
-      void props.local.forkLatest?.(() => props.onEdit(trigger, "", props.draftKey));
+      // Sending /fork refuses a draft with attachments or context; the menu matches it.
+      const draftKey = props.draftKey;
+      void props.local.forkLatest?.(
+        () =>
+          readDraftAttachments(draftKey).length === 0 &&
+          !draftImportsPending(draftKey) &&
+          composerDraftContext(draftKey, readComposerDraft(draftKey).text).length === 0 &&
+          props.onEdit(trigger, "", draftKey),
+      );
       return;
     }
     if (item.type === "command" && item.command === "secret") {

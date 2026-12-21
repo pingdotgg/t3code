@@ -70,6 +70,9 @@ model.
   The session update consumes the refresh generation atomically. Reusing a consumed token revokes
   the whole grant, including any replacement issued to a concurrent caller. Peer links renew on
   use separately.
+- **Local MCP commands belong to one provider session.** Only its current credential can use its
+  gateway routes. Worktrees of the same project share discovery replies on disk. Keep credentials,
+  command arguments and environment settings out of those files.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.
