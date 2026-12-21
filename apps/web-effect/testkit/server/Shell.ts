@@ -74,6 +74,16 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
         { kind: "thread.updated", sequence: next(), location: "active", thread: changed },
       ]);
     },
+    /** Replaces a project where it is and streams the change. */
+    setProject: (changed: OrchestrationProjectShell) => {
+      snapshot = {
+        ...snapshot,
+        projects: snapshot.projects.map((existing) =>
+          existing.id === changed.id ? changed : existing,
+        ),
+      };
+      stream.push([{ kind: "project.updated", sequence: next(), project: changed }]);
+    },
     /** Removes a thread's row and streams its removal. */
     removeRow: (threadId: string) => {
       const removed = find(threadId);

@@ -9,6 +9,8 @@ import {
   OrchestrationV2DispatchCommandError,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
+  ProjectId,
+  WS_METHODS,
 } from "@t3tools/contracts";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
@@ -89,7 +91,7 @@ export const install = (
 ) => {
   // apps/server Orchestrator: a thread command emits the thread's new record under its event type.
   const changeThread = (
-    command: Extract<OrchestrationV2Command, { readonly threadId: ThreadId }>,
+    command: { readonly type: string; readonly threadId: ThreadId },
     type: ThreadRecordEvent,
     now: DateTime.Utc,
     change: (
@@ -110,6 +112,44 @@ export const install = (
       },
     ]);
   };
+
+  // apps/server ThreadWorkspaceService.move: a thread joins another project, or its project's
+  // missing folder is repointed; either way the thread's own path resets.
+  const workspaceMoves = answer(ctx.host, WS_METHODS.threadsMoveWorkspace, ({ threadId, target }) =>
+    Effect.gen(function* () {
+      const now = yield* DateTime.now;
+      const current = threads.projection(threadId)?.thread;
+      const projectId = target.type === "project" ? target.projectId : current?.projectId;
+      const project = shell.current().projects.find((candidate) => candidate.id === projectId);
+      if (current === undefined || project === undefined || projectId === undefined) {
+        ctx.miss(`a workspace move the server cannot make: ${threadId} to ${target.type}`);
+        return { projectId: ProjectId.make("missing"), cwd: "/missing" };
+      }
+      if (target.type === "project-directory") {
+        shell.setProject({
+          ...project,
+          workspaceRoot: target.path,
+          updatedAt: DateTime.formatIso(now),
+        });
+      }
+      changeThread(
+        { type: "thread.workspace.move", threadId },
+        "thread.metadata-updated",
+        now,
+        (thread) => ({
+          ...thread,
+          projectId,
+          worktreePath: null,
+          branch: null,
+          updatedAt: now,
+        }),
+      );
+      return {
+        projectId,
+        cwd: target.type === "project-directory" ? target.path : project.workspaceRoot,
+      };
+    }),
+  );
 
   // apps/server Orchestrator.dispatchMessage: an idle thread starts the message's run at once;
   // a busy one queues it behind the active run, its prompt pending.
@@ -537,6 +577,8 @@ export const install = (
     /** The commands the server got, in order; a dropped request never arrived. */
     log,
     launches,
+    /** The thread workspace moves the server made, in order. */
+    workspaceMoves,
     /** The messages the app dispatched, in order. */
     messages: () =>
       log.flatMap((command) => (command.type === "message.dispatch" ? [command] : [])),

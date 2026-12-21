@@ -89,7 +89,7 @@ export interface PlayHost extends FakeServerOptions {
   readonly serverConfig?: FakeHostOptions["serverConfig"];
   /**
    * Replaces the default capabilities: uploads, fresh context, worktree bootstrap, voice, peer links,
-   * side chats, command output and force stop.
+   * side chats, command output, force stop and workspace moves.
    */
   readonly capabilities?: FakeHostOptions["capabilities"];
   /**
@@ -117,7 +117,8 @@ const failOnUnaccounted = (servers: ReadonlyArray<FakeServer>) =>
     }),
   );
 
-const DEFAULT_CAPABILITIES = {
+/** What a current server advertises; a story spreads it to drop one. */
+export const DEFAULT_CAPABILITIES = {
   repositoryIdentity: true,
   fileAttachments: { maxUploadBytes: 50 * 1024 * 1024 },
   freshContext: true,
@@ -126,6 +127,7 @@ const DEFAULT_CAPABILITIES = {
   cloudVoiceTranscription: true,
   peerLinks: true,
   sideChats: true,
+  threadWorkspaceMoves: true,
   commandOutputStreaming: true,
   threadForceStop: true,
 } satisfies FakeHostOptions["capabilities"];

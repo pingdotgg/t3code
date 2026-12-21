@@ -9,6 +9,8 @@ export interface WorkspaceOptions {
   readonly files?: Readonly<Record<string, string>>;
   /** Each thread's worktree setup, by thread id; a thread without one has none running. */
   readonly worktreeSetups?: Readonly<Record<string, WorktreeSetupSnapshot>>;
+  /** Folders on the server's machine, by absolute path; any other path is missing. */
+  readonly folders?: ReadonlyArray<string>;
 }
 
 /**
@@ -35,6 +37,11 @@ export const install = (ctx: ServerContext, options: WorkspaceOptions = {}) => {
     };
   });
   answer(ctx.host, WS_METHODS.workspaceListFolders, () => ({ folders: [] }));
+  answer(ctx.host, WS_METHODS.filesystemGetMetadata, ({ paths }) => ({
+    entries: paths.map((path) =>
+      options.folders?.includes(path) === true ? { kind: "directory" as const } : null,
+    ),
+  }));
   // No worktree layout, so a worktree launch needs no approval.
   answer(ctx.host, WS_METHODS.workspaceLayoutCommands, () => ({ commands: [] }));
   subscription(ctx.host, WS_METHODS.subscribeProjectClones, () => [[]]);
