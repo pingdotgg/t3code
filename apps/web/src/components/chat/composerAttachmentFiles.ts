@@ -12,13 +12,13 @@ import {
   directFileAttachmentUploadBytes,
   fileAttachmentTooLargeMessage,
 } from "@t3tools/client-runtime/state/attachments";
-import { msg } from "gt-react";
+import { mSource, msg } from "gt-react";
 
 import type { ComposerFileAttachment, ComposerImageAttachment } from "../../composerDraftStore";
-import { m, type MessageResolver } from "../../i18n/messages";
+import type { MessageResolver } from "../../i18n/messages";
 import { isHeicImageFile } from "../../lib/imageCompression";
 import { isVideoAttachment, videoMimeType } from "../../types";
-import { isSvgAttachment } from "@t3tools/shared/image";
+import { imageMimeType, isSvgAttachment } from "@t3tools/shared/image";
 import { isWorkspaceImagePreviewPath } from "@t3tools/shared/mediaPreview";
 
 type ComposerAttachmentFileKind = "image" | "file" | "unsupported-image";
@@ -44,36 +44,20 @@ export function environmentFileAttachmentBytes(
       );
 }
 
-const IMAGE_MIME_TYPE_BY_EXTENSION = new Map([
-  ["gif", "image/gif"],
-  ["jpeg", "image/jpeg"],
-  ["jpg", "image/jpeg"],
-  ["png", "image/png"],
-  ["webp", "image/webp"],
-]);
-
 /**
  * Some sources (drags from other apps, files piped through a shell) hand over a
- * `File` with an empty or generic MIME type.
+ * `File` with an empty, generic, or legacy MIME type.
  */
-function inferImageMimeTypeFromName(name: string): string | null {
-  const dotIndex = name.lastIndexOf(".");
-  if (dotIndex <= 0) {
+function composerImageMimeTypeOverride(file: Pick<File, "name" | "type">): string | null {
+  const mimeType = file.type.split(";", 1)[0]?.trim().toLowerCase() ?? "";
+  if (mimeType !== "" && mimeType !== "application/octet-stream" && mimeType !== "image/jpg") {
     return null;
   }
-  return IMAGE_MIME_TYPE_BY_EXTENSION.get(name.slice(dotIndex + 1).toLowerCase()) ?? null;
-}
-
-function inferImageMimeTypeForUnknownFile(file: Pick<File, "name" | "type">): string | null {
-  const mimeType = file.type.toLowerCase();
-  if (mimeType !== "" && mimeType !== "application/octet-stream") {
-    return null;
-  }
-  return inferImageMimeTypeFromName(file.name);
+  return imageMimeType({ name: file.name, mimeType });
 }
 
 export function normalizeComposerImageFileMimeType(file: File): File {
-  const inferredMimeType = inferImageMimeTypeForUnknownFile(file);
+  const inferredMimeType = composerImageMimeTypeOverride(file);
   if (!inferredMimeType) {
     return file;
   }
@@ -123,12 +107,21 @@ export function rememberComposerImageBytes(file: File, bytes: Uint8Array): void 
 export async function composerFilesHaveSameBytes(left: File, right: File): Promise<boolean> {
   if (left === right) return true;
   if (left.size !== right.size) return false;
-  const [leftBytes, rightBytes] = await Promise.all([left.arrayBuffer(), right.arrayBuffer()]).then(
-    (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
-    () => [null, null],
-  );
-  if (!leftBytes || !rightBytes) return false;
-  return leftBytes.every((byte, index) => byte === rightBytes[index]);
+  // In chunks, so comparing a large repeat never blocks the page or holds both files in memory.
+  const chunkBytes = 4 * 1024 * 1024;
+  for (let start = 0; start < left.size; start += chunkBytes) {
+    const [leftBytes, rightBytes] = await Promise.all(
+      [left, right].map((file) => file.slice(start, start + chunkBytes).arrayBuffer()),
+    ).then(
+      (buffers) => buffers.map((buffer) => new Uint8Array(buffer)),
+      () => [null, null],
+    );
+    if (!leftBytes || !rightBytes) return false;
+    for (let index = 0; index < leftBytes.length; index++) {
+      if (leftBytes[index] !== rightBytes[index]) return false;
+    }
+  }
+  return true;
 }
 
 export async function readComposerImageBytes(file: File): Promise<void> {
@@ -194,7 +187,7 @@ export function classifyComposerAttachmentFile(
   if (isHeicImageFile(file)) {
     return "image";
   }
-  if (inferImageMimeTypeForUnknownFile(file)) {
+  if (composerImageMimeTypeOverride(file)) {
     return "image";
   }
   if (!file.type.toLowerCase().startsWith("image/")) {
@@ -261,7 +254,7 @@ export function fileAttachmentCapabilityBlockReason(
     >;
     readonly environmentId: EnvironmentId;
   },
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string | null {
   if (input.files.length === 0) {
     return null;

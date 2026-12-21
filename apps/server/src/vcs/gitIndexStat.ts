@@ -34,13 +34,30 @@ const EXTENDED_SKIP_WORKTREE = 0x4000;
 // Extensions that let Git trust an entry without checking the file, or that point at another index.
 const UNSAFE_EXTENSIONS = new Set(["link", "FSMN", "sdir", "UNTR"]);
 
-const decoder = new TextDecoder();
+// A leading U+FEFF in an index path is part of the filename.
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 /**
  * Reads a SHA-1 index that T3 wrote itself (versions 2 and 3). Anything else, including
  * conflicts, sparse entries, split indexes and fsmonitor data, returns null so callers use Git.
  */
 export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
+  const scan = scanIndex(bytes, true);
+  return scan === null || scan.flagged ? null : { bytes, entries: scan.entries };
+}
+
+/**
+ * Whether a SHA-1 v2/v3 index has an assume-unchanged or skip-worktree entry, read without
+ * `git ls-files -v`. Null for an index `parseIndex` would also refuse, so callers ask Git.
+ */
+export function indexHasFlaggedEntries(bytes: Uint8Array): boolean | null {
+  return scanIndex(bytes, false)?.flagged ?? null;
+}
+
+function scanIndex(
+  bytes: Uint8Array,
+  withPaths: boolean,
+): (ParsedIndex & { readonly flagged: boolean }) | null {
   if (bytes.length < 12 + SHA1_BYTES) return null;
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (decoder.decode(bytes.subarray(0, 4)) !== "DIRC") return null;
@@ -53,21 +70,25 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
 
   const count = view.getUint32(8);
   const entries: Array<{ offset: number; path: string }> = [];
+  let flagged = false;
   let offset = 12;
   for (let index = 0; index < count; index++) {
     if (offset + ENTRY_FIXED_BYTES > bytes.length - SHA1_BYTES) return null;
     const flags = view.getUint16(offset + 60);
-    if (flags & (FLAG_ASSUME_VALID | FLAG_STAGE)) return null;
+    if (flags & FLAG_STAGE) return null;
+    if (flags & FLAG_ASSUME_VALID) flagged = true;
     let nameStart = offset + ENTRY_FIXED_BYTES;
     if (flags & FLAG_EXTENDED) {
-      if (version < 3 || view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) return null;
+      if (version < 3 || nameStart + 2 > bytes.length - SHA1_BYTES) return null;
+      if (view.getUint16(nameStart) & EXTENDED_SKIP_WORKTREE) flagged = true;
       nameStart += 2;
     }
     const nameLength = flags & FLAG_NAME_LENGTH;
     const nameEnd =
       nameLength < FLAG_NAME_LENGTH ? nameStart + nameLength : bytes.indexOf(0, nameStart);
-    if (nameEnd < 0 || bytes[nameEnd] !== 0) return null;
-    entries.push({ offset, path: decoder.decode(bytes.subarray(nameStart, nameEnd)) });
+    if (nameEnd < 0 || nameEnd >= bytes.length - SHA1_BYTES || bytes[nameEnd] !== 0) return null;
+    if (withPaths)
+      entries.push({ offset, path: decoder.decode(bytes.subarray(nameStart, nameEnd)) });
     // Entries are NUL-padded to a multiple of eight bytes, with at least one NUL.
     offset += (nameEnd - offset + 8) & ~7;
   }
@@ -78,7 +99,7 @@ export function parseIndex(bytes: Uint8Array): ParsedIndex | null {
     if (UNSAFE_EXTENSIONS.has(decoder.decode(bytes.subarray(offset, offset + 4)))) return null;
     offset += 8 + view.getUint32(offset + 4);
   }
-  return offset === bytes.length - SHA1_BYTES ? { bytes, entries } : null;
+  return offset === bytes.length - SHA1_BYTES ? { bytes, entries, flagged } : null;
 }
 
 function kindForMode(mode: number): IndexEntryStat["kind"] {

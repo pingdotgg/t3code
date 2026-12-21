@@ -1,8 +1,8 @@
 import * as Dialog from "../components/ui/Dialog";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
-import { msg } from "gt-react-native";
+import { useMessages, msg } from "gt-react-native";
 import { useRef } from "react";
-import { m } from "../i18n/messages";
+
 import { PROVIDER_SEND_TURN_MAX_ATTACHMENTS, type ServerConfig } from "@t3tools/contracts";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
 import { nextPastedTextFileName } from "@t3tools/client-runtime/text-paste";
@@ -26,6 +26,7 @@ import {
   type ComposerDraftInsertion,
 } from "./use-composer-drafts";
 import { startComposerDraftOperation } from "./composerDraftOperations";
+import { loadResizeImageAttachments } from "./preferences";
 import type { AttachPreviewFile } from "../lib/mediaActionsSource";
 
 export function useComposerAttachmentActions(props: {
@@ -35,6 +36,7 @@ export function useComposerAttachmentActions(props: {
   /** A queued message being edited keeps its attachments outside the draft. */
   readonly existingAttachmentNames?: ReadonlyArray<string>;
 }) {
+  const m = useMessages();
   const reservedNames = useRef(new Map<string, Set<string>>());
   const capabilities = props.serverConfig?.environment.capabilities;
   const append = async (
@@ -84,6 +86,7 @@ export function useComposerAttachmentActions(props: {
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         source,
         maxVideoBytes: capabilities?.fileAttachments?.maxUploadBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach photo or video")),
@@ -108,6 +111,7 @@ export function useComposerAttachmentActions(props: {
       const result = await pickComposerFiles({
         existingCount: countComposerDraftAttachmentsAfterSelection(key, insertion),
         maxBytes,
+        resizeImages: await loadResizeImageAttachments(),
       });
       report(
         m(msg("Could not attach file")),
@@ -122,7 +126,10 @@ export function useComposerAttachmentActions(props: {
     const insertion = captureComposerDraftInsertion(key);
     return withDraftOperation(key, async (signal) => {
       try {
-        const result = await convertPastedImagesToAttachments({ uris });
+        const result = await convertPastedImagesToAttachments({
+          uris,
+          resizeImages: await loadResizeImageAttachments(),
+        });
         const rejected = await append(key, signal, result.attachments, insertion);
         report(m(msg("Could not paste images")), result.error, rejected);
         if (signal.aborted) return false;
@@ -171,6 +178,7 @@ export function useComposerAttachmentActions(props: {
       const result = await convertPastedImagesToAttachments({
         uris: [file.uri],
         previewNames: [file.name],
+        resizeImages: await loadResizeImageAttachments(),
       }).finally(file.dispose);
       const rejected = await append(key, signal, result.attachments, insertion);
       if (!signal.aborted)
@@ -179,9 +187,9 @@ export function useComposerAttachmentActions(props: {
   };
   const onNativePasteText = async (paste: ComposerTextPaste) => {
     const key = props.draftKey;
-    if (!key || props.locked) return;
+    if (!key || props.locked) return false;
     const maxBytes = capabilities?.fileAttachments?.maxUploadBytes;
-    if (maxBytes === undefined) return;
+    if (maxBytes === undefined) return false;
     // Names still being written are reserved until the draft holds them (or drops them).
     const names = reservedNames.current.get(key) ?? new Set<string>();
     reservedNames.current.set(key, names);
@@ -191,7 +199,7 @@ export function useComposerAttachmentActions(props: {
       ...getComposerDraftSnapshot(key).attachments.map((attachment) => attachment.name),
     ]);
     names.add(name);
-    await withDraftOperation(key, async (signal) => {
+    return withDraftOperation(key, async (signal) => {
       try {
         const attachment = await createPastedTextComposerAttachment({
           text: paste.text,
@@ -204,11 +212,14 @@ export function useComposerAttachmentActions(props: {
         });
         if (rejected) await removePersistedComposerAttachmentFile(attachment.fileUri);
         report(m(msg("Could not attach pasted text")), null, rejected);
+        if (signal.aborted) return false;
+        return rejected === 0;
       } catch (error) {
         Dialog.alert(
           m(msg("Could not attach pasted text")),
           errorDisplayMessage(error, m) ?? m(msg("Try again.")),
         );
+        return false;
       }
     }).finally(() => names.delete(name));
   };
