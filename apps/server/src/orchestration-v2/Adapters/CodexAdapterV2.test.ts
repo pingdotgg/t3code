@@ -16299,6 +16299,61 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       ),
     );
 
+    it.effect("shows the current goal without replacing it on /goal edit with extra text", () =>
+      Effect.gen(function* () {
+        const requests: string[] = [];
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({
+            scenario: "goal-edit-with-text",
+            entries: [
+              ...sessionStart,
+              ...request(
+                3,
+                "thread/goal/get",
+                { threadId: nativeThreadId },
+                { goal: codexGoal("active", 42) },
+              ),
+            ],
+          }),
+          () => Effect.void,
+          (method) =>
+            Effect.sync(() => {
+              requests.push(method);
+            }),
+        );
+        yield* harness.runtime.startTurn(
+          yield* goalTurnInput(harness, "/goal edit Add a regression test"),
+        );
+
+        assert.deepEqual(
+          requests.filter((method) => method.startsWith("thread/goal/") || method === "turn/start"),
+          ["thread/goal/get"],
+        );
+        const events = yield* harness.runtime.events.pipe(
+          Stream.takeUntil((event) => event.type === "turn.terminal"),
+          Stream.runCollect,
+        );
+        const terminal = events.find((event) => event.type === "turn.terminal");
+        assert.equal(terminal?.type === "turn.terminal" && terminal.status, "completed");
+        const updated = events.findLast((event) => event.type === "provider_thread.updated");
+        assert.equal(
+          updated?.type === "provider_thread.updated" && updated.providerThread.goal?.objective,
+          objective,
+        );
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            ServerSettings.layerTest().pipe(Layer.orDie),
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+    );
+
     it.effect("reactivates a blocked goal on /goal resume", () =>
       Effect.gen(function* () {
         const requests: Array<[string, unknown]> = [];
