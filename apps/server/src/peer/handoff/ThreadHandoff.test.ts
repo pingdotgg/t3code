@@ -1555,6 +1555,8 @@ it.live(
           threadId,
           (projection) => projection.thread.handoff === undefined,
         );
+        // The agent that asked is told the move was called off, in a turn of its own.
+        yield* releaseTurn;
         yield* idle(a.orchestrator, threadId);
         expect(yield* handoffState).toBe(null);
 
@@ -1583,6 +1585,7 @@ it.live(
               (run) => run.userMessageId === "message:queued" && run.status === "running",
             ),
         );
+        yield* releaseTurn;
         yield* releaseTurn;
         yield* idle(a.orchestrator, threadId);
 

@@ -2939,11 +2939,27 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       };
       let projection = yield* readCommandProjection(threadId, recentRuns);
+      const move = projection.thread.handoff;
+      const acceptedAt =
+        move?.state === "pending" && move.acceptedAt !== undefined
+          ? Option.getOrUndefined(DateTime.make(move.acceptedAt))
+          : undefined;
+      const next =
+        options?.queuedRunId === undefined
+          ? nextQueuedRun(projection)
+          : projection.runs.find((run) => run.id === options.queuedRunId);
       if (
         projection.thread.archivedAt !== null ||
         projection.thread.deletedAt !== null ||
-        // A thread waiting to move, moving or moved starts nothing more here.
-        (projection.thread.handoff !== undefined && projection.thread.handoff.state !== "failed") ||
+        // A thread waiting to move, moving or moved starts nothing more here, except a
+        // turn queued before the user accepted the move: the move waits for it.
+        (move !== undefined &&
+          move.state !== "failed" &&
+          !(
+            acceptedAt !== undefined &&
+            next !== undefined &&
+            DateTime.isLessThan(next.requestedAt, acceptedAt)
+          )) ||
         projection.runs.some(isActiveRun)
       ) {
         return;

@@ -134,6 +134,9 @@ const STILL_FENCED =
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
 
+const CALLED_OFF_BY_MESSAGE =
+  "A message arrived after the move was accepted, so it was called off.";
+
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
@@ -1494,13 +1497,25 @@ const make = Effect.gen(function* () {
             ? undefined
             : Option.getOrUndefined(DateTime.make(handoff.acceptedAt))) ??
           records.runs.at(-1)?.requestedAt;
-        const writtenSince = records.messages.some(
-          (message) => asked !== undefined && DateTime.isGreaterThan(message.createdAt, asked),
-        );
-        if (writtenSince || records.runs.some((run) => run.status === "queued")) {
-          yield* setHandoff(threadId, "pending", null, "cancel-by-user", handoff.handoffId);
+        const since = (at: DateTime.Utc) =>
+          asked !== undefined && DateTime.isGreaterThan(at, asked);
+        const queued = records.runs.filter((run) => run.status === "queued");
+        if (
+          records.messages.some((message) => since(message.createdAt)) ||
+          queued.some((run) => since(run.requestedAt))
+        ) {
+          // Fail first so the card and the agent that asked learn why, then clear it as before.
+          const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
+          yield* failMove(threadId, "pending", {
+            ...failed,
+            state: "failed",
+            lastError: CALLED_OFF_BY_MESSAGE,
+          });
+          yield* setHandoff(threadId, "failed", null, "cancel-by-user", handoff.handoffId);
           return;
         }
+        // Queued before the user accepted: the move waits for that turn too.
+        if (queued.length > 0) return;
         if (yield* subagentsStillWork(threadId)) {
           const { acceptedAt: _a, projectId: _p, continuationPrompt: _c, ...failed } = handoff;
           yield* failMove(threadId, "pending", {
