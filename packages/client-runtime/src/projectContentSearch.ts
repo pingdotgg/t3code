@@ -34,10 +34,6 @@ export function groupContentMatches<A extends { readonly path: string }>(
   }));
 }
 
-/** How many distinct files the matches fall in. */
-export const contentSearchFileCount = (matches: ReadonlyArray<{ readonly path: string }>) =>
-  new Set(matches.map((match) => match.path)).size;
-
 /**
  * A matched line split into runs at token and match boundaries, each run marked matched or not
  * and carrying the syntax token it came from. Ranges are clamped to the line and merged.

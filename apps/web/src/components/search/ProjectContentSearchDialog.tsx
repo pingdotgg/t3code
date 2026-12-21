@@ -13,7 +13,6 @@ import { cn } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { useProjectContentSearch } from "~/state/queries";
 import {
-  contentSearchFileCount,
   contentSearchListLayout,
   groupContentMatches,
   type ContentSearchRowRange,
@@ -89,10 +88,6 @@ function EmptyContentSearchDialog() {
   );
 }
 
-const scrollSelectedRowIntoView = (row: HTMLElement | null) => {
-  row?.scrollIntoView({ block: "nearest" });
-};
-
 /** The list's scroll position and size in spacing units, read from the rendered list. */
 function measureList(list: HTMLElement) {
   const viewport = list.closest<HTMLElement>('[data-slot="scroll-area-viewport"]');
@@ -112,7 +107,7 @@ const ContentSearchRow = memo(function ContentSearchRow(props: {
   readonly match: ProjectContentMatch;
   readonly resultIndex: number;
   readonly selected: boolean;
-  readonly scrollIntoView: boolean;
+  readonly onSelectedAttach: (row: HTMLElement | null) => void;
   readonly disabled: boolean;
   readonly lineNumberWidth: string;
   readonly theme: "light" | "dark";
@@ -123,7 +118,7 @@ const ContentSearchRow = memo(function ContentSearchRow(props: {
   return (
     <button
       type="button"
-      ref={props.selected && props.scrollIntoView ? scrollSelectedRowIntoView : undefined}
+      ref={props.selected ? props.onSelectedAttach : undefined}
       className={cn(
         "flex h-7 w-full min-w-0 scroll-mt-2 items-center gap-3 px-3 text-left font-mono text-xs hover:bg-accent/60 disabled:pointer-events-none",
         props.selected &&
@@ -192,7 +187,8 @@ function OpenContentSearchDialog(props: {
   const [wholeWord, setWholeWord] = useState(false);
   const [useRegex, setUseRegex] = useState(false);
   const [selectedIndex, setSelectedIndex] = useState(0);
-  const [scrollSelectionIntoView, setScrollSelectionIntoView] = useState(true);
+  // A keyboard step scrolls its row into view once; later remounts while scrolling stay put.
+  const scrollPendingRef = useRef(false);
 
   const search = useProjectContentSearch(
     {
@@ -212,7 +208,6 @@ function OpenContentSearchDialog(props: {
   if (results.matches !== matches) {
     setResults(layoutResults(matches, results.id + 1));
     setSelectedIndex(0);
-    setScrollSelectionIntoView(true);
     setRange(EMPTY_RANGE);
   }
   const { groups, layout, lineNumberWidth } = results;
@@ -244,7 +239,8 @@ function OpenContentSearchDialog(props: {
   });
 
   const selectFromKeyboard = (resultIndex: number) => {
-    setScrollSelectionIntoView(true);
+    // An unchanged selection attaches no row, so it would leave the request pending.
+    scrollPendingRef.current = resultIndex !== selectedIndex;
     setSelectedIndex(resultIndex);
     // Mount the rows where the selected row will scroll to, so it lands in one commit.
     const measured = listRef.current ? measureList(listRef.current) : null;
@@ -266,10 +262,15 @@ function OpenContentSearchDialog(props: {
     useRightPanelStore.getState().openFile(target.threadRef, match.path, match.lineNumber);
   });
   const hoverMatch = useStableCallback((resultIndex: number) => {
-    setScrollSelectionIntoView(false);
+    scrollPendingRef.current = false;
     setSelectedIndex(resultIndex);
   });
-  const fileCount = contentSearchFileCount(matches);
+  const scrollSelectedRow = useStableCallback((row: HTMLElement | null) => {
+    if (!row || !scrollPendingRef.current) return;
+    scrollPendingRef.current = false;
+    row.scrollIntoView({ block: "nearest" });
+  });
+  const fileCount = groups.length;
   const renderedGroups = groupsInRange(layout, range);
   const showSearchStatus =
     search.canReadFiles &&
@@ -410,7 +411,7 @@ function OpenContentSearchDialog(props: {
                       match={match}
                       resultIndex={resultIndex}
                       selected={resultIndex === selectedIndex}
-                      scrollIntoView={scrollSelectionIntoView}
+                      onSelectedAttach={scrollSelectedRow}
                       disabled={!canOpenMatches}
                       lineNumberWidth={lineNumberWidth}
                       theme={renderedAppearance}

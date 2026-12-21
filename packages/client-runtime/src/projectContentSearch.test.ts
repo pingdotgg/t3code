@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import {
-  contentSearchFileCount,
-  contentSearchListLayout,
-  groupContentMatches,
-} from "./projectContentSearch.ts";
+import { contentSearchListLayout, groupContentMatches } from "./projectContentSearch.ts";
 
 describe("contentSearchListLayout", () => {
   it("places interleaved results by file and windows them by scroll position", () => {
@@ -44,6 +40,5 @@ describe("groupContentMatches", () => {
       ["a.ts", "src", [0, 2]],
       ["README.md", "", [1]],
     ]);
-    expect(contentSearchFileCount([{ path: "a" }, { path: "b" }, { path: "a" }])).toBe(2);
   });
 });

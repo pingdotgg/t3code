@@ -123,16 +123,6 @@ async function renderCappedResults() {
   };
 }
 
-it("mounts only the rows near the viewport when wrapping to the last match", async () => {
-  await using results = await renderCappedResults();
-  await userEvent.keyboard("{ArrowUp}");
-  await expect.element(page.getByText("value499", { exact: false })).toBeInViewport();
-  expect(
-    results.resultRows().length,
-    "result rows mounted after wrapping to the last match",
-  ).toBeLessThan(40);
-});
-
 it("walks, scrolls and opens every match of a capped result list", async () => {
   using openFile = vi.spyOn(useRightPanelStore.getState(), "openFile").mockImplementation(() => {});
   await using results = await renderCappedResults();
@@ -141,6 +131,10 @@ it("walks, scrolls and opens every match of a capped result list", async () => {
   await userEvent.keyboard("{ArrowUp}");
   const last = page.getByRole("button", { name: /value499\b/ });
   await expect.element(last).toBeInViewport();
+  expect(
+    results.resultRows().length,
+    "result rows mounted after wrapping to the last match",
+  ).toBeLessThan(40);
   await expect.element(last).toHaveClass(/bg-accent/);
   await userEvent.keyboard("{ArrowUp}{ArrowUp}{Enter}");
   expect(openFile).toHaveBeenLastCalledWith(threadRef, "src/file38.ts", 31);
