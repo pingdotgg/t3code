@@ -32,7 +32,7 @@ import {
   type SpeakMath,
 } from "@t3tools/shared/read-aloud";
 import { prepareReadAloudEmoji } from "./readAloudEmoji.ts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 const WARM_INTERVAL_MS = 4 * 60_000;
 
@@ -240,8 +240,12 @@ export function createTimedWords(input: {
     secondsAt: (at: number) => {
       // An estimate can land words early or late, so seeking to one skips or repeats speech.
       if (estimated) return undefined;
-      const index = words.findIndex((word) => word.end > at);
-      return index === -1 ? undefined : words[index]!.startSeconds;
+      const word = words.find((entry) => entry.end > at);
+      // Timings group only at spaces, so one can span sentences that no space separates; its start
+      // is an earlier sentence's.
+      return word && word.start >= spokenWordAt(input.text, at).start
+        ? word.startSeconds
+        : undefined;
     },
     stop: () => {
       loading.abort();
@@ -337,9 +341,18 @@ export function createEnvironmentReadAloud(options: {
 }
 
 /** Where in the speech the word at or after markdown offset `from` starts. */
-function spokenWordStart(speech: ReadAloudSpeech, from: number) {
+function spokenWordStart(speech: ReadAloudSpeech, from: number, resumeAt?: number) {
+  // A hard chunk split can fall inside a word. Looking it up in the whole reply would
+  // replay the previous chunk. Reuse the boundary if it still maps to the same source.
+  if (resumeAt !== undefined && speech.sources[resumeAt] === from) return resumeAt;
   const at = speech.sources.findIndex((source) => source >= from);
   return at === -1 ? undefined : spokenWordAt(speech.text, at).start;
+}
+
+/** What a reply's host does that changes how the reply shows, and so how it is read. */
+export interface ReadAloudHost {
+  /** The host's `windowsDrivePaths` capability; on `false` a `C:\x` in prose is read as written. */
+  readonly windowsDrivePaths?: boolean | undefined;
 }
 
 /** Whether a reading is idle, making speech, playing, paused, or failed, and for which message. */
@@ -368,7 +381,7 @@ export function createReadAloudController(
     signal: AbortSignal,
     from?: number,
   ) => Promise<SpeechPlayback>,
-  resolve: M = mFallback,
+  getMessages: () => Promise<M> = async () => mSource,
   /** Words for the reply's formulas when replies render them, so they are not read as TeX. */
   prepareMath: (markdown: string) => SpeakMath | undefined | Promise<SpeakMath | undefined> = () =>
     undefined,
@@ -465,7 +478,7 @@ export function createReadAloudController(
    * Reads `markdown` aloud from the top, or from the first block that ends after markdown offset
    * `from`, such as the paragraph a user picks.
    * Speech is made only from that block on, so a jump does not wait for what comes before it.
-   * With `keepPaused`, a reading paused when the new speech is ready stays paused.
+   * On a speed change, `resumeAt` keeps the spoken offset and preserves the current pause state.
    */
   const start = async (
     id: string,
@@ -473,7 +486,8 @@ export function createReadAloudController(
     settings: ReadAloudSettings,
     from?: number,
     fromWord = false,
-    keepPaused = false,
+    resumeAt?: number,
+    host: ReadAloudHost = {},
   ) => {
     const request = ++requests;
     // Only replies with formulas or emoji wait for their words, so others start in the same turn.
@@ -482,6 +496,7 @@ export function createReadAloudController(
     const words: ReadAloudWords = {
       math: pendingMath instanceof Promise ? await pendingMath.catch(() => undefined) : pendingMath,
       emoji: pendingEmoji && (await pendingEmoji.catch(() => undefined)),
+      windowsDrivePaths: host.windowsDrivePaths,
     };
     if (request !== requests) return;
     const speech = readAloudSpeech(markdown, settings.skipCodeBlocks, words);
@@ -489,12 +504,12 @@ export function createReadAloudController(
       from === undefined
         ? 0
         : fromWord
-          ? spokenWordStart(speech, from)
+          ? spokenWordStart(speech, from, resumeAt)
           : readAloudBlockFrom(speech, from)?.spokenStart;
     // Nothing is read after `from`, such as in a skipped closing code block: keep reading.
     if (offset === undefined) return;
     // Read after the wait, so a pause or resume made meanwhile is kept.
-    const startPaused = keepPaused && paused;
+    const startPaused = resumeAt !== undefined && paused;
     release();
     if (settings.provider === "off") return;
     reading = { id, markdown, settings, words };
@@ -566,13 +581,13 @@ export function createReadAloudController(
       if (active === owner) release();
     } catch (error) {
       if (active !== owner) return;
+      const message =
+        error instanceof Error
+          ? error.message
+          : (await getMessages())(msg("Could not read this response."));
+      if (active !== owner) return;
       release();
-      publish({
-        id,
-        status: "error",
-        error:
-          error instanceof Error ? error.message : resolve(msg("Could not read this response.")),
-      });
+      publish({ id, status: "error", error: message });
     }
   };
   const isReading = (id: string) =>
@@ -627,6 +642,8 @@ export function createReadAloudController(
           else publish({ ...state, status: "playing" });
         }
       } catch {
+        if (active !== owner) return;
+        const resolve = await getMessages();
         if (active === owner) {
           release();
           publish({ id, status: "error", error: resolve(msg("Could not resume speech.")) });
@@ -635,11 +652,11 @@ export function createReadAloudController(
     },
     start,
     /** What message `id`'s read-aloud button does; see `readAloudButtonAction`. */
-    async toggle(id: string, markdown: string, settings: ReadAloudSettings) {
+    async toggle(id: string, markdown: string, settings: ReadAloudSettings, host?: ReadAloudHost) {
       const action = readAloudButtonAction(state, id);
       if (action === "stop" || action === "cancel") stop();
       else if (action === "resume") await controller.resume();
-      else await start(id, markdown, settings);
+      else await start(id, markdown, settings, undefined, false, undefined, host);
     },
     /** Whether message `id` is being read, paused, or made into speech. */
     isReading,
@@ -648,7 +665,9 @@ export function createReadAloudController(
      * settings; null when it is not being read.
      */
     jump(id: string, from: number) {
-      return reading && isReading(id) ? start(id, reading.markdown, reading.settings, from) : null;
+      return reading && isReading(id)
+        ? start(id, reading.markdown, reading.settings, from, false, undefined, reading.words)
+        : null;
     },
     /**
      * While message `id` is being read, moves to the word at markdown offset `from`: within the
@@ -666,7 +685,7 @@ export function createReadAloudController(
       if (at === undefined) return null;
       if (at >= chunkFrom && at < chunkEnd && playback?.seek?.(at - chunkStart))
         return Promise.resolve();
-      return start(id, reading.markdown, reading.settings, from, true);
+      return start(id, reading.markdown, reading.settings, from, true, undefined, reading.words);
     },
     /** Reads on at `speed`; players that cannot change rate read again from the current word. */
     setSpeed(speed: number) {
@@ -685,7 +704,15 @@ export function createReadAloudController(
       const from = speech.sources.slice(spokenAt).find((source) => source >= 0);
       return from === undefined
         ? null
-        : start(current.id, current.markdown, reading.settings, from, true, true);
+        : start(
+            current.id,
+            current.markdown,
+            reading.settings,
+            from,
+            true,
+            spokenAt,
+            current.words,
+          );
     },
     /** How loud the reply being read is, from 0 to 1, while it plays. */
     subscribeLevel(listener: (level: number) => void) {

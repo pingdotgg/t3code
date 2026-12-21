@@ -107,6 +107,19 @@ describe("parseGrepOutput", () => {
     expect(parseGrepOutput(`${log}:7:failed\n`, log, searchedFile)).toEqual([
       { fileName: log, line: 7, preview: "failed" },
     ]);
+    const grouped = `${log}\n2:12:34:56 failed\n3:12:35:00 failed again\n`;
+    expect(parseGrepOutput(grouped, log)).toBeUndefined();
+    expect(parseGrepOutput(grouped, log, searchedFile)).toEqual([
+      { fileName: log, line: 2, preview: "12:34:56 failed" },
+      { fileName: log, line: 3, preview: "12:35:00 failed again" },
+    ]);
+    const prefixed = "File: notes.md";
+    expect(parseGrepOutput(`${prefixed}:4:needle`, prefixed, searchedFile)).toEqual([
+      { fileName: prefixed, line: 4, preview: "needle" },
+    ]);
+    expect(parseGrepOutput(`${prefixed}\n4:needle`, prefixed, searchedFile)).toEqual([
+      { fileName: prefixed, line: 4, preview: "needle" },
+    ]);
   });
 
   it("reads Gemini's File and L-numbered form", () => {

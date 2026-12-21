@@ -5,10 +5,10 @@ import {
   type ServerProviderUsageWindow,
 } from "@t3tools/contracts";
 import {
-  AcpProviderCapabilitiesV2,
-  type AcpAdapterV2ExtensionContext,
-  type AcpAdapterV2Flavor,
-  type AcpAdapterV2SubagentUpdate,
+  AcpProviderCapabilities,
+  type AcpAdapterExtensionContext,
+  type AcpAdapterFlavor,
+  type AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import type { AcpToolCallState } from "@t3tools/provider-acp/server/runtimeModel";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
@@ -61,9 +61,9 @@ export const jcodeOffers = (
 // session/close), providerCanRollbackConversation (jcode cannot truncate a session over ACP),
 // and canForkFromTurn (session/fork copies the whole session, and T3 always forks from a turn).
 const jcodeAcpCapabilities = {
-  ...AcpProviderCapabilitiesV2,
+  ...AcpProviderCapabilities,
   turns: {
-    ...AcpProviderCapabilitiesV2.turns,
+    ...AcpProviderCapabilities.turns,
     // Withdrawn per session when jcode does not list `steer`.
     supportsActiveSteering: true,
     activeSteeringAcceptsAttachments: true,
@@ -71,11 +71,11 @@ const jcodeAcpCapabilities = {
   },
   // `t3_background_wait` marks tasks jcode reports through `_jcode/background_task`.
   tools: {
-    ...AcpProviderCapabilitiesV2.tools,
+    ...AcpProviderCapabilities.tools,
     supportsBackgroundWait: true,
   },
   subagents: {
-    ...AcpProviderCapabilitiesV2.subagents,
+    ...AcpProviderCapabilities.subagents,
     supportsSubagents: true,
     exposesSubagentThreadIds: true,
     emitsSubagentLifecycle: true,
@@ -118,7 +118,7 @@ const decodeSteerResult = Schema.decodeUnknownOption(
 );
 
 /** jcode queues a steer and delivers it at the next safe point, reported by `_jcode/steer_update`. */
-export const jcodeSteering: NonNullable<AcpAdapterV2Flavor["steering"]> = {
+export const jcodeSteering: NonNullable<AcpAdapterFlavor["steering"]> = {
   supported: (initializeResult) => jcodeOffers(initializeResult, "steer"),
   send: (runtime, sessionId, text, images) =>
     runtime
@@ -172,8 +172,8 @@ const JcodeSubagent = Schema.Struct({
 
 function jcodeSubagentUpdate(
   notice: typeof JcodeSubagent.Type,
-  previous?: AcpAdapterV2SubagentUpdate,
-): AcpAdapterV2SubagentUpdate {
+  previous?: AcpAdapterSubagentUpdate,
+): AcpAdapterSubagentUpdate {
   const title = notice.title ?? previous?.title ?? notice.toolName ?? null;
   const detail = notice.progress?.trim();
   const todos = notice.todoProgress
@@ -397,12 +397,12 @@ export function makeJcodeAcpFlavor(options: {
 }) {
   // Keyed by the tool call that runs the subagent, so its tool row shows as the subagent.
   // shortcut: entries live as long as the adapter, fine for the few subagent calls a thread makes.
-  const toolSubagents = new Map<string, AcpAdapterV2SubagentUpdate>();
+  const toolSubagents = new Map<string, AcpAdapterSubagentUpdate>();
   const backfilledChildren = new Set<string>();
 
   // A worker's transcript, replayed under its session once it waits or ends. jcode replays the
   // whole transcript on each load, so one load per worker keeps the child thread from doubling.
-  const backfillTranscript = (context: AcpAdapterV2ExtensionContext, childSessionId: string) =>
+  const backfillTranscript = (context: AcpAdapterExtensionContext, childSessionId: string) =>
     context.runtime
       .request("session/load", { sessionId: childSessionId, cwd: context.cwd, mcpServers: [] })
       .pipe(
@@ -412,7 +412,7 @@ export function makeJcodeAcpFlavor(options: {
         Effect.asVoid,
       );
 
-  const registerExtensions = (context: AcpAdapterV2ExtensionContext) =>
+  const registerExtensions = (context: AcpAdapterExtensionContext) =>
     Effect.all(
       [
         context.runtime.handleExtNotification("_jcode/steer_update", JcodeSteerUpdate, (update) =>
@@ -498,10 +498,9 @@ export function makeJcodeAcpFlavor(options: {
     // cachedRead + cachedWrite, so inputTokens leaves the cache out (jcode src/cli/acp/turn_state.rs).
     // Older jcode passes OpenAI-family input through with the cache already in it, so only
     // builds that announce the uncached_prompt_usage marker get the cache added back.
-    reportsPerTurnPromptUsage: true,
     promptUsageInputExcludesCache: (initializeResult: AcpSchema.InitializeResponse) =>
       jcodeOffers(initializeResult, "uncached_prompt_usage"),
     registerExtensions,
     extractSubagentUpdate,
-  } satisfies Partial<AcpAdapterV2Flavor>;
+  } satisfies Partial<AcpAdapterFlavor>;
 }

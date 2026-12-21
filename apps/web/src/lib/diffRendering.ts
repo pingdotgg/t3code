@@ -8,10 +8,10 @@ import {
 } from "@pierre/diffs";
 import type { FileDiffMetadata } from "@pierre/diffs/types";
 import type { ThemeSyntax } from "@t3tools/shared/themePalettes";
-import { msg } from "gt-react";
+import { type M, mSource, msg } from "gt-react";
 import { useSyncExternalStore } from "react";
 
-import { m, type MessageResolver } from "../i18n/messages";
+import type { MessageResolver } from "../i18n/messages";
 import {
   getAppliedThemeSyntax,
   notifyThemeSyntaxListeners,
@@ -151,7 +151,7 @@ interface RenderablePatchOptions {
 }
 
 // Only what `git diff -w` ignores: Unicode spaces and the byte-order mark are real changes.
-const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
+export const GIT_IGNORED_WHITESPACE = /[ \t\r\n]/g;
 
 function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
   let splitDelta = 0;
@@ -173,11 +173,14 @@ function hideWhitespaceChanges(file: FileDiffMetadata): FileDiffMetadata {
       .slice(hunk.additionLineIndex, hunk.additionLineIndex + hunk.additionCount)
       .map((line) => `${line.replace(GIT_IGNORED_WHITESPACE, "")}\n`)
       .join("");
-    const filtered = parseDiffFromFile(
-      { name: file.name, contents: oldContents },
-      { name: file.name, contents: newContents },
-      { context: Infinity },
-    ).hunks[0];
+    const filtered =
+      oldContents === newContents
+        ? undefined
+        : parseDiffFromFile(
+            { name: file.name, contents: oldContents },
+            { name: file.name, contents: newContents },
+            { context: Infinity },
+          ).hunks[0];
     const next = {
       ...hunk,
       additionLines: filtered?.additionLines ?? 0,
@@ -256,13 +259,28 @@ interface CachedRenderablePatch {
 const renderablePatchCache: CachedRenderablePatch[] = [];
 let renderablePatchCacheBytes = 0;
 
+interface FileDiffEntryMeta {
+  readonly fileKey: string;
+  readonly fileVersion: number;
+}
+
+// Templates are indexed by their shared `hunks` array so shallow clones reuse cached hashes without clone-time writes.
+const cachedTemplateByHunks = new WeakMap<FileDiffMetadata["hunks"], FileDiffMetadata>();
+const cachedTemplateMeta = new WeakMap<FileDiffMetadata, FileDiffEntryMeta>();
+const cachedRenamedTemplateMeta = new WeakMap<FileDiffMetadata, Map<string, FileDiffEntryMeta>>();
+
 // Pierre mutates hydrated FileDiffMetadata in place, so hand callers shallow file copies.
 function cloneCachedRenderablePatch(
   result: Extract<RenderablePatch, { kind: "files" }>,
 ): Extract<RenderablePatch, { kind: "files" }> {
+  const source = result.files;
+  const files = new Array<FileDiffMetadata>(source.length);
+  for (let index = 0; index < source.length; index += 1) {
+    files[index] = { ...source[index]! };
+  }
   return {
     kind: "files",
-    files: result.files.map((file) => ({ ...file })),
+    files,
     sourceFiles: result.sourceFiles,
   };
 }
@@ -303,6 +321,9 @@ function storeCachedRenderablePatch(entry: CachedRenderablePatch): boolean {
   }
   renderablePatchCache.unshift(entry);
   renderablePatchCacheBytes += entry.bytes;
+  for (const file of entry.result.files) {
+    cachedTemplateByHunks.set(file.hunks, file);
+  }
   return true;
 }
 
@@ -310,7 +331,7 @@ export function getRenderablePatch(
   patch: string | undefined,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): RenderablePatch | null {
   if (!patch) return null;
 
@@ -374,11 +395,12 @@ export function getRenderablePatchSections(
   }>,
   cacheScope = "diff-panel",
   options: RenderablePatchOptions = {},
+  m: M = mSource,
 ): RenderablePatch | null {
   const files: FileDiffMetadata[] = [];
   const sourceFiles: FileDiffMetadata[] = [];
   for (const section of sections) {
-    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options);
+    const patch = getRenderablePatch(section.diff, `${cacheScope}:${section.key}`, options, m);
     if (patch === null) continue;
     if (patch.kind === "raw") {
       return { ...patch, text: sections.map((entry) => entry.diff).join("\n") };
@@ -447,8 +469,27 @@ function hashOptionalBoolean(hash: number, value: boolean | undefined): number {
   return mixHashWord(mixHashWord(hash, HASH_TAG_BOOLEAN), value ? 1 : 0);
 }
 
+function matchesCachedTemplateCore(
+  fileDiff: FileDiffMetadata,
+  template: FileDiffMetadata,
+): boolean {
+  return (
+    fileDiff.lang === template.lang &&
+    fileDiff.newObjectId === template.newObjectId &&
+    fileDiff.prevObjectId === template.prevObjectId &&
+    fileDiff.mode === template.mode &&
+    fileDiff.prevMode === template.prevMode &&
+    fileDiff.type === template.type &&
+    fileDiff.isPartial === template.isPartial &&
+    fileDiff.splitLineCount === template.splitLineCount &&
+    fileDiff.unifiedLineCount === template.unifiedLineCount &&
+    fileDiff.additionLines === template.additionLines &&
+    fileDiff.deletionLines === template.deletionLines
+  );
+}
+
 // Pierre's whole-patch cache key would repaint every file when one changes.
-export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
+function computeFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
   let hash = FNV_OFFSET_BASIS_32 >>> 0;
 
   hash = hashOptionalString(hash, fileDiff.name);
@@ -502,6 +543,44 @@ export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number 
   return hash;
 }
 
+// Undefined once Pierre has hydrated the clone in place, since its fields no longer match the template.
+function cachedFileMeta(fileDiff: FileDiffMetadata): FileDiffEntryMeta | undefined {
+  const template = cachedTemplateByHunks.get(fileDiff.hunks);
+  if (!template || !matchesCachedTemplateCore(fileDiff, template)) return undefined;
+  if (fileDiff.name === template.name && fileDiff.prevName === template.prevName) {
+    let meta = cachedTemplateMeta.get(template);
+    if (!meta) {
+      meta = {
+        fileKey: buildFileDiffIdentityKey(template),
+        fileVersion: computeFileDiffContentVersion(template),
+      };
+      cachedTemplateMeta.set(template, meta);
+    }
+    return meta;
+  }
+  const nameKey = `${fileDiff.name.length}:${fileDiff.name}:${fileDiff.prevName === undefined ? "u" : `s:${fileDiff.prevName}`}`;
+  let byName = cachedRenamedTemplateMeta.get(template);
+  if (!byName) {
+    byName = new Map();
+    cachedRenamedTemplateMeta.set(template, byName);
+  }
+  let meta = byName.get(nameKey);
+  if (!meta) {
+    meta = {
+      fileKey: buildFileDiffIdentityKey(fileDiff),
+      fileVersion: computeFileDiffContentVersion(fileDiff),
+    };
+    if (byName.size < 16) {
+      byName.set(nameKey, meta);
+    }
+  }
+  return meta;
+}
+
+export function buildFileDiffContentVersion(fileDiff: FileDiffMetadata): number {
+  return cachedFileMeta(fileDiff)?.fileVersion ?? computeFileDiffContentVersion(fileDiff);
+}
+
 const fileEntryCache = new WeakMap<
   FileDiffMetadata,
   { fileDiff: FileDiffMetadata; fileKey: string; fileVersion: number }
@@ -513,11 +592,14 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
   return files.map((fileDiff) => {
     let entry = fileEntryCache.get(fileDiff);
     if (!entry) {
-      entry = {
-        fileDiff,
-        fileKey: buildFileDiffIdentityKey(fileDiff),
-        fileVersion: buildFileDiffContentVersion(fileDiff),
-      };
+      const meta = cachedFileMeta(fileDiff);
+      entry = meta
+        ? { fileDiff, fileKey: meta.fileKey, fileVersion: meta.fileVersion }
+        : {
+            fileDiff,
+            fileKey: buildFileDiffIdentityKey(fileDiff),
+            fileVersion: computeFileDiffContentVersion(fileDiff),
+          };
       fileEntryCache.set(fileDiff, entry);
     }
     const occurrence = occurrences.get(entry.fileKey) ?? 0;
@@ -525,88 +607,3 @@ export function buildFileDiffEntries(files: ReadonlyArray<FileDiffMetadata>) {
     return occurrence === 0 ? entry : { ...entry, fileKey: `${entry.fileKey}\u0000${occurrence}` };
   });
 }
-
-export const DIFF_SURFACE_THEME_UNSAFE_CSS = `
-[data-diffs-header],
-[data-diff],
-[data-file],
-[data-error-wrapper],
-[data-virtualizer-buffer] {
-  --diffs-header-font-family: var(--font-sans) !important;
-  --diffs-font-family: var(--font-mono) !important;
-  --diffs-bg: var(--code-background) !important;
-  --diffs-light-bg: var(--code-background) !important;
-  --diffs-dark-bg: var(--code-background) !important;
-  --diffs-token-light-bg: transparent;
-  --diffs-token-dark-bg: transparent;
-
-  /* Gutter, context, and row tints all derive from the code surface the diff
-     body sits on. Mixing from the canvas leaves the gutter looking unthemed
-     when a palette separates the two. */
-  --diffs-bg-context-override: color-mix(in srgb, var(--code-background) 97%, var(--code-foreground));
-  --diffs-bg-hover-override: color-mix(in srgb, var(--code-background) 94%, var(--code-foreground));
-  --diffs-bg-separator-override: color-mix(
-    in srgb,
-    var(--code-background) 95%,
-    var(--code-foreground)
-  );
-  --diffs-bg-buffer-override: color-mix(in srgb, var(--code-background) 90%, var(--code-foreground));
-
-  --diffs-bg-addition-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
-  );
-  --diffs-bg-addition-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition)),
-    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-addition))
-  );
-  --diffs-bg-addition-hover-override: color-mix(in srgb, var(--code-background) 85%, var(--diff-addition));
-  /* Pierre resolves emphasis on the host, before the diff's overrides can inherit. */
-  /* Light emphasis stays above t3-light's readable syntax luminance floor. */
-  --diffs-bg-addition-emphasis: light-dark(
-    rgb(from var(--diffs-addition-base) r g b / 15%),
-    rgb(from var(--diffs-addition-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
-  );
-
-  --diffs-bg-deletion-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(50% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) calc(70% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
-  );
-  --diffs-bg-deletion-number-override: light-dark(
-    color-mix(in srgb, var(--code-background) calc(35% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion)),
-    color-mix(in srgb, var(--code-background) calc(60% - var(--appearance-contrast-boost, 0%) / 4), var(--diff-deletion))
-  );
-  --diffs-bg-deletion-hover-override: color-mix(
-    in srgb,
-    var(--code-background) 85%,
-    var(--diff-deletion)
-  );
-  --diffs-bg-deletion-emphasis: light-dark(
-    rgb(from var(--diffs-deletion-base) r g b / 15%),
-    rgb(from var(--diffs-deletion-base) r g b / calc(20% + var(--appearance-contrast-boost, 0%) / 4))
-  );
-
-  background-color: var(--diffs-bg) !important;
-  color: var(--code-foreground) !important;
-}
-
-/* The library's change-icon colors are tuned for dark canvases; light mode takes the app's darker tokens. */
-[data-change-icon="new"] {
-  color: var(
-    --diff-added-icon,
-    light-dark(var(--diff-addition-foreground), var(--diffs-addition-base))
-  ) !important;
-}
-[data-change-icon="deleted"] {
-  color: light-dark(var(--diff-deletion-foreground), var(--diffs-deletion-base)) !important;
-}
-/* The page sets --diff-modified-icon to a muted T3 blue, so the common case stays quiet. */
-[data-change-icon="change"],
-[data-change-icon="rename-pure"],
-[data-change-icon="rename-changed"] {
-  color: var(
-    --diff-modified-icon,
-    light-dark(var(--info-foreground), var(--diffs-modified-base))
-  ) !important;
-}
-`;

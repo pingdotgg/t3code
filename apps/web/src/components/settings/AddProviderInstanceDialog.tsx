@@ -1,5 +1,5 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
-import { m as resolveMessage } from "~/i18n/messages";
+
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
@@ -459,7 +459,7 @@ export function AddProviderInstanceDialog({
         title: gt`Could not add provider instance`,
         description:
           error instanceof Error
-            ? (thrownErrorMessage(error, resolveMessage) ?? error.message)
+            ? (thrownErrorMessage(error, m) ?? error.message)
             : gt`The settings update failed.`,
       });
       return;
@@ -638,7 +638,9 @@ export function AddProviderInstanceDialog({
                             ) : null}
                           </SettingsGroup>
                           {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p className="text-2xs text-destructive">{acpSelectionError}</p>
+                            <p role="alert" className="text-2xs text-destructive">
+                              {acpSelectionError}
+                            </p>
                           ) : null}
                         </div>
                       ) : (
@@ -666,7 +668,9 @@ export function AddProviderInstanceDialog({
                             onLocalConfiguration={handleLocalAcpConfiguration}
                           />
                           {isAcpRegistry && hasAttemptedSubmit && acpSelectionError ? (
-                            <p className="mt-2 text-2xs text-destructive">{acpSelectionError}</p>
+                            <p role="alert" className="mt-2 text-2xs text-destructive">
+                              {acpSelectionError}
+                            </p>
                           ) : null}
                         </>
                       )}

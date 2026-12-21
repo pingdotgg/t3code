@@ -1,6 +1,7 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { WindowsPathRegistry, type WindowsPathReader } from "@t3tools/shared/shell";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -110,6 +111,7 @@ function runShellEnvironment(input: {
   readonly env: NodeJS.ProcessEnv;
   readonly platform: NodeJS.Platform;
   readonly userShell?: string;
+  readonly windowsPath?: WindowsPathReader;
   readonly stateDir?: string;
   readonly use?: (
     service: DesktopShellEnvironment.DesktopShellEnvironment["Service"],
@@ -155,7 +157,14 @@ function runShellEnvironment(input: {
   }).pipe(
     Effect.provide(
       DesktopShellEnvironment.layer.pipe(
-        Layer.provide(Layer.mergeAll(layerEnvironment, NodeServices.layer, layerSpawner)),
+        Layer.provide(
+          Layer.mergeAll(
+            layerEnvironment,
+            NodeServices.layer,
+            layerSpawner,
+            Layer.succeed(WindowsPathRegistry, input.windowsPath),
+          ),
+        ),
       ),
     ),
   );
@@ -638,6 +647,7 @@ describe("DesktopShellEnvironment", () => {
             assert.equal(env.PATH, "/usr/bin");
             // The user's shell may still opt out of telemetry, so discovery has not settled.
             assert.isFalse(yield* service.discoveryFinished);
+            assert.isFalse(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             // The Linux probe checks the D-Bus socket on the real filesystem, which the clock does not await.
             const published = yield* service.updates.pipe(
               Stream.filter((snapshot) => snapshot.environment.PATH === "/fish/bin:/usr/bin"),
@@ -647,7 +657,7 @@ describe("DesktopShellEnvironment", () => {
 
             fishReady = true;
             yield* TestClock.adjust("30 seconds");
-            assert.isTrue(Option.isSome(yield* Fiber.join(published)));
+            assert.isTrue(Option.getOrThrow(yield* Fiber.join(published)).discovered);
             assert.equal(env.PATH, "/fish/bin:/usr/bin");
             return true;
           }),
@@ -666,6 +676,7 @@ describe("DesktopShellEnvironment", () => {
         use: (service) =>
           Effect.gen(function* () {
             assert.isTrue(yield* service.awaitDiscovery);
+            assert.isTrue(Option.getOrThrow(yield* Stream.runHead(service.updates)).discovered);
             yield* TestClock.adjust("5 minutes");
             return true;
           }),
@@ -914,6 +925,32 @@ describe("DesktopShellEnvironment", () => {
 
         assert.include(env.PATH, "C:\\mise\\installs\\node\\bin");
       }),
+  );
+
+  it.effect("reads the no-profile Windows PATH from the registry instead of PowerShell", () =>
+    Effect.gen(function* () {
+      const env: NodeJS.ProcessEnv = { Path: "C:\\Windows\\System32" };
+      const withoutProfile: Array<boolean> = [];
+      const prepared = yield* runShellEnvironment({
+        env,
+        platform: "win32",
+        windowsPath: async () => [
+          { value: "C:\\Windows\\System32;C:\\Program Files\\Git\\cmd", expand: false },
+          { value: "C:\\Users\\testuser\\bin", expand: false },
+        ],
+        handler: (command) => {
+          if (command._tag !== "StandardCommand") return "";
+          withoutProfile.push(command.args.includes("-NoProfile"));
+          return envOutput({ PATH: "C:\\Profile\\Node;C:\\Windows\\System32" });
+        },
+      });
+      assert.isTrue(prepared);
+      assert.deepEqual(withoutProfile, [false]);
+      assert.equal(
+        env.PATH,
+        "C:\\Profile\\Node;C:\\Windows\\System32;C:\\Program Files\\Git\\cmd;C:\\Users\\testuser\\bin",
+      );
+    }),
   );
 
   it.effect("applies saved Windows user telemetry opt-outs missing from the launcher", () =>

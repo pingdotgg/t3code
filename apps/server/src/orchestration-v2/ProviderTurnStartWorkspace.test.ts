@@ -7,6 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
@@ -26,7 +27,7 @@ import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import { withTurnStartLease } from "../workspace/workspaceLease.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { layerRealGit } from "./ProviderTurnStartService.testkit.ts";
+import { layerRealGit } from "../../testkit/ProviderTurnStartFixtures.ts";
 import * as RuntimeLayer from "./runtimeLayer.ts";
 
 const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
@@ -47,6 +48,7 @@ const layerRestore = WorktreeRestore.layerThreadWorktreeRestore.pipe(
 );
 
 const layerTest = layerRestore.pipe(
+  Layer.provideMerge(TaskFolderStore.layer),
   Layer.provideMerge(ProjectStore.layer),
   Layer.provideMerge(layerRealGit),
   Layer.provideMerge(ServerSettings.layerTest()),
@@ -206,6 +208,8 @@ it.effect(
           base: "",
         },
         detached: { tip: baseTip, file: null, upstream: null, base: "main" },
+        // An orphan branch has no commit to start from, so the remote default wins.
+        unborn: { tip: baseTip, file: null, upstream: null, base: "main" },
         "detached-no-remote": { tip: projectTip, file: "project.txt", upstream: null, base: "" },
       };
       // Reuse the workflow across turns so recovery cannot select a cached project branch.
@@ -244,7 +248,11 @@ it.effect(
           yield* git(workspaceRoot, ["remote", "rename", "upstream", "origin"]);
           yield* git(workspaceRoot, ["push", "origin", "--delete", "feature/restore"]);
         }
+        if (scenario === "unborn") {
+          yield* git(workspaceRoot, ["switch", "--orphan", "gh-pages"]);
+        }
         if (scenario === "detached-no-remote") {
+          yield* git(workspaceRoot, ["switch", "--detach", "project-current"]);
           yield* git(workspaceRoot, ["remote", "remove", "origin"]);
         }
         yield* fileSystem.remove(worktreePath, { recursive: true });
@@ -291,9 +299,12 @@ it.effect(
 it.effect("leaves a managed non-Git directory with user files intact", () =>
   Effect.gen(function* () {
     const { fs, path, worktreePath, restore, thread } = yield* fixture;
+    const findRemovedWorktree = yield* WorktreeRestore.makeFindRemovedWorktree();
     yield* fs.makeDirectory(path.join(worktreePath, "node_modules"), { recursive: true });
+    assert.deepStrictEqual(yield* findRemovedWorktree(thread), Option.some(worktreePath));
     const notes = path.join(worktreePath, "notes.md");
     yield* fs.writeFileString(notes, "keep me");
+    assert.isTrue(Option.isNone(yield* findRemovedWorktree(thread)));
     yield* restore.restore(thread);
     assert.equal(yield* fs.readFileString(notes), "keep me");
     assert.isFalse(yield* fs.exists(path.join(worktreePath, ".git")));
@@ -376,6 +387,46 @@ it.effect(
         assert.isUndefined(yield* restore.pendingSetup(thread));
       }).pipe(Effect.provide(Layer.fresh(layerRestore)));
     }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("leaves setup pending when a task folder's own folder is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    yield* store.put({
+      root: worktreePath,
+      projectId: thread.projectId,
+      projectRoot: workspaceRoot,
+      anchor: workspaceRoot,
+      projectPath: worktreePath,
+      projectIsWorktree: true,
+      repositories: [],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+    assert.equal((yield* restore.pendingSetup(thread))?.worktreePath, worktreePath);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("leaves setup alone when only a plain task folder's repository is recreated", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, worktreePath, restore, thread } = yield* fixture;
+    const store = yield* TaskFolderStore.TaskFolderStore;
+    const api = path.join(worktreePath, "api");
+    yield* fs.makeDirectory(worktreePath, { recursive: true });
+    yield* store.put({
+      root: worktreePath,
+      projectId: thread.projectId,
+      projectRoot: baseDir,
+      anchor: baseDir,
+      projectPath: worktreePath,
+      projectIsWorktree: false,
+      repositories: [{ repositoryPath: workspaceRoot, worktreePath: api, name: "api" }],
+    });
+    yield* restore.restore(thread);
+    assert.isTrue(yield* fs.exists(path.join(api, ".git")));
+    assert.isUndefined(yield* restore.pendingSetup(thread));
+  }).pipe(Effect.provide(layerTest)),
 );
 
 it.effect.each([

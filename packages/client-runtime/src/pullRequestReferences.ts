@@ -1,4 +1,11 @@
+import { parseUrl } from "@t3tools/shared/url";
+
 import { sourceControlClients, type ReferenceAutolink } from "./sourceControlClients.ts";
+
+export interface ReferenceAutolinker {
+  (text: string): ReadonlyArray<ReferenceAutolink>;
+  readonly candidate?: RegExp | undefined;
+}
 
 /**
  * Finds the references the change request's host links in plain text, resolved against the change
@@ -6,26 +13,60 @@ import { sourceControlClients, type ReferenceAutolink } from "./sourceControlCli
  */
 export function changeRequestReferenceAutolinker(
   changeRequest: { readonly provider: string; readonly url: string } | null | undefined,
-): ((text: string) => ReadonlyArray<ReferenceAutolink>) | null {
+): ReferenceAutolinker | null {
   if (!changeRequest) return null;
   const find = sourceControlClients.get(changeRequest.provider).referenceAutolinks;
   const repositoryUrl = sourceControlClients.parseChangeRequestUrl(changeRequest.url)?.link
     .repositoryUrl;
-  return find === undefined || repositoryUrl === undefined
-    ? null
-    : (text) => find(text, repositoryUrl);
+  if (find === undefined || repositoryUrl === undefined) return null;
+  const autolinks = (text: string) => find(text, repositoryUrl);
+  autolinks.candidate = find.candidate;
+  return autolinks;
+}
+
+/** The web URL of the repository a change request or issue belongs to. */
+function pageRepositoryUrl(page: {
+  readonly provider: string;
+  readonly url: string;
+}): string | null {
+  const link = sourceControlClients.parseChangeRequestUrl(page.url)?.link;
+  if (link) return link.repositoryUrl;
+  const url = parseUrl(page.url);
+  return (
+    url && (sourceControlClients.find(page.provider)?.repositoryUrlFromPage?.(url, true) ?? null)
+  );
 }
 
 /**
- * Forges link uploads root-relative, as GitCafe's `/api/attachments/<id>`. In a change request
- * body that always means the forge's origin, never a path on the machine rendering it.
+ * Forges link uploads root-relative, as GitCafe's `/api/attachments/<id>`. In a change request or
+ * issue body that always means the forge, never a path on the machine rendering it: the repository for
+ * a host that says so, as GitLab's `/uploads/<secret>/<name>`, otherwise its origin.
  */
-export function resolveChangeRequestMediaUrl(url: string, changeRequestUrl: string): string {
+export function resolveChangeRequestMediaUrl(
+  url: string,
+  page: { readonly provider: string; readonly url: string },
+): string {
   if (!/^\/(?![/\\])/u.test(url)) return url;
+  const repositoryUrl = sourceControlClients.find(page.provider)?.isRepositoryRelativePath?.(url)
+    ? pageRepositoryUrl(page)
+    : null;
   try {
-    return new URL(url, changeRequestUrl).href;
+    return repositoryUrl === null
+      ? new URL(url, page.url).href
+      : `${repositoryUrl.replace(/\/+$/u, "")}${url}`;
   } catch {
     return url;
+  }
+}
+
+export function resolveRelativeArtifactLink(href: string, artifactUrl: string | undefined) {
+  if (!artifactUrl || !href || /^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(href)) return null;
+  try {
+    const base = new URL(artifactUrl);
+    const link = new URL(href, base);
+    return link.origin === base.origin ? link.href : null;
+  } catch {
+    return null;
   }
 }
 

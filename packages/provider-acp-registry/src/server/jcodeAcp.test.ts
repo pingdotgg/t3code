@@ -1,7 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import type {
-  AcpAdapterV2ExtensionContext,
-  AcpAdapterV2SubagentUpdate,
+  AcpAdapterExtensionContext,
+  AcpAdapterSubagentUpdate,
 } from "@t3tools/provider-acp/server/adapter";
 import type { ProviderUsageLimitsReport } from "@t3tools/provider-core/server/snapshot";
 import * as Effect from "effect/Effect";
@@ -86,7 +86,7 @@ const registerJcode = () =>
     >();
     const calls = {
       injected: [] as Array<string>,
-      subagents: [] as Array<{ sessionId: string; update: AcpAdapterV2SubagentUpdate }>,
+      subagents: [] as Array<{ sessionId: string; update: AcpAdapterSubagentUpdate }>,
       tasks: [] as Array<unknown>,
       usage: [] as Array<ProviderUsageLimitsReport>,
     };
@@ -116,11 +116,11 @@ const registerJcode = () =>
       cwd: "/work/project",
       reportSteerInjected: (steerId: string) =>
         Effect.sync(() => void calls.injected.push(steerId)),
-      emitSubagent: (notice: { sessionId: string; update: AcpAdapterV2SubagentUpdate }) =>
+      emitSubagent: (notice: { sessionId: string; update: AcpAdapterSubagentUpdate }) =>
         Effect.sync(() => void calls.subagents.push(notice)),
       applyBackgroundTaskMutation: (mutation: unknown) =>
         Effect.sync(() => void calls.tasks.push(mutation)),
-    } as unknown as AcpAdapterV2ExtensionContext;
+    } as unknown as AcpAdapterExtensionContext;
     yield* flavor.registerExtensions(context);
     const notify = (method: string, payload: unknown) => {
       const handler = handlers.get(method);
@@ -162,7 +162,6 @@ describe("jcode ACP extension", () => {
     // Left off: see the jcode flavor for why each one does not match jcode yet.
     assert.isFalse(capabilities.turns.supportsNativeResume);
     assert.isFalse(capabilities.checkpointing.providerCanRollbackConversation);
-    assert.isTrue(flavor.reportsPerTurnPromptUsage);
     const excludesCache = flavor.promptUsageInputExcludesCache;
     assert.isTrue(excludesCache(initializeResult(["usage", "uncached_prompt_usage"])));
     assert.isFalse(excludesCache(initializeResult(["usage"])));
