@@ -233,6 +233,8 @@ describe("Spec: Steering & Completion Races", () => {
         Story.when(Thread.steer(t1, "correction")),
         Story.when(releasePreparedRun),
         Story.turnStarts(t1, /first[\s\S]*correction/),
+        Story.emit(Provider.turnCompleted(t1)),
+        Story.runs(t1, ["completed", "cancelled"]),
       );
     },
   );

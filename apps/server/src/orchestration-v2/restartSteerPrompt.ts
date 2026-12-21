@@ -1,6 +1,7 @@
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2TurnItem,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -16,6 +17,8 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
   function* (input: {
     readonly attempt: OrchestrationV2RunAttempt;
     readonly attempts: ReadonlyArray<OrchestrationV2RunAttempt>;
+    /** The starting run's own turn items. */
+    readonly runTurnItems: ReadonlyArray<OrchestrationV2TurnItem>;
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
@@ -53,7 +56,23 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    const promptMessages = [...carriedSteers, providerMessage];
+    // Steers parked while the workspace was prepared joined the run before any turn started.
+    const foldedSteers =
+      attempt.reason === "steering_restart" || input.manualResume
+        ? []
+        : input.runTurnItems
+            .flatMap((item) =>
+              item.type === "user_message" &&
+              item.runId === attempt.runId &&
+              item.nodeId === attempt.rootNodeId &&
+              item.providerTurnId === null &&
+              item.inputIntent === "promoted_queued_to_steer" &&
+              item.messageId !== providerMessage.id
+                ? [withMessageReferences(item, input.session, false)]
+                : [],
+            )
+            .toSorted((a, b) => a.ordinal - b.ordinal);
+    const promptMessages = [...carriedSteers, providerMessage, ...foldedSteers];
     const promptText = promptMessages
       .map((part, index) => {
         const text = withMessageSenderNote(

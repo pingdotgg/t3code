@@ -14885,6 +14885,137 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return { run, attempt, rootNode, providerThread, preparationItem } as const;
   };
 
+  // Steers parked while the workspace was prepared join the run before its first prompt, so the
+  // provider turn starts with them. Anything that needs its own turn stays parked as before.
+  const foldParkedSteers = Effect.fn("Orchestrator.foldParkedSteers")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.release" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    projection: Pick<
+      OrchestrationV2ThreadProjection,
+      "thread" | "runs" | "attempts" | "nodes" | "messages" | "turnItems"
+    >,
+    state: NonNullable<ReturnType<typeof preparedRunState>>,
+    now: DateTime.Utc,
+  ) {
+    const targetMessage = projection.messages.find(
+      (candidate) => candidate.id === state.run.userMessageId,
+    );
+    if (
+      targetMessage === undefined ||
+      isSlashCommand(targetMessage) ||
+      parseGoalCommand(targetMessage) !== null
+    ) {
+      return;
+    }
+    const parked = projection.runs
+      .filter((queued) => queued.status === "queued" && queued.steerWhenReadyRunId === state.run.id)
+      .toSorted(
+        (left, right) =>
+          (left.queuePosition ?? left.ordinal) - (right.queuePosition ?? right.ordinal),
+      );
+    const emitEvent = emit(events, command);
+    let ordinal = yield* nextTurnItemOrdinal(projection);
+    for (const queuedRun of parked) {
+      const message = projection.messages.find(
+        (candidate) => candidate.id === queuedRun.userMessageId,
+      );
+      const attempt = projection.attempts.find(
+        (candidate) => candidate.id === queuedRun.activeAttemptId,
+      );
+      const rootNode = projection.nodes.find((candidate) => candidate.id === queuedRun.rootNodeId);
+      if (
+        message === undefined ||
+        attempt === undefined ||
+        rootNode === undefined ||
+        message.delegatedCompletion !== undefined ||
+        message.notification !== undefined ||
+        isSlashCommand(message) ||
+        parseGoalCommand(message) !== null ||
+        queuedRun.freshContext === true ||
+        queuedRun.outputSchema !== undefined ||
+        !modelSelectionsEqual(queuedRun.modelSelection, state.run.modelSelection)
+      ) {
+        continue;
+      }
+      const cancelled = { status: "cancelled", completedAt: now } as const;
+      yield* emitEvent({
+        type: "run.updated",
+        threadId: command.threadId,
+        runId: queuedRun.id,
+        nodeId: rootNode.id,
+        providerInstanceId: queuedRun.providerInstanceId,
+        occurredAt: now,
+        payload: { ...queuedRun, ...cancelled, queuePosition: null },
+      });
+      yield* emitEvent({
+        type: "run-attempt.updated",
+        threadId: command.threadId,
+        runId: queuedRun.id,
+        nodeId: rootNode.id,
+        providerInstanceId: queuedRun.providerInstanceId,
+        occurredAt: now,
+        payload: { ...attempt, ...cancelled },
+      });
+      yield* emitEvent({
+        type: "node.updated",
+        threadId: command.threadId,
+        runId: queuedRun.id,
+        nodeId: rootNode.id,
+        providerInstanceId: queuedRun.providerInstanceId,
+        occurredAt: now,
+        payload: { ...rootNode, ...cancelled },
+      });
+      const { followsThreadSelection: _followsThreadSelection, ...steer } = message;
+      const target = {
+        threadId: command.threadId,
+        runId: state.run.id,
+        nodeId: state.rootNode.id,
+        providerInstanceId: state.run.providerInstanceId,
+        occurredAt: now,
+      } as const;
+      yield* emitEvent({
+        ...target,
+        type: "message.updated",
+        payload: { ...steer, runId: state.run.id, nodeId: state.rootNode.id, updatedAt: now },
+      });
+      yield* emitEvent({
+        ...target,
+        type: "turn-item.updated",
+        payload: {
+          createdBy: message.createdBy,
+          creationSource: message.creationSource,
+          ...(message.scheduledTaskId === undefined
+            ? {}
+            : { scheduledTaskId: message.scheduledTaskId }),
+          ...(message.senderThreadId === undefined
+            ? {}
+            : { senderThreadId: message.senderThreadId }),
+          ...(message.linkedSender === undefined ? {} : { linkedSender: message.linkedSender }),
+          id: idAllocator.derive.userTurnItem({ messageId: message.id }),
+          threadId: command.threadId,
+          runId: state.run.id,
+          nodeId: state.rootNode.id,
+          providerThreadId: state.providerThread.id,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: ordinal++,
+          status: "completed",
+          title: null,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "user_message",
+          messageId: message.id,
+          inputIntent: "promoted_queued_to_steer",
+          text: message.text,
+          attachments: message.attachments,
+          ...(message.context ? { context: message.context } : {}),
+        },
+      });
+    }
+  });
+
   const dispatchPreparedRunProgress = Effect.fn("Orchestrator.dispatchPreparedRunProgress")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "prepared-run.progress" }>,
@@ -14931,8 +15062,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       const projection = yield* loadProjectionForCommand(
         command,
-        ["runs", "attempts", "nodes", "providerThreads", "turnItems"],
-        { turnItemTypes: ["command_execution"], turnItemRunId: command.runId },
+        ["runs", "attempts", "nodes", "providerThreads", "turnItems", "messages"],
+        {
+          turnItemTypes: ["command_execution"],
+          turnItemRunId: command.runId,
+          messageRoles: ["user"],
+        },
       );
       const state = preparedRunState(command, projection);
       if (state === null) {
@@ -15002,6 +15137,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         occurredAt: now,
         payload: { ...state.run, status: "starting" },
       });
+      yield* foldParkedSteers(command, events, projection, state, now);
       yield* Ref.update(effects, (existing) => [
         ...existing,
         {

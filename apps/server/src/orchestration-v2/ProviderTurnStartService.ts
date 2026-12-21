@@ -1878,6 +1878,7 @@ export const layer: Layer.Layer<
       const { promptText, promptAttachments, carriedSteerMessageIds } = yield* restartSteerPrompt({
         attempt,
         attempts: projection.attempts,
+        runTurnItems: projection.turnItems,
         providerMessage: promptMessage,
         manualResume,
         session,
