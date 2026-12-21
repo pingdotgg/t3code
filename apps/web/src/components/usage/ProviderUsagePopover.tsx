@@ -1,7 +1,9 @@
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { T, useGT, useMessages } from "gt-react";
+import { usageLimitDisplayPercent } from "@t3tools/shared/usageLimits";
 import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
 import type { SidebarLimitAccount, WindowReading } from "../../hooks/sidebarUsage";
+import { useClientSettings } from "../../hooks/useSettings";
 import { RedactedSensitiveText } from "../settings/RedactedSensitiveText";
 import { PopoverPopup, PopoverTitle } from "../ui/popover";
 import { Button } from "../ui/button";
@@ -21,8 +23,12 @@ function UsageRow({
 }) {
   const gt = useGT();
   const m = useMessages();
+  const showUsed = useClientSettings((settings) => settings.usageLimitsShowUsed);
   const { remaining, window, resetting, pace } = reading;
-  const [ref, mark] = usePaceMark(pace);
+  const displayed = remaining === null ? null : usageLimitDisplayPercent(remaining, showUsed);
+  const [ref, mark] = usePaceMark(
+    pace === null ? null : usageLimitDisplayPercent(pace, showUsed),
+  );
   const countdown = resetting
     ? gt`Awaiting update`
     : window
@@ -32,15 +38,21 @@ function UsageRow({
     <div className="grid gap-1.5 tabular-nums">
       <div className="flex flex-wrap items-baseline gap-x-2">
         <span className="mr-auto font-medium">{label}</span>
-        <span>{remaining === null ? gt`Unavailable` : gt`${{ remaining }}% left`}</span>
+        <span>
+          {displayed === null
+            ? gt`Unavailable`
+            : showUsed
+              ? gt`${{ used: displayed }}% used`
+              : gt`${{ remaining: displayed }}% left`}
+        </span>
         {countdown && <span className="text-muted-foreground">{countdown}</span>}
       </div>
-      {remaining !== null && (
+      {displayed !== null && (
         <div ref={ref} aria-hidden className="relative h-1.5">
           <div className="h-full overflow-hidden rounded-full bg-foreground/10" style={mark?.gap}>
             <div
               className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-200"
-              style={{ width: `${remaining}%`, backgroundColor: color }}
+              style={{ width: `${displayed}%`, backgroundColor: color }}
             />
           </div>
           {mark && (

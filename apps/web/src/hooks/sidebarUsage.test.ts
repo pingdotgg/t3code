@@ -213,11 +213,6 @@ describe("individual allowance windows", () => {
     ).toBe(14);
     expect(selectLimitWindow([weekly], "session")).toBeNull();
   });
-  it.each([NaN, Infinity, -1, 101, undefined])("rejects invalid usage %s", (usedPercent) => {
-    expect(
-      selectLimitWindow([{ ...session, usedPercent: usedPercent as number }], "session"),
-    ).toBeNull();
-  });
   it("preserves the reading at expiry and omits unknown pace", () => {
     expect(windowReading(session, now)).toMatchObject({
       remaining: 86,

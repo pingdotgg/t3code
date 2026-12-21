@@ -443,9 +443,10 @@ export function UsageProviderChart({
     resolution === "hour"
       ? totals
       : downsampleDailyTotals(periods, totals as readonly DailyTotals[], USAGE_MAX_CHART_PERIODS);
-  const shownPeriods = shownTotals.map((entry) =>
-    "hourStart" in entry ? entry.hourStart : entry.day,
-  );
+  const shownPeriods =
+    resolution === "hour" || periods.length <= USAGE_MAX_CHART_PERIODS
+      ? periods
+      : shownTotals.map((entry) => ("hourStart" in entry ? entry.hourStart : entry.day));
   const byPeriod = new Map(
     shownTotals.map((entry) => ["hourStart" in entry ? entry.hourStart : entry.day, entry]),
   );
@@ -460,16 +461,27 @@ export function UsageProviderChart({
   const toY = (value: number) => valueToY(value, scale.max);
   const seriesClassName = (loading: boolean) =>
     cn("transition-opacity", loading && "opacity-40 delay-150");
+  const endDayByPeriod = new Map(
+    shownTotals.flatMap((entry) => {
+      const end = (entry as { endDay?: string }).endDay;
+      return !("hourStart" in entry) && end ? [[entry.day, end] as const] : [];
+    }),
+  );
   const format = (value: number) =>
     metric === "tokens" ? formatTokens(value, locale) : formatUsd(value, locale);
-  const formatPeriod = (period: string) =>
-    resolution === "hour"
-      ? formatHourShort(period, timeZone, hour12, locale)
+  const formatPeriod = (period: string) => {
+    if (resolution === "hour") return formatHourShort(period, timeZone, hour12, locale);
+    const end = endDayByPeriod.get(period);
+    return end
+      ? `${formatDayShort(period, locale)} – ${formatDayShort(end, locale)}`
       : formatDayShort(period, locale);
-  const formatTooltipPeriod = (period: string) =>
-    resolution === "hour" && referenceTime !== undefined
-      ? formatRelativeHourShort(period, referenceTime, timeZone, hour12, m, locale)
-      : formatPeriod(period);
+  };
+  const formatTooltipPeriod = (period: string) => {
+    if (resolution === "hour" && referenceTime !== undefined) {
+      return formatRelativeHourShort(period, referenceTime, timeZone, hour12, m, locale);
+    }
+    return formatPeriod(period);
+  };
 
   return (
     <div className="flex flex-col gap-1">

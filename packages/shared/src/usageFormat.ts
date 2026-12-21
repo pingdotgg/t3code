@@ -433,6 +433,8 @@ function addDailyTotals(
   }
 }
 
+export type DownsampledDailyTotals = DailyTotals & { readonly endDay?: string };
+
 /**
  * Aggregates a long daily series into at most `maxPeriods` groups of consecutive days, each
  * keyed by its first day. Sums once per source day, so totals match the unaggregated series.
@@ -441,18 +443,26 @@ export function downsampleDailyTotals(
   periods: readonly string[],
   daily: readonly DailyTotals[],
   maxPeriods: number = USAGE_MAX_CHART_PERIODS,
-): readonly DailyTotals[] {
+): readonly DownsampledDailyTotals[] {
   if (periods.length <= maxPeriods) return daily;
   const byDay = new Map(daily.map((entry) => [entry.day, entry]));
   const groupSize = Math.ceil(periods.length / maxPeriods);
-  const groups: DailyTotals[] = [];
+  const groups: DownsampledDailyTotals[] = [];
   for (let start = 0; start < periods.length; start += groupSize) {
-    const day = periods[start]!;
-    const group = { day, costUsd: 0, totalTokens: 0, byProvider: new Map() };
-    for (const period of periods.slice(start, start + groupSize)) {
+    const bucket = periods.slice(start, start + groupSize);
+    const day = bucket[0]!;
+    const endDay = bucket[bucket.length - 1] ?? day;
+    const group: { day: string; endDay?: string; costUsd: number; totalTokens: number; byProvider: Map<any, any> } = {
+      day,
+      endDay: endDay !== day ? endDay : undefined,
+      costUsd: 0,
+      totalTokens: 0,
+      byProvider: new Map(),
+    };
+    for (const period of bucket) {
       addDailyTotals(group, byDay.get(period));
     }
-    groups.push(group);
+    groups.push(group as DownsampledDailyTotals);
   }
   return groups;
 }
