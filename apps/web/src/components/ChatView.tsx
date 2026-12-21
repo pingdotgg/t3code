@@ -4492,7 +4492,9 @@ export default function ChatView(props: ChatViewProps) {
                                 modelControls={
                                   canOperateThread &&
                                   activeThread !== undefined &&
-                                  selectedProviderEntry !== undefined &&
+                                  // The composer can fall back to a compatible instance; a subagent cannot.
+                                  selectedProviderEntry?.instanceId ===
+                                    activeThread.modelSelection.instanceId &&
                                   serverProjection !== null &&
                                   subagentModelCanChange(serverProjection) ? (
                                     <SubagentModelControls

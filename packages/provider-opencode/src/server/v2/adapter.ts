@@ -183,6 +183,7 @@ interface ActiveTurn {
   // A subagent can switch models mid-turn, so each step's window follows the model it ran on.
   stepModel: string | undefined;
   lastStep: Tokens | undefined;
+  lastStepModel: string | undefined;
   before: string | null | undefined;
   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
   compactions: number;
@@ -1843,6 +1844,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       models: new Set(),
       stepModel: undefined,
       lastStep: undefined,
+      lastStepModel: undefined,
       before: undefined,
       compaction: undefined,
       compactions: 0,
@@ -2605,7 +2607,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       const lastStep = turn.lastStep;
       let window = windowOf(
         turn.input.runtimePolicy.cwd,
-        turn.stepModel ?? turn.input.modelSelection.model,
+        turn.lastStepModel ?? turn.input.modelSelection.model,
       );
       // Await any cold-start catalog refresh before clearing state.active so interruption keeps the turn recoverable.
       const waitedForModels =
@@ -2623,7 +2625,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
         }
         window = windowOf(
           turn.input.runtimePolicy.cwd,
-          turn.stepModel ?? turn.input.modelSelection.model,
+          turn.lastStepModel ?? turn.input.modelSelection.model,
         );
       }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
@@ -3281,6 +3283,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           if (tokens === undefined) return;
           turn.steps += 1;
           turn.lastStep = tokens;
+          turn.lastStepModel = turn.stepModel;
           turn.usage.input += tokens.input + tokens.cache.read + tokens.cache.write;
           turn.usage.cached += tokens.cache.read;
           turn.usage.cacheWrite += tokens.cache.write;
