@@ -4292,6 +4292,7 @@
   "1b1d2ee157478e7c": ["Peak hour · ", ["hour"]],
   "af5d5f051cbd7966": "TOP MODEL",
   "c941bec7d750a24a": "AGENT LEVERAGE",
+  "8190f4b50a2c7d93": "Líneas modificadas",
   "70523e2d95fcf776": "agent actions executed.",
   "3be37d5857fe31a2": "Peak agents",
   "906e997a1aabac48": [["pct"], "% of prompts"],
@@ -8441,6 +8442,7 @@
   "78ae0b1006dcefe8": "No se encontraron proyectos",
   "f5fc4bc69775b43d": "El entorno conectado no informó de ningún proyecto.",
   "7c2012f984145017": "Crea una tarea para iniciar un nuevo entorno de código en uno de tus proyectos conectados.",
+  "2acf2a7f506b52d8": "Permite el acceso a los datos de uso para ver tus modelos más usados, el número de tokens y los costes estimados en Wrapped. Si omites este paso, solo verás las estadísticas ya disponibles.",
   "693b52d94887fcc3": "La entrada de voz necesita acceso al micrófono. Permite el acceso en los ajustes del navegador o del sistema y vuelve a intentarlo.",
   "32797e6594b78e39": "La transcripción de voz aún está terminando. Vuelve a intentarlo en breve.",
   "e0296e22375fb2af": "La transcripción de voz no está disponible para este idioma.",
@@ -13346,6 +13348,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Permitir",
   "25c7d7571a5d3ccf": "No permitir",
+  "c9b52596d9e065c0": "Omitir",
   "ab1e5c251a7e98be": [
     "Segmento ",
     ["index"],

@@ -2,12 +2,13 @@ import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 
-import { HorizonGabrielWrapped } from "./HorizonGabrielWrapped";
+import { HorizonGabrielWrapped, type WrappedAppearance } from "./HorizonGabrielWrapped";
 
 declare global {
   interface Window {
     __WRAPPED_MODEL__?: WrappedStoryModel;
     __WRAPPED_INSETS__?: { readonly top: number; readonly bottom: number };
+    __WRAPPED_APPEARANCE__?: WrappedAppearance;
     ReactNativeWebView?: { postMessage: (msg: string) => void };
   }
 }
@@ -46,17 +47,23 @@ function installNativeShareBridge() {
   };
 }
 
-function MobileWrappedApp({ model }: { readonly model: WrappedStoryModel }) {
+function MobileWrappedApp({
+  model,
+  appearance,
+}: {
+  readonly model: WrappedStoryModel;
+  readonly appearance: WrappedAppearance;
+}) {
   const [hideMoney, setHideMoney] = useState(false);
   return (
     <HorizonGabrielWrapped
       model={model}
+      appearance={appearance}
       initialBeatIndex={1}
       hideMoney={hideMoney}
       setHideMoney={setHideMoney}
       onToneChange={(dark) => sendToNative({ type: "tone", dark })}
       onClose={() => sendToNative({ type: "close" })}
-      onOpenUsage={() => sendToNative({ type: "close" })}
     />
   );
 }
@@ -68,6 +75,8 @@ function mount() {
   installNativeShareBridge();
 
   const insets = window.__WRAPPED_INSETS__ ?? { top: 0, bottom: 0 };
+  const appearance: WrappedAppearance =
+    window.__WRAPPED_APPEARANCE__ === "light" ? "light" : "dark";
   const style = document.createElement("style");
   style.textContent = `
     *, *::before, *::after { box-sizing: border-box; }
@@ -77,7 +86,7 @@ function mount() {
   `;
   document.head.appendChild(style);
 
-  createRoot(rootEl).render(<MobileWrappedApp model={model} />);
+  createRoot(rootEl).render(<MobileWrappedApp model={model} appearance={appearance} />);
 }
 
 mount();

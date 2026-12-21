@@ -1,8 +1,9 @@
 import { useNavigation } from "@react-navigation/native";
+import { wrappedUsageIntro, type WrappedPlayback } from "@t3tools/client-runtime/state/wrapped";
 import { buildWrappedStoryModel, type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
-import { T, useGT, Var } from "gt-react-native";
+import { T, useGT, useMessages, Var } from "gt-react-native";
 import { useEffect, useState } from "react";
 import { Pressable, StatusBar, useWindowDimensions, View } from "react-native";
 import Animated, { Easing, FadeIn } from "react-native-reanimated";
@@ -12,10 +13,13 @@ import { WebView, type WebViewMessageEvent } from "react-native-webview";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { AppText as Text } from "../../components/ui/AppText";
 import { Button } from "../../components/ui/Button";
+import { ScreenScrollView } from "../../components/ui/ScreenScrollView";
+import { useControlTheme } from "../../components/ui/useControlTheme";
+import { UsageAccessCard } from "../usage/UsageAccessCard";
 import { environmentCatalog } from "../../connection/catalog";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { useWrapped, useWrappedMachines } from "../../state/wrapped";
-import { PALETTE, T3HorizonCover } from "./WrappedHorizonVisuals";
+import { useWrapped } from "../../state/wrapped";
+import { T3HorizonCover, wrappedShellPalette } from "./WrappedHorizonVisuals";
 import wrappedBundle from "./wrappedWebBundle.generated.json";
 
 const WRAPPED_YEAR = 2026;
@@ -32,9 +36,12 @@ function escapeInlineScript(value: string): string {
 function buildWrappedHtml(
   model: WrappedStoryModel,
   insets: { readonly top: number; readonly bottom: number },
+  appearance: "light" | "dark",
 ): string {
   const modelJson = escapeInlineScript(JSON.stringify(model));
   const insetsJson = escapeInlineScript(JSON.stringify(insets));
+  const appearanceJson = JSON.stringify(appearance);
+  const bg = appearance === "light" ? "#F3F0E8" : "#0B0D12";
   const bundleJs = escapeInlineScript(wrappedBundle.js);
   return `<!doctype html>
 <html>
@@ -42,14 +49,14 @@ function buildWrappedHtml(
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover" />
   <style>
-    html,body,#root{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:#0B0D12;-webkit-user-select:none;user-select:none}
+    html,body,#root{margin:0;padding:0;width:100%;height:100%;overflow:hidden;background:${bg};-webkit-user-select:none;user-select:none}
   </style>
 </head>
 <body>
   <div id="root"></div>
   <script>
     window.onerror=function(m,s,l,c,e){document.body.style.cssText='color:#fff;padding:48px 16px;font:12px monospace;white-space:pre-wrap';document.body.textContent='ERR: '+m+'\\n'+(e&&e.stack||'');};
-    window.__WRAPPED_MODEL__=${modelJson};window.__WRAPPED_INSETS__=${insetsJson};
+    window.__WRAPPED_MODEL__=${modelJson};window.__WRAPPED_INSETS__=${insetsJson};window.__WRAPPED_APPEARANCE__=${appearanceJson};
   </script>
   <script>${bundleJs}</script>
 </body>
@@ -73,11 +80,44 @@ async function sharePngDataUrl(dataUrl: string, filename: string): Promise<void>
   }
 }
 
-function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
+function deduplicateMachines<
+  T extends {
+    readonly label: string;
+    readonly isConnected: boolean;
+    readonly summary: unknown;
+  },
+>(machines: readonly T[]): readonly T[] {
+  const rank = (m: T) => (m.summary !== null ? 3 : m.isConnected ? 2 : 1);
+  const byLabel = new Map<string, T>();
+  for (const machine of machines) {
+    const key = machine.label.trim().toLowerCase();
+    const existing = byLabel.get(key);
+    if (!existing || rank(machine) > rank(existing)) {
+      byLabel.set(key, machine);
+    }
+  }
+  return Array.from(byLabel.values()).sort(
+    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
+  );
+}
+
+function WrappedLoadedRunner({
+  live,
+  appearance,
+  onStatusBarTone,
+  onClose,
+}: {
+  readonly live: ReturnType<typeof useWrapped>;
+  readonly appearance: "light" | "dark";
+  readonly onStatusBarTone: (dark: boolean) => void;
+  readonly onClose: () => void;
+}) {
   const gt = useGT();
+  const shell = wrappedShellPalette(appearance);
   const insets = useSafeAreaInsets();
   const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
-  const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
+  const m = useMessages();
+  const [playback, setPlayback] = useState<WrappedPlayback | null>(null);
   const [ignoredOffline, setIgnoredOffline] = useState(false);
 
   const totalCount = live.environments.length;
@@ -87,31 +127,31 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   const leftOutCount = totalCount - connectedCount + (readyCount > 0 ? failedCount : 0);
   const anyFailedLeftOut = readyCount > 0 && failedCount > 0;
 
-  if (leftOutCount > 0 && !ignoredOffline) {
+  if (!playback && !live.isPending && leftOutCount > 0 && !ignoredOffline) {
     const offlineCount = leftOutCount;
     return (
       <View
         style={{
           flex: 1,
           justifyContent: "space-between",
-          backgroundColor: PALETTE.ink,
+          backgroundColor: shell.bg,
           paddingHorizontal: 24,
           paddingTop: insets.top + 16,
           paddingBottom: insets.bottom + 24,
         }}
       >
-        <StatusBar barStyle="light-content" />
+        <StatusBar barStyle={shell.statusBar} />
         <View
           style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
         >
-          <Text style={{ color: "#F4EFE6", fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
+          <Text style={{ color: shell.ink, fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Close Wrapped`}
             onPress={onClose}
             hitSlop={12}
           >
-            <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
+            <Text style={{ color: shell.dim, fontSize: 15, fontWeight: "600" }}>
               <T>Back</T>
             </Text>
           </Pressable>
@@ -119,7 +159,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
         <View style={{ gap: 10 }}>
           <Text
             className="font-t3-bold"
-            style={{ color: "#F4EFE6", fontSize: 38, letterSpacing: -1 }}
+            style={{ color: shell.ink, fontSize: 38, letterSpacing: -1 }}
           >
             {offlineCount === 1 ? (
               <T>One machine</T>
@@ -131,11 +171,11 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           </Text>
           <Text
             className="font-t3-bold"
-            style={{ color: PALETTE.indigo, fontSize: 38, letterSpacing: -1 }}
+            style={{ color: shell.accent, fontSize: 38, letterSpacing: -1 }}
           >
             {anyFailedLeftOut ? <T>unavailable.</T> : <T>offline.</T>}
           </Text>
-          <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16 }}>
+          <Text style={{ color: shell.dim, fontSize: 16 }}>
             <T>
               <Var>{readyCount}</Var> of <Var>{totalCount}</Var> machines ready.
             </T>
@@ -166,7 +206,7 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
     );
   }
 
-  if (live.isPending || live.merged === null) {
+  if (!playback && !live.playback) {
     if (!live.isPending && totalCount > 0) {
       const deniedDiagnostics = live.environments.every(
         (env) => !env.isConnected || !env.canReadDiagnostics,
@@ -176,36 +216,36 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           style={{
             flex: 1,
             justifyContent: "space-between",
-            backgroundColor: PALETTE.ink,
+            backgroundColor: shell.bg,
             paddingHorizontal: 24,
             paddingTop: insets.top + 16,
             paddingBottom: insets.bottom + 24,
           }}
         >
-          <StatusBar barStyle="light-content" />
+          <StatusBar barStyle={shell.statusBar} />
           <View
             style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
           >
-            <Text style={{ color: "#F4EFE6", fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
+            <Text style={{ color: shell.ink, fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
             <Pressable
               accessibilityRole="button"
               accessibilityLabel={gt`Close Wrapped`}
               onPress={onClose}
               hitSlop={12}
             >
-              <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
+              <Text style={{ color: shell.dim, fontSize: 15, fontWeight: "600" }}>
                 <T>Back</T>
               </Text>
             </Pressable>
           </View>
           <View style={{ gap: 8 }}>
-            <Text className="font-t3-bold" style={{ color: "#F4EFE6", fontSize: 38 }}>
+            <Text className="font-t3-bold" style={{ color: shell.ink, fontSize: 38 }}>
               <T>Could not load</T>
             </Text>
-            <Text className="font-t3-bold" style={{ color: PALETTE.indigo, fontSize: 38 }}>
+            <Text className="font-t3-bold" style={{ color: shell.accent, fontSize: 38 }}>
               <T>Wrapped.</T>
             </Text>
-            <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16, marginTop: 8 }}>
+            <Text style={{ color: shell.dim, fontSize: 16, marginTop: 8 }}>
               {deniedDiagnostics ? (
                 <T>Diagnostics access is required to view Wrapped.</T>
               ) : (
@@ -224,58 +264,80 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
           alignItems: "center",
           justifyContent: "center",
           gap: 16,
-          backgroundColor: PALETTE.ink,
+          backgroundColor: shell.bg,
           paddingHorizontal: 24,
           paddingTop: insets.top,
           paddingBottom: insets.bottom,
         }}
       >
-        <StatusBar barStyle="light-content" />
+        <StatusBar barStyle={shell.statusBar} />
         <AppActivityIndicator />
-        <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "500" }}>
+        <Text style={{ color: shell.dim, fontSize: 15, fontWeight: "500" }}>
           <T>Reading your year...</T>
         </Text>
       </View>
     );
   }
 
-  const model = buildWrappedStoryModel(live.merged);
+  if (!playback) {
+    setPlayback(live.playback);
+    return null;
+  }
+  if (playback.prompts.length > 0) {
+    return (
+      <ScreenScrollView
+        className="flex-1 bg-screen"
+        contentContainerStyle={{
+          paddingHorizontal: 20,
+          paddingTop: insets.top + 20,
+          paddingBottom: insets.bottom + 24,
+        }}
+      >
+        <UsageAccessCard
+          prompts={playback.prompts}
+          intro={m(wrappedUsageIntro)}
+          onContinue={async (grants) => setPlayback(await playback.continueWith(grants))}
+        />
+      </ScreenScrollView>
+    );
+  }
+  const model = buildWrappedStoryModel(playback.summary);
   if (model.isEmpty) {
     return (
       <View
         style={{
           flex: 1,
           justifyContent: "space-between",
-          backgroundColor: PALETTE.ink,
+          backgroundColor: shell.bg,
           paddingHorizontal: 24,
           paddingTop: insets.top + 16,
           paddingBottom: insets.bottom + 24,
         }}
       >
-        <StatusBar barStyle="light-content" />
+        <StatusBar barStyle={shell.statusBar} />
         <View
           style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between" }}
         >
-          <Text style={{ color: "#F4EFE6", fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
+          <Text style={{ color: shell.ink, fontSize: 15, fontWeight: "700" }}>T3 Code</Text>
           <Pressable
             accessibilityRole="button"
             accessibilityLabel={gt`Close Wrapped`}
             onPress={onClose}
             hitSlop={12}
           >
-            <Text style={{ color: "rgba(244,239,230,0.72)", fontSize: 15, fontWeight: "600" }}>
+            <Text style={{ color: shell.dim, fontSize: 15, fontWeight: "600" }}>
               <T>Back</T>
             </Text>
           </Pressable>
         </View>
         <View style={{ gap: 6 }}>
-          <Text className="font-t3-bold" style={{ color: "#F4EFE6", fontSize: 40 }}>
+          <Text className="font-t3-bold" style={{ color: shell.ink, fontSize: 40 }}>
             <T>No prompts</T>
           </Text>
-          <Text className="font-t3-bold" style={{ color: PALETTE.indigo, fontSize: 40 }}>
+          <Text className="font-t3-bold" style={{ color: shell.accent, fontSize: 40 }}>
             <T>yet.</T>
           </Text>
-          <Text style={{ color: "rgba(244,239,230,0.66)", fontSize: 16, marginTop: 8 }}>
+          <Text style={{ color: shell.dim, fontSize: 16, marginTop: 8 }}>
             <T>Start a thread to get going.</T>
           </Text>
         </View>
@@ -287,8 +349,10 @@ function WrappedLoadedRunner({ onClose }: { readonly onClose: () => void }) {
   return (
     <WrappedWebViewStage
       model={model}
+      appearance={appearance}
       topInset={insets.top}
       bottomInset={insets.bottom}
+      onStatusBarTone={onStatusBarTone}
       onClose={onClose}
     />
   );
@@ -311,25 +375,36 @@ function parseWrappedWebViewMessage(raw: string): WrappedWebViewMessage | null {
 
 function WrappedWebViewStage({
   model,
+  appearance,
   topInset,
   bottomInset,
+  onStatusBarTone,
   onClose,
 }: {
   readonly model: WrappedStoryModel;
+  readonly appearance: "light" | "dark";
   readonly topInset: number;
   readonly bottomInset: number;
+  readonly onStatusBarTone: (dark: boolean) => void;
   readonly onClose: () => void;
 }) {
+  const shell = wrappedShellPalette(appearance);
   const [fileUri, setFileUri] = useState<string | null>(null);
-  const [isDarkSlide, setIsDarkSlide] = useState(false);
+  const [isDarkSlide, setIsDarkSlide] = useState(appearance === "dark");
 
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync native stack statusBarStyle with active WebView slide contrast
+  useEffect(() => {
+    onStatusBarTone(isDarkSlide);
+  }, [isDarkSlide, onStatusBarTone]);
+
+  const bundleVersion = wrappedBundle.js.length;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- write standalone HTML bundle to cache dir so Android/iOS WebView loads via file:// without Binder IPC limits
   useEffect(() => {
     let active = true;
     const dir = FileSystem.cacheDirectory ?? FileSystem.documentDirectory;
     if (!dir) return;
-    const uri = `${dir}t3-wrapped-${model.year}.html`;
-    const html = buildWrappedHtml(model, { top: topInset, bottom: bottomInset });
+    const uri = `${dir}t3-wrapped-${model.year}-${appearance}-${bundleVersion}.html`;
+    const html = buildWrappedHtml(model, { top: topInset, bottom: bottomInset }, appearance);
     void FileSystem.writeAsStringAsync(uri, html, {
       encoding: FileSystem.EncodingType.UTF8,
     }).then(() => {
@@ -338,7 +413,7 @@ function WrappedWebViewStage({
     return () => {
       active = false;
     };
-  }, [model, topInset, bottomInset]);
+  }, [model, topInset, bottomInset, appearance, bundleVersion]);
 
   const handleMessage = (event: WebViewMessageEvent) => {
     const payload = parseWrappedWebViewMessage(event.nativeEvent.data);
@@ -362,17 +437,17 @@ function WrappedWebViewStage({
           flex: 1,
           alignItems: "center",
           justifyContent: "center",
-          backgroundColor: PALETTE.ink,
+          backgroundColor: shell.bg,
         }}
       >
-        <StatusBar barStyle="light-content" />
+        <StatusBar barStyle={shell.statusBar} />
         <AppActivityIndicator />
       </View>
     );
   }
 
   return (
-    <View style={{ flex: 1, backgroundColor: PALETTE.ink }}>
+    <View style={{ flex: 1, backgroundColor: shell.bg }}>
       <StatusBar barStyle={isDarkSlide ? "light-content" : "dark-content"} />
       <WebView
         originWhitelist={["*"]}
@@ -381,8 +456,8 @@ function WrappedWebViewStage({
         allowFileAccessFromFileURLs
         allowUniversalAccessFromFileURLs
         allowingReadAccessToURL={FileSystem.cacheDirectory ?? undefined}
-        style={{ flex: 1, backgroundColor: PALETTE.ink }}
-        containerStyle={{ flex: 1, backgroundColor: PALETTE.ink }}
+        style={{ flex: 1, backgroundColor: shell.bg }}
+        containerStyle={{ flex: 1, backgroundColor: shell.bg }}
         bounces={false}
         overScrollMode="never"
         scrollEnabled={false}
@@ -398,12 +473,23 @@ function WrappedWebViewStage({
 
 export function WrappedRouteScreen() {
   const gt = useGT();
+  const { colorScheme } = useControlTheme();
+  const appearance: "light" | "dark" = colorScheme === "light" ? "light" : "dark";
+  const shell = wrappedShellPalette(appearance);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
-  const machines = useWrappedMachines();
+  const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
+  const machines = deduplicateMachines(live.environments);
   const retryNow = useAtomCommand(environmentCatalog.retryNow, "environment retry");
   const [started, setStarted] = useState(false);
+  const [statusBarDark, setStatusBarDark] = useState(appearance === "dark");
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sync native stack statusBarStyle with active Wrapped screen tone on iOS
+  useEffect(() => {
+    const dark = started ? statusBarDark : appearance === "dark";
+    navigation.setOptions({ statusBarStyle: dark ? "light" : "dark" });
+  }, [navigation, started, statusBarDark, appearance]);
 
   const connected = machines.filter((machine) => machine.isConnected);
   const offline = machines.filter((machine) => !machine.isConnected);
@@ -414,7 +500,14 @@ export function WrappedRouteScreen() {
   };
 
   if (started) {
-    return <WrappedLoadedRunner onClose={handleClose} />;
+    return (
+      <WrappedLoadedRunner
+        live={live}
+        appearance={appearance}
+        onStatusBarTone={setStatusBarDark}
+        onClose={handleClose}
+      />
+    );
   }
 
   return (
@@ -422,17 +515,17 @@ export function WrappedRouteScreen() {
       style={{
         flex: 1,
         justifyContent: "space-between",
-        backgroundColor: PALETTE.ink,
+        backgroundColor: shell.bg,
         paddingTop: insets.top + 14,
         paddingBottom: insets.bottom + 24,
       }}
     >
-      <StatusBar barStyle="light-content" />
+      <StatusBar barStyle={shell.statusBar} />
 
       <View />
 
       <Animated.View entering={FadeIn.duration(650).easing(GABRIEL_EASE)}>
-        <T3HorizonCover year={WRAPPED_YEAR} width={width} />
+        <T3HorizonCover year={WRAPPED_YEAR} width={width} appearance={appearance} />
 
         <View style={{ paddingHorizontal: 24, marginTop: 8, gap: 4, alignItems: "flex-end" }}>
           {machines.map((machine) => (
@@ -440,7 +533,7 @@ export function WrappedRouteScreen() {
               key={machine.environmentId}
               numberOfLines={1}
               style={{
-                color: machine.isConnected ? "rgba(244,239,230,0.88)" : "rgba(244,239,230,0.42)",
+                color: machine.isConnected ? shell.ready : shell.muted,
                 fontSize: 14,
                 fontWeight: "500",
               }}

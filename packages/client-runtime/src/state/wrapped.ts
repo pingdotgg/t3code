@@ -1,0 +1,157 @@
+import {
+  AuthDiagnosticsReadScope,
+  AuthProvidersManageScope,
+  sessionGrantsScope,
+  type EnvironmentId,
+  type WrappedSummary,
+  type WrappedSummaryInput,
+} from "@t3tools/contracts";
+import {
+  mergeWrappedSummaries,
+  type EnvironmentWrapped,
+  type WrappedMergedSummary,
+} from "@t3tools/shared/wrappedMerge";
+import { msg } from "gt-i18n";
+import { Atom } from "effect/reactivity";
+
+import type { EnvironmentPresentation } from "../connection/presentation.ts";
+import { executeAtomQuery } from "./runtime.ts";
+import { unansweredUsageAccessRequests, type UsageAccessPrompt } from "./usageAccess.ts";
+import type { createServerEnvironmentAtoms } from "./server.ts";
+import type { createEnvironmentSessionAtoms } from "./session.ts";
+
+export interface EnvironmentWrappedStatus {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly isPending: boolean;
+  readonly isConnected: boolean;
+  readonly canReadDiagnostics: boolean;
+  readonly hasError: boolean;
+  readonly summary: WrappedSummary | null;
+}
+
+export const wrappedUsageIntro = msg(
+  "Allow usage access to see your top models, token counts and estimated costs in Wrapped. Skip to see only the stats already available.",
+);
+
+export interface WrappedPlayback {
+  readonly summary: WrappedMergedSummary;
+  readonly prompts: readonly UsageAccessPrompt[];
+  readonly continueWith: (grants: ReadonlySet<EnvironmentId>) => Promise<WrappedPlayback>;
+}
+
+function settled(summary: WrappedSummary) {
+  return (
+    summary.usage.status !== "provisional" &&
+    !summary.usage.sources.some((source) => source.refreshing === true)
+  );
+}
+
+export interface WrappedView {
+  readonly playback: WrappedPlayback | null;
+  readonly environments: readonly EnvironmentWrappedStatus[];
+  readonly isPending: boolean;
+}
+
+export function createWrappedViewAtom(options: {
+  readonly presentationsAtom: Atom.Atom<ReadonlyMap<EnvironmentId, EnvironmentPresentation>>;
+  readonly sessionStateAtom: ReturnType<typeof createEnvironmentSessionAtoms>["sessionStateAtom"];
+  readonly server: Pick<
+    ReturnType<typeof createServerEnvironmentAtoms>,
+    "wrappedSummary" | "configValueAtom"
+  >;
+}) {
+  const byKey = Atom.family((key: string) => {
+    const input = JSON.parse(key) as WrappedSummaryInput;
+    return Atom.make((get): WrappedView => {
+      const registry = get.registry;
+      const prompts: UsageAccessPrompt[] = [];
+      const environments: EnvironmentWrappedStatus[] = [];
+      const ready: EnvironmentWrapped[] = [];
+      for (const [environmentId, presentation] of get(options.presentationsAtom)) {
+        const label = presentation.entry.target.label;
+        const isConnected = presentation.connection.phase === "connected";
+        const session = isConnected ? get(options.sessionStateAtom(environmentId)) : null;
+        const canReadDiagnostics =
+          session?._tag === "Success" &&
+          sessionGrantsScope(session.value, AuthDiagnosticsReadScope);
+        const result = canReadDiagnostics
+          ? get(options.server.wrappedSummary({ environmentId, input }))
+          : null;
+        // A manual retry starts at "connecting". Background backoff can last indefinitely.
+        const isPending =
+          (presentation.connection.phase === "connecting" &&
+            presentation.serverConfig?.environment.alwaysOn !== false) ||
+          session?._tag === "Initial" ||
+          session?.waiting === true ||
+          result?._tag === "Initial" ||
+          result?.waiting === true;
+        const summary =
+          !isPending && result?._tag === "Success" && settled(result.value) ? result.value : null;
+        if (summary !== null) {
+          ready.push({ environmentId, label, summary });
+          if (summary.usage.accessRequests.length > 0) {
+            const requests = unansweredUsageAccessRequests({
+              canAnswer:
+                session?._tag === "Success" &&
+                sessionGrantsScope(session.value, AuthProvidersManageScope),
+              summary: summary.usage,
+              config: get(options.server.configValueAtom(environmentId)),
+            });
+            for (const { instanceId, driver } of requests) {
+              prompts.push({ environmentId, environmentLabel: label, instanceId, driver });
+            }
+          }
+        }
+        environments.push({
+          environmentId,
+          label,
+          isPending,
+          isConnected,
+          canReadDiagnostics,
+          hasError: isConnected && !isPending && summary === null,
+          summary,
+        });
+      }
+
+      const isPending = environments.some((env) => env.isPending);
+      if (isPending || ready.length === 0) return { environments, isPending, playback: null };
+      const summary = mergeWrappedSummaries(ready, input.year, input.timeZone);
+      const playback: WrappedPlayback = {
+        summary,
+        prompts,
+        async continueWith(grants) {
+          if (grants.size === 0) return { ...playback, prompts: [] };
+          const refreshed = await Promise.all(
+            ready.map(async (entry) => {
+              if (!grants.has(entry.environmentId)) return entry;
+              const query = options.server.wrappedSummary({
+                environmentId: entry.environmentId,
+                input,
+              });
+              const result = await executeAtomQuery(registry, query, {
+                refresh: true,
+                reportFailure: false,
+              });
+              if (
+                result._tag !== "Success" ||
+                !settled(result.value) ||
+                result.value.usage.status === "unavailable"
+              )
+                return entry;
+              return { ...entry, summary: result.value };
+            }),
+          );
+          return {
+            ...playback,
+            prompts: [],
+            summary: mergeWrappedSummaries(refreshed, input.year, input.timeZone),
+          };
+        },
+      };
+      return { environments, isPending, playback };
+    }).pipe(Atom.withLabel(`wrapped:${key}`));
+  });
+  return (year: number, timeZone: string) =>
+    byKey(JSON.stringify({ year, timeZone } satisfies WrappedSummaryInput));
+}

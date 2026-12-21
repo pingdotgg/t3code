@@ -4310,6 +4310,7 @@
   "1b1d2ee157478e7c": ["Peak hour · ", ["hour"]],
   "af5d5f051cbd7966": "TOP MODEL",
   "c941bec7d750a24a": "AGENT LEVERAGE",
+  "8190f4b50a2c7d93": "Lignes modifiées",
   "70523e2d95fcf776": "agent actions executed.",
   "3be37d5857fe31a2": "Peak agents",
   "906e997a1aabac48": [["pct"], "% of prompts"],
@@ -8488,6 +8489,7 @@
   "78ae0b1006dcefe8": "Aucun projet trouvé",
   "f5fc4bc69775b43d": "L’environnement connecté n’a signalé aucun projet.",
   "7c2012f984145017": "Créez une tâche pour démarrer un nouvel environnement de code dans l’un de vos projets connectés.",
+  "2acf2a7f506b52d8": "Autorisez l’accès aux données d’utilisation pour voir vos modèles préférés, le nombre de tokens et les coûts estimés dans Wrapped. Si vous passez cette étape, seules les statistiques déjà disponibles seront affichées.",
   "693b52d94887fcc3": "L’accès au micro est nécessaire pour la saisie vocale. Autorisez-le dans les paramètres de votre navigateur ou de votre système, puis réessayez.",
   "32797e6594b78e39": "La transcription vocale n’est pas encore terminée. Réessayez dans un instant.",
   "e0296e22375fb2af": "La transcription vocale n’est pas disponible pour cette langue.",
@@ -13396,6 +13398,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Autoriser",
   "25c7d7571a5d3ccf": "Ne pas autoriser",
+  "c9b52596d9e065c0": "Passer",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], " % restant"],
   "10dd7f02db88e9bd": [
     "Segment ",

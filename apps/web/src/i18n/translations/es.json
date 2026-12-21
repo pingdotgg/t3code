@@ -3910,6 +3910,7 @@
   "f5fc4bc69775b43d": "El entorno conectado no informó de ningún proyecto.",
   "2451a27fb2dd15e8": "Aún no hay hilos",
   "7c2012f984145017": "Crea una tarea para iniciar un nuevo entorno de código en uno de tus proyectos conectados.",
+  "2acf2a7f506b52d8": "Permite el acceso a los datos de uso para ver tus modelos más usados, el número de tokens y los costes estimados en Wrapped. Si omites este paso, solo verás las estadísticas ya disponibles.",
   "693b52d94887fcc3": "La entrada de voz necesita acceso al micrófono. Permite el acceso en los ajustes del navegador o del sistema y vuelve a intentarlo.",
   "32797e6594b78e39": "La transcripción de voz aún está terminando. Vuelve a intentarlo en breve.",
   "e0296e22375fb2af": "La transcripción de voz no está disponible para este idioma.",
@@ -22171,6 +22172,7 @@
   "7722abfa18e471c0": "T3 Code lee esto de cada agente en todo el sistema. Elige qué agentes permitir.",
   "d0eb90f0a42166b7": "No permitir",
   "c23c1f8ee3808edb": "Permitir",
+  "025538a612b475ea": "Omitir",
   "bdce0ad68690fdc1": "Lee su historial de sesiones y su inicio de sesión para asociar los límites a tu cuenta y consultar a Anthropic tus créditos de reinicio.",
   "693a46777fff9c2c": "Lee su base de datos de uso y su clave de Go para consultar a OpenCode tus límites de Go.",
   "642b2fc0473884a4": "Lee su historial de conversaciones y su inicio de sesión para consultar a Google tus límites.",
@@ -23286,6 +23288,209 @@
     "of a day"
   ],
   "0bace9dccb575fd0": "Median prompt time",
+  "d624f70731c1d08a": [
+    "Took over in",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "and led",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        {
+          "i": 4,
+          "v": "v"
+        },
+        " months straight"
+      ]
+    },
+    " ",
+    "·",
+    " ",
+    {
+      "t": "b",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "models tried."
+  ],
+  "3cadbddb4147e401": [
+    "Took over in",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "and led",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": [
+        {
+          "i": 4,
+          "v": "v"
+        },
+        " months straight"
+      ]
+    },
+    "."
+  ],
+  "6d97890a5fff8f66": [
+    "Took over in",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "·",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "models tried."
+  ],
+  "78919c0b48822e87": [
+    "Took over in",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "4067c4c80df27eac": [
+    "Switched to",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "in",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "·",
+    " ",
+    {
+      "t": "b",
+      "i": 5,
+      "c": {
+        "i": 6,
+        "v": "v"
+      }
+    },
+    " ",
+    "models tried."
+  ],
+  "af5669e4a5c554ab": [
+    "Switched to",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "in",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    "."
+  ],
+  "7f4885e36df7ed63": [
+    "Led all",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "months ·",
+    " ",
+    {
+      "t": "b",
+      "i": 3,
+      "c": {
+        "i": 4,
+        "v": "v"
+      }
+    },
+    " ",
+    "models tried."
+  ],
+  "87bab1640c984b05": [
+    "Led all",
+    " ",
+    {
+      "t": "b",
+      "i": 1,
+      "c": {
+        "i": 2,
+        "v": "v"
+      }
+    },
+    " ",
+    "months."
+  ],
   "2b651b96a6a64c2c": "Tu modelo más usado.",
   "ffd1c3f2ae2cbb7a": [
     "Pasaste trabajo entre proveedores",
@@ -23658,7 +23863,6 @@
       }
     ]
   ],
-  "f4db17bebe1a5c6c": "Connect usage",
   "87a60ab4fc9c58ae": [["cost"], " API value"],
   "ec23f43ac3f2e157": "Fresh tokens",
   "276a7264380ad90b": [["amount"], " uncached footprint"],
@@ -23724,7 +23928,6 @@
   ],
   "854d4919bc102ea9": [["pct"], "% of tokens"],
   "906e997a1aabac48": [["pct"], "% of prompts"],
-  "12ec22e19f277bed": "No model data",
   "f4e3b1aa090bfdb7": [["duration"], " solo · ", ["stops"], "×"],
   "20b9cec73faace70": [["duration"], " longest solo"],
   "ecb636198e9c551f": [["duration"], " peak hr · ", ["stops"], "×"],

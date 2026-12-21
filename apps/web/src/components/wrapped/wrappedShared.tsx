@@ -7,6 +7,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { isElectron } from "~/env";
 
+import { GRAPHIC_INSET } from "./graphicCard";
 import type { ModelShare, Paint, Scene } from "./horizonCard";
 import type { WrappedCopy } from "./wrappedCopy";
 import {
@@ -23,8 +24,10 @@ import {
 const EASE = "cubic-bezier(.22,1,.36,1)";
 export const T3_VIEWBOX = `${T3_BOX.x} ${T3_BOX.y} ${T3_BOX.w} ${T3_BOX.h}`;
 export const SPECTROGRAM_ROWS = [0, 1, 2, 3, 4, 5] as const;
-const BEAT_COUNT = 9;
-const LAST = BEAT_COUNT - 1;
+const PORTRAIT_TARGET = 45;
+const PORTRAIT_ROW = PORTRAIT_TARGET + 2 * 3;
+const THEME_PAIR_WIDTH = 2 * PORTRAIT_TARGET + 2 * 3 + 2;
+const MIN_GRID_WIDTH = 2 * PORTRAIT_TARGET + THEME_PAIR_WIDTH + 2 * 8;
 
 export const HZ_CSS = `
 .hz-root{position:fixed;inset:0;z-index:50;overflow:hidden;background:#07080B;color:#F5F6F8;font-family:${SANS};font-optical-sizing:auto;font-feature-settings:"cv09" 1,"cv11" 1;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;text-rendering:optimizeLegibility;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
@@ -124,9 +127,6 @@ export const HZ_CSS = `
 
 .hz-pill{display:inline-flex;align-items:center;height:26px;padding:0 11px;border-radius:999px;background:rgba(19,20,24,.7);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
 .hz-pill .hz-mono{color:rgba(245,246,248,.86)}
-.hz-root .hz-usage-cta{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 13px;border-radius:999px;font-size:12px;font-weight:500;letter-spacing:-.005em;color:#F5F6F8;background:rgba(16,185,129,.22);border:1px solid rgba(110,231,183,.38);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);transition:background-color 140ms ease,transform 140ms ease}
-.hz-root .hz-usage-cta:hover{background:rgba(16,185,129,.34)}
-.hz-root .hz-usage-cta:active{transform:scale(.97)}
 
 .hz-vessel-glass{position:absolute;inset:0;border-radius:12px 12px 0 0;border:1px solid rgba(255,255,255,.13);border-bottom:0;background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.02));box-shadow:inset 0 1px 0 rgba(255,255,255,.14);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
 .hz-vessel-hatch{position:absolute;top:1px;bottom:0;right:1px;border-radius:0 11px 0 0;background:rgba(255,255,255,.025)}
@@ -139,7 +139,8 @@ export const HZ_CSS = `
 .hz-card svg{width:100%;height:100%}
 .hz-card-sheen{position:absolute;inset:0;pointer-events:none;background:radial-gradient(520px circle at var(--px,30%) var(--py,0%),rgba(255,255,255,.07),transparent 62%)}
 .hz-ctl-row{position:absolute;display:flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box}
-.hz-ctl-grid{position:absolute;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;box-sizing:border-box}
+.hz-ctl-grid{position:absolute;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;box-sizing:border-box;container:controls / inline-size}
+.hz-ctl-actions{grid-column:1/-1;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:8px}
 .hz-ctl-grid .hz-ctl,.hz-ctl-grid .hz-themes{width:100%;height:40px;padding:0 10px;border-radius:12px}
 .hz-ctl-grid .hz-themes{padding:3px}
 .hz-root .hz-ctl{height:38px;padding:0 13px;border-radius:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;font-size:12.5px;font-weight:500;letter-spacing:-.005em;white-space:nowrap;color:rgba(245,246,248,.9);background:rgba(19,20,24,.78);border:1px solid rgba(255,255,255,.09);box-shadow:inset 0 1px 0 rgba(255,255,255,.14),0 10px 28px -12px rgba(0,0,0,.7);transition:background-color 160ms ease,transform 160ms ease}
@@ -150,6 +151,14 @@ export const HZ_CSS = `
 .hz-root .hz-themes button{flex:1;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border-radius:9px;font-size:11.5px;font-weight:500;color:rgba(245,246,248,.6);transition:background-color 160ms ease,color 160ms ease}
 .hz-root .hz-themes button[aria-pressed="true"]{background:rgba(255,255,255,.14);color:#fff}
 .hz-swatch{width:11px;height:11px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+@container hz (aspect-ratio < 1){
+  .hz-ctl-grid{grid-template-columns:minmax(0,1fr) minmax(${THEME_PAIR_WIDTH}px,1fr) minmax(0,1fr)}
+  .hz-ctl-grid .hz-ctl,.hz-ctl-grid .hz-themes{height:${PORTRAIT_ROW}px}
+  .hz-ctl-grid .hz-themes{border:0}
+  @container controls (max-width: 270px){
+    .hz-ctl-grid>.hz-ctl span{display:none}
+  }
+}
 
 .hz-sm{display:none}
 @media (max-width:820px){
@@ -160,6 +169,13 @@ export const HZ_CSS = `
   .hz-ctl-row{gap:6px;padding:0 12px}
   .hz-root .hz-ctl{padding:0 10px;gap:6px;font-size:12px}
   .hz-root .hz-themes button{padding:0 7px}
+}
+@container controls (max-width: 280px){
+  .hz-root .hz-ctl{padding:0 4px;gap:4px}
+  .hz-root .hz-themes button{padding:0 3px}
+}
+@container controls (max-width: 240px){
+  .hz-ctl-grid>.hz-ctl span{display:none}
 }
 @media (prefers-reduced-motion:reduce){
   .hz-light,.hz-horizon,.hz-card{transition-duration:1ms}
@@ -224,16 +240,20 @@ export function metrics(w: number, h: number): Omit<Vp, "hy"> {
   };
 }
 
-const CARD_ASPECT = { land: 1600 / 900, port: 900 / 1548 } as const;
 const CTL_H = 38;
 const TBTN = 48;
+
+function transportBottom(h: number) {
+  const { bottom } = readMobileInsets();
+  return bottom > 0 ? bottom + 14 : clamp(14, h * 0.03, 28);
+}
 
 export function finaleLayout(v: Omit<Vp, "hy">) {
   const { w, h, m, portrait } = v;
   const insets = readMobileInsets();
   const bar = !portrait && w >= 820;
   const gap = Math.round(clamp(10, h * 0.018, 18));
-  const transportBottom = insets.bottom > 0 ? insets.bottom + 14 : clamp(14, h * 0.03, 28);
+  const controlsBottom = transportBottom(h);
   const headTop =
     insets.top > 0
       ? insets.top + 10
@@ -243,15 +263,19 @@ export function finaleLayout(v: Omit<Vp, "hy">) {
   const headH = portrait ? 30 : Math.max(clamp(14, w * 0.0125, 19), 28);
   const top = Math.round(headTop + headH + gap);
   const ctlGap = 10;
-  const bottom = Math.round(transportBottom + (bar ? 44 + ctlGap : 40 * 2 + 8 + ctlGap + 4));
+  const rowH = portrait ? PORTRAIT_ROW : 40;
+  const bottom = Math.round(controlsBottom + ctlGap + (bar ? 44 : rowH * 2 + 8 + 4));
   const side = portrait ? 16 : m;
-  const aspect = portrait ? CARD_ASPECT.port : CARD_ASPECT.land;
+  const card = portrait ? GRAPHIC_INSET.port : GRAPHIC_INSET.land;
+  const aspect = card.width / card.height;
   const cw = Math.max(120, Math.floor(Math.min(w - 2 * side, (h - top - bottom) * aspect)));
-  const ch = Math.round(cw / aspect);
-  const cx = Math.round((w - cw) / 2);
+  const ch = portrait ? cw / aspect : Math.round(cw / aspect);
+  const cx = (w - cw) / 2;
   const cy = Math.round(top + (h - top - bottom - ch) / 2);
-  const edge = Math.round(Math.max(side, Math.min(cx, w / 2 - 420)));
-  return { bar, cw, ch, cx, cy, edge, ctlBottom: Math.round(transportBottom + (TBTN - CTL_H) / 2) };
+  const edge = portrait
+    ? cx + (cw * card.pad) / card.width
+    : Math.round(Math.max(side, Math.min(cx, w / 2 - 420)));
+  return { bar, cw, ch, cx, cy, edge, ctlBottom: Math.round(controlsBottom + (TBTN - CTL_H) / 2) };
 }
 
 export function horizonFor(beat: number, v: Omit<Vp, "hy">): number {
@@ -260,14 +284,15 @@ export function horizonFor(beat: number, v: Omit<Vp, "hy">): number {
     case 0:
       return Math.round(p ? h * 0.6 : h * 0.665);
     case 1:
-      return Math.round(Math.min(h * 0.74, h - 168));
+      return Math.round(Math.min(h * 0.74, h - (p ? transportBottom(h) + 140 : 168)));
     case 2:
       return Math.round(
         p ? h * 0.66 : Math.min(Math.max(h * 0.72, top + hero + statement * 2.2 + 120), h - 148),
       );
     case 3:
-      return Math.round(h - (p ? 158 : 148));
+      return Math.round(h - (p ? transportBottom(h) + 140 : 148));
     case 4:
+      if (p) return Math.round(Math.min(h * 0.74, h - transportBottom(h) - 158));
       return Math.round(Math.min(Math.max(h * 0.74, top + hero + statement * 1.4 + 140), h - 148));
     case 5:
       return Math.round(Math.min(h * 0.72, h - 186));
@@ -308,7 +333,6 @@ export interface BeatProps {
   readonly fontTick: number;
   readonly hideMoney: boolean;
   readonly onHold: (hold: boolean) => void;
-  readonly onOpenUsage: () => void;
   readonly copy: WrappedCopy;
 }
 
@@ -460,7 +484,17 @@ function SceneSvg({
         />,
       );
     } else if (p.k === "path") {
-      nodes.push(<path key={key} d={p.d} fill={p.fill} />);
+      nodes.push(
+        <path
+          key={key}
+          d={p.d}
+          fill={p.fill ? use(p.fill, `${i}f`) : "none"}
+          stroke={p.stroke ? use(p.stroke, `${i}s`) : undefined}
+          strokeWidth={p.stroke ? (p.sw ?? 2) : undefined}
+          strokeLinejoin={p.stroke ? "round" : undefined}
+          strokeLinecap={p.stroke ? "round" : undefined}
+        />,
+      );
     } else if (p.k === "hatch") {
       const cid = `${id}-${i}c`;
       defs.push(
@@ -538,8 +572,6 @@ export function FinaleStage<T extends string>({
   sceneId,
   radius,
   flat = false,
-  hideMoney,
-  setHideMoney,
   finish,
   finishes,
   finishLabel,
@@ -548,6 +580,7 @@ export function FinaleStage<T extends string>({
   copy,
   onBack,
   onReplay,
+  onClose,
 }: {
   readonly model: WrappedStoryModel;
   readonly vp: Vp;
@@ -555,8 +588,6 @@ export function FinaleStage<T extends string>({
   readonly sceneId: string;
   readonly radius: number;
   readonly flat?: boolean;
-  readonly hideMoney: boolean;
-  readonly setHideMoney: (next: boolean) => void;
   readonly finish: T;
   readonly finishes: readonly (FinaleFinish<T> & { readonly label: string })[];
   readonly finishLabel: string;
@@ -565,6 +596,7 @@ export function FinaleStage<T extends string>({
   readonly copy: WrappedCopy;
   readonly onBack?: (() => void) | undefined;
   readonly onReplay?: (() => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
 }) {
   const { w, portrait } = vp;
   const cardRef = useRef<HTMLDivElement>(null);
@@ -574,7 +606,6 @@ export function FinaleStage<T extends string>({
   const [busy, setBusy] = useState(false);
   const noteTimer = useRef(0);
   const { bar, cw, ch, cx, cy, edge, ctlBottom } = finaleLayout(vp);
-  const hasMoney = model.costUsd > 0;
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clear export status timeout on unmount
   useEffect(() => {
@@ -646,46 +677,24 @@ export function FinaleStage<T extends string>({
   };
 
   const wide = bar ? undefined : "hz-lg";
-  /* On a phone the four controls share one row. A longer language first drops the word from
-     "Hide $", then shows Copy and Save as icons, so the row never runs off the screen. */
+  const gridEdge = portrait ? Math.min(edge, (w - MIN_GRID_WIDTH) / 2) : cx;
   const labelWidth = (label: string) => measure(label, 12, 500, false, -0.005);
-  const control = (label: string | null) => (label === null ? 37 : 43 + labelWidth(label));
-  const rowWidth = (hide: string, pair: boolean) =>
-    (hasMoney ? control(hide) + 6 : 0) +
-    60 +
-    6 +
-    control(pair ? copy.copyShort : null) +
-    6 +
-    control(pair ? copy.saveShort : null);
-  const rowRoom = w - 24;
-  const compact = bar
-    ? 0
-    : rowWidth(copy.hideMoney, true) <= rowRoom
-      ? 0
-      : rowWidth("$", true) <= rowRoom
-        ? 1
-        : 2;
-  const hideBtn = hasMoney ? (
-    <button
-      type="button"
-      className="hz-ctl"
-      aria-label={copy.hideMoney}
-      aria-pressed={hideMoney}
-      onClick={() => setHideMoney(!hideMoney)}
-    >
-      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-        <path
-          d="M3 12s3.3-6 9-6 9 6 9 6-3.3 6-9 6-9-6-9-6Z"
-          stroke="currentColor"
-          strokeWidth="2"
-          strokeLinejoin="round"
-        />
-        <circle cx="12" cy="12" r="2.6" stroke="currentColor" strokeWidth="2" />
-        {hideMoney ? (
-          <path d="M4 4l16 16" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-        ) : null}
-      </svg>
-      {compact > 0 ? "$" : copy.hideMoney}
+  const rowRoom = w - 2 * gridEdge;
+  const fits = (first: string) => {
+    const labels = onClose
+      ? [first, copy.copyShort, copy.saveShort]
+      : [copy.copyShort, copy.saveShort];
+    const widths = labels.map((label) => 43 + labelWidth(label));
+    return onBack && onReplay
+      ? Math.max(...widths) * widths.length + 8 * (widths.length - 1) <= rowRoom
+      : widths.reduce((sum, width) => sum + width + 6, 60) <= rowRoom;
+  };
+  const compact = bar || fits("Close") ? 0 : 2;
+  const closeBtn = onClose ? (
+    <button type="button" className="hz-ctl" onClick={onClose}>
+      <span>
+        <T>Close</T>
+      </span>
     </button>
   ) : null;
   const finishBtn = (
@@ -785,7 +794,7 @@ export function FinaleStage<T extends string>({
             data-testid="hz-ctl-left"
             style={{ left: edge, bottom: ctlBottom, ...d(620) }}
           >
-            {hideBtn}
+            {closeBtn}
             {finishBtn}
           </div>
           <div
@@ -801,11 +810,13 @@ export function FinaleStage<T extends string>({
         <div
           className="hz-ctl-grid hz-fade"
           data-testid="hz-ctl-row"
-          style={{ left: cx, width: cw, top: cy + ch + 10, ...d(620) }}
+          style={{ left: gridEdge, right: gridEdge, top: cy + ch + 10, ...d(620) }}
         >
-          {hideBtn ?? <div />}
-          {copyBtn}
-          {saveBtn}
+          <div className="hz-ctl-actions">
+            {closeBtn}
+            {copyBtn}
+            {saveBtn}
+          </div>
           <button type="button" className="hz-ctl" aria-label={copy.previous} onClick={onBack}>
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
@@ -840,7 +851,7 @@ export function FinaleStage<T extends string>({
           data-testid="hz-ctl-row"
           style={{ left: cx, width: cw, top: cy + ch + 12, ...d(620) }}
         >
-          {hideBtn}
+          {closeBtn}
           {finishBtn}
           {copyBtn}
           {saveBtn}
@@ -878,12 +889,12 @@ export function WrappedHead({
   );
 }
 
-export function initialBeat(fallback = 0): number {
+export function initialBeat(fallback: number, count: number): number {
   if (typeof window === "undefined") return fallback;
   const raw = Number(new URLSearchParams(window.location.search).get("b"));
-  return Number.isInteger(raw) && raw >= 1 && raw <= BEAT_COUNT
+  return Number.isInteger(raw) && raw >= 1 && raw <= count
     ? raw - 1
-    : clamp(0, fallback, LAST);
+    : clamp(0, fallback, count - 1);
 }
 
 export function prefersReducedMotion(): boolean {

@@ -1,5 +1,12 @@
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
+import {
+  saveUsageAccess,
+  usageAccessReadsLabel,
+  usagePromptKey,
+} from "@t3tools/client-runtime/state/usage-access";
+import type { EnvironmentId, UsageProviderKind } from "@t3tools/contracts";
+import { wrappedUsageIntro, type WrappedPlayback } from "@t3tools/client-runtime/state/wrapped";
 import { formatCount } from "@t3tools/shared/usageFormat";
 import {
   buildWrappedStoryModel,
@@ -7,6 +14,7 @@ import {
   formatWrappedShortDate,
   formatWrappedStreakSpan,
   type WrappedStoryModel,
+  type WrappedSlideId,
   type WrappedTimingVariant,
 } from "@t3tools/shared/wrappedStoryModel";
 import { msg } from "gt-i18n";
@@ -14,13 +22,16 @@ import { Platform } from "nitro-ui-core";
 import { useState } from "react";
 import { Text, View } from "nitro-ui-renderer";
 
-import { type MessageResolver, useMessages } from "../../i18n/messages.ts";
+import { type MessageResolver, useFormattingLocale, useMessages } from "../../i18n/messages.ts";
 import { environmentCatalog } from "../../state/environments.ts";
 import { appAtomRegistry } from "../../state/registry.ts";
-import { useWrapped, useWrappedMachines } from "../../state/wrapped.ts";
+import { serverEnvironment } from "../../state/server.ts";
+import { ToggleRow } from "../settings/controls.tsx";
+import { useWrapped } from "../../state/wrapped.ts";
 import { ActivityIndicator } from "../../ui/ActivityIndicator.tsx";
 import { Button } from "../../ui/Button.tsx";
 import { NavigationBar } from "../../ui/NavigationBar.tsx";
+import { Pressable } from "../../ui/Pressable.tsx";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { ScrollPage } from "../../ui/ScrollPage.tsx";
 import { useTheme } from "../../ui/theme.ts";
@@ -42,6 +53,7 @@ const PALETTE = {
   obsidian: "#0F1117",
   slate: "#13161F",
   finaleBg: "#191C25",
+  finaleBgLight: "#E9E6DE",
   coral: "#FB7185",
   golden: "#FFF3E2",
   espresso: "#191412",
@@ -52,20 +64,32 @@ const PALETTE = {
   vermilionDark: "#160A08",
   bone: "#E8E3D8",
   indigo: "#818CF8",
+  indigoLight: "#4F46E5",
 } as const;
 
-type ChapterId =
-  | "origin"
-  | "value"
-  | "fleet"
-  | "time"
-  | "rhythm"
-  | "models"
-  | "leverage"
-  | "finale";
+function wrappedBookendPalette(appearance: "light" | "dark") {
+  if (appearance === "light") {
+    return {
+      bg: PALETTE.paper,
+      ink: PALETTE.paperInk,
+      dim: "rgba(14,16,21,0.64)",
+      muted: "rgba(14,16,21,0.42)",
+      dotOffline: "rgba(14,16,21,0.28)",
+      accent: PALETTE.indigoLight,
+    };
+  }
+  return {
+    bg: PALETTE.ink,
+    ink: "#F4EFE6",
+    dim: "rgba(244,239,230,0.66)",
+    muted: "rgba(244,239,230,0.48)",
+    dotOffline: "rgba(244,239,230,0.32)",
+    accent: PALETTE.indigo,
+  };
+}
 
 interface ChapterSpec {
-  readonly id: ChapterId;
+  readonly id: Exclude<WrappedSlideId, "cover">;
   readonly bg: string;
   readonly ink: string;
   readonly dim: string;
@@ -216,15 +240,234 @@ function timingHeadline(timing: WrappedTimingVariant, m: MessageResolver): strin
   }
 }
 
-function activeChaptersFor(model: WrappedStoryModel): readonly ChapterSpec[] {
-  if (model.isUsageOnly) {
-    return CHAPTERS.filter((c) => c.id === "value" || c.id === "models" || c.id === "finale");
-  }
-  return CHAPTERS.filter((c) => {
-    if (c.id === "models" && model.horizonModels.length === 0) return false;
-    if (c.id === "leverage" && model.toolCalls <= 0) return false;
-    return true;
+function activeChaptersFor(
+  model: WrappedStoryModel,
+  appearance: "light" | "dark",
+): readonly ChapterSpec[] {
+  return model.slideIds.flatMap((id) =>
+    CHAPTERS.filter((chapter) => chapter.id === id).map((chapter) =>
+      chapter.id === "finale" && appearance === "light"
+        ? {
+            ...chapter,
+            bg: PALETTE.finaleBgLight,
+            ink: PALETTE.paperInk,
+            dim: "rgba(14,16,21,0.62)",
+            accent: PALETTE.indigoLight,
+            dark: false,
+          }
+        : chapter,
+    ),
+  );
+}
+
+const FLEET_THREADS = [
+  [0, 100],
+  [8, 91],
+  [3, 97],
+  [14, 84],
+  [22, 94],
+  [5, 79],
+  [18, 88],
+  [11, 100],
+  [2, 86],
+  [16, 95],
+] as const;
+
+function FleetChart({ model }: { readonly model: WrappedStoryModel }) {
+  const threads = FLEET_THREADS.slice(0, Math.max(1, model.peakConcurrentThreads));
+  const subs = Math.min(14, model.peakConcurrentSubagents);
+  const lanes = threads.flatMap(([start, end], group) => {
+    const count = Math.floor(subs / threads.length) + (group < subs % threads.length ? 1 : 0);
+    return [
+      { key: `thread-${group}`, start, end, color: "#FFFFFF" },
+      ...Array.from({ length: count }, (_, index) => {
+        const spread = 4.5 * ((group + index) % 4);
+        return {
+          key: `sub-${group}-${index}`,
+          start: 30 + spread,
+          end: 72 + spread * 0.8,
+          color: PALETTE.sky,
+        };
+      }),
+    ];
   });
+  const height = Math.min(11, Math.floor(112 / lanes.length));
+  return (
+    <View layout={{ gap: height, paddingVertical: 14, marginTop: 10 }}>
+      <View
+        layout={{ position: "absolute", left: "51%", width: "10%", top: 0, bottom: 0 }}
+        style={{ background: "rgba(125,227,255,0.08)" }}
+      />
+      {lanes.map(({ key, start, end, color }) => (
+        <View
+          key={key}
+          layout={{ height }}
+          style={{ background: "rgba(255,255,255,0.06)", cornerRadius: height / 2 }}
+        >
+          <View
+            layout={{ marginLeft: `${start}%`, width: `${end - start}%`, height }}
+            style={{ background: color, cornerRadius: height / 2 }}
+          />
+        </View>
+      ))}
+      <View
+        layout={{ position: "absolute", left: "56%", width: 2, top: 0, bottom: 0 }}
+        style={{ background: PALETTE.sky }}
+      />
+    </View>
+  );
+}
+
+function outputLabel(merged: boolean, m: MessageResolver) {
+  return merged
+    ? `${m(msg({ context: "navigation tab, pull requests" })`PRs`)} · ${m(msg({ context: "pull request state" })`Merged`)}`
+    : m(msg({ context: "noun, page title for one workflow run" })`Run`);
+}
+
+function MonthlyChart({ model }: { readonly model: WrappedStoryModel }) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const showPrs = model.monthlyOutput.some((month) => month.mergedPullRequests > 0);
+  const values = model.monthlyOutput.map((month) =>
+    showPrs ? month.mergedPullRequests : month.runs,
+  );
+  const first = values.findIndex((value) => value > 0);
+  if (first < 0) return null;
+  const last = values.findLastIndex((value) => value > 0);
+  const start = Math.max(0, Math.min(first, last - 3));
+  const visible = values.slice(start, Math.max(last + 1, start + 4));
+  const max = Math.max(...visible);
+  const best = model.mostProductiveMonthIndex;
+  const peak = best !== null && values[best] === max ? best : values.indexOf(max);
+  const label = new Intl.DateTimeFormat(locale, { month: visible.length > 7 ? "narrow" : "short" });
+  const peakMonth = new Intl.DateTimeFormat(locale, { month: "long" }).format(
+    new Date(model.year, peak, 1),
+  );
+  return (
+    <View layout={{ gap: 12, marginTop: 18 }}>
+      <Text fontSize={14} fontWeight="semibold" color={PALETTE.vermilionInk}>
+        {`${peakMonth} · ${outputLabel(showPrs, m)} × ${formatCount(max, locale)}`}
+      </Text>
+      <View layout={{ flexDirection: "row", alignItems: "flex-end" }}>
+        {visible.map((value, offset) => {
+          const month = start + offset;
+          const isPeak = month === peak;
+          return (
+            <View key={month} layout={{ flex: 1, alignItems: "center", gap: 8 }}>
+              <View
+                layout={{
+                  width: "68%",
+                  height: value ? Math.max(10, Math.round((136 * value) / max)) : 4,
+                }}
+                style={{
+                  background: isPeak ? PALETTE.vermilionInk : PALETTE.vermilionDark,
+                  opacity: isPeak ? 1 : value ? 0.78 : 0.24,
+                }}
+              />
+              <Text
+                fontSize={11}
+                fontWeight={isPeak ? "bold" : "medium"}
+                color={PALETTE.vermilionInk}
+              >
+                {label.format(new Date(model.year, month, 1))}
+              </Text>
+            </View>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+function ModelTimeline({ model }: { readonly model: WrappedStoryModel }) {
+  const m = useMessages();
+  const locale = useFormattingLocale();
+  const timeline = model.modelTimeline;
+  const first = timeline[0]!.monthIndex;
+  const last = timeline.at(-1)!.monthIndex;
+  const [selection, setSelection] = useState<number | null>(null);
+  const selected =
+    selection !== null && selection >= first && selection <= last
+      ? selection
+      : timeline[Math.floor(timeline.length / 2)]!.monthIndex;
+  const top = model.horizonModels[0];
+  const annual = model.modelRows[0];
+  const shortMonth = new Intl.DateTimeFormat(locale, { month: "short" });
+  const percent = new Intl.NumberFormat(locale, { style: "percent" });
+  const offsets = last - first < 3 ? [-1, 0, 1] : [-2, -1, 0, 1, 2];
+
+  return (
+    <View layout={{ gap: 24, paddingVertical: 16 }}>
+      {top && annual ? (
+        <View layout={{ gap: 6 }}>
+          <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <View
+              layout={{ width: 24, height: 8 }}
+              style={{ background: top.color, cornerRadius: 4 }}
+            />
+            <Text fontSize={12} fontWeight="semibold" color={PALETTE.paperInk}>
+              {`${m(msg("TOP MODEL"))} · ${model.year}`}
+            </Text>
+          </View>
+          <Text fontSize={40} fontWeight="bold" color={PALETTE.paperInk} numberOfLines={0}>
+            {top.name}
+          </Text>
+          <Text fontSize={32} fontWeight="bold" color={modelColor(top.provider, 0)}>
+            {percent.format(annual.share)}
+          </Text>
+        </View>
+      ) : null}
+      <View>
+        {offsets.map((offset) => {
+          const month = selected + offset;
+          if (month < first || month > last) return <View key={month} layout={{ height: 50 }} />;
+          const entry = timeline.find((item) => item.monthIndex === month);
+          const active = offset === 0;
+          const size = active ? 17 : 15;
+          return (
+            <Pressable
+              key={month}
+              onPress={() => setSelection(month)}
+              layout={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 8,
+                minHeight: 50,
+                paddingHorizontal: 12,
+                paddingVertical: 6,
+              }}
+              style={{
+                background: active ? PALETTE.bone : PALETTE.paperCream,
+                cornerRadius: 12,
+                opacity: active ? 1 : Math.abs(offset) === 1 ? 0.72 : 0.5,
+              }}
+            >
+              <Text
+                fontSize={14}
+                fontWeight="semibold"
+                color={PALETTE.paperInk}
+                layout={{ width: 48 }}
+              >
+                {shortMonth.format(new Date(model.year, month, 1))}
+              </Text>
+              <Text
+                fontSize={size}
+                fontWeight={active ? "bold" : "medium"}
+                color={entry?.color ?? PALETTE.paperInk}
+                layout={{ flex: 1 }}
+                numberOfLines={active ? 0 : 1}
+              >
+                {entry?.name ?? "–"}
+              </Text>
+              <Text fontSize={size} fontWeight="bold" color={PALETTE.paperInk} textAlign="end">
+                {entry ? percent.format(entry.share) : "–"}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
 }
 
 function ChapterContent({
@@ -239,6 +482,13 @@ function ChapterContent({
   const m = useMessages();
 
   if (chapter.id === "origin") {
+    if (!model.era) {
+      return (
+        <Text fontSize={40} fontWeight="bold" color={chapter.ink}>
+          {model.topProjects[0]?.title}
+        </Text>
+      );
+    }
     const line1 = model.era === "before-alpha" ? m(msg("Before")) : m(msg("Class of"));
     const line2 =
       model.era === "before-alpha"
@@ -351,7 +601,6 @@ function ChapterContent({
 
   if (chapter.id === "fleet") {
     const peakAgents = Math.max(1, model.peakConcurrentAgents);
-    const barCount = Math.min(peakAgents, 26);
     const fanOut = model.maxSubagentFanOut;
     return (
       <View layout={{ gap: 10, paddingTop: 16, paddingBottom: 16 }}>
@@ -364,37 +613,22 @@ function ChapterContent({
         <Text fontSize={22} fontWeight="bold" color={chapter.ink}>
           {m(msg("agents running in parallel at your peak."))}
         </Text>
+        <FleetChart model={model} />
         {fanOut >= 2 ? (
           <Text fontSize={15} color={chapter.accent}>
             {m(msg`1→${{ count: fanOut }} from a single prompt`)}
           </Text>
         ) : null}
-        <View
-          layout={{
-            flexDirection: "row",
-            alignItems: "flex-end",
-            height: 84,
-            gap: 3,
-            paddingTop: 16,
-          }}
-        >
-          {Array.from({ length: barCount }, (_, i) => {
-            const center = (barCount - 1) / 2;
-            const norm = center > 0 ? 1 - Math.abs(i - center) / center : 1;
-            const wave = 0.5 + 0.5 * Math.sin((norm * Math.PI) / 2);
-            const h = Math.max(18, Math.round(wave * 68));
-            return (
-              <View
-                key={`fleet-${i}`}
-                layout={{ flex: 1, height: h }}
-                style={{
-                  background: i === Math.round(center) ? chapter.accent : chapter.ink,
-                  cornerRadius: 3,
-                }}
-              />
-            );
-          })}
-        </View>
+        {model.worktreeThreads >= 2 ? (
+          <Text fontSize={15} color={chapter.dim}>
+            {`${m(msg("Worktrees"))} · ${formatCount(model.worktreeThreads)}`}
+          </Text>
+        ) : null}
+        {model.liveSteers >= 2 ? (
+          <Text fontSize={15} color={chapter.dim}>
+            {`${m(msg("Steered the active turn"))} · ${formatCount(model.liveSteers)}×`}
+          </Text>
+        ) : null}
       </View>
     );
   }
@@ -471,6 +705,7 @@ function ChapterContent({
   }
 
   if (chapter.id === "models") {
+    if (model.modelTimeline.length >= 2) return <ModelTimeline model={model} />;
     const top = model.horizonModels[0];
     return (
       <View layout={{ gap: 12, paddingTop: 16, paddingBottom: 16 }}>
@@ -478,7 +713,7 @@ function ChapterContent({
           {m(msg("TOP MODEL"))}
         </Text>
         <Text fontSize={40} fontWeight="bold" color={modelColor(top?.provider ?? null, 0)}>
-          {top?.name ?? model.topModelShort ?? "Claude"}
+          {top?.name ?? model.topModelShort ?? "–"}
         </Text>
         <View layout={{ flexDirection: "row", height: 12, gap: 3, paddingTop: 8 }}>
           {model.horizonModels.slice(0, 5).map((entry, idx) => (
@@ -509,17 +744,29 @@ function ChapterContent({
   }
 
   if (chapter.id === "leverage") {
+    const hasPrs = model.mergedPullRequests > 0;
+    const showActions = !hasPrs && model.toolCalls > 0;
+    const showLines = !hasPrs && !showActions && model.runs === 0;
     return (
       <View layout={{ gap: 10, paddingTop: 16, paddingBottom: 16 }}>
         <Text fontSize={11} fontWeight="semibold" color={chapter.dim}>
           {m(msg("AGENT LEVERAGE"))}
         </Text>
         <Text fontSize={56} fontWeight="bold" color={chapter.ink}>
-          {formatCount(model.toolCalls)}
+          {showLines
+            ? `+${formatCount(model.linesAdded)} / −${formatCount(model.linesDeleted)}`
+            : hasPrs || showActions
+              ? formatCount(model.mergedPullRequests || model.toolCalls)
+              : `${formatCount(model.runs)}×`}
         </Text>
         <Text fontSize={18} color={chapter.dim}>
-          {m(msg("agent actions executed."))}
+          {showLines
+            ? m(msg("Lines changed"))
+            : showActions
+              ? m(msg("agent actions executed."))
+              : outputLabel(hasPrs, m)}
         </Text>
+        <MonthlyChart model={model} />
       </View>
     );
   }
@@ -531,88 +778,102 @@ function ChapterContent({
 
   return (
     <View layout={{ gap: 10, paddingTop: 6, paddingBottom: 20 }}>
-      <View
-        layout={{ padding: 16, gap: 4 }}
-        style={{ background: PALETTE.emerald, cornerRadius: 14 }}
-      >
-        <Text fontSize={10} fontWeight="semibold" color="rgba(246,241,225,0.72)">
-          {model.costUsd > 0 ? m(msg("API-EQUIVALENT VALUE")) : m(msg("TOKENS PROCESSED"))}
-        </Text>
-        <Text fontSize={40} fontWeight="bold" color={PALETTE.paperCream}>
-          {heroValue}
-        </Text>
-        {model.costUsd > 0 && model.cacheSavingsUsd > 0 ? (
-          <Text fontSize={13} fontWeight="semibold" color={PALETTE.mint}>
-            {m(msg`${{ amount: formatUsdCompact(model.cacheSavingsUsd) }} saved`)}
+      {model.slideIds.includes("value") ? (
+        <View
+          layout={{ padding: 16, gap: 4 }}
+          style={{ background: PALETTE.emerald, cornerRadius: 14 }}
+        >
+          <Text fontSize={10} fontWeight="semibold" color="rgba(246,241,225,0.72)">
+            {model.costUsd > 0 ? m(msg("API-EQUIVALENT VALUE")) : m(msg("TOKENS PROCESSED"))}
           </Text>
+          <Text fontSize={40} fontWeight="bold" color={PALETTE.paperCream}>
+            {heroValue}
+          </Text>
+          {model.costUsd > 0 && model.cacheSavingsUsd > 0 ? (
+            <Text fontSize={13} fontWeight="semibold" color={PALETTE.mint}>
+              {m(msg`${{ amount: formatUsdCompact(model.cacheSavingsUsd) }} saved`)}
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
+
+      <View layout={{ flexDirection: "row", gap: 8 }}>
+        {model.slideIds.includes("fleet") ? (
+          <View
+            layout={{ flex: 1, padding: 14, gap: 4 }}
+            style={{ background: PALETTE.cobalt, cornerRadius: 14 }}
+          >
+            <Text fontSize={32} fontWeight="bold" color="#FFFFFF">
+              {String(Math.max(1, model.peakConcurrentAgents))}
+            </Text>
+            <Text fontSize={12} fontWeight="semibold" color="#FFFFFF">
+              {m(msg("Peak agents"))}
+            </Text>
+          </View>
+        ) : null}
+        {model.slideIds.includes("models") ? (
+          <View
+            layout={{ flex: 1, padding: 14, gap: 4 }}
+            style={{ background: PALETTE.paperCream, cornerRadius: 14 }}
+          >
+            <Text
+              fontSize={20}
+              fontWeight="bold"
+              color={modelColor(topModel?.provider ?? null, 0)}
+              numberOfLines={1}
+            >
+              {topModel?.name ?? model.topModelShort ?? "–"}
+            </Text>
+            <Text fontSize={12} color={PALETTE.paperInk}>
+              {topModel ? m(msg`${{ pct: Math.round(topModel.pct) }}% of prompts`) : ""}
+            </Text>
+          </View>
         ) : null}
       </View>
 
       <View layout={{ flexDirection: "row", gap: 8 }}>
-        <View
-          layout={{ flex: 1, padding: 14, gap: 4 }}
-          style={{ background: PALETTE.cobalt, cornerRadius: 14 }}
-        >
-          <Text fontSize={32} fontWeight="bold" color="#FFFFFF">
-            {String(Math.max(1, model.peakConcurrentAgents))}
-          </Text>
-          <Text fontSize={12} fontWeight="semibold" color="#FFFFFF">
-            {m(msg("Peak agents"))}
-          </Text>
-        </View>
-        <View
-          layout={{ flex: 1, padding: 14, gap: 4 }}
-          style={{ background: PALETTE.paperCream, cornerRadius: 14 }}
-        >
-          <Text
-            fontSize={20}
-            fontWeight="bold"
-            color={modelColor(topModel?.provider ?? null, 0)}
-            numberOfLines={1}
+        {model.slideIds.includes("time") ? (
+          <View
+            layout={{ flex: 1, padding: 14, gap: 4 }}
+            style={{ background: PALETTE.slate, cornerRadius: 14 }}
           >
-            {topModel?.name ?? model.topModelShort ?? "Claude"}
-          </Text>
-          <Text fontSize={12} color={PALETTE.paperInk}>
-            {topModel ? m(msg`${{ pct: Math.round(topModel.pct) }}% of prompts`) : ""}
-          </Text>
-        </View>
-      </View>
-
-      <View layout={{ flexDirection: "row", gap: 8 }}>
-        <View
-          layout={{ flex: 1, padding: 14, gap: 4 }}
-          style={{ background: PALETTE.slate, cornerRadius: 14 }}
-        >
-          <Text fontSize={28} fontWeight="bold" color="#FFFFFF">
-            {formatHoursHero(model.activeAgentSeconds)}
-          </Text>
-          <Text fontSize={11} color="rgba(255,255,255,0.72)">
-            {`${formatDurationShort(model.longestTurnSeconds)} solo`}
-          </Text>
-        </View>
-        <View
-          layout={{ flex: 1, padding: 14, gap: 4 }}
-          style={{ background: PALETTE.golden, cornerRadius: 14 }}
-        >
-          <Text fontSize={18} fontWeight="bold" color={PALETTE.espresso} numberOfLines={1}>
-            {timingHeadline(model.timing, m)}
-          </Text>
-          <Text fontSize={12} fontWeight="semibold" color={PALETTE.sunset}>
-            {formatWrappedHour(model.peakHour)}
-          </Text>
-        </View>
+            <Text fontSize={28} fontWeight="bold" color="#FFFFFF">
+              {formatHoursHero(model.activeAgentSeconds)}
+            </Text>
+            <Text fontSize={11} color="rgba(255,255,255,0.72)">
+              {`${formatDurationShort(model.longestTurnSeconds)} solo`}
+            </Text>
+          </View>
+        ) : null}
+        {model.slideIds.includes("rhythm") ? (
+          <View
+            layout={{ flex: 1, padding: 14, gap: 4 }}
+            style={{ background: PALETTE.golden, cornerRadius: 14 }}
+          >
+            <Text fontSize={18} fontWeight="bold" color={PALETTE.espresso} numberOfLines={1}>
+              {timingHeadline(model.timing, m)}
+            </Text>
+            <Text fontSize={12} fontWeight="semibold" color={PALETTE.sunset}>
+              {formatWrappedHour(model.peakHour)}
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       <View
         layout={{ flexDirection: "row", justifyContent: "space-between", padding: 14 }}
         style={{ background: PALETTE.bone, cornerRadius: 14 }}
       >
-        <Text fontSize={22} fontWeight="bold" color={PALETTE.paperInk}>
-          {`${formatCount(model.prompts)} ${m(msg("prompts"))}`}
-        </Text>
-        <Text fontSize={22} fontWeight="bold" color={PALETTE.paperInk}>
-          {`${formatCount(model.threads)} ${m(msg("threads"))}`}
-        </Text>
+        {model.prompts > 0 ? (
+          <Text fontSize={22} fontWeight="bold" color={PALETTE.paperInk}>
+            {`${formatCount(model.prompts)} ${m(msg("prompts"))}`}
+          </Text>
+        ) : null}
+        {model.threads > 0 ? (
+          <Text fontSize={22} fontWeight="bold" color={PALETTE.paperInk}>
+            {`${formatCount(model.threads)} ${m(msg("threads"))}`}
+          </Text>
+        ) : null}
       </View>
 
       <Button label={m(msg("Replay"))} tone="primary" onPress={onReplay} />
@@ -620,11 +881,117 @@ function ChapterContent({
   );
 }
 
-function WrappedLoadedRunner() {
+function WrappedUsageQuestion({
+  playback,
+  onContinue,
+}: {
+  readonly playback: WrappedPlayback;
+  readonly onContinue: (playback: WrappedPlayback) => void;
+}) {
   const theme = useTheme();
   const m = useMessages();
+  const [declined, setDeclined] = useState<ReadonlySet<string>>(() => new Set());
+  const [saving, setSaving] = useState(false);
+  const [failedGrants, setFailedGrants] = useState<ReadonlySet<EnvironmentId> | null>(null);
+  const { prompts } = playback;
+  const answer = async (allowSelected: boolean | null) => {
+    setSaving(true);
+    if (allowSelected === null) {
+      onContinue(await playback.continueWith(failedGrants ?? new Set()));
+      return;
+    }
+    const { failure, grants } = await saveUsageAccess({
+      prompts,
+      declined,
+      allowSelected,
+      onlyUnanswered: true,
+      configFor: (environmentId) =>
+        appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      mutate: (target) =>
+        runAtomCommand(appAtomRegistry, serverEnvironment.mutateProviderInstance, target, {
+          reportFailure: false,
+          reportDefect: false,
+        }),
+    });
+    if (failure !== undefined) {
+      setSaving(false);
+      setFailedGrants(grants);
+      return;
+    }
+    onContinue(await playback.continueWith(grants));
+  };
+  return (
+    <View layout={{ flex: 1, padding: 20 }} style={{ background: theme.screen }}>
+      <ScrollPage gap={16}>
+        <Text fontSize={24} fontWeight="bold" color={theme.foreground}>
+          {m(msg("Show agent usage?"))}
+        </Text>
+        <Text fontSize={16} color={theme.secondary}>
+          {m(wrappedUsageIntro)}
+        </Text>
+        <Text fontSize={15} color={theme.secondary}>
+          {m(msg("T3 Code reads these from each agent, system-wide. Pick which agents to allow."))}
+        </Text>
+        {prompts.map((prompt) => {
+          const key = usagePromptKey(prompt);
+          const provider = appAtomRegistry
+            .get(serverEnvironment.configValueAtom(prompt.environmentId))
+            ?.providers.find((p) => p.instanceId === prompt.instanceId);
+          return (
+            <ToggleRow
+              key={key}
+              title={resolveProviderInstanceDisplayName(provider ?? prompt)}
+              description={`${prompt.environmentLabel} · ${usageAccessReadsLabel(prompt.driver, m)}`}
+              disabled={saving}
+              value={!declined.has(key)}
+              onChange={(checked) =>
+                setDeclined((current) => {
+                  const next = new Set(current);
+                  if (checked) next.delete(key);
+                  else next.add(key);
+                  return next;
+                })
+              }
+            />
+          );
+        })}
+        {failedGrants ? (
+          <Text fontSize={15} color={theme.danger}>
+            {m(msg("Could not save usage access"))}
+          </Text>
+        ) : null}
+        {saving ? <ActivityIndicator /> : null}
+        <Button
+          label={m(msg("Allow"))}
+          fullWidth
+          tone="primary"
+          disabled={saving || declined.size === prompts.length}
+          onPress={() => void answer(true)}
+        />
+        <Button
+          label={m(msg("Don't allow"))}
+          fullWidth
+          disabled={saving}
+          onPress={() => void answer(false)}
+        />
+        <Button
+          label={m(msg("Skip"))}
+          fullWidth
+          tone="text"
+          disabled={saving}
+          onPress={() => void answer(null)}
+        />
+      </ScrollPage>
+    </View>
+  );
+}
+
+function WrappedLoadedRunner({ live }: { readonly live: ReturnType<typeof useWrapped> }) {
+  const theme = useTheme();
+  const shell = wrappedBookendPalette(theme.appearance);
+  const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
-  const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
+  const [playback, setPlayback] = useState<WrappedPlayback | null>(null);
   const [ignoredOffline, setIgnoredOffline] = useState(false);
   const [index, setIndex] = useState(0);
 
@@ -635,17 +1002,17 @@ function WrappedLoadedRunner() {
   const leftOutCount = totalCount - connectedCount + (readyCount > 0 ? failedCount : 0);
   const anyFailedLeftOut = readyCount > 0 && failedCount > 0;
 
-  if (leftOutCount > 0 && !ignoredOffline) {
+  if (!playback && !live.isPending && leftOutCount > 0 && !ignoredOffline) {
     const offlineCount = leftOutCount;
     return (
-      <View layout={{ flex: 1, padding: 20, gap: 12 }} style={{ background: PALETTE.ink }}>
-        <Text fontSize={36} fontWeight="bold" color="#F4EFE6">
+      <View layout={{ flex: 1, padding: 20, gap: 12 }} style={{ background: shell.bg }}>
+        <Text fontSize={36} fontWeight="bold" color={shell.ink}>
           {offlineCount === 1 ? m(msg("One machine")) : m(msg`${{ count: offlineCount }} machines`)}
         </Text>
-        <Text fontSize={36} fontWeight="bold" color={PALETTE.indigo}>
+        <Text fontSize={36} fontWeight="bold" color={shell.accent}>
           {anyFailedLeftOut ? m(msg("unavailable.")) : m(msg("offline."))}
         </Text>
-        <Text fontSize={16} color="rgba(244,239,230,0.66)">
+        <Text fontSize={16} color={shell.dim}>
           {m(msg`${{ ready: readyCount }} of ${{ total: totalCount }} machines ready.`)}
         </Text>
         <View layout={{ paddingTop: 12, gap: 10 }}>
@@ -676,20 +1043,20 @@ function WrappedLoadedRunner() {
     );
   }
 
-  if (live.isPending || live.merged === null) {
+  if (!playback && !live.playback) {
     if (!live.isPending && totalCount > 0) {
       const deniedDiagnostics = live.environments.every(
         (env) => !env.isConnected || !env.canReadDiagnostics,
       );
       return (
-        <View layout={{ flex: 1, padding: 20, gap: 10 }} style={{ background: PALETTE.ink }}>
-          <Text fontSize={36} fontWeight="bold" color="#F4EFE6">
+        <View layout={{ flex: 1, padding: 20, gap: 10 }} style={{ background: shell.bg }}>
+          <Text fontSize={36} fontWeight="bold" color={shell.ink}>
             {m(msg("Could not load"))}
           </Text>
-          <Text fontSize={36} fontWeight="bold" color={PALETTE.indigo}>
+          <Text fontSize={36} fontWeight="bold" color={shell.accent}>
             {m(msg("Wrapped."))}
           </Text>
-          <Text fontSize={16} color="rgba(244,239,230,0.66)">
+          <Text fontSize={16} color={shell.dim}>
             {deniedDiagnostics
               ? m(msg("Diagnostics access is required to view Wrapped."))
               : m(msg("Check your environment connection and try again."))}
@@ -700,34 +1067,41 @@ function WrappedLoadedRunner() {
     return (
       <View
         layout={{ flex: 1, alignItems: "center", gap: 12, paddingTop: 200 }}
-        style={{ background: PALETTE.ink }}
+        style={{ background: shell.bg }}
       >
         <ActivityIndicator />
-        <Text fontSize={15} color={theme.secondary}>
+        <Text fontSize={15} color={shell.dim}>
           {m(msg("Reading your year..."))}
         </Text>
       </View>
     );
   }
 
-  const model = buildWrappedStoryModel(live.merged);
+  if (!playback) {
+    setPlayback(live.playback);
+    return null;
+  }
+  if (playback.prompts.length > 0) {
+    return <WrappedUsageQuestion playback={playback} onContinue={setPlayback} />;
+  }
+  const model = buildWrappedStoryModel(playback.summary);
   if (model.isEmpty) {
     return (
-      <View layout={{ flex: 1, padding: 20, gap: 10 }} style={{ background: PALETTE.ink }}>
-        <Text fontSize={36} fontWeight="bold" color="#F4EFE6">
+      <View layout={{ flex: 1, padding: 20, gap: 10 }} style={{ background: shell.bg }}>
+        <Text fontSize={36} fontWeight="bold" color={shell.ink}>
           {m(msg("No prompts"))}
         </Text>
-        <Text fontSize={36} fontWeight="bold" color={PALETTE.indigo}>
+        <Text fontSize={36} fontWeight="bold" color={shell.accent}>
           {m(msg("yet."))}
         </Text>
-        <Text fontSize={16} color="rgba(244,239,230,0.66)">
+        <Text fontSize={16} color={shell.dim}>
           {m(msg("Start a thread to get going."))}
         </Text>
       </View>
     );
   }
 
-  const chapters = activeChaptersFor(model);
+  const chapters = activeChaptersFor(model, theme.appearance);
   const lastIndex = chapters.length - 1;
   const activeIndex = Math.max(0, Math.min(lastIndex, index));
   const chapter = chapters[activeIndex] ?? chapters[0]!;
@@ -784,22 +1158,36 @@ function WrappedLoadedRunner() {
 }
 
 export function WrappedScreen() {
+  const theme = useTheme();
+  const shell = wrappedBookendPalette(theme.appearance);
   const m = useMessages();
   const insets = useSafeArea("left", "right", "bottom");
-  const machines = useWrappedMachines();
+  const live = useWrapped(WRAPPED_YEAR, resolveLocalTimeZone());
+  const seenLabels = new Map<string, (typeof live.environments)[number]>();
+  for (const machine of live.environments) {
+    const key = machine.label.trim().toLowerCase();
+    const existing = seenLabels.get(key);
+    const rank = (e: typeof machine) => (e.summary !== null ? 3 : e.isConnected ? 2 : 1);
+    if (!existing || rank(machine) > rank(existing)) {
+      seenLabels.set(key, machine);
+    }
+  }
+  const machines = Array.from(seenLabels.values()).sort(
+    (a, b) => a.label.trim().length - b.label.trim().length || a.label.localeCompare(b.label),
+  );
   const [started, setStarted] = useState(false);
 
   const connected = machines.filter((machine) => machine.isConnected);
   const offline = machines.filter((machine) => !machine.isConnected);
 
   return (
-    <View layout={{ flex: 1 }} style={{ background: PALETTE.ink }}>
+    <View layout={{ flex: 1 }} style={{ background: shell.bg }}>
       {Platform.OS === "ios" ? (
         <NavigationBar title={{ text: m(msg`Wrapped ${{ year: WRAPPED_YEAR }}`) }} />
       ) : null}
 
       {started ? (
-        <WrappedLoadedRunner />
+        <WrappedLoadedRunner live={live} />
       ) : (
         <View
           layout={{
@@ -812,13 +1200,13 @@ export function WrappedScreen() {
           }}
         >
           <View layout={{ gap: 6, paddingTop: 28 }}>
-            <Text fontSize={26} fontWeight="semibold" color="#F4EFE6">
+            <Text fontSize={26} fontWeight="semibold" color={shell.ink}>
               {m(msg`Code Wrapped ${{ year: WRAPPED_YEAR }}`)}
             </Text>
-            <Text fontSize={84} fontWeight="bold" color="#F4EFE6">
+            <Text fontSize={84} fontWeight="bold" color={shell.ink}>
               T3
             </Text>
-            <View layout={{ height: 2 }} style={{ background: PALETTE.indigo }} />
+            <View layout={{ height: 2 }} style={{ background: shell.accent }} />
             <View layout={{ gap: 6, paddingTop: 18 }}>
               {machines.map((machine) => (
                 <View
@@ -828,13 +1216,13 @@ export function WrappedScreen() {
                   <View
                     layout={{ width: 8, height: 8 }}
                     style={{
-                      background: machine.isConnected ? "#34D399" : "rgba(244,239,230,0.32)",
+                      background: machine.isConnected ? "#34D399" : shell.dotOffline,
                       cornerRadius: 4,
                     }}
                   />
                   <Text
                     fontSize={15}
-                    color={machine.isConnected ? "#F4EFE6" : "rgba(244,239,230,0.48)"}
+                    color={machine.isConnected ? shell.ink : shell.muted}
                     numberOfLines={1}
                   >
                     {machine.label}

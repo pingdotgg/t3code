@@ -1,12 +1,12 @@
-import {
-  type EnvironmentId,
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ProviderUsageAccess,
-  withProviderUsageAccess,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts";
 import { resolveProviderInstanceDisplayName } from "@t3tools/client-runtime/state/provider-instance-display";
-import { usageAccessReadsLabel } from "@t3tools/client-runtime/state/usage-access";
+import {
+  saveUsageAccess,
+  usageAccessReadsLabel,
+  usagePromptKey as promptKey,
+  type ContinueWithUsage,
+  type UsageAccessPrompt,
+} from "@t3tools/client-runtime/state/usage-access";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -34,18 +34,14 @@ import {
 import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 
-export interface UsageAccessPrompt {
-  readonly environmentId: EnvironmentId;
-  /** Shown only when the prompt spans environments. */
-  readonly environmentLabel: string;
-  readonly instanceId: ProviderInstanceId;
-  readonly driver: ProviderDriverKind;
-}
-
-const promptKey = (prompt: UsageAccessPrompt) => `${prompt.environmentId}\0${prompt.instanceId}`;
+export type { UsageAccessPrompt } from "@t3tools/client-runtime/state/usage-access";
 
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
-function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
+function useUsageAccessChoices(
+  prompts: readonly UsageAccessPrompt[],
+  onAnswered?: () => void,
+  onContinue?: ContinueWithUsage,
+) {
   const gt = useGT();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
@@ -61,44 +57,24 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
       return next;
     });
 
+  const [savedGrants, setSavedGrants] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
   const answer = async (allowSelected: boolean) => {
-    const configs = prompts.map((prompt) =>
-      appAtomRegistry.get(serverEnvironment.configValueAtom(prompt.environmentId)),
-    );
-    // A save rewrites the instance from its saved settings, so it waits until they have loaded.
-    if (configs.some((config) => config === null)) {
-      toastManager.add({ type: "error", title: gt`Could not save usage access` });
-      return;
-    }
     setSaving(true);
-    const results = await Promise.all(
-      prompts.map((prompt, index) => {
-        const access: ProviderUsageAccess =
-          allowSelected && !declined.has(promptKey(prompt)) ? "allowed" : "denied";
-        const config = configs[index];
-        return mutateProviderInstance({
-          environmentId: prompt.environmentId,
-          input: {
-            patch: {},
-            providerInstanceMutation: {
-              operation: "upsert",
-              instanceId: prompt.instanceId,
-              instance: withProviderUsageAccess(
-                config?.settings.providerInstances[prompt.instanceId],
-                prompt.driver,
-                access,
-              ),
-            },
-          },
-        });
-      }),
-    );
-    setSaving(false);
-    const failure = results.find(
-      (result) => result._tag === "Failure" && !isAtomCommandInterrupted(result),
-    );
-    if (failure !== undefined && failure._tag === "Failure") {
-      const cause = squashAtomCommandFailure(failure);
+
+    const { failure, grants } = await saveUsageAccess({
+      prompts,
+      declined,
+      allowSelected,
+      onlyUnanswered: onContinue !== undefined,
+      configFor: (environmentId) =>
+        appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      mutate: mutateProviderInstance,
+    });
+    if (failure !== undefined) {
+      setSaving(false);
+      setSavedGrants(grants);
+      if (failure && isAtomCommandInterrupted(failure)) return;
+      const cause = failure && squashAtomCommandFailure(failure);
       toastManager.add({
         type: "error",
         title: gt`Could not save usage access`,
@@ -106,11 +82,14 @@ function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered
       });
       return;
     }
-    onAnswered();
+    onAnswered?.();
+    await onContinue?.(grants);
+    setSaving(false);
   };
 
   return {
     declined,
+    savedGrants,
     toggle,
     saving,
     answer,
@@ -139,11 +118,13 @@ function usePromptLabels(prompts: readonly UsageAccessPrompt[]) {
 
 function UsageAccessRows({
   prompts,
+  showEnvironment = false,
   declined,
   disabled,
   onToggle,
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
+  readonly showEnvironment?: boolean;
   readonly declined: ReadonlySet<string>;
   readonly disabled: boolean;
   readonly onToggle: (prompt: UsageAccessPrompt, checked: boolean) => void;
@@ -157,7 +138,7 @@ function UsageAccessRows({
         const group = agents.filter((agent) => agent.prompt.environmentId === environmentId);
         return (
           <section key={environmentId} className="flex flex-col gap-2">
-            {environments.length > 1 ? (
+            {showEnvironment || environments.length > 1 ? (
               <h3 className="px-1 text-xs font-medium text-muted-foreground">
                 {group[0]?.prompt.environmentLabel}
               </h3>
@@ -223,10 +204,14 @@ function UsageAccessActions({ choices }: { readonly choices: UsageAccessChoices 
 /** The Usage page's own content until every listed agent has an answer. The rest of the app stays usable. */
 export function UsageAccessQuestion({
   prompts,
+  intro,
+  onContinue,
 }: {
   readonly prompts: readonly UsageAccessPrompt[];
+  readonly intro?: string;
+  readonly onContinue?: ContinueWithUsage;
 }) {
-  const choices = useUsageAccessChoices(prompts, () => {});
+  const choices = useUsageAccessChoices(prompts, undefined, onContinue);
   return (
     <section
       aria-labelledby="usage-access-title"
@@ -237,17 +222,34 @@ export function UsageAccessQuestion({
           <UsageAccessTitle />
         </h2>
         <p className="text-sm text-muted-foreground">
+          {intro ? <>{intro} </> : null}
           <UsageAccessIntro />
         </p>
       </div>
       <UsageAccessRows
+        showEnvironment={onContinue !== undefined}
         prompts={prompts}
         declined={choices.declined}
         disabled={choices.saving}
         onToggle={choices.toggle}
       />
-      <div className="flex justify-end gap-2">
-        <UsageAccessActions choices={choices} />
+      <div className="flex flex-wrap justify-end gap-2">
+        {onContinue ? (
+          <Button
+            disabled={choices.saving}
+            variant="ghost"
+            onClick={() => void onContinue(choices.savedGrants)}
+          >
+            <T>Skip</T>
+          </Button>
+        ) : null}
+        {onContinue && choices.saving ? (
+          <span role="status" className="self-center text-sm text-muted-foreground">
+            <T>Pulling data…</T>
+          </span>
+        ) : (
+          <UsageAccessActions choices={choices} />
+        )}
       </div>
     </section>
   );

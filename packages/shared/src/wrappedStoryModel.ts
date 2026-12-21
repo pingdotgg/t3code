@@ -1,13 +1,16 @@
 import { DateTime } from "effect";
-import type {
-  UsageProviderKind,
-  WrappedDeepestThread,
-  WrappedNotablePullRequest,
-  WrappedProjectStat,
-  WrappedProviderRelay,
+import {
+  compareWrappedModelUsage,
+  type UsageProviderKind,
+  type WrappedDeepestThread,
+  type WrappedMonthlyModelUsage,
+  type WrappedNotablePullRequest,
+  type WrappedProjectStat,
+  type WrappedProviderRelay,
 } from "@t3tools/contracts";
 
-import { formatModelSlugName } from "./model.ts";
+import { codexModelFamily, formatModelSlugName } from "./model.ts";
+import { readableThemeColorOn } from "./themeColors.ts";
 import type { WrappedMergedSummary } from "./wrappedMerge.ts";
 
 const DAY_MS = 86_400_000;
@@ -59,13 +62,14 @@ export interface WrappedYearEvolution {
 
 export type WrappedSlideId =
   | "cover"
-  | "era"
-  | "prompts"
-  | "streak"
-  | "busiest"
-  | "timing"
+  | "origin"
+  | "leverage"
+  | "fleet"
+  | "time"
   | "models"
-  | "recap";
+  | "value"
+  | "rhythm"
+  | "finale";
 
 export interface WrappedDailyBar {
   readonly day: string;
@@ -165,11 +169,30 @@ export interface WrappedStoryModel {
   readonly timing: WrappedTimingVariant;
   readonly timingWindowCount: number;
   readonly modelHabit: WrappedModelHabitVariant | null;
+  readonly modelCount: number;
   readonly modelRows: readonly WrappedModelRow[];
   readonly horizonModels: readonly WrappedHorizonModelEntry[];
+  readonly modelTimeline: readonly {
+    readonly monthIndex: number;
+    readonly key: string;
+    readonly name: string;
+    readonly share: number;
+    readonly color: string;
+    readonly runnerUp: {
+      readonly key: string;
+      readonly name: string;
+      readonly share: number;
+      readonly color: string;
+    } | null;
+    readonly shares: Readonly<Record<string, number>>;
+    readonly models: readonly {
+      readonly name: string;
+      readonly provider: UsageProviderKind | null;
+      readonly pct: number;
+    }[];
+  }[];
   readonly modelUsesTokens: boolean;
   readonly topModelShort: string | null;
-  readonly needsUsageAccess: boolean;
   readonly isEmpty: boolean;
   /** Usage exists but no thread or run data, so only the usage slides can be shown. */
   readonly isUsageOnly: boolean;
@@ -340,8 +363,120 @@ function buildHorizonModels(
   });
 }
 
+const MODEL_BRANDS = new Map([
+  ["deepseek", "DeepSeek"],
+  ["glm", "GLM"],
+  ["gpt", "GPT"],
+  ["longcat", "LongCat"],
+  ["mimo", "MiMo"],
+  ["minimax", "MiniMax"],
+  ["openai", "OpenAI"],
+  ["oss", "OSS"],
+]);
+
+function wrappedModelName(model: string): string {
+  const slug = codexModelFamily(model.slice(model.lastIndexOf("/") + 1).trim());
+  if (slug === "x-preview-f-free") return "Ox Alpha";
+
+  const formatted = formatModelSlugName(slug);
+  if (formatted.startsWith("GPT-")) return `GPT-${formatted.slice(4).replaceAll("-", " ")}`;
+  if (formatted !== slug || /\s/.test(slug) || /^[A-Z]/.test(slug)) return formatted;
+  return slug
+    .split(/[-_]+/)
+    .map((word) => {
+      if (/^o\d/.test(word)) return word;
+      return MODEL_BRANDS.get(word) ?? word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(" ");
+}
+
 function shortenModelName(formatted: string): string {
   return formatted.replace(/^Claude\s+/i, "");
+}
+
+function buildModelTimeline(
+  rows: readonly WrappedMonthlyModelUsage[],
+  topKey: string | undefined,
+): WrappedStoryModel["modelTimeline"] {
+  const months = Array.from({ length: 12 }, (): WrappedMonthlyModelUsage[] => []);
+  for (const row of rows) months[row.monthIndex]?.push(row);
+  return months.flatMap((models, monthIndex) => {
+    const sorted = [...models].sort(compareWrappedModelUsage);
+    const best = sorted[0];
+    if (!best || (!best.records && !best.tokens)) return [];
+    const metric = best.records > 0 ? "records" : "tokens";
+    const total = sorted.reduce((sum, model) => sum + model[metric], 0);
+    if (total <= 0) return [];
+    const key = `${best.provider}:${best.model}`;
+    const { color } = providerModelColor(best.provider, key === topKey ? 0 : 1);
+
+    // Aggregate monthly shares by display name so slug/provider aliases of the same model merge cleanly.
+    const byName = new Map<
+      string,
+      { readonly name: string; readonly provider: UsageProviderKind; value: number }
+    >();
+    const shares: Record<string, number> = {};
+    for (const model of sorted) {
+      const val = model[metric];
+      if (val <= 0) continue;
+      const displayName = shortenModelName(wrappedModelName(model.model));
+      const existing = byName.get(displayName);
+      if (existing) {
+        existing.value += val;
+      } else {
+        byName.set(displayName, { name: displayName, provider: model.provider, value: val });
+      }
+      shares[`${model.provider}:${model.model}`] =
+        (shares[`${model.provider}:${model.model}`] ?? 0) + val / total;
+    }
+    const rankedByName = [...byName.values()].sort((a, b) => b.value - a.value);
+    for (const item of rankedByName) {
+      shares[item.name] = item.value / total;
+    }
+    const monthModels = buildHorizonModels(
+      rankedByName.map((item) => ({
+        provider: item.provider,
+        label: item.name,
+        value: item.value,
+      })),
+      total,
+    ).map((entry) => ({
+      name: entry.name,
+      provider: entry.provider,
+      pct: entry.pct,
+    }));
+
+    const second = sorted[1];
+    const runnerUp =
+      second && second[metric] > 0
+        ? (() => {
+            const secondKey = `${second.provider}:${second.model}`;
+            const { color: secondColor } = providerModelColor(
+              second.provider,
+              secondKey === topKey ? 0 : 1,
+            );
+            return {
+              key: secondKey,
+              name: shortenModelName(wrappedModelName(second.model)),
+              share: second[metric] / total,
+              color: readableThemeColorOn(secondColor, "#F4F2EC", 5.5),
+            };
+          })()
+        : null;
+    return [
+      {
+        monthIndex,
+        key,
+        name: shortenModelName(wrappedModelName(best.model)),
+        share: best[metric] / total,
+        // Leave enough contrast for the shaded selection on both pickers.
+        color: readableThemeColorOn(color, "#F4F2EC", 5.5),
+        runnerUp,
+        shares,
+        models: monthModels,
+      },
+    ];
+  });
 }
 
 export function formatWrappedHour(hour: number): string {
@@ -444,10 +579,11 @@ function buildMonthlyOutput(
     if (d.runs > 0 || d.threads > 0) b.activeDays += 1;
   }
 
+  const useMonthlyPrs = buckets.some((b) => b.mergedPullRequests > 0);
   let mostProductiveMonthIndex: number | null = null;
   let bestScore = 0;
   for (const b of buckets) {
-    const score = b.mergedPullRequests > 0 ? b.mergedPullRequests * 1000 + b.runs : b.runs;
+    const score = useMonthlyPrs ? b.mergedPullRequests : b.runs;
     if (score > bestScore) {
       bestScore = score;
       mostProductiveMonthIndex = b.monthIndex;
@@ -561,7 +697,7 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     .map((item) => ({
       key: `${item.provider}:${item.model}`,
       provider: item.provider,
-      label: formatModelSlugName(item.model),
+      label: wrappedModelName(item.model),
       value: modelUsesTokens ? item.tokens : item.records,
     }))
     .filter((item) => item.value > 0)
@@ -625,26 +761,11 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     humanPrompts > 0 ? humanPrompts : o.userMessages > 0 ? o.userMessages : o.totalRuns;
   const activeDays = active.length;
   const hasActivity = prompts > 0 || o.totalRuns > 0 || o.userThreads > 0;
-  // Every host is on a build older than Wrapped: tokens, cost and models, but no threads or runs.
-  const isUsageOnly = !hasActivity && summary.totalTokens > 0;
+  const hasValue = summary.totalTokens > 0 || u.costUsd > 0;
+  const hasModels = rankedModels.length > 0;
+  const isUsageOnly = !hasActivity && (hasValue || hasModels);
   const isEmpty = !hasActivity && !isUsageOnly;
-  // Under 30 prompts or 5 active days skips personality slides.
   const isShortHistory = hasActivity && (prompts < 30 || activeDays < 5);
-
-  const slideIds: WrappedSlideId[] = ["cover"];
-  if (isUsageOnly) {
-    if (modelHabit !== null) slideIds.push("models");
-  } else if (!isEmpty) {
-    if (era) slideIds.push("era");
-    slideIds.push("prompts");
-    if (!isShortHistory) {
-      if (activeDays > 0) slideIds.push("streak");
-      if (busiestDays.length > 0) slideIds.push("busiest");
-      slideIds.push("timing");
-      if (modelHabit !== null) slideIds.push("models");
-    }
-    slideIds.push("recap");
-  }
 
   const topModelShort = rankedModels[0] ? shortenModelName(rankedModels[0].label) : null;
   const horizonModels = buildHorizonModels(rankedModels, totalModelValue);
@@ -656,7 +777,29 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     o.tools.webSearches +
     o.tools.fileSearches;
   const activeAgentHours = Math.round(o.activeAgentSeconds / 360) / 10;
-  const peakConcurrentAgents = Math.max(o.peakConcurrentAgents ?? 0, o.totalRuns > 0 ? 1 : 0);
+  const peakConcurrentAgents = o.peakConcurrentAgents ?? 0;
+  const slideIds: WrappedSlideId[] = [];
+  if (isUsageOnly) {
+    if (hasValue) slideIds.push("value");
+    if (hasModels) slideIds.push("models");
+  } else if (hasActivity) {
+    slideIds.push("cover");
+    if (era || o.topProjects.length > 0) slideIds.push("origin");
+    if (
+      o.totalRuns > 0 ||
+      toolCalls > 0 ||
+      (o.shipping.mergedPullRequests ?? 0) > 0 ||
+      (o.shipping.linesAdded ?? 0) > 0 ||
+      (o.shipping.linesDeleted ?? 0) > 0
+    )
+      slideIds.push("leverage");
+    if (peakConcurrentAgents > 0) slideIds.push("fleet");
+    if (o.activeAgentSeconds > 0) slideIds.push("time");
+    if (hasModels) slideIds.push("models");
+    if (hasValue) slideIds.push("value");
+    if (!isShortHistory && hourly.some((runs) => runs > 0)) slideIds.push("rhythm");
+    slideIds.push("finale");
+  }
   const { monthlyOutput, mostProductiveMonthIndex, evolution } = buildMonthlyOutput(
     o.dailyActivity,
     o.shipping.monthlyMergedPullRequests,
@@ -746,11 +889,12 @@ export function buildWrappedStoryModel(summary: WrappedMergedSummary): WrappedSt
     timing,
     timingWindowCount: windowCount,
     modelHabit,
+    modelCount: rankedModels.length,
     modelRows,
     horizonModels,
+    modelTimeline: buildModelTimeline(u.monthlyModels ?? [], rankedModels[0]?.key),
     modelUsesTokens,
     topModelShort,
-    needsUsageAccess: u.status === "needs_access" && u.accessRequests.length > 0,
     isEmpty,
     isUsageOnly,
     isShortHistory,

@@ -1,7 +1,7 @@
 /* oxlint-disable shadcn/no-unknown-classes, shadcn/no-raw-colors -- Faithful 1:1 Horizon Graphic Wrapped with color-blocked chapters, 480ms clip-path curtain wipes, and auto-inverting chrome */
 
-import { type WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
-import { T, Var } from "gt-react";
+import { type WrappedStoryModel, type WrappedSlideId } from "@t3tools/shared/wrappedStoryModel";
+import { T, useLocale, Var } from "gt-react";
 import type { CSSProperties, PointerEvent as ReactPointerEvent } from "react";
 import { useEffect, useRef, useState } from "react";
 
@@ -19,6 +19,7 @@ import {
   DAY_HUE,
   T3_BOX,
   T3_PATH,
+  buildFleetGroups,
   busyTailStart,
   deriveCadence,
   deriveHourly,
@@ -60,8 +61,10 @@ import {
   smoothPath,
 } from "./wrappedShared";
 
+export type WrappedAppearance = "light" | "dark";
+
 interface Slide {
-  readonly id: string;
+  readonly id: WrappedSlideId;
   readonly dur: number;
   readonly bg: string;
   readonly ink: string;
@@ -154,10 +157,32 @@ const SLIDES: readonly Slide[] = [
   },
 ];
 const LAST = SLIDES.length - 1;
-const FULL_ORDER: readonly number[] = [0, 1, 7, 3, 4, 6, 2, 5, 8];
-/* A recap built only from hosts older than Wrapped has usage but no threads or runs, so it keeps
-   the two slides usage alone can fill: API value and models. */
-const USAGE_ONLY_ORDER: readonly number[] = [2, 6];
+
+function resolveSlide(index: number, appearance: WrappedAppearance): Slide {
+  const base = SLIDES[index]!;
+  if (appearance !== "light") return base;
+  if (base.id === "cover") {
+    return {
+      ...base,
+      bg: "#F3F0E8",
+      ink: "#0E1015",
+      dim: "rgba(14,16,21,.64)",
+      accent: "#4F46E5",
+      dark: false,
+    };
+  }
+  if (base.id === "finale") {
+    return {
+      ...base,
+      bg: "#E9E6DE",
+      ink: "#0E1015",
+      dim: "rgba(14,16,21,.62)",
+      accent: "#4F46E5",
+      dark: false,
+    };
+  }
+  return base;
+}
 const MONTH_SHORT = [
   "JAN",
   "FEB",
@@ -217,8 +242,9 @@ function providerDisplayName(provider: string): string {
   }
 }
 
-const slideVars = (s: Slide): CSSProperties =>
+const slideVars = (s: Slide, vp: Vp): CSSProperties =>
   cssVars({
+    "--hz-m": `${s.id === "finale" && vp.portrait ? finaleLayout(vp).edge : vp.m}px`,
     "--hg-bg": s.bg,
     "--hg-ink": s.ink,
     "--hg-dim": s.dim,
@@ -239,13 +265,14 @@ const HG_CSS = `
 .hg-root .hz-mono{font-weight:600;color:var(--hg-dim)}
 .hg-root .hz-mono b{font-weight:600;color:var(--hg-ink)}
 .hg-num{font-variant-numeric:tabular-nums}
+.hg-t3-up{display:block;opacity:0;transform:translate3d(0,18px,0);animation:hgT3In 640ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards;will-change:transform,opacity}
+.hg-t3-down{display:block;opacity:0;transform:translate3d(0,-18px,0);animation:hgT3In 640ms cubic-bezier(.22,1,.36,1) var(--d,0ms) forwards;will-change:transform,opacity}
+@keyframes hgT3In{to{opacity:1;transform:translate3d(0,0,0)}}
 
 .hg-rule{position:absolute;left:0;width:100%;background:var(--hg-ink)}
 .hg-pill{display:inline-flex;align-items:center;height:36px;padding:0 15px;border-radius:10px;background:var(--hg-ink)}
 @container hz (aspect-ratio < 1){.hg-pill{height:28px;padding:0 10px;border-radius:8px}}
 .hg-root .hg-pill .hz-mono{color:var(--hg-bg)}
-.hg-root .hz-usage-cta{background:var(--hg-ink);color:var(--hg-bg);border:0;font-weight:600;backdrop-filter:none;-webkit-backdrop-filter:none}
-.hg-root .hz-usage-cta:hover{opacity:.88}
 
 .hg-chrome{position:absolute;inset:0;z-index:20;pointer-events:none;color:var(--hg-chrome)}
 .hg-root .hg-chrome .hz-transport{pointer-events:auto}
@@ -271,11 +298,14 @@ const HG_CSS = `
 @keyframes hgSaved{to{transform:scaleX(1)}}
 
 .hg-root .hz-card{box-shadow:0 0 0 1px rgba(255,255,255,.1)}
+.hg-root .hz-canvas[data-tone="light"] .hz-card{box-shadow:0 0 0 1px rgba(14,16,21,.1),0 18px 40px -24px rgba(14,16,21,.22)}
 .hg-root .hz-ctl,.hg-root .hz-themes{background:color-mix(in srgb,var(--hg-bg) 84%,var(--hg-chrome));border:0;border-radius:10px;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
 .hg-root .hz-ctl{font-weight:600;color:var(--hg-chrome)}
 .hg-root .hz-ctl:hover{background:color-mix(in srgb,var(--hg-bg) 72%,var(--hg-chrome))}
 .hg-root .hz-ctl[aria-pressed="true"]{background:var(--hg-chrome);color:var(--hg-bg)}
-.hg-root .hz-themes button{border-radius:7px;font-weight:600}
+.hg-root .hz-ctl:focus-visible,.hg-root .hz-themes button:focus-visible{outline:2px solid var(--hg-chrome);outline-offset:2px}
+.hg-root .hz-themes button{border-radius:7px;font-weight:600;color:var(--hg-dim)}
+.hg-root .hz-themes button:hover{color:var(--hg-chrome)}
 .hg-root .hz-themes button[aria-pressed="true"]{background:var(--hg-chrome);color:var(--hg-bg)}
 .hg-root .hz-swatch{box-shadow:inset 0 0 0 1px rgba(128,132,144,.7)}
 
@@ -292,6 +322,7 @@ const HG_CSS = `
 @keyframes hgPrevInner{from{transform:translate3d(0,0,0)}to{transform:translate3d(100%,0,0)}}
 @media (prefers-reduced-motion:reduce){
   .hg-curtain,.hg-curtain-inner{animation-duration:1ms !important}
+  .hg-t3-up,.hg-t3-down{opacity:1;transform:none;animation:none}
 }
 `;
 
@@ -344,10 +375,22 @@ function Count({
 /* ───────────────────────── 01 · Cover ───────────────────────── */
 
 const NIGHT_ACCENT = "#818CF8";
+const DAY_ACCENT = "#4F46E5";
 const NIGHT_HORIZON_RULE =
   "linear-gradient(90deg, rgba(49,46,129,0.5) 0%, #6366F1 28%, #8B5CF6 62%, rgba(30,41,59,0.4) 100%)";
+const DAY_HORIZON_RULE =
+  "linear-gradient(90deg, rgba(79,70,229,0.22) 0%, #4F46E5 28%, #7C3AED 62%, rgba(99,102,241,0.18) 100%)";
+const NIGHT_REFLECTION_BG =
+  "radial-gradient(90% 75% at 36% 0%, rgba(129,140,248,0.28) 0%, rgba(109,40,217,0.16) 38%, rgba(15,23,42,0.08) 72%, rgba(11,13,18,0) 100%), linear-gradient(180deg, rgba(79,70,229,0.34) 0%, rgba(67,56,202,0.2) 22%, rgba(30,27,75,0.26) 56%, rgba(11,13,18,0.96) 100%)";
+const DAY_REFLECTION_BG =
+  "radial-gradient(90% 75% at 36% 0%, rgba(99,102,241,0.18) 0%, rgba(124,58,237,0.10) 38%, rgba(79,70,229,0.03) 72%, rgba(243,240,232,0) 100%), linear-gradient(180deg, rgba(79,70,229,0.14) 0%, rgba(99,102,241,0.07) 26%, rgba(243,240,232,0.5) 64%, rgba(243,240,232,0.96) 100%)";
 
-function CoverBeat({ model, vp }: BeatProps) {
+function CoverBeat({
+  model,
+  vp,
+  appearance,
+}: BeatProps & { readonly appearance: WrappedAppearance }) {
+  const isLight = appearance === "light";
   const { w, h, m, portrait, hy } = vp;
   const markH = Math.round(portrait ? Math.min(w * 0.5, h * 0.27) : Math.min(h * 0.38, w * 0.23));
   const scale = markH / T3_BOX.h;
@@ -373,7 +416,8 @@ function CoverBeat({ model, vp }: BeatProps) {
       >
         <Mask ms={140}>
           {/* oxlint-disable-next-line t3code/no-untranslated-copy -- product name */}
-          Code Wrapped <span style={{ color: NIGHT_ACCENT }}>{model.year}</span>
+          Code Wrapped{" "}
+          <span style={{ color: isLight ? DAY_ACCENT : NIGHT_ACCENT }}>{model.year}</span>
         </Mask>
       </div>
 
@@ -388,15 +432,15 @@ function CoverBeat({ model, vp }: BeatProps) {
         }}
       >
         <svg
-          className="hz-up"
-          style={{ position: "absolute", left: 0, bottom: 0, overflow: "visible", ...d(200) }}
+          className="hg-t3-up"
+          style={{ position: "absolute", left: 0, bottom: 0, overflow: "visible", ...d(180) }}
           width={markW}
           height={markH}
           viewBox={T3_VIEWBOX}
           role="img"
           aria-label="T3"
         >
-          <path d={T3_PATH} fill="#F4EFE6" />
+          <path d={T3_PATH} fill={isLight ? "#0E1015" : "#F4EFE6"} />
         </svg>
       </div>
 
@@ -407,8 +451,7 @@ function CoverBeat({ model, vp }: BeatProps) {
           right: 0,
           top: hy,
           bottom: 0,
-          background:
-            "radial-gradient(90% 75% at 36% 0%, rgba(129,140,248,0.28) 0%, rgba(109,40,217,0.16) 38%, rgba(15,23,42,0.08) 72%, rgba(11,13,18,0) 100%), linear-gradient(180deg, rgba(79,70,229,0.34) 0%, rgba(67,56,202,0.2) 22%, rgba(30,27,75,0.26) 56%, rgba(11,13,18,0.96) 100%)",
+          background: isLight ? DAY_REFLECTION_BG : NIGHT_REFLECTION_BG,
           pointerEvents: "none",
           ...d(160),
         }}
@@ -422,22 +465,24 @@ function CoverBeat({ model, vp }: BeatProps) {
           width: markW + 12,
           height: depth,
           overflow: "hidden",
-          WebkitMaskImage:
-            "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
-          maskImage:
-            "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
+          WebkitMaskImage: isLight
+            ? "linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.12) 55%, rgba(0,0,0,0) 100%)"
+            : "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
+          maskImage: isLight
+            ? "linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.12) 55%, rgba(0,0,0,0) 100%)"
+            : "linear-gradient(180deg, rgba(0,0,0,0.58) 0%, rgba(0,0,0,0.24) 55%, rgba(0,0,0,0) 100%)",
         }}
       >
         <svg
-          className="hz-down"
-          style={{ position: "absolute", left: 0, top: 0, ...d(200) }}
+          className="hg-t3-down"
+          style={{ position: "absolute", left: 0, top: 0, ...d(180) }}
           width={markW}
           height={markH}
           aria-hidden="true"
         >
           <path
             d={T3_PATH}
-            fill="#E8E4F8"
+            fill={isLight ? "#312E81" : "#E8E4F8"}
             transform={`translate(${-T3_BOX.x * scale} ${(T3_BOX.y + T3_BOX.h) * scale}) scale(${scale} ${-scale})`}
           />
         </svg>
@@ -450,7 +495,7 @@ function CoverBeat({ model, vp }: BeatProps) {
           top: hy,
           width: w,
           height: 2,
-          background: NIGHT_HORIZON_RULE,
+          background: isLight ? DAY_HORIZON_RULE : NIGHT_HORIZON_RULE,
           ...d(80),
         }}
       />
@@ -482,7 +527,7 @@ function CoverBeat({ model, vp }: BeatProps) {
         {model.environmentLabels.length > 0 ? (
           <div
             style={{
-              color: "rgba(244,239,230,0.7)",
+              color: isLight ? "rgba(14,16,21,0.68)" : "rgba(244,239,230,0.7)",
               lineHeight: 1.4,
               whiteSpace: portrait ? "normal" : "nowrap",
             }}
@@ -508,7 +553,9 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
     (p) => p.title.trim().length > 0 && p.title.trim().toLowerCase() !== "no project",
   );
   const effectiveProjects = namedProjects.length > 0 ? namedProjects : model.topProjects;
-  const projects = effectiveProjects.slice(0, portrait ? 3 : 4);
+  const projects = effectiveProjects
+    .filter((project) => project.runs > 0)
+    .slice(0, portrait ? 3 : 4);
   const topProject = projects[0] ?? null;
   const runnerUps = projects.slice(1);
   const notablePrs = model.notablePullRequests.slice(0, portrait ? 1 : 2);
@@ -531,7 +578,13 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
       : iw - measure(pctStr, titleBase, 700, false, -0.055) - clamp(20, w * 0.028, 48);
   const titleSize = fit(`${heroTitle}.`, titleBase, 700, false, -0.056, titleRoom);
 
-  const copyBottom = top + titleSize + statement * (portrait ? 2.2 : 1.5) + 26;
+  const pctSize = portrait ? Math.min(titleBase, h * 0.07) : titleBase;
+  const copyBottom =
+    top +
+    titleSize +
+    statement * (portrait ? 3 * 1.18 : 1.5) +
+    26 +
+    (portrait && topProject ? pctSize + 14 : 0);
   const maxH = Math.round(
     clamp(72, Math.min(portrait ? h * 0.2 : h * 0.27, hy - copyBottom - 22), 250),
   );
@@ -593,6 +646,10 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
                   runs this year.
                 </T>
               )
+            ) : model.prompts === 0 ? (
+              copy.threads(model.threads)
+            ) : model.threads === 0 ? (
+              copy.prompts(model.prompts)
             ) : (
               <>
                 <b className="hg-num">
@@ -607,11 +664,12 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
             )}
           </p>
         </div>
-        {!portrait && topProject ? (
+        {topProject ? (
           <div
             className="hg-num"
             style={{
-              fontSize: titleBase,
+              fontSize: pctSize,
+              marginTop: portrait ? 14 : undefined,
               fontWeight: 700,
               letterSpacing: "-0.055em",
               lineHeight: 0.94,
@@ -637,167 +695,175 @@ function OriginBeat({ model, vp, copy }: BeatProps) {
           contain: "layout style paint",
         }}
       >
-        {cadence.v.map((v, i) => {
-          const hh = Math.max(4, Math.round(v * maxH));
-          const dayKey = cadence.days[i] ?? `bar-${i}`;
-          const waveDelay = 200 + Math.round((i / Math.max(1, cadence.v.length - 1)) * 320);
-          return (
-            <div
-              key={dayKey}
-              className="hz-bar"
-              style={{
-                left: half(i * pitch + (pitch - bw) / 2),
-                width: bw,
-                height: hh,
-                background: cadence.top.has(i) ? COBALT : "#0E1015",
-                ...d(waveDelay),
-              }}
-            />
-          );
-        })}
+        {model.dailyBars.length > 0 &&
+          cadence.v.map((v, i) => {
+            const hh = Math.max(4, Math.round(v * maxH));
+            const dayKey = cadence.days[i] ?? `bar-${i}`;
+            const waveDelay = 200 + Math.round((i / Math.max(1, cadence.v.length - 1)) * 320);
+            return (
+              <div
+                key={dayKey}
+                className="hz-bar"
+                style={{
+                  left: half(i * pitch + (pitch - bw) / 2),
+                  width: bw,
+                  height: hh,
+                  background: cadence.top.has(i) ? COBALT : "#0E1015",
+                  ...d(waveDelay),
+                }}
+              />
+            );
+          })}
       </div>
 
       <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
 
-      <div
-        className="hz-abs"
-        style={{
-          left: m,
-          right: m,
-          top: hy + rule + (portrait ? 16 : 22),
-          display: "flex",
-          flexDirection: "column",
-          gap: portrait ? 14 : 20,
-        }}
-      >
-        {runnerUps.length > 0 ? (
-          <div
-            style={{
-              display: "grid",
-              gridTemplateColumns: portrait
-                ? `repeat(${Math.min(2, runnerUps.length)}, minmax(0, 1fr))`
-                : `repeat(${runnerUps.length}, minmax(0, 1fr))`,
-              gap: portrait ? "12px 14px" : "clamp(18px, 2.4cqw, 40px)",
-            }}
-          >
-            {runnerUps.map((proj, idx) => {
-              const pct = Math.max(1, Math.round((proj.runs / totalRuns) * 100));
-              return (
-                <div
-                  key={proj.projectId}
-                  className="hz-fade"
-                  style={{ display: "flex", alignItems: "baseline", gap: 10, ...d(520 + idx * 75) }}
-                >
-                  <span
-                    className="hg-num"
+      {!portrait ? (
+        <div
+          className="hz-abs"
+          style={{
+            left: m,
+            right: m,
+            top: hy + rule + 22,
+            display: "flex",
+            flexDirection: "column",
+            gap: 20,
+          }}
+        >
+          {runnerUps.length > 0 ? (
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: portrait
+                  ? `repeat(${Math.min(2, runnerUps.length)}, minmax(0, 1fr))`
+                  : `repeat(${runnerUps.length}, minmax(0, 1fr))`,
+                gap: portrait ? "12px 14px" : "clamp(18px, 2.4cqw, 40px)",
+              }}
+            >
+              {runnerUps.map((proj, idx) => {
+                const pct = Math.max(1, Math.round((proj.runs / totalRuns) * 100));
+                return (
+                  <div
+                    key={proj.projectId}
+                    className="hz-fade"
                     style={{
-                      fontSize: runnerPctSize,
-                      fontWeight: 700,
-                      letterSpacing: "-0.05em",
-                      lineHeight: 1,
-                      color: "#0E1015",
+                      display: "flex",
+                      alignItems: "baseline",
+                      gap: 10,
+                      ...d(520 + idx * 75),
                     }}
                   >
-                    <Count to={pct} ms={560 + idx * 75} dur={650} />%
-                  </span>
+                    <span
+                      className="hg-num"
+                      style={{
+                        fontSize: runnerPctSize,
+                        fontWeight: 700,
+                        letterSpacing: "-0.05em",
+                        lineHeight: 1,
+                        color: "#0E1015",
+                      }}
+                    >
+                      <Count to={pct} ms={560 + idx * 75} dur={650} />%
+                    </span>
+                    <span
+                      style={{
+                        fontSize: runnerNameSize,
+                        fontWeight: 600,
+                        letterSpacing: "-0.024em",
+                        color: "rgba(14,16,21,0.62)",
+                        whiteSpace: "nowrap",
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        minWidth: 0,
+                      }}
+                    >
+                      {proj.title}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {notablePrs.length > 0 ? (
+            <div
+              className="hz-fade"
+              style={{
+                display: "flex",
+                flexDirection: "column",
+                gap: 8,
+                paddingTop: runnerUps.length > 0 ? 8 : 0,
+                ...d(780),
+              }}
+            >
+              {notablePrs.map((pr, idx) => (
+                <div
+                  key={`${pr.repository ?? ""}-${pr.number ?? idx}-${pr.title}`}
+                  className="hz-mono"
+                  style={{
+                    display: "flex",
+                    justifyContent: "space-between",
+                    alignItems: "baseline",
+                    gap: 16,
+                    fontSize: "clamp(12px, 1.05cqw, 15px)",
+                    color: "rgba(14,16,21,0.72)",
+                  }}
+                >
                   <span
                     style={{
-                      fontSize: runnerNameSize,
-                      fontWeight: 600,
-                      letterSpacing: "-0.024em",
-                      color: "rgba(14,16,21,0.62)",
                       whiteSpace: "nowrap",
                       overflow: "hidden",
                       textOverflow: "ellipsis",
                       minWidth: 0,
                     }}
                   >
-                    {proj.title}
+                    <b style={{ color: COBALT }}>
+                      {pr.number !== null ? `#${pr.number}` : <T>TOP PR</T>}
+                    </b>{" "}
+                    · {truncateLabel(pr.title, 68)}
                   </span>
+                  {pr.linesAdded > 0 || pr.linesDeleted > 0 ? (
+                    <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
+                      +{formatCompactLines(pr.linesAdded)} / −{formatCompactLines(pr.linesDeleted)}
+                    </span>
+                  ) : null}
                 </div>
-              );
-            })}
-          </div>
-        ) : null}
-
-        {!portrait && notablePrs.length > 0 ? (
-          <div
-            className="hz-fade"
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              paddingTop: runnerUps.length > 0 ? 8 : 0,
-              ...d(780),
-            }}
-          >
-            {notablePrs.map((pr, idx) => (
-              <div
-                key={`${pr.repository ?? ""}-${pr.number ?? idx}-${pr.title}`}
-                className="hz-mono"
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "baseline",
-                  gap: 16,
-                  fontSize: "clamp(12px, 1.05cqw, 15px)",
-                  color: "rgba(14,16,21,0.72)",
-                }}
-              >
-                <span
-                  style={{
-                    whiteSpace: "nowrap",
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                    minWidth: 0,
-                  }}
-                >
-                  <b style={{ color: COBALT }}>
-                    {pr.number !== null ? `#${pr.number}` : <T>TOP PR</T>}
-                  </b>{" "}
-                  · {truncateLabel(pr.title, 68)}
-                </span>
-                {pr.linesAdded > 0 || pr.linesDeleted > 0 ? (
-                  <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
-                    +{formatCompactLines(pr.linesAdded)} / −{formatCompactLines(pr.linesDeleted)}
-                  </span>
-                ) : null}
-              </div>
-            ))}
-          </div>
-        ) : !portrait && model.deepestThread ? (
-          <div
-            className="hz-mono hz-fade"
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "baseline",
-              gap: 16,
-              paddingTop: runnerUps.length > 0 ? 8 : 0,
-              fontSize: "clamp(12px, 1.05cqw, 15px)",
-              color: "rgba(14,16,21,0.72)",
-              ...d(780),
-            }}
-          >
-            <span
+              ))}
+            </div>
+          ) : model.deepestThread && model.deepestThread.runs > 0 ? (
+            <div
+              className="hz-mono hz-fade"
               style={{
-                whiteSpace: "nowrap",
-                overflow: "hidden",
-                textOverflow: "ellipsis",
-                minWidth: 0,
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                gap: 16,
+                paddingTop: runnerUps.length > 0 ? 8 : 0,
+                fontSize: "clamp(12px, 1.05cqw, 15px)",
+                color: "rgba(14,16,21,0.72)",
+                ...d(780),
               }}
             >
-              <b style={{ color: COBALT }}>
-                <T>DEEPEST THREAD</T>
-              </b>{" "}
-              · {truncateLabel(model.deepestThread.title, 56)}
-            </span>
-            <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
-              {model.deepestThread.runs.toLocaleString("en-US")} runs
-            </span>
-          </div>
-        ) : null}
-      </div>
+              <span
+                style={{
+                  whiteSpace: "nowrap",
+                  overflow: "hidden",
+                  textOverflow: "ellipsis",
+                  minWidth: 0,
+                }}
+              >
+                <b style={{ color: COBALT }}>
+                  <T>DEEPEST THREAD</T>
+                </b>{" "}
+                · {truncateLabel(model.deepestThread.title, 56)}
+              </span>
+              <span style={{ flexShrink: 0, color: "#0E1015", fontWeight: 600 }}>
+                {model.deepestThread.runs.toLocaleString("en-US")} runs
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
     </>
   );
 }
@@ -812,7 +878,7 @@ function inkInset(text: string): CSSProperties {
 
 /* ───────────────────────── 03 · API Value ───────────────────────── */
 
-function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
+function ValueBeat({ model, vp, hideMoney, copy }: BeatProps) {
   const { w, h, m, portrait, hy, hero } = vp;
   const val = deriveValueMetrics(model, hideMoney);
   const spanDays = Math.max(1, model.dailyBars.length || model.activeDays);
@@ -857,7 +923,9 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
         </div>
         <p className="hz-statement hz-gap hz-fade" style={d(300)}>
           {!val.effectiveHideMoney ? (
-            model.mergedPullRequests >= 5 ? (
+            !val.hasTokens ? (
+              copy.cardApiValue
+            ) : model.mergedPullRequests >= 5 ? (
               <T>
                 of API work,{" "}
                 <b>
@@ -899,6 +967,8 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
                 </b>{" "}
                 cache hit rate
               </T>
+            ) : model.prompts === 0 ? (
+              copy.tokensProcessedBare
             ) : (
               <T>
                 tokens processed across{" "}
@@ -918,13 +988,6 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
             </T>
           )}
         </p>
-        {model.needsUsageAccess ? (
-          <div className="hz-fade" style={{ marginTop: portrait ? 12 : 16, ...d(420) }}>
-            <button type="button" className="hz-usage-cta" onClick={onOpenUsage}>
-              {copy.connectUsage}
-            </button>
-          </div>
-        ) : null}
       </div>
 
       <div
@@ -1066,7 +1129,9 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
           }}
         >
           {!val.effectiveHideMoney ? (
-            val.savingsUsd > 0 ? (
+            !val.hasTokens ? (
+              copy.byoSubscription
+            ) : val.savingsUsd > 0 ? (
               portrait ? (
                 <T>
                   <b>
@@ -1097,6 +1162,8 @@ function ValueBeat({ model, vp, hideMoney, onOpenUsage, copy }: BeatProps) {
               </b>{" "}
               served from prompt cache
             </T>
+          ) : model.dailyBars.length === 0 ? (
+            copy.byoSubscription
           ) : (
             <>
               {copy.byoSubscription} · <b>{spanDays}</b> {copy.daysUnit(spanDays)}
@@ -1141,104 +1208,81 @@ function formatPeakParts(
     hour: "numeric",
     minute: "2-digit",
   }).format(ms);
-  return { shortDate, weekdayDate, timeStr };
+  return { shortDate, weekdayDate, timeStr: timeStr.replace(/\s/g, "\u00a0") };
 }
 
-function FleetBeat({ model, vp, copy }: BeatProps) {
+const FLEET_THREAD_START = [
+  0.0, 0.08, 0.03, 0.14, 0.22, 0.05, 0.18, 0.11, 0.02, 0.16, 0.09, 0.25, 0.04, 0.19,
+] as const;
+const FLEET_THREAD_END = [
+  1.0, 0.91, 0.97, 0.84, 0.94, 0.79, 0.88, 1.0, 0.86, 0.95, 0.82, 0.98, 0.9, 0.85,
+] as const;
+
+function FleetBeat({ model, vp, onHold, copy }: BeatProps) {
   const { w, h, m, portrait, hy, top, hero, statement } = vp;
+  const [active, setActive] = useState<number | null>(null);
   const peakAgents = Math.max(1, model.peakConcurrentAgents);
   const peakThreads = Math.max(1, model.peakConcurrentThreads);
   const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
+  const groups = buildFleetGroups(peakThreads, peakSubagents, portrait ? 10 : 14);
   const rule = portrait ? 4 : 5;
   const rw = Math.round(w - m * 2);
+  const peakFrac = portrait ? 0.56 : 0.62;
+  const peakX = Math.round(rw * peakFrac);
   const fleetHero = portrait ? hero : Math.round(hero * 0.86);
   const statNum = clamp(44, Math.min(w * 0.056, h * 0.092), 92);
-  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statement * (portrait ? 2.4 : 1.4);
+  const chartGap = portrait ? 24 : 26;
+  const copyBottom = top + fleetHero + (portrait ? 6 : 10) + statement * 1.18 * (portrait ? 3 : 2);
+  const lanes: {
+    readonly key: string;
+    readonly groupIndex: number;
+    readonly isSubagent: boolean;
+    readonly startFrac: number;
+    readonly endFrac: number;
+  }[] = [];
+  groups.forEach((subCount, g) => {
+    lanes.push({
+      key: `t-${g}`,
+      groupIndex: g,
+      isSubagent: false,
+      startFrac: FLEET_THREAD_START[g % FLEET_THREAD_START.length]!,
+      endFrac: FLEET_THREAD_END[g % FLEET_THREAD_END.length]!,
+    });
+    for (let k = 0; k < subCount; k++) {
+      const spread = 0.045 * ((k + g) % 4);
+      lanes.push({
+        key: `s-${g}-${k}`,
+        groupIndex: g,
+        isSubagent: true,
+        startFrac: Math.max(0.08, peakFrac - 0.26 + spread),
+        endFrac: Math.min(0.96, peakFrac + 0.16 + spread * 0.8),
+      });
+    }
+  });
+  const lanePadding = portrait ? 26 : 30;
+  const chartH = Math.max(lanePadding + 8 * lanes.length, hy - copyBottom - chartGap);
+  const availH = chartH - lanePadding;
+  const rowPitch = lanes.length <= 1 ? Math.min(28, availH) : availH / lanes.length;
+  const barH = Math.round(clamp(4, rowPitch * 0.52, portrait ? 11 : 13));
+  const barRx = Math.round(barH / 2);
   const peakParts = formatPeakParts(model.peakConcurrentAt, model.timeZone);
-  const peakAxis = derivePeakAxis(model, w / 2, w, copy);
+  const peakAxis = derivePeakAxis(model, m + peakX, w, copy);
   const agentsLine = copy.agentsAtOnce(peakAgents);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(11px, 0.95cqw, 14px)";
 
-  const avgConcurrency =
-    model.wallClockActiveSeconds > 60 ? model.activeAgentSeconds / model.wallClockActiveSeconds : 1;
-  const showInnerArc = peakAgents >= 3 && avgConcurrency >= 1.15;
-
-  const availH = Math.max(104, hy - copyBottom - (portrait ? 22 : 24));
-  const rx = Math.round(rw / 2);
-  const ry = Math.round(availH);
-  const cx = Math.round(w / 2);
-  const rayCount = Math.min(peakAgents, 48);
-  const spanDeg = rayCount <= 1 ? 0 : clamp(64, (rayCount - 1) * 14, 170);
-  const spanRad = (spanDeg * Math.PI) / 180;
-  const approxArc = spanRad * Math.sqrt((rx * rx + ry * ry) / 2);
-  const arcPitch = rayCount <= 1 ? 24 : approxArc / Math.max(1, rayCount - 1);
-  const rayW = clamp(2.5, Math.round(arcPitch * 0.24 * 2) / 2, 8);
-  const innerFrac = 0.14;
-  const hubR = Math.round(clamp(8, ry * 0.055, 16));
-  const splitColors = peakThreads >= 2 && peakSubagents >= 2;
-  const subRayCount = splitColors
-    ? Math.max(1, Math.round((peakSubagents / peakAgents) * rayCount))
-    : 0;
-  const mid = (rayCount - 1) / 2;
-
-  const ellipseArc = (ex: number, ey: number, deg = 176) => {
-    const half = ((deg / 2) * Math.PI) / 180;
-    const x1 = cx - ex * Math.sin(half);
-    const y1 = hy - ey * Math.cos(half);
-    const x2 = cx + ex * Math.sin(half);
-    const y2 = hy - ey * Math.cos(half);
-    return `M ${x1.toFixed(1)} ${y1.toFixed(1)} A ${ex.toFixed(1)} ${ey.toFixed(1)} 0 0 1 ${x2.toFixed(1)} ${y2.toFixed(1)}`;
-  };
-  const innerArcScale = clamp(0.28, avgConcurrency / peakAgents, 0.82);
-
-  const rays = Array.from({ length: rayCount }, (_, i) => {
-    const theta = rayCount <= 1 ? 0 : -spanRad / 2 + (i / (rayCount - 1)) * spanRad;
-    const sinT = Math.sin(theta);
-    const cosT = Math.cos(theta);
-    const wave = 0.84 + 0.16 * Math.abs(Math.cos(i * 1.15));
-    const dxFull = rx * sinT;
-    const dyFull = ry * cosT;
-    const fullLen = Math.hypot(dxFull, dyFull);
-    const angleDeg = (Math.atan2(dxFull, dyFull) * 180) / Math.PI;
-    const startLen = fullLen * innerFrac;
-    const beamLen = Math.max(14, fullLen * wave - startLen);
-    const tipX = cx + dxFull * wave;
-    const tipY = hy - dyFull * wave;
-    const rimX = cx + dxFull;
-    const rimY = hy - dyFull;
-    const startX = cx + dxFull * innerFrac;
-    const startY = hy - dyFull * innerFrac;
-    const distFromCenter = mid > 0 ? Math.abs(i - mid) / mid : 0;
-    const delay = 260 + Math.round(distFromCenter * 320);
-    const isSub = subRayCount > 0 && i >= rayCount - subRayCount;
-    return {
-      i,
-      angleDeg,
-      fullLen,
-      startLen,
-      beamLen,
-      startX,
-      startY,
-      rimX,
-      rimY,
-      tipX,
-      tipY,
-      delay,
-      isSub,
-      opacity: 0.78 + 0.22 * wave,
-    };
-  });
-
   const showFanOutTop = model.maxSubagentFanOut >= 2;
-  const showWorktreesTop = !showFanOutTop && model.worktreeThreads >= 2;
+  const showWorktreesTop = !portrait && !showFanOutTop && model.worktreeThreads >= 2;
   const showPortraitFanOut = portrait && showFanOutTop;
   const showFooterWorktrees = model.worktreeThreads >= 2 && !showWorktreesTop;
-  const showFooterSteers = model.liveSteers >= 2 && !(showPortraitFanOut && showFooterWorktrees);
+  const showFooterSteers = model.liveSteers >= 2;
   const hasRightFooter = showPortraitFanOut || showFooterWorktrees || showFooterSteers;
 
   return (
     <>
-      <div className="hz-copy">
+      <div
+        className="hz-copy"
+        style={{ bottom: h - hy, display: "grid", gridTemplateRows: "auto auto minmax(0, 1fr)" }}
+      >
         <div
           className="hz-hero"
           style={{ ...(portrait ? {} : { fontSize: fleetHero }), ...inkInset(String(peakAgents)) }}
@@ -1251,6 +1295,7 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
           className="hz-statement hz-fade"
           style={{
             marginTop: portrait ? 6 : 10,
+            textWrap: "balance",
             maxWidth: portrait ? undefined : Math.max(380, Math.round(w - m * 2 - 260)),
             ...d(300),
           }}
@@ -1270,6 +1315,82 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
             <b>{agentsLine}</b>
           )}
         </p>
+        <div style={{ paddingTop: chartGap, minHeight: 0 }}>
+          <svg
+            style={{ contain: "layout style paint" }}
+            width={rw}
+            height="100%"
+            preserveAspectRatio="none"
+            viewBox={`0 0 ${rw} ${chartH}`}
+            onPointerEnter={() => onHold(true)}
+            onPointerLeave={() => {
+              onHold(false);
+              setActive(null);
+            }}
+          >
+            <g className="hz-fade" style={d(520)}>
+              <rect x={peakX - 18} y={0} width={36} height={chartH} fill="rgba(125,227,255,0.08)" />
+            </g>
+
+            {lanes.map((lane, i) => {
+              const yCenter = 10 + (lanes.length <= 1 ? availH / 2 : (i + 0.5) * rowPitch);
+              const barY = Math.round(yCenter - barH / 2);
+              const barX = Math.round(lane.startFrac * rw);
+              const barW = Math.max(barH * 2, Math.round((lane.endFrac - lane.startFrac) * rw));
+              const isDim = active !== null && active !== lane.groupIndex;
+              const stagger = 260 + Math.round((i / Math.max(1, lanes.length - 1)) * 280);
+              return (
+                <g
+                  key={lane.key}
+                  style={{
+                    opacity: isDim ? 0.24 : 1,
+                    transition: "opacity 180ms ease",
+                    cursor: "pointer",
+                  }}
+                  onPointerEnter={(e: ReactPointerEvent<SVGGElement>) => {
+                    if (e.pointerType === "mouse") setActive(lane.groupIndex);
+                  }}
+                  onClick={() =>
+                    setActive((cur) => (cur === lane.groupIndex ? null : lane.groupIndex))
+                  }
+                >
+                  <rect
+                    x={0}
+                    y={barY}
+                    width={rw}
+                    height={barH}
+                    rx={barRx}
+                    fill="rgba(255,255,255,0.06)"
+                  />
+                  <rect
+                    className="hz-growx"
+                    x={barX}
+                    y={barY}
+                    width={barW}
+                    height={barH}
+                    rx={barRx}
+                    fill={lane.isSubagent ? SKY : "#FFFFFF"}
+                    style={{
+                      transformOrigin: `${barX}px ${yCenter}px`,
+                      ...d(stagger),
+                    }}
+                  />
+                  <rect
+                    x={0}
+                    y={Math.max(0, yCenter - rowPitch / 2)}
+                    width={rw}
+                    height={Math.max(barH + 4, rowPitch)}
+                    fill="transparent"
+                  />
+                </g>
+              );
+            })}
+
+            <g className="hz-scan" style={{ ...cssVars({ "--from": `${-peakX}px` }), ...d(420) }}>
+              <rect x={peakX - 1} y={0} width={2} height={chartH} fill={SKY} />
+            </g>
+          </svg>
+        </div>
       </div>
 
       {!portrait && (showFanOutTop || showWorktreesTop) ? (
@@ -1324,141 +1445,6 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
         </div>
       ) : null}
 
-      {/* Side-to-side Horizon Radar: 1-to-N radial sweep spanning m..w-m directly on hy */}
-      <div
-        className="hz-abs"
-        aria-hidden="true"
-        style={{
-          left: 0,
-          top: 0,
-          width: w,
-          height: hy,
-          overflow: "hidden",
-          contain: "layout style paint",
-        }}
-      >
-        <svg
-          width={w}
-          height={hy}
-          viewBox={`0 0 ${w} ${hy}`}
-          className="hz-abs"
-          style={{ inset: 0 }}
-        >
-          <defs>
-            <radialGradient id="hg-fleet-dome" cx="50%" cy="100%" r="100%">
-              <stop offset="0%" stopColor={SKY} stopOpacity="0.22" />
-              <stop offset="55%" stopColor={SKY} stopOpacity="0.06" />
-              <stop offset="100%" stopColor={SKY} stopOpacity="0" />
-            </radialGradient>
-          </defs>
-          <ellipse
-            className="hz-in"
-            cx={cx}
-            cy={hy}
-            rx={rx}
-            ry={ry}
-            fill="url(#hg-fleet-dome)"
-            style={d(220)}
-          />
-          {rayCount >= 2 ? (
-            <>
-              <path
-                className="hz-in"
-                d={ellipseArc(rx, ry)}
-                fill="none"
-                stroke="rgba(255,255,255,0.22)"
-                strokeWidth="1.25"
-                style={d(580)}
-              />
-              <path
-                className="hz-in"
-                d={ellipseArc(rx * 0.66, ry * 0.66)}
-                fill="none"
-                stroke="rgba(255,255,255,0.11)"
-                strokeWidth="1"
-                style={d(620)}
-              />
-            </>
-          ) : null}
-          {showInnerArc ? (
-            <path
-              className="hz-in"
-              d={ellipseArc(rx * innerArcScale, ry * innerArcScale)}
-              fill="none"
-              stroke={SKY}
-              strokeOpacity="0.48"
-              strokeWidth="1.25"
-              strokeDasharray="3 5"
-              style={d(680)}
-            />
-          ) : null}
-          {rays.map((ray) => (
-            <line
-              key={`guide-${ray.i}`}
-              className="hz-in"
-              x1={ray.startX}
-              y1={ray.startY}
-              x2={ray.rimX}
-              y2={ray.rimY}
-              stroke="rgba(255,255,255,0.11)"
-              strokeWidth="1"
-              style={d(ray.delay + 120)}
-            />
-          ))}
-          {rays.map((ray) => (
-            <circle
-              key={`tip-${ray.i}`}
-              className="hz-in"
-              cx={ray.tipX}
-              cy={ray.tipY}
-              r={Math.max(2.2, rayW * 0.65)}
-              fill={SKY}
-              style={d(ray.delay + 260)}
-            />
-          ))}
-          <circle
-            className="hz-in"
-            cx={cx}
-            cy={hy}
-            r={hubR * 1.9}
-            fill="rgba(125,227,255,0.2)"
-            style={d(200)}
-          />
-          <circle className="hz-in" cx={cx} cy={hy} r={hubR} fill={SKY} style={d(220)} />
-        </svg>
-
-        {rays.map((ray) => (
-          <div
-            key={ray.i}
-            style={{
-              position: "absolute",
-              left: cx - rayW / 2,
-              bottom: 0,
-              width: rayW,
-              height: Math.ceil(ray.fullLen),
-              transformOrigin: "center bottom",
-              transform: `rotate(${ray.angleDeg.toFixed(2)}deg)`,
-              pointerEvents: "none",
-            }}
-          >
-            <div
-              className="hz-bar"
-              style={{
-                position: "absolute",
-                left: 0,
-                bottom: Math.round(ray.startLen),
-                width: rayW,
-                height: Math.round(ray.beamLen),
-                borderRadius: rayW / 2,
-                background: ray.isSub ? SKY : "#FFFFFF",
-                opacity: ray.opacity,
-                ...d(ray.delay),
-              }}
-            />
-          </div>
-        ))}
-      </div>
-
       <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
 
       <div
@@ -1466,7 +1452,7 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
         style={{
           left: m,
           right: m,
-          top: hy + rule + 18,
+          top: hy + rule + (portrait ? 14 : 18),
           display: portrait ? "flex" : "grid",
           flexDirection: portrait ? "column" : undefined,
           gridTemplateColumns: portrait ? undefined : "1fr auto 1fr",
@@ -1499,6 +1485,9 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
               fontSize: labelSize,
               color: "rgba(255,255,255,0.78)",
               textAlign: portrait ? "left" : "right",
+              whiteSpace: portrait ? "normal" : undefined,
+              lineHeight: portrait ? 1.5 : undefined,
+              letterSpacing: portrait ? "0.05em" : undefined,
             }}
           >
             {showPortraitFanOut ? (
@@ -1506,7 +1495,7 @@ function FleetBeat({ model, vp, copy }: BeatProps) {
                 1→<Var>{model.maxSubagentFanOut}</Var> FROM ONE PROMPT
               </T>
             ) : null}
-            {showPortraitFanOut && (showFooterWorktrees || showFooterSteers) ? " · " : null}
+            {showPortraitFanOut && (showFooterWorktrees || showFooterSteers) ? <br /> : null}
             {showFooterWorktrees ? (
               <T>
                 <b>
@@ -1577,11 +1566,28 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
   const ticks: number[] = [];
   for (let i = 0; i <= scale * sub; i++) ticks.push(i);
 
-  const solo = portrait ? clamp(46, w * 0.16, 76) : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
-  const timeHeroText = hasBusiestHour ? busiestHourStr : `${heroInfo.count}${heroInfo.unit}`;
-  const timeHeroSize = !portrait && timeHeroText.length >= 6 ? Math.round(hero * 0.78) : hero;
-  const statNum = clamp(40, Math.min(w * 0.048, h * 0.082), 82);
+  const timeHeroText = hasBusiestHour ? busiestHourStr : heroInfo.text;
+  const timeHeroSize = portrait
+    ? fit(timeHeroText, hero, 700, false, -0.06, rw)
+    : timeHeroText.length >= 6
+      ? Math.round(hero * 0.78)
+      : hero;
+  const copyBottom = top + timeHeroSize + clamp(12, h * 0.02, 22) + vp.statement * 3 * 1.18;
+  const solo = portrait
+    ? clamp(30, Math.min(w * 0.16, (hy - copyBottom - 110) / 2), 76)
+    : clamp(40, Math.min(w * 0.046, h * 0.078), 78);
+  const total = hasBusiestHour ? heroInfo.text : `${daysStr}d`;
+  const statNum = portrait
+    ? fit(total, clamp(24, w * 0.08, 36), 700, false, -0.055, (rw - 12) / 2)
+    : clamp(40, Math.min(w * 0.048, h * 0.082), 82);
   const labelSize = portrait ? "clamp(11px, 2.9cqw, 14px)" : "clamp(11px, 0.95cqw, 14px)";
+  const statLabel: CSSProperties = {
+    marginTop: 6,
+    fontSize: labelSize,
+    whiteSpace: portrait ? "normal" : undefined,
+    lineHeight: portrait ? 1.2 : undefined,
+    letterSpacing: portrait ? "0.04em" : undefined,
+  };
   /* The sentence itself is markup, so its width is judged from its label plus the share figure and
      about twelve more letters, which is what "of a day" takes. */
   const soloLabelWraps =
@@ -1650,20 +1656,22 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
         </p>
       </div>
 
-      {!portrait && model.activeAgentSeconds >= 3600 ? (
+      {model.activeAgentSeconds >= 3600 ? (
         <div
           className="hz-abs hz-fade"
           style={{
             right: m,
-            top: Math.round(top + timeHeroSize * 0.06),
+            left: portrait ? m : undefined,
+            top: portrait ? hy + rule + 40 : Math.round(top + timeHeroSize * 0.06),
             display: "flex",
-            flexDirection: "column",
-            alignItems: "flex-end",
-            gap: 18,
+            flexDirection: portrait ? "row" : "column",
+            alignItems: portrait ? "baseline" : "flex-end",
+            justifyContent: "space-between",
+            gap: portrait ? 12 : 18,
             ...d(420),
           }}
         >
-          <div style={{ textAlign: "right" }}>
+          <div style={{ textAlign: portrait ? "left" : "right" }}>
             <div
               className="hg-num"
               style={{
@@ -1673,9 +1681,9 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
                 lineHeight: 0.94,
               }}
             >
-              {hasBusiestHour ? heroInfo.text : `${daysStr}d`}
+              {total}
             </div>
-            <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
+            <div className="hz-mono" style={statLabel}>
               {hasBusiestHour ? <T>AGENT TIME ALL YEAR</T> : copy.fullDays}
             </div>
           </div>
@@ -1691,7 +1699,7 @@ function TimeBeat({ model, vp, copy }: BeatProps) {
             >
               {hasBusiestHour ? `${parallelismStr}×` : `${weeksStr}w`}
             </div>
-            <div className="hz-mono" style={{ marginTop: 6, fontSize: labelSize }}>
+            <div className="hz-mono" style={statLabel}>
               {hasBusiestHour ? <T>PARALLELISM</T> : copy.workWeeks}
             </div>
           </div>
@@ -1876,16 +1884,33 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
   const titleRoom = portrait
     ? w - m * 2
     : w - m * 2 - measure(medianStr, titleBase, 700, false, -0.055) - clamp(16, w * 0.024, 40);
+  const rhythmStats = [
+    model.peakConcurrentAgents >= 2 ? `${model.peakConcurrentAgents} peak agents` : null,
+    model.subagentsSpawned > 0
+      ? `${model.subagentsSpawned.toLocaleString("en-US")} subagents`
+      : null,
+    model.mobilePrompts > 0 ? `${model.mobilePrompts.toLocaleString("en-US")} from phone` : null,
+    model.liveSteers > 0 ? `${model.liveSteers.toLocaleString("en-US")} live steers` : null,
+  ]
+    .filter(Boolean)
+    .slice(0, 3);
+  const mono = clamp(10.5, w * 0.027, 13);
+  const metricsH = rhythmStats.length ? 10 + rhythmStats.length * mono * 1.4 : 0;
+  const reasonH = statement * 1.3 * (portrait ? 2 : 1) + 14;
+  const belowTitle = reasonH + metricsH + 18 + side + 6 + mono;
+  const pillHeadroom = portrait ? 84 : 44;
+  const minChart = portrait ? 44 : 76;
   const titleSize = Math.min(
+    portrait
+      ? Math.max(28, (hy - top - belowTitle - pillHeadroom - minChart) / titleLines.length)
+      : titleBase,
     ...titleLines.map((line) => fit(line, titleBase, 700, false, -0.056, titleRoom)),
   );
-  /* On a phone the reason wraps onto a second line. */
-  const reasonH = statement * 1.3 * (portrait ? 2 : 1) + 14;
-  const copyBottom =
-    (portrait ? top + headline * 2 + 18 + side + 12 : top + headline + 44) + reasonH;
-  const pillHeadroom = portrait ? 84 : 44;
+  const copyBottom = portrait
+    ? top + titleSize * titleLines.length + belowTitle
+    : top + headline + 44 + reasonH;
   const rh = Math.round(
-    clamp(76, Math.min(portrait ? h * 0.235 : h * 0.36, hy - copyBottom - pillHeadroom), 420),
+    clamp(minChart, Math.min(portrait ? h * 0.235 : h * 0.36, hy - copyBottom - pillHeadroom), 420),
   );
   const xAt = (hr: number) => ((hr + 0.5) / 24) * w;
   const yAt = (v: number) => hy - (v / hourlyMax) * rh;
@@ -1949,23 +1974,24 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
           <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(300) }}>
             {copy.archetypeTagline(model.behaviorArchetype)}
           </p>
-          <p className="hz-mono hz-fade" style={{ marginTop: 10, ...d(420) }}>
-            {[
-              model.peakConcurrentAgents >= 2 ? `${model.peakConcurrentAgents} peak agents` : null,
-              model.subagentsSpawned > 0
-                ? `${model.subagentsSpawned.toLocaleString("en-US")} subagents`
-                : null,
-              model.mobilePrompts > 0
-                ? `${model.mobilePrompts.toLocaleString("en-US")} from phone`
-                : null,
-              model.liveSteers > 0
-                ? `${model.liveSteers.toLocaleString("en-US")} live steers`
-                : null,
-            ]
-              .filter(Boolean)
-              .slice(0, portrait ? 2 : 3)
-              .join(" · ")}
-          </p>
+          {rhythmStats.length > 0 ? (
+            <p
+              className="hz-mono hz-fade"
+              style={{
+                marginTop: 10,
+                marginBottom: portrait ? 0 : undefined,
+                display: portrait ? "flex" : undefined,
+                flexWrap: "wrap",
+                columnGap: 14,
+                lineHeight: portrait ? 1.4 : undefined,
+                ...d(420),
+              }}
+            >
+              {portrait
+                ? rhythmStats.map((metric) => <span key={metric}>{metric}</span>)
+                : rhythmStats.join(" · ")}
+            </p>
+          ) : null}
         </div>
         <div
           style={{
@@ -2168,7 +2194,680 @@ function RhythmBeat({ model, vp, onHold, copy }: BeatProps) {
 
 const TERRACOTTA = "#C85A36";
 
-function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
+function clampedSmoothPath(
+  pts: readonly (readonly [number, number])[],
+  minY: number,
+  maxY: number,
+): string {
+  if (pts.length < 2) return "";
+  let out = `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]!;
+    const p1 = pts[i]!;
+    const p2 = pts[i + 1]!;
+    const p3 = pts[Math.min(pts.length - 1, i + 2)]!;
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const cp1y = clamp(minY, p1[1] + (p2[1] - p0[1]) / 6, maxY);
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const cp2y = clamp(minY, p2[1] - (p3[1] - p1[1]) / 6, maxY);
+    out += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return out;
+}
+
+function tooltipModelInk(provider: Parameters<typeof graphicModelInk>[0], rank: number): string {
+  if (provider === "claude") return rank === 0 ? "#F28B66" : "#F3B59B";
+  if (provider === "antigravity") return "#7AA2FF";
+  if (provider === "codex") return "#6EE7B7";
+  if (provider === "cursor") return "#C4B5FD";
+  if (provider === "grok") return "#FBBF24";
+  if (provider === "opencode" || provider === "pi" || provider === "muse") return "#7DD3FC";
+  return "#A1A6B0";
+}
+
+function ModelTimeline({ model, vp, onHold, copy }: BeatProps) {
+  const { w, h, m, portrait, hy, top, headline, statement } = vp;
+  const locale = useLocale();
+  const [scrub, setScrub] = useState<number | null>(null);
+  const timeline = model.modelTimeline;
+  const models = deriveModels(model);
+  const topModel = models[0]!;
+  const runnerUps = models.slice(1);
+  const topKey = model.modelRows[0]?.key ?? timeline[0]!.key;
+  const topAccent = graphicModelInk(topModel.provider, 0)[1];
+  const rule = portrait ? 4 : 5;
+  const iw = w - m * 2;
+
+  const start = timeline[0]!.monthIndex;
+  const end = timeline.at(-1)!.monthIndex;
+  const count = end - start + 1;
+  const monthFmt = new Intl.DateTimeFormat(locale, { month: "short" });
+  const monthLongFmt = new Intl.DateTimeFormat(locale, { month: "long" });
+  const slots = Array.from({ length: count }, (_, i) => {
+    const monthIndex = start + i;
+    const date = new Date(model.year, monthIndex, 1);
+    const label = monthFmt.format(date);
+    return {
+      monthIndex,
+      label,
+      long: monthLongFmt.format(date).toUpperCase(),
+      short: label.toUpperCase(),
+      entry: timeline.find((entry) => entry.monthIndex === monthIndex) ?? null,
+    };
+  });
+
+  // Detect leader switches across active months first so the crossover model is always plotted.
+  const switches: {
+    readonly prev: (typeof timeline)[number];
+    readonly next: (typeof timeline)[number];
+    readonly nextIdx: number;
+  }[] = [];
+  for (let i = 1; i < timeline.length; i++) {
+    const prev = timeline[i - 1]!;
+    const next = timeline[i]!;
+    if (next.key !== prev.key) {
+      switches.push({ prev, next, nextIdx: i });
+    }
+  }
+  const mainSwitch = switches.findLast((sw) => sw.next.key === topKey) ?? switches.at(-1) ?? null;
+
+  // Pick up to 3 curves ranked by overall share (#1, #2, #3), ensuring the switch predecessor is included.
+  const seriesNames: string[] = [topModel.name];
+  for (const candidate of models.slice(1)) {
+    if (seriesNames.length >= 3) break;
+    if (candidate.provider === null || seriesNames.includes(candidate.name)) continue;
+    if (timeline.some((entry) => (entry.shares[candidate.name] ?? 0) > 0.01)) {
+      seriesNames.push(candidate.name);
+    }
+  }
+  if (mainSwitch && !seriesNames.includes(mainSwitch.prev.name)) {
+    if (seriesNames.length < 3) seriesNames.push(mainSwitch.prev.name);
+    else seriesNames[2] = mainSwitch.prev.name;
+  }
+  for (const entry of timeline) {
+    if (seriesNames.length >= 3) break;
+    if (!seriesNames.includes(entry.name)) seriesNames.push(entry.name);
+  }
+
+  const SECONDARY_FALLBACK_COLORS = ["#0B8A5F", "#2F5BFF", "#7C3AED", "#D97706"] as const;
+  const usedColors = new Set<string>([topAccent]);
+  const series = seriesNames.map((name, seriesIdx) => {
+    const modelIdx = models.findIndex((entry) => entry.name === name);
+    const matchedModel = modelIdx >= 0 ? models[modelIdx] : undefined;
+    const timelineMatch = timeline.find((entry) => entry.name === name);
+    let color =
+      name === topModel.name
+        ? topAccent
+        : matchedModel && matchedModel.provider !== null
+          ? graphicModelInk(matchedModel.provider, Math.max(1, modelIdx))[1]
+          : (timelineMatch?.color ?? "#0B8A5F");
+    if (name !== topModel.name && usedColors.has(color)) {
+      color =
+        SECONDARY_FALLBACK_COLORS.find((c) => !usedColors.has(c)) ??
+        SECONDARY_FALLBACK_COLORS[seriesIdx % SECONDARY_FALLBACK_COLORS.length]!;
+    }
+    usedColors.add(color);
+    const values = slots.map((slot) => slot.entry?.shares[name] ?? 0);
+    return {
+      key: name,
+      color,
+      isPrimary: name === topModel.name,
+      values,
+    };
+  });
+  // Draw secondary curves first so the overall #1 model stroke sits cleanly on top.
+  const orderedSeries = [...series.slice(1), series[0]!];
+
+  let switchReign = 0;
+  if (mainSwitch) {
+    for (let i = mainSwitch.nextIdx; i < timeline.length; i++) {
+      if (timeline[i]!.key === mainSwitch.next.key) switchReign += 1;
+      else break;
+    }
+  }
+  const switchMonthLabel = mainSwitch
+    ? monthFmt.format(new Date(model.year, mainSwitch.next.monthIndex, 1))
+    : null;
+  const peakEntry = timeline.reduce(
+    (best, entry) => (entry.share > best.share ? entry : best),
+    timeline[0]!,
+  );
+  const peakMonthShort = monthFmt
+    .format(new Date(model.year, peakEntry.monthIndex, 1))
+    .toUpperCase();
+
+  // Header typography — matches OriginBeat without trailing dot.
+  const pctStr = `${topModel.pct}%`;
+  const titleBase = portrait ? headline : clamp(60, Math.min(w * 0.1, h * 0.19), 220);
+  const titleRoom = portrait
+    ? iw
+    : iw - measure(pctStr, titleBase, 700, false, -0.055) - clamp(20, w * 0.028, 48);
+  const titleSize = fit(topModel.name, titleBase, 700, false, -0.056, titleRoom);
+  const pctSize = portrait ? Math.min(titleBase, h * 0.072) : titleBase;
+
+  const copyBottom =
+    top +
+    titleSize +
+    statement * (portrait ? 2.6 * 1.18 : 1.45) +
+    22 +
+    (portrait ? pctSize + 12 : 0);
+  const pillH = portrait ? 28 : 36;
+  const pillHeadroom = pillH + (portrait ? 22 : 28);
+  const rh = Math.round(
+    clamp(
+      portrait ? 60 : 88,
+      Math.min(portrait ? h * 0.22 : h * 0.31, hy - copyBottom - pillHeadroom),
+      320,
+    ),
+  );
+  const chartTop = hy - rh;
+  const xAt = (slotIdx: number) => (count <= 1 ? w / 2 : m + (slotIdx / (count - 1)) * (w - m * 2));
+  const yAt = (share: number) => hy - clamp(0, share, 1) * rh;
+
+  const plottedSeries = orderedSeries.map((item) => {
+    const pts: [number, number][] = [
+      [0, yAt((item.values[0] ?? 0) * 0.9)],
+      ...item.values.map((v, i) => [xAt(i), yAt(v)] as [number, number]),
+      [w, yAt((item.values.at(-1) ?? 0) * 0.94)],
+    ];
+    const line = clampedSmoothPath(pts, chartTop, hy);
+    const area = `${line} L${w},${hy} L0,${hy} Z`;
+    return { ...item, line, area };
+  });
+
+  // Compute crossover coordinates for resting pill marker.
+  let markerX = xAt(peakEntry.monthIndex - start);
+  let markerY = yAt(peakEntry.share);
+  if (mainSwitch) {
+    const prevSlot = mainSwitch.prev.monthIndex - start;
+    const nextSlot = mainSwitch.next.monthIndex - start;
+    const a0 = mainSwitch.prev.shares[mainSwitch.prev.name] ?? mainSwitch.prev.share;
+    const b0 = mainSwitch.prev.shares[mainSwitch.next.name] ?? 0;
+    const a1 = mainSwitch.next.shares[mainSwitch.prev.name] ?? 0;
+    const b1 = mainSwitch.next.shares[mainSwitch.next.name] ?? mainSwitch.next.share;
+    const denom = a0 - b0 + (b1 - a1);
+    const t = denom > 0.001 ? clamp(0.18, (a0 - b0) / denom, 0.82) : 0.5;
+    markerX = xAt(prevSlot) + t * (xAt(nextSlot) - xAt(prevSlot));
+    markerY = yAt(b0 + t * (b1 - b0));
+  }
+
+  const activeX = scrub !== null ? xAt(scrub) : markerX;
+  const pillTop = chartTop - pillH - (portrait ? 14 : 18);
+  const activeSlot = scrub !== null ? slots[scrub] : null;
+  const restingPillText =
+    mainSwitch && switchMonthLabel
+      ? `SWITCHED ${switchMonthLabel.toUpperCase()}`
+      : `PEAK ${peakMonthShort} ${Math.round(peakEntry.share * 100)}%`;
+
+  const tooltipRows = activeSlot?.entry ? activeSlot.entry.models.slice(0, 3) : [];
+  const estTooltipH = (portrait ? 30 : 36) + tooltipRows.length * (portrait ? 20 : 22);
+  const scrubPeakY =
+    scrub !== null
+      ? Math.min(...plottedSeries.map((item) => yAt(item.values[scrub] ?? 0)))
+      : chartTop;
+  const stemTop = pillTop + pillH + 6;
+  const stemBottom = markerY - 7;
+  const tooltipPlaceLeft = activeX > w * 0.56;
+  const tooltipTop = clamp(chartTop - 6, scrubPeakY - 12, hy - estTooltipH - 10);
+
+  const pickSlot = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const frac = clamp(0, (e.clientX - box.left - m) / Math.max(1, box.width - m * 2), 1);
+    setScrub(clamp(0, Math.round(frac * (count - 1)), count - 1));
+  };
+
+  const runnerPctSize = portrait
+    ? "clamp(20px, 5.8cqw, 28px)"
+    : "clamp(26px, min(3.1cqw, 5.4cqh), 46px)";
+  const runnerNameSize = portrait
+    ? "clamp(13px, 3.6cqw, 16px)"
+    : "clamp(15px, min(1.5cqw, 2.5cqh), 22px)";
+  const axisTop = hy + rule + (portrait ? 10 : 12);
+  const footerTop = axisTop + (portrait ? 28 : 34);
+  const sparseAxis = portrait && count > 7;
+
+  return (
+    <>
+      <div
+        className="hz-copy"
+        style={
+          portrait
+            ? undefined
+            : {
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "baseline",
+                gap: "clamp(20px, 2.8cqw, 48px)",
+              }
+        }
+      >
+        <div style={portrait ? undefined : { flex: "1 1 auto", minWidth: 0 }}>
+          <div className="hz-headline" style={{ fontSize: titleSize }}>
+            <Mask ms={140}>{topModel.name}</Mask>
+          </div>
+          <p className="hz-statement hz-gap hz-fade" style={{ textWrap: "balance", ...d(280) }}>
+            {mainSwitch && switchMonthLabel ? (
+              mainSwitch.next.key === topKey ? (
+                switchReign >= 2 ? (
+                  model.modelCount >= 2 ? (
+                    <T>
+                      Took over in{" "}
+                      <b>
+                        <Var>{switchMonthLabel}</Var>
+                      </b>{" "}
+                      and led{" "}
+                      <b>
+                        <Var>{switchReign}</Var> months straight
+                      </b>{" "}
+                      ·{" "}
+                      <b>
+                        <Var>{model.modelCount}</Var>
+                      </b>{" "}
+                      models tried.
+                    </T>
+                  ) : (
+                    <T>
+                      Took over in{" "}
+                      <b>
+                        <Var>{switchMonthLabel}</Var>
+                      </b>{" "}
+                      and led{" "}
+                      <b>
+                        <Var>{switchReign}</Var> months straight
+                      </b>
+                      .
+                    </T>
+                  )
+                ) : model.modelCount >= 2 ? (
+                  <T>
+                    Took over in{" "}
+                    <b>
+                      <Var>{switchMonthLabel}</Var>
+                    </b>{" "}
+                    ·{" "}
+                    <b>
+                      <Var>{model.modelCount}</Var>
+                    </b>{" "}
+                    models tried.
+                  </T>
+                ) : (
+                  <T>
+                    Took over in{" "}
+                    <b>
+                      <Var>{switchMonthLabel}</Var>
+                    </b>
+                    .
+                  </T>
+                )
+              ) : model.modelCount >= 2 ? (
+                <T>
+                  Switched to{" "}
+                  <b>
+                    <Var>{mainSwitch.next.name}</Var>
+                  </b>{" "}
+                  in{" "}
+                  <b>
+                    <Var>{switchMonthLabel}</Var>
+                  </b>{" "}
+                  ·{" "}
+                  <b>
+                    <Var>{model.modelCount}</Var>
+                  </b>{" "}
+                  models tried.
+                </T>
+              ) : (
+                <T>
+                  Switched to{" "}
+                  <b>
+                    <Var>{mainSwitch.next.name}</Var>
+                  </b>{" "}
+                  in{" "}
+                  <b>
+                    <Var>{switchMonthLabel}</Var>
+                  </b>
+                  .
+                </T>
+              )
+            ) : model.modelCount >= 2 ? (
+              <T>
+                Led all{" "}
+                <b>
+                  <Var>{timeline.length}</Var>
+                </b>{" "}
+                months ·{" "}
+                <b>
+                  <Var>{model.modelCount}</Var>
+                </b>{" "}
+                models tried.
+              </T>
+            ) : (
+              <T>
+                Led all{" "}
+                <b>
+                  <Var>{timeline.length}</Var>
+                </b>{" "}
+                months.
+              </T>
+            )}
+          </p>
+        </div>
+        <div
+          className="hg-num"
+          style={{
+            fontSize: pctSize,
+            marginTop: portrait ? 12 : undefined,
+            fontWeight: 700,
+            letterSpacing: "-0.055em",
+            lineHeight: 0.94,
+            color: topAccent,
+            whiteSpace: "nowrap",
+          }}
+        >
+          <Mask ms={220}>
+            <Count to={topModel.pct} ms={260} dur={900} />%
+          </Mask>
+        </div>
+      </div>
+
+      <div
+        className="hz-abs hz-growy"
+        style={{ left: 0, top: chartTop - 6, width: w, height: rh + 6, ...d(340) }}
+      >
+        <svg
+          width={w}
+          height={rh + 6}
+          viewBox={`0 ${chartTop - 6} ${w} ${rh + 6}`}
+          aria-hidden="true"
+        >
+          <defs>
+            {plottedSeries.map((item, idx) => (
+              <linearGradient key={item.key} id={`hgModelFill-${idx}`} x1="0" y1="0" x2="0" y2="1">
+                <stop
+                  offset="0%"
+                  stopColor={item.color}
+                  stopOpacity={item.isPrimary ? 0.22 : 0.13}
+                />
+                <stop offset="100%" stopColor={item.color} stopOpacity={0.01} />
+              </linearGradient>
+            ))}
+          </defs>
+          {plottedSeries.map((item, idx) => (
+            <path key={`area-${item.key}`} d={item.area} fill={`url(#hgModelFill-${idx})`} />
+          ))}
+          {plottedSeries.map((item) => (
+            <path
+              key={`line-${item.key}`}
+              d={item.line}
+              fill="none"
+              stroke={item.color}
+              strokeOpacity={item.isPrimary ? 1 : 0.85}
+              strokeWidth={item.isPrimary ? (portrait ? 2.5 : 3) : portrait ? 1.8 : 2.2}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+            />
+          ))}
+        </svg>
+      </div>
+
+      <svg
+        className="hz-abs hz-fade"
+        style={{ left: 0, top: 0, pointerEvents: "none", ...d(820) }}
+        width={w}
+        height={hy + 6}
+        viewBox={`0 0 ${w} ${hy + 6}`}
+        aria-hidden="true"
+      >
+        {scrub === null && stemBottom > stemTop ? (
+          <line
+            x1={markerX}
+            y1={stemTop}
+            x2={markerX}
+            y2={stemBottom}
+            stroke="rgba(14,16,21,0.34)"
+            strokeWidth={1.5}
+          />
+        ) : null}
+        {scrub !== null ? (
+          plottedSeries.map((item) => {
+            const val = item.values[scrub] ?? 0;
+            if (val <= 0.01) return null;
+            return (
+              <circle
+                key={`dot-${item.key}`}
+                cx={activeX}
+                cy={yAt(val)}
+                r={4.5}
+                fill={item.color}
+                stroke="#F4F2EC"
+                strokeWidth={2}
+              />
+            );
+          })
+        ) : (
+          <circle
+            cx={markerX}
+            cy={markerY}
+            r={4.5}
+            fill="#0E1015"
+            stroke="#F4F2EC"
+            strokeWidth={2}
+          />
+        )}
+      </svg>
+
+      {scrub !== null && activeSlot && tooltipRows.length > 0 ? (
+        <div
+          className="hz-abs"
+          style={{
+            left: tooltipPlaceLeft ? activeX - 12 : activeX + 12,
+            top: tooltipTop,
+            transform: tooltipPlaceLeft ? "translateX(-100%)" : undefined,
+            minWidth: portrait ? 148 : 188,
+            padding: portrait ? "8px 10px" : "10px 14px",
+            borderRadius: portrait ? 8 : 10,
+            background: "var(--hg-ink)",
+            color: "var(--hg-bg)",
+            display: "flex",
+            flexDirection: "column",
+            gap: portrait ? 5 : 6,
+            pointerEvents: "none",
+          }}
+        >
+          <span
+            className="hz-mono"
+            style={{
+              fontSize: portrait ? 10 : 11,
+              color: "rgba(244,242,236,0.56)",
+            }}
+          >
+            {portrait ? activeSlot.short : activeSlot.long}
+          </span>
+          {tooltipRows.map((entry) => {
+            const rankIdx =
+              entry.name === topModel.name
+                ? 0
+                : Math.max(
+                    1,
+                    models.findIndex((mEntry) => mEntry.name === entry.name),
+                  );
+            return (
+              <div
+                key={entry.name}
+                style={{
+                  display: "flex",
+                  alignItems: "baseline",
+                  justifyContent: "space-between",
+                  gap: 14,
+                }}
+              >
+                <span
+                  className="hz-mono"
+                  style={{
+                    fontSize: portrait ? 11 : 12.5,
+                    letterSpacing: "0.06em",
+                    color: tooltipModelInk(entry.provider, rankIdx),
+                  }}
+                >
+                  {entry.name}
+                </span>
+                <span
+                  className="hz-mono hg-num"
+                  style={{
+                    fontSize: portrait ? 11 : 12.5,
+                    letterSpacing: "0.04em",
+                    color: "var(--hg-bg)",
+                  }}
+                >
+                  {entry.pct}%
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : scrub === null ? (
+        <div
+          className="hz-abs"
+          style={{
+            left: clamp(m + 72, markerX, w - m - 72),
+            top: pillTop,
+            transform: "translateX(-50%)",
+            pointerEvents: "none",
+          }}
+        >
+          <span className="hg-pill hz-fade" style={d(820)}>
+            <span className="hz-mono" style={{ whiteSpace: "nowrap" }}>
+              {restingPillText}
+            </span>
+          </span>
+        </div>
+      ) : null}
+
+      <div className="hg-rule hz-growx" style={{ top: hy, height: rule, ...d(240) }} />
+
+      {slots.map((slot, i) => {
+        const isFirst = i === 0;
+        const isLast = i === count - 1;
+        if (sparseAxis && !isFirst && !isLast && i % 2 !== 0 && scrub !== i) return null;
+        return (
+          <div
+            key={slot.monthIndex}
+            className="hz-abs hz-mono hz-in"
+            style={{
+              left: isFirst ? m : isLast ? w - m : xAt(i),
+              top: axisTop,
+              transform: isFirst ? "none" : isLast ? "translateX(-100%)" : "translateX(-50%)",
+              color: scrub === i ? "#0E1015" : undefined,
+              fontWeight: scrub === i ? 700 : undefined,
+              ...d(760),
+            }}
+          >
+            {slot.short}
+          </div>
+        );
+      })}
+
+      {runnerUps.length > 0 ? (
+        <div
+          className="hz-abs"
+          style={{
+            left: m,
+            right: m,
+            top: footerTop,
+            display: portrait ? "grid" : "flex",
+            ...(portrait
+              ? {
+                  gridTemplateColumns: `repeat(${Math.min(2, runnerUps.length)}, minmax(0, 1fr))`,
+                }
+              : { alignItems: "baseline", flexWrap: "nowrap" }),
+            gap: portrait ? "12px 16px" : "clamp(28px, 4cqw, 64px)",
+          }}
+        >
+          {runnerUps.map((entry, idx) => {
+            const rankIdx = idx + 1;
+            return (
+              <div
+                key={entry.name}
+                className="hz-fade"
+                style={{
+                  display: "flex",
+                  alignItems: "baseline",
+                  gap: portrait ? 8 : 10,
+                  minWidth: 0,
+                  ...d(560 + idx * 75),
+                }}
+              >
+                <span
+                  className="hg-num"
+                  style={{
+                    fontSize: runnerPctSize,
+                    fontWeight: 700,
+                    letterSpacing: "-0.045em",
+                    lineHeight: 1,
+                    color: "#0E1015",
+                  }}
+                >
+                  {scrub !== null ? (
+                    `${entry.pct}%`
+                  ) : (
+                    <>
+                      <Count to={entry.pct} ms={620 + idx * 75} dur={650} />%
+                    </>
+                  )}
+                </span>
+                <span
+                  style={{
+                    fontSize: runnerNameSize,
+                    fontWeight: 600,
+                    letterSpacing: "-0.02em",
+                    color:
+                      entry.provider === null
+                        ? "rgba(14,16,21,0.58)"
+                        : graphicModelInk(entry.provider, rankIdx)[1],
+                    whiteSpace: "nowrap",
+                    overflow: "hidden",
+                    textOverflow: "ellipsis",
+                  }}
+                >
+                  {entry.provider === null ? copy.others : entry.name}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      ) : null}
+
+      <div
+        className="hz-abs"
+        data-hz-noswipe
+        style={{
+          left: 0,
+          top: pillTop,
+          width: w,
+          height: hy - pillTop + rule + 30,
+          touchAction: "none",
+          cursor: "crosshair",
+        }}
+        onPointerEnter={() => onHold(true)}
+        onPointerDown={pickSlot}
+        onPointerMove={pickSlot}
+        onPointerLeave={() => {
+          onHold(false);
+          setScrub(null);
+        }}
+        onPointerCancel={() => {
+          onHold(false);
+          setScrub(null);
+        }}
+      />
+    </>
+  );
+}
+
+function ModelsBeat(props: BeatProps) {
+  const { model, vp, copy } = props;
+  if (model.modelTimeline.length >= 2 && model.horizonModels.length > 0) {
+    return <ModelTimeline {...props} />;
+  }
   const { w, h, m, portrait, hy, headline } = vp;
   const models = deriveModels(model);
   const topModel = models[0];
@@ -2282,20 +2981,7 @@ function ModelsBeat({ model, vp, onOpenUsage, copy }: BeatProps) {
               ) : null}
             </p>
           </>
-        ) : (
-          <div>
-            <div className="hz-headline">
-              <Mask ms={140}>{copy.noModelData}</Mask>
-            </div>
-            {model.needsUsageAccess ? (
-              <div className="hz-fade" style={{ marginTop: 18, ...d(320) }}>
-                <button type="button" className="hz-usage-cta" onClick={onOpenUsage}>
-                  {copy.connectUsage}
-                </button>
-              </div>
-            ) : null}
-          </div>
-        )}
+        ) : null}
       </div>
 
       {conduit ? (
@@ -2525,7 +3211,7 @@ function LeverageBeat({ model, vp, copy }: BeatProps) {
     firstNonZero >= 0 ? Math.max(0, Math.min(firstNonZero, Math.max(0, lastNonZero - 3))) : 0;
   const windowEnd = firstNonZero >= 0 ? Math.max(lastNonZero, Math.min(11, windowStart + 3)) : 11;
   const visibleMonths = Array.from(
-    { length: windowEnd - windowStart + 1 },
+    { length: firstNonZero < 0 ? 0 : windowEnd - windowStart + 1 },
     (_, offset) => windowStart + offset,
   );
   const peakMonthIdx = model.mostProductiveMonthIndex ?? windowEnd;
@@ -2806,18 +3492,18 @@ function FinaleBeat({
   vp,
   fontTick,
   hideMoney,
-  setHideMoney,
   frame,
   setFrame,
   copy,
   onBack,
   onReplay,
+  onClose,
 }: BeatProps & {
-  readonly setHideMoney: (next: boolean) => void;
   readonly frame: GraphicFrame;
   readonly setFrame: (next: GraphicFrame) => void;
   readonly onBack: () => void;
   readonly onReplay: () => void;
+  readonly onClose: () => void;
 }) {
   const layout = vp.portrait ? "port" : "land";
   const scene = buildGraphicCardScene(model, layout, frame, hideMoney, copy, fontTick);
@@ -2831,8 +3517,6 @@ function FinaleBeat({
       sceneId={`hgc-${layout}-${frame}-${hideMoney ? "h" : "s"}`}
       radius={Math.min(24, Math.round(((inset.pad + inset.r) * cw) / scene.W))}
       flat
-      hideMoney={hideMoney}
-      setHideMoney={setHideMoney}
       finish={frame}
       finishes={FRAMES.map((entry) => ({
         ...entry,
@@ -2844,6 +3528,7 @@ function FinaleBeat({
       copy={copy}
       onBack={onBack}
       onReplay={onReplay}
+      onClose={onClose}
     />
   );
 }
@@ -2871,6 +3556,7 @@ function Chrome({
   onStep,
   onToggle,
   onAutoAdvance,
+  onClose,
 }: {
   readonly year: number;
   readonly index: number;
@@ -2885,6 +3571,7 @@ function Chrome({
   readonly onStep?: ((delta: number) => void) | undefined;
   readonly onToggle?: (() => void) | undefined;
   readonly onAutoAdvance?: (() => void) | undefined;
+  readonly onClose?: (() => void) | undefined;
 }) {
   const slide = SLIDES[index]!;
   const tab = live ? undefined : -1;
@@ -2901,9 +3588,8 @@ function Chrome({
             style={isLast ? { minWidth: 118 } : undefined}
             aria-label={copy.previous}
             tabIndex={tab}
-            disabled={isFirst}
             onMouseDown={(e) => e.preventDefault()}
-            onClick={() => onStep?.(-1)}
+            onClick={() => (isFirst ? onClose?.() : onStep?.(-1))}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
               <path
@@ -3028,22 +3714,22 @@ interface Curtain {
 
 export function HorizonGabrielWrapped({
   model,
+  appearance = "dark",
   initialBeatIndex = 0,
   hideMoney,
-  setHideMoney,
+  setHideMoney: _setHideMoney,
   onBeatChange,
   onToneChange,
   onClose,
-  onOpenUsage,
 }: {
   readonly model: WrappedStoryModel;
+  readonly appearance?: WrappedAppearance | undefined;
   readonly initialBeatIndex?: number | undefined;
   readonly hideMoney: boolean;
   readonly setHideMoney: (next: boolean) => void;
   readonly onBeatChange?: ((beat: number) => void) | undefined;
   readonly onToneChange?: ((dark: boolean) => void) | undefined;
   readonly onClose: () => void;
-  readonly onOpenUsage: () => void;
 }) {
   const copy = useWrappedCopy();
   const canvasRef = useRef<HTMLDivElement>(null);
@@ -3052,38 +3738,38 @@ export function HorizonGabrielWrapped({
       ? { w: window.innerWidth, h: Math.max(320, window.innerHeight) }
       : { w: 1440, h: 900 },
   );
-  const order = model.isUsageOnly
-    ? USAGE_ONLY_ORDER
-    : model.isShortHistory
-      ? FULL_ORDER.filter((id) => id !== 5)
-      : FULL_ORDER;
-  const firstBeat = order[0] ?? 0;
-  const lastBeat = order.at(-1) ?? LAST;
+  const order = model.slideIds.map((id) => SLIDES.findIndex((slide) => slide.id === id));
+  const firstBeat = order[0]!;
+  const lastBeat = order.at(-1)!;
   const [cur, setCur] = useState<Mounted>(() => {
-    const requested = initialBeat(initialBeatIndex);
-    if (initialBeatIndex === 1 && order.length > 1 && !model.isUsageOnly) {
-      return { i: order[1]!, run: 1 };
-    }
-    return { i: order.includes(requested) ? requested : firstBeat, run: 1 };
+    const position = initialBeat(model.isUsageOnly ? 0 : initialBeatIndex, order.length);
+    return { i: order[position]!, run: 1 };
   });
   const [curtain, setCurtain] = useState<Curtain | null>(null);
   const [paused, setPaused] = useState(prefersReducedMotion);
   const [hold, setHold] = useState(false);
-  const [frame, setFrame] = useState<GraphicFrame>("dark");
+  const [frame, setFrame] = useState<GraphicFrame>(appearance);
   const [fontTick, setFontTick] = useState(0);
   const swipe = useRef<{ x: number; y: number; t: number } | null>(null);
 
   const goTo = useStableCallback((next: number) => {
     const to = clamp(0, next, LAST);
-    if (to === cur.i) return;
+    if (to === cur.i) {
+      if (order.length === 1) setCur({ i: to, run: cur.run + 1 });
+      return;
+    }
     setCurtain(
       prefersReducedMotion()
         ? null
-        : { from: cur.i, dir: to > cur.i ? "next" : "prev", key: cur.run },
+        : {
+            from: cur.i,
+            dir: order.indexOf(to) > order.indexOf(cur.i) ? "next" : "prev",
+            key: cur.run,
+          },
     );
     setCur({ i: to, run: cur.run + 1 });
     setHold(false);
-    onBeatChange?.(to);
+    onBeatChange?.(order.indexOf(to));
   });
 
   const step = useStableCallback((delta: number) => {
@@ -3129,6 +3815,8 @@ export function HorizonGabrielWrapped({
       if (e.key === "Escape") {
         e.preventDefault();
         handleClose();
+      } else if (e.target instanceof Element && e.target.closest(".hg-model-list")) {
+        return;
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         step(1);
@@ -3150,7 +3838,7 @@ export function HorizonGabrielWrapped({
 
   const base = metrics(size.w, size.h);
   const vp: Vp = { ...base, hy: horizonG(cur.i, base) };
-  const slide = SLIDES[cur.i]!;
+  const slide = resolveSlide(cur.i, appearance);
 
   const notifyTone = useStableCallback((dark: boolean) => {
     onToneChange?.(dark);
@@ -3165,14 +3853,13 @@ export function HorizonGabrielWrapped({
     fontTick,
     hideMoney,
     onHold: setHold,
-    onOpenUsage,
     copy,
   };
 
   const beat = () => {
     switch (cur.i) {
       case 0:
-        return <CoverBeat {...props} />;
+        return <CoverBeat {...props} appearance={appearance} />;
       case 1:
         return <OriginBeat {...props} />;
       case 2:
@@ -3191,11 +3878,11 @@ export function HorizonGabrielWrapped({
         return (
           <FinaleBeat
             {...props}
-            setHideMoney={setHideMoney}
             frame={frame}
             setFrame={setFrame}
             onBack={() => step(-1)}
             onReplay={toggle}
+            onClose={handleClose}
           />
         );
     }
@@ -3220,7 +3907,7 @@ export function HorizonGabrielWrapped({
         data-beat={slide.id}
         data-tone={slide.dark ? "dark" : "light"}
         data-testid="hz-canvas"
-        style={slideVars(slide)}
+        style={slideVars(slide, vp)}
         onPointerDown={(e) => {
           const el = e.target as HTMLElement;
           swipe.current =
@@ -3259,11 +3946,12 @@ export function HorizonGabrielWrapped({
           hold={hold}
           isFirst={cur.i === firstBeat}
           isLast={cur.i === lastBeat}
-          hideTransport={cur.i === lastBeat && !finaleLayout(vp).bar}
+          hideTransport={slide.id === "finale" && !finaleLayout(vp).bar}
           copy={copy}
           onStep={step}
           onToggle={toggle}
           onAutoAdvance={() => step(1)}
+          onClose={handleClose}
         />
 
         {curtain ? (
@@ -3271,7 +3959,7 @@ export function HorizonGabrielWrapped({
             key={curtain.key}
             className={`hg-curtain ${curtain.dir}`}
             data-testid="hg-curtain"
-            style={slideVars(SLIDES[curtain.from]!)}
+            style={slideVars(resolveSlide(curtain.from, appearance), vp)}
             onAnimationEnd={(e) => {
               if (e.target === e.currentTarget) setCurtain(null);
             }}
@@ -3287,6 +3975,7 @@ export function HorizonGabrielWrapped({
                 isFirst={curtain.from === firstBeat}
                 isLast={curtain.from === lastBeat}
                 copy={copy}
+                onClose={handleClose}
               />
             </div>
           </div>

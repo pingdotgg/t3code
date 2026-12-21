@@ -44,8 +44,8 @@ function makeSummary(
       totalRuns: overrides.totalRuns ?? 120,
       completedRuns: overrides.totalRuns ?? 120,
       userMessages: overrides.userMessages ?? 200,
-      activeAgentSeconds: 3600,
-      longestTurnSeconds: 120,
+      activeAgentSeconds: overrides.totalRuns === 0 ? 0 : 3600,
+      longestTurnSeconds: overrides.totalRuns === 0 ? 0 : 120,
       firstThreadAt:
         overrides.firstThreadAt !== undefined
           ? overrides.firstThreadAt
@@ -177,10 +177,40 @@ describe("buildWrappedStoryModel", () => {
     expect(model([40, 30, 20, 10]).modelHabit).toBe("shuffle");
   });
 
+  it("ranks monthly favorites after merging devices and hides incomplete history", () => {
+    const timeline = (...usages: Partial<WrappedSummary["usage"]>[]) => {
+      const entries = usages.map((usage, index) => {
+        const summary = makeSummary();
+        return {
+          environmentId: EnvironmentId.make(`env-${index}`),
+          label: `Device ${index}`,
+          summary: { ...summary, usage: { ...summary.usage, ...usage } },
+        };
+      });
+      return buildWrappedStoryModel(mergeWrappedSummaries(entries, 2026, "UTC")).modelTimeline;
+    };
+    const opus = { provider: "claude", model: "claude-opus-5-5" } as const;
+    const jan = { ...opus, monthIndex: 0, records: 4, tokens: 10 };
+    const mar = { ...opus, monthIndex: 2, records: 0, tokens: 30 };
+    const first = {
+      monthlyModels: [mar, jan, { ...jan, model: "sonnet", records: 5, tokens: 900 }],
+    };
+    const second = {
+      monthlyModels: [jan, { ...jan, model: "haiku", records: 7 }, { ...mar, model: "alpha" }],
+    };
+    const result = timeline(first, second);
+    expect(result).toMatchObject([
+      { monthIndex: 0, key: "claude:claude-opus-5-5", name: "Opus 5.5", share: 0.4 },
+      { monthIndex: 2, key: "claude:alpha", share: 0.5 },
+    ]);
+    expect(timeline(second, first)).toEqual(result);
+    expect(timeline(first, { records: 1 })).toEqual([]);
+  });
+
   it("collapses personality slides on short history and preserves tied busiest days", () => {
     const short = build({ userMessages: 12, totalRuns: 12 });
     expect(short.isShortHistory).toBe(true);
-    expect(short.slideIds).toEqual(["cover", "era", "prompts", "recap"]);
+    expect(short.slideIds).toEqual(["cover", "origin", "leverage", "time", "finale"]);
 
     const full = build();
     expect(full.isShortHistory).toBe(false);
@@ -191,7 +221,9 @@ describe("buildWrappedStoryModel", () => {
   it("detects empty history and pending usage folder access", () => {
     const empty = build({ userMessages: 0, totalRuns: 0, userThreads: 0, dailyActivity: [] });
     expect(empty.isEmpty).toBe(true);
-    expect(empty.slideIds).toEqual(["cover"]);
+    expect(empty.slideIds).toEqual([]);
+    const threadsOnly = build({ userMessages: 0, totalRuns: 0, userThreads: 2, dailyActivity: [] });
+    expect(threadsOnly.slideIds).toEqual(["cover", "origin", "finale"]);
 
     const usageOnly = build({
       userMessages: 0,
@@ -205,7 +237,11 @@ describe("buildWrappedStoryModel", () => {
     });
     expect(usageOnly.isEmpty).toBe(false);
     expect(usageOnly.isUsageOnly).toBe(true);
-    expect(usageOnly.slideIds).toEqual(["cover", "models"]);
+    expect(usageOnly.slideIds).toEqual(["value", "models"]);
+    expect(
+      build({ userMessages: 0, totalRuns: 0, userThreads: 0, dailyActivity: [], outputTokens: 100 })
+        .slideIds,
+    ).toEqual(["value"]);
 
     const locked = build({
       usageStatus: "needs_access",
@@ -218,7 +254,7 @@ describe("buildWrappedStoryModel", () => {
         },
       ],
     });
-    expect(locked.needsUsageAccess).toBe(true);
+    expect(locked.slideIds).toEqual(["cover", "origin", "leverage", "time", "finale"]);
     expect(formatWrappedHour(0)).toBe("12 AM");
     expect(formatWrappedHour(17)).toBe("5 PM");
     expect(formatWrappedStreakSpan("2026-11-01", "2026-11-14")).toBe("Nov 1–14");

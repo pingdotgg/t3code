@@ -12,13 +12,40 @@ export const PALETTE = {
   indigo: "#818CF8",
 } as const;
 
+export function wrappedShellPalette(appearance: "light" | "dark") {
+  if (appearance === "light") {
+    return {
+      bg: "#F3F0E8",
+      ink: "#0E1015",
+      dim: "rgba(14,16,21,0.64)",
+      muted: "rgba(14,16,21,0.38)",
+      ready: "rgba(14,16,21,0.85)",
+      accent: "#4F46E5",
+      statusBar: "dark-content" as const,
+    };
+  }
+  return {
+    bg: "#0B0D12",
+    ink: "#F4EFE6",
+    dim: "rgba(244,239,230,0.68)",
+    muted: "rgba(244,239,230,0.42)",
+    ready: "rgba(244,239,230,0.88)",
+    accent: "#818CF8",
+    statusBar: "light-content" as const,
+  };
+}
+
 export function T3HorizonCover({
   year,
   width = 320,
+  appearance = "dark",
 }: {
   readonly year: number;
   readonly width?: number;
+  readonly appearance?: "light" | "dark";
 }) {
+  const isLight = appearance === "light";
+  const shell = wrappedShellPalette(appearance);
   const markW = Math.min(220, Math.round(width * 0.62));
   const markH = Math.round((markW * 56.96) / 94.3941);
   const reflH = Math.round(markH * 0.82);
@@ -29,7 +56,7 @@ export function T3HorizonCover({
         <View style={{ flexDirection: "row", alignItems: "baseline", gap: 8 }}>
           <Text
             style={{
-              color: "#F4EFE6",
+              color: shell.ink,
               fontSize: 28,
               fontWeight: "600",
               letterSpacing: -0.6,
@@ -39,7 +66,7 @@ export function T3HorizonCover({
           </Text>
           <Text
             style={{
-              color: PALETTE.indigo,
+              color: shell.accent,
               fontSize: 28,
               fontWeight: "600",
               letterSpacing: -0.6,
@@ -52,11 +79,11 @@ export function T3HorizonCover({
 
       <View style={{ paddingHorizontal: 24 }}>
         <Svg width={markW} height={markH} viewBox="15.5309 37 94.3941 56.96">
-          <Path d={T3_WORDMARK_PATH} fill="#F4EFE6" />
+          <Path d={T3_WORDMARK_PATH} fill={shell.ink} />
         </Svg>
       </View>
 
-      <View style={{ height: 1.5, backgroundColor: PALETTE.indigo, width: "100%" }} />
+      <View style={{ height: 1.5, backgroundColor: shell.accent, width: "100%" }} />
 
       <View style={{ width: "100%", height: reflH + 24, overflow: "hidden" }}>
         <Svg
@@ -68,21 +95,29 @@ export function T3HorizonCover({
         >
           <Defs>
             <LinearGradient id="horizonGlow" x1="0" y1="0" x2="0" y2="1">
-              <Stop offset="0" stopColor="#4F46E5" stopOpacity="0.46" />
-              <Stop offset="0.55" stopColor="#312E81" stopOpacity="0.22" />
-              <Stop offset="1" stopColor="#0B0D12" stopOpacity="0" />
+              <Stop offset="0" stopColor="#4F46E5" stopOpacity={isLight ? "0.18" : "0.46"} />
+              <Stop
+                offset="0.55"
+                stopColor={isLight ? "#6366F1" : "#312E81"}
+                stopOpacity={isLight ? "0.08" : "0.22"}
+              />
+              <Stop offset="1" stopColor={shell.bg} stopOpacity="0" />
             </LinearGradient>
           </Defs>
           <Rect x="0" y="0" width="360" height={reflH + 24} fill="url(#horizonGlow)" />
         </Svg>
 
-        <View style={{ paddingHorizontal: 24, opacity: 0.32 }}>
+        <View style={{ paddingHorizontal: 24, opacity: isLight ? 0.24 : 0.32 }}>
           <Svg width={markW} height={reflH} viewBox="15.5309 37 94.3941 56.96">
             <Defs>
               <LinearGradient id="t3Refl" x1="0" y1="1" x2="0" y2="0">
-                <Stop offset="0" stopColor="#F4EFE6" stopOpacity="0.85" />
-                <Stop offset="0.7" stopColor="#818CF8" stopOpacity="0.18" />
-                <Stop offset="1" stopColor="#0B0D12" stopOpacity="0" />
+                <Stop
+                  offset="0"
+                  stopColor={isLight ? "#312E81" : "#F4EFE6"}
+                  stopOpacity={isLight ? "0.7" : "0.85"}
+                />
+                <Stop offset="0.7" stopColor={shell.accent} stopOpacity="0.18" />
+                <Stop offset="1" stopColor={shell.bg} stopOpacity="0" />
               </LinearGradient>
             </Defs>
             <G transform="translate(0, 130.96) scale(1, -1)">

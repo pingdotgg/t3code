@@ -5,12 +5,14 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { RelayClientEnvironmentRecord } from "@t3tools/contracts/relay";
-import type { WrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
+import { wrappedUsageIntro, type WrappedPlayback } from "@t3tools/client-runtime/state/wrapped";
+import { buildWrappedStoryModel } from "@t3tools/shared/wrappedStoryModel";
 import { useNavigate } from "@tanstack/react-router";
-import { T, Var, useGT } from "gt-react";
+import { T, Var, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";
 
 import { isElectron } from "~/env";
+import { useTheme } from "~/hooks/useTheme";
 import { cn } from "~/lib/utils";
 import { useRelayEnvironmentDiscovery } from "~/state/environments";
 import { relayEnvironmentDiscovery } from "~/state/relay";
@@ -25,12 +27,17 @@ import {
 } from "../../state/wrapped";
 import { T3_WORDMARK_PATH, T3_WORDMARK_VIEWBOX } from "../t3WordmarkPath";
 import { Button } from "../ui/button";
-import { HorizonGabrielWrapped } from "./HorizonGabrielWrapped";
+import { UsageAccessQuestion } from "../usage/UsageAccessDialog";
+import { HorizonGabrielWrapped, type WrappedAppearance } from "./HorizonGabrielWrapped";
 
 const NIGHT_HORIZON_RULE =
   "linear-gradient(90deg, rgba(49,46,129,0.5) 0%, #6366F1 28%, #8B5CF6 62%, rgba(30,41,59,0.4) 100%)";
+const DAY_HORIZON_RULE =
+  "linear-gradient(90deg, rgba(79,70,229,0.22) 0%, #4F46E5 28%, #7C3AED 62%, rgba(99,102,241,0.18) 100%)";
 const NIGHT_REFLECTION_BG =
   "radial-gradient(90% 75% at 36% 0%, rgba(129,140,248,0.28) 0%, rgba(109,40,217,0.16) 38%, rgba(15,23,42,0.08) 72%, rgba(11,13,18,0) 100%), linear-gradient(180deg, rgba(79,70,229,0.34) 0%, rgba(67,56,202,0.2) 22%, rgba(30,27,75,0.26) 56%, rgba(11,13,18,0.96) 100%)";
+const DAY_REFLECTION_BG =
+  "radial-gradient(90% 75% at 36% 0%, rgba(99,102,241,0.18) 0%, rgba(124,58,237,0.10) 38%, rgba(79,70,229,0.03) 72%, rgba(243,240,232,0) 100%), linear-gradient(180deg, rgba(79,70,229,0.14) 0%, rgba(99,102,241,0.07) 26%, rgba(243,240,232,0.5) 64%, rgba(243,240,232,0.96) 100%)";
 
 const T3_SVG_VIEWBOX = `${T3_WORDMARK_VIEWBOX.x} ${T3_WORDMARK_VIEWBOX.y} ${T3_WORDMARK_VIEWBOX.width} ${T3_WORDMARK_VIEWBOX.height}`;
 
@@ -78,12 +85,12 @@ const APPLE_FADE_CSS = `
   100%{opacity:1;transform:scale3d(1,1,1)}
 }
 @keyframes wrappedT3Rise{
-  0%{transform:translate3d(0,100%,0)}
-  100%{transform:translate3d(0,0,0)}
+  0%{opacity:0;transform:translate3d(0,18px,0)}
+  100%{opacity:1;transform:translate3d(0,0,0)}
 }
 @keyframes wrappedT3Mirror{
-  0%{transform:translate3d(0,-100%,0)}
-  100%{transform:translate3d(0,0,0)}
+  0%{opacity:0;transform:translate3d(0,-18px,0)}
+  100%{opacity:1;transform:translate3d(0,0,0)}
 }
 [data-wrapped-canvas="in"]{contain:layout style paint;animation:wrappedCanvasIn 320ms cubic-bezier(.22,1,.36,1) both;will-change:opacity}
 [data-wrapped-canvas="out"]{contain:layout style paint;animation:wrappedCanvasOut 280ms cubic-bezier(.32,.72,0,1) 60ms both;will-change:opacity;pointer-events:none}
@@ -91,8 +98,8 @@ const APPLE_FADE_CSS = `
 [data-wrapped-stage="out"]{animation:wrappedStageOut 220ms cubic-bezier(.32,.72,0,1) both;will-change:transform,opacity;pointer-events:none}
 [data-wrapped-horizon-line]{transform-origin:center;animation:wrappedHorizonDraw 620ms cubic-bezier(.16,1,.3,1) 60ms both;will-change:transform,opacity}
 [data-wrapped-reflection]{animation:wrappedReflectionIn 680ms cubic-bezier(.22,1,.36,1) 120ms both;will-change:opacity}
-[data-wrapped-t3-up]{animation:wrappedT3Rise 760ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform}
-[data-wrapped-t3-down]{animation:wrappedT3Mirror 760ms cubic-bezier(.16,1,.3,1) 120ms both;will-change:transform}
+[data-wrapped-t3-up]{animation:wrappedT3Rise 640ms cubic-bezier(.22,1,.36,1) 120ms both;will-change:transform,opacity}
+[data-wrapped-t3-down]{animation:wrappedT3Mirror 640ms cubic-bezier(.22,1,.36,1) 120ms both;will-change:transform,opacity}
 [data-wrapped-story-bloom]{position:absolute;inset:0;contain:layout style paint;animation:wrappedStoryFadeIn 420ms cubic-bezier(.16,1,.3,1) both;will-change:transform,opacity}
 @media (prefers-reduced-motion:reduce){
   [data-wrapped-canvas],[data-wrapped-stage],[data-wrapped-horizon-line],[data-wrapped-reflection],[data-wrapped-t3-up],[data-wrapped-t3-down],[data-wrapped-story-bloom]{animation:none !important}
@@ -100,17 +107,23 @@ const APPLE_FADE_CSS = `
 `;
 
 function GraphicWrappedShell({
+  appearance,
   isPulling = false,
   showHeader = true,
   children,
 }: {
+  readonly appearance: WrappedAppearance;
   readonly isPulling?: boolean;
   readonly showHeader?: boolean;
   readonly children: React.ReactNode;
 }) {
+  const isLight = appearance === "light";
   return (
     <div
-      className="dark absolute inset-0 flex h-full w-full flex-col justify-between overflow-hidden bg-[#0B0D12] text-[#F4EFE6]"
+      className={cn(
+        "absolute inset-0 flex h-full w-full flex-col justify-between overflow-hidden",
+        isLight ? "bg-[#F3F0E8] text-[#0E1015]" : "dark bg-[#0B0D12] text-[#F4EFE6]",
+      )}
       style={{
         fontFamily: '"Inter Variable","Inter",-apple-system,BlinkMacSystemFont,sans-serif',
       }}
@@ -119,20 +132,21 @@ function GraphicWrappedShell({
         aria-hidden="true"
         data-wrapped-reflection=""
         className="pointer-events-none absolute inset-x-0 bottom-0"
-        style={{ top: "66.5%", background: NIGHT_REFLECTION_BG }}
+        style={{ top: "66.5%", background: isLight ? DAY_REFLECTION_BG : NIGHT_REFLECTION_BG }}
       />
       <div
         aria-hidden="true"
         data-wrapped-horizon-line=""
         className="pointer-events-none absolute inset-x-0 h-[2px] overflow-hidden"
-        style={{ top: "66.5%", background: NIGHT_HORIZON_RULE }}
+        style={{ top: "66.5%", background: isLight ? DAY_HORIZON_RULE : NIGHT_HORIZON_RULE }}
       >
         {isPulling ? (
           <div
             className="h-full w-[38%]"
             style={{
-              background:
-                "linear-gradient(90deg, rgba(244,239,230,0) 0%, rgba(199,210,254,0.95) 50%, rgba(244,239,230,0) 100%)",
+              background: isLight
+                ? "linear-gradient(90deg, rgba(79,70,229,0) 0%, rgba(255,255,255,0.95) 50%, rgba(79,70,229,0) 100%)"
+                : "linear-gradient(90deg, rgba(244,239,230,0) 0%, rgba(199,210,254,0.95) 50%, rgba(244,239,230,0) 100%)",
               animation: "wrappedHorizonSweep 1.35s cubic-bezier(.4,0,.2,1) infinite",
               willChange: "transform",
             }}
@@ -167,7 +181,6 @@ function GraphicWrappedShell({
 }
 
 function deviceRank(env: EnvironmentWrappedStatus): number {
-  if (env.summary !== null && !env.isPending) return 4;
   if (env.summary !== null) return 3;
   if (env.isConnected) return 2;
   return 1;
@@ -207,14 +220,17 @@ function deduplicateDevices(
 /* The three states differ only in opacity, so a screen reader gets the state in words. */
 function DeviceName({
   env,
+  appearance,
   className,
 }: {
   readonly env: EnvironmentWrappedStatus;
+  readonly appearance: WrappedAppearance;
   readonly className: string;
 }) {
   const gt = useGT();
-  const isDone = env.summary !== null && !env.isPending;
-  const isLoading = env.isConnected && (env.isPending || (!isDone && !env.hasError));
+  const isLight = appearance === "light";
+  const isDone = env.summary !== null;
+  const isLoading = env.isPending;
   const name = env.label;
   const status = isDone
     ? gt`${{ name }}: ready`
@@ -226,11 +242,17 @@ function DeviceName({
       className={cn(
         "leading-none font-medium tracking-[-0.015em]",
         className,
-        isDone
-          ? "text-[#F4EFE6]/85"
-          : isLoading
-            ? "animate-pulse text-[#F4EFE6]/60"
-            : "text-[#F4EFE6]/35",
+        isLight
+          ? isDone
+            ? "text-[#0E1015]/85"
+            : isLoading
+              ? "animate-pulse text-[#0E1015]/55"
+              : "text-[#0E1015]/35"
+          : isDone
+            ? "text-[#F4EFE6]/85"
+            : isLoading
+              ? "animate-pulse text-[#F4EFE6]/60"
+              : "text-[#F4EFE6]/35",
       )}
     >
       <span aria-hidden="true">{name}</span>
@@ -241,27 +263,33 @@ function DeviceName({
 
 function DiscoveredRelayDevice({
   env,
+  appearance,
   isConnecting,
   className,
   onConnect,
 }: {
   readonly env: RelayClientEnvironmentRecord;
+  readonly appearance: WrappedAppearance;
   readonly isConnecting: boolean;
   readonly className: string;
   readonly onConnect: (env: RelayClientEnvironmentRecord) => void;
 }) {
+  const isLight = appearance === "light";
   return (
     <button
       type="button"
       disabled={isConnecting}
       onClick={() => onConnect(env)}
       className={cn(
-        "cursor-pointer leading-none font-medium tracking-[-0.015em] text-[#F4EFE6]/60 transition-colors hover:text-[#F4EFE6] disabled:cursor-default disabled:opacity-50",
+        "cursor-pointer leading-none font-medium tracking-[-0.015em] transition-colors disabled:cursor-default disabled:opacity-50",
+        isLight
+          ? "text-[#0E1015]/60 hover:text-[#0E1015]"
+          : "text-[#F4EFE6]/60 hover:text-[#F4EFE6]",
         className,
       )}
     >
       {env.label}
-      <span className="text-[#818CF8]">
+      <span className={isLight ? "text-[#4F46E5]" : "text-[#818CF8]"}>
         {" · "}
         {isConnecting ? <T>Connecting…</T> : <T>Connect via T3 Connect</T>}
       </span>
@@ -270,6 +298,7 @@ function DiscoveredRelayDevice({
 }
 
 function WrappedLaunchScreen({
+  appearance,
   environments,
   discoveredRelayEnvironments,
   connectingRelayIds,
@@ -284,6 +313,7 @@ function WrappedLaunchScreen({
   onOpenConnections,
   onClose,
 }: {
+  readonly appearance: WrappedAppearance;
   readonly environments: readonly EnvironmentWrappedStatus[];
   readonly discoveredRelayEnvironments: readonly RelayClientEnvironmentRecord[];
   readonly connectingRelayIds: ReadonlySet<EnvironmentId>;
@@ -298,6 +328,7 @@ function WrappedLaunchScreen({
   readonly onOpenConnections: () => void;
   readonly onClose: () => void;
 }) {
+  const isLight = appearance === "light";
   const { environments: uniqueEnvironments, discovered: uniqueDiscovered } = deduplicateDevices(
     environments,
     discoveredRelayEnvironments,
@@ -331,7 +362,7 @@ function WrappedLaunchScreen({
   }, []);
 
   return (
-    <GraphicWrappedShell isPulling={isPulling} showHeader={false}>
+    <GraphicWrappedShell appearance={appearance} isPulling={isPulling} showHeader={false}>
       {/* Upper zone sitting directly on the 66.5% horizon — matches Gabriel's CoverBeat */}
       <div
         className="absolute inset-x-0 flex items-end justify-between gap-8 px-[clamp(24px,4.4vw,88px)]"
@@ -344,7 +375,7 @@ function WrappedLaunchScreen({
               className="text-[clamp(24px,4vw,64px)] leading-none font-semibold tracking-[-0.032em] whitespace-nowrap"
             >
               <T>Code Wrapped</T>{" "}
-              <span className="text-[#818CF8]">
+              <span className={isLight ? "text-[#4F46E5]" : "text-[#818CF8]"}>
                 <Var>{WRAPPED_YEAR}</Var>
               </span>
             </div>
@@ -353,9 +384,13 @@ function WrappedLaunchScreen({
             <svg
               data-wrapped-t3-up=""
               viewBox={T3_SVG_VIEWBOX}
+              preserveAspectRatio="xMinYMax meet"
               aria-label="T3"
               role="img"
-              className="block h-[clamp(112px,26vh,310px)] w-auto max-w-full text-[#F4EFE6]"
+              className={cn(
+                "block h-[clamp(112px,26vh,310px)] w-auto max-w-full",
+                isLight ? "text-[#0E1015]" : "text-[#F4EFE6]",
+              )}
             >
               <path d={T3_WORDMARK_PATH} fill="currentColor" />
             </svg>
@@ -369,6 +404,7 @@ function WrappedLaunchScreen({
               <DeviceName
                 key={env.environmentId}
                 env={env}
+                appearance={appearance}
                 className="text-[clamp(14px,1.2vw,18px)]"
               />
             ))}
@@ -376,6 +412,7 @@ function WrappedLaunchScreen({
               <DiscoveredRelayDevice
                 key={env.environmentId}
                 env={env}
+                appearance={appearance}
                 isConnecting={connectingRelayIds.has(env.environmentId)}
                 className="text-[clamp(14px,1.2vw,18px)]"
                 onConnect={onConnectRelay}
@@ -395,16 +432,22 @@ function WrappedLaunchScreen({
           className="pointer-events-none min-h-0 shrink overflow-hidden"
           style={{
             height: "clamp(72px, 16vh, 190px)",
-            WebkitMaskImage:
-              "linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.18) 55%, rgba(0,0,0,0) 100%)",
-            maskImage:
-              "linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.18) 55%, rgba(0,0,0,0) 100%)",
+            WebkitMaskImage: isLight
+              ? "linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.12) 55%, rgba(0,0,0,0) 100%)"
+              : "linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.18) 55%, rgba(0,0,0,0) 100%)",
+            maskImage: isLight
+              ? "linear-gradient(180deg, rgba(0,0,0,0.34) 0%, rgba(0,0,0,0.12) 55%, rgba(0,0,0,0) 100%)"
+              : "linear-gradient(180deg, rgba(0,0,0,0.52) 0%, rgba(0,0,0,0.18) 55%, rgba(0,0,0,0) 100%)",
           }}
         >
           <div data-wrapped-t3-down="">
             <svg
               viewBox={T3_SVG_VIEWBOX}
-              className="block h-[clamp(112px,26vh,310px)] w-auto max-w-full -scale-y-100 text-[#E8E4F8]"
+              preserveAspectRatio="xMinYMax meet"
+              className={cn(
+                "block h-[clamp(112px,26vh,310px)] w-auto max-w-full -scale-y-100",
+                isLight ? "text-[#312E81]" : "text-[#E8E4F8]",
+              )}
             >
               <path d={T3_WORDMARK_PATH} fill="currentColor" />
             </svg>
@@ -415,12 +458,18 @@ function WrappedLaunchScreen({
         {uniqueEnvironments.length > 0 || uniqueDiscovered.length > 0 ? (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 sm:hidden">
             {uniqueEnvironments.map((env) => (
-              <DeviceName key={env.environmentId} env={env} className="text-sm" />
+              <DeviceName
+                key={env.environmentId}
+                env={env}
+                appearance={appearance}
+                className="text-sm"
+              />
             ))}
             {uniqueDiscovered.map((env) => (
               <DiscoveredRelayDevice
                 key={env.environmentId}
                 env={env}
+                appearance={appearance}
                 isConnecting={connectingRelayIds.has(env.environmentId)}
                 className="text-sm"
                 onConnect={onConnectRelay}
@@ -465,16 +514,24 @@ function WrappedLaunchScreen({
   );
 }
 
-function NoPromptsScreen({ onNewThread }: { readonly onNewThread: () => void }) {
+function NoPromptsScreen({
+  appearance,
+  onNewThread,
+}: {
+  readonly appearance: WrappedAppearance;
+  readonly onNewThread: () => void;
+}) {
   return (
-    <GraphicWrappedShell>
+    <GraphicWrappedShell appearance={appearance}>
       <div className="flex flex-1 flex-col justify-start px-[clamp(24px,4.4vw,88px)] pt-[clamp(48px,10vh,120px)]">
         <div className="max-w-3xl">
           <h1 className="-ml-[0.03em] text-[clamp(3rem,8.5vw,7rem)] leading-[0.94] font-bold tracking-[-0.056em]">
             <span className="block">
               <T>No prompts</T>
             </span>
-            <span className="block text-[#818CF8]">
+            <span
+              className={cn("block", appearance === "light" ? "text-[#4F46E5]" : "text-[#818CF8]")}
+            >
               <T>yet.</T>
             </span>
           </h1>
@@ -491,6 +548,8 @@ function NoPromptsScreen({ onNewThread }: { readonly onNewThread: () => void }) 
 
 export function WrappedPage() {
   const navigate = useNavigate();
+  const { resolvedTheme } = useTheme();
+  const appearance: WrappedAppearance = resolvedTheme === "light" ? "light" : "dark";
   const retryNow = useAtomCommand(environmentCatalog.retryNow);
   const registerEnvironment = useAtomCommand(environmentCatalog.register, {
     reportFailure: false,
@@ -500,14 +559,14 @@ export function WrappedPage() {
   });
   const relayDiscovery = useRelayEnvironmentDiscovery();
   const live = useWrapped(WRAPPED_YEAR, resolveWrappedTimeZone());
-  const [started, setStarted] = useState(false);
-  const [frozenModel, setFrozenModel] = useState<WrappedStoryModel | null>(null);
+  const m = useMessages();
+  const [playback, setPlayback] = useState<WrappedPlayback | null>(null);
   const [beatIndex, setBeatIndex] = useState(1);
   const [hideMoney, setHideMoney] = useState(false);
   const [connectingRelayIds, setConnectingRelayIds] = useState<ReadonlySet<EnvironmentId>>(
     () => new Set(),
   );
-  const [exitingTo, setExitingTo] = useState<"/" | "/usage" | "/settings/connections" | null>(null);
+  const [exitingTo, setExitingTo] = useState<"/" | "/settings/connections" | null>(null);
 
   const refreshRelayOnOpen = useEffectEvent(() => {
     if (!relayDiscovery.refreshing && !relayDiscovery.offline) {
@@ -570,53 +629,59 @@ export function WrappedPage() {
   const handleClose = () => {
     setExitingTo("/");
   };
-  const handleOpenUsage = () => {
-    setExitingTo("/usage");
-  };
   const handleOpenConnections = () => {
     setExitingTo("/settings/connections");
   };
   const handleReconnect = () => {
-    const targets = live.environments.filter((env) => !env.isConnected || env.hasError);
-    if (targets.length === 0) {
-      window.location.reload();
-      return;
-    }
-    for (const env of targets) {
-      void retryNow(env.environmentId);
+    for (const env of live.environments) {
+      if (!env.isPending && (!env.isConnected || env.hasError)) {
+        void retryNow(env.environmentId);
+      }
     }
   };
 
   const totalCount = live.environments.length;
   const readyCount = live.environments.filter((env) => env.summary !== null).length;
-  const anyConnectedPending = live.environments.some((env) => env.isConnected && env.isPending);
+  const isPulling =
+    live.isPending ||
+    connectingRelayIds.size > 0 ||
+    (totalCount === 0 && relayDiscovery.refreshing);
   const allFailedOrDenied =
     totalCount > 0 &&
-    !anyConnectedPending &&
+    !isPulling &&
     readyCount === 0 &&
     live.environments.every((env) => !env.canReadDiagnostics || env.hasError);
 
   const isExiting = exitingTo !== null;
+  const frozenModel =
+    playback && playback.prompts.length === 0 ? buildWrappedStoryModel(playback.summary) : null;
 
-  const activeModel = frozenModel ?? live.storyModel;
   let content: React.ReactNode;
-  if (!started || activeModel === null) {
+  if (playback && playback.prompts.length > 0) {
+    content = (
+      <div className="h-full overflow-y-auto bg-background px-5 py-12 text-foreground">
+        <UsageAccessQuestion
+          prompts={playback.prompts}
+          intro={m(wrappedUsageIntro)}
+          onContinue={async (grants) => setPlayback(await playback.continueWith(grants))}
+        />
+      </div>
+    );
+  } else if (frozenModel === null) {
     content = (
       <WrappedLaunchScreen
+        appearance={appearance}
         environments={live.environments}
         discoveredRelayEnvironments={discoveredRelayEnvironments}
         connectingRelayIds={connectingRelayIds}
         readyCount={readyCount}
-        isPulling={
-          anyConnectedPending ||
-          connectingRelayIds.size > 0 ||
-          (totalCount === 0 && relayDiscovery.refreshing)
-        }
-        canStart={live.storyModel !== null && readyCount > 0}
+        isPulling={isPulling}
+        canStart={!isPulling && live.playback !== null}
         allFailedOrDenied={allFailedOrDenied}
         onStart={() => {
-          setFrozenModel(live.storyModel);
-          setStarted(true);
+          if (!isPulling && live.playback !== null) {
+            setPlayback(live.playback);
+          }
         }}
         onRetry={handleReconnect}
         onConnectRelay={handleConnectRelay}
@@ -625,19 +690,19 @@ export function WrappedPage() {
         onClose={handleClose}
       />
     );
-  } else if (activeModel.isEmpty) {
-    content = <NoPromptsScreen onNewThread={handleClose} />;
+  } else if (frozenModel.isEmpty) {
+    content = <NoPromptsScreen appearance={appearance} onNewThread={handleClose} />;
   } else {
     content = (
       <div data-wrapped-story-bloom="">
         <HorizonGabrielWrapped
-          model={activeModel}
+          model={frozenModel}
+          appearance={appearance}
           initialBeatIndex={beatIndex}
           hideMoney={hideMoney}
           setHideMoney={setHideMoney}
           onBeatChange={setBeatIndex}
           onClose={handleClose}
-          onOpenUsage={handleOpenUsage}
         />
       </div>
     );
@@ -646,7 +711,10 @@ export function WrappedPage() {
   return (
     <div
       data-wrapped-canvas={isExiting ? "out" : "in"}
-      className="fixed inset-0 z-[60] h-dvh w-screen overflow-hidden bg-[#0B0D12]"
+      className={cn(
+        "fixed inset-0 z-[60] h-dvh w-screen overflow-hidden",
+        appearance === "light" ? "bg-[#F3F0E8]" : "bg-[#0B0D12]",
+      )}
     >
       <style>{APPLE_FADE_CSS}</style>
       <div

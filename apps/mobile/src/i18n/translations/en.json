@@ -4222,6 +4222,7 @@
   "1b1d2ee157478e7c": ["Peak hour · ", ["hour"]],
   "af5d5f051cbd7966": "TOP MODEL",
   "c941bec7d750a24a": "AGENT LEVERAGE",
+  "8190f4b50a2c7d93": "Lines changed",
   "70523e2d95fcf776": "agent actions executed.",
   "3be37d5857fe31a2": "Peak agents",
   "906e997a1aabac48": [["pct"], "% of prompts"],
@@ -8272,6 +8273,7 @@
   "78ae0b1006dcefe8": "No projects found",
   "f5fc4bc69775b43d": "The connected environment did not report any projects.",
   "7c2012f984145017": "Create a task to start a new coding runtime in one of your connected projects.",
+  "2acf2a7f506b52d8": "Allow usage access to see your top models, token counts and estimated costs in Wrapped. Skip to see only the stats already available.",
   "693b52d94887fcc3": "Microphone access is required for voice input. Allow access in your browser or system settings and try again.",
   "32797e6594b78e39": "Voice transcription is still finishing. Try again shortly.",
   "e0296e22375fb2af": "Voice transcription is not available for this language.",
@@ -13130,6 +13132,7 @@
   "20b2af0ee024aed5": [["environment"], " · ", ["detail"]],
   "a4620bf76d66be52": "Allow",
   "25c7d7571a5d3ccf": "Don't allow",
+  "c9b52596d9e065c0": "Skip",
   "ab1e5c251a7e98be": ["Segment ", ["index"], ", ", ["account"], ", ", ["remaining"], "% left"],
   "10dd7f02db88e9bd": [
     "Segment ",

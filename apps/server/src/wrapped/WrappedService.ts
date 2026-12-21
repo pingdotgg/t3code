@@ -18,6 +18,7 @@ import {
   type WrappedUsageStats,
   type WrappedUsageStatus,
 } from "@t3tools/contracts";
+import { createWrappedMonthlyModels } from "@t3tools/shared/wrappedMerge";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -342,6 +343,7 @@ function aggregateUsageSummaryForWrapped(summary: UsageSummary): WrappedUsageSta
       records: number;
     }
   >();
+  const monthlyModels = createWrappedMonthlyModels();
   const modelMap = new Map<
     string,
     {
@@ -405,6 +407,7 @@ function aggregateUsageSummaryForWrapped(summary: UsageSummary): WrappedUsageSta
     modelEntry.costUsd += bucket.costUsd;
     modelEntry.records += bucket.records;
     modelMap.set(modelKey, modelEntry);
+    monthlyModels.addBucket(bucket, bucketTokens);
 
     const dailyEntry = dailyMap.get(bucket.day) ?? { tokens: 0, costUsd: 0, records: 0 };
     dailyEntry.tokens += bucketTokens;
@@ -468,6 +471,7 @@ function aggregateUsageSummaryForWrapped(summary: UsageSummary): WrappedUsageSta
     unpricedRecords,
     providers,
     models,
+    monthlyModels: monthlyModels.values(),
     dailyUsage,
     sources: summary.sources,
     accessRequests,
@@ -763,8 +767,7 @@ const make = Effect.gen(function* () {
           WHERE c.status = 'ready'
             AND c.captured_at >= ${utcStart}
             AND c.captured_at < ${utcEnd}
-            AND json_valid(c.payload_json)
-            AND json_type(c.payload_json, '$.files') = 'array'
+            AND instr(c.payload_json, '"files":[{') > 0
           GROUP BY c.checkpoint_id
         )
       `,
@@ -1460,6 +1463,23 @@ const make = Effect.gen(function* () {
 
     return summary;
   });
+
+  // Pre-warm the current year's summary in the background so opening Wrapped hits cache immediately.
+  yield* Effect.forkScoped(
+    Effect.sleep("3 seconds").pipe(
+      Effect.andThen(DateTime.now),
+      Effect.flatMap((now) =>
+        readSummary({
+          year: DateTime.getPartUtc(now, "year"),
+          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
+          provisional: false,
+          awaitRefresh: false,
+          maxStaleMs: SQLITE_CACHE_TTL_MS,
+        }),
+      ),
+      Effect.ignore,
+    ),
+  );
 
   return WrappedService.of({ readSummary });
 });

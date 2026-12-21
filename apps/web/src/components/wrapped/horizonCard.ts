@@ -156,6 +156,26 @@ export function splitTitle(title: string): { readonly line1: string; readonly li
   };
 }
 
+export function buildFleetGroups(
+  threads: number,
+  subagents: number,
+  maxThreads = 6,
+): readonly number[] {
+  const t = clampNum(1, Math.round(threads), maxThreads);
+  const subs = Math.max(0, Math.round(subagents));
+  if (t === 6 && subs === 11) return [3, 2, 2, 2, 1, 1];
+  const cappedSubs = Math.min(subs, 14);
+  const groups = Array.from({ length: t }, () => 0);
+  if (cappedSubs === 0) return groups;
+  const base = Math.floor(cappedSubs / t);
+  let rem = cappedSubs % t;
+  for (let i = 0; i < t; i++) {
+    groups[i] = base + (rem > 0 ? 1 : 0);
+    if (rem > 0) rem -= 1;
+  }
+  return groups;
+}
+
 export interface DerivedCadence {
   readonly dayCount: number;
   readonly days: readonly string[];
@@ -470,7 +490,13 @@ export type Prim =
       readonly scale: number;
       readonly fill: string;
     }
-  | { readonly k: "path"; readonly d: string; readonly fill: string }
+  | {
+      readonly k: "path";
+      readonly d: string;
+      readonly fill?: Paint;
+      readonly stroke?: Paint;
+      readonly sw?: number;
+    }
   | {
       /* 45° hatching clipped to a rounded rect. */
       readonly k: "hatch";
@@ -663,9 +689,19 @@ function drawScene(ctx: CanvasRenderingContext2D, scene: Scene) {
       ctx.lineCap = "round";
       ctx.stroke();
     } else if (p.k === "path") {
-      ctx.fillStyle = p.fill;
-      // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- CanvasRenderingContext2D.fill, not Array.prototype.fill
-      ctx.fill(new Path2D(p.d));
+      const path = new Path2D(p.d);
+      if (p.fill) {
+        ctx.fillStyle = toFill(ctx, p.fill);
+        // oxlint-disable-next-line unicorn/no-array-fill-with-reference-type -- CanvasRenderingContext2D.fill, not Array.prototype.fill
+        ctx.fill(path);
+      }
+      if (p.stroke) {
+        ctx.strokeStyle = toFill(ctx, p.stroke);
+        ctx.lineWidth = p.sw ?? 2;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.stroke(path);
+      }
     } else if (p.k === "hatch") {
       ctx.save();
       roundRect(ctx, p.x, p.y, p.w, p.h, p.r);

@@ -180,9 +180,24 @@ export const WrappedModelUsage = Schema.Struct({
 });
 export type WrappedModelUsage = typeof WrappedModelUsage.Type;
 
+export const WrappedMonthlyModelUsage = Schema.Struct({
+  monthIndex: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 11 })),
+  provider: UsageProviderKind,
+  model: TrimmedNonEmptyString,
+  records: NonNegativeInt,
+  tokens: NonNegativeInt,
+});
+export type WrappedMonthlyModelUsage = typeof WrappedMonthlyModelUsage.Type;
+
+type RankedModel = Omit<WrappedModelUsage, "costUsd"> & { readonly costUsd?: number };
+
 /** Ranks models by the metric Wrapped shows (records), so every cutoff keeps the same ones. */
-export const compareWrappedModelUsage = (a: WrappedModelUsage, b: WrappedModelUsage): number =>
-  b.records - a.records || b.tokens - a.tokens || b.costUsd - a.costUsd;
+export const compareWrappedModelUsage = (a: RankedModel, b: RankedModel): number => {
+  const diff = b.records - a.records || b.tokens - a.tokens || (b.costUsd ?? 0) - (a.costUsd ?? 0);
+  if (diff) return diff;
+  if (a.provider !== b.provider) return a.provider < b.provider ? -1 : 1;
+  return a.model === b.model ? 0 : a.model < b.model ? -1 : 1;
+};
 
 export const WrappedDailyUsage = Schema.Struct({
   day: UsageDay,
@@ -203,6 +218,8 @@ export const WrappedUsageStats = Schema.Struct({
   unpricedRecords: NonNegativeInt,
   providers: ForwardCompatibleArray(WrappedProviderUsage),
   models: Schema.Array(WrappedModelUsage),
+  /** All active model-months before ranking, or absent when a complete breakdown is unavailable. */
+  monthlyModels: Schema.optional(Schema.Array(WrappedMonthlyModelUsage)),
   dailyUsage: Schema.Array(WrappedDailyUsage),
   sources: ForwardCompatibleArray(UsageSource),
   accessRequests: ForwardCompatibleArray(UsageAccessRequest),

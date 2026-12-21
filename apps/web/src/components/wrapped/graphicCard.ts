@@ -8,6 +8,7 @@ import type { WrappedCopy } from "./wrappedCopy";
 import {
   DAY_HUE,
   T3_BOX,
+  buildFleetGroups,
   deriveHourly,
   deriveModels,
   deriveSoloShare,
@@ -19,7 +20,6 @@ import {
   formatMinuteLabel,
   inkBounds,
   measure,
-  mixStops,
   text,
 } from "./horizonCard";
 
@@ -174,6 +174,19 @@ function tileShippedHero(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: b
   const hasPrs = model.mergedPullRequests > 0;
   const hasLines = model.linesAdded > 0 || model.linesDeleted > 0;
 
+  if (!hasPrs && !hasLines && model.runs === 0) {
+    block(k, R, EMERALD);
+    const lines = [
+      model.threads > 0 ? c.threads(model.threads) : null,
+      model.prompts > 0 ? c.prompts(model.prompts) : null,
+    ].filter((line) => line !== null);
+    const size = Math.min(...lines.map((line) => fit(line, 142, 700, false, -0.055, iw)));
+    lines.forEach((line, index) => {
+      const base = y + h / 2 + (index - (lines.length - 1) / 2) * size * 1.2 + size * 0.34;
+      flush(o, x + pad, base, line, size, 700, index === 0 ? PAPER : MINT, { track: -0.055 });
+    });
+    return;
+  }
   if (!hasPrs && !hasLines && model.topProjects.length === 0) {
     tileValue(k, R, model, hideMoney);
     return;
@@ -447,7 +460,7 @@ const smallSizes = (port: boolean): SmallSizes =>
     ? { hero: 112, title: 33, detail: 25, gap: 23 }
     : { hero: 124, title: 27, detail: 20, gap: 19 };
 
-/* 04 · Peak fleet: 1-to-N radial horizon fan matching FleetBeat. */
+/* 04 · Peak fleet: thread lanes, each carrying its subagents. */
 function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { c, o, port } = k;
   const { x, y, w, h } = R;
@@ -455,18 +468,30 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   const peakAgents = Math.max(1, model.peakConcurrentAgents);
   const peakThreads = Math.max(1, model.peakConcurrentThreads);
   const peakSubagents = Math.max(0, model.peakConcurrentSubagents);
+  const lanes = buildFleetGroups(peakThreads, peakSubagents, 6);
+  const maxSubsInLane = Math.max(0, ...lanes);
 
   block(k, R, COBALT);
 
-  const fanMaxW = Math.max(110, Math.round((w - PAD * 2) * 0.56));
-  const fanRx = Math.round(fanMaxW / 2);
-  const fanRy = Math.round(Math.min(port ? 116 : 126, h * 0.44));
-  const fanCx = x + w - PAD - fanRx;
-  const fanHy = y + PAD + fanRy + 6;
+  const pitch = port ? 25 : 27;
+  const baseStep = port ? 34 : 40;
+  const baseLead = port ? 40 : 46;
+  const rT = port ? 7.5 : 8.5;
+  const rS = port ? 5.5 : 6.5;
+  const rawSpan = maxSubsInLane > 0 ? baseLead + baseStep * (maxSubsInLane - 1) + rS : rT * 2;
+  const maxDiagramW = Math.max(80, w - PAD * 2 - 124);
+  const diagramScale = rawSpan > maxDiagramW ? maxDiagramW / rawSpan : 1;
+  const step = baseStep * diagramScale;
+  const lead = baseLead * diagramScale;
+  const diagramSpan = maxSubsInLane > 0 ? lead + step * (maxSubsInLane - 1) + rS : rT * 2;
+  const x0 = x + w - PAD - diagramSpan;
+  const lanesH = (lanes.length - 1) * pitch;
+  const y0 = y + PAD + rT + Math.max(0, ((5 * pitch - lanesH) / 2) * (lanes.length < 6 ? 0.6 : 0));
 
   const heroStr = String(peakAgents);
-  const heroMaxW = Math.max(90, fanCx - fanRx - (x + PAD) - 18);
+  const heroMaxW = Math.max(90, x0 - (x + PAD) - 18);
   const heroS = fit(heroStr, z.hero, 700, false, -0.06, heroMaxW);
+  /* The hero's top sits on the same line as the first lane; the labels stand on the bottom edge. */
   const heroBase = y + PAD + inkBounds(heroStr, heroS, 700, false).ascent;
   flush(o, x + PAD, heroBase, heroStr, heroS, 700, "#FFFFFF", { track: -0.06 });
   const detail =
@@ -481,48 +506,22 @@ function tilePeak(k: Kit, R: Rect, model: WrappedStoryModel) {
   });
   flush(o, x + PAD, detailBase, detail, detailS, 600, white(0.8), { track: -0.01 });
 
-  const rayCount = Math.min(peakAgents, 26);
-  const spanDeg = rayCount <= 1 ? 0 : Math.min(168, Math.max(60, (rayCount - 1) * 14));
-  const spanRad = (spanDeg * Math.PI) / 180;
-  const splitColors = peakThreads >= 2 && peakSubagents >= 2;
-  const subRayCount = splitColors
-    ? Math.max(1, Math.round((peakSubagents / peakAgents) * rayCount))
-    : 0;
-  const sw = Math.max(2, Math.min(5, Math.round((14 / Math.sqrt(rayCount)) * 2) / 2));
-
-  /* Mini horizon baseline under the radial fan */
-  o.push({
-    k: "line",
-    x1: fanCx - fanRx,
-    y1: fanHy,
-    x2: fanCx + fanRx,
-    y2: fanHy,
-    stroke: white(0.35),
-    sw: 2,
+  lanes.forEach((subs, i) => {
+    const cy = y0 + i * pitch;
+    if (subs > 0) {
+      o.push({
+        k: "line",
+        x1: x0,
+        y1: cy,
+        x2: x0 + lead + step * (subs - 1),
+        y2: cy,
+        stroke: SKY,
+        sw: 3,
+      });
+      for (let s = 0; s < subs; s++) dot(o, x0 + lead + step * s, cy, rS, SKY);
+    }
+    dot(o, x0, cy, rT, "#FFFFFF");
   });
-
-  for (let i = 0; i < rayCount; i++) {
-    const theta = rayCount <= 1 ? 0 : -spanRad / 2 + (i / (rayCount - 1)) * spanRad;
-    const wave = 0.82 + 0.18 * Math.abs(Math.cos(i * 1.15));
-    const dx = fanRx * Math.sin(theta);
-    const dy = fanRy * Math.cos(theta);
-    const x1 = fanCx + dx * 0.16;
-    const y1 = fanHy - dy * 0.16;
-    const x2 = fanCx + dx * wave;
-    const y2 = fanHy - dy * wave;
-    const isSub = subRayCount > 0 && i >= rayCount - subRayCount;
-    o.push({
-      k: "line",
-      x1,
-      y1,
-      x2,
-      y2,
-      stroke: isSub ? SKY : "#FFFFFF",
-      sw,
-    });
-    dot(o, x2, y2, Math.max(2, sw * 0.65), SKY);
-  }
-  dot(o, fanCx, fanHy, port ? 6.5 : 7.5, SKY);
 }
 
 /* 07 · Model lineup. */
@@ -531,20 +530,16 @@ function tileModel(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { x, y, w, h } = R;
   const iw = w - PAD * 2;
   const models = deriveModels(model);
-  const top = models[0];
+  const top = models[0]!;
   /* On the paper frame the paper tile would vanish, so it steps up to white. */
   block(k, R, light ? "#FFFFFF" : PAPER, light ? ink(0.1) : undefined);
 
-  const heroName = top?.name ?? "--";
+  const heroName = top.name;
   const heroS = fit(heroName, port ? 98 : 108, 700, false, -0.055, iw);
-  const topInk = top ? graphicModelInk(top.provider, 0)[1] : TERRACOTTA;
+  const topInk = graphicModelInk(top.provider, 0)[1];
   const sh = port ? 20 : 18;
   const sy = y + h - PAD - sh;
-  const shareLabel = top
-    ? model.modelUsesTokens
-      ? c.shareOfTokens(top.pct)
-      : c.shareOfPrompts(top.pct)
-    : c.cardNoModelData;
+  const shareLabel = model.modelUsesTokens ? c.shareOfTokens(top.pct) : c.shareOfPrompts(top.pct);
   const shareS = fit(shareLabel, port ? 34 : 30, 600, false, -0.024, iw);
   /* The name's top sits on the tile's top line, as the fleet count does beside it; its share
      follows directly under, and the spectrum stands on the bottom line. */
@@ -648,19 +643,12 @@ function timeLockup(c: WrappedCopy, port: boolean, R: Rect, model: WrappedStoryM
 function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { o, port } = k;
   const { x, w } = R;
-  /* The badge is the era title on one line, capitalised, without its closing full stop. */
-  const era = {
-    badge: `${k.c.eraLine1(model.era)} ${k.c.eraLine2(model.era, model.year)}`
-      .replace(/[.。]$/u, "")
-      .toUpperCase(),
-  };
   block(k, R, INK, "rgba(129,140,248,0.42)");
 
   /* The mark is as tall as the agent-time figure beside it and stands on its baseline; the
      wordline shares that tile's second baseline. */
   const lines = timeLockup(k.c, port, R, model);
   const mh = lines.heroBase - lines.top;
-  const mw = (mh * T3_BOX.w) / T3_BOX.h;
   o.push({ k: "mark", x: x + PAD, y: lines.top, scale: mh / T3_BOX.h, fill: "#FFFFFF" });
 
   const name = "Code Wrapped";
@@ -682,34 +670,39 @@ function tileBrand(k: Kit, R: Rect, model: WrappedStoryModel) {
     ),
   );
 
-  /* The era tag sits in the corner beside the mark, its caps on the mark's top line. Where the
-     tile is too narrow for it on one line, it breaks before its last word and keeps its size. */
-  const room = iw - mw - 20;
-  const nominal = port ? 21 : 15;
-  const cut = era.badge.lastIndexOf(" ");
-  const tag =
-    cut < 0 || measure(era.badge, nominal, 600, true, 0.16) <= room
-      ? [era.badge]
-      : [era.badge.slice(0, cut), era.badge.slice(cut + 1)];
-  const tagS = Math.min(...tag.map((line) => fit(line, nominal, 600, true, 0.16, room)));
-  const tagTop = lines.top + inkBounds(era.badge, tagS, 600, true).ascent;
-  tag.forEach((line, i) => {
-    o.push(
-      text(
-        x + w - PAD + tagS * 0.16,
-        tagTop + i * Math.round(tagS * 1.5),
-        line,
-        tagS,
-        600,
-        white(0.6),
-        {
-          mono: true,
-          anchor: "end",
-          track: 0.16,
-        },
-      ),
-    );
-  });
+  if (model.era !== null) {
+    const markW = (mh / T3_BOX.h) * T3_BOX.w;
+    const maxBadge = Math.max(42, Math.floor(iw - markW - 24));
+    const badge = Math.min(Math.round(mh * 0.88), maxBadge);
+    const bx = x + w - PAD - badge;
+    const by = lines.top + (mh - badge) / 2;
+    const cx = bx + badge / 2;
+    const cy = by + badge / 2;
+    o.push({
+      k: "rect",
+      x: bx,
+      y: by,
+      w: badge,
+      h: badge,
+      r: badge / 2,
+      fill: "rgba(129,140,248,0.12)",
+      stroke: "rgba(129,140,248,0.34)",
+      sw: 2,
+      ss: true,
+    });
+    if (model.era === "before-alpha") {
+      const r = badge * 0.28;
+      const ir = r * 0.34;
+      const d = `M${cx},${cy - r} Q${cx + ir},${cy - ir} ${cx + r},${cy} Q${cx + ir},${cy + ir} ${cx},${cy + r} Q${cx - ir},${cy + ir} ${cx - r},${cy} Q${cx - ir},${cy - ir} ${cx},${cy - r} Z`;
+      o.push({ k: "path", d, fill: "#818CF8" });
+    } else {
+      const glyph = model.era === "beta" ? "β" : "α";
+      const gs = Math.round(badge * 0.56);
+      const gb = inkBounds(glyph, gs, 600, false);
+      const gy = cy + (gb.ascent - gb.descent) / 2;
+      o.push(text(cx, gy, glyph, gs, 600, "#818CF8", { anchor: "middle" }));
+    }
+  }
 }
 
 /* 05 · Agent time. */
@@ -747,7 +740,29 @@ function tileTime(k: Kit, R: Rect, model: WrappedStoryModel) {
   }
 }
 
-/* 06 · Rhythm: the day as flat bars on its own horizon rule. */
+function smoothClampedCurve(
+  pts: readonly (readonly [number, number])[],
+  minY: number,
+  maxY: number,
+): string {
+  if (pts.length < 2) return "";
+  const clampY = (val: number) => Math.max(minY, Math.min(maxY, val));
+  let out = `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}`;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)]!;
+    const p1 = pts[i]!;
+    const p2 = pts[i + 1]!;
+    const p3 = pts[Math.min(pts.length - 1, i + 2)]!;
+    const cp1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const cp1y = clampY(p1[1] + (p2[1] - p0[1]) / 6);
+    const cp2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const cp2y = clampY(p2[1] - (p3[1] - p1[1]) / 6);
+    out += ` C${cp1x.toFixed(1)},${cp1y.toFixed(1)} ${cp2x.toFixed(1)},${cp2y.toFixed(1)} ${p2[0].toFixed(1)},${p2[1].toFixed(1)}`;
+  }
+  return out;
+}
+
+/* 06 · Rhythm: the day as a smooth gradient horizon curve matching RhythmBeat. */
 function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
   const { c, o, port, light } = k;
   const { x, y, w, h } = R;
@@ -781,24 +796,32 @@ function tileRhythm(k: Kit, R: Rect, model: WrappedStoryModel) {
     }),
   );
 
-  /* The chart, from its tallest bar to its axis labels, sits midway in the tile like the text. */
+  /* Smooth 24-hour area curve resting on its horizon rule, matching RhythmBeat. */
   const axisS = port ? 19 : 13;
   const axisDrop = port ? 34 : 26;
   const maxBar = port ? 116 : 162;
   const ruleY = y + (h - (maxBar + axisDrop)) / 2 + maxBar;
   const pitch = bw / 24;
-  const barW = Math.round(pitch * 0.68);
-  hourly.forEach((v, i) => {
-    const bh = Math.max(6, (v / hourlyMax) * maxBar);
-    o.push({
-      k: "rect",
-      x: bx + i * pitch + (pitch - barW) / 2,
-      y: ruleY - bh,
-      w: barW,
-      h: bh,
-      r: 3,
-      fill: mixStops(DAY_HUE, (i + 0.5) / 24, 1),
-    });
+  const xAt = (hr: number) => bx + ((hr + 0.5) / 24) * bw;
+  const yAt = (v: number) => ruleY - (v / hourlyMax) * maxBar;
+  const wrap = ((hourly[0] ?? 0) + (hourly[23] ?? 0)) / 2;
+  const pts: [number, number][] = [
+    [bx, yAt(wrap)],
+    ...hourly.map((v, i) => [xAt(i), yAt(v)] as [number, number]),
+    [bx + bw, yAt(wrap)],
+  ];
+  const line = smoothClampedCurve(pts, ruleY - maxBar, ruleY);
+  const area = `${line} L${(bx + bw).toFixed(1)},${ruleY.toFixed(1)} L${bx.toFixed(1)},${ruleY.toFixed(1)} Z`;
+  o.push({
+    k: "path",
+    d: area,
+    fill: { t: "lin", x0: bx, y0: ruleY, x1: bx + bw, y1: ruleY, stops: DAY_HUE },
+  });
+  o.push({
+    k: "path",
+    d: line,
+    stroke: ESPRESSO,
+    sw: port ? 3.5 : 4,
   });
   o.push({ k: "rect", x: bx, y: ruleY, w: bw, h: 3, r: 0, fill: ESPRESSO });
   /* The end labels sit flush with the rule; the rest sit on their hour's start, which keeps the
@@ -851,7 +874,8 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolea
 
   const baseNs = port ? 88 : 104;
   const baseLs = port ? 32 : 32;
-  const maxPairW = port ? w * 0.46 - pad - 12 : w - pad * 2;
+  const sideBySide = port || w > 1000;
+  const maxPairW = sideBySide ? w * 0.46 - pad - 12 : w - pad * 2;
   const pairWidth = (val: string, unit: string, ns: number, ls: number) =>
     measure(val, ns, 700, false, -0.055) + ns * 0.14 + measure(unit, ls, 600, false, -0.02);
   const widest = Math.max(
@@ -868,7 +892,7 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolea
     o.push(text(origin + vw + ns * 0.14, base, unit, ls, 600, ink(0.66), { track: -0.02 }));
   };
   const capH = inkBounds(primaryVal, ns, 700, false).ascent;
-  if (port) {
+  if (sideBySide) {
     const base = y + (h + capH) / 2;
     stat(x + pad, base, primaryVal, primaryUnit);
     /* The second figure starts on the left edge of the right-hand column of tiles above. */
@@ -882,7 +906,10 @@ function tileTotals(k: Kit, R: Rect, model: WrappedStoryModel, hideMoney: boolea
 }
 
 /* Design-space insets, so the on-screen frame radius can stay concentric with the tiles. */
-export const GRAPHIC_INSET = { land: { pad: 16, r: 20 }, port: { pad: 18, r: 30 } } as const;
+export const GRAPHIC_INSET = {
+  land: { pad: 16, r: 20, width: 1600, height: 900 },
+  port: { pad: 18, r: 30, width: 900, height: 1548 },
+} as const;
 
 export function buildGraphicCardScene(
   model: WrappedStoryModel,
@@ -893,30 +920,51 @@ export function buildGraphicCardScene(
   _fontTick = 0,
 ): Scene {
   const port = layout === "port";
-  const W = port ? 900 : 1600;
-  const H = port ? 1548 : 900;
+  const { width: W, height: H } = GRAPHIC_INSET[layout];
   const o: Prim[] = [];
   const light = frame === "light";
   const k: Kit = { c: copy, o, port, light, r: GRAPHIC_INSET[layout].r };
 
   o.push({ k: "rect", x: 0, y: 0, w: W, h: H, r: 0, fill: light ? PAPER : INK });
 
-  if (port) {
-    tileShippedHero(k, { x: 18, y: 18, w: 864, h: 516 }, model, hideMoney);
-    tilePeak(k, { x: 18, y: 548, w: 425, h: 264 }, model);
-    tileModel(k, { x: 457, y: 548, w: 425, h: 264 }, model);
-    tileBrand(k, { x: 18, y: 826, w: 425, h: 264 }, model);
-    tileTime(k, { x: 457, y: 826, w: 425, h: 264 }, model);
-    tileRhythm(k, { x: 18, y: 1104, w: 864, h: 248 }, model);
-    tileTotals(k, { x: 18, y: 1366, w: 864, h: 164 }, model, hideMoney);
-  } else {
-    tileShippedHero(k, { x: 16, y: 16, w: 560, h: 574 }, model, hideMoney);
-    tilePeak(k, { x: 590, y: 16, w: 490, h: 280 }, model);
-    tileModel(k, { x: 1094, y: 16, w: 490, h: 280 }, model);
-    tileBrand(k, { x: 590, y: 310, w: 490, h: 280 }, model);
-    tileTime(k, { x: 1094, y: 310, w: 490, h: 280 }, model);
-    tileRhythm(k, { x: 16, y: 604, w: 1064, h: 280 }, model);
-    tileTotals(k, { x: 1094, y: 604, w: 490, h: 280 }, model, hideMoney);
+  const hasRhythm = model.slideIds.includes("rhythm");
+  const hasTotals = model.runs > 0 || model.totalTokens > 0 || (!hideMoney && model.costUsd > 0);
+  const tiles = [
+    ...(model.slideIds.includes("fleet") ? [tilePeak] : []),
+    ...(model.slideIds.includes("models") ? [tileModel] : []),
+    tileBrand,
+    ...(model.slideIds.includes("time") ? [tileTime] : []),
+  ];
+  const hero = port
+    ? { x: 18, y: 18, w: 864, h: 516 }
+    : { x: 16, y: 16, w: 560, h: hasTotals ? 574 : 868 };
+  tileShippedHero(k, hero, model, hideMoney);
+  const grid = port
+    ? { x: 18, y: 548, w: 864, h: hasRhythm ? 542 : hasTotals ? 804 : 982 }
+    : { x: 590, y: 16, w: 994, h: hasTotals ? 574 : 868 };
+  const rows = tiles.length > 1 ? 2 : 1;
+  const height = (grid.h - (rows - 1) * TILE_GAP) / rows;
+  tiles.forEach((draw, index) => {
+    const row = tiles.length > 2 ? Math.floor(index / 2) : index;
+    const wide = tiles.length <= 2 || (tiles.length === 3 && index === 2);
+    const width = wide ? grid.w : (grid.w - TILE_GAP) / 2;
+    const x = grid.x + (!wide && index % 2 === 1 ? width + TILE_GAP : 0);
+    draw(k, { x, y: grid.y + row * (height + TILE_GAP), w: width, h: height }, model);
+  });
+  if (hasRhythm) {
+    tileRhythm(
+      k,
+      port ? { x: 18, y: 1104, w: 864, h: 248 } : { x: 16, y: 604, w: 1064, h: 280 },
+      model,
+    );
+  }
+  if (hasTotals) {
+    const totals = port
+      ? { x: 18, y: 1366, w: 864, h: 164 }
+      : hasRhythm
+        ? { x: 1094, y: 604, w: 490, h: 280 }
+        : { x: 16, y: 604, w: 1568, h: 280 };
+    tileTotals(k, totals, model, hideMoney);
   }
   return { W, H, prims: o };
 }

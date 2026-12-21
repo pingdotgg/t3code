@@ -202,7 +202,6 @@ function buildWrappedCopy(gt: GT) {
       gt`${plural({ count }, { one: "Peak agent", other: "Peak agents" })}`,
 
     /* ── Story labels ── */
-    connectUsage: gt`Connect usage`,
     apiValue: (cost: string) => gt`${{ cost }} API value`,
     freshTokens: gt`Fresh tokens`,
     uncachedFootprint: (amount: string) => gt`${{ amount }} uncached footprint`,
@@ -280,7 +279,6 @@ function buildWrappedCopy(gt: GT) {
       )}`,
     shareOfTokens: (pct: number) => gt`${{ pct }}% of tokens`,
     shareOfPrompts: (pct: number) => gt`${{ pct }}% of prompts`,
-    cardNoModelData: gt`No model data`,
     soloWithStops: (duration: string, stops: string) => gt`${{ duration }} solo · ${{ stops }}×`,
     longestSolo: (duration: string) => gt`${{ duration }} longest solo`,
     peakHourWithStops: (duration: string, stops: string) =>

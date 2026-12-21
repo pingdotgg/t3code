@@ -2,12 +2,14 @@ import {
   compareWrappedModelUsage,
   type EnvironmentId,
   type UsageAccessRequest,
+  type UsageBucket,
   type UsageDay,
   type UsageProviderKind,
   type UsageSource,
   type WrappedDailyActivity,
   type WrappedDailyUsage,
   type WrappedModelUsage,
+  type WrappedMonthlyModelUsage,
   type WrappedNotablePullRequest,
   type WrappedProjectStat,
   type WrappedProviderRelay,
@@ -16,6 +18,38 @@ import {
   type WrappedUsageStatus,
 } from "@t3tools/contracts";
 import { sourceIdentity } from "./usageMerge.ts";
+
+// A per-device cutoff can discard the overall winner. Omit oversized breakdowns in full.
+const MAX_MODEL_MONTHS = 512;
+
+export function createWrappedMonthlyModels(limit = MAX_MODEL_MONTHS) {
+  const rows = new Map<string, WrappedMonthlyModelUsage>();
+  function add(
+    monthIndex: number,
+    { provider, model, records }: Pick<UsageBucket, "provider" | "model" | "records">,
+    tokens: number,
+  ) {
+    if (rows.size > limit || (records === 0 && tokens === 0)) return;
+    const key = `${monthIndex}\0${provider}\0${model}`;
+    const prev = rows.get(key);
+    rows.set(key, {
+      monthIndex,
+      provider,
+      model,
+      records: (prev?.records ?? 0) + records,
+      tokens: (prev?.tokens ?? 0) + tokens,
+    });
+  }
+  return {
+    addBucket(bucket: UsageBucket, tokens: number) {
+      add(Number(bucket.day.slice(5, 7)) - 1, bucket, tokens);
+    },
+    addModel(row: WrappedMonthlyModelUsage) {
+      add(row.monthIndex, row, row.tokens);
+    },
+    values: () => (rows.size > limit ? undefined : Array.from(rows.values())),
+  };
+}
 
 export interface EnvironmentWrapped {
   readonly environmentId: EnvironmentId;
@@ -320,6 +354,8 @@ export function mergeWrappedSummaries(
   let unpricedRecords = 0;
   const providerMap = new Map<UsageProviderKind, WrappedProviderUsage>();
   const modelMap = new Map<string, WrappedModelUsage>();
+  const monthlyModels = createWrappedMonthlyModels(Infinity);
+  let hasCompleteHistory = true;
   const dailyUsageMap = new Map<UsageDay, { tokens: number; costUsd: number; records: number }>();
   const seenSourceKeys = new Set<string>();
   const getSourceId = sourceIdentity(
@@ -350,7 +386,11 @@ export function mergeWrappedSummaries(
     if (b.summary.usage.records !== a.summary.usage.records) {
       return b.summary.usage.records - a.summary.usage.records;
     }
-    return b.summary.usage.costUsd - a.summary.usage.costUsd;
+    return (
+      b.summary.usage.costUsd - a.summary.usage.costUsd ||
+      Number(!!b.summary.usage.monthlyModels?.length) -
+        Number(!!a.summary.usage.monthlyModels?.length)
+    );
   });
 
   for (const { summary } of entries) {
@@ -613,8 +653,25 @@ export function mergeWrappedSummaries(
     records += Math.max(0, u.records - dupRecords);
     unpricedRecords += Math.round(u.unpricedRecords * recordScale);
 
+    let missingRecords = u.records - dupRecords;
+    let missingTokens =
+      duplicateProviders.size > 0
+        ? keptEnvProviderTokens
+        : u.totals.uncachedInputTokens +
+          u.totals.cachedInputTokens +
+          u.totals.cacheCreationTokens +
+          u.totals.outputTokens;
+    for (const row of u.monthlyModels ?? []) {
+      if (duplicateProviders.has(row.provider)) continue;
+      monthlyModels.addModel(row);
+      missingRecords -= row.records;
+      missingTokens -= row.tokens;
+    }
+    if (missingRecords > 0 || missingTokens > 0) hasCompleteHistory = false;
+
     for (const m of u.models) {
       if (duplicateProviders.has(m.provider)) continue;
+      if (!u.monthlyModels?.length && (m.records > 0 || m.tokens > 0)) hasCompleteHistory = false;
       const key = `${m.provider}\0${m.model}`;
       const existing = modelMap.get(key);
       modelMap.set(
@@ -861,6 +918,7 @@ export function mergeWrappedSummaries(
       unpricedRecords,
       providers,
       models,
+      monthlyModels: hasCompleteHistory ? monthlyModels.values() : undefined,
       dailyUsage,
       sources: mergedSources,
       accessRequests: mergedAccessRequests,

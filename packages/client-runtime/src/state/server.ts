@@ -29,7 +29,7 @@ import {
   type WrappedDailyUsage,
   type WrappedModelUsage,
   type WrappedProviderUsage,
-  WrappedSummary,
+  type WrappedSummary,
   type WrappedSummaryInput,
   type WorkflowRunsAboutInput,
   type WorkflowRunsSnapshot,
@@ -39,6 +39,7 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@t3tools/shared/keybindings";
+import { createWrappedMonthlyModels } from "@t3tools/shared/wrappedMerge";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
@@ -296,6 +297,7 @@ function wrappedSummaryFromUsageFallback(
       records: number;
     }
   >();
+  const monthlyModels = createWrappedMonthlyModels();
   const modelMap = new Map<
     string,
     {
@@ -352,6 +354,7 @@ function wrappedSummaryFromUsageFallback(
     m.costUsd += bucket.costUsd;
     m.records += bucket.records;
     modelMap.set(mk, m);
+    monthlyModels.addBucket(bucket, tokens);
 
     const dEntry = dailyMap.get(bucket.day) ?? { tokens: 0, costUsd: 0, records: 0 };
     dEntry.tokens += tokens;
@@ -447,6 +450,7 @@ function wrappedSummaryFromUsageFallback(
       unpricedRecords,
       providers,
       models,
+      monthlyModels: monthlyModels.values(),
       dailyUsage,
       sources: summary.sources,
       accessRequests: summary.accessRequests ?? [],
@@ -1188,22 +1192,6 @@ const usageSummaryPersistence: QueryPersistence<UsageSummary> = {
     value.sources.some((source) => source.refreshing === true)
       ? Effect.void
       : baseUsageSummaryPersistence.save(environmentId, key, value),
-};
-
-const baseWrappedSummaryPersistence = persistQuery(WrappedSummary);
-const wrappedSummaryPersistence: QueryPersistence<WrappedSummary> = {
-  load: (environmentId, key) =>
-    baseWrappedSummaryPersistence
-      .load(environmentId, key)
-      .pipe(
-        Effect.map(
-          Option.filter((summary) => summary.contractVersion === WRAPPED_CONTRACT_VERSION),
-        ),
-      ),
-  save: (environmentId, key, value) =>
-    value.usage.status === "provisional"
-      ? Effect.void
-      : baseWrappedSummaryPersistence.save(environmentId, key, value),
 };
 
 const agentMcpServersOffWriting = new Map<EnvironmentId, ReadonlyArray<string>>();
@@ -2032,94 +2020,71 @@ export function createServerEnvironmentAtoms<R, E>(
     wrappedSummary: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:server:wrapped-summary",
       tag: WS_METHODS.serverGetWrappedSummary,
-      persistence: wrappedSummaryPersistence,
       staleTimeMs: 5 * 60_000,
-      idleTtlMs: 30 * 60_000,
+      idleTtlMs: 10 * 60_000,
+      refreshTrigger: ({ environmentId }: { readonly environmentId: EnvironmentId }) =>
+        usageScanSettingsAtom(environmentId),
       execute: Effect.fn("serverEnvironment.wrappedSummary")(function* (
         input: WrappedSummaryInput,
-        emit: (value: WrappedSummary) => Effect.Effect<void>,
-        _previous: Option.Option<WrappedSummary>,
+        _emit: (value: WrappedSummary) => Effect.Effect<void>,
+        previous: Option.Option<WrappedSummary>,
       ) {
         const startedAtMs = yield* Clock.currentTimeMillis;
-        const withElapsed = (summary: WrappedSummary, nowMs: number): WrappedSummary => ({
-          ...summary,
-          timingsMs: {
-            ...summary.timingsMs,
-            totalMs: Math.max(1, nowMs - startedAtMs),
-          },
-        });
-        const maxStaleMs = input.maxStaleMs ?? 10 * 60_000;
-        if (input.includeUsage === false) {
-          const res = yield* request(WS_METHODS.serverGetWrappedSummary, {
-            ...input,
-            maxStaleMs,
-          });
-          return withElapsed(res, yield* Clock.currentTimeMillis);
-        }
-        // Provisional-first lookup across every connected environment (local + remote + T3 Connect)
-        // so /wrapped opens near-instantly using cached usage while refreshing in the background
-        // only when usage is still provisional. Older servers without server.getWrappedSummary
-        // fall back to provisional-first server.getUsageSummary.
-        const first = yield* Effect.exit(
-          request(WS_METHODS.serverGetWrappedSummary, {
-            ...input,
-            provisional: true,
-            awaitRefresh: false,
-            maxStaleMs,
-          }),
+        const forced = Option.isSome(previous) || input.maxStaleMs === 0;
+        const maxStaleMs = forced ? 0 : (input.maxStaleMs ?? 10 * 60_000);
+        const readOpts = forced
+          ? { provisional: false, awaitRefresh: true, maxStaleMs: 0 }
+          : { provisional: false, awaitRefresh: false, maxStaleMs };
+        const isSettled = (summary: WrappedSummary) =>
+          summary.usage.status !== "provisional" &&
+          !summary.usage.sources.some((source) => source.refreshing === true);
+
+        const result = yield* Effect.exit(
+          request(WS_METHODS.serverGetWrappedSummary, { ...input, ...readOpts }),
         );
-        if (Exit.isSuccess(first)) {
-          const firstTimed = withElapsed(first.value, yield* Clock.currentTimeMillis);
-          if (firstTimed.usage.status !== "provisional") {
-            return firstTimed;
-          }
-          yield* emit(firstTimed);
-          const refreshed = yield* Effect.exit(
-            request(WS_METHODS.serverGetWrappedSummary, {
+        let summary: WrappedSummary;
+        if (Exit.isSuccess(result)) {
+          summary = result.value;
+          if (!forced && !isSettled(summary)) {
+            summary = yield* request(WS_METHODS.serverGetWrappedSummary, {
               ...input,
               provisional: false,
               awaitRefresh: true,
               maxStaleMs,
-            }),
-          );
-          return Exit.isSuccess(refreshed)
-            ? withElapsed(refreshed.value, yield* Clock.currentTimeMillis)
-            : firstTimed;
+            }).pipe(Effect.orElseSucceed(() => summary));
+          }
+        } else {
+          if (input.includeUsage === false || !isUnknownRequestTag(result.cause)) {
+            return yield* Effect.failCause(result.cause);
+          }
+          // Servers predating Wrapped can still report provider usage for the year.
+          let usage = yield* request(WS_METHODS.serverGetUsageSummary, {
+            sinceDay: UsageDay.make(`${input.year}-01-01`),
+            untilDay: UsageDay.make(`${input.year}-12-31`),
+            timeZone: input.timeZone,
+            resolution: "day",
+            ...readOpts,
+          }).pipe(Effect.catchTags({ UsageReadError: () => Effect.failCause(result.cause) }));
+          if (!forced && usage.sources.some((source) => source.refreshing === true)) {
+            usage = yield* request(WS_METHODS.serverGetUsageSummary, {
+              sinceDay: UsageDay.make(`${input.year}-01-01`),
+              untilDay: UsageDay.make(`${input.year}-12-31`),
+              timeZone: input.timeZone,
+              resolution: "day",
+              provisional: false,
+              awaitRefresh: true,
+              maxStaleMs,
+            }).pipe(Effect.orElseSucceed(() => usage));
+          }
+          summary = wrappedSummaryFromUsageFallback(usage, input);
         }
-        const wrappedCause = first.cause;
-        if (!isUnknownRequestTag(wrappedCause)) {
-          return yield* Effect.failCause(wrappedCause);
-        }
-        const fallbackBase = {
-          sinceDay: UsageDay.make(`${input.year}-01-01`),
-          untilDay: UsageDay.make(`${input.year}-12-31`),
-          timeZone: input.timeZone,
-          resolution: "day" as const,
-          maxStaleMs,
+        return {
+          ...summary,
+          timingsMs: {
+            ...summary.timingsMs,
+            totalMs: Math.max(1, (yield* Clock.currentTimeMillis) - startedAtMs),
+          },
         };
-        const provisionalRaw = yield* request(WS_METHODS.serverGetUsageSummary, {
-          ...fallbackBase,
-          provisional: true,
-          awaitRefresh: false,
-        }).pipe(
-          Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
-          Effect.catchTags({ UsageReadError: () => Effect.failCause(wrappedCause) }),
-        );
-        const provisionalUsage = withElapsed(provisionalRaw, yield* Clock.currentTimeMillis);
-        if (provisionalUsage.usage.status !== "provisional") {
-          return provisionalUsage;
-        }
-        yield* emit(provisionalUsage);
-        const refreshedFallback = yield* request(WS_METHODS.serverGetUsageSummary, {
-          ...fallbackBase,
-          provisional: false,
-          awaitRefresh: true,
-          maxStaleMs,
-        }).pipe(
-          Effect.map((usage) => wrappedSummaryFromUsageFallback(usage, input)),
-          Effect.orElseSucceed(() => provisionalUsage),
-        );
-        return withElapsed(refreshedFallback, yield* Clock.currentTimeMillis);
       }),
     }),
     resourceTelemetry: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
