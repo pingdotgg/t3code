@@ -38,6 +38,7 @@ import {
   isThreadWorking,
 } from "@t3tools/client-runtime/state/thread-inbox";
 import {
+  createMemoizedSettledThreadSorter,
   deriveThreadListShelves,
   partitionThreadList,
   PROJECT_FOLDER_PREVIEW_COUNT,
@@ -47,7 +48,10 @@ import {
   THREAD_LIST_SETTLED_PAGE_COUNT,
 } from "@t3tools/client-runtime/state/thread-list";
 import { activeSortKeys, sortSettledThreads } from "@t3tools/client-runtime/state/thread-sort";
-import { threadGroups } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  pinnedThreadsByGroup,
+  threadGroupPinTargets,
+} from "@t3tools/client-runtime/state/thread-groups";
 import {
   filterSearchableThreads,
   groupProjectIdsByEnvironment,
@@ -413,6 +417,7 @@ const SNOOZED_SHELF_EXPANDED_KEY = "t3code:sidebar:snoozed-expanded";
 const WORKING_SHELF_EXPANDED_KEY = "t3code:sidebar:working-expanded";
 
 const inboxReturns = createInboxReturnTracker();
+const sortSettled = createMemoizedSettledThreadSorter<EnvironmentThreadShell>();
 
 type SidebarOptimisticDrop = {
   readonly key: string;
@@ -758,6 +763,7 @@ function partitionSidebarThreads(input: SidebarThreadPartitionInput) {
     sortActiveBySend,
     isWorking: inboxObservation.isWorking,
     inboxReturnAt: inboxObservation.returnedAt,
+    sortSettled,
     overrideThread:
       optimisticDrop === null
         ? undefined
@@ -1523,15 +1529,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       settledThreads,
       loadedThreads: threads,
     });
-  // Unpin group also covers pinned members the outline hides (other projects, snoozed, settled),
-  // since any of them would bring the group back to Pinned.
-  const pinnedThreadsByGroup = threadGroups(
-    threads.filter((thread) => thread.archivedAt === null && thread.pinnedAt != null),
-  );
+  const pinnedByGroup = pinnedThreadsByGroup(threads);
   const groupPinTargets = (outline: Parameters<typeof SidebarThreadGroup>[0]["outline"]) =>
-    outline.section === "pinned"
-      ? (pinnedThreadsByGroup.get(outline.group.id) ?? EMPTY_THREADS)
-      : outline.members;
+    threadGroupPinTargets(
+      { section: outline.section, groupId: outline.group.id },
+      outline.members,
+      pinnedByGroup,
+    );
   // Ranked across environments as the palette ranks them, so one
   // environment's list does not sit above another's better matches; rows
   // lock in place once multi-environment responses settle or the user navigates.

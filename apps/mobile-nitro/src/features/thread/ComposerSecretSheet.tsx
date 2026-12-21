@@ -14,6 +14,7 @@ import {
   runAtomCommand,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
+import { hasFeatureFlag } from "@t3tools/client-runtime/state/server";
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
@@ -105,7 +106,8 @@ function SheetContent(props: { readonly target: SheetTarget }) {
   const configAtom = serverEnvironment.configValueAtom(target.environmentId);
   const supportsReferences = useAtomValue(
     configAtom,
-    (config) => config?.pastedSecretReferences === true,
+    (config) =>
+      hasFeatureFlag(config, "secretProviders") && config?.pastedSecretReferences === true,
   );
   const secretProviders = useAtomValue(
     configAtom,
