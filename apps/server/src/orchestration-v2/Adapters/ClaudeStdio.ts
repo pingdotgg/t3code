@@ -79,6 +79,13 @@ function catalogTtl(catalog: typeof Catalog.Type) {
 }
 
 const credentialUrl = /^[a-z][\w+.-]*:\/\/[^/]*@/i;
+function secretArguments(args: ReadonlyArray<string>) {
+  return args.flatMap((arg, i) => {
+    const flag = /^--?[^=]*(?:key|token|password|secret|auth|authorization)(?:=(.*))?$/i.exec(arg);
+    const value = arg.replace(/^--?[^=]+=/, "");
+    return flag ? [flag[1] ?? args[i + 1]] : credentialUrl.test(value) ? [value] : [];
+  });
+}
 const credentialName =
   /(?:TOKEN|KEY|PASSWORD|SECRET|AUTH|AUTHORIZATION|AUTH_CONFIG|DATABASE_URL|CONNECTION_STRING|DSN)$/i;
 const volatileName =
@@ -190,8 +197,8 @@ const claudeCommands = Effect.fn("ClaudeAdapter.claudeCommands")(function* (
   const servers = Object.entries(parsed.mcpServers).flatMap(([name, s]) => {
     if (
       !isUserServer(s) ||
-      // Claude matches expanded commands. Passing one in --settings would expose the
-      // variable's value in Claude's argv for the whole session.
+      // Claude matches expanded commands. A deny rule would expose the arguments in its argv.
+      secretArguments(s.args ?? []).length > 0 ||
       [s.command, ...(s.args ?? [])].some((arg) => arg.search(REFERENCE) !== -1) ||
       ignored.has(name) ||
       commands.has(stringify([s.command, ...(s.args ?? [])])) ||
@@ -504,11 +511,7 @@ function exposesSecret(
   session: McpProviderSessionConfig,
 ) {
   const secrets = [
-    ...transport.args.flatMap((arg, i, args) => {
-      const flag = /^--?[^=]*(?:key|token|password|secret|auth)(?:=(.*))?$/i.exec(arg);
-      const value = arg.replace(/^--?[^=]+=/, "");
-      return flag ? [flag[1] ?? args[i + 1]] : credentialUrl.test(value) ? [value] : [];
-    }),
+    ...secretArguments(transport.args),
     session.authorizationHeader.replace(/^Bearer /, ""),
     env.CLAUDE_CODE_SESSION_ID,
     ...(session.tools?.servers.flatMap((s) =>

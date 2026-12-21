@@ -489,6 +489,15 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
     const command = process.execPath;
     const url = "postgresql://user:password@host/db";
     const args = ["-e", script, "--", "--dsn=" + url];
+    yield* fs.writeFileString(
+      path.join(cwd, ".claude.json"),
+      JSON.stringify({
+        mcpServers: {
+          api: { command, args: ["--api-key", "private-key"] },
+          database: { command, args: ["--dsn=" + url] },
+        },
+      }),
+    );
     const open = Effect.gen(function* () {
       const routes = new StdioRoutes();
       const env = Object.entries({
@@ -522,6 +531,7 @@ it.effect("keeps the newer MCP catalog across sessions and excludes echoed crede
         pid: () => undefined,
       });
       assert.isDefined(prepared);
+      assert.isUndefined(prepared.settings);
       yield* Effect.addFinalizer(() => Effect.sync(prepared.close));
       const [route] = routes.values();
       assert.isDefined(route);

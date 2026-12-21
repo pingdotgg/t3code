@@ -80,14 +80,14 @@ After 15 minutes, or longer if the server requests it, the next session that use
 refreshes the list in the background. If the tool list is empty, more than four hours old,
 or the server reported a change and never sent a new list, the next session starts the server
 to get a new list. Each session has its own process, so the server can ask for consent again
-when it starts. If a server fails to start or stops during a call, reconnect it or start a new
-session before using it again.
+when it starts. If a connected server exits, the next call starts a new process. If startup
+fails, reconnect the server or start a new session.
 
 This applies to servers in Settings → Tools and your user `~/.claude.json`. If an administrator
 manages MCP servers, your settings allow or deny specific servers, or your project sets `env`
 in Claude settings, Claude handles startup. The same applies when launch flags change which
-servers or settings Claude loads. Claude also starts user servers that reference variables in
-the command or its arguments, so their values stay out of Claude’s command line.
+servers or settings Claude loads. Claude also starts user servers whose commands contain
+variable references or credential arguments. This keeps those values off Claude’s command line.
 Project and plugin servers stay with Claude. A subagent
 that uses the exact same command and arguments as a user server can lose access to that command.
 For these servers, or for one that must start right away to watch files or open a port, turn on
