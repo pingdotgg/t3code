@@ -23941,5 +23941,11 @@
   "2d1bde7b643dd1c6": "Supervisar con el agente",
   "54676ef969357a68": "Hasta la próxima actualización",
   "01920cebf525e7aa": "En seguimiento",
-  "88466f5a03be2419": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo."
+  "88466f5a03be2419": "Ajuste de todo el entorno. Selecciona un entorno para cambiarlo.",
+  "0a3aced20df43c2c": "¿Añadir máquina a T3 Connect?",
+  "a45e9ac0fee48bf8": "Revisar",
+  "c92bbabf1eecd3d7": "Solicitudes de acceso a T3 Connect",
+  "af82430ae1f4707a": "Recibe una notificación cuando una máquina solicite unirse. Si descartas la notificación o rechazas la solicitud, se silenciarán las notificaciones durante 24 horas.",
+  "01a419e11bbdf6df": "Añadir máquina",
+  "db97f5806fa2df30": "Nombre declarado"
 }

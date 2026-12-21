@@ -158,4 +158,13 @@ describe("rankModelPickerSearch", () => {
       ]),
     ).toEqual(["Alpha", "Beta"]);
   });
+
+  it("ranks a direct match in a later field above a fuzzy match in the name", () => {
+    expect(
+      search("gpt", [
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Great Purple Toad" },
+        { driverKind: "acp", providerDisplayName: "Acme", name: "Alpha", slug: "gpt-alpha" },
+      ]),
+    ).toEqual(["Alpha", "Great Purple Toad"]);
+  });
 });
