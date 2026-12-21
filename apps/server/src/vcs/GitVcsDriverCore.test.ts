@@ -4033,6 +4033,23 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
           assert.include(fpOf("chunk-00.txt") ?? "", ":wt-");
           assert.isUndefined(fpOf("chunk-09.txt"));
           assert.include(fpOf("small.txt") ?? "", ":wt-");
+
+          // A group hashes its files again after the patch, so it needs more than the preview.
+          const listed = preview.sources[0]!.files!.filter((file) => file.fingerprint);
+          const group = yield* driver.getReviewDiffPreview({
+            cwd,
+            includeFileFingerprints: true,
+            files: listed.map(({ path, previousPath }) => ({
+              path,
+              previousPath,
+              changeType: "change" as const,
+              sourceKind: "working-tree" as const,
+            })),
+          });
+          assert.deepStrictEqual(
+            group.sources.flatMap((source) => source.files ?? []),
+            listed,
+          );
         }),
     );
 

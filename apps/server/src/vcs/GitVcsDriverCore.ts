@@ -7995,10 +7995,10 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const cwd = repository.worktreeRoot;
     // Share one 1 MiB content-hash budget and per-path caches across comparison sources in a
     // single preview request so omitting `sourceKind` never doubles working-tree reads. A group
-    // gives each of its files the room it has alone.
+    // has room to hash each of its files twice: before the patch and to confirm it afterwards.
     let unreservedHashBytes = Math.max(
       REVIEW_FILE_FINGERPRINT_TOTAL_BYTES,
-      group.length * REVIEW_FILE_FINGERPRINT_MAX_BYTES,
+      group.length * 2 * REVIEW_FILE_FINGERPRINT_MAX_BYTES,
     );
     // Serialize reads that grow beyond their stat reservation so concurrent growing files
     // cannot starve each other or overshoot the shared 1 MiB budget.
