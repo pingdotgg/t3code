@@ -53,7 +53,7 @@ import {
 } from "./Drivers/ClaudeHome.ts";
 import {
   claudeLaunchArgParseOptions,
-  customClaudeApiEndpointHost,
+  customClaudeApiEndpoint,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
@@ -930,9 +930,8 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     capabilities.settingsBaseUrl ??
     (yield* readClaudeSettingsEnv(claudeSettings, cwd, resolvedEnvironment)).ANTHROPIC_BASE_URL ??
     resolvedEnvironment.ANTHROPIC_BASE_URL;
-  const customApiEndpoint = customClaudeApiEndpointHost(baseUrl) !== undefined;
-  const route = customApiEndpoint ? URL.parse(baseUrl?.trim() ?? "") : undefined;
-  const endpoint = route?.origin;
+  const customApiEndpoint = customClaudeApiEndpoint(baseUrl);
+  const endpoint = customApiEndpoint?.origin;
   if (!customApiEndpoint && claudeAuthStatus(capabilities) === "unauthenticated") {
     const path = yield* Path.Path;
     const configDir = (yield* makeClaudeEnvironment(claudeSettings, resolvedEnvironment))
@@ -1017,7 +1016,7 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
         : {}),
     },
   });
-  if (route) usageRoutes.set(provider.auth, route.origin + route.pathname);
+  if (customApiEndpoint) usageRoutes.set(provider.auth, customApiEndpoint.usageRoute);
   // Claude Code lists gateway models only while its one gateway cache holds this base URL, and
   // then all of them, including those already configured as custom models. First-party
   // Anthropic has no gateway cache, so its list is complete.

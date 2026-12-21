@@ -184,6 +184,7 @@ interface ClaudeHarnessOptions {
   readonly environment?: NodeJS.ProcessEnv;
   readonly modelCatalog?: Effect.Effect<ClaudeModelCatalog>;
   readonly routeModelCatalog?: ClaudeAdapter.ClaudeAdapterOptions["routeModelCatalog"];
+  readonly onUsageLimits?: ClaudeAdapter.ClaudeAdapterOptions["onUsageLimits"];
   readonly onSessionInit?: ClaudeAdapter.ClaudeAdapterOptions["onSessionInit"];
   readonly installationGate?: ProviderInstallationGate.ProviderInstallationGate["Service"];
   readonly resolveSettings?: typeof ClaudeSdk.resolveSettings;
@@ -263,6 +264,7 @@ const makeClaudeHarness = Effect.fn("ClaudeAdapter.test.makeHarness")(function* 
     ...(options.routeModelCatalog === undefined
       ? {}
       : { routeModelCatalog: options.routeModelCatalog }),
+    ...(options.onUsageLimits ? { onUsageLimits: options.onUsageLimits } : {}),
     ...(options.onSessionInit === undefined ? {} : { onSessionInit: options.onSessionInit }),
     ...(options.installationGate === undefined
       ? {}
@@ -8816,6 +8818,37 @@ describe("ClaudeAdapter background tasks, wakes, ScheduleWakeup, Monitor, Stop &
           .pipe(Effect.exit);
         assert.isTrue(Exit.isFailure(resumedNext));
       }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("attributes a usage event to the managed Claude route at launch", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const routes = yield* Queue.unbounded<string | null | undefined>();
+      const h = yield* makeClaudeHarness({
+        environment: { ANTHROPIC_BASE_URL: "https://api.anthropic.com" },
+        fileSystem: {
+          ...fs,
+          readFileString: (file, encoding) =>
+            file.endsWith("managed-settings.json")
+              ? Effect.succeed(
+                  JSON.stringify({
+                    env: { ANTHROPIC_BASE_URL: "https://proxy.example/tenant?private=value" },
+                  }),
+                )
+              : fs.readFileString(file, encoding),
+        },
+        onUsageLimits: (report) => Queue.offer(routes, report.usageRoute).pipe(Effect.asVoid),
+      }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+      yield* h.startTurn("hello", { providerTurnOrdinal: 1, nativeThreadHasTurns: false });
+      yield* h.claude.emitTo(0, F.init());
+      yield* h.claude.emitTo(0, {
+        type: "rate_limit_event",
+        uuid: "00000000-0000-4000-8000-000000000002",
+        session_id: NATIVE_SESSION,
+        rate_limit_info: { status: "allowed", rateLimitType: "five_hour", utilization: 0.42 },
+      });
+      assert.strictEqual(yield* Queue.take(routes), "https://proxy.example/tenant");
+    }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect(

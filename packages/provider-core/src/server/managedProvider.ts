@@ -373,12 +373,8 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
             usageRoute !== state.usageRoute ||
             differs(probedSnapshot.auth.email?.toLowerCase(), previous.email?.toLowerCase()) ||
             differs(probedSnapshot.auth.workspaceId, previous.workspaceId);
-          // The unchecked Claude placeholder has no subscription data and cannot run
-          // usage probes. Its only windows come from turns on this instance.
-          const firstRoute =
-            !state.checked && !state.snapshot.installed && previous.status === "unknown";
           const usageLimits =
-            usageRoute !== undefined && (usageRoute === state.usageRoute || firstRoute)
+            usageRoute !== undefined && usageRoute === state.usageRoute
               ? state.snapshot.usageLimits
               : switchedAccount
                 ? probedSnapshot.usageLimits
@@ -459,6 +455,18 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   const applyUsageLimits: ManagedServerProvider["applyUsageLimits"] = Effect.fnUntraced(
     function* (update) {
       const snapshotToPublish = yield* Ref.modify(snapshotStateRef, (state) => {
+        // A turn can report before discovery, or outlive a change of endpoint.
+        // Only the empty startup placeholder may take its route from the turn.
+        const reported = update.usageRoute;
+        const usageRoute =
+          !state.checked &&
+          !state.snapshot.installed &&
+          state.snapshot.auth.status === "unknown" &&
+          !state.snapshot.usageLimits
+            ? (reported ?? state.usageRoute)
+            : state.usageRoute;
+        if (reported !== undefined && reported !== (usageRoute ?? null))
+          return [null, state] as const;
         const complete = update.complete && update.windows.length > 0;
         const previous = state.snapshot.usageLimits;
         const usageLimits = update.needsUsageAccess
@@ -485,6 +493,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
           {
             ...state,
             snapshot,
+            usageRoute,
             usageAuthLabel: label ?? (complete ? null : state.usageAuthLabel),
           },
         ] as const;

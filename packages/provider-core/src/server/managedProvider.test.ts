@@ -672,7 +672,14 @@ describe("makeManagedServerProvider", () => {
         const windows = [
           { id: "five_hour", kind: "session", label: "Session", usedPercent: 42 },
         ] as const;
-        const route = yield* Ref.make(gateway("tenant-a", "alice"));
+        const warning: ServerProvider = {
+          ...refreshedSnapshot,
+          driver: native.driver,
+          instanceId: native.instanceId,
+          status: "warning",
+          auth: { status: "unknown" },
+        };
+        const route = yield* Ref.make(warning);
         const checking = yield* Deferred.make<void>();
         const publish = yield* Deferred.make<void>();
         const started = yield* Deferred.make<void>();
@@ -703,8 +710,14 @@ describe("makeManagedServerProvider", () => {
         });
         // A turn can publish during the first check, before there is any subscription snapshot.
         yield* Deferred.await(checking);
-        yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:02:00.000Z", windows });
+        yield* provider.applyUsageLimits({
+          checkedAt: "2026-04-10T00:02:00.000Z",
+          windows,
+          usageRoute: "https://proxy.example/tenant-a",
+        });
         yield* Deferred.succeed(publish, undefined);
+        assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
+        yield* Ref.set(route, gateway("tenant-a", "alice"));
         assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
         yield* Ref.set(route, native);
         assert.deepStrictEqual((yield* provider.refresh).usageLimits, native.usageLimits);
@@ -715,13 +728,7 @@ describe("makeManagedServerProvider", () => {
         yield* provider.applyUsageLimits({ checkedAt: "2026-04-10T00:05:00.000Z", windows });
         yield* Ref.set(route, gateway("tenant-a", "carol"));
         assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
-        yield* Ref.set(route, {
-          ...refreshedSnapshot,
-          driver: native.driver,
-          instanceId: native.instanceId,
-          status: "warning",
-          auth: { status: "unknown" },
-        });
+        yield* Ref.set(route, warning);
         assert.deepStrictEqual((yield* provider.refresh).usageLimits?.windows, windows);
         // A late subscription result must not win when the warning hides the endpoint.
         yield* Deferred.succeed(finish, undefined);
@@ -732,6 +739,12 @@ describe("makeManagedServerProvider", () => {
         const changedLogin = yield* provider.getSnapshot;
         assert.deepStrictEqual(changedLogin.usageLimits?.windows, windows);
         assert.strictEqual(changedLogin.auth.workspaceId, "bob");
+        yield* provider.applyUsageLimits({
+          usageRoute: null,
+          checkedAt: "2026-04-10T00:06:00.000Z",
+          windows: native.usageLimits!.windows,
+        });
+        assert.deepStrictEqual((yield* provider.getSnapshot).usageLimits?.windows, windows);
         yield* Ref.set(route, gateway("tenant-b", "bob"));
         assert.isUndefined((yield* provider.refresh).usageLimits);
         yield* Ref.set(route, native);

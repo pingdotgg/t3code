@@ -217,6 +217,8 @@ import {
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
   customClaudeApiEndpointHost,
+  customClaudeApiEndpoint,
+  claudeManagedSettingsPaths,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "../../provider/Drivers/ClaudeSkills.ts";
@@ -5971,6 +5973,7 @@ const claudeQueryLeftNoSession = (query: ClaudeLiveQueryContext) =>
   !query.resumed && !query.receivedInit;
 
 interface ClaudeLiveQueryContext {
+  readonly usageRoute: string | null;
   // What the process was opened with; a background compaction runs its copy the same way.
   readonly options: ClaudeAgentSdkQueryOptions;
   readonly queryPolicy: ClaudeRuntimeQueryPolicy;
@@ -6662,15 +6665,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
       return undefined;
     };
     return { contents, readEnv };
-  });
-  const resolveToolSearchOverride = Effect.fn("ClaudeAdapter.resolveToolSearchOverride")(function* (
-    cwd: string | null,
-    launchArgSettings: ClaudeSdkSettings | undefined,
-  ) {
-    const launchValue = launchArgSettings?.env?.ENABLE_TOOL_SEARCH;
-    if (typeof launchValue === "string") return claudeToolSearchOverride(launchValue);
-    const { readEnv } = yield* readSettingsSnapshot(cwd, launchArgSettings);
-    return claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH"));
   });
   // Claude Code connects Chrome in SDK sessions only when asked at startup. With browser access on
   // and no explicit choice, offer CLAUDE_CODE_ENABLE_CFC=1 as a process default when the machine
@@ -12644,6 +12638,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             const now = yield* DateTime.now;
             if (update && adapterOptions.onUsageLimits) {
               yield* adapterOptions.onUsageLimits({
+                usageRoute: liveQuery.usageRoute,
                 ...update,
                 checkedAt: DateTime.formatIso(now),
               });
@@ -15617,7 +15612,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           }
 
           // Read before closing the live process so a bad path leaves it running.
-          const [appendSystemPromptFileText, toolSearchOverride, claudeInChrome] =
+          const [appendSystemPromptFileText, { readEnv }, claudeInChrome, managedEnv] =
             yield* Effect.all(
               [
                 readClaudeAppendSystemPromptFile({
@@ -15626,14 +15621,31 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   fileSystem,
                   path,
                 }),
-                resolveToolSearchOverride(turnInput.runtimePolicy.cwd, launchArgSettings),
+                readSettingsSnapshot(turnInput.runtimePolicy.cwd, launchArgSettings),
                 resolveClaudeInChrome(
                   mcpSession?.capabilities?.has("preview") === true,
                   turnInput.runtimePolicy.cwd,
                 ),
+                Effect.forEach(
+                  claudeManagedSettingsPaths(path, hostPlatform, adapterOptions.environment),
+                  (file) =>
+                    fileSystem.readFileString(file).pipe(
+                      Effect.map((raw) => Option.getOrUndefined(decodeClaudeEnvSettings(raw))?.env),
+                      Effect.orElseSucceed(() => undefined),
+                    ),
+                  { concurrency: "unbounded" },
+                ),
               ],
               { concurrency: "unbounded" },
             );
+          const toolSearchOverride = claudeToolSearchOverride(readEnv("ENABLE_TOOL_SEARCH"));
+          const managedUrl = managedEnv
+            .map((env) => env?.ANTHROPIC_BASE_URL)
+            .findLast((url) => typeof url === "string");
+          const usageRoute =
+            customClaudeApiEndpoint(
+              typeof managedUrl === "string" ? managedUrl : readEnv("ANTHROPIC_BASE_URL"),
+            )?.usageRoute ?? null;
           const closingExisting =
             existing !== null && (yield* Ref.get(queryContext)) === existing ? existing : null;
           const closedExistingNativeThreadId =
@@ -15810,6 +15822,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           // A new process reads its own compaction point; the old one's is not carried over.
           autoCompactThresholds.delete(nativeThreadId);
           const context: ClaudeLiveQueryContext = {
+            usageRoute,
             options: queryOptions,
             queryPolicy,
             nativeThreadId,
