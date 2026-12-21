@@ -23,10 +23,8 @@ import {
   UnlinkIcon,
 } from "lucide-react";
 import { useContext, useState, type ReactNode } from "react";
-import * as Schema from "effect/Schema";
 import { cn, randomUUID } from "~/lib/utils";
 import { isSensitiveBranchName } from "~/privacy/privacyMode";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
 import { useClientSettings, useEnvironmentSettings } from "../../hooks/useSettings";
 import { useUiTranslation } from "../../hooks/useUiTranslation";
 import { sourceControlEnvironment } from "../../state/sourceControl";
@@ -327,13 +325,7 @@ export function GroupedBranchIssuesPanel({
     });
     setUnlinkingId(null);
   }
-  const [expanded, setExpanded] = useLocalStorage(
-    !repositoryNames && cwds.length === 1
-      ? `branch-issues-expanded:${environmentId}:${cwds[0]}`
-      : `branch-issues-expanded:${environmentId}`,
-    true,
-    Schema.Boolean,
-  );
+  const [expanded, setExpanded] = useState(false);
   const query = Atom.make((get) =>
     [...new Set(cwds)].map((cwd) => {
       const statusAtom = vcsEnvironment.status({ environmentId, input: { cwd } });

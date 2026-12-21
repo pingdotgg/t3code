@@ -567,7 +567,7 @@ it("keeps all repository branches visible and opens changes for the clicked repo
   }
 });
 
-it("collapses inline issues independently across checkouts", async () => {
+it("starts inline issues collapsed and expands them independently across checkouts", async () => {
   using fixture = setup({
     workspaceRoot: "/work/web",
     folder: "/work/web",
@@ -587,10 +587,11 @@ it("collapses inline issues independently across checkouts", async () => {
   };
   await using screen = await render(<Panel fixture={fixture} isGitRepo />);
   const toggles = screen.getByRole("button", { name: "Linked issues" });
-  await toggles.nth(0).click();
   await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "false");
-  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "true");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "false");
   await toggles.nth(0).click();
+  await expect.element(toggles.nth(0)).toHaveAttribute("aria-expanded", "true");
+  await expect.element(toggles.nth(1)).toHaveAttribute("aria-expanded", "false");
 });
 
 it("lists a linked issue when the project root is not a repository", async () => {

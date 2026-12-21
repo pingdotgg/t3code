@@ -3345,9 +3345,8 @@
   "f35ed412353e4761": "The environment did not respond to the PR request.",
   "fbd8f6c6e68baa18": "The environment was removed.",
   "d08ccb18ce9f350f": "The environment HTTP connection is not ready.",
-  "bc5b3e98befaf0e5": ["Environment ", ["environmentId"], " is offline."],
-  "a73d2c3ed489108b": ["Environment ", ["environmentId"], " is blocked."],
-  "c1600e511e771dce": ["Environment ", ["environmentId"], " is not connected."],
+  "b6089840d4d410a7": [["host"], " is offline."],
+  "962c96781bad920c": [["host"], " is blocked."],
   "90164b8a5bf68c9f": [
     "Could not confirm that the server resumed on t3@",
     ["version"],
