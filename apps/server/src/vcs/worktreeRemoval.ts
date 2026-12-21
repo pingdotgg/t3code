@@ -218,6 +218,7 @@ export const removeLinkedWorktree = Effect.fn("WorktreeRemoval.removeLinkedWorkt
     (yield* gitOutput(worktreePath, ["rev-parse", "--git-common-dir"])).replace(/\n$/, ""),
   );
   if (!(yield* samePath(input.cwd, commonDir))) {
+    // A relative common directory is relative to the physical cwd, so a symlinked cwd resolves `..` as Git did.
     const physicalCwd = yield* fileSystem
       .realPath(input.cwd)
       .pipe(Effect.orElseSucceed(() => input.cwd));

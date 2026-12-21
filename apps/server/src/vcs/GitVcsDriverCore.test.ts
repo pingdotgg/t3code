@@ -9153,7 +9153,7 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         yield* git(root, ["commit", "-m", "add package"]);
         const linkParent = yield* makeTmpDir("git-worktree-cwd-link-");
         const symlinkCwd = pathService.join(linkParent, "app-link");
-        NodeFS.symlinkSync(pathService.join(root, "packages/app"), symlinkCwd, "dir");
+        NodeFS.symlinkSync(pathService.join(root, "packages/app"), symlinkCwd, "junction");
         const worktreePath = pathService.join(yield* makeTmpDir("git-worktrees-"), "from-link");
         const driver = yield* GitVcsDriver.GitVcsDriver;
         yield* driver.createWorktree({
