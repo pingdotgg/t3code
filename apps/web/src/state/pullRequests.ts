@@ -732,6 +732,15 @@ export function useHasSavedPullRequestSummary(
   );
 }
 
+/** What the thread links' last sync says, for a reader that must tell it from other answers. */
+export function useSavedPullRequestUpdatedAt(
+  environmentId: EnvironmentId,
+  reference: Pick<PullRequestRef, "host" | "repository" | "number">,
+): string | null {
+  const key = savedPullRequestKey(environmentId, reference);
+  return useAtomValue(savedPullRequestSummaryAtom(key))?.updatedAt ?? null;
+}
+
 export function observedPullRequestTitle(
   registry: AtomRegistry.AtomRegistry,
   environmentId: EnvironmentId,

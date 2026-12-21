@@ -4,7 +4,11 @@ import {
   resolvePullRequestReviewAnchor,
   type PullRequestAnchor,
 } from "@t3tools/shared/pullRequestAnchor";
-import { PULL_REQUEST_ACTIVITY_STALE_TIME_MS } from "@t3tools/client-runtime/state/pull-requests";
+import { toServerClock } from "@t3tools/client-runtime/clock";
+import {
+  PULL_REQUEST_ACTIVITY_STALE_TIME_MS,
+  PULL_REQUEST_DETAIL_POLL_MS,
+} from "@t3tools/client-runtime/state/pull-requests";
 import { normalizeThreadPullRequestKey } from "@t3tools/client-runtime/thread-pull-requests";
 import { useAtomValue } from "@effect/atom-react";
 import { usePullRequestStack } from "~/state/usePullRequestStack";
@@ -80,7 +84,11 @@ import { useEnvironments } from "~/state/environments";
 import { formatEnvironmentQueryError, useEnvironmentQuery } from "~/state/query";
 import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
 import { useLiveRefresh } from "~/hooks/useLiveRefresh";
-import { pullRequestEnvironment, usePullRequestTurnRefresh } from "~/state/pullRequests";
+import {
+  pullRequestEnvironment,
+  usePullRequestTurnRefresh,
+  useSavedPullRequestUpdatedAt,
+} from "~/state/pullRequests";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { useAtomCommand } from "~/state/use-atom-command";
 import { PullRequestStackMenu } from "./PullRequestStackMenu";
@@ -853,6 +861,24 @@ export function PullRequestDetailPanel({
     readonly updatedAt: string;
   } | null>(null);
   const [activityRevalidations, setActivityRevalidations] = useState(0);
+  // A closed panel does not poll, so it reads its old detail again when it opens. The activity costs
+  // the host far more, and a return must not cost more than polling on: a change that a missed poll
+  // would have had is skipped, and a newer one waits for the next poll or for the thread's link.
+  const [reopened, setReopened] = useState(() => {
+    if (!detailQuery.isPending || activityQuery.isPending || activityQuery.data === null)
+      return null;
+    const now = Date.now();
+    const sinceMissedPoll = (now - detailQuery.dataUpdatedAt) % PULL_REQUEST_DETAIL_POLL_MS;
+    return {
+      missedPollAt: toServerClock(environmentId, now - sinceMissedPoll),
+      answeredAt: null as number | null,
+    };
+  });
+  const answeredAt = detailQuery.isPending ? null : detailQuery.dataUpdatedAt;
+  if (reopened !== null && answeredAt !== null && answeredAt !== reopened.answeredAt) {
+    setReopened(reopened.answeredAt === null ? { ...reopened, answeredAt } : null);
+  }
+  const linkUpdatedAt = useSavedPullRequestUpdatedAt(environmentId, reference);
   const coreUpdatedAt = coreDetail?.updatedAt ?? null;
   if (
     loadActivity &&
@@ -860,9 +886,10 @@ export function PullRequestDetailPanel({
     (activityRevision?.key !== tabScopeKey || activityRevision.updatedAt !== coreUpdatedAt)
   ) {
     const next = { key: tabScopeKey, updatedAt: coreUpdatedAt };
-    if (!shouldRefreshPullRequestActivity(activityRevision, next)) {
+    const hadMissedPollIt = reopened !== null && Date.parse(coreUpdatedAt) < reopened.missedPollAt;
+    if (hadMissedPollIt || !shouldRefreshPullRequestActivity(activityRevision, next)) {
       setActivityRevision(next);
-    } else if (!activityQuery.isPending) {
+    } else if (!activityQuery.isPending && (reopened === null || linkUpdatedAt === coreUpdatedAt)) {
       // Interrupting a mutation's activity refresh can leave SWR displaying stale data.
       setActivityRevision(next);
       setActivityRevalidations((count) => count + 1);
@@ -878,7 +905,8 @@ export function PullRequestDetailPanel({
   }, [activityRevalidations]);
   useLiveRefresh(
     () => {
-      detailQuery.refresh();
+      // Mounting a stale detail reads it; a refresh on top would cancel that read and pay twice.
+      if (!detailQuery.isPending) detailQuery.refresh();
     },
     { key: `pull-request:${environmentId}:${pullRequestKey}` },
   );

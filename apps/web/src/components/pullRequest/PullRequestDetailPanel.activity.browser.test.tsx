@@ -1,3 +1,4 @@
+import { RegistryContext } from "@effect/atom-react";
 import {
   EnvironmentId,
   ProjectId,
@@ -12,7 +13,7 @@ import { userEvent } from "vite-plus/test/browser";
 
 import { BackgroundThreadContext } from "~/components/chat/backgroundThread";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
 
 const harness = vi.hoisted(() => ({
   activityCalls: [] as number[],
@@ -236,6 +237,50 @@ it("requires a preview click to run an HTML report in an isolated frame with con
     expect(screen.container.querySelector("iframe")).toBeNull();
   } finally {
     window.removeEventListener("message", receive);
+  }
+});
+
+it("reads the comments after a return no more often than a panel that polled on", async () => {
+  using _timers = fakeTimers();
+  const now = Date.parse("2026-09-02T00:00:00Z");
+  vi.setSystemTime(now);
+  // Closed for 200 seconds, so the polls that it missed were due 135, 70 and 5 seconds ago.
+  for (const [number, changedAgo, readsAfterNextPoll] of [
+    [3, 2_000, 2],
+    [4, 10_000, 1],
+  ] as const) {
+    let reads = 0;
+    const detail = makeDetail(number);
+    const detailAtom = Atom.make<AsyncResult.AsyncResult<PullRequestDetail, unknown>>(
+      AsyncResult.success(detail, { timestamp: now - 200_000, waiting: true }),
+    );
+    harness.detailAtoms.set(number, detailAtom);
+    harness.activityAtoms.set(
+      number,
+      Atom.writable(
+        () => {
+          reads += 1;
+          return AsyncResult.success(makeActivity("Old comment"));
+        },
+        () => {},
+      ),
+    );
+    await using screen = await render(
+      <RegistryContext value={appAtomRegistry}>{renderPanel(number, false)}</RegistryContext>,
+    );
+    await expect.element(screen.getByText("Old comment")).toBeVisible();
+
+    const changed = { ...detail, updatedAt: new Date(now - changedAgo).toISOString() };
+    const answer = (timestamp: number) =>
+      act(() => {
+        // An equal answer counts as a new one only after a wait, which every read has.
+        appAtomRegistry.update(detailAtom, (result) => AsyncResult.waiting(result));
+        appAtomRegistry.set(detailAtom, AsyncResult.success(changed, { timestamp }));
+      });
+    await answer(now + 1_000);
+    expect(reads).toBe(1);
+    await answer(now + 66_000);
+    expect(reads).toBe(readsAfterNextPoll);
   }
 });
 

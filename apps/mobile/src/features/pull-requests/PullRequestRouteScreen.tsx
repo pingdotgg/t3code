@@ -42,6 +42,7 @@ import * as Clipboard from "expo-clipboard";
 import { Button } from "../../components/ui/Button";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { usePullRequestFilesViewed } from "./usePullRequestFilesViewed";
+import { usePullRequestFocusRefresh } from "./usePullRequestFocusRefresh";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { usePullRequestDescription } from "./usePullRequestDescription";
 import { usePullRequestAction } from "./usePullRequestAction";
@@ -53,12 +54,7 @@ import {
 } from "./pullRequestDiffDebug";
 import { usePullRequestDiffHighlightFiles } from "./usePullRequestDiffHighlightFiles";
 import { isTestChangedFile } from "@t3tools/shared/changedFileKind";
-import {
-  useFocusEffect,
-  useNavigation,
-  useRoute,
-  type StaticScreenProps,
-} from "@react-navigation/native";
+import { useNavigation, useRoute, type StaticScreenProps } from "@react-navigation/native";
 import type { NativeStackNavigationProp } from "@react-navigation/native-stack";
 import { RegistryContext, useAtomRefresh, useAtomValue } from "@effect/atom-react";
 import {
@@ -605,8 +601,7 @@ export function PullRequestRouteScreen({ route }: StaticScreenProps<PullRequestP
   const result = useEnvironmentQuery(detailAtom);
   const settingsProvider = pullRequestAuthenticationSettingsProvider(result.failure);
   const pullRefresh = usePullToRefresh(detailAtom);
-  const { refresh: refreshDetail } = result;
-  useFocusEffect(refreshDetail);
+  usePullRequestFocusRefresh(target);
   const pr = usePullRequestLiveChecks(params, result.data);
   const summary = params.initialSummary;
   const identity = pr ?? summary;
@@ -1285,8 +1280,7 @@ function PullRequestFileRouteContent({ route }: PullRequestFileRouteProps) {
       ...(pickedPath ? [pickedPath] : []),
     ],
   );
-  const { refresh: refreshDetail } = detail;
-  useFocusEffect(refreshDetail);
+  usePullRequestFocusRefresh(requestTarget(route.params));
   const { loadMore } = result;
   const parsed = filter.parsed;
   const [commitViewedPaths, setCommitViewedPaths] = useState<ReadonlySet<string>>(() => new Set());

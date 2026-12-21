@@ -8,7 +8,6 @@ import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime
 import type { PullRequestReviewVerdict } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages, plural, part, select } from "gt-react-native";
 import { useRef, useState } from "react";
-import { useFocusEffect } from "@react-navigation/native";
 import { Pressable, View } from "react-native";
 import { clearSubmittedReview } from "@t3tools/client-runtime/pull-request-review-drafts";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
@@ -21,6 +20,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { PullRequestSheetContent as SheetContent } from "./PullRequestSheetContent";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
+import { usePullRequestFocusRefresh } from "./usePullRequestFocusRefresh";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
@@ -82,8 +82,7 @@ export function PullRequestReviewSheet({
   const m = useMessages();
   const target = pullRequestTarget(params);
   const result = useEnvironmentQuery(composerPullRequests.detail(target));
-  const { refresh: refreshDetail } = result;
-  useFocusEffect(refreshDetail);
+  usePullRequestFocusRefresh(target);
   const permissions = usePullRequestPermissions(params, result.data);
   const submission = useActionSubmission(params);
   const review = useAtomCommand(composerPullRequests.submitReview, { reportFailure: false });

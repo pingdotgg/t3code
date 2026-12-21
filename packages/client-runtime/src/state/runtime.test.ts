@@ -2327,11 +2327,14 @@ describe("environment query lifecycle", () => {
       vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
       yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
       let executions = 0;
+      let answer: Effect.Effect<void> = Effect.void;
       const trigger = Atom.make(0).pipe(Atom.keepAlive);
       const harness = yield* makeEnvironmentQueryHarness(
-        Effect.sync(() => (executions += 1)),
+        Effect.suspend(() => Effect.as(answer, (executions += 1))),
         { refreshTrigger: trigger, refreshIntervalMs: 1_000, idleTtlMs: 60_000 },
       );
+      // Pull requests are read through a layer that outlives its readers, too.
+      const shown = Atom.make((get) => get(harness.atom)).pipe(Atom.setIdleTTL(60_000));
       const registry = AtomRegistry.make({
         scheduleTask: (task) => {
           let cancelled = false;
@@ -2344,16 +2347,15 @@ describe("environment query lifecycle", () => {
         },
       });
       yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-      const read = readEnvironmentQuery(registry, harness.atom);
+      const read = readEnvironmentQuery(registry, shown);
 
-      const unmount = registry.mount(harness.atom);
+      const unmount = registry.mount(shown);
       expect(yield* read).toBe(1);
 
       vi.advanceTimersByTime(1_000);
       expect(yield* read).toBe(2);
 
       unmount();
-      // Drain the microtask removal cascade (member -> active -> interval) while `cache` stays warm.
       yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
       vi.advanceTimersByTime(5_000);
       expect(executions).toBe(2);
@@ -2361,22 +2363,36 @@ describe("environment query lifecycle", () => {
       yield* SubscriptionRef.set(harness.supervisorSession, Option.some({ ...QUERY_RPC_SESSION }));
       yield* SubscriptionRef.set(harness.supervisorState, queryConnectionState({ generation: 2 }));
       yield* Effect.yieldNow;
+      registry.set(trigger, 1);
       expect(executions).toBe(2);
 
-      const remount = registry.mount(harness.atom);
+      // Expired and signalled: one run, not one for each.
+      let remount = registry.mount(shown);
       expect(yield* read).toBe(3);
+
+      // An answer that lands after the last reader left expires as well.
+      const landed = Latch.makeUnsafe();
+      answer = landed.await;
+      registry.refresh(harness.atom);
+      remount();
+      landed.openUnsafe();
+      yield* Effect.yieldNow;
+      vi.advanceTimersByTime(1_000);
+      expect(executions).toBe(4);
+      remount = registry.mount(shown);
+      expect(yield* read).toBe(5);
 
       // Unmount until cache idle TTL expires, mutate trigger while cold, then remount: must run once, not twice.
       remount();
       yield* Effect.promise(() => Promise.resolve().then(() => Promise.resolve()));
       vi.advanceTimersByTime(65_000);
-      registry.set(trigger, 1);
-      expect(executions).toBe(3);
+      registry.set(trigger, 2);
+      expect(executions).toBe(5);
 
-      const coldRemount = registry.mount(harness.atom);
+      const coldRemount = registry.mount(shown);
       yield* Effect.addFinalizer(() => Effect.sync(coldRemount));
-      expect(yield* read).toBe(4);
-      expect(executions).toBe(4);
+      expect(yield* read).toBe(6);
+      expect(executions).toBe(6);
     }),
   );
 

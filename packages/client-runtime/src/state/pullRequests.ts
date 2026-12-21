@@ -94,6 +94,7 @@ export class EnvironmentHttpConnectionNotReadyError extends Schema.TaggedError<E
 
 const LINKED_PULL_REQUEST_IDLE_TTL_MS = 5_000;
 export const PULL_REQUEST_ACTIVITY_STALE_TIME_MS = 60_000;
+export const PULL_REQUEST_DETAIL_POLL_MS = 65_000;
 
 function normalizePullRequestQuery<A>(
   query: (target: { readonly environmentId: EnvironmentId; readonly input: PullRequestRef }) => A,
@@ -1598,7 +1599,7 @@ export function createPullRequestEnvironmentAtoms<R, E>(
         // No server event reports an edit made on the host, and never final: a merged pull
         // request's title and description stay editable. Longer than the server's 60 s detail
         // cache: at 60 s a re-read races that cache's expiry and can get the old answer again.
-        refreshIntervalMs: 65_000,
+        refreshIntervalMs: PULL_REQUEST_DETAIL_POLL_MS,
         refreshTrigger: refRefreshTrigger,
         onAnswer: (target, value, registry) =>
           Effect.sync(() => {

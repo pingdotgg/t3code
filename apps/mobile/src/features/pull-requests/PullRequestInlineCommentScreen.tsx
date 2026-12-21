@@ -1,7 +1,7 @@
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import * as Dialog from "../../components/ui/Dialog";
-import { useFocusEffect, useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
 import { T, useGT, useMessages } from "gt-react-native";
 import { useRef, useState } from "react";
 import { View } from "react-native";
@@ -15,6 +15,7 @@ import { PullRequestSheetContent } from "./PullRequestSheetContent";
 import { usePullRequestReviewDraft } from "./usePullRequestReviewDraft";
 import { reviewPositionLabel } from "./pullRequestDiffComments";
 import { pullRequestTarget, type PullRequestParams } from "./usePullRequestDiff";
+import { usePullRequestFocusRefresh } from "./usePullRequestFocusRefresh";
 import { usePullRequestPermissions } from "./usePullRequestPermissions";
 import { PullRequestCompletionSuggestions } from "./PullRequestCompletionSuggestions";
 import { usePullRequestCompletions } from "./usePullRequestCompletions";
@@ -38,8 +39,8 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
   const [commentId] = useState(() => params.draftId ?? uuidv4());
   const [editedBody, setBody] = useState<string | null>(null);
   const body = editedBody ?? saved?.body ?? "";
-  const detail = useEnvironmentQuery(composerPullRequests.detail(pullRequestTarget(params)));
-  const { refresh: refreshDetail } = detail;
+  const target = pullRequestTarget(params);
+  const detail = useEnvironmentQuery(composerPullRequests.detail(target));
   const completions = usePullRequestCompletions({
     environmentId: params.environmentId,
     projectId: params.projectId,
@@ -47,7 +48,7 @@ export function PullRequestInlineCommentScreen({ route }: StaticScreenProps<Inli
     onChangeValue: setBody,
     support: detail.data?.capabilities ?? null,
   });
-  useFocusEffect(refreshDetail);
+  usePullRequestFocusRefresh(target);
   const permissions = usePullRequestPermissions(params, detail.data);
   const stale = detail.data && detail.data.headSha !== params.headSha;
   const pending = useRef(false);
