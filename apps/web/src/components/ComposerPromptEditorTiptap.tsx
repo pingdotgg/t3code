@@ -2722,7 +2722,7 @@ function ComposerPromptEditorTiptapInner(
           >
             <EditorContent
               editor={editor}
-              className="col-start-1 row-start-1 select-text"
+              className="col-start-1 row-start-1"
               onKeyDown={(event) => {
                 if (
                   event.key === "Control" ||
