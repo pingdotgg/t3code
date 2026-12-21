@@ -187,6 +187,7 @@ const routingCredential = Context.Reference<{
   readonly viewer: string;
 } | null>("t3/PullRequestService/routingCredential", { defaultValue: () => null });
 const credentialNamespace = Symbol("pullRequestCredentialNamespace");
+const checksAskedAt = Symbol("pullRequestChecksAskedAt");
 type CredentialRef = PullRequestRef & { readonly [credentialNamespace]?: string };
 
 export class PullRequestService extends Context.Service<
@@ -3942,10 +3943,12 @@ const make = Effect.gen(function* () {
     );
   };
 
-  type ChecksRead = Effect.Effect<
-    Effect.Success<ReturnType<NonNullable<SupportedProject["api"]["getChangeRequestChecks"]>>>,
-    PullRequestError
-  >;
+  /** `checksAskedAt` only sets when the entry expires. Clients compare `observedAt`. */
+  type HeldChecks = PullRequestChecks & {
+    readonly observedAt: number;
+    readonly [checksAskedAt]?: number;
+  };
+  type ChecksRead = Effect.Effect<HeldChecks, PullRequestError>;
   // GitHub's detail includes the same checks, so a read of them waits for a detail read that runs
   // and takes those. A refresh changes the key, so they never come from before it. A routed read
   // first asks for free whether they changed; skipped, that would only be paid in a later read.
@@ -3957,12 +3960,15 @@ const make = Effect.gen(function* () {
         Option.isSome(yield* Cache.getSuccess(detailCache, key))
       )
         return yield* read;
+      const askedAt = yield* Clock.currentTimeMillis;
       const detail = yield* Effect.exit(Cache.getOption(detailCache, key));
       if (Exit.isFailure(detail) || Option.isNone(detail.value)) return yield* read;
-      const { state, checks, workflowApprovalsRequired } = detail.value.value;
+      const { state, checks, observedAt = askedAt, workflowApprovalsRequired } = detail.value.value;
       return {
         state,
         checks,
+        observedAt,
+        [checksAskedAt]: askedAt,
         ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
       };
     });
@@ -3982,7 +3988,6 @@ const make = Effect.gen(function* () {
                 })
                 .pipe(
                   Effect.mapError(toPullRequestError("checks")),
-                  (read) => orChecksOfRunningDetail(project.api.kind, key, read),
                   observeRead,
                   Effect.map(
                     ({
@@ -3994,6 +3999,7 @@ const make = Effect.gen(function* () {
                       observedAt,
                     }),
                   ),
+                  (read) => orChecksOfRunningDetail(project.api.kind, key, read),
                 ),
         ),
       );
@@ -4009,7 +4015,7 @@ const make = Effect.gen(function* () {
             : Duration.millis(
                 Math.max(
                   0,
-                  exit.value.observedAt +
+                  (exit.value[checksAskedAt] ?? exit.value.observedAt) +
                     Duration.toMillis(CHECKS_CACHE_TTL) -
                     clock.currentTimeMillisUnsafe(),
                 ),

@@ -2354,25 +2354,29 @@ it.effect("takes the checks of a detail read that runs, unless it fails or is to
       yield* startDetail;
       const checks = yield* Effect.forkChild(service.checks(reference));
       yield* TestClock.adjust("500 millis");
-      return (yield* Fiber.join(checks))?.checks;
+      return yield* Fiber.join(checks);
     });
 
-    expect(yield* checksMeanwhile).toEqual([check]);
+    // They are from 0 s, when the detail read started, so a newer answer still wins over them.
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [check], observedAt: 0 });
     // Asked for at 0.5 s, they last until 15.5 s, like checks that were read then.
     yield* TestClock.adjust("14400 millis");
     yield* service.checks(reference);
     expect(checksReads).toBe(0);
+    yield* TestClock.adjust("200 millis");
+    yield* service.checks(reference);
+    expect(checksReads).toBe(1);
 
     yield* service.invalidate({ reference });
     failing = true;
-    expect(yield* checksMeanwhile).toEqual([]);
-    expect(checksReads).toBe(1);
+    expect(yield* checksMeanwhile).toMatchObject({ checks: [] });
+    expect(checksReads).toBe(2);
 
     yield* service.invalidate({ reference });
     yield* startDetail;
     yield* service.invalidate({ reference });
     yield* service.checks(reference);
-    expect(checksReads).toBe(2);
+    expect(checksReads).toBe(3);
   }),
 );
 
