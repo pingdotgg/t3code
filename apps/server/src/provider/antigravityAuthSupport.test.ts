@@ -618,6 +618,41 @@ it.layer(NodeServices.layer)("Antigravity profile preparation", (it) => {
       }),
   );
 
+  for (const platform of ["linux", "win32"] as const) {
+    it.effect.skipIf(
+      !symlinksSupported ||
+        (platform === "linux" && HostProcess.Platform.defaultValue() === "win32"),
+    )(`keeps custom rule links and leaves symlinked config directories alone on ${platform}`, () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped();
+        const userHome = path.join(root, "home");
+        const profileDirectory = path.join(root, "profile");
+        const external = path.join(root, "dotfiles");
+        const globalConfig = path.join(userHome, ".gemini", "config");
+        yield* fs.makeDirectory(profileDirectory);
+        yield* fs.makeDirectory(external);
+        yield* fs.makeDirectory(path.join(globalConfig, "rules"), { recursive: true });
+        yield* fs.writeFileString(path.join(globalConfig, "mcp_config.json"), "{}");
+        yield* fs.symlink(external, path.join(profileDirectory, "config"));
+
+        const agents = path.join(profileDirectory, "AGENTS.md");
+        const gemini = path.join(profileDirectory, "GEMINI.md");
+        yield* fs.symlink(path.join("..", "missing.md"), agents);
+        yield* fs.writeFileString(path.join(root, "custom.md"), "");
+        yield* fs.symlink(path.join("..", "custom.md"), gemini);
+        yield* fs.writeFileString(path.join(userHome, ".gemini", "GEMINI.md"), "global");
+
+        yield* prepareAntigravityProfile({ profileDirectory, userHome, platform });
+        expect(yield* fs.readDirectory(external)).toEqual([]);
+        expect(yield* fs.readLink(agents)).toBe(path.join("..", "missing.md"));
+        expect(yield* fs.readLink(gemini)).toBe(path.join("..", "custom.md"));
+        expect(yield* fs.readFileString(gemini)).toBe("");
+      }),
+    );
+  }
+
   it.effect(
     "copies rule files on Windows, keeps the profile's own and replaces the old skills.json copy",
     () =>
