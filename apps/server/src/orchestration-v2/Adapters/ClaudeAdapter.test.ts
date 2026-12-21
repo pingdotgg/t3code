@@ -39,11 +39,13 @@ import {
   type OrchestrationV2PendingBackgroundTask,
   OrchestrationV2ProviderThread,
   ProviderDriverKind,
+  ProviderInstanceId,
   ProviderSessionId,
   ProviderTurnId,
   RunAttemptId,
   RunId,
   ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
@@ -100,7 +102,10 @@ import {
 } from "../../provider/ClaudeModelCatalog.ts";
 import { resolveProviderCatalog } from "../../provider/ModelManifest.ts";
 import * as ProviderInstallationGate from "../../provider/ProviderInstallationGate.ts";
+import * as ProviderInstanceRegistry from "../../provider/ProviderInstanceRegistry.ts";
+import * as ServerSettings from "../../serverSettings.ts";
 import { withInlineContext } from "../ContextHandoffDelivery.ts";
+import * as DelegateLaunches from "../DelegateLaunches.ts";
 import { WorkflowAgentTranscriptReadObserver } from "../workflowAgentTranscript.ts";
 import * as ClaudeAdapter from "./ClaudeAdapter.ts";
 import {
@@ -7238,6 +7243,421 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       assert.equal(terminal.status, "failed");
       if (terminal.status === "failed") assert.equal(terminal.retry?.attempt, 12);
     }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect.each(["closed", "interrupt-hangs"] as const)(
+    "fails immediately on a multi-hour usage-limit api_retry countdown with scoped modelCooldown and closes the CLI: %s",
+    (response) =>
+      Effect.gen(function* () {
+        const resetsAtEpochSec = 1_798_336_800; // 2026-12-27T02:00:00.000Z
+        const resetsAtIso = DateTime.formatIso(DateTime.makeUnsafe(resetsAtEpochSec * 1000));
+        const interruptSent = yield* Deferred.make<void>();
+        const closeRequested = yield* Deferred.make<void>();
+        const h = yield* makeClaudeHarness({
+          query: {
+            closeEndsStream: response === "closed",
+            onInterrupt: () =>
+              Deferred.succeed(interruptSent, undefined).pipe(
+                Effect.andThen(response === "interrupt-hangs" ? Effect.never : Effect.void),
+              ),
+            onClose: () => Deferred.succeed(closeRequested, undefined).pipe(Effect.asVoid),
+          },
+        });
+        yield* h.startTurn("Review the diff.");
+        yield* h.claude.emitAll([
+          F.rateLimit({
+            status: "rejected",
+            rateLimitType: "seven_day_overage_included",
+            resetsAt: resetsAtEpochSec,
+            overageStatus: "rejected",
+          }),
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 15,
+            retryDelayMs: 21_600_000,
+            errorStatus: 429,
+            error: "rate_limit",
+            usageLimit: {
+              rate_limit_type: "seven_day_overage_included",
+              resets_at: resetsAtEpochSec,
+            },
+          }),
+          // A second 30s countdown tick for the same attempt must not trigger a duplicate terminal.
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 15,
+            retryDelayMs: 21_570_000,
+            errorStatus: 429,
+            error: "rate_limit",
+            usageLimit: {
+              rate_limit_type: "seven_day_overage_included",
+              resets_at: resetsAtEpochSec,
+            },
+          }),
+        ]);
+        yield* Deferred.await(interruptSent);
+        if (response === "interrupt-hangs") yield* TestClock.adjust("20 seconds");
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "usage_limit");
+        assert.equal(terminal.failure.code, "api_error_429");
+        assert.equal(terminal.failure.retryable, false);
+        assert.equal(terminal.failure.resetAt, resetsAtIso);
+        assert.include(terminal.failure.message, resetsAtIso);
+        assert.deepEqual(terminal.modelCooldown, {
+          resetAt: resetsAtIso,
+          windowId: undefined,
+          accountResetAt: undefined,
+        });
+        // An immediately abandoned retry must not advertise a running retry item to DelegateLaunches.
+        const runningRetries = h.harness
+          .eventsOf("turn_item.updated")
+          .filter(
+            (e) =>
+              e.turnItem.type === "error" &&
+              e.turnItem.retry !== undefined &&
+              e.turnItem.status === "running",
+          );
+        assert.isEmpty(runningRetries);
+        assert.isTrue(yield* Deferred.isDone(closeRequested));
+        assert.lengthOf(h.harness.terminals(), 1);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "feeds ClaudeAdapter api_retry events into DelegateLaunches without poisoning unrelated models or injecting 6h pressure",
+    () =>
+      Effect.gen(function* () {
+        const launches = yield* DelegateLaunches.DelegateLaunches;
+        const instanceId = ProviderInstanceId.make("claudeAgent");
+        const parent = ThreadId.make("thread:claude-to-launches-parent");
+        const slot = { capacity: 2, release: Effect.void };
+        const resetsAtEpochSec = 1_798_336_800; // 2026-12-27T02:00:00.000Z
+        const resetsAtIso = DateTime.formatIso(DateTime.makeUnsafe(resetsAtEpochSec * 1000));
+
+        const feedEventsToLaunches = (
+          events: ReadonlyArray<ProviderAdapter.ProviderAdapterEvent>,
+          model: string,
+        ) =>
+          Effect.gen(function* () {
+            const timedRetries = new Map<string, number>();
+            const now = yield* DateTime.now;
+            for (const event of events) {
+              if (
+                event.type === "turn_item.updated" &&
+                event.turnItem.type === "error" &&
+                event.turnItem.retry !== undefined
+              ) {
+                yield* launches.observe(instanceId, event.turnItem, {
+                  timedRetries,
+                  model,
+                });
+              } else if (event.type === "turn.terminal" && event.status === "failed") {
+                yield* launches.observe(
+                  instanceId,
+                  {
+                    id: TurnItemId.make(`terminal:${event.providerTurnId}`),
+                    providerThreadId: event.providerThreadId,
+                    startedAt: event.retryStartedAt ?? now,
+                    status: "failed",
+                    retry: event.retry,
+                    failure: event.failure,
+                    updatedAt: now,
+                  },
+                  {
+                    timedRetries,
+                    model,
+                    modelCooldown: event.modelCooldown
+                      ? { ...event.modelCooldown, model }
+                      : undefined,
+                  },
+                );
+              }
+            }
+          });
+
+        // 1. Short 5s transient retry WITH scoped usage_limit metadata that recovers must not poison future launches.
+        const shortHarness = yield* makeClaudeHarness();
+        yield* shortHarness.startTurn("Short transient 429.");
+        yield* shortHarness.claude.emitAll([
+          F.rateLimit({
+            status: "rejected",
+            rateLimitType: "seven_day_overage_included",
+            resetsAt: resetsAtEpochSec,
+            overageStatus: "rejected",
+          }),
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 5,
+            retryDelayMs: 5_000,
+            errorStatus: 429,
+            error: "rate_limit",
+            usageLimit: {
+              rate_limit_type: "seven_day_overage_included",
+              resets_at: resetsAtEpochSec,
+            },
+          }),
+          F.streamDelta({ type: "message_start", message: { id: "recovered-scoped" } }),
+          F.assistantText("Recovered cleanly."),
+          F.result({ result: "Recovered cleanly." }),
+        ]);
+        assert.equal((yield* shortHarness.awaitTerminal(1)).status, "completed");
+        yield* feedEventsToLaunches(shortHarness.harness.events(), "claude-fable-5-2");
+        yield* TestClock.adjust("5 seconds");
+        const afterRecovery = yield* launches
+          .acquire(instanceId, parent, RunAttemptId.make("after-recovery"), slot, "claude-opus-5-5")
+          .pipe(Effect.scoped);
+        assert.equal(afterRecovery.decision._tag, "granted");
+
+        // 2. Multi-hour 6h Fable-only countdown must reject Fable and still grant Opus immediately (no 6h pressure).
+        const fableHarness = yield* makeClaudeHarness();
+        yield* fableHarness.startTurn("Fable 6h countdown.");
+        yield* fableHarness.claude.emitAll([
+          F.rateLimit({
+            status: "rejected",
+            rateLimitType: "seven_day_overage_included",
+            resetsAt: resetsAtEpochSec,
+            overageStatus: "rejected",
+          }),
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 15,
+            retryDelayMs: 21_600_000,
+            errorStatus: 429,
+            error: "rate_limit",
+            usageLimit: {
+              rate_limit_type: "seven_day_overage_included",
+              resets_at: resetsAtEpochSec,
+            },
+          }),
+        ]);
+        assert.equal((yield* fableHarness.awaitTerminal(1)).status, "failed");
+        yield* feedEventsToLaunches(fableHarness.harness.events(), "claude-fable-5-2");
+
+        const blockedFable = yield* launches
+          .acquire(instanceId, parent, RunAttemptId.make("fable-next"), slot, "claude-fable-5-2")
+          .pipe(Effect.scoped);
+        assert.deepEqual(blockedFable.decision, {
+          _tag: "quota_exhausted",
+          scope: "model",
+          resetAt: resetsAtIso,
+          model: "claude-fable-5-2",
+          windowLabel: undefined,
+        });
+
+        // Opus is NOT blocked by Fable's model cooldown and NOT parked for 6 hours of pressure.
+        const opusFiber = yield* launches
+          .acquire(instanceId, parent, RunAttemptId.make("opus-next"), slot, "claude-opus-5-5")
+          .pipe(
+            Effect.map((admission) => admission.decision),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(yield* Fiber.join(opusFiber), { _tag: "granted" });
+
+        // 3. Undated 6h api_retry must also fail without leaving 6 hours of scheduler pressure.
+        const undatedHarness = yield* makeClaudeHarness();
+        yield* undatedHarness.startTurn("Undated 6h retry.");
+        yield* undatedHarness.claude.emit(
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 15,
+            retryDelayMs: 21_600_000,
+            errorStatus: 429,
+            error: "rate_limit",
+          }),
+        );
+        assert.equal((yield* undatedHarness.awaitTerminal(1)).status, "failed");
+        yield* feedEventsToLaunches(undatedHarness.harness.events(), "claude-sonnet-5-5");
+
+        const opusAfterUndated = yield* launches
+          .acquire(
+            instanceId,
+            parent,
+            RunAttemptId.make("opus-after-undated"),
+            slot,
+            "claude-opus-5-5",
+          )
+          .pipe(
+            Effect.map((admission) => admission.decision),
+            Effect.scoped,
+            Effect.forkScoped,
+          );
+        yield* TestClock.adjust("2 seconds");
+        assert.deepEqual(yield* Fiber.join(opusAfterUndated), { _tag: "granted" });
+      }).pipe(
+        Effect.provide(
+          Layer.merge(
+            layerAdapterTest,
+            DelegateLaunches.layer.pipe(
+              Layer.provide(
+                Layer.merge(
+                  ProviderInstanceRegistry.layerEmpty,
+                  ServerSettings.layerTest({ autoResumeLimitedThreads: false }),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+  );
+
+  it.effect("does not reset the retry budget timer on same-attempt countdown heartbeats", () =>
+    Effect.gen(function* () {
+      const closeRequested = yield* Deferred.make<void>();
+      const h = yield* makeClaudeHarness({
+        query: {
+          closeEndsStream: true,
+          onClose: () => Deferred.succeed(closeRequested, undefined).pipe(Effect.asVoid),
+        },
+      });
+      yield* h.startTurn("Summarize the repo.");
+      for (let tick = 0; tick < 20; tick++) {
+        yield* h.claude.emitAndWait(
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 15,
+            retryDelayMs: Math.max(1_000, 30_000 - tick * 1_000),
+            errorStatus: 503,
+            error: "server_error",
+          }),
+        );
+        yield* TestClock.adjust("30 seconds");
+      }
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "failed");
+      if (terminal.status !== "failed") return;
+      assert.equal(terminal.failure.code, "api_error_503");
+      assert.equal(terminal.retry?.attempt, 1);
+      assert.isTrue(yield* Deferred.isDone(closeRequested));
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("allows a short transient 429 api_retry to recover when streaming resumes", () =>
+    Effect.gen(function* () {
+      const h = yield* makeClaudeHarness();
+      yield* h.startTurn("Check status.");
+      yield* h.claude.emitAndWait(
+        F.apiRetry({
+          attempt: 1,
+          maxRetries: 5,
+          retryDelayMs: 5_000,
+          errorStatus: 429,
+          error: "rate_limit",
+        }),
+      );
+      yield* TestClock.adjust("5 seconds");
+      assert.isEmpty(h.harness.terminals());
+      yield* h.claude.emitAll([
+        F.streamDelta({ type: "message_start", message: { id: "transient-429-ok" } }),
+        F.assistantText("Recovered after transient 429."),
+        F.result({ result: "Recovered after transient 429." }),
+      ]);
+      const terminal = yield* h.awaitTerminal(1);
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "does not let a recovered short api_retry with usage_limit misclassify a later unrelated error",
+    () =>
+      Effect.gen(function* () {
+        const resetsAtEpochSec = 1_798_336_800;
+        const h = yield* makeClaudeHarness();
+        yield* h.startTurn("Continue.");
+        yield* h.claude.emitAll([
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 5,
+            retryDelayMs: 5_000,
+            errorStatus: 429,
+            error: "rate_limit",
+            usageLimit: { rate_limit_type: "seven_day", resets_at: resetsAtEpochSec },
+          }),
+          F.streamDelta({ type: "message_start", message: { id: "recovered-before-ctx-limit" } }),
+          F.assistantText("Working after transient retry."),
+          F.assistantError("invalid_request", { text: "Prompt is too long" }),
+          F.result({
+            result: "Prompt is too long",
+            isError: true,
+            numTurns: 5,
+            terminalReason: "blocking_limit",
+          }),
+        ]);
+        const terminal = yield* h.awaitTerminal(1);
+        assert.equal(terminal.status, "failed");
+        if (terminal.status !== "failed") return;
+        assert.equal(terminal.failure.class, "provider_error");
+        assert.equal(terminal.failure.code, "blocking_limit");
+        assert.isUndefined(terminal.failure.resetAt);
+      }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect(
+    "preserves model scope and resetAt across partial rate_limit_event + api_retry usage_limit combinations",
+    () =>
+      Effect.gen(function* () {
+        const resetsAtEpochSec = 1_798_336_800;
+        const resetsAtIso = DateTime.formatIso(DateTime.makeUnsafe(resetsAtEpochSec * 1000));
+
+        // 1. Scoped rate_limit_event followed by reset-only api_retry stays model-scoped (no synthetic accountResetAt).
+        const h1 = yield* makeClaudeHarness();
+        yield* h1.startTurn("Partial reset-only retry.");
+        yield* h1.claude.emitAll([
+          F.rateLimit({
+            status: "rejected",
+            rateLimitType: "seven_day_overage_included",
+            resetsAt: resetsAtEpochSec,
+            overageStatus: "rejected",
+          }),
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 15,
+            retryDelayMs: 21_600_000,
+            errorStatus: 429,
+            error: "rate_limit",
+            usageLimit: { resets_at: resetsAtEpochSec },
+          }),
+        ]);
+        const t1 = yield* h1.awaitTerminal(1);
+        assert.equal(t1.status, "failed");
+        if (t1.status !== "failed") return;
+        assert.equal(t1.failure.resetAt, resetsAtIso);
+        assert.deepEqual(t1.modelCooldown, {
+          resetAt: resetsAtIso,
+          windowId: undefined,
+          accountResetAt: undefined,
+        });
+
+        // 2. Undated untyped rate_limit_event followed by dated scoped api_retry preserves resetAt and model scope.
+        const h2 = yield* makeClaudeHarness();
+        yield* h2.startTurn("Dated scoped retry after undated rejection.");
+        yield* h2.claude.emitAll([
+          F.rateLimit({ status: "rejected", overageStatus: "rejected" }),
+          F.apiRetry({
+            attempt: 1,
+            maxRetries: 15,
+            retryDelayMs: 21_600_000,
+            errorStatus: 429,
+            error: "rate_limit",
+            usageLimit: {
+              rate_limit_type: "seven_day_overage_included",
+              resets_at: resetsAtEpochSec,
+            },
+          }),
+        ]);
+        const t2 = yield* h2.awaitTerminal(1);
+        assert.equal(t2.status, "failed");
+        if (t2.status !== "failed") return;
+        assert.equal(t2.failure.resetAt, resetsAtIso);
+        assert.deepEqual(t2.modelCooldown, {
+          resetAt: resetsAtIso,
+          windowId: undefined,
+          accountResetAt: undefined,
+        });
+      }).pipe(Effect.provide(layerAdapterTest)),
   );
 
   it.effect.each([

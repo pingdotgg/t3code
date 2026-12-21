@@ -420,6 +420,10 @@ export const ClaudeSdkFrames = {
       readonly retryDelayMs?: number;
       readonly errorStatus?: number | null;
       readonly error?: string;
+      readonly usageLimit?: {
+        readonly rate_limit_type?: string;
+        readonly resets_at?: number;
+      };
       readonly uuid?: string;
       readonly sessionId?: string;
     } = {},
@@ -432,6 +436,7 @@ export const ClaudeSdkFrames = {
       retry_delay_ms: o.retryDelayMs ?? 600,
       error_status: o.errorStatus === undefined ? 503 : o.errorStatus,
       error: o.error ?? "server_error",
+      ...(o.usageLimit === undefined ? {} : { usage_limit: o.usageLimit }),
       uuid: o.uuid ?? nextFrameUuid(),
       session_id: o.sessionId ?? DEFAULT_SESSION_ID,
     }),

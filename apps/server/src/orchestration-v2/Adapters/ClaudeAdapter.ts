@@ -5665,21 +5665,126 @@ function providerFailureFromResult(
   });
 }
 
-function providerFailureFromApiRetry(message: SDKAPIRetryMessage): OrchestrationV2ProviderFailure {
+const USAGE_LIMIT_API_RETRY_IMMEDIATE_FAIL_MS = 60_000;
+
+interface ClaudeModelCooldown {
+  readonly resetAt: string | null;
+  readonly windowId?: string | undefined;
+  readonly accountResetAt?: string | null | undefined;
+}
+
+interface ClaudeApiRetryUsageLimit {
+  readonly rateLimitType?: string | undefined;
+  readonly resetsAt?: number | undefined;
+}
+
+function readApiRetryUsageLimit(message: SDKAPIRetryMessage): ClaudeApiRetryUsageLimit | undefined {
+  const raw = (message as unknown as Record<string, unknown>).usage_limit;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const record = raw as Record<string, unknown>;
+  const rateLimitTypeRaw = record.rate_limit_type ?? record.rateLimitType;
+  const resetsAtRaw = record.resets_at ?? record.resetsAt;
+  const rateLimitType =
+    typeof rateLimitTypeRaw === "string" && rateLimitTypeRaw.trim().length > 0
+      ? rateLimitTypeRaw.trim()
+      : undefined;
+  const resetsAt =
+    typeof resetsAtRaw === "number" && Number.isFinite(resetsAtRaw) ? resetsAtRaw : undefined;
+  if (rateLimitType === undefined && resetsAt === undefined) return undefined;
+  return { rateLimitType, resetsAt };
+}
+
+function mergeRetryUsageLimit(
+  recordedLimits: ReadonlyMap<string, string | null>,
+  retryUsageLimit: ClaudeApiRetryUsageLimit | undefined,
+): ReadonlyArray<readonly [string, string | null]> {
+  const merged = new Map(recordedLimits);
+  if (retryUsageLimit === undefined) return Array.from(merged);
+  const parsedResetAt = claudeUsageLimitResetAt(retryUsageLimit.resetsAt);
+  if (retryUsageLimit.rateLimitType !== undefined) {
+    // A dated scoped retry supersedes an undated untyped placeholder on the same retry.
+    if (parsedResetAt !== null && merged.get("unknown") === null) {
+      merged.delete("unknown");
+    }
+    if (parsedResetAt !== null || !merged.has(retryUsageLimit.rateLimitType)) {
+      merged.set(retryUsageLimit.rateLimitType, parsedResetAt);
+    }
+    return Array.from(merged);
+  }
+  if (parsedResetAt !== null) {
+    // Reset-only retry metadata refines existing recorded evidence rather than inventing a
+    // synthetic account-wide `"unknown"` window alongside a scoped model rejection.
+    if (merged.size === 0) {
+      merged.set("unknown", parsedResetAt);
+    } else {
+      for (const [type, existingReset] of merged) {
+        if (existingReset === null) merged.set(type, parsedResetAt);
+      }
+    }
+  }
+  return Array.from(merged);
+}
+
+function summarizeClaudeUsageLimits(limits: ReadonlyArray<readonly [string, string | null]>): {
+  readonly resetAt: string | null;
+  readonly modelCooldown: ClaudeModelCooldown | undefined;
+} {
+  // Keep the turn's latest reset for resumption, but don't park other
+  // models behind a gateway or model-specific weekly cooldown.
+  let modelResetAt: string | null = null;
+  let windowId: string | undefined;
+  let accountResetAt: string | null | undefined;
+  for (const [type, time] of limits) {
+    if (type === "model" || type.startsWith("seven_day_")) {
+      if (time && (!modelResetAt || time > modelResetAt)) {
+        modelResetAt = time;
+        windowId = type === "seven_day_opus" || type === "seven_day_sonnet" ? type : undefined;
+      }
+    } else if (!accountResetAt || (time && time > accountResetAt)) {
+      accountResetAt = time;
+    }
+  }
+  const resetAt = limits.some(([, time]) => time === null)
+    ? null
+    : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
+      ? modelResetAt
+      : (accountResetAt ?? null);
+  const modelCooldown =
+    modelResetAt || (accountResetAt && !resetAt)
+      ? { resetAt: modelResetAt, windowId, accountResetAt }
+      : undefined;
+  return { resetAt, modelCooldown };
+}
+
+function providerFailureFromApiRetry(
+  message: SDKAPIRetryMessage,
+  options?: {
+    readonly resetAt?: string | null | undefined;
+    readonly usageLimit?: boolean | undefined;
+  },
+): OrchestrationV2ProviderFailure {
   const errorName = message.error.replaceAll("_", " ");
+  const resetAt = options?.resetAt ?? null;
+  const isUsageLimit = options?.usageLimit === true || message.error_status === 429;
+  const messageText =
+    options?.usageLimit === true
+      ? resetAt !== null
+        ? `Claude usage limit reached. Resets at ${resetAt}.`
+        : "Claude usage limit reached. Send the message again once the limit resets."
+      : `Claude API ${errorName}.`;
   return makeProviderFailure({
-    message: `Claude API ${errorName}.`,
+    message: messageText,
     code:
       message.error_status === null
         ? message.error
         : `api_error_${Math.trunc(message.error_status)}`,
-    class:
-      message.error_status === 429
-        ? "usage_limit"
-        : message.error_status === null
-          ? "transport_error"
-          : "provider_error",
+    class: isUsageLimit
+      ? "usage_limit"
+      : message.error_status === null
+        ? "transport_error"
+        : "provider_error",
     retryable: true,
+    resetAt,
   });
 }
 
@@ -5822,6 +5927,8 @@ function formatClaudeUsageLimitWait(waitMs: number): string {
 
 interface ActiveClaudeTurnContext {
   retryBudgetFailure?: OrchestrationV2ProviderFailure;
+  retryBudgetModelCooldown?: ClaudeModelCooldown | undefined;
+  retryBudgetTriggered?: boolean;
   // Set when the prompt starts or a request goes out; cleared by the turn's next frame.
   unansweredRequestSince?: DateTime.Utc | undefined;
   // Interrupted once the silence clears, so the session scope stops holding this context.
@@ -5972,9 +6079,11 @@ interface ActiveClaudeTurnContext {
 interface ActiveClaudeProviderRetry {
   readonly retry: OrchestrationV2ProviderRetry;
   readonly failure: OrchestrationV2ProviderFailure;
+  readonly terminalFailure: OrchestrationV2ProviderFailure;
+  readonly modelCooldown?: ClaudeModelCooldown | undefined;
   readonly startedAt: DateTime.Utc;
   readonly lastAttemptAt: DateTime.Utc;
-  readonly expiryWatch: Fiber.Fiber<unknown>;
+  readonly expiryWatch: Fiber.Fiber<unknown> | undefined;
   readonly itemOrdinal: number;
 }
 
@@ -7795,7 +7904,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (providerRetry === undefined) {
             return;
           }
-          yield* Fiber.interrupt(providerRetry.expiryWatch);
+          if (providerRetry.expiryWatch !== undefined) {
+            yield* Fiber.interrupt(providerRetry.expiryWatch);
+          }
           yield* emitProviderEvent({
             type: "turn_item.updated",
             driver: CLAUDE_PROVIDER,
@@ -7825,11 +7936,15 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               return (yield* Ref.get(activeTurn)) === context ? retry : undefined;
             });
             const retry = yield* currentRetry;
-            if (retry?.lastAttemptAt !== attemptAt) return;
+            if (retry?.lastAttemptAt !== attemptAt || context.retryBudgetTriggered) return;
+            context.retryBudgetTriggered = true;
+            if (retry.modelCooldown !== undefined) {
+              context.retryBudgetModelCooldown = retry.modelCooldown;
+            }
             // Once the stop is sent, a later attempt in the same window must not skip forced settlement.
             yield* failStalledTurn(
               context,
-              { ...retry.failure, retryable: false },
+              { ...retry.terminalFailure, retryable: false },
               Effect.map(currentRetry, (current) => current?.startedAt === retry.startedAt),
             );
           },
@@ -11307,9 +11422,18 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
         }) {
           // A turn stopped by the retry budget settles as failed with the retry's error.
           const retryBudgetFailure = requested.context.retryBudgetFailure;
+          const retryBudgetModelCooldown = requested.context.retryBudgetModelCooldown;
           const input =
-            requested.status === "interrupted" && retryBudgetFailure !== undefined
-              ? { ...requested, status: "failed" as const, failure: retryBudgetFailure }
+            (requested.status === "interrupted" || requested.status === "cancelled") &&
+            retryBudgetFailure !== undefined
+              ? {
+                  ...requested,
+                  status: "failed" as const,
+                  failure: retryBudgetFailure,
+                  ...(retryBudgetModelCooldown === undefined
+                    ? {}
+                    : { modelCooldown: requested.modelCooldown ?? retryBudgetModelCooldown }),
+                }
               : requested;
           input.context.steersClosed = true;
           if ((yield* Ref.get(activeTurn))?.providerTurnId === input.context.providerTurnId) {
@@ -11456,7 +11580,9 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             updated.delete(input.context.providerTurnId);
             return [retry, updated] as const;
           });
-          if (providerRetry !== undefined) yield* Fiber.interrupt(providerRetry.expiryWatch);
+          if (providerRetry?.expiryWatch !== undefined) {
+            yield* Fiber.interrupt(providerRetry.expiryWatch);
+          }
           if (providerRetry !== undefined && input.status !== "failed") {
             yield* emitProviderEvent({
               type: "turn_item.updated",
@@ -13552,28 +13678,71 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           if (message.type === "system" && message.subtype === "api_retry") {
             const updatedAt = yield* DateTime.now;
             const previous = (yield* Ref.get(providerRetries)).get(context.providerTurnId);
+            const retryDelayMs = Math.max(0, Math.trunc(message.retry_delay_ms));
             const retry: OrchestrationV2ProviderRetry = {
               attempt: Math.max(1, Math.trunc(message.attempt)),
               maxAttempts: Math.max(1, Math.trunc(message.max_retries)),
-              retryDelayMs: Math.max(0, Math.trunc(message.retry_delay_ms)),
+              retryDelayMs,
             };
-            const failure = providerFailureFromApiRetry(message);
+            const retryUsageLimit = readApiRetryUsageLimit(message);
+            const isUsageLimitRetry =
+              message.error_status === 429 &&
+              (retryUsageLimit !== undefined || context.rejectedRateLimitTypes.size > 0);
+            // Keep retry-only usage_limit evidence scoped to this active retry (never mutating
+            // turn-lifetime rejectedRateLimitTypes / rateLimitResetTimes) so a recovered short
+            // retry cannot misclassify a later unrelated error on the same turn.
+            const limitSummary = isUsageLimitRetry
+              ? summarizeClaudeUsageLimits(
+                  mergeRetryUsageLimit(context.rateLimitResetTimes, retryUsageLimit),
+                )
+              : undefined;
+            // Provisional running retry items omit resetAt so DelegateLaunches treats them
+            // strictly as transient pacing until an authoritative failed terminal carries modelCooldown.
+            const runningFailure = providerFailureFromApiRetry(message, {
+              usageLimit: isUsageLimitRetry,
+              resetAt: null,
+            });
+            const terminalFailure = providerFailureFromApiRetry(message, {
+              usageLimit: isUsageLimitRetry,
+              resetAt: limitSummary?.resetAt,
+            });
             const itemOrdinal =
               previous?.itemOrdinal ??
               (yield* resolveItemOrdinal(context, `terminal-failure:${context.providerTurnId}`));
-            // Only the wait is interruptible: a fired failure runs on its own fiber.
-            const expiryWatch = yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
-              Effect.andThen(
-                failExpiredProviderRetry(context, updatedAt).pipe(Effect.forkIn(sessionScope)),
-              ),
-              Effect.forkIn(sessionScope),
-            );
-            if (previous !== undefined) yield* Fiber.interrupt(previous.expiryWatch);
+            const exceedsRetryBudget =
+              retryDelayMs > PROVIDER_RETRY_BUDGET_MS ||
+              (isUsageLimitRetry && retryDelayMs > USAGE_LIMIT_API_RETRY_IMMEDIATE_FAIL_MS);
+            const sameAttempt = previous !== undefined && previous.retry.attempt === retry.attempt;
+            let expiryWatch: Fiber.Fiber<unknown> | undefined;
+            let lastAttemptAt = updatedAt;
+            if (exceedsRetryBudget) {
+              if (previous?.expiryWatch !== undefined) {
+                yield* Fiber.interrupt(previous.expiryWatch);
+              }
+              expiryWatch = undefined;
+            } else if (sameAttempt) {
+              // Countdown heartbeats for the same attempt must not reset the retry budget timer.
+              expiryWatch = previous.expiryWatch;
+              lastAttemptAt = previous.lastAttemptAt;
+            } else {
+              // Only the wait is interruptible: a fired failure runs on its own fiber.
+              expiryWatch = yield* Effect.sleep(PROVIDER_RETRY_BUDGET_MS).pipe(
+                Effect.andThen(
+                  failExpiredProviderRetry(context, updatedAt).pipe(Effect.forkIn(sessionScope)),
+                ),
+                Effect.forkIn(sessionScope),
+              );
+              if (previous?.expiryWatch !== undefined) {
+                yield* Fiber.interrupt(previous.expiryWatch);
+              }
+            }
             const state: ActiveClaudeProviderRetry = {
               retry,
-              failure,
+              failure: runningFailure,
+              terminalFailure,
+              modelCooldown: limitSummary?.modelCooldown,
               startedAt: previous?.startedAt ?? updatedAt,
-              lastAttemptAt: updatedAt,
+              lastAttemptAt,
               expiryWatch,
               itemOrdinal,
             };
@@ -13582,6 +13751,26 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               updated.set(context.providerTurnId, state);
               return updated;
             });
+            if (exceedsRetryBudget) {
+              // Do not advertise an already-abandoned long retry as a running retry item;
+              // emitting it would inject multi-hour pressure and unscoped reset evidence
+              // into DelegateLaunches before the scoped failed terminal arrives.
+              if (
+                !context.retryBudgetTriggered &&
+                !(yield* Ref.get(interruptedTurns)).has(context.providerTurnId)
+              ) {
+                context.retryBudgetTriggered = true;
+                if (limitSummary?.modelCooldown !== undefined) {
+                  context.retryBudgetModelCooldown = limitSummary.modelCooldown;
+                }
+                yield* failStalledTurn(
+                  context,
+                  { ...terminalFailure, retryable: false },
+                  Effect.map(Ref.get(activeTurn), (active) => active === context),
+                ).pipe(Effect.forkIn(sessionScope));
+              }
+              return;
+            }
             yield* emitProviderEvent({
               type: "turn_item.updated",
               driver: CLAUDE_PROVIDER,
@@ -13593,7 +13782,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 providerThreadId: context.input.providerThread.id,
                 providerTurnId: context.providerTurnId,
                 itemOrdinal,
-                failure,
+                failure: runningFailure,
                 retry,
                 status: "running",
                 startedAt: state.startedAt,
@@ -14463,25 +14652,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 );
               limits.push([scoped ? "model" : "unknown", resultResetAt]);
             }
-            // Keep the turn's latest reset for resumption, but don't park other
-            // models behind a gateway or model-specific weekly cooldown.
-            let modelResetAt: string | null = null;
-            let windowId: string | undefined;
-            let accountResetAt: string | null | undefined;
-            for (const [type, time] of limits) {
-              if (type === "model" || type.startsWith("seven_day_")) {
-                if (time && (!modelResetAt || time > modelResetAt)) {
-                  modelResetAt = time;
-                  windowId =
-                    type === "seven_day_opus" || type === "seven_day_sonnet" ? type : undefined;
-                }
-              } else if (!accountResetAt || (time && time > accountResetAt)) accountResetAt = time;
-            }
-            const resetAt = limits.some(([, time]) => time === null)
-              ? null
-              : modelResetAt && (!accountResetAt || modelResetAt > accountResetAt)
-                ? modelResetAt
-                : (accountResetAt ?? null);
+            const { resetAt, modelCooldown } = summarizeClaudeUsageLimits(limits);
             const terminalFailure =
               resultFailure?.class === "usage_limit"
                 ? { ...resultFailure, resetAt }
@@ -14529,9 +14700,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               completedAt,
               result: message,
               ...(terminalFailure === null ? {} : { failure: terminalFailure }),
-              ...((modelResetAt || (accountResetAt && !resetAt)) && {
-                modelCooldown: { resetAt: modelResetAt, windowId, accountResetAt },
-              }),
+              ...(modelCooldown === undefined ? {} : { modelCooldown }),
               ...(preInitFailure ? { promptDropped: true as const } : {}),
             });
           }
