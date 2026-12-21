@@ -308,11 +308,26 @@ describe("extractTerminalLinks", () => {
   it.each([
     ["  in sub f at t.raku line 1", "t.raku", "t.raku:1"],
     ["  in block <unit> at t.raku line 2", "t.raku", "t.raku:2"],
+    ["  in sub at at t.raku line 1", "t.raku", "t.raku:1"],
   ])("opens the script of the Raku stack frame %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + path.length },
     ]);
+  });
+
+  it.each([
+    ["  in block <unit> at my dir/t.raku line 2", "my dir/t.raku"],
+    ["  in sub f at /home/dev/my app/t.raku line 1", "/home/dev/my app/t.raku"],
+  ])("opens the spaced script of the Raku stack frame %j at its line", (line, path) => {
+    const start = line.indexOf(path);
+    const row = line.slice(-1);
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: `${path}:${row}`,
+      start,
+      end: start + path.length,
+    });
   });
 
   it.each([
@@ -326,12 +341,30 @@ describe("extractTerminalLinks", () => {
       "index.php",
       "index.php:12",
     ],
+    [
+      "PHP Warning:  Undefined variable $x in /Users/dev/My Sites/shop/index.php on line 12",
+      "/Users/dev/My Sites/shop/index.php",
+      "/Users/dev/My Sites/shop/index.php:12",
+    ],
+    [
+      "PHP Warning:  Undefined variable $x in C:\\xampp\\htdocs\\my site\\index.php on line 4",
+      "C:\\xampp\\htdocs\\my site\\index.php",
+      "C:\\xampp\\htdocs\\my site\\index.php:4",
+    ],
     ["Errors parsing bad.php", "bad.php", null],
-  ])("opens the file of the php -l error %j at its line", (line, path, text) => {
+  ])("opens the file of the PHP error %j at its line", (line, path, text) => {
     const start = line.indexOf(path);
     expect(extractTerminalLinks(line)).toEqual(
       text ? [{ kind: "path", text, start, end: start + path.length }] : [],
     );
+  });
+
+  it("keeps the terminal's spaced folder in a PHP error path that contains ` in /`", () => {
+    const line = "PHP Warning:  Undefined variable $x in /srv/log in /app/index.php on line 3";
+    const start = line.indexOf("/srv/");
+    expect(extractTerminalLinks(line, "/srv/log in /app")).toEqual([
+      { kind: "path", text: "/srv/log in /app/index.php:3", start, end: line.indexOf(" on line") },
+    ]);
   });
 
   it("leaves a php -l error cut off by the viewport unlinked", () => {
@@ -389,6 +422,7 @@ describe("extractTerminalLinks", () => {
     ["==12==    at 0x4018D5: g (w.c:2)", "w.c:2", 26],
     ["==12==    by 0x4018FA: main (w.c:3)", "w.c:3", 29],
     ["==12==    at 0x401136: Shape::area() const (shape.cpp:14)", "shape.cpp:14", 44],
+    ["==12==    at 0x4018FA: main (/Users/dev/My App/main.c:7)", "/Users/dev/My App/main.c:7", 29],
   ])("opens the source of a valgrind frame in %j at its line", (line, text, start) => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text, start, end: start + text.length },
@@ -901,6 +935,21 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line)).toEqual([
       { kind: "path", text: `${path}:3`, start: 0, end: path.length },
     ]);
+  });
+
+  it.each([
+    ["my dir/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.", "my dir/a.groovy"],
+    [
+      "/home/dev/my app/a.groovy: 3: Unexpected input: '(' @ line 3, column 8.",
+      "/home/dev/my app/a.groovy",
+    ],
+  ])("opens the spaced script of the groovyc error %j at its line", (line, path) => {
+    expect(extractTerminalLinks(line)[0]).toMatchObject({
+      kind: "path",
+      text: `${path}:3`,
+      start: 0,
+      end: path.length,
+    });
   });
 
   it("leaves a bare name before `: 3: ` without Groovy's own line unlinked", () => {

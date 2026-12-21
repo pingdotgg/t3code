@@ -398,8 +398,18 @@ function htmlTagMarkdown(
   return "";
 }
 
+const MAY_HOLD_HTML = /<(?:!--|\/?[a-z])/i;
+
+/** Whether `markdownWithHtml` has raw HTML to rewrite: a tag or comment outside code. */
+export function markdownHasHtml(markdown: string): boolean {
+  if (!MAY_HOLD_HTML.test(markdown)) return false;
+  const holdsHtml = (node: MarkdownNode): boolean =>
+    node.type === "html" || ("children" in node && node.children.some(holdsHtml));
+  return holdsHtml(parse(markdown));
+}
+
 export function markdownWithHtml(markdown: string): string {
-  if (!/<(?:!--|\/?[a-z])/i.test(markdown)) return markdown;
+  if (!MAY_HOLD_HTML.test(markdown)) return markdown;
   const [, source] = splitLeadingBom(markdown);
   const edits: Array<{ start: number; end: number; content: string }> = [];
   const visit = (node: MarkdownNode, inTableCell: boolean, inLink: boolean) => {
@@ -504,9 +514,38 @@ const INLINE_CODE_SPAN = /(?<!`)`+([^`]+)(?=`)/g;
 const INLINE_CODE_LINE_ENDING = /\r\n|[\r\n]/g;
 const INLINE_CODE_SOURCE_CONTINUATION = /(?:\r\n|[\r\n])(?:[ \t]*>[ \t]?)*/g;
 
+/**
+ * Whether inline code and prose may hold file paths to link. Each is one check of the whole text
+ * that decides for all of it, so text prepared in pieces passes every piece the document's.
+ */
+export interface FileLinkChecks {
+  readonly inlineCode: boolean;
+  readonly prose: boolean;
+}
+
+/** `markdown` is as `markdownForNativeParsing` returns it. */
+export function fileLinkChecks(markdown: string, fileLink: RegExp): FileLinkChecks {
+  let inlineCode = false;
+  for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
+    if (
+      isInlineCodeFileLink(code!.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim(), fileLink)
+    ) {
+      inlineCode = true;
+      break;
+    }
+  }
+  // The host's drive path capability is in which inline code pattern the caller chose.
+  const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
+  return { inlineCode, prose: absoluteFilePathMatches(markdown, drivePaths).length > 0 };
+}
+
 /** Links file paths, and writes bare URLs as `<url>` for md4c (see markdownNativeAutolinks). */
-export function markdownWithInlineFileLinks(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdown, fileLink, false, true);
+export function markdownWithInlineFileLinks(
+  markdown: string,
+  fileLink: RegExp,
+  documentChecks?: FileLinkChecks,
+): string {
+  return transformNativeMarkdown(markdown, fileLink, false, true, documentChecks);
 }
 
 function transformNativeMarkdown(
@@ -514,27 +553,18 @@ function transformNativeMarkdown(
   fileLink: RegExp | undefined,
   tableBreaks: boolean,
   autolinks: boolean,
+  documentChecks?: FileLinkChecks,
 ): string {
   // Wrapping URLs in the tree the other edits use saves a parse; only CJK text needs its own.
   const ownAutolinkParse = autolinks && needsOwnAutolinkParse(input);
   const markdown = ownAutolinkParse ? markdownWithNativeAutolinks(input) : input;
   const linkUrls = autolinks && !ownAutolinkParse && /https?:\/\//i.test(markdown);
   const breakTables = tableBreaks && mayHaveTableUnderText(markdown);
-  let linkFiles = false;
-  if (fileLink) {
-    for (const [, code] of markdown.matchAll(INLINE_CODE_SPAN)) {
-      if (
-        isInlineCodeFileLink(code!.replace(INLINE_CODE_SOURCE_CONTINUATION, " ").trim(), fileLink)
-      ) {
-        linkFiles = true;
-        break;
-      }
-    }
-  }
-  // The host's drive path capability is in which inline code pattern the caller chose.
+  const checks = fileLink ? fileLinkChecks(markdown, fileLink) : undefined;
+  const linkFiles =
+    checks !== undefined && (checks.inlineCode || documentChecks?.inlineCode === true);
+  const linkProseFiles = checks !== undefined && (checks.prose || documentChecks?.prose === true);
   const drivePaths = fileLink !== inlineCodeFileLinkRegexFor(false);
-  const linkProseFiles =
-    fileLink !== undefined && absoluteFilePathMatches(markdown, drivePaths).length > 0;
   if (!linkFiles && !linkProseFiles && !breakTables && !linkUrls) return markdown;
   // Without a tree an earlier pass already parsed, URL-only edits go through the shared rewriter,
   // which reparses only what a streaming reply added.
@@ -761,8 +791,18 @@ export function parseMarkdownDocument(markdown: string): Root {
   return parser.parse(normalizedMarkdown(markdown));
 }
 
-export function markdownForNativeRendering(markdown: string, fileLink: RegExp): string {
-  return transformNativeMarkdown(markdownForNativeParsing(markdown), fileLink, true, true);
+export function markdownForNativeRendering(
+  markdown: string,
+  fileLink: RegExp,
+  documentChecks?: FileLinkChecks,
+): string {
+  return transformNativeMarkdown(
+    markdownForNativeParsing(markdown),
+    fileLink,
+    true,
+    true,
+    documentChecks,
+  );
 }
 
 /** Native media slots only cover standalone images; nested file embeds must become links. */
