@@ -2531,7 +2531,8 @@ function renderFeedEntry(
   }
 
   if (entry.type === "viewed-images") {
-    const thumbnailWidth = Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2);
+    // contentWidth is 0 until the viewport is measured.
+    const thumbnailWidth = Math.max(0, Math.floor((props.contentWidth - VIEWED_IMAGE_GAP) / 2));
     const cells = entry.images.flatMap(({ path, pending }) => {
       const content = pending ? (
         // The running Read may not have written the file yet, so hold its frame unrequested.
