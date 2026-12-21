@@ -1,8 +1,10 @@
+import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ChildProcessSpawner } from "effect/process";
 import { describe, expect, it } from "@effect/vitest";
 import { ANTIGRAVITY_DEFAULT_MODEL, type ChatAttachment } from "@t3tools/contracts";
+import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -12,6 +14,7 @@ import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
 import * as EffectAcpErrors from "effect-acp/errors";
 import type * as EffectAcpSchema from "effect-acp/compat";
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import {
@@ -25,6 +28,7 @@ import {
   buildAntigravityPrompt,
   makeAntigravityAcpRuntime,
   readAntigravityProfileMcpNames,
+  waitForAntigravityProfileMcpServers,
 } from "./AntigravityAcpSupport.ts";
 
 const modelConfig = {
@@ -692,6 +696,57 @@ describe("readAntigravityProfileMcpNames", () => {
           ["t3-code", "other"],
         ]);
       }).pipe(Effect.scoped, Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+  );
+
+  it.live("keeps waiting while the language server answers 401 (agy 1.6.1 CSRF check)", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const profile = yield* fs.makeTempDirectoryScoped();
+      yield* fs.makeDirectory(path.join(profile, "config"), { recursive: true });
+      yield* fs.writeFileString(
+        path.join(profile, "config", "mcp_config.json"),
+        JSON.stringify({ mcpServers: { zword: { command: "zword" } } }),
+      );
+      let requests = 0;
+      const services = yield* Layer.build(
+        HttpRouter.serve(
+          HttpRouter.add(
+            "POST",
+            "/exa.language_server_pb.LanguageServerService/GetMcpServerStates",
+            Effect.sync(() => {
+              requests += 1;
+              return requests <= 3
+                ? HttpServerResponse.text(
+                    '{"code":"unauthenticated","message":"unauthenticated: missing CSRF token"}',
+                    { status: 401, contentType: "application/json" },
+                  )
+                : HttpServerResponse.text(
+                    JSON.stringify({
+                      states: [
+                        { spec: { serverName: "zword" }, status: "MCP_SERVER_STATUS_READY" },
+                      ],
+                    }),
+                    { contentType: "application/json" },
+                  );
+            }),
+          ),
+          { disableListenLog: true, disableLogger: true },
+        ).pipe(Layer.provideMerge(NodeHttpServer.layerTest)),
+      );
+      const address = Context.get(services, HttpServer.HttpServer).address;
+      if (address._tag === "UnixPathAddress") return yield* Effect.die("expected TCP address");
+      const port = address.port;
+      const logFile = path.join(profile, "acp-server-t3-test.log");
+      yield* fs.writeFileString(
+        logFile,
+        `I1221 05:50:46.444978      67 server.go:1841] Language server listening on random port at ${port} for HTTP\n`,
+      );
+
+      yield* waitForAntigravityProfileMcpServers(profile, logFile);
+
+      expect(requests).toBe(4);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("polls profile MCP early before settling to 250ms", () =>
