@@ -9126,13 +9126,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     ) {
       dispatchMode = { type: "queue_after_active" };
     }
-    // An agent's automatic send must not overtake its own earlier message still queued
-    // (e.g. behind /compact), or the agent receives them out of send order. A message it
-    // explicitly queued as a later turn is no such barrier until it has waited too long:
-    // then no agent's auto send steers, so steady steers cannot keep the active run alive.
+    // A thread's or agent's automatic send (Tandem's user-authored ones too) must not overtake
+    // its own earlier message still queued (e.g. behind /compact). A message it queued as a
+    // later turn is no such barrier until it has waited too long: then no such send steers,
+    // so steady steers cannot keep the active run alive.
     if (
       command.deliveryIntent === "auto" &&
-      command.createdBy === "agent" &&
+      (command.createdBy === "agent" || command.senderThreadId !== undefined) &&
       (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active")
     ) {
       const pendingRuns = projection.runs.filter(
@@ -9157,7 +9157,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           .pipe(mapDispatchError(command));
         if (
           [...queuedMessages.values()].some((message) => {
-            if (message.createdBy !== "agent") return false;
+            if (message.createdBy !== "agent" && message.senderThreadId === undefined) return false;
             if (command.linkedSender !== undefined) {
               return (
                 message.linkedSender?.environmentId === command.linkedSender.environmentId &&

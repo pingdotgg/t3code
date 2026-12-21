@@ -232,3 +232,9 @@ export const DesktopRememberResult = Schema.Struct({
   memory: Schema.String,
 });
 export type DesktopRememberResult = typeof DesktopRememberResult.Type;
+
+/**
+ * Ids of messages the Tandem pill writes. MCP tools mint their own ids, so only the pill makes
+ * these, and a run that carries one is acting on the user's words.
+ */
+export const TANDEM_MESSAGE_ID_PREFIX = "desktop-pill:";
