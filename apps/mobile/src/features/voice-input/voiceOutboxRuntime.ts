@@ -36,6 +36,7 @@ import {
   type VoiceServerClient,
 } from "./voiceOutbox";
 import { voiceOutboxFileStore } from "./voiceOutboxStore";
+import { publishFailedVoiceMarkers } from "./voiceMarkerFailures";
 import {
   collectVoiceMarkers,
   fillVoiceMarker,
@@ -370,13 +371,13 @@ export const usePendingVoice = (draftKey: string) =>
 /**
  * A message sent while dictations are still transcribing waits for all their words, in the order
  * spoken. One alone the service sends when it can carry all of it (`serviceMaySend`); several,
- * each on its own host, are held and sent by the phone.
+ * each on its own host, are held and sent by the phone. False when nothing was left to send.
  */
 export async function enqueueWithPendingVoice(
   draftKey: string,
   message: QueuedThreadMessage,
   options: { readonly serviceMaySend?: boolean } = {},
-): Promise<void> {
+): Promise<boolean> {
   // An earlier dictation landing in the draft meanwhile is read again with the draft.
   for (let attempt = 0; attempt < 3; attempt += 1) {
     const typed = attempt === 0 ? message.text : getComposerDraftSnapshot(draftKey).text.trim();
@@ -386,9 +387,19 @@ export async function enqueueWithPendingVoice(
     }
     const voiceId = pending.at(-1)!;
     const held = { ...message, awaitingVoiceId: voiceId };
-    if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held, pending.slice(0, -1))) return;
+    if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held, pending.slice(0, -1))) {
+      return true;
+    }
   }
-  return enqueueThreadOutboxMessage({ ...message, text: draftTextToSend(draftKey) });
+  return enqueueDraftText(draftKey, message);
+}
+
+/** The draft as it goes out now, unless nothing is left of it. */
+async function enqueueDraftText(draftKey: string, message: QueuedThreadMessage): Promise<boolean> {
+  const text = draftTextToSend(draftKey);
+  if (!text && message.attachments.length === 0) return false;
+  await enqueueThreadOutboxMessage({ ...message, text });
+  return true;
 }
 
 /** The draft as it goes out now: markers of recordings that did not make it are taken out. */
@@ -399,14 +410,15 @@ async function enqueueWithOnePendingVoice(
   draftKey: string,
   message: QueuedThreadMessage,
   options: { readonly serviceMaySend?: boolean },
-): Promise<void> {
+): Promise<boolean> {
   const voiceId = voiceOutbox.pendingDraftItemIds(draftKey).at(-1) ?? null;
   if (voiceId === null) {
     // A message of only dictations whose words reached the draft after it was built.
     const built = removeVoiceMarkers(message.text).trim();
     const text = built || draftTextToSend(draftKey);
-    if (!text && message.attachments.length === 0) return;
-    return enqueueThreadOutboxMessage({ ...message, text });
+    if (!text && message.attachments.length === 0) return false;
+    await enqueueThreadOutboxMessage({ ...message, text });
+    return true;
   }
   const typed = removeVoiceMarkers(message.text, new Set([voiceId])).trim();
   if (
@@ -424,12 +436,12 @@ async function enqueueWithOnePendingVoice(
       steers: message.dispatchMode === "auto",
     }))
   ) {
-    return;
+    return true;
   }
   const held = { ...message, awaitingVoiceId: voiceId };
-  if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held)) return;
+  if (await holdVoiceThreadMessage(voiceId, draftKey, typed, held)) return true;
   // The transcript just landed in the draft, next to what the message was built from.
-  return enqueueThreadOutboxMessage({ ...message, text: draftTextToSend(draftKey) });
+  return enqueueDraftText(draftKey, message);
 }
 
 const endsWithMarkerOrHasNone = (text: string, id: string) =>
@@ -593,7 +605,15 @@ export function startVoiceOutbox(): void {
   if (started || !voiceUploadSupported) return;
   started = true;
   voiceOutbox.setForeground(AppState.currentState === "active");
-  voiceOutbox.subscribe(() => syncVoiceDelivery(false));
+  voiceOutbox.subscribe(() => {
+    syncVoiceDelivery(false);
+    publishFailedVoiceMarkers(
+      voiceOutbox
+        .getSnapshot()
+        .filter((item) => item.phase === "failed")
+        .map((item) => item.id),
+    );
+  });
   AppState.addEventListener("change", (state) => {
     voiceOutbox.setForeground(state === "active");
     if (state === "active") syncVoiceDelivery(true);

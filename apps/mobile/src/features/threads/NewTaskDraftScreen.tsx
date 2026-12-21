@@ -771,10 +771,8 @@ export function NewTaskDraftScreen(props: {
     // Persist locally before clearing or leaving the draft; server setup runs on the thread.
     flow.setSubmitting(true);
     const queued = await settlePromise(async () => {
-      if (!voice) {
-        await enqueueWithPendingVoice(draftKey, message);
-        return true;
-      }
+      // A draft of only a failed dictation's marker has nothing to start a chat with.
+      if (!voice) return enqueueWithPendingVoice(draftKey, message);
       if (await holdVoiceThreadMessage(voice.id, draftKey, draft.text.trim(), message)) return true;
       // A recording still in the outbox failed or heard nothing: it keeps its own way out.
       if (hasVoiceItem(voice.id)) return false;
@@ -782,8 +780,7 @@ export function NewTaskDraftScreen(props: {
       const { awaitingVoiceId: _, ...plain } = message;
       const text = getComposerDraftSnapshot(draftKey).text.trim();
       if (!text && plain.attachments.length === 0) return false;
-      await enqueueWithPendingVoice(draftKey, { ...plain, text });
-      return true;
+      return enqueueWithPendingVoice(draftKey, { ...plain, text });
     });
     flow.setSubmitting(false);
     if (AsyncResult.isFailure(queued)) {

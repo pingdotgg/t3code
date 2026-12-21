@@ -8,6 +8,7 @@ import { collectVoiceMarkers, VOICE_MARKER_ICON, type VoiceMarkerRange } from ".
 
 const MIC_ICON = require("../../../assets/icons/voice-marker-mic.png");
 const VOICE_CHIP_ACCENT = "#d0546e";
+const FAILED_VOICE_CHIP_ACCENT = "#7f8793";
 
 export type VoiceMarkerToken = VoiceMarkerRange & {
   readonly type: "voice";
@@ -50,14 +51,26 @@ export function voiceMarkerChip(
   theme: MobileThemeVariables,
   textColor: string,
   resolve: MessageResolver,
+  failedVoiceMarkers: string,
 ) {
+  const failed = failedVoiceMarkers.split("\n").includes(token.id);
   return {
     type: token.type,
     source: token.source,
     start: token.start,
     end: token.end,
-    accent: contextChipAccent(VOICE_CHIP_ACCENT, theme, textColor),
-    label: voiceMarkerChipLabel(token.label, resolve),
+    accent: contextChipAccent(
+      failed ? FAILED_VOICE_CHIP_ACCENT : VOICE_CHIP_ACCENT,
+      theme,
+      textColor,
+    ),
+    label: failed
+      ? resolve(
+          msg({
+            context: "composer chip of a dictation whose words could not be transcribed yet",
+          })`Not transcribed`,
+        )
+      : voiceMarkerChipLabel(token.label, resolve),
     detail: "",
     iconUri: markdownIconAssetUri(MIC_ICON) ?? null,
     tintsIcon: true,
