@@ -84,7 +84,13 @@ export function assignHeadingIds(root: ParentNode): ReadonlySet<Element> {
   const headings = Array.from(root.querySelectorAll(HEADING)).filter(
     (heading) => !heading.hasAttribute("id") && !heading.parentElement?.closest(HEADING),
   );
-  const taken = new Set(Array.from(root.querySelectorAll("[id]"), (element) => element.id));
+  // apps/web's sanitizer prefixes raw ids before headings are named, so `id="foo"` holds
+  // `user-content-foo` and a "Foo" heading numbers past it; `#foo` then reaches the raw anchor.
+  const taken = new Set(
+    Array.from(root.querySelectorAll("[id]"), (element) => element.id).flatMap((id) =>
+      id.startsWith(SANITIZED_FRAGMENT_PREFIX) ? [id] : [id, `${SANITIZED_FRAGMENT_PREFIX}${id}`],
+    ),
+  );
   const ids = headingIds(headings.map(headingSlugText), taken);
   const named = new Set<Element>();
   headings.forEach((heading, index) => {
