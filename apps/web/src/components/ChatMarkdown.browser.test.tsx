@@ -1984,6 +1984,21 @@ describe("ChatMarkdown copy of a details block", () => {
       "<summary>Rate 10⁶ of H₂O</summary>",
     );
   });
+
+  it("keeps the line break in its summary", async () => {
+    setup();
+    await using screen = await renderText(
+      "<details><summary>Build logs<br>12 files changed</summary>\n\nHidden body\n\n</details>",
+    );
+    const range = document.createRange();
+    range.selectNodeContents(screen.container);
+    window.getSelection()?.removeAllRanges();
+    window.getSelection()?.addRange(range);
+
+    expect(chatMarkdownClipboardPayload(window.getSelection()!)?.text).toContain(
+      "<summary>Build logs<br>12 files changed</summary>",
+    );
+  });
 });
 
 it("follows a link to a heading in a separate reply in the same pop-out", async () => {
