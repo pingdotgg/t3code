@@ -62,7 +62,7 @@ export const DesktopObserveResult = Schema.Struct({
   heldModifiers: Schema.optional(Schema.Array(Schema.String)),
   /** Monotonic uptime in seconds when this frame was captured. */
   monotonicSeconds: Schema.optional(Schema.Number),
-  /** Tandem memory, on the first look of each turn while it is turned on. */
+  /** Tandem memory, when this is the turn's first desktop call. */
   memory: Schema.optional(Schema.String),
   screenshot: Schema.Struct({
     mimeType: Schema.Literal("image/jpeg"),
@@ -97,6 +97,8 @@ export const DesktopActResult = Schema.Struct({
   results: Schema.Array(DesktopActLineResult),
   /** Why the batch ended early: the user stopped desktop control. */
   stopped: Schema.optional(Schema.String),
+  /** Tandem memory, when this is the turn's first desktop call. */
+  memory: Schema.optional(Schema.String),
 });
 export type DesktopActResult = typeof DesktopActResult.Type;
 

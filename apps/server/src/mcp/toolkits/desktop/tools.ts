@@ -57,7 +57,7 @@ const DesktopActTool = Tool.make("desktop_act", {
 
 const DesktopRememberTool = Tool.make("desktop_remember", {
   description:
-    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get from desktop_observe. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove entries that prove wrong; reuse a key over adding a near-duplicate. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
+    "Write, replace or remove one entry of Tandem memory, the note on this Mac that later threads get with their first desktop call. Write when something works after a failure (an app's real name for open, where its window lives, a faster shortcut); fix or remove entries that prove wrong; reuse a key over adding a near-duplicate. Apps, displays, shortcuts and techniques only: no people, message contents or credentials.",
   parameters: DesktopRememberInput,
   success: DesktopRememberResult,
   failure,
@@ -68,7 +68,7 @@ const DesktopRememberTool = Tool.make("desktop_remember", {
   .annotate(Tool.Destructive, false)
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, false)
-  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsOnly);
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.ownerThreadsWhileTandemMemoryOn);
 
 export const DesktopObserveToolkit = Toolkit.make(DesktopObserveTool);
 export const DesktopActToolkit = Toolkit.make(DesktopActTool, DesktopRememberTool);

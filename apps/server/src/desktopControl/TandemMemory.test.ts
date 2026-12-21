@@ -1,7 +1,16 @@
-import { TANDEM_MEMORY_DEFAULT } from "@t3tools/contracts";
+import { RunId, TANDEM_MEMORY_DEFAULT, ThreadId } from "@t3tools/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 
-import { memoryForPrompt, rememberIn, TANDEM_MEMORY_MAX_BYTES } from "./TandemMemory.ts";
+import { ServerSettingsService } from "../serverSettings.ts";
+import {
+  layer,
+  memoryForPrompt,
+  rememberIn,
+  TANDEM_MEMORY_MAX_BYTES,
+  TandemMemory,
+} from "./TandemMemory.ts";
 
 const written = (result: ReturnType<typeof rememberIn>) => {
   if (typeof result === "string") throw new Error(result);
@@ -28,6 +37,13 @@ describe("rememberIn", () => {
     expect(fixed.match(/- browser:/g)).toHaveLength(1);
     expect(fixed).toContain('- browser: The browser is "Brave Browser Beta"');
     expect(written(rememberIn(fixed, { key: "browser" }))).not.toContain("- browser:");
+  });
+
+  it("keeps coordinates and sizes", () => {
+    const fact = "TruHub's window usually sits at 120 80 1400 900 on display 1.";
+    expect(written(rememberIn("", { key: "truhub-window", about: "this-mac", fact }))).toContain(
+      fact,
+    );
   });
 
   it("keeps a fact on one line and refuses credentials and contact details", () => {
@@ -59,4 +75,36 @@ describe("memoryForPrompt", () => {
     expect(prompt.endsWith("y")).toBe(true);
     expect(memoryForPrompt("  \n ")).toBeUndefined();
   });
+});
+
+describe("TandemMemory", () => {
+  const thread = ThreadId.make("thread-1");
+  const memoryLayer = (enabled: boolean) =>
+    layer.pipe(Layer.provide(ServerSettingsService.layerTest({ tandemMemoryEnabled: enabled })));
+
+  it.effect("hands the note to a run's first desktop call and keeps what agents write", () =>
+    Effect.gen(function* () {
+      const memory = yield* TandemMemory;
+      const first = RunId.make("run-1");
+      expect(yield* memory.forTurn(thread, first)).toContain("## Techniques");
+      expect(yield* memory.forTurn(thread, first)).toBeUndefined();
+      yield* memory.remember({
+        key: "browser",
+        about: "this-mac",
+        fact: 'Open "Brave Browser Beta"; "Brave Browser" is stable Brave.',
+      });
+      expect(yield* memory.forTurn(thread, RunId.make("run-2"))).toContain(
+        '- browser: Open "Brave Browser Beta"',
+      );
+    }).pipe(Effect.provide(memoryLayer(true))),
+  );
+
+  it.effect("stays silent and refuses writes while off", () =>
+    Effect.gen(function* () {
+      const memory = yield* TandemMemory;
+      expect(yield* memory.forTurn(thread, RunId.make("run-1"))).toBeUndefined();
+      const refused = yield* memory.remember({ key: "x", fact: "y" }).pipe(Effect.flip);
+      expect(refused.message).toContain("turned off");
+    }).pipe(Effect.provide(memoryLayer(false))),
+  );
 });

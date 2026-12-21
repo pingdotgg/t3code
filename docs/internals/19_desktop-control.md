@@ -70,8 +70,8 @@ the owner turns on `tandemMemoryEnabled` (Settings > Labs > Tandem).
   owner's shortcuts) and `## Techniques` (what works in macOS and common apps). An entry is one
   line, `- key: fact`. Keys dedupe: writing a key replaces its line wherever it is, so the
   owner's own lines and ordering survive agent writes.
-- **Into the prompt.** The first `desktop_observe` of each run returns the note in a `memory`
-  field. It travels with the tool result, so every provider gets it, including threads the pill
+- **Into the prompt.** The first desktop call of each run (`desktop_observe` or `desktop_act`,
+  since `open "App"` needs no look first) returns the note in a `memory` field. It travels with the tool result, so every provider gets it, including threads the pill
   steers but did not start and ordinary threads that pick up the desktop. Once per run (not
   once per thread) survives compaction. The note is capped at 3,600 bytes, below Codex's
   4,000-byte entry limit; the tool refuses additions past the cap and asks the agent to merge

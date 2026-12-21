@@ -5,6 +5,7 @@ import { useRef } from "react";
 import { Textarea } from "../ui/textarea";
 import { ScopedSwitch } from "./ScopedSwitch";
 import { SettingResetButton, SettingsRow } from "./settingsLayout";
+import { useSettingsScope } from "./SettingsScopeContext";
 import { useSearchableSetting } from "./settingsSearch";
 import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
 
@@ -14,7 +15,10 @@ export function TandemMemorySettings() {
   const searchableSetting = useSearchableSetting();
   const settings = useScopedSettings();
   const updateSettings = useUpdateScopedSettings();
+  const { connectedEnvironments } = useSettingsScope();
   const edited = useRef(false);
+  // The note describes one Mac, so it is edited one machine at a time.
+  const oneMachine = connectedEnvironments.length === 1;
   return (
     <>
       <SettingsRow
@@ -31,7 +35,14 @@ export function TandemMemorySettings() {
           />
         }
       />
-      {settings.tandemMemoryEnabled ? (
+      {settings.tandemMemoryEnabled && !oneMachine ? (
+        <SettingsRow
+          serverScoped
+          title={gt`What Tandem remembers`}
+          description={gt`Each machine keeps its own note. Choose one machine above to read or edit it.`}
+        />
+      ) : null}
+      {settings.tandemMemoryEnabled && oneMachine ? (
         <SettingsRow
           serverScoped
           title={gt`What Tandem remembers`}
