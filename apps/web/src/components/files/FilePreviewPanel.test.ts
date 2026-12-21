@@ -634,6 +634,71 @@ describe("document preview contents", () => {
     expect(result.sheets[0]!.rows[0]).toEqual(["漢字(かんじ)の話", "東京"]);
   });
 
+  it("hides styled text and loads styles.xml in ODS cells", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+    const archive = new JSZip()
+      .file(
+        "styles.xml",
+        `<office:document-styles ${ns}><office:styles><style:style style:name="HiddenText" style:family="text"><style:text-properties text:display="none"/></style:style><style:style style:name="RaisedBase" style:family="text"><style:text-properties style:text-position="super 58%"/></style:style><style:style style:name="HiddenPara" style:family="paragraph"><style:text-properties text:display="none"/></style:style></office:styles></office:document-styles>`,
+      )
+      .file(
+        "content.xml",
+        `<office:document-content ${ns}><office:automatic-styles><style:style style:name="T_hide" style:family="text"><style:text-properties text:display="none"/></style:style><style:style style:name="T_show" style:family="text"><style:text-properties text:display="true"/></style:style><style:style style:name="T_inh_hide" style:family="text" style:parent-style-name="HiddenText"/><style:style style:name="T_inh_super" style:family="text" style:parent-style-name="RaisedBase"/><style:style style:name="P_inh_hide" style:family="paragraph" style:parent-style-name="HiddenPara"/></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Report"><table:table-row>` +
+          `<table:table-cell office:value-type="string"><text:p><text:span text:style-name="T_hide">INTERNAL<text:s text:c="2"/><text:tab/><text:line-break/></text:span>Public</text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="string"><text:p text:style-name="P_inh_hide">Secret <text:span text:style-name="T_show">Shown</text:span></text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="string"><text:p>10<text:span text:style-name="T_inh_super">6</text:span><text:span text:style-name="T_inh_hide">Draft</text:span></text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="string"><text:p>Visible</text:p><text:p text:style-name="P_inh_hide">Hidden line</text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="string"><text:p>A</text:p><text:p/><text:p><text:span text:style-name="T_hide">Drop</text:span></text:p><text:p>B</text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="float" office:value="42"><text:p text:style-name="P_inh_hide">42</text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="string" office:string-value="Secret"><text:p><text:span text:style-name="T_hide">Secret</text:span></text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="float" office:value="42"><text:p><text:span text:style-name="T_hide"><text:s text:c="0"/></text:span></text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="float" office:value="7"><text:p text:style-name="P_inh_hide"><office:annotation><text:p>Note</text:p></office:annotation></text:p></table:table-cell>` +
+          `<table:table-cell office:value-type="float" office:value="-5"><text:p><text:span text:style-name="T_hide">note </text:span>-5</text:p></table:table-cell>` +
+          `<table:table-cell table:number-columns-repeated="45"/>` +
+          `<table:table-cell office:value-type="string"><text:p><text:span text:style-name="T_hide">Offscreen secret</text:span></text:p></table:table-cell>` +
+          `</table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows[0]).toEqual([
+      "Public",
+      "Shown",
+      "10⁶",
+      "Visible",
+      "A\n\nB",
+      "",
+      "",
+      "42",
+      "7",
+      "-5",
+    ]);
+    expect(result.sheets[0]!.signedNumberColumns[0]).toEqual([9]);
+    expect(result.sheets[0]!.truncated).toBe(false);
+  });
+
+  it("ignores a malformed styles.xml in ODS and validates hidden space counts", async () => {
+    const ns =
+      'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"';
+    const archive = new JSZip()
+      .file("styles.xml", "<broken")
+      .file(
+        "content.xml",
+        `<office:document-content ${ns}><office:automatic-styles><style:style style:name="T_hide" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Fallback"><table:table-row><table:table-cell office:value-type="string"><text:p><text:span text:style-name="T_hide">Hidden</text:span>Visible</text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
+      );
+    const result = await openDocument(archive, "ods");
+    if (result.type !== "ods") throw new Error("Expected workbook");
+    expect(result.sheets[0]!.rows[0]).toEqual(["Visible"]);
+
+    archive.file(
+      "content.xml",
+      `<office:document-content ${ns}><office:automatic-styles><style:style style:name="T_hide" style:family="text"><style:text-properties text:display="none"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="Bad"><table:table-row><table:table-cell><text:p><text:span text:style-name="T_hide"><text:s text:c="-1"/></text:span></text:p></table:table-cell></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>`,
+    );
+    await expect(openDocument(archive, "ods")).rejects.toMatchObject({
+      code: "repeated-content-invalid",
+    });
+  });
+
   // LibreOffice writes every index as the templates it was built from, then the built index.
   const indexes = [
     "table-of-content",
