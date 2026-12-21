@@ -27,6 +27,7 @@ import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time
 import { PullRequestBody, PullRequestBodyToggle } from "./PullRequestBody.tsx";
 import { pullRequestTarget, type PullRequestParams } from "./pullRequestDiff.ts";
 import type { PullRequestPermissions } from "./pullRequestPermissions.ts";
+import { canViewPullRequestCommitDiff } from "./pullRequestPresentation.ts";
 import type { ActivityEvent } from "./pullRequestTimeline.ts";
 import { Avatar } from "./PullRequestUI.tsx";
 
@@ -425,33 +426,43 @@ export const TimelineDiscussionRow = memo(function TimelineDiscussionRow(props: 
 export const TimelineCommitRow = memo(function TimelineCommitRow(props: {
   readonly commit: PullRequestCommit;
   readonly params: PullRequestParams;
+  readonly canOpenDiff: boolean;
 }) {
   const theme = useTheme();
   const navigation = useNavigation<StackNavigationProp<DetailRoutes>>();
-  const { commit } = props;
+  const { commit, canOpenDiff } = props;
+  const content = (
+    <>
+      <Avatar actor={commit.authors?.[0] ?? null} size={22} />
+      <Text
+        fontSize={14}
+        color={theme.foreground}
+        numberOfLines={1}
+        iosRenderer="core-text"
+        layout={FLEX_1}
+      >
+        {commit.messageHeadline}
+      </Text>
+      <Text fontSize={11} color={theme.secondary}>
+        {commit.oid.slice(0, 7)}
+      </Text>
+      {canOpenDiff ? <Icon name="chevron.right" size={12} color={theme.iconMuted} /> : null}
+    </>
+  );
   return (
     <TimelineEvent icon="smallcircle.filled.circle">
-      <Pressable
-        onPress={() =>
-          navigation.push("PullRequestDiff", { ...props.params, commit: commit.oid, path: "" })
-        }
-        layout={COMMIT_ROW_LAYOUT}
-      >
-        <Avatar actor={commit.authors?.[0] ?? null} size={22} />
-        <Text
-          fontSize={14}
-          color={theme.foreground}
-          numberOfLines={1}
-          iosRenderer="core-text"
-          layout={FLEX_1}
+      {canOpenDiff ? (
+        <Pressable
+          onPress={() =>
+            navigation.push("PullRequestDiff", { ...props.params, commit: commit.oid, path: "" })
+          }
+          layout={COMMIT_ROW_LAYOUT}
         >
-          {commit.messageHeadline}
-        </Text>
-        <Text fontSize={11} color={theme.secondary}>
-          {commit.oid.slice(0, 7)}
-        </Text>
-        <Icon name="chevron.right" size={12} color={theme.iconMuted} />
-      </Pressable>
+          {content}
+        </Pressable>
+      ) : (
+        <View layout={COMMIT_ROW_LAYOUT}>{content}</View>
+      )}
     </TimelineEvent>
   );
 });
@@ -485,7 +496,13 @@ export function ActivityEventRow(props: {
         <TimelineDiscussionRow thread={event.thread} params={props.params} nowMs={props.nowMs} />
       );
     case "commit":
-      return <TimelineCommitRow commit={event.commit} params={props.params} />;
+      return (
+        <TimelineCommitRow
+          commit={event.commit}
+          params={props.params}
+          canOpenDiff={canViewPullRequestCommitDiff(props.pr)}
+        />
+      );
   }
 }
 

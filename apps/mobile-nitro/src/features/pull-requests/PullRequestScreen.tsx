@@ -129,6 +129,7 @@ import {
 } from "./PullRequestOverview.tsx";
 import { usePullRequestStack } from "./pullRequestStack.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
+import { canViewPullRequestCommitDiff } from "./pullRequestPresentation.ts";
 import { canPerformPullRequestAction } from "@t3tools/client-runtime/pull-request-actions";
 import { pullRequestActivityEvents } from "./pullRequestTimeline.ts";
 import {
@@ -512,7 +513,13 @@ function EventDiscussionRow(props: Rows["eventDiscussion"]) {
 function EventCommitRow(props: Rows["eventCommit"]) {
   const overview = useContext(OverviewContext);
   if (overview === null) return null;
-  return <TimelineCommitRow commit={props.commit} params={overview.params} />;
+  return (
+    <TimelineCommitRow
+      commit={props.commit}
+      params={overview.params}
+      canOpenDiff={canViewPullRequestCommitDiff(overview.pr)}
+    />
+  );
 }
 
 function FiltersRow(props: Rows["filters"]) {

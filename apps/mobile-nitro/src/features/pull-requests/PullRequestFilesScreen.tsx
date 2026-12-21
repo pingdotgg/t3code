@@ -172,6 +172,8 @@ export interface PullRequestFilesInspector {
   readonly params: PullRequestDiffParams;
   /** The diff's loaded pages, so a file the list shows is one the diff can scroll to. */
   readonly diff?: ReturnType<typeof usePullRequestDiff>;
+  /** Local viewed paths for a commit diff, where server-side PR viewed marks do not apply. */
+  readonly viewedPaths?: ReadonlySet<string>;
   readonly selectedPath?: string | null;
   readonly onSelectPath?: (path: string) => void;
   readonly hideTests?: boolean;
@@ -194,6 +196,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
   const commit = params.commit?.trim() || undefined;
   const ownDiff = usePullRequestDiff(params);
   const diff = inspector?.diff ?? ownDiff;
+  const viewedPaths = inspector?.viewedPaths;
   const viewed = usePullRequestFilesViewed(params, commit ? null : detail);
   const [ownHideTests, setOwnHideTests] = useState(false);
   const hideTests = inspector?.hideTests ?? ownHideTests;
@@ -257,13 +260,16 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
       ]);
       return;
     }
-    const viewedCount = parsed.files.filter((file) => viewed.isViewed(file.path)).length;
+    const isFileViewed = (path: string) =>
+      viewedPaths !== undefined ? viewedPaths.has(path) : viewed.isViewed(path);
+    const showsViewedCount = viewedPaths !== undefined || viewed.supported;
+    const viewedCount = parsed.files.filter((file) => isFileViewed(file.path)).length;
     const summary = [
       m(
         msg`${plural({ count: parsed.fileCount }, { one: part`${{ count: parsed.fileCount }} file`, other: part`${{ count: parsed.fileCount }} files` })}`,
       ),
       `+${parsed.additions} −${parsed.deletions}`,
-      viewed.supported
+      showsViewedCount
         ? m(
             msg`${plural({ count: viewedCount }, { one: part`${{ count: viewedCount }} viewed`, other: part`${{ count: viewedCount }} viewed` })}`,
           )
@@ -288,7 +294,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
         items.push({
           type: "file",
           key: file.id,
-          data: { file, viewed: viewed.isViewed(file.path), selected: file.path === selectedPath },
+          data: { file, viewed: isFileViewed(file.path), selected: file.path === selectedPath },
         });
       }
     });
@@ -308,6 +314,7 @@ export function PullRequestFilesScreen(props?: { readonly inspector?: PullReques
     selectedPath,
     rows,
     viewed,
+    viewedPaths,
     m,
   ]);
 

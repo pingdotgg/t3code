@@ -30,9 +30,11 @@ import {
 } from "./pullRequestList.ts";
 import type { PullRequestActionSubject } from "@t3tools/client-runtime/pull-request-actions";
 import {
+  canViewPullRequestCommitDiff,
   pullRequestCommitDiffSubtitle,
   pullRequestDiffTarget,
   pullRequestReviewSummary,
+  resolveCommitDiffFileCount,
   resolveMergeMethod,
 } from "./pullRequestPresentation.ts";
 
@@ -430,5 +432,86 @@ describe("pullRequestCommitDiffSubtitle", () => {
         mSource,
       ),
     ).toBe("deadbee");
+  });
+});
+
+describe("canViewPullRequestCommitDiff", () => {
+  const diffEnabled = {
+    diff: true,
+    comment: false,
+    actions: [],
+    mergeMethods: [],
+    search: false,
+    review: { inlineComment: false, reply: false, resolve: false, verdicts: [] },
+    reviewers: { request: false, listCandidates: false },
+  };
+
+  it("allows providers with single-commit diff support and gates unsupported providers", () => {
+    expect(canViewPullRequestCommitDiff(null)).toBe(false);
+    expect(
+      canViewPullRequestCommitDiff({
+        provider: SourceControlProviderKind.make("github"),
+        capabilities: diffEnabled,
+      }),
+    ).toBe(true);
+    expect(
+      canViewPullRequestCommitDiff({
+        provider: SourceControlProviderKind.make("github"),
+        capabilities: { ...diffEnabled, diff: false },
+      }),
+    ).toBe(false);
+    expect(
+      canViewPullRequestCommitDiff({
+        provider: SourceControlProviderKind.make("tanstack-source"),
+        capabilities: diffEnabled,
+      }),
+    ).toBe(false);
+    expect(
+      canViewPullRequestCommitDiff({
+        provider: SourceControlProviderKind.make("gitcafe"),
+        capabilities: diffEnabled,
+      }),
+    ).toBe(false);
+  });
+});
+
+describe("resolveCommitDiffFileCount", () => {
+  it("avoids reporting a partial first-page count as the filtered total while paginated", () => {
+    expect(
+      resolveCommitDiffFileCount({
+        reportedFileCount: 100,
+        visibleFileCount: 28,
+        hideTests: true,
+        hiddenTestCount: 2,
+        hasMorePages: true,
+      }),
+    ).toBeNull();
+    expect(
+      resolveCommitDiffFileCount({
+        reportedFileCount: 100,
+        visibleFileCount: 30,
+        hideTests: false,
+        hiddenTestCount: 0,
+        hasMorePages: true,
+      }),
+    ).toBe(100);
+    expect(
+      resolveCommitDiffFileCount({
+        reportedFileCount: 100,
+        visibleFileCount: 85,
+        hideTests: true,
+        hiddenTestCount: 15,
+        hasMorePages: false,
+      }),
+    ).toBe(85);
+    expect(
+      resolveCommitDiffFileCount({
+        reportedFileCount: 4,
+        visibleFileCount: 5,
+        hideTests: false,
+        hiddenTestCount: 0,
+        hasMorePages: false,
+      }),
+    ).toBe(5);
   });
 });

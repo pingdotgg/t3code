@@ -32,6 +32,7 @@ import { type ReviewDiffHandle, ReviewDiffView } from "../review/ReviewDiffView.
 import {
   pullRequestCommitDiffSubtitle,
   pullRequestTarget,
+  resolveCommitDiffFileCount,
   usePullRequestDiff,
   usePullRequestFilesViewed,
   withoutTestFiles,
@@ -260,6 +261,7 @@ export function PullRequestDiffScreen() {
                 inspector={{
                   params,
                   diff: { ...diff, refresh: reload },
+                  ...(commit ? { viewedPaths: commitViewed } : {}),
                   selectedPath:
                     data.files.find((file) => file.id === selectedFileId)?.path ??
                     target?.path ??
@@ -284,12 +286,13 @@ export function PullRequestDiffScreen() {
     loadedFileCount !== null && visibleFileCount !== null
       ? Math.max(0, loadedFileCount - visibleFileCount)
       : 0;
-  const commitFileCount =
-    hideTests && hiddenTestCount > 0
-      ? visibleFileCount
-      : commitMeta?.changedFiles !== undefined && visibleFileCount !== null
-        ? Math.max(commitMeta.changedFiles, visibleFileCount)
-        : (commitMeta?.changedFiles ?? visibleFileCount);
+  const commitFileCount = resolveCommitDiffFileCount({
+    reportedFileCount: commitMeta?.changedFiles,
+    visibleFileCount,
+    hideTests,
+    hiddenTestCount,
+    hasMorePages: diff.nextCursor !== null,
+  });
 
   const empty =
     data.rows.length === 0

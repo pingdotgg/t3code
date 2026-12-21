@@ -24,6 +24,7 @@ import {
   pullRequestCommitDiffSubtitle,
   pullRequestDiffTarget,
   pullRequestTarget,
+  resolveCommitDiffFileCount,
   type PullRequestDiffParams,
   type PullRequestParams,
 } from "./pullRequestPresentation.ts";
@@ -32,6 +33,7 @@ export {
   pullRequestCommitDiffSubtitle,
   pullRequestDiffTarget,
   pullRequestTarget,
+  resolveCommitDiffFileCount,
   type PullRequestDiffParams,
   type PullRequestParams,
 };

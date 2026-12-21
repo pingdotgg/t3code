@@ -44,6 +44,34 @@ export function pullRequestDiffTarget(
   return commit ? { ...target, input: { ...target.input, commit } } : target;
 }
 
+// Providers whose `getDiff` rejects `commit`.
+const COMMIT_DIFF_UNSUPPORTED_PROVIDERS = new Set<string>(["tanstack-source", "gitcafe"]);
+
+export function canViewPullRequestCommitDiff(
+  pr: Pick<PullRequestDetail, "provider" | "capabilities"> | null,
+): boolean {
+  if (pr === null) return false;
+  return pr.capabilities.diff && !COMMIT_DIFF_UNSUPPORTED_PROVIDERS.has(pr.provider);
+}
+
+export function resolveCommitDiffFileCount(input: {
+  readonly reportedFileCount: number | undefined;
+  readonly visibleFileCount: number | null;
+  readonly hideTests: boolean;
+  readonly hiddenTestCount: number;
+  readonly hasMorePages: boolean;
+}): number | null {
+  const hidingTests = input.hideTests && input.hiddenTestCount > 0;
+  if (input.hasMorePages) {
+    return hidingTests ? null : (input.reportedFileCount ?? null);
+  }
+  if (hidingTests) return input.visibleFileCount;
+  if (input.reportedFileCount !== undefined && input.visibleFileCount !== null) {
+    return Math.max(input.reportedFileCount, input.visibleFileCount);
+  }
+  return input.reportedFileCount ?? input.visibleFileCount;
+}
+
 export function pullRequestCommitDiffSubtitle(
   input: {
     readonly commit: string;
