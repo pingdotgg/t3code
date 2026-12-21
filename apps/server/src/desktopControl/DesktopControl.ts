@@ -10,6 +10,7 @@ import {
   MessageId,
   type OrchestrationV2RunStatus,
   type RunId,
+  TANDEM_MESSAGE_ID_PREFIX,
   type ThreadId,
 } from "@t3tools/contracts";
 import { INDEFINITE_SNOOZE_UNTIL } from "@t3tools/contracts/settings";
@@ -317,7 +318,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           projectId: shell.projectId,
           commandId: CommandId.make(`desktop-pill:${id}`),
           threadId,
-          messageId: MessageId.make(`desktop-pill:${id}`),
+          messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
           text: fromPill(text),
           attachments: [],
           mode: "auto",
@@ -362,7 +363,7 @@ const makeTurns = Effect.fn("Turns.make")(function* () {
           group: { id: "tandem", name: "Tandem" },
           workspaceStrategy: { type: "root" },
           initialMessage: {
-            messageId: MessageId.make(`desktop-pill:${id}`),
+            messageId: MessageId.make(`${TANDEM_MESSAGE_ID_PREFIX}${id}`),
             text: fromPill(text),
             attachments: [],
           },

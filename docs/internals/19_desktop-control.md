@@ -85,6 +85,12 @@ later keeps its notice in the file that holds it.
   the turn of the thread that last used the desktop, ending its batch with `stopped: "steer"` (not a
   stop, so the turn may go on), or starts a thread in the scratch project. The pill's status follows
   that thread's runs from `run.updated` events, which queue behind a running batch like any request.
+- **What the pill asks for reaches other threads as the user's.** A `t3_thread_send` from a run
+  that carries a pill message is stored as the user's, with its sender thread kept, and
+  `withMessageSenderNote` tells the target's model it is the user's own. The test is the pill's
+  message id, which no MCP tool can mint, not the Tandem group: any agent can join a group with
+  `t3_thread_group`. Every other agent send still reads "not the user". Clients show it as the
+  user's message; web keeps an Open thread link to the sender, mobile does not.
 - **Keys go to the app, not the pill.** While the user types in the pill it holds the keyboard, so
   the agent's typing is posted to the front app's process instead of the HID tap.
 - **The pill and the menu bar item need a real app.** The helper runs as an accessory app, since a
