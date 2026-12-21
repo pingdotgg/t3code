@@ -121,6 +121,7 @@ const WORD_STYLE_ELEMENTS = new Set([
   "rPr",
   "rStyle",
   "vanish",
+  "vertAlign",
 ]);
 const WORD_NUMBERING_ELEMENTS = new Set([
   "numbering",
@@ -2675,15 +2676,24 @@ function wordVanish(attrs: XmlNode["attrs"] | undefined): boolean | undefined {
 /** A character style can raise or lower a run, as LibreOffice's Superscript and Subscript do. */
 function applyWordStyleScripts(root: XmlNode, styles: XmlNode) {
   const scripts = new Map<string, "superscript" | "subscript">();
+  const entries = new Map<string, "superscript" | "subscript" | null | { to: string }>();
+  const attr = (n: XmlNode | undefined, k: string) => wordStyleChild(n, k)?.wordStyleAttrs?.val;
   for (const style of all(styles, "style")) {
-    const id = style.attrs.styleId;
-    const script = childNamed(childNamed(style, "rPr"), "vertAlign")?.attrs.val;
-    if (
-      id &&
-      style.attrs.type === "character" &&
-      (script === "superscript" || script === "subscript")
-    )
-      scripts.set(id, script);
+    const id = style.wordStyleAttrs?.styleId;
+    if (!id || style.wordStyleAttrs?.type !== "character") continue;
+    const align = attr(wordStyleChild(style, "rPr"), "vertAlign");
+    const to = align === "baseline" ? undefined : attr(style, "basedOn");
+    entries.set(id, align === "superscript" || align === "subscript" ? align : to ? { to } : null);
+  }
+  for (const [id] of entries) {
+    let cur = entries.get(id);
+    const seen = new Set<string>();
+    for (let key = id; cur && typeof cur === "object" && !seen.has(key);) {
+      seen.add(key);
+      cur = entries.get((key = cur.to));
+    }
+    for (const styleId of seen) entries.set(styleId, typeof cur === "string" ? cur : null);
+    if (typeof cur === "string") scripts.set(id, cur);
   }
   if (scripts.size) applyWordRunStyleScripts(root, scripts);
 }
@@ -2693,7 +2703,7 @@ function applyWordRunStyleScripts(
   scripts: ReadonlyMap<string, "superscript" | "subscript">,
 ) {
   const properties = node.name === "r" ? childNamed(node, "rPr") : undefined;
-  const styleId = childNamed(properties, "rStyle")?.attrs.val;
+  const styleId = node.name === "r" ? node.wordFonts?.style : undefined;
   const style = styleId ? scripts.get(styleId) : undefined;
   // A run with its own vertAlign was already read, and that value wins.
   const script = style && !childNamed(properties, "vertAlign") ? style : undefined;
@@ -2868,7 +2878,7 @@ function* paragraphs(node: XmlNode): Generator<TextPart, void> {
       const xhtmlHeading = /^h[1-6]$/.test(child.name);
       const level =
         child.name === "h"
-          ? Number(child.attrs["outline-level"]) || 1
+          ? Math.max(1, Number(child.attrs["outline-level"]) || 1)
           : xhtmlHeading
             ? Number(child.name[1])
             : (child.wordOutlineHeadingLevel ??
@@ -3627,9 +3637,10 @@ function* rtfParts(
     encodedLength = 0;
     yield decoder().decode(chunk);
   }
-  // Only \cell emits a column separator inside a table.
+  // Only \cell and \row split a table, so encoded tabs and line breaks in a cell become spaces.
   const textCharacter = (code: number) => {
-    const char = state.inTable && code === 9 ? " " : String.fromCharCode(code);
+    const char =
+      state.inTable && (code === 9 || code === 10 || code === 13) ? " " : String.fromCharCode(code);
     return state.script ? scriptNumber(char, state.script) : char;
   };
   function* emitByte(byte: number): Generator<string, void> {
@@ -4218,7 +4229,7 @@ async function* document(path: string, extension: string): AsyncGenerator<TextPa
           let nextColumn = 0;
           let columnsTruncated = false;
           for (const cell of children(row).filter((node) => node.name === "c")) {
-            const letters = cell.attrs.r?.match(/^[A-Z]+/)?.[0];
+            const letters = cell.attrs.r?.match(/^[A-Za-z]+/)?.[0]?.toUpperCase();
             const column = letters
               ? [...letters].reduce((n, char) => n * 26 + char.charCodeAt(0) - 64, 0) - 1
               : nextColumn;
