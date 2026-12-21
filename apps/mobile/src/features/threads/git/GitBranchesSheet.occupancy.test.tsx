@@ -33,7 +33,7 @@ vi.mock("../../../components/ui/ListChoiceRow", () => ({
   ),
 }));
 vi.mock("./gitSheetComponents", () => ({ SheetActionButton: () => null }));
-vi.mock("../../../state/entities", () => ({}));
+vi.mock("../../../state/entities", () => ({ useEnvironmentServerConfig: () => null }));
 vi.mock("../../../state/threads", () => ({}));
 vi.mock("../../../state/use-thread-selection", () => ({
   useThreadSelection: () => ({

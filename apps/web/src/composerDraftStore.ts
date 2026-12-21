@@ -3272,9 +3272,14 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   ? null
                   : existing.worktreePath
                 : (options.worktreePath ?? null);
+            // Local drafts mirror the checkout. Its branch is not a user-selected worktree base.
+            const startsWorktree =
+              options.envMode === "worktree" &&
+              nextWorktreePath === null &&
+              (existing.envMode === "local" || existing.worktreePath !== null);
             const nextBranch =
               options.branch === undefined
-                ? projectChanged
+                ? projectChanged || startsWorktree
                   ? null
                   : existing.branch
                 : (options.branch ?? null);

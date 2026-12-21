@@ -3,6 +3,7 @@ import { resolveCheckoutBranch } from "@t3tools/client-runtime/checkout-branch";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { trimAsciiWhitespace, type VcsRef } from "@t3tools/contracts";
 import { sanitizeFeatureBranchName } from "@t3tools/shared/git";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { Atom, AsyncResult } from "effect/reactivity";
 import { msg } from "gt-i18n";
 import { useEffect, useMemo, useState } from "react";
@@ -12,6 +13,7 @@ import { View } from "nitro-ui-renderer";
 import { useMessages } from "../../../i18n/messages.ts";
 import type { DetailRoutes } from "../../../routes.ts";
 import { appAtomRegistry } from "../../../state/registry.ts";
+import { serverEnvironment } from "../../../state/server.ts";
 import { vcsEnvironment } from "../../../state/vcs.ts";
 import { Button } from "../../../ui/Button.tsx";
 import { GroupedSection } from "../../../ui/Grouped.tsx";
@@ -99,7 +101,13 @@ export function GitBranchesScreen() {
   );
   const [newBranch, setNewBranch] = useState("");
   const [baseOverride, setBaseOverride] = useState<string | null>(null);
-  const defaultBaseBranch = currentBranch ?? target?.branch ?? "main";
+  const config = useAtomValue(serverEnvironment.configValueAtom(threadRef.environmentId));
+  const projectBase =
+    config && git.shell
+      ? resolveProjectSettings(config.settings, git.shell.projectId).settings
+          .defaultWorktreeBaseBranch
+      : null;
+  const defaultBaseBranch = projectBase ?? currentBranch ?? target?.branch ?? "main";
   const worktreeBaseBranch = baseOverride ?? defaultBaseBranch;
   const baseBranch = trimAsciiWhitespace(worktreeBaseBranch);
   const [worktreeBranch, setWorktreeBranch] = useState("");

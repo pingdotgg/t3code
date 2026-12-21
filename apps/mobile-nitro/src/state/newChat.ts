@@ -61,7 +61,7 @@ export type NewChatDraft = {
   readonly projectId: ProjectId | null;
   /** null follows the project's default (`defaultThreadEnvMode`). */
   readonly workspaceMode: "local" | "worktree" | null;
-  /** The new worktree's base branch; null takes the checkout's current branch. */
+  /** null follows the project's preferred worktree base or the repository default. */
   readonly baseBranch: string | null;
   /** null follows the project's `newWorktreesStartFromOrigin`. */
   readonly startFromOrigin: boolean | null;
@@ -147,6 +147,18 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
       if (!get(newChatReadyAtom(draftKey)) || get(creationStartedAtom(newChat))) return [];
       const attachments = get(draftAttachmentsAtom(draftKey));
       if (text.trim() === "" && attachments.length === 0) return [];
+      let branch = newChat.workspaceMode === "local" ? null : newChat.baseBranch;
+      if (newChat.workspaceMode !== "local" && !newChat.pullRequestReference && branch === null) {
+        const { environmentId, projectId } = newChat;
+        const project = get(environmentProjects.projectAtom({ environmentId, projectId }));
+        const settings = projectSettingsOf(
+          get(serverEnvironment.configValueAtom(environmentId)),
+          project,
+        );
+        if ((newChat.workspaceMode ?? settings.defaultThreadEnvMode) === "worktree") {
+          branch = settings.defaultWorktreeBaseBranch;
+        }
+      }
       return [
         {
           key: `draft-task:${draftKey}`,
@@ -154,7 +166,7 @@ export const pendingTasksAtom = Atom.family((activeDraftKey: string | undefined)
           draft: newChat,
           environmentId: newChat.environmentId,
           projectId: newChat.projectId,
-          branch: newChat.workspaceMode === "local" ? null : newChat.baseBranch,
+          branch,
           title: newChatTitle(text, attachments),
         },
       ];
