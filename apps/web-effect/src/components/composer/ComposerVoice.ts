@@ -535,6 +535,10 @@ const voiceErrorLabel = (code: VoiceErrorCode | null, m: M) => {
       return m(msg("Transcription failed"));
     case "no-speech":
       return m(msg("No speech heard"));
+    case "microphone-failed":
+      return m(msg("Mic failed"));
+    case "microphone-disconnected":
+      return m(msg("Mic disconnected"));
     case null:
       return m(msg("Voice input failed"));
   }

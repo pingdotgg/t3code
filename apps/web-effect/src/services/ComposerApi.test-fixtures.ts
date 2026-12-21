@@ -284,6 +284,7 @@ export const makeMemory = (options?: ComposerApiMemoryOptions) =>
           prewarm: () => Effect.void,
           requireCloudKey: () => Effect.void,
           activity: Stream.succeed(IDLE_ACTIVITY),
+          interruptions: Stream.never,
           recording: Effect.sync(() => recording),
           retry: () => Effect.succeed(""),
           keepRecording: () => Effect.succeed("voice-recording-1"),

@@ -239,6 +239,12 @@ export interface VoiceActivity {
 
 export const IDLE_ACTIVITY: VoiceActivity = { level: 0, levels: 0, preview: null };
 
+/** apps/web's browserPcmCapture failures mid-recording: the mic went away or the audio stopped. */
+export type VoiceInterruption = "microphone-disconnected" | "microphone-failed";
+
+/** A track can mute for a moment (a device renegotiating) and recover with the take intact. */
+const MUTE_GRACE_MS = 1_000;
+
 /** apps/web's cloud destination: a provider's API, reached through the environment that holds its key. */
 export interface CloudVoiceTarget {
   readonly environmentId: EnvironmentId;
@@ -526,6 +532,8 @@ export class ComposerApi extends Context.Service<
       ) => Effect.Effect<void, VoiceCaptureError>;
       /** The running recording's level and live transcript; idle values between recordings. */
       readonly activity: Stream.Stream<VoiceActivity>;
+      /** The running recording failing on its own: a disconnected or muted mic, or stopped audio. */
+      readonly interruptions: Stream.Stream<VoiceInterruption>;
       /** A recording is under way, not yet stopped or cancelled. */
       readonly recording: Effect.Effect<boolean>;
       /** A failed transcription keeps the recording; its error names it for `retry`. */
@@ -1157,6 +1165,8 @@ interface VoiceCapture {
   readonly cloud: CloudVoiceTarget | null;
   /** Aborts the live stream when the recording is dropped rather than finished. */
   readonly abort: AbortController;
+  /** Removes the listeners that report the recording failing, once it is stopped. */
+  readonly watch: AbortController;
   live: ReturnType<typeof openSpeechStream> | null;
 }
 
@@ -1170,6 +1180,7 @@ interface KeptRecording {
 
 const stopCapture = (capture: VoiceCapture) =>
   Effect.sync(() => {
+    capture.watch.abort();
     capture.processor.disconnect();
     for (const track of capture.stream.getTracks()) track.stop();
     capture.context.close().catch(() => undefined);
@@ -1884,6 +1895,52 @@ const make = Effect.gen(function* () {
   let keptCount = 0;
   // The audio callback publishes many times a second, so listeners take activity directly.
   let activityNow = IDLE_ACTIVITY;
+  const interruptionListeners = new Set<(interruption: VoiceInterruption) => void>();
+  // apps/web's browserPcmCapture: an ended track, a track muted past a grace period, or an audio
+  // context that leaves "running" fails the recording instead of recording silence.
+  const watchCapture = (capture: VoiceCapture) => {
+    const signal = capture.watch.signal;
+    let muteTimeout: ReturnType<typeof setTimeout> | undefined;
+    const report = (interruption: VoiceInterruption) => {
+      clearTimeout(muteTimeout);
+      muteTimeout = undefined;
+      if (signal.aborted) return;
+      for (const listener of interruptionListeners) listener(interruption);
+    };
+    signal.addEventListener("abort", () => clearTimeout(muteTimeout), { once: true });
+    for (const track of capture.stream.getTracks()) {
+      track.addEventListener("ended", () => report("microphone-disconnected"), {
+        once: true,
+        signal,
+      });
+      // A muted track stays live but delivers only silence.
+      track.addEventListener(
+        "mute",
+        () => {
+          muteTimeout ??= setTimeout(() => report("microphone-disconnected"), MUTE_GRACE_MS);
+        },
+        { signal },
+      );
+      track.addEventListener(
+        "unmute",
+        () => {
+          clearTimeout(muteTimeout);
+          muteTimeout = undefined;
+        },
+        { signal },
+      );
+    }
+    // A context created suspended resumes on its own; only one that later leaves "running" fails.
+    let ran = capture.context.state === "running";
+    capture.context.addEventListener(
+      "statechange",
+      () => {
+        if (capture.context.state === "running") ran = true;
+        else if (ran) report("microphone-failed");
+      },
+      { signal },
+    );
+  };
   const activityListeners = new Set<(activity: VoiceActivity) => void>();
   const publishActivity = (next: VoiceActivity) => {
     if (
@@ -2088,8 +2145,10 @@ const make = Effect.gen(function* () {
             transcriber: options?.environmentId ?? null,
             cloud: options?.cloud ?? null,
             abort: new AbortController(),
+            watch: new AbortController(),
             live: null,
           };
+          watchCapture(created);
           let level = 0;
           processor.onaudioprocess = (event) => {
             // The browser's resampler can overshoot ±1, which the server rejects (apps/web).
@@ -2158,6 +2217,17 @@ const make = Effect.gen(function* () {
           return listener;
         }),
         (listener) => Effect.sync(() => activityListeners.delete(listener)),
+      ),
+    ),
+    interruptions: Stream.callback<VoiceInterruption>((queue) =>
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          const listener = (interruption: VoiceInterruption) =>
+            Queue.offerUnsafe(queue, interruption);
+          interruptionListeners.add(listener);
+          return listener;
+        }),
+        (listener) => Effect.sync(() => interruptionListeners.delete(listener)),
       ),
     ),
     recording: Ref.get(captureRef).pipe(Effect.map((capture) => capture !== null)),

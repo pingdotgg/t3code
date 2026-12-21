@@ -415,6 +415,8 @@ export const VoiceErrorCode = Schema.Literals([
   "unavailable",
   "transcription-failed",
   "no-speech",
+  "microphone-failed",
+  "microphone-disconnected",
 ]);
 export type VoiceErrorCode = typeof VoiceErrorCode.Type;
 
@@ -1307,6 +1309,8 @@ export const ComposerMessage = UiSchema.TaggedEnum({
   FailedCleanUpVoice: {},
   PressedSkipCleanup: {},
   FailedVoice: { error: VoiceError },
+  /** The recording failed on its own: its mic disconnected or muted, or its audio stopped. */
+  InterruptedVoice: { code: Schema.Literals(["microphone-disconnected", "microphone-failed"]) },
   /** The error pill's Retry or Record again, or the dictation shortcut while it shows. */
   PressedRetryVoice: {},
   /** The dictation chord went down; `at` is the event's time stamp. */
