@@ -15,7 +15,8 @@ const QUOTED_PATTERN = /(["'])(?:\\.|(?!\1).)*\1/gu;
 
 // These style another element than the one with the :has(), e.g. [.x:has(...)~&].
 const GROUP_HAS_PREFIX_PATTERN = /(?:^|:)(?:group|peer)-has-$/u;
-const HAS_SIBLING_PATTERN = /:has\((.*)\)_*[~+]_*&/u;
+// From the end of a :has() to a later sibling "&", past the other parts of its element.
+const SIBLING_PATTERN = /^[^_>+~,]*_*[~+]_*&/u;
 const NEGATED_POSITION_PATTERN = /:not\([^()]*:(?:empty|(?:first|last|only|nth)-)/u;
 
 const VARIANT_END_PATTERN = /^(?:\/[\w-]+)?:/u;
@@ -145,16 +146,22 @@ function findUnscopedHasVariants(text: string): string[] {
   return offenders;
 }
 
+/** The arguments of each :has() on an element that has "&" as a later sibling. */
+function siblingHasArguments(group: string): string[] {
+  return [...group.matchAll(/:has\(/gu)].flatMap(({ index }) => {
+    const end = closingParen(group, index + ":has".length);
+    return SIBLING_PATTERN.test(group.slice(end + 1)) ? [group.slice(index, end)] : [];
+  });
+}
+
 function findNegatedPositionVariants(text: string): string[] {
   if (!NEGATED_POSITION_PATTERN.test(text)) return [];
   return text
     .split(/\s+/u)
     .flatMap((token) => variantGroups(token))
     .filter(({ prefix, group }) =>
-      NEGATED_POSITION_PATTERN.test(
-        GROUP_HAS_PREFIX_PATTERN.test(prefix)
-          ? group
-          : (HAS_SIBLING_PATTERN.exec(group)?.[1] ?? ""),
+      (GROUP_HAS_PREFIX_PATTERN.test(prefix) ? [group] : siblingHasArguments(group)).some(
+        (argument) => NEGATED_POSITION_PATTERN.test(argument),
       ),
     )
     .map(({ prefix, group }) => `${prefix}[${group}]`);
