@@ -3013,6 +3013,24 @@ export const layer: Layer.Layer<
           (attachment, index, all) =>
             all.findIndex((other) => other.id === attachment.id) === index,
         );
+      // A provider's compaction summary can drop the side chat note, so a compaction resends it.
+      const sideChatCompactions =
+        run.freshContext === true ||
+        sideChatHandoff !== undefined ||
+        contextBoundary > 0 ||
+        !activeSideChatHandoffs.some((handoff) => handoff.delivery !== undefined)
+          ? []
+          : yield* projectionStore
+              .getThreadRecords(input.threadId, ["turnItems"], {
+                turnItemTypes: ["compaction"],
+                turnItemStatuses: ["completed"],
+              })
+              .pipe(
+                Effect.map((records) => records.turnItems),
+                Effect.orElseSucceed(() => projection.turnItems),
+              );
+      const runOrdinal = (runId: RunId | null | undefined) =>
+        projection.runs.find((source) => source.id === runId)?.ordinal;
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;
@@ -3025,9 +3043,23 @@ export const layer: Layer.Layer<
           handoff.toProviderThreadId === targetThread.id &&
           handoff.delivery !== undefined &&
           handoff.delivery.nativeThreadId === targetThread.nativeThreadRef?.nativeId;
-        return activeSideChatHandoffs.find(
-          (handoff) =>
-            (hasFullSummary || isForkHistoryOfRewoundRun(handoff)) && !deliveredToTarget(handoff),
+        const compactedSinceDelivery = (handoff: OrchestrationV2ContextHandoff) => {
+          const sentAt = runOrdinal(handoff.delivery?.runId ?? handoff.targetRunId);
+          return (
+            sentAt !== undefined &&
+            sideChatCompactions.some(
+              (item) =>
+                item.type === "compaction" &&
+                item.status === "completed" &&
+                item.providerThreadId === targetThread.id &&
+                (runOrdinal(item.runId) ?? -1) >= sentAt,
+            )
+          );
+        };
+        return activeSideChatHandoffs.find((handoff) =>
+          deliveredToTarget(handoff)
+            ? compactedSinceDelivery(handoff)
+            : hasFullSummary || isForkHistoryOfRewoundRun(handoff),
         );
       };
       const carriesPendingContext =
