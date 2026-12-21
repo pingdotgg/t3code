@@ -348,6 +348,13 @@ export const makeFakePi = Effect.fn("FakePi.make")(function* (options: FakePiOpt
       }
       case "get_available_models":
         return { ...base, data: { models: s.models } };
+      case "get_commands":
+        return {
+          ...base,
+          data: {
+            commands: EXTENSION_CMDS.map((c) => ({ name: c.slice(1), source: "extension" })),
+          },
+        };
       case "new_session":
         s.sessionFile = `/fake/new-${++s.sessionGeneration}.jsonl`;
         s.serviceTier = null;

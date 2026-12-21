@@ -4149,13 +4149,40 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         }
       });
 
+      const hasExtensionCommand = Effect.fnUntraced(function* (name: string) {
+        const data = yield* request({ type: "get_commands" }).pipe(
+          Effect.orElseSucceed(() => undefined),
+        );
+        const commands = recordField(data, "commands");
+        return (
+          Array.isArray(commands) &&
+          commands.some(
+            (command) =>
+              recordString(command, "name") === name &&
+              recordString(command, "source") === "extension",
+          )
+        );
+      });
+
       // Before every turn; cleanup runs on wakes too. Best effort: without it Pi compacts as before.
       const syncBackgroundCompaction = Effect.fnUntraced(function* (continuation: boolean) {
         if (yield* backgroundCompactionEnabled) {
           if (continuation) return;
+          if (!(yield* hasExtensionCommand(PI_T3_COMPACTION_POINT_COMMAND))) {
+            compactionPointReporting = false;
+            compactionPoint = null;
+            return;
+          }
           // Each turn, so a setting turned on mid-session or a reloaded extension reports too.
           yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND}` }).pipe(
-            Effect.tap(() => Effect.sync(() => (compactionPointReporting = true))),
+            Effect.tap((result) =>
+              Effect.sync(() => {
+                const disposition = recordString(result, "disposition");
+                if (disposition === undefined || disposition === "handled") {
+                  compactionPointReporting = true;
+                }
+              }),
+            ),
             Effect.ignore,
           );
           return;
@@ -4163,6 +4190,11 @@ export const makePiAdapter = Effect.fn("makePiAdapter")(function* (options: PiAd
         // Turned off since: nothing T3 handed over may outlive the setting.
         yield* clearPreparedCompaction;
         if (!compactionPointReporting) return;
+        if (!(yield* hasExtensionCommand(PI_T3_COMPACTION_POINT_COMMAND))) {
+          compactionPointReporting = false;
+          compactionPoint = null;
+          return;
+        }
         yield* request({ type: "prompt", message: `/${PI_T3_COMPACTION_POINT_COMMAND} off` }).pipe(
           Effect.tap(() => Effect.sync(() => (compactionPointReporting = false))),
           Effect.ignore,
