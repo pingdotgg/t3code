@@ -143,6 +143,15 @@ export function useSettingsEnvironmentFilter() {
       ),
     [availableTargets, selectedIds],
   );
+  // Nothing to show yet, but a selected environment is connecting or its config is still arriving.
+  const configPending =
+    selectedTargets.length === 0 &&
+    environments.some(
+      ({ environmentId, connection, serverConfig }) =>
+        (selectedIds === null || selectedIds.has(environmentId)) &&
+        (connection.phase === "connecting" ||
+          (connection.phase === "connected" && serverConfig === null)),
+    );
   const selectableProjectGroups = useMemo(
     () =>
       projectGroups.filter((group) =>
@@ -156,6 +165,7 @@ export function useSettingsEnvironmentFilter() {
     () => ({
       availableTargets,
       selectedTargets,
+      configPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,
@@ -172,6 +182,7 @@ export function useSettingsEnvironmentFilter() {
       environments,
       availableTargets,
       selectedTargets,
+      configPending,
       selectedIds,
       projectGroups,
       selectableProjectGroups,
