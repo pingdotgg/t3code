@@ -941,6 +941,11 @@ describe("ClaudeAdapter query policy, launch args, MCP config & redaction", () =
     assert.deepEqual(logged.settingKeys, ["env", "showThinkingSummaries"]);
     assert.notInclude(encodeJsonString(logged), "secret-claude-token");
     assert.notInclude(encodeJsonString(logged), "secret-settings-key");
+    const { env } = options.settings as ClaudeSdk.Settings;
+    assert.deepEqual(ClaudeAdapter.loggedClaudeFlagSettings({ fastMode: true, env: env! }), {
+      fastMode: true,
+      env: {},
+    });
   });
 
   it("gives native subagents browser and device blocks only with the corresponding access", async () => {
@@ -6500,11 +6505,65 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       }).pipe(Effect.provide(layerAdapterTest)),
   );
 
-  it.effect("only changes Claude prompt suggestions when the query can safely resume", () =>
+  it.effect("switches Claude's prompt suggestions in the running process", () =>
     Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped();
+      const h = yield* makeClaudeHarness({
+        promptSuggestions: true,
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath, autoCompactWindow: "200000" },
+      });
+      const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+      const assertSwitchedTo = (value: string) =>
+        assert.deepEqual(h.claude.flagSettingsWrites().at(-1), {
+          env: {
+            CLAUDE_CODE_AUTO_COMPACT_WINDOW: "200000",
+            CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: value,
+          },
+        });
+      yield* h.startTurn("Review this change.", agent);
+      assertSwitchedTo("false");
+      yield* h.finishTurn();
+      yield* h.startTurn("Run the tests.");
+      assertSwitchedTo("");
+      yield* h.finishTurn();
+      // An opt-out in Claude's own settings counts from the next message on.
+      yield* fileSystem.writeFileString(
+        `${homePath}/settings.json`,
+        '{"env":{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"0"}}',
+      );
+      yield* h.startTurn("Run them again.");
+      assertSwitchedTo("0");
+      yield* h.finishTurn();
+      yield* h.startTurn("Check the build.", agent);
+      assertSwitchedTo("false");
+      yield* h.finishTurn();
+      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
+      assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
+      assert.equal(h.claude.processCount(), 1);
+    }).pipe(Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("restarts Claude for an edited --settings file when the query can safely resume", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const homePath = yield* fileSystem.makeTempDirectoryScoped();
+      const launchFile = `${homePath}/custom.json`;
+      const edit = (gateway: string) =>
+        fileSystem.writeFileString(
+          launchFile,
+          encodeJsonString({ env: { ANTHROPIC_BASE_URL: gateway } }),
+        );
+      yield* edit("https://old.test");
+      // With this opt-out, a person's turn is as silent as an agent's.
+      yield* fileSystem.writeFileString(
+        `${homePath}/settings.json`,
+        '{"env":{"CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION":"false"}}',
+      );
       const closing = yield* Deferred.make<void>();
       const h = yield* makeClaudeHarness({
         promptSuggestions: true,
+        settings: { ...DEFAULT_CLAUDE_SETTINGS, homePath, launchArgs: `--settings ${launchFile}` },
         query: {
           closeEndsStream: (index) => index !== 0,
           onClose: () => Deferred.succeed(closing, undefined).pipe(Effect.asVoid),
@@ -6513,24 +6572,24 @@ describe("ClaudeAdapter streaming, thinking, tool outputs, errors, usage & compa
       const agent = { createdBy: "agent", creationSource: "mcp" } as const;
       yield* h.startTurn("Review this change.", agent);
       yield* h.finishTurn();
-      assert.isFalse(h.claude.latestOptions()?.promptSuggestions);
+      yield* h.startTurn("Run the tests.");
+      yield* h.finishTurn();
 
-      const reply = yield* h.startTurn("Run the tests.").pipe(Effect.forkScoped);
+      yield* edit("https://new.test");
+      const reply = yield* h.startTurn("Check the build.", agent).pipe(Effect.forkScoped);
       yield* Deferred.await(closing);
       assert.equal(h.claude.processCount(), 1);
       yield* h.claude.endProcess(0);
       yield* Fiber.join(reply);
       const resumed = h.claude.latestOptions();
-      assert.isTrue(resumed?.promptSuggestions);
+      assert.deepInclude(resumed?.settings, { env: { ANTHROPIC_BASE_URL: "https://new.test" } });
       assert.equal(resumed?.resume, NATIVE_SESSION);
       yield* h.claude.emitAndWait(wakeTaskStarted);
       yield* h.finishTurn();
 
-      yield* h.startTurn("Check the build.", agent);
+      yield* edit("https://newer.test");
+      yield* h.startTurn("Run them again.");
       assert.strictEqual(h.claude.latestOptions(), resumed);
-      yield* h.finishTurn();
-      yield* h.claude.emitAndWait(F.promptSuggestion("Check the logs"));
-      assert.isEmpty(h.harness.eventsOf("prompt_suggestion.updated"));
     }).pipe(Effect.provide(layerAdapterTest)),
   );
 

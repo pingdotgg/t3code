@@ -167,6 +167,7 @@ import {
   type ResolvedMcpServer,
   type ThreadId,
   resolveIdleCompaction,
+  isDelegatedAppThread,
 } from "@t3tools/contracts";
 
 import { FILE_HEADERS_ONLY, formatPatch, structuredPatch } from "diff";
@@ -1360,6 +1361,11 @@ export function loggedClaudeQueryOptions(
   };
 }
 
+/** Only T3's own values: `env` repeats the user's --settings values. */
+export function loggedClaudeFlagSettings(settings: ClaudeFlagSettings): ClaudeFlagSettings {
+  return settings.env ? { ...settings, env: {} } : settings;
+}
+
 function makeClaudeAgentSdkProtocolLogger(input: {
   readonly nativeEventLogger: ProviderEventLoggers.EventNdjsonLogger | undefined;
   readonly threadId: ThreadId;
@@ -2152,7 +2158,7 @@ export const makeClaudeQueryRunner = (
                 stage: "decoded",
                 payload: {
                   type: "query.apply_flag_settings",
-                  settings,
+                  settings: loggedClaudeFlagSettings(settings),
                 },
               }),
             ),
@@ -6013,6 +6019,10 @@ interface ClaudeLiveQueryContext {
   capabilities: ReadonlySet<string>;
   claudeCodeVersion: string | undefined;
   permissionMode: PermissionMode;
+  /** Whether the last turn that could restart this process may suggest. */
+  suggestsPrompts: boolean;
+  /** The value T3 last gave Claude's suggestion variable, undefined until the first switch. */
+  suggestionSwitch: string | undefined;
   stopping: boolean;
   // A turn that had not attached when the CLI exited fails its start with this cause.
   exitCause: Cause.Cause<ClaudeAgentSdkQueryRunnerError> | undefined;
@@ -15384,6 +15394,39 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
           const turn = yield* Ref.get(activeTurn);
           if (turn !== null) autoCompactThresholdReads.delete(turn);
         });
+        // Claude reads this variable before each suggestion, so a running process can skip the ones
+        // that nobody would see. A failed switch costs only that request.
+        const applyPromptSuggestions = Effect.fnUntraced(function* (
+          live: ClaudeLiveQueryContext,
+          suggests: boolean,
+          launchArgSettings: ClaudeSdkSettings | undefined,
+        ) {
+          const { env, promptSuggestions, settings } = live.options;
+          // Never switched off, or off already.
+          if (!promptSuggestions || live.suggestionSwitch === (suggests ? undefined : "false"))
+            return;
+          const name = "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION";
+          let value = "false";
+          if (suggests) {
+            // The switch outranks Claude's settings files, so an opt-out there has to come along.
+            const { readEnv } = yield* readSettingsSnapshot(live.settingsCwd, launchArgSettings);
+            value = readEnv(name) ?? env?.[name] ?? "";
+          }
+          if (value === live.suggestionSwitch) return;
+          yield* live.query
+            .applyFlagSettings({
+              // It replaces the whole `env` that the process started with.
+              env: { ...(typeof settings === "object" ? settings.env : {}), [name]: value },
+            })
+            .pipe(
+              Effect.andThen(Effect.sync(() => (live.suggestionSwitch = value))),
+              Effect.catch((cause) =>
+                Effect.logWarning("orchestration-v2.claude-prompt-suggestions-switch-failed", {
+                  cause,
+                }),
+              ),
+            );
+        });
         const applySelectionLive = (
           live: ClaudeLiveQueryContext,
           selection: CompiledClaudeModelSelection,
@@ -15499,8 +15542,21 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length > 0)
               ? existing.queryPolicyKey
               : openedQueryPolicyKey;
-          const promptSuggestions =
-            canSuggestPrompt(turnInput) && (yield* promptSuggestionsEnabled);
+          const canStartSuggesting =
+            !isDelegatedAppThread(turnInput.appThread) && (yield* promptSuggestionsEnabled);
+          const promptSuggestions = canStartSuggesting && canSuggestPrompt(turnInput);
+          const readLaunchSettings = readClaudeLaunchArgSettings({
+            settings: adapterOptions.settings,
+            cwd: turnInput.runtimePolicy.cwd,
+            fileSystem,
+            path,
+          });
+          // An edited --settings file counts when a person writes after an agent, or the other way.
+          // An unreadable one counts as edited, so that the restart reports it.
+          const senderChanged = existing !== null && existing.suggestsPrompts !== promptSuggestions;
+          const latestLaunchSettings = senderChanged
+            ? yield* Effect.orElseSucceed(readLaunchSettings, () => null)
+            : existing?.launchArgSettings;
           let replaceIdleProcess = false;
           if (
             !turnInput.resume &&
@@ -15519,17 +15575,22 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                 nativeThreadId,
                 (yield* Ref.get(wakeBuffers)).get(nativeThreadId)?.messages ?? [],
               ));
-            // The SDK fixes suggestions at launch. Resume with the new option only when no work would be lost.
+            // Only a process that started with suggestions can switch them on. Resume with the
+            // option, or with the edited settings, only when no work would be lost.
             if (
-              existing.options.promptSuggestions !== promptSuggestions &&
+              senderChanged &&
               !keepsWork &&
               !heldTurnNotificationsByNativeThread.has(nativeThreadId) &&
               !sessionCronsByNativeThread.has(nativeThreadId) &&
               goalsByNativeThread.get(nativeThreadId)?.status !== "active" &&
               (yield* owedWakeTasksForNativeThread(nativeThreadId)).length === 0
             ) {
-              replaceIdleProcess = true;
-            } else if (yield* liveProcessMissedTranscriptMessages(existing)) {
+              replaceIdleProcess =
+                (promptSuggestions && !existing.options.promptSuggestions) ||
+                !Equal.equals(latestLaunchSettings, existing.launchArgSettings);
+              if (!replaceIdleProcess) existing.suggestsPrompts = promptSuggestions;
+            }
+            if (!replaceIdleProcess && (yield* liveProcessMissedTranscriptMessages(existing))) {
               if (keepsWork) {
                 yield* Effect.logWarning(
                   "orchestration-v2.claude-stale-process-kept-for-background-work",
@@ -15545,12 +15606,6 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             existing.nativeThreadId === nativeThreadId &&
             existing.queryPolicyKey === queryPolicyKey &&
             !existing.stopping;
-          const readLaunchSettings = readClaudeLaunchArgSettings({
-            settings: adapterOptions.settings,
-            cwd: turnInput.runtimePolicy.cwd,
-            fileSystem,
-            path,
-          });
           let launchArgSettings = reuseLaunchSettings
             ? existing.launchArgSettings
             : yield* readLaunchSettings;
@@ -15621,6 +15676,11 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
                   }),
                 );
             }
+            yield* applyPromptSuggestions(
+              existing,
+              promptSuggestions,
+              latestLaunchSettings ?? existing.launchArgSettings,
+            );
             if ((yield* Ref.get(queryContext)) === existing && !existing.stopping) {
               return existing;
             }
@@ -15728,7 +15788,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
               : { workspace: turnInput.runtimePolicy.workspace }),
             attachmentsDir,
             settings: adapterOptions.settings,
-            promptSuggestions,
+            promptSuggestions: canStartSuggesting,
             ...(sdkSettings === undefined ? {} : { sdkSettings }),
             environment: claudeQueryEnvironment(
               {
@@ -15865,6 +15925,8 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             capabilities: new Set(),
             claudeCodeVersion: undefined,
             permissionMode: queryOptions.permissionMode,
+            suggestsPrompts: promptSuggestions,
+            suggestionSwitch: undefined,
             stopping: false,
             exitCause: undefined,
             handedOffSubagents: new Set(),
@@ -16046,6 +16108,7 @@ export const makeClaudeAdapter = Effect.fn("makeClaudeAdapter")(function* (
             Effect.ensuring(Deferred.succeed(closed, undefined)),
             Effect.forkIn(sessionScope),
           );
+          yield* applyPromptSuggestions(context, promptSuggestions, launchArgSettings);
           return context;
         });
 
