@@ -20,6 +20,7 @@ import {
   type OrchestrationV2TurnItem,
   OrchestratorMcpFailure,
   type OrchestratorMcpCapabilitiesInput,
+  type OrchestratorMcpRuntimeMode,
   type ProviderInstanceId,
   type OrchestratorMcpCapabilitiesResult,
   type OrchestratorMcpModelOption,
@@ -90,6 +91,7 @@ import {
   normalizeThreadPullRequestKey,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -526,6 +528,18 @@ export const modelCatalogSwitchedByOptions = (
     }),
   );
 };
+
+/** The slug this instance would run for a requested model, or nothing when it cannot run it. */
+export const requestedModelOn = (
+  provider: ServerProvider,
+  model: string,
+  options: ReadonlyArray<ProviderOptionSelection> | undefined,
+) =>
+  antigravitySuffixedModel(provider, model)?.model ??
+  advertisedModel(provider, model)?.slug ??
+  (provider.models.length === 0 || modelCatalogSwitchedByOptions(provider, model, options)
+    ? model
+    : undefined);
 
 /** A provider that lists no models accepts any slug. */
 export const requireAdvertisedModel = (provider: ServerProvider, model: string) => {
@@ -2003,6 +2017,8 @@ const make = Effect.gen(function* () {
     readonly skipProjectEnablementFilter?: boolean;
     /** A retry replays its accepted command; refusing it here would lose that replay. */
     readonly skipAgentModeRefusal?: boolean;
+    /** The mode the caller asked for, which the instance chosen for a driver must offer. */
+    readonly runtimeMode?: OrchestratorMcpRuntimeMode | undefined;
   }
 
   const resolveOnInstance = Effect.fn("OrchestratorMcpService.resolveOnInstance")(function* (
@@ -2170,16 +2186,15 @@ const make = Effect.gen(function* () {
               ? input.parent.thread.modelSelection.model
               : yield* instanceDefaultModel(candidate);
           }
-          return (
-            antigravitySuffixedModel(candidate, requestedModel)?.model ??
-            advertisedModel(candidate, requestedModel)?.slug ??
-            (candidate.models.length === 0 ||
-            modelCatalogSwitchedByOptions(candidate, requestedModel, input.target?.options)
-              ? requestedModel
-              : undefined)
-          );
+          return requestedModelOn(candidate, requestedModel, input.target?.options);
         }),
-        resolve: (candidate) => resolveOnInstance(input, candidate.instanceId),
+        // A mode the caller asks for must be one the instance offers, or the launch refuses it.
+        resolve: (candidate) =>
+          resolveOnInstance(input, candidate.instanceId).pipe(
+            Effect.tap((resolved) =>
+              resolveRuntimeMode(input.parent.thread.runtimeMode, input.runtimeMode, resolved),
+            ),
+          ),
       });
     }
     return yield* resolveOnInstance(
@@ -3421,10 +3436,20 @@ const make = Effect.gen(function* () {
         operation: "delegate-task",
       });
       const isRetryOfAcceptedDelegation = yield* threadManagement.hasReceipt(commandId);
+      // A retry resolves on the instance its child started on, whatever quota says now.
+      const committedChild = isRetryOfAcceptedDelegation
+        ? yield* threadManagement
+            .getThreadShell(IdAllocator.derive.delegatedTaskThread({ commandId }))
+            .pipe(Effect.mapError(threadManagementFailure))
+        : null;
       const target = yield* resolveTargetRechecking({
         parent,
-        target: input.target,
+        target:
+          committedChild === null
+            ? input.target
+            : { ...input.target, providerInstanceId: committedChild.modelSelection.instanceId },
         providers,
+        runtimeMode: input.runtimeMode,
         cwd: yield* parentWorkspaceCwd(parent),
         skipProjectEnablementFilter: isRetryOfAcceptedDelegation,
         skipAgentModeRefusal: isRetryOfAcceptedDelegation,
@@ -3866,6 +3891,7 @@ const make = Effect.gen(function* () {
                       },
                 providers,
                 cwd,
+                runtimeMode: request.runtimeMode,
                 skipProjectEnablementFilter: isRetryOfAcceptedCreation,
                 skipAgentModeRefusal: isRetryOfAcceptedCreation,
               });

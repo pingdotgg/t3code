@@ -3602,6 +3602,17 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             spent: ["inherited"],
             options: [{ id: "reasoningEffort", value: "xhigh" }],
           },
+          // A spent instance keeps the task when the other one does not offer the requested mode.
+          {
+            name: "spent-inherited-beats-peer-without-the-runtime-mode",
+            inheritedEnabled: true,
+            peerEnabled: true,
+            explicit: false,
+            selectedInstanceId: codexInstanceId,
+            candidateDriver: driver,
+            spent: ["inherited"],
+            runtimeMode: "full-access",
+          },
         ] as const;
         const spentLimits: ServerProvider["usageLimits"] = {
           checkedAt: "2026-09-13T00:00:00.000Z",
@@ -3697,13 +3708,24 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               assert.deepEqual(yield* Ref.get(dispatched), [], testCase.name);
               return;
             }
-            const result = yield* service.delegateTask(scope, {
+            const delegation = {
               task: "Summarize the diff.",
               target,
               mode: "async",
               clientRequestId: `delegate-select-${testCase.name}`,
-            });
+              ...("runtimeMode" in testCase ? { runtimeMode: testCase.runtimeMode } : {}),
+            } as const;
+            const result = yield* service.delegateTask(scope, delegation);
             assert.equal(result.status, "running", testCase.name);
+            if (testCase.name === "spent-inherited-without-the-model-gives-way") {
+              // A retry after a lost reply resolves on the child's instance, not the parent's again.
+              assert.equal(
+                (yield* service.delegateTask(scope, delegation)).taskId,
+                result.taskId,
+                testCase.name,
+              );
+              yield* Ref.update(dispatched, (commands) => commands.slice(0, 1));
+            }
             const commands = yield* Ref.get(dispatched);
             assert.equal(commands.length, 1, testCase.name);
             const request = commands[0] as {
@@ -3730,7 +3752,8 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               );
             } else if (
               testCase.name === "healthy-inherited" ||
-              testCase.name === "all-spent-keeps-inherited"
+              testCase.name === "all-spent-keeps-inherited" ||
+              testCase.name === "spent-inherited-beats-peer-without-the-runtime-mode"
             ) {
               assert.deepEqual(request.modelSelection, parentModelSelection, testCase.name);
             } else {
@@ -3780,6 +3803,9 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                           ],
                         }
                       : {}),
+                    ...("runtimeMode" in testCase
+                      ? { supportedRuntimeModes: ["approval-required" as const] }
+                      : {}),
                   },
                 ],
                 adapterInstanceIds:
@@ -3789,7 +3815,15 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
                 wrapThreads: (real) =>
                   ThreadManagementService.ThreadManagementService.of({
                     ...real,
-                    hasReceipt: () => Effect.succeed(false),
+                    hasReceipt: () => Effect.sync(() => delegated),
+                    getThreadShell: (threadId) =>
+                      Effect.succeed({
+                        ...liveThreadShell(threadId),
+                        modelSelection: {
+                          instanceId: testCase.selectedInstanceId ?? codexInstanceId,
+                          model: "codex-alt-model",
+                        },
+                      }),
                     assertProviderInstanceEnabled: () => Effect.void,
                     isProviderInstanceEnabledForProject: () => Effect.succeed(true),
                     getThreadRecords: (threadId) =>

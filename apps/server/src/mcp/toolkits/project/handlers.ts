@@ -531,7 +531,7 @@ const launchesThread = McpToolAccess.startsThreads(
             ? selection
             : { ...selection, options };
         });
-        const providers = yield* registry.getProviders;
+        const providers = OrchestrationMcp.withWorkspaceModels(yield* registry.getProviders, cwd);
         const validate = (selection: ModelSelection) => {
           const checked = validateSelection(providers, selection);
           return cwd === undefined
@@ -588,9 +588,24 @@ const launchesThread = McpToolAccess.startsThreads(
           );
           validatedModelSelection = yield* OrchestrationMcp.resolveSkippingSpent({
             candidates: [named, ...others],
-            model: () => Effect.succeed(requestedSelection.model),
+            model: (candidate) =>
+              Effect.succeed(
+                OrchestrationMcp.requestedModelOn(
+                  candidate,
+                  requestedSelection.model,
+                  requestedSelection.options,
+                ),
+              ),
+            // A mode the caller asks for must be one the instance offers, or the launch refuses it.
             resolve: (candidate) =>
-              validate({ ...requestedSelection, instanceId: candidate.instanceId }),
+              validate({ ...requestedSelection, instanceId: candidate.instanceId }).pipe(
+                Effect.tap((modelSelection) =>
+                  resolveRuntimeMode(runtimeMode, input.runtimeMode, {
+                    modelSelection,
+                    supportedRuntimeModes: candidate.supportedRuntimeModes,
+                  }),
+                ),
+              ),
           });
         }
       }

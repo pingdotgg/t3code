@@ -1575,6 +1575,45 @@ it.effect("a task naming only a driver there skips an account at its usage limit
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("a spent account there without the model named gives way to one that has it", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      // The limit on the first account covers only the model it lists, not the one asked for.
+      const first = boxCodex(instanceId, 100);
+      const { thread, a } = yield* setupDelegation({
+        box: {
+          providers: [
+            {
+              ...first,
+              usageLimits: {
+                ...first.usageLimits!,
+                windows: first.usageLimits!.windows.map((window) => ({
+                  ...window,
+                  modelIds: ["gpt-5.4"],
+                })),
+              },
+            },
+            {
+              ...boxCodex("codex-box-2", 10),
+              models: [{ slug: "gpt-5.5", name: "GPT-5.5", isCustom: false, capabilities: null }],
+            },
+          ],
+        },
+      });
+
+      const result = yield* a.call("delegate_task", {
+        task: "Run the suite on the box.",
+        target: { environmentId: box.environmentId, driverKind: driver, model: "gpt-5.5" },
+      });
+      expect(result.isError, JSON.stringify(result.content)).toBe(false);
+      expect((yield* Ref.get(thread.launchedWith))?.modelSelection).toEqual({
+        instanceId: "codex-box-2",
+        model: "gpt-5.5",
+      });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("follows an open task again after the laptop restarts", () =>
   Effect.scoped(
     Effect.gen(function* () {
