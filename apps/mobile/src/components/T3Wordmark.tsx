@@ -1,10 +1,11 @@
+import { MOBILE_IDENTITY } from "@t3tools/shared/installIdentity";
 import type { ColorValue } from "react-native";
 import Svg, { Path } from "react-native-svg";
 import { withUniwind } from "uniwind";
 
 const ThemedPath = withUniwind(Path);
 
-// TruHub's mark (the Truly Free bird), kept under upstream's export name so its call sites need
+// The Hub's mark (the Truly Free bird), kept under upstream's export name so its call sites need
 // no change. .gitattributes keeps this file through upstream syncs.
 export function T3Wordmark(props: {
   readonly height: number;
@@ -14,7 +15,7 @@ export function T3Wordmark(props: {
   const aspectRatio = 323 / 251;
   return (
     <Svg
-      accessibilityLabel="TruHub"
+      accessibilityLabel={MOBILE_IDENTITY.productName}
       height={props.height}
       width={props.height * aspectRatio}
       viewBox="30 66 323 251"

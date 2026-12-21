@@ -12,7 +12,7 @@ import { resolveMobileStageLabel } from "../lib/mobileBranding";
 import { useAndroidControlSizing } from "./ui/useAndroidControlSizing";
 
 const BRAND_MAX_FONT_SCALE = 1.4;
-// The phone app ships as TruHub: its mark, then its name.
+// The phone app's mark, then its name.
 const WORDMARK_SUFFIX = MOBILE_IDENTITY.productName;
 
 export function brandTitleOffset(): number {
