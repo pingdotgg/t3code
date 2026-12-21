@@ -6,7 +6,6 @@ import {
 } from "@t3tools/client-runtime/state/thread-groups";
 import { type M, mSource, msg, plural, part as gtPart } from "gt-react-native";
 import {
-  canSnooze,
   effectiveSnoozed,
   hasQueuedTurnStart,
   pickSnoozePreset,
@@ -98,6 +97,11 @@ export type { ThreadListStatus };
  * clock: the compiler keys a row's memo on its inputs, so a clock read inside
  * it would keep the times from the row's first render.
  */
+/** The minute snooze menus resolve their times against. */
+export function threadListMinute(now: string) {
+  return `${now.slice(0, 16)}:00.000Z`;
+}
+
 export function resolveThreadListSnoozePresets(
   input: {
     readonly secondary: "snooze" | null;
@@ -367,7 +371,6 @@ export interface ThreadListThreadRow {
   readonly item: ThreadListItem;
   readonly snoozeWakeLabelText: string | undefined;
   readonly timeLabel: string;
-  readonly snoozePresetMinute: string | undefined;
   readonly showTrailingDivider: boolean;
   /** Include queued state in item equality; outbox writes do not update thread shells. */
   readonly hasQueuedMessages: boolean;
@@ -452,7 +455,6 @@ export function threadListRowsAreEqual(
         previous.item.wokeAt === item.item.wokeAt &&
         previous.snoozeWakeLabelText === item.snoozeWakeLabelText &&
         previous.timeLabel === item.timeLabel &&
-        previous.snoozePresetMinute === item.snoozePresetMinute &&
         previous.showTrailingDivider === item.showTrailingDivider &&
         previous.hasQueuedMessages === item.hasQueuedMessages &&
         previous.reorderSupported === item.reorderSupported &&
@@ -514,7 +516,6 @@ export function buildThreadListRowItems(input: {
   readonly settledShelfExpanded?: boolean;
   readonly settledShelfHeaderIndex?: number | null;
   readonly snoozeLabelNow?: string;
-  readonly snoozeEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly pinReorderEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly activeReorderEnvironmentIds?: ReadonlySet<EnvironmentId>;
   readonly workingShelfEnabled?: boolean;
@@ -540,14 +541,6 @@ export function buildThreadListRowItems(input: {
       !(item.thread.group && sharedWakeGroups.has(item.thread.group.id))
         ? snoozeWakeLabel(item.thread.snoozedUntil, { now: input.snoozeLabelNow }, resolve)
         : undefined;
-    // Put the clock on items so recycler equality limits ticks to rows displaying snooze preset times.
-    const snoozePresetMinute =
-      !item.snoozed &&
-      input.snoozeLabelNow !== undefined &&
-      (input.snoozeEnvironmentIds?.has(item.thread.environmentId) ?? true) &&
-      canSnooze(item.thread, { now: input.snoozeLabelNow })
-        ? input.snoozeLabelNow
-        : undefined;
     const move =
       item.variant === "card"
         ? input.moveAvailability?.get(`${item.thread.environmentId}:${item.thread.id}`)
@@ -564,7 +557,6 @@ export function buildThreadListRowItems(input: {
       item,
       snoozeWakeLabelText,
       timeLabel: timeLabel(item, snoozeWakeLabelText !== undefined),
-      snoozePresetMinute,
       showTrailingDivider: false,
       hasQueuedMessages:
         queuedThreadKeys?.has(`${item.thread.environmentId}:${item.thread.id}`) === true,
