@@ -98,6 +98,7 @@ describe("splitPromptIntoComposerSegments", () => {
     ["in a Markdown link", "[fix](https://github.com/pingdotgg/t3code/pull/1) now"],
     ["in inline code", "`curl https://github.com/pingdotgg/t3code/pull/1 now`"],
     ["in a spaced Markdown link", "[fix]( https://github.com/pingdotgg/t3code/pull/1 ) now"],
+    ["of a reference link", "See [fix].\n\n[fix]: https://github.com/pingdotgg/t3code/pull/1\n"],
     ["in a code block", "```\ncurl https://github.com/pingdotgg/t3code/pull/1 now\n```"],
     ["in a tilde code block", "~~~\ncurl https://github.com/pingdotgg/t3code/pull/1 now\n~~~"],
     ["in a code block being typed", "```\ncurl https://github.com/pingdotgg/t3code/pull/1 now"],

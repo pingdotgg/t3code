@@ -216,6 +216,7 @@ function codeRanges(
       (mode === "display" &&
         (node.type === "link" ||
           node.type === "linkReference" ||
+          node.type === "definition" ||
           node.type === "image" ||
           node.type === "imageReference"))
     ) {

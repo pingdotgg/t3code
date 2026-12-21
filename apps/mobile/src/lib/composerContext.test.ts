@@ -6,7 +6,7 @@ import {
   type OrchestrationMessageContext,
   type ServerProviderSkill,
 } from "@t3tools/contracts";
-import { collectComposerLinks } from "@t3tools/client-runtime/composer-links";
+import { collectComposerLinks, type ComposerLinks } from "@t3tools/client-runtime/composer-links";
 import { collectComposerInlineTokens } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 import { serializeAssistantCitation } from "@t3tools/shared/assistantCitations";
@@ -190,19 +190,23 @@ describe("mobile composer context", () => {
     ).toEqual(["$babysit"]);
   });
 
-  it("makes a chip of a known service's URL once a space ends it, and keeps it after that", () => {
+  it("makes a chip of a known service's URL once a space ends it, or at once when pasted", () => {
     const url = "https://github.com/pingdotgg/t3code/pull/1";
-    const chips = (text: string, shown?: ReturnType<typeof collectComposerLinks>) =>
+    const chips = (text: string, before?: ComposerLinks) =>
       composerContextEditorTokens(
         text,
         collectComposerInlineTokens(text, { findMath: markdownMathRanges }),
         composerSkillLabels([]),
         [],
-        collectComposerLinks(text, shown),
+        collectComposerLinks(text, before),
       ).map(({ type, source }) => [type, source]);
     expect(chips(`See ${url}`)).toEqual([]);
     expect(chips(`See ${url} `)).toEqual([["link", url]]);
-    expect(chips(`See ${url}`, collectComposerLinks(`See ${url} `))).toEqual([["link", url]]);
+    const spaced = `See ${url} `;
+    const shown = { text: spaced, links: collectComposerLinks(spaced) };
+    expect(chips(`See ${url}`, shown)).toEqual([["link", url]]);
+    expect(chips(`See ${url}`, { text: "See ", links: [] })).toEqual([["link", url]]);
+    expect(chips(`See ${url}`, { text: `See ${url.slice(0, -1)}`, links: [] })).toEqual([]);
     expect(chips(`$$\n${url}\n$$\n\n\`${url} \` and [it]( ${url} )`)).toEqual([]);
   });
 

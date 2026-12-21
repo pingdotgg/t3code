@@ -2,6 +2,7 @@ import {
   isMonochromeSourceControlIcon,
   sourceControlClients,
 } from "@t3tools/client-runtime/source-control-clients";
+import { markdownLinkExclusionRanges } from "@t3tools/shared/composerContextReferences";
 import { externalLinkLabel } from "@t3tools/shared/externalLinkLabel";
 import { inlineCodeFileLinkRegexFor } from "@t3tools/shared/markdownLinks";
 import {
@@ -93,6 +94,19 @@ function hostLinkIcon(definition: SourceControlDefinition | undefined, linkColor
 const LINK_DESTINATION = /\]:\s*<?(https?:\/\/[^\s>]+)/gi;
 const BARE_LINK = /(?<!\](?:\(|:)\s*)<(https?:\/\/[^\s<>]+)>/gi;
 
+/** The URLs that inline links and reference definitions give a text. Code only quotes them. */
+function namedLinkUrls(prepared: string): ReadonlySet<string> {
+  const named = Array.from(prepared.matchAll(LINK_DESTINATION));
+  if (named.length === 0) return markdownLinkUrls(prepared);
+  const links = markdownLinkExclusionRanges(prepared).filter(
+    ({ start }) => prepared[start] === "[",
+  );
+  const definitions = named.filter(({ index }) =>
+    links.some(({ start, end }) => start < index && index < end),
+  );
+  return new Set([...markdownLinkUrls(prepared), ...definitions.map(([, url]) => url!)]);
+}
+
 /**
  * A chat message's bare URLs of known services as pills of their short label: more entries of the
  * native view's `linksJson`. `prepared` has each bare URL written as `<url>` (preparedMarkdown). A
@@ -101,11 +115,10 @@ const BARE_LINK = /(?<!\](?:\(|:)\s*)<(https?:\/\/[^\s<>]+)>/gi;
 export function shortLinksJson(prepared: string, linkColor: string): string {
   const bare = new Set(Array.from(prepared.matchAll(BARE_LINK), ([, url]) => url!));
   if (bare.size === 0) return "";
-  const named = new Set(Array.from(prepared.matchAll(LINK_DESTINATION), ([, url]) => url!));
-  const linked = markdownLinkUrls(prepared);
+  const named = namedLinkUrls(prepared);
   const entries: MarkdownLinkEntry[] = [];
   for (const url of bare) {
-    const short = named.has(url) || linked.has(url) ? null : externalLinkLabel(url);
+    const short = named.has(url) ? null : externalLinkLabel(url);
     if (!short) continue;
     const icon = hostLinkIcon(sourceControlClients.findByPublicDomain(short.iconHost), linkColor);
     entries.push({

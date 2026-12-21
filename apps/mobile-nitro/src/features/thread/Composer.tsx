@@ -1,4 +1,4 @@
-import type { ComposerLinkOccurrence } from "@t3tools/client-runtime/composer-links";
+import type { ComposerLinks } from "@t3tools/client-runtime/composer-links";
 import { useAtomValue } from "@effect/atom-react";
 import {
   formatComposerModelMention,
@@ -706,7 +706,7 @@ export const Composer = memo(function Composer(props: {
   const locale = useFormattingLocale();
   const inlineTokens = useRef<ReadonlyArray<ComposerInlineToken>>([]);
   const modelTokens = useRef<ReadonlyArray<ComposerModelMentionOccurrence>>([]);
-  const linkTokens = useRef<ReadonlyArray<ComposerLinkOccurrence>>([]);
+  const linkTokens = useRef<ComposerLinks>({ text: "", links: [] });
   const chipsFor = (text: string) => {
     const result = composerChips({
       text,

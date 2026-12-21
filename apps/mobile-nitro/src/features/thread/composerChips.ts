@@ -1,7 +1,4 @@
-import {
-  collectComposerLinks,
-  type ComposerLinkOccurrence,
-} from "@t3tools/client-runtime/composer-links";
+import { collectComposerLinks, type ComposerLinks } from "@t3tools/client-runtime/composer-links";
 import {
   collectComposerModelMentions,
   type ComposerModelMentionOccurrence,
@@ -162,8 +159,8 @@ export interface ComposerChipInputs {
   readonly previous: ReadonlyArray<ComposerInlineToken>;
   /** The previous result's model mentions, kept the same way. */
   readonly previousModels: ReadonlyArray<ComposerModelMentionOccurrence>;
-  /** The previous result's links, kept the same way. */
-  readonly previousLinks: ReadonlyArray<ComposerLinkOccurrence>;
+  /** The previous result's links, kept the same way, and the text they were in. */
+  readonly previousLinks: ComposerLinks;
   readonly resolve?: MessageResolver;
   readonly locale?: string;
 }
@@ -176,7 +173,7 @@ export function composerChips(input: ComposerChipInputs): {
   readonly chips: ReadonlyArray<ComposerChip>;
   readonly inlineTokens: ReadonlyArray<ComposerInlineToken>;
   readonly models: ReadonlyArray<ComposerModelMentionOccurrence>;
-  readonly links: ReadonlyArray<ComposerLinkOccurrence>;
+  readonly links: ComposerLinks;
 } {
   const { text, theme } = input;
   // Parsing for formulas costs a Markdown pass; only `$` can open one.
@@ -296,5 +293,5 @@ export function composerChips(input: ComposerChipInputs): {
     ),
     ...secrets.map((secret) => chip(secret, secret.name, PRESENTATIONS.secret)),
   ].sort((left, right) => left.start - right.start);
-  return { chips, inlineTokens, models, links };
+  return { chips, inlineTokens, models, links: { text, links } };
 }

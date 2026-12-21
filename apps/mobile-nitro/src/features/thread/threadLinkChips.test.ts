@@ -77,6 +77,12 @@ describe("short links", () => {
     ]);
   });
 
+  it("labels a URL that a code example also gives a name", () => {
+    expect(labels(`\`\`\`md\n[the fix]: ${pull}\n\`\`\`\n\nSee ${pull}`)).toEqual([
+      [pull, "pingdotgg/t3code#1"],
+    ]);
+  });
+
   it.each([
     ["an inline link", `[the fix](${pull}) in ${pull}`],
     ["an inline link in brackets", `[the fix](<${pull}>)`],

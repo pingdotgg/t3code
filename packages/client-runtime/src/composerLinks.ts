@@ -8,6 +8,12 @@ export interface ComposerLinkOccurrence {
   readonly end: number;
 }
 
+/** A text and the links it showed as chips. */
+export interface ComposerLinks {
+  readonly text: string;
+  readonly links: ReadonlyArray<ComposerLinkOccurrence>;
+}
+
 const URL_CHARACTERS = /(?<!\S)https?:\/\/[A-Za-z0-9_.~:/?#@!$&,;=%+-]+/g;
 const URL_TRAILING_PUNCTUATION = new Set(".,;:!?_~");
 /** Closing marks may follow a URL; any other character means the URL goes on or was cut short. */
@@ -15,21 +21,24 @@ const URL_END = new RegExp(`[.,;:!?_~*)\\]}"']*(?:\\s|${SCRIPT_PUNCTUATION.sourc
 
 /**
  * Bare URLs the sent message shows by a short label. A URL waits for what follows it, so one still
- * being typed stays text; one in `shown` stays a chip when backspace removes the space after it.
+ * being typed stays text. Given the text `before` the last edit, a URL that the edit brought in
+ * whole, as a paste does, needs no wait, and a chip stays when backspace removes the space after it.
  */
 export function collectComposerLinks(
   text: string,
-  shown: ReadonlyArray<ComposerLinkOccurrence> = [],
+  before?: ComposerLinks,
 ): ReadonlyArray<ComposerLinkOccurrence> {
   const links = Array.from(text.matchAll(URL_CHARACTERS), ({ 0: url, index: start }) => {
     let length = url.length;
     while (URL_TRAILING_PUNCTUATION.has(url[length - 1]!)) length -= 1;
     return { source: url.slice(0, length), start, end: start + length };
   }).filter((link) => {
+    const start = text.slice(0, link.start + "https://".length);
+    const whole = before !== undefined && !before.text.startsWith(start);
     URL_END.lastIndex = link.end;
     return (
-      (URL_END.test(text) ||
-        shown.some((chip) => chip.start === link.start && chip.source === link.source)) &&
+      (URL_END.test(whole ? `${text}\n` : text) ||
+        before?.links.some((chip) => chip.start === link.start && chip.source === link.source)) &&
       externalLinkLabel(link.source) !== null
     );
   });
