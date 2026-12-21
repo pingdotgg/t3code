@@ -1055,6 +1055,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   let generation = 0;
   let lastLive: PreparedConnection | undefined;
   let replacement: Replacement | undefined;
+  let fallbackRouteId: string | undefined;
   // Once the probe gives up, a ready replacement can take over without
   // publishing an intermediate disconnect.
   let replacementReady = false;
@@ -1071,6 +1072,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const dial = driver.connect(
       latest,
       Effect.fnUntraced(function* (progress) {
+        if (dialOptions.replacing && progress.stage === "preparing") {
+          fallbackRouteId = progress.routeId;
+        }
         if (progress.stage !== "synchronizing")
           return yield* setLease(replacementSession, Option.none());
         yield* Ref.update(replacementSynchronizedRoutes, (count) => count + 1);
@@ -1644,11 +1648,16 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           continue;
         }
         if (probeEvent._tag === "PreferredReady") {
+          const checkedRouteId = preferred?.routeId;
           if (yield* takePreferred(pendingProbe())) return true;
-          if (replacementStatus(replacement) !== "ready") {
-            yield* cancelLosingReplacement;
-            yield* startDial;
-          }
+          // The fallback may itself have picked the stalled route. Keep a slow
+          // dial on another route so it does not have to authenticate again.
+          const status = replacementStatus(replacement);
+          if (status === "ready") continue;
+          if (status === "pending" && fallbackRouteId && fallbackRouteId !== checkedRouteId)
+            continue;
+          yield* cancelLosingReplacement;
+          yield* startDial;
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {

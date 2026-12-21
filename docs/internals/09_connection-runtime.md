@@ -99,7 +99,9 @@ active connections stay manageable without extending the credential's lifetime.
 - A preferred LAN address can answer a host check before a healthy tunnel answers its probe.
   Keep the fallback and probe running during the upgrade. A proxy can allow HTTP but
   silently drop the upgrade. Limit that wait and cool down a failed route before redialing.
-  A brief offline report can cancel a good upgrade, so cancellation alone must not delay the next check.
+  The fallback can pick the same stalled address. Restart it in that case, but let it
+  finish if it already chose a different address. A brief offline report can cancel
+  a good upgrade, so cancellation alone must not delay the next check.
 - Every switch needs evidence that the old socket was live. Start a probe at the switch
   if none is running. If it fails or misses its deadline, refresh reads made before the
   switch. A later switch can finish first, so track which socket served each read.

@@ -39,6 +39,7 @@ import { fetchRemoteEnvironmentDescriptor } from "../environment/descriptor.ts";
 export type ConnectionDriverProgress =
   | {
       readonly stage: "preparing";
+      readonly routeId?: string;
     }
   | {
       readonly stage: Exclude<ConnectionAttemptStage, "preparing">;
@@ -579,7 +580,7 @@ export const make = Effect.gen(function* () {
       entry,
       (route) => resumeCheck(route) ?? checkRoute(entry, route),
       Effect.fnUntraced(function* (route) {
-        yield* reportProgress({ stage: "preparing" });
+        yield* reportProgress({ stage: "preparing", routeId: connectionRouteId(route.target) });
         // A single route skips the route race above.
         const warm = resumeCheck(route);
         if (warm && !socketFirst) yield* warm;
@@ -627,7 +628,7 @@ export const make = Effect.gen(function* () {
           if (result._tag === "Success") return result.success;
           yield* remote.recordUpgrade(candidate.httpBaseUrl, false);
           if (result.failure.reason === "timeout") return yield* result.failure;
-          yield* reportProgress({ stage: "preparing" });
+          yield* reportProgress({ stage: "preparing", routeId: connectionRouteId(route.target) });
           return yield* open(yield* resolver.prepare(routeCatalog));
         });
         const { prepared, session } = yield* connectSocket;
