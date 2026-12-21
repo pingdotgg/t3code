@@ -2772,7 +2772,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
           threadKey: string,
           runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy | undefined,
         ) {
-          if (runtimePolicy === undefined || extraSkillRootsUnsupported) return;
+          if (runtimePolicy === undefined || extraSkillRootsUnsupported) return undefined;
           const skillRoots = (yield* Effect.forEach(
             runtimePolicy.workspace?.folders ?? [],
             (folder) => {
@@ -2784,17 +2784,19 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             },
           )).flat();
           const scopeKey = skillRootScopeKey(threadKey, runtimePolicy);
-          yield* skillRootsPermit.withPermits(1)(
+          return yield* skillRootsPermit.withPermits(1)(
             Effect.gen(function* () {
               skillRootsGeneration += 1;
+              const generation = skillRootsGeneration;
               const prev = skillScopeByThread.get(threadKey);
-              skillScopeByThread.set(threadKey, { scopeKey, generation: skillRootsGeneration });
+              skillScopeByThread.set(threadKey, { scopeKey, generation });
               if (prev !== undefined && prev.scopeKey !== scopeKey) {
                 pruneUnusedSkillRootScope(prev.scopeKey);
               }
               if (skillRoots.length === 0) skillRootsByScope.delete(scopeKey);
               else skillRootsByScope.set(scopeKey, skillRoots);
               yield* pushExtraSkillRoots();
+              return generation;
             }),
           );
         });
@@ -9947,59 +9949,69 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
             rejectIfRetired.pipe(
               Effect.andThen(ensureInitialized),
               Effect.andThen(syncExtraSkillRoots(threadInput.threadId, threadInput.runtimePolicy)),
-              Effect.andThen(
+              Effect.flatMap((syncedAtGeneration) =>
                 Effect.all([
                   mcpSessions.read(threadInput.threadId),
                   readMcpServerNames(threadInput.runtimePolicy.cwd),
                   adapterOptions.models ?? Effect.succeed([]),
                   backgroundCompactionEnabled,
-                ]),
-              ),
-              Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
-                client
-                  .request("thread/start", {
-                    ...codexThreadRuntimeParams({
-                      backgroundCompaction,
-                      lateBackgroundCompaction: supportsCompactionThreshold,
-                      threadId: threadInput.threadId,
-                      mcpSession,
-                      mcpServerNames,
-                      modelSelection: threadInput.modelSelection,
-                      runtimePolicy: threadInput.runtimePolicy,
-                      reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
-                    }),
-                    threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
-                      ? "subagent"
-                      : "user",
-                  })
-                  .pipe(
-                    Effect.tap((response) =>
-                      Effect.sync(() => {
-                        recordLoad(
-                          response.thread.id,
-                          mcpServerNames,
+                ]).pipe(
+                  Effect.flatMap(([mcpSession, mcpServerNames, models, backgroundCompaction]) =>
+                    client
+                      .request("thread/start", {
+                        ...codexThreadRuntimeParams({
                           backgroundCompaction,
-                          mcpSession !== undefined,
-                        );
-                      }),
-                    ),
+                          lateBackgroundCompaction: supportsCompactionThreshold,
+                          threadId: threadInput.threadId,
+                          mcpSession,
+                          mcpServerNames,
+                          modelSelection: threadInput.modelSelection,
+                          runtimePolicy: threadInput.runtimePolicy,
+                          reasoningEffort: codexReasoningEffort(models, threadInput.modelSelection),
+                        }),
+                        threadSource: IdAllocator.isDelegatedTaskThread(threadInput.threadId)
+                          ? "subagent"
+                          : "user",
+                      })
+                      .pipe(
+                        Effect.tap((response) =>
+                          Effect.sync(() => {
+                            recordLoad(
+                              response.thread.id,
+                              mcpServerNames,
+                              backgroundCompaction,
+                              mcpSession !== undefined,
+                            );
+                          }),
+                        ),
+                      ),
                   ),
-              ),
-              Effect.tap((response) => {
-                appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
-                return reportStartupPhase().pipe(
-                  Effect.andThen(reportMcpStartup(response.thread.id)),
-                );
-              }),
-              Effect.map((response): OrchestrationV2ProviderThread =>
-                providerThreadFromCodexThread({
-                  appThreadId: threadInput.threadId,
-                  idAllocator,
-                  ownerNodeId: null,
-                  providerSessionId: input.providerSessionId,
-                  providerInstanceId: adapterOptions.instanceId,
-                  thread: response.thread,
-                }),
+                  Effect.tap((response) => {
+                    appThreadByNativeThread.set(response.thread.id, threadInput.threadId);
+                    return reportStartupPhase().pipe(
+                      Effect.andThen(reportMcpStartup(response.thread.id)),
+                    );
+                  }),
+                  Effect.map((response): OrchestrationV2ProviderThread =>
+                    providerThreadFromCodexThread({
+                      appThreadId: threadInput.threadId,
+                      idAllocator,
+                      ownerNodeId: null,
+                      providerSessionId: input.providerSessionId,
+                      providerInstanceId: adapterOptions.instanceId,
+                      thread: response.thread,
+                    }),
+                  ),
+                  Effect.onError(() =>
+                    syncedAtGeneration === undefined
+                      ? Effect.void
+                      : releaseThreadSkillRoots(
+                          threadInput.threadId,
+                          threadInput.threadId,
+                          syncedAtGeneration,
+                        ).pipe(Effect.ignore, Effect.forkIn(scope)),
+                  ),
+                ),
               ),
               withAppServerDeadline("thread/start"),
               Effect.mapError(
