@@ -495,18 +495,22 @@ export const HTML_RENDER_NATIVE_OPEN_IMAGE_SCRIPT = `${nativeOpenImage}true;`;
 
 // The tag patterns below stop at the next `<` outside a quoted value, so matching stays linear in
 // the length of the document.
-function hasViewportMeta(markup: string): boolean {
+function* metaAttributes(markup: string): Generator<Map<string, string>> {
   for (const [, attrs = ""] of markup.matchAll(/<meta(?=[\s/])((?:[^"'<>]|"[^"]*"|'[^']*')*)>/gi)) {
-    for (const [, attrName, doubleQuoted, singleQuoted, unquoted] of attrs.matchAll(
+    const attributes = new Map<string, string>();
+    for (const [, attrName = "", doubleQuoted, singleQuoted, unquoted] of attrs.matchAll(
       /([^\s"'/<=>]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g,
     )) {
-      if (attrName?.toLowerCase() === "name") {
-        const value = doubleQuoted ?? singleQuoted ?? unquoted;
-        if (value?.toLowerCase() === "viewport") return true;
-        break;
-      }
+      const name = attrName.toLowerCase();
+      if (!attributes.has(name))
+        attributes.set(name, doubleQuoted ?? singleQuoted ?? unquoted ?? "");
     }
+    yield attributes;
   }
+}
+
+function hasMeta(markup: string, matches: (attributes: Map<string, string>) => boolean): boolean {
+  for (const attributes of metaAttributes(markup)) if (matches(attributes)) return true;
   return false;
 }
 
@@ -515,8 +519,14 @@ function bootstrapMarkup(markup: string): string {
   const light = htmlRenderTheme(T3_CODE_LIGHT_THEME_COLORS, "light");
   const defaultCss = `${rootRule(dark)}@media (prefers-color-scheme: light){${rootRule(light)}}`;
   return [
-    /<meta\s[^<>]*charset/i.test(markup.slice(0, 4096)) ? "" : '<meta charset="utf-8">',
-    hasViewportMeta(markup)
+    hasMeta(
+      markup.slice(0, 4096),
+      (attributes) =>
+        attributes.has("charset") || attributes.get("http-equiv")?.toLowerCase() === "content-type",
+    )
+      ? ""
+      : '<meta charset="utf-8">',
+    hasMeta(markup, (attributes) => attributes.get("name")?.toLowerCase() === "viewport")
       ? ""
       : '<meta name="viewport" content="width=device-width, initial-scale=1">',
     `<style id="t3-theme">${defaultCss}</style>`,

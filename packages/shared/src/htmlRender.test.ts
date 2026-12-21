@@ -84,6 +84,7 @@ describe("injectHtmlRenderBootstrap", () => {
     `<p data-template='<meta charset="utf-8"><meta name="viewport" content="width=1">'>Hi</p>`,
     `<p title="<head>">Hi</p>`,
     `<script></script title="> <head>"><p>Hi</p>`,
+    `<meta name="description" content="Use <code>charset</code> here"><p>café</p>`,
   ])("ignores markup inside the quoted attribute in %s", (html) => {
     const injected = injectHtmlRenderBootstrap(html);
     expect(
