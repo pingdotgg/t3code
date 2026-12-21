@@ -1,6 +1,7 @@
-// oxlint-disable effecttsgo/global-date -- Weekday names come from fixed UTC dates and Intl.
+// oxlint-disable effecttsgo/global-date -- Weekday names and time-picker values are local calendar dates.
 import {
   DEFAULT_SNOOZE_PRESETS,
+  MAX_SNOOZE_PRESET_MINUTES,
   SnoozePresetDay,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
@@ -8,7 +9,7 @@ import * as Equal from "effect/Equal";
 import * as Schema from "effect/Schema";
 import { msg, plural, type M, type Msg } from "gt-i18n";
 
-import { resolveSnoozePreset, snoozePresetId } from "./threadSettled.ts";
+import { localSnoozeTime, resolveSnoozePreset, snoozePresetId } from "./threadSettled.ts";
 
 export const SNOOZE_UNIT_MINUTES = { minutes: 1, hours: 60, days: 24 * 60 } as const;
 export type SnoozeDurationUnit = keyof typeof SNOOZE_UNIT_MINUTES;
@@ -76,6 +77,53 @@ export function splitSnoozeMinutes(minutes: number): {
   }
   return { amount: minutes, unit: "minutes" };
 }
+
+/**
+ * The fields a duration edits. The chosen unit stays while it divides the duration, so stepping
+ * 59 → 60 minutes does not jump to hours; otherwise the largest even unit is shown.
+ */
+export function snoozeDurationFields(
+  minutes: number,
+  chosenUnit: SnoozeDurationUnit,
+): { readonly unit: SnoozeDurationUnit; readonly amount: number; readonly maxAmount: number } {
+  const unit =
+    minutes % SNOOZE_UNIT_MINUTES[chosenUnit] === 0 ? chosenUnit : splitSnoozeMinutes(minutes).unit;
+  return {
+    unit,
+    amount: minutes / SNOOZE_UNIT_MINUTES[unit],
+    maxAmount: Math.floor(MAX_SNOOZE_PRESET_MINUTES / SNOOZE_UNIT_MINUTES[unit]),
+  };
+}
+
+/** Minutes for an amount of a unit, rounded and kept within what the setting accepts. */
+export function snoozeDurationMinutes(amount: number, unit: SnoozeDurationUnit): number {
+  const maxAmount = Math.floor(MAX_SNOOZE_PRESET_MINUTES / SNOOZE_UNIT_MINUTES[unit]);
+  return Math.min(maxAmount, Math.max(1, Math.round(amount))) * SNOOZE_UNIT_MINUTES[unit];
+}
+
+// Anchored with bounded quantifiers and no nesting, so matching is linear in the input length.
+const TIME_TEXT = /^(\d{1,2}):(\d{2})$/;
+
+/** Typed 24-hour text ("8:30", " 18:05 ") as the setting's "HH:MM", or null when not a time. */
+export function parseSnoozeTime(text: string): string | null {
+  const match = TIME_TEXT.exec(text.trim());
+  if (match === null) return null;
+  const hour = Number(match[1]);
+  const minute = Number(match[2]);
+  if (hour > 23 || minute > 59) return null;
+  return `${String(hour).padStart(2, "0")}:${match[2]}`;
+}
+
+/**
+ * A local Date at the option's time, for native time pickers. 2000-01-01 has no DST change in
+ * any zone, unlike today.
+ */
+export function snoozeTimeDate(time: string): Date {
+  return new Date(2000, 0, 1, Number(time.slice(0, 2)), Number(time.slice(3, 5)));
+}
+
+/** The "HH:MM" a native time picker's local Date stands for. */
+export const snoozeTimeOf = localSnoozeTime;
 
 // Offered in order when adding, skipping any already in the list.
 const ADD_CANDIDATES: ReadonlyArray<SnoozePresetSetting> = [

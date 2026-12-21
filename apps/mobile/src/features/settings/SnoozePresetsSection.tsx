@@ -1,7 +1,5 @@
-import { DateTimePicker } from "@expo/ui/community/datetime-picker";
 import {
   DEFAULT_SNOOZE_PRESETS,
-  MAX_SNOOZE_PRESET_MINUTES,
   MAX_SNOOZE_PRESETS,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
@@ -14,13 +12,17 @@ import {
   snoozePresetWhen,
   snoozePresetWhenLabel,
   snoozePresetWithWhen,
+  snoozeDurationFields,
+  snoozeDurationMinutes,
+  snoozeTimeDate,
+  snoozeTimeOf,
   snoozeUnitLabel,
   splitSnoozeMinutes,
   type SnoozeDurationUnit,
 } from "@t3tools/client-runtime/state/snooze-preset-editor";
 import { T, useGT, useLocale, useMessages } from "gt-react-native";
 import { useState, type ReactNode } from "react";
-import { Platform, Pressable, View } from "react-native";
+import { Pressable, View } from "react-native";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
@@ -28,12 +30,13 @@ import { IconButton } from "../../components/ui/IconButton";
 import { ListActionRow } from "../../components/ui/ListActionRow";
 import { Menu } from "../../components/ui/Menu";
 import { NumberField } from "../../components/ui/NumberField";
+import { TimeOfDayPicker } from "../../components/ui/TimeOfDayPicker";
 import { useNowMinuteMs } from "../../lib/clock";
 import { SettingsSection } from "./components/SettingsSection";
 
 const DURATION_UNITS = Object.keys(SNOOZE_UNIT_MINUTES) as SnoozeDurationUnit[];
-// The iOS field is a wheel listing every value, so long minute counts are reached in hours.
-const MAX_WHEEL_AMOUNT = 240;
+// The amount field may list every value, so long minute counts are reached in hours instead.
+const MAX_LISTED_AMOUNT = 240;
 
 /** Edits the snooze menu's options, the mobile counterpart of web's Snooze options row. */
 export function SnoozePresetsSection(props: {
@@ -179,14 +182,11 @@ function SnoozePresetRows(props: {
             </Text>
           </Pressable>
           {timePickerOpen && !props.disabled ? (
-            <DateTimePicker
-              value={timeValue(preset.time)}
-              mode="time"
-              display={Platform.OS === "ios" ? "spinner" : "default"}
-              onDismiss={() => setTimePickerOpen(false)}
-              onValueChange={(_, selected) => {
-                if (Platform.OS === "android") setTimePickerOpen(false);
-                const time = `${String(selected.getHours()).padStart(2, "0")}:${String(selected.getMinutes()).padStart(2, "0")}`;
+            <TimeOfDayPicker
+              value={snoozeTimeDate(preset.time)}
+              onClose={() => setTimePickerOpen(false)}
+              onChange={(selected) => {
+                const time = snoozeTimeOf(selected);
                 if (time !== preset.time) props.onChange({ ...preset, time });
               }}
             />
@@ -204,17 +204,10 @@ function DurationRows(props: {
 }) {
   const gt = useGT();
   const m = useMessages();
-  // The chosen unit stays put while stepping, so 59 → 60 minutes does not jump to hours.
   const [chosenUnit, setChosenUnit] = useState(() => splitSnoozeMinutes(props.minutes).unit);
-  const unit =
-    props.minutes % SNOOZE_UNIT_MINUTES[chosenUnit] === 0
-      ? chosenUnit
-      : splitSnoozeMinutes(props.minutes).unit;
-  const amount = props.minutes / SNOOZE_UNIT_MINUTES[unit];
-  const maxAmount = Math.min(
-    MAX_WHEEL_AMOUNT,
-    Math.floor(MAX_SNOOZE_PRESET_MINUTES / SNOOZE_UNIT_MINUTES[unit]),
-  );
+  const fields = snoozeDurationFields(props.minutes, chosenUnit);
+  const { unit, amount } = fields;
+  const maxAmount = Math.min(MAX_LISTED_AMOUNT, fields.maxAmount);
   return (
     <>
       <View className="min-h-14 flex-row items-center gap-3 border-t border-border-subtle px-4 py-2">
@@ -228,7 +221,8 @@ function DurationRows(props: {
           value={amount}
           disabled={props.disabled}
           onValueChange={(next) => {
-            if (next !== amount) props.onChange(next * SNOOZE_UNIT_MINUTES[unit]);
+            const minutes = snoozeDurationMinutes(next, unit);
+            if (minutes !== props.minutes) props.onChange(minutes);
           }}
         />
       </View>
@@ -245,7 +239,7 @@ function DurationRows(props: {
           const next = DURATION_UNITS.find((candidate) => candidate === value);
           if (next === undefined) return;
           setChosenUnit(next);
-          props.onChange(Math.min(amount * SNOOZE_UNIT_MINUTES[next], MAX_SNOOZE_PRESET_MINUTES));
+          props.onChange(snoozeDurationMinutes(amount, next));
         }}
       />
     </>
@@ -301,10 +295,4 @@ function MenuRow(props: {
       </Pressable>
     </Menu>
   );
-}
-
-function timeValue(time: string): Date {
-  const date = new Date();
-  date.setHours(Number(time.slice(0, 2)), Number(time.slice(3, 5)), 0, 0);
-  return date;
 }

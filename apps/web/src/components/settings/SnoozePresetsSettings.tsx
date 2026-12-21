@@ -1,7 +1,6 @@
 import { useState } from "react";
 import {
   DEFAULT_SNOOZE_PRESETS,
-  MAX_SNOOZE_PRESET_MINUTES,
   MAX_SNOOZE_PRESETS,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
@@ -16,6 +15,8 @@ import {
   snoozePresetWhen,
   snoozePresetWhenLabel,
   snoozePresetWithWhen,
+  snoozeDurationFields,
+  snoozeDurationMinutes,
   snoozeUnitLabel,
   splitSnoozeMinutes,
   type SnoozeDurationUnit,
@@ -353,14 +354,8 @@ function SnoozePresetFields(props: {
 function DurationFields(props: { minutes: number; onChange: (minutes: number) => void }) {
   const gt = useGT();
   const m = useMessages();
-  // The chosen unit stays put while stepping, so 59 → 60 minutes does not jump to hours.
   const [chosenUnit, setChosenUnit] = useState(() => splitSnoozeMinutes(props.minutes).unit);
-  const unit =
-    props.minutes % UNIT_MINUTES[chosenUnit] === 0
-      ? chosenUnit
-      : splitSnoozeMinutes(props.minutes).unit;
-  const amount = props.minutes / UNIT_MINUTES[unit];
-  const maxAmount = Math.floor(MAX_SNOOZE_PRESET_MINUTES / UNIT_MINUTES[unit]);
+  const { unit, amount, maxAmount } = snoozeDurationFields(props.minutes, chosenUnit);
   // Typing stays local until the field commits (blur, Enter, or a step), so half-typed
   // values never reach the server.
   const [draft, setDraft] = useState<number | null>(amount);
@@ -384,9 +379,9 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
             setDraft(amount);
             return;
           }
-          const next = Math.min(maxAmount, Math.max(1, Math.round(value)));
-          setDraft(next);
-          if (next !== amount) props.onChange(next * UNIT_MINUTES[unit]);
+          const minutes = snoozeDurationMinutes(value, unit);
+          setDraft(minutes / UNIT_MINUTES[unit]);
+          if (minutes !== props.minutes) props.onChange(minutes);
         }}
       >
         <NumberFieldGroup>
@@ -403,7 +398,7 @@ function DurationFields(props: { minutes: number; onChange: (minutes: number) =>
         onValueChange={(value) => {
           if (value === "minutes" || value === "hours" || value === "days") {
             setChosenUnit(value);
-            props.onChange(Math.min(amount * UNIT_MINUTES[value], MAX_SNOOZE_PRESET_MINUTES));
+            props.onChange(snoozeDurationMinutes(amount, value));
           }
         }}
       >

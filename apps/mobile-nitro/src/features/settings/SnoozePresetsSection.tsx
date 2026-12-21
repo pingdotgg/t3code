@@ -1,6 +1,5 @@
 import {
   DEFAULT_SNOOZE_PRESETS,
-  MAX_SNOOZE_PRESET_MINUTES,
   MAX_SNOOZE_PRESETS,
   type SnoozePresetSetting,
 } from "@t3tools/contracts/settings";
@@ -13,6 +12,9 @@ import {
   snoozePresetWhen,
   snoozePresetWhenLabel,
   snoozePresetWithWhen,
+  parseSnoozeTime,
+  snoozeDurationFields,
+  snoozeDurationMinutes,
   snoozeUnitLabel,
   splitSnoozeMinutes,
   type SnoozeDurationUnit,
@@ -238,17 +240,11 @@ function SnoozeDurationRow(props: {
 }) {
   const theme = useTheme();
   const m = useMessages();
-  // The chosen unit stays put while stepping, so 59 → 60 minutes does not jump to hours.
   const [chosenUnit, setChosenUnit] = useState(() => splitSnoozeMinutes(props.minutes).unit);
-  const unit =
-    props.minutes % SNOOZE_UNIT_MINUTES[chosenUnit] === 0
-      ? chosenUnit
-      : splitSnoozeMinutes(props.minutes).unit;
-  const amount = props.minutes / SNOOZE_UNIT_MINUTES[unit];
-  const maxAmount = Math.floor(MAX_SNOOZE_PRESET_MINUTES / SNOOZE_UNIT_MINUTES[unit]);
+  const { unit, amount, maxAmount } = snoozeDurationFields(props.minutes, chosenUnit);
   const setAmount = (next: number) => {
-    const clamped = Math.min(maxAmount, Math.max(1, Math.round(next)));
-    if (clamped !== amount) props.onChange(clamped * SNOOZE_UNIT_MINUTES[unit]);
+    const minutes = snoozeDurationMinutes(next, unit);
+    if (minutes !== props.minutes) props.onChange(minutes);
   };
   const canDecrease = !props.disabled && amount > 1;
   const canIncrease = !props.disabled && amount < maxAmount;
@@ -318,9 +314,7 @@ function SnoozeDurationRow(props: {
               const next = DURATION_UNITS.find((candidate) => candidate === value);
               if (next === undefined) return;
               setChosenUnit(next);
-              props.onChange(
-                Math.min(amount * SNOOZE_UNIT_MINUTES[next], MAX_SNOOZE_PRESET_MINUTES),
-              );
+              props.onChange(snoozeDurationMinutes(amount, next));
             }}
           />
         </View>
@@ -328,9 +322,6 @@ function SnoozeDurationRow(props: {
     </View>
   );
 }
-
-// Anchored with fixed-width groups and no nesting, so matching is linear in the input length.
-const TIME_PATTERN = /^(\d{1,2}):(\d{2})$/;
 
 function SnoozeTimeRow(props: {
   readonly time: string;
@@ -347,13 +338,8 @@ function SnoozeTimeRow(props: {
       initialValue: props.time,
       confirmText: m(msg("Save")),
     });
-    const match = raw === undefined ? null : TIME_PATTERN.exec(raw.trim());
-    if (match === null) return;
-    const hour = Number(match[1]);
-    const minute = Number(match[2]);
-    if (hour > 23 || minute > 59) return;
-    const time = `${String(hour).padStart(2, "0")}:${match[2]}`;
-    if (time !== props.time) props.onChange(time);
+    const time = raw === undefined ? null : parseSnoozeTime(raw);
+    if (time !== null && time !== props.time) props.onChange(time);
   };
   return (
     <Pressable onPress={() => void enterTime()}>
