@@ -326,12 +326,26 @@ function labelText(node: XmlNode): string {
   // script, or an SVG's metadata and description.
   const tag = tagName(node);
   if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
+  // Pandoc's $5\,\mathrm{kg}$ and $x=1 \quad y=2$ space their parts with <mspace>. Keep a space
+  // where it has a positive width, as the page shows, so the title does not read 5kg or x=1y=2.
+  if (tag === "mspace") {
+    const width = node.attrs.width?.trim() ?? "";
+    if (/^(?:(?:very){0,2}(?:thin|thick)|medium)mathspace$/.test(width)) return " ";
+    const length = /^\+?((?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)([a-z]+)$/i.exec(width);
+    const unit =
+      /^(?:px|in|cm|mm|pt|pc|q|r?(?:em|ex|ch|cap|ic|lh)|(?:[sld]?v|cq)(?:[whib]|min|max))$/i;
+    return length && Number(length[1]) > 0 && unit.test(length[2]!) ? " " : "";
+  }
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
   const only = node.children.length === 1 ? node.children[0] : undefined;
-  if ((tag === "sup" || tag === "sub") && only?.name === "#text")
-    return scriptNumber(tag, only.text) ?? only.text;
+  if ((tag === "sup" || tag === "sub") && only?.name === "#text") {
+    // A space inside the tag, as in <sup>6 </sup>, stays beside the raised digits.
+    const number = only.text.trim();
+    const value = scriptNumber(tag, number);
+    return value ? only.text.replace(number, value) : only.text;
+  }
   // A MathML script such as Pandoc's $x^2$ reads the same way.
   if (tag === "msup" || tag === "msub") {
     const [base, script, extra] = node.children.filter((child) => child.name !== "#text");
@@ -352,7 +366,28 @@ function labelText(node: XmlNode): string {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
     if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
   }
-  return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
+  if (node.name === "#text") return node.text;
+  const parts = node.children.map(navLabelText);
+  // As in the document text, a MathML space only parts a word or number from the next one; beside
+  // an operator it is left out, so $a \, + b$ reads a+b.
+  const after: string[] = [];
+  for (let index = parts.length - 1, next = ""; index >= 0; index--) {
+    after[index] = next;
+    next = parts[index]!.trimStart().slice(0, 1) || next;
+  }
+  let before = "";
+  parts.forEach((part, index) => {
+    if (part === " " && tagName(node.children[index]!) === "mspace") {
+      const next = after[index]!;
+      if (
+        (before && !/[\p{L}\p{M}\p{Nd})]/u.test(before)) ||
+        (next && !/[\p{L}\p{Nd}(]/u.test(next))
+      )
+        parts[index] = "";
+    }
+    before = part.trimEnd().slice(-1) || before;
+  });
+  return parts.join("");
 }
 
 // Resolve references once per navigation document, including labels after the table of contents.
