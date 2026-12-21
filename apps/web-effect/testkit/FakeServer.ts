@@ -27,6 +27,7 @@ import * as Secrets from "./server/Secrets.ts";
 import * as Settings from "./server/Settings.ts";
 import * as Shell from "./server/Shell.ts";
 import * as SourceControl from "./server/SourceControl.ts";
+import * as Tools from "./server/Tools.ts";
 import * as Threads from "./server/Threads.ts";
 import * as Voice from "./server/Voice.ts";
 import * as Workspace from "./server/Workspace.ts";
@@ -72,6 +73,7 @@ export interface FakeServerOptions {
   readonly workflows?: Workflows.WorkflowsOptions;
   readonly projects?: Projects.ProjectsOptions;
   readonly access?: Access.AccessOptions;
+  readonly tools?: Tools.ToolsOptions;
   readonly diagnostics?: Diagnostics.DiagnosticsOptions;
   readonly connections?: Connections.ConnectionsOptions;
   readonly previews?: Previews.PreviewsOptions;
@@ -206,6 +208,7 @@ export const makeFakeServer = (host: FakeHost, options: FakeServerOptions = {}) 
     diagnostics: Diagnostics.install(ctx, options.diagnostics),
     projects: Projects.install(ctx, shell, options.projects),
     access: Access.install(ctx, options.access),
+    tools: Tools.install(ctx, options.tools),
     connections: Connections.install(ctx, options.connections),
     previews: Previews.install(ctx, options.previews),
     guests: Guests.install(ctx, shell, threads),
