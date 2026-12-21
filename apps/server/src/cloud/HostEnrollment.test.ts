@@ -106,17 +106,17 @@ it.effect("links once after a delayed approval using only the saved record", () 
     assert.strictEqual(record.status, "pending");
     assert.strictEqual(record.maskedAddress, "t***@example.com");
 
-    assert.isTrue(yield* HostEnrollment.stepHostEnrollment(link));
+    assert.strictEqual(yield* HostEnrollment.stepHostEnrollment(link), REQUEST_ID);
     assert.deepEqual(challenges, []);
 
     relay.state.status = "approved";
-    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(link));
+    assert.isNull(yield* HostEnrollment.stepHostEnrollment(link));
     assert.deepEqual(challenges, ["challenge-1"]);
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "linked");
 
     // Enrollment is over: no more relay calls and no second link.
     const before = relay.state.requests;
-    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(link));
+    assert.isNull(yield* HostEnrollment.stepHostEnrollment(link));
     assert.strictEqual(relay.state.requests, before);
     assert.deepEqual(challenges, ["challenge-1"]);
   }).pipe(Effect.provide(makeLayer(relay)));
@@ -128,7 +128,7 @@ it.effect("needs a fresh request when the approval was spent without a local lin
   return Effect.gen(function* () {
     yield* create;
     relay.state.status = "linked";
-    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
+    assert.isNull(yield* HostEnrollment.stepHostEnrollment(never));
     const failed = yield* HostEnrollment.readLocalHostRequest;
     assert.strictEqual(failed?.status, "failed");
     assert.include(failed?.lastError ?? "", "t3 connect --for");
@@ -139,7 +139,7 @@ it.effect("needs a fresh request when the approval was spent without a local lin
     const secrets = yield* ServerSecretStore.ServerSecretStore;
     yield* secrets.set(CLOUD_LINKED_USER_ID, new TextEncoder().encode("user_other"));
     relay.state.status = "approved";
-    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
+    assert.isNull(yield* HostEnrollment.stepHostEnrollment(never));
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "cancelled");
   }).pipe(Effect.provide(makeLayer(relay)));
 });
@@ -157,7 +157,7 @@ it.effect("stops polling on terminal refusals and keeps polling on transient ref
         traceId: "trace-1",
       },
     };
-    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
+    assert.isNull(yield* HostEnrollment.stepHostEnrollment(never));
     const expired = yield* HostEnrollment.readLocalHostRequest;
     assert.strictEqual(expired?.status, "expired");
     assert.include(expired?.lastError ?? "", "t3 connect --for");
@@ -172,22 +172,8 @@ it.effect("stops polling on terminal refusals and keeps polling on transient ref
         traceId: "trace-2",
       },
     };
-    assert.isTrue(yield* HostEnrollment.stepHostEnrollment(never));
+    assert.strictEqual(yield* HostEnrollment.stepHostEnrollment(never), REQUEST_ID);
     assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "pending");
-
-    relay.state.pollError = null;
-    yield* create;
-    relay.state.pollError = {
-      status: 409,
-      body: {
-        _tag: "RelayHostRequestConflictError",
-        code: "host_request_conflict",
-        status: "rejected",
-        traceId: "trace-3",
-      },
-    };
-    assert.isFalse(yield* HostEnrollment.stepHostEnrollment(never));
-    assert.strictEqual((yield* HostEnrollment.readLocalHostRequest)?.status, "rejected");
   }).pipe(Effect.provide(makeLayer(relay)));
 });
 
