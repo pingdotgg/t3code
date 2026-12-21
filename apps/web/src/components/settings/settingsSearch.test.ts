@@ -82,23 +82,22 @@ describe("searchSettings", () => {
     }
   });
 
-  it("shows the Tools page in nav and search only when an environment has the Labs MCP gateway on", () => {
-    for (const enabled of [false, true]) {
-      const navPaths = settingsNavGroups(false, enabled).flatMap((group) => group.paths);
+  it("shows the Tools page in nav and finds MCP servers in search whenever an environment exists", () => {
+    const navPaths = settingsNavGroups(false).flatMap((group) => group.paths);
+    expect(navPaths).toContain("/settings/tools");
+    for (const hasEnvironment of [false, true]) {
       const searchPaths = searchSettings(
         "mcp",
         filterAvailableSettingsSearchItems({
           hasCloudPublicConfig: false,
-          hasEnvironment: true,
-          hasProviderSettingsEnvironment: true,
+          hasEnvironment,
+          hasProviderSettingsEnvironment: hasEnvironment,
           canManageLocalBackend: false,
           isWslSettingsRowVisible: false,
           hasThreadAutoSettlement: false,
-          hasMcpGatewayEnvironment: enabled,
         }),
       ).map((item) => item.to);
-      expect(navPaths.includes("/settings/tools")).toBe(enabled);
-      expect(searchPaths.includes("/settings/tools")).toBe(enabled);
+      expect(searchPaths.includes("/settings/tools")).toBe(hasEnvironment);
     }
   });
 
@@ -185,7 +184,6 @@ describe("searchSettings", () => {
       hasAgentFeedbackEnvironment: true,
       hasTextGeneratorsEnvironment: true,
       hasSecretProvidersEnvironment: true,
-      hasMcpGatewayEnvironment: true,
     }).filter((item) => item.to === "/settings/labs");
 
     const blockedInAllScope = labsItems
