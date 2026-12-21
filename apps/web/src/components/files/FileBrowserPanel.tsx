@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type ProjectEntry,
 } from "@t3tools/contracts";
+import { projectEntryPath, projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { FileTree, useFileTree, useFileTreeSearch, useFileTreeSelector } from "@pierre/trees/react";
 import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
@@ -69,7 +70,7 @@ export default function FileBrowserPanel({
   environmentId,
   cwd,
   projectName,
-  selectedPath,
+  selectedPath: requestedPath,
   selectedPathRevealId,
   onOpenFile,
   onOpenFilePreview,
@@ -78,8 +79,10 @@ export default function FileBrowserPanel({
   hostFolder = false,
   answersPanelFind = false,
 }: FileBrowserPanelProps) {
-  const panelPath = (relativePath: string) =>
-    hostFolder ? joinHostPath(cwd, relativePath) : relativePath;
+  const selectedPath =
+    requestedPath && !hostFolder ? projectEntryPath(requestedPath) : requestedPath;
+  const hostEntryPath = (path: string) => joinHostPath(cwd, path);
+  const panelPath = hostFolder ? hostEntryPath : projectPanelPath;
   const gt = useGT();
   const messages = useMessages();
   const { resolvedTheme } = useTheme();
@@ -143,7 +146,7 @@ export default function FileBrowserPanel({
   const loadingDirectoriesRef = useRef(loadingDirectories);
   const revalidateDirectory = useStableCallback(revalidate);
   const dragMention = createFileTreeDragMentionController(
-    hostFolder ? { mentionPath: (path: string) => joinHostPath(cwd, path) } : {},
+    hostFolder ? { mentionPath: hostEntryPath } : {},
   );
   const { model } = useFileTree({
     composition: {

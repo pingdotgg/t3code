@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import type {
   ContextMenuItem as TreeContextMenuItem,
   ContextMenuOpenContext as TreeContextMenuOpenContext,
@@ -112,8 +113,9 @@ export function useFileBrowserEntryContextMenu(input: {
       const api = readLocalApi();
       if (!api) return context.close();
       const relativePath = item.path.replace(/\/$/, "");
-      const panelPath = input.hostFolder ? joinHostPath(input.cwd, relativePath) : relativePath;
-      const mention = serializeComposerFileLink(panelPath);
+      const hostPath = input.hostFolder ? joinHostPath(input.cwd, relativePath) : null;
+      const panelPath = hostPath ?? projectPanelPath(relativePath);
+      const mention = serializeComposerFileLink(hostPath ?? relativePath);
       const pointer = pointerRef.current;
       const pointerIsFresh = pointer !== null && performance.now() - pointer.at < 1000;
       const anchorRect = context.anchorElement.getBoundingClientRect();
