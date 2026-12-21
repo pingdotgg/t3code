@@ -84,7 +84,7 @@ const tasks = NodeFS.readFileSync(tasksFile, "utf8")
 
 // The agent must work through the app, not around it: a shell `mv` would pass a Finder task.
 const PROMPT_PREFIX =
-  "Do this through the app's own interface with the computer_* tools. Don't use the shell or scripts to do the task itself.\n\n";
+  "Do this through the app's own interface with the computer_* tools. Don't use the shell or scripts to do the task itself. Nobody is watching, so don't ask questions: if you can't finish, say why and stop.\n\n";
 
 const SHELL_DOES_WORK =
   /\b(mv|cp|rm|touch|mkdir|osascript|tee|perl|python3?|node|ruby|sed -i|open|xdg-open|xdotool|xfconf-query|gsettings|unzip)\b|[^2&]>/;
@@ -336,6 +336,7 @@ const runT3 = async (task: Task, baseDir: string) => {
   const stopWatch = watchFrontmost();
   let result: Record<string, unknown> = {};
   let error: string | undefined;
+  let askedUser = false;
   try {
     result = await cli(baseDir, [
       "start",
@@ -353,8 +354,19 @@ const runT3 = async (task: Task, baseDir: string) => {
     error = String((cause as { stderr?: string }).stderr ?? cause).slice(0, 2000);
     const parsed = /"threadId":"([^"]+)"/.exec(String((cause as { stdout?: string }).stdout ?? ""));
     if (parsed !== null) result = { threadId: parsed[1] };
+    askedUser = (cause as { code?: unknown }).code === 2;
   }
   const elapsedMs = Date.now() - startedAt;
+  // A thread waiting on a question keeps the computer control lease and would lock out every
+  // later sample, so answer it and let the turn end.
+  if (askedUser && typeof result.threadId === "string") {
+    await cli(baseDir, [
+      "send",
+      result.threadId,
+      "Stop here. Don't do anything else.",
+      "--wait",
+    ]).catch(() => undefined);
+  }
   const frontmost = await stopWatch();
   const threadId = typeof result.threadId === "string" ? result.threadId : undefined;
   const text = JSON.stringify(result.text ?? result.reply ?? result.message ?? "");
@@ -363,6 +375,7 @@ const runT3 = async (task: Task, baseDir: string) => {
     frontmost,
     threadId,
     error,
+    askedUser,
     finalText: text.slice(0, 2000),
     ...(threadId === undefined
       ? { toolCalls: {}, shellCommands: [] as Array<string> }
