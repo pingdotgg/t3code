@@ -297,7 +297,7 @@ export default function FileBrowserPanel({
           return;
         }
         if (clicked === "download") {
-          downloadFile?.(cwd, relativePath);
+          downloadFile?.(cwd, projectPanelPath(relativePath));
           return;
         }
         if (clicked === "copy-path" || clicked === "copy-mention") {
