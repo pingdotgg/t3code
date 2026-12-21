@@ -142,7 +142,8 @@ export function VoiceItemStatus(props: {
           className="w-5 items-center justify-center"
           importantForAccessibility="no-hide-descendants"
         >
-          {inFlight ? (
+          {inFlight && !figure ? (
+            // Only while nothing is measured: beside a moving bar it would be a second, restless signal.
             <AppActivityIndicator size="small" colorClassName="accent-icon-muted" />
           ) : (
             <SymbolView
