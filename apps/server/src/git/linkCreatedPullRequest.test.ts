@@ -212,6 +212,57 @@ describe("linkCreatedPullRequest", () => {
       url: "http://forge.example:3000/acme/web/pulls/7",
     });
   });
+
+  it.effect("resolves a repository identity only when the URL cannot key the pull request", () =>
+    Effect.gen(function* () {
+      const { commands, dispatch } = yield* recordingDispatch();
+      const lookups = { thread: 0, identity: 0 };
+      const link = (pr: GitRunStackedActionResult["pr"]) =>
+        Effect.gen(function* () {
+          const orchestrator = yield* Orchestrator.OrchestratorV2;
+          const identities = yield* RepositoryIdentityResolver.RepositoryIdentityResolver;
+          yield* linkCreatedPullRequest({
+            threadId: THREAD_ID,
+            result: prResult(pr),
+            cwd: "/work/tracked",
+            commandId,
+          }).pipe(
+            Effect.provideService(Orchestrator.OrchestratorV2, {
+              ...orchestrator,
+              getThreadShell: (threadId) => {
+                lookups.thread += 1;
+                return orchestrator.getThreadShell(threadId);
+              },
+            }),
+            Effect.provideService(RepositoryIdentityResolver.RepositoryIdentityResolver, {
+              ...identities,
+              resolve: (cwd) => {
+                lookups.identity += 1;
+                return identities.resolve(cwd);
+              },
+            }),
+          );
+        }).pipe(Effect.provide(layerDependenciesFor(dispatch)));
+
+      yield* link({ status: "skipped_not_requested" });
+      expect(lookups).toEqual({ thread: 0, identity: 0 });
+
+      yield* link({
+        status: "created",
+        number: 42,
+        url: "https://github.com/t3tools/t3code/pull/42",
+      });
+      expect(lookups).toEqual({ thread: 1, identity: 0 });
+
+      yield* link({ status: "created", number: 7, url: "https://ghe.internal/x/7" });
+      expect(lookups).toEqual({ thread: 2, identity: 1 });
+
+      expect(yield* Ref.get(commands)).toMatchObject([
+        { repository: "t3tools/t3code", number: 42 },
+        { repository: "platform/tracked", number: 7 },
+      ]);
+    }),
+  );
 });
 
 it.effect(
