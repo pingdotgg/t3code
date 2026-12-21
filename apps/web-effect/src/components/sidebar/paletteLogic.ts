@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { isolateRightToLeft } from "../../lib/bidi.ts";
 import { threadChipCopyTarget } from "@t3tools/client-runtime/thread-reference";
 import type { ThreadGroup } from "@t3tools/contracts";
@@ -28,7 +29,7 @@ import { isThreadActiveStatus, sameProjectRef, sameThreadRef } from "../../model
 import { projectKey, threadKey } from "@t3tools/client-runtime/state/entities";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 import { pickableProjectGroups } from "@t3tools/client-runtime/state/project-grouping";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import {
   type AddProjectRemoteSource,
   addProjectRemoteSourceLabel,
@@ -1345,7 +1346,7 @@ function threadRowContext(
 function threadItem(input: PaletteContext, thread: SidebarThread, group: string): PaletteItem {
   const project = findProject(input, thread.groupProject);
   const age = threadActivityTimestamp(thread);
-  const ageLabel = age === null ? "" : formatRelativeTimeLabel(age, Date.parse(input.now), input.m);
+  const ageLabel = age === null ? "" : formatRelativeTimeLabel(age, input.m, Date.parse(input.now));
   const status =
     group === "archived"
       ? input.m(msg({ context: "thread state" })`Archived`)

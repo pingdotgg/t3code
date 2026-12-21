@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Component, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { resolvePullRequestPreviewTarget } from "@t3tools/client-runtime/change-request-links";
@@ -23,7 +24,7 @@ import { I18n } from "../../i18n/I18n.ts";
 import type { ShellState } from "../../model.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { LinkUrlTooltip } from "../../lib/markdown/linkUrlTooltip.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import { GetPullRequestActivity } from "../../queries/GetPullRequestActivity.ts";
 import { GetPullRequestPreview } from "../../queries/GetPullRequestPreview.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
@@ -108,7 +109,7 @@ function LinkedComment<Msg>(
           h.span.attr("aria-hidden", "true").children("·"),
           h.span
             .class("shrink-0")
-            .children(formatRelativeTimeLabel(subject.createdAt, Date.now(), m)),
+            .children(formatRelativeTimeLabel(subject.createdAt, m, Date.now())),
         ),
       subject.excerpt === null
         ? null
@@ -146,7 +147,7 @@ function LinkedCommit<Msg>(
           h.span.attr("aria-hidden", "true").children("·"),
           h.span
             .class("shrink-0")
-            .children(formatRelativeTimeLabel(commit.committedDate, Date.now(), m)),
+            .children(formatRelativeTimeLabel(commit.committedDate, m, Date.now())),
         ),
     );
 }
@@ -339,7 +340,7 @@ const PullRequestLinkCardBase = Html.component({
                                 .class("shrink-0")
                                 .children(
                                   m(
-                                    msg`opened ${{ time: formatRelativeTimeLabel(createdAt, Date.now(), m) }}`,
+                                    msg`opened ${{ time: formatRelativeTimeLabel(createdAt, m, Date.now()) }}`,
                                   ),
                                 ),
                             ],

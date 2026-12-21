@@ -133,8 +133,33 @@ it.effect("once the agent has started, a finished setup folds to one summary row
     s.expect(Locator.text("Worktree ready, setup script failed"))
       .toExist()
       .expect(Locator.text("Install deps"))
+      .toBeAbsent()
+      .expect(Locator.text("ERR! missing package"))
       .toBeAbsent();
   }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
+);
+
+it.effect(
+  "a folded failed setup shows its exit status and output in Details, as apps/web (#60807)",
+  () =>
+    Effect.gen(function* () {
+      const failed = snapshot("done", "failed", ["ERR! missing package"]);
+      const s = yield* HtmlScene.make(WorktreeSetupCard, {
+        threadId,
+        snapshot: {
+          ...failed,
+          stages: failed.stages.map((entry) =>
+            entry.id === "setup-script" ? { ...entry, detail: "exit 1" } : entry,
+          ),
+        },
+        embedded: true,
+      });
+      s.click(button("Details"))
+        .expect(Locator.text("exit 1"))
+        .toExist()
+        .expect(Locator.text("ERR! missing package"))
+        .toExist();
+    }).pipe(Effect.provide(ThreadApiFixtures.layerMemory)),
 );
 
 it.effect("a running clock shows tenths of a second for its first ten seconds, as apps/web", () =>

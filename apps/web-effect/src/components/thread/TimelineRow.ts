@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { imageMimeType } from "@t3tools/shared/image";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { trimMessageText } from "@t3tools/shared/model";
@@ -38,7 +39,7 @@ import { toolActivityFaviconUrl } from "@t3tools/shared/favicon";
 import {
   resolveSubagentMetadata,
   subagentCardDetail,
-  subagentDetailPreview,
+  subagentCardPreview,
 } from "@t3tools/client-runtime/state/subagent-display";
 import { waitingOnSubagentsLabel } from "@t3tools/client-runtime/state/subagentRuntime";
 import { resolveViewedImageAsset } from "@t3tools/client-runtime/work-log/presentation";
@@ -135,7 +136,6 @@ import { localeOf, messagesFor } from "../../i18n/messages.ts";
 import {
   formatChatTimestampTooltip,
   formatDayAwareTimestamp,
-  formatRelativeTimeLabel,
   formatUpcomingTimestamp,
 } from "../../lib/time.ts";
 import { middleTruncateName } from "../../lib/attachmentName.ts";
@@ -309,6 +309,8 @@ export const TimelineRowProps = Schema.Struct({
   awaitingUser: Schema.optional(Schema.Boolean),
   /** The owner can show HTML and PDF files in the thread's integrated browser. */
   canOpenInBrowser: Schema.optional(Schema.Boolean),
+  /** Drawn in a thread pop-out, which has no side panel to open a linked thread in. */
+  inPopout: Schema.optional(Schema.Boolean),
   /** The owner shows this thread's Diff beside it, which a file link's menu can open. */
   opensDiff: Schema.optional(Schema.Boolean),
   /** The thread's host runs Windows, where bare commands run in cmd or PowerShell. */
@@ -3803,7 +3805,7 @@ function workflowMemberTooltip(h: H, m: M, member: WorkflowMember, driver: strin
   const { modelLabel } = resolveSubagentMetadata({ model: member.model }, m);
   const working = isOrchestrationV2WorkActive(member.status);
   const failed = member.status === "failed";
-  const preview = subagentDetailPreview(member);
+  const preview = subagentCardPreview(member);
   const icon = (node: LucideIconNode) =>
     LucideIcon(h, node, { size: 12 }).attr("class", "size-3 shrink-0");
   return h.div.class("flex min-w-0 max-w-80 flex-col gap-2 px-1 py-2 text-left").children(
@@ -4880,7 +4882,7 @@ function renderStatus(
         msg`Snoozed, ${{ remaining: snoozeWakeLabel(row.snoozedUntil!, { now: new Date(now).toISOString() }, m) }} left`,
       )
     : row.settledAt
-      ? m(msg`Settled ${{ time: formatRelativeTimeLabel(row.settledAt, now, m) }}`)
+      ? m(msg`Settled ${{ time: formatRelativeTimeLabel(row.settledAt, m, now) }}`)
       : m(msg({ context: "thread status" })`Settled`);
   return h.div
     .attr("data-chat-thread-status-line", "true")
@@ -5730,10 +5732,11 @@ export const TimelineRowCore = Html.component({
     RightClickedSubagent: ($, { target, x, y }) => {
       const viaEnvironmentId = $.props.environmentId;
       const panel =
-        target.remote === null ||
-        (viaEnvironmentId !== undefined &&
-          linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
-            .mode === "linked");
+        $.props.inPopout !== true &&
+        (target.remote === null ||
+          (viaEnvironmentId !== undefined &&
+            linkedThreadOpenOf($.queries.remoteOpens, viaEnvironmentId, target.remote.environmentId)
+              .mode === "linked"));
       return $.run(
         ...nativeMenu(
           sideThreadMenuItems(messagesFor($.reads.i18n.locale), panel),

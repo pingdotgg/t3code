@@ -34,12 +34,15 @@ const thread: Parameters<typeof findServerOf>[1] = {
   theme: "light",
   provider: codex,
   cwd: "/workspace/app",
+  noneSelectedLabel: "Nichts ausgewählt",
 };
 
 it("names the thread's provider to a server that labels skills itself, as apps/web", () => {
   assert.deepStrictEqual(findServerOf(withSkills(true), thread), {
     progressive: false,
     theme: "light",
+    // The server counts an answered card's "None selected" as the reader sees it.
+    noneSelectedLabel: "Nichts ausgewählt",
     providerInstanceId: codex,
     skills: null,
   });

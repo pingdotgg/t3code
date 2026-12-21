@@ -2,7 +2,14 @@ import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 
 import type { ProjectItem } from "../model.ts";
-import { DEFAULT_PROJECT_GROUPING, groupProjects, showsProjectMachine } from "./projectGroups.ts";
+import { mSource } from "gt-i18n";
+
+import {
+  DEFAULT_PROJECT_GROUPING,
+  groupProjects,
+  scratchProjectLabel,
+  showsProjectMachine,
+} from "./projectGroups.ts";
 
 const local = EnvironmentId.make("local");
 const remote = EnvironmentId.make("remote");
@@ -60,5 +67,24 @@ describe("showsProjectMachine", () => {
     assert.isTrue(shows(here, [here, checkout(remote, "there")]));
     const there = checkout(remote, "there");
     assert.isTrue(shows(there, [there]));
+  });
+});
+
+describe("scratchProjectLabel", () => {
+  it("names a scratch project No project until the user renames it, as apps/web's headers (#61424)", () => {
+    const scratch = { workspaceRoot: "/scratch", title: "No project" };
+    assert.deepStrictEqual(
+      [
+        scratchProjectLabel(scratch, "/scratch", mSource),
+        scratchProjectLabel({ ...scratch, hasCustomTitle: true }, "/scratch", mSource),
+        scratchProjectLabel(
+          { ...scratch, title: "Sketches", hasCustomTitle: true },
+          "/scratch",
+          mSource,
+        ),
+        scratchProjectLabel({ ...scratch, title: "app" }, "/elsewhere", mSource),
+      ],
+      ["No project", "No project", null, null],
+    );
   });
 });

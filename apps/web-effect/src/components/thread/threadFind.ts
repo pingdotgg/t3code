@@ -277,6 +277,8 @@ const FindServerArgs = {
   /** The server's `threadFindProgressive`: its first match comes before the full count. */
   progressive: Schema.Boolean,
   theme: Schema.Literals(["dark", "light"]),
+  /** The reader's "None selected", which answered question cards show and the server counts. */
+  noneSelectedLabel: Schema.String,
   /** A server that labels skills itself (`threadFindServerSkills`) reads this provider's. */
   providerInstanceId: Schema.NullOr(ProviderInstanceId),
   /** An older server is told the skill labels; null where the server reads them. */
@@ -314,6 +316,7 @@ export function findServerOf(
     readonly theme: "dark" | "light";
     readonly provider: ProviderInstanceId | null | undefined;
     readonly cwd: string | null;
+    readonly noneSelectedLabel: string;
   },
 ): FindServer {
   const providerInstanceId = thread.provider ?? null;
@@ -321,6 +324,7 @@ export function findServerOf(
   return {
     progressive: config?.threadFindProgressive === true,
     theme: thread.theme,
+    noneSelectedLabel: thread.noneSelectedLabel,
     providerInstanceId,
     skills:
       config?.threadFindServerSkills === true
@@ -347,11 +351,12 @@ export function threadFindResults(
   args: FindSearch & FindServer & { readonly threadId: ThreadId },
 ) {
   const { threadId, query, start, offset, debounce, progressive, theme } = args;
-  const { providerInstanceId, skills } = args;
+  const { providerInstanceId, skills, noneSelectedLabel } = args;
   const input = {
     threadId,
     query,
     theme,
+    noneSelectedLabel,
     ...(start === null
       ? {}
       : {

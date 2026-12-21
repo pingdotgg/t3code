@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
 import { closedViewKey, RememberClosedViews } from "./panel/closedViews.ts";
@@ -39,7 +40,7 @@ import {
 import { I18n } from "../i18n/I18n.ts";
 import { localeOf, messagesFor } from "../i18n/messages.ts";
 import { ShowNativeMenu } from "./desktop/menus/nativeMenu.ts";
-import { formatRelativeTimeLabel } from "../lib/time.ts";
+
 import { storedJson } from "../lib/storage.ts";
 import { ProjectItem, projectRefOf } from "../model.ts";
 import { LiveServerConfig } from "../queries/LiveServerConfig.ts";
@@ -1009,7 +1010,7 @@ export const IssuesView = Html.component({
                         : null,
                       h.span
                         .class("ml-auto shrink-0 whitespace-nowrap tabular-nums")
-                        .children(formatRelativeTimeLabel(issue.updatedAt, nowMs, m)),
+                        .children(formatRelativeTimeLabel(issue.updatedAt, m, nowMs)),
                     ),
                 ),
               ),

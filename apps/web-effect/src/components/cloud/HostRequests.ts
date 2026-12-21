@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { resolveMarkedText } from "@t3tools/client-runtime/errors";
@@ -13,7 +14,7 @@ import { MonitorSmartphone } from "lucide";
 
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import { Button, LucideIcon, Toast } from "../../ui/index.ts";
 import { ProfileRow } from "../clerk/profilePage.ts";
 import { traceToastId } from "../clerk/accountCommands.ts";
@@ -64,7 +65,7 @@ const RequestRow = (h: H, request: RelayHostRequest, model: Model, m: M) => {
             observed === null ? null : h.p.children(m(msg`Seen from ${{ observed }}`)),
             h.p.children(
               m(
-                msg`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, model.nowMs, m) }}`,
+                msg`Requested ${{ time: formatRelativeTimeLabel(request.createdAt, m, model.nowMs) }}`,
               ),
             ),
           ),

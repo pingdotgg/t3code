@@ -90,6 +90,7 @@ import {
 } from "@t3tools/client-runtime/state/thread-execution";
 import type { M } from "gt-i18n";
 
+import { noneSelectedLabel } from "@t3tools/client-runtime/work-log/user-input";
 import { I18n } from "../i18n/I18n.ts";
 import { asText, localeOf, messagesFor } from "../i18n/messages.ts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
@@ -4355,6 +4356,7 @@ const ThreadViewBase = Html.component({
             appearance: h.props.theme,
             childInputs: Option.getOrElse(AsyncResult.value(h.queries.childInputs), () => []),
             awaitingUser: threadAwaitsUser(snapshot),
+            ...(h.props.inPopout === true ? { inPopout: true } : {}),
           },
           onEmit: (event) =>
             event._tag === "FailedAction"
@@ -4448,13 +4450,7 @@ const ThreadViewBase = Html.component({
           .children(
             !hidden &&
               renderHeader(h, m, model, {
-                // apps/web ChatHeader: a scratch project reads as "No project".
-                projectTitle: isScratchProject(
-                  { workspaceRoot: h.props.cwd },
-                  model.workspaceAccess?.scratchRoot,
-                )
-                  ? m(msg("No project"))
-                  : h.props.projectTitle,
+                projectTitle: h.props.projectTitle,
                 projectIcon: h.props.projectIcon ?? null,
                 projectFaviconUrl: model.faviconUrl,
                 cwd: h.props.cwd,
@@ -4808,6 +4804,9 @@ const ThreadViewBase = Html.component({
                                               theme: h.props.theme,
                                               // The preview panel opens files here, as apps/web's.
                                               canOpenInBrowser: true,
+                                              ...(h.props.inPopout === true
+                                                ? { inPopout: true }
+                                                : {}),
                                               // apps/web: the diff panel shows the route thread.
                                               opensDiff: true,
                                               busy: busy || isWorking,
@@ -6234,12 +6233,14 @@ function findServer($: {
     readonly config: AsyncResult.AsyncResult<ServerConfig, unknown>;
     readonly thread: Parameters<typeof snapshotOf>[0];
   };
+  readonly reads: { readonly i18n: { readonly locale: string } };
 }): FindServer {
   const snapshot = snapshotOf($.queries.thread);
   return findServerOf(Option.getOrNull(AsyncResult.value($.queries.config)), {
     theme: $.props.theme,
     provider: snapshot?.detail.provider ?? $.props.fallbackThread?.provider,
     cwd: snapshot?.meta.worktreePath ?? $.props.cwd,
+    noneSelectedLabel: noneSelectedLabel(messagesFor($.reads.i18n.locale)),
   });
 }
 

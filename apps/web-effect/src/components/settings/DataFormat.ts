@@ -2,7 +2,7 @@ import { msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { currentLocale } from "../../i18n/messages.ts";
-import { formatRelativeTime } from "../../lib/time.ts";
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 
 // apps/web's data-settings formatters that lib/time.ts doesn't cover: lib/formatBytes,
 // ResourceTelemetryDiagnostics, DiagnosticsSettings.logic and ScheduledTasksSettings.
@@ -109,7 +109,7 @@ export function formatScheduledRelative(iso: string | null, nowMs: number, m: M)
   if (!iso) return m(msg("Not scheduled"));
   const diffMs = Date.parse(iso) - nowMs;
   if (!(diffMs > 0)) {
-    return formatRelativeTime(iso, nowMs, m)?.label ?? m(msg("Not scheduled"));
+    return formatRelativeTimeLabel(iso, m, nowMs) || m(msg("Not scheduled"));
   }
   const minutes = Math.ceil(diffMs / 60_000);
   if (minutes < 2) return m(msg("in under a minute"));

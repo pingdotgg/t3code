@@ -79,6 +79,7 @@ import { environmentUnreachable } from "./appRouting.ts";
 import {
   historyProjectKeyOf,
   projectDisplayTitle,
+  scratchProjectLabel,
   projectMachineIds,
   showsProjectMachine,
 } from "../../lib/projectGroups.ts";
@@ -606,7 +607,9 @@ export function AppView(
           ? resolved
             ? m(msg("No project"))
             : ""
-          : projectDisplayTitle(project, model.projects, model.projectGrouping),
+          : // apps/web ChatHeader: a scratch project the user has not renamed reads as "No project".
+            (scratchProjectLabel(project, model.scratchRoots.get(project.environmentId), m) ??
+            projectDisplayTitle(project, model.projects, model.projectGrouping)),
       ...(project === null
         ? {}
         : { historyProjectKey: historyProjectKeyOf(project, model.projectGrouping) }),

@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { parsePullRequestAnchor } from "@t3tools/shared/pullRequestAnchor";
 import { Command, Component, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { textDirection } from "@t3tools/shared/textDirection";
@@ -178,7 +179,7 @@ import {
   type PullRequestsRoute,
   type PullRequestsSearch,
 } from "./pullRequest/pullRequestsRoute.ts";
-import { formatRelativeTimeLabel } from "../lib/time.ts";
+
 import * as EnvironmentServices from "../services/EnvironmentServices.ts";
 import * as Environments from "../services/Environments.ts";
 import * as SourceControlApi from "../services/SourceControlApi.ts";
@@ -2117,7 +2118,7 @@ export const PullRequestsView = Html.component({
       const rowStatusAndTime = (entry: SourceControlApi.ListedPullRequest) => {
         const time = h.span
           .class("shrink-0 whitespace-nowrap tabular-nums")
-          .children(formatRelativeTimeLabel(entry.updatedAt, nowMs, m));
+          .children(formatRelativeTimeLabel(entry.updatedAt, m, nowMs));
         const status = PullRequestRowStatus(h, entry, m, (checksState, label) =>
           h.span
             .attr("data-pull-request-row-status", "")

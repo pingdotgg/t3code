@@ -125,8 +125,8 @@ export function poolSources(window: Pick<LimitPoolWindow, "members">) {
 
 const fractionFormats = new Map<string, Intl.NumberFormat>();
 
-/** One decimal at most, in the formatting locale, without grouping. */
-function formatFraction(value: number, locale: string | undefined): string {
+/** One decimal at most, in the formatting locale's separator and digits, without grouping. */
+function formatNumber(value: number, locale: string | undefined): string {
   const key = locale ?? "";
   let format = fractionFormats.get(key);
   if (format === undefined) {
@@ -136,14 +136,14 @@ function formatFraction(value: number, locale: string | undefined): string {
   return format.format(value);
 }
 
-/** apps/web formatContextWindowTokens: the decimal separator is the formatting locale's. */
+/** apps/web formatContextWindowTokens: separator and digits are the formatting locale's. */
 export function formatContextWindowTokens(
   value: number | null,
   locale: string | undefined,
 ): string {
-  if (value === null || !Number.isFinite(value)) return "0";
-  if (value < 1_000) return `${Math.round(value)}`;
-  if (value < 10_000) return `${formatFraction(Math.round(value / 100) / 10, locale)}k`;
-  if (value < 999_500) return `${Math.round(value / 1_000)}k`;
-  return `${formatFraction(Math.round(value / 100_000) / 10, locale)}m`;
+  if (value === null || !Number.isFinite(value)) return formatNumber(0, locale);
+  if (value < 1_000) return formatNumber(Math.round(value), locale);
+  if (value < 10_000) return `${formatNumber(Math.round(value / 100) / 10, locale)}k`;
+  if (value < 999_500) return `${formatNumber(Math.round(value / 1_000), locale)}k`;
+  return `${formatNumber(Math.round(value / 100_000) / 10, locale)}m`;
 }

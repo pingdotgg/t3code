@@ -1,3 +1,4 @@
+import { formatRelativeTimeLabel } from "@t3tools/client-runtime/relative-time";
 import { Component, Query, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { isStandaloneIssueLink, resolveIssueLinkTarget } from "@t3tools/client-runtime/issue-links";
@@ -18,7 +19,7 @@ import { msg } from "gt-i18n";
 import { I18n } from "../../i18n/I18n.ts";
 import { messagesFor } from "../../i18n/messages.ts";
 import { LinkUrlTooltip } from "../../lib/markdown/linkUrlTooltip.ts";
-import { formatRelativeTimeLabel } from "../../lib/time.ts";
+
 import type { ShellState } from "../../model.ts";
 import { LiveShells } from "../../queries/LiveShells.ts";
 import * as SourceControlApi from "../../services/SourceControlApi.ts";
@@ -223,7 +224,7 @@ const IssueLinkCardBase = Html.component({
                         .class("shrink-0")
                         .children(
                           m(
-                            msg`opened ${{ time: formatRelativeTimeLabel(detail.createdAt, Date.now(), m) }}`,
+                            msg`opened ${{ time: formatRelativeTimeLabel(detail.createdAt, m, Date.now()) }}`,
                           ),
                         ),
                     ),

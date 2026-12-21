@@ -388,6 +388,18 @@ export const WorktreeSetupCard = Html.component({
           model.detailsOpen
             ? details(h, m, snapshot, checkingProject ? h.props.projectRoot : undefined)
             : null,
+          // The collapsed summary hides the failed setup's exit status and output, so Details does.
+          model.detailsOpen && collapsed && setupStage?.status === "failed" && setupStage.detail
+            ? h.p
+                .class("mb-1 ml-8 wrap-anywhere text-xs text-muted-foreground tabular-nums")
+                .children(setupStage.detail)
+            : null,
+          model.detailsOpen &&
+            collapsed &&
+            setupStage?.status === "failed" &&
+            setupStage.tail.length > 0
+            ? outputTail(h, setupStage.tail, true)
+            : null,
         );
     },
   })

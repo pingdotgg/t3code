@@ -740,8 +740,6 @@ export function PullRequestRowStatus<M, R = never>(
   return checks(m(msg("Checks passing")));
 }
 
-/** apps/web's relative time: "just now", "5m ago", "3h ago", "2d ago". */
-
 /** apps/web's pullRequestCheckoutCommand: the host CLI's checkout line, or null when it has none. */
 export function pullRequestCheckoutCommand(pullRequest: {
   readonly provider: string;
