@@ -663,14 +663,17 @@ export class VoiceOutbox {
       } else if (held) {
         await this.settleHeldMessage(item, held);
         await this.releaseEarlier(item);
-        // The earlier recordings go back to the draft, so their markers keep their words' place.
-        const left = held.sendsAlone
-          ? heard
-          : this.withOwnWords(
-              removeVoiceMarkers(item.prefixText, new Set([item.id, ...(item.earlierIds ?? [])])),
-              item.id,
-              heard,
-            );
+        // Earlier recordings that finished gave their words to this one; the others go back to
+        // the draft, so their markers keep their words' place.
+        const heardSoFar = spokenParts(item, heard).filter(
+          ([partId]) => partId === item.id || item.earlierWords?.[partId] !== undefined,
+        );
+        const left = heardSoFar.reduce(
+          (text, [partId, words]) => this.withOwnWords(text, partId, words.trim()),
+          held.sendsAlone
+            ? ""
+            : removeVoiceMarkers(item.prefixText, new Set([item.id, ...(item.earlierIds ?? [])])),
+        );
         if (left) await this.dependencies.placeDraft(held.draftKey, item.id, left);
       } else {
         await this.dependencies.placeDraft(

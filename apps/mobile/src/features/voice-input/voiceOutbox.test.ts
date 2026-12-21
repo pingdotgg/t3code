@@ -599,6 +599,24 @@ describe("VoiceOutbox", () => {
       );
     });
 
+    it("keeps an earlier dictation's words when the message's own one is dismissed", async () => {
+      const h = harness();
+      await dictate(h, "file:///cache/a.aac");
+      await dictate(h, "file:///cache/b.aac");
+      const typed = `Erst ${voiceMarker("voice-1")}, dann ${voiceMarker("voice-2")}`;
+      const onlyVoice = { ...held, sendsAlone: false };
+      await h.outbox.holdThreadMessage("voice-2", onlyVoice, "owner", typed, async () => {}, [
+        "voice-1",
+      ]);
+      h.jobs.set("voice-1", h.done("erstens"));
+      await h.outbox.poll();
+      expect(h.stored.has("voice-1")).toBe(false);
+      await h.outbox.dismiss("voice-2");
+      expect(h.heldMessages.remove).toHaveBeenCalledExactlyOnceWith(onlyVoice);
+      // Its own upload is given up, preview included, as the dismiss dialog says.
+      expect(h.drafts.get("owner")).toBe("Erst erstens, dann");
+    });
+
     it("lets the phone rest while the message waits on a failed earlier dictation", async () => {
       const h = harness();
       await dictate(h, "file:///cache/a.aac");
