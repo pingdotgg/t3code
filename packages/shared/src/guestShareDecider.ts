@@ -67,14 +67,14 @@ export function releasedGuestAttachmentIds(
 function trimResolved(messages: ReadonlyArray<ThreadGuestMessage>): Array<ThreadGuestMessage> {
   let resolvedBudget = GUEST_RESOLVED_MESSAGE_LIMIT;
   const kept: Array<ThreadGuestMessage> = [];
-  for (const message of messages.toReversed()) {
+  for (const message of [...messages].reverse()) {
     if (message.status !== "pending") {
       if (resolvedBudget === 0) continue;
       resolvedBudget -= 1;
     }
     kept.push(message);
   }
-  return kept.toReversed();
+  return kept.reverse();
 }
 
 const resolveMessage = (

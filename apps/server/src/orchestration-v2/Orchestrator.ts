@@ -211,7 +211,7 @@ import {
   withoutGuestAttribution,
   decideGuestShareCommand,
   type GuestShareCommand,
-} from "./GuestShareDecider.ts";
+} from "@t3tools/shared/guestShareDecider";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";

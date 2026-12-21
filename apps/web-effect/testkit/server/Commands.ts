@@ -12,10 +12,12 @@ import {
 } from "@t3tools/contracts";
 import { threadProjection } from "@t3tools/client-runtime/testkit/Orchestration";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
+import { decideGuestMessageSend, decideGuestShareCommand } from "@t3tools/shared/guestShareDecider";
 import { queuedRunCancellationEvents } from "@t3tools/shared/orchestrationV2QueuedRuns";
 import { isActivityRunForShell } from "@t3tools/shared/orchestrationV2ThreadShell";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import { thread } from "../fixtures/ServerData.ts";
@@ -117,6 +119,31 @@ export const install = (
       ctx.miss(`a message for unknown thread ${command.threadId}`);
       return;
     }
+    // A guest's message goes as the owner sent it, and its share records it sent.
+    const guestSend =
+      command.guestMessageId === undefined
+        ? undefined
+        : decideGuestMessageSend({
+            thread: projection.thread,
+            guestMessageId: command.guestMessageId,
+            now,
+          });
+    if (guestSend !== undefined && Result.isFailure(guestSend)) {
+      ctx.miss(`a guest send the server refuses: ${guestSend.failure}`);
+      return;
+    }
+    if (guestSend !== undefined) {
+      threads.emit(command.threadId, [
+        {
+          type: "thread.guest-share-updated",
+          threadId: command.threadId,
+          providerInstanceId: projection.thread.providerInstanceId,
+          occurredAt: now,
+          payload: guestSend.success.thread,
+        },
+      ]);
+    }
+    const text = guestSend === undefined ? command.text : guestSend.success.text;
     const queued = projection.runs.some(isActivityRunForShell);
     const ordinal = projection.runs.length + 1;
     const runId = RunId.make(`${command.threadId}-run-${ordinal}`);
@@ -137,7 +164,10 @@ export const install = (
       },
     );
     const message = {
-      ...Timeline.userMessage(command.threadId, command.messageId, runId, command.text),
+      ...Timeline.userMessage(command.threadId, command.messageId, runId, text),
+      ...(guestSend === undefined
+        ? {}
+        : { context: { version: 1 as const, records: [], guest: guestSend.success.guest } }),
       attachments: command.attachments,
       createdAt: now,
       updatedAt: now,
@@ -148,7 +178,7 @@ export const install = (
       runId,
       messageId: command.messageId,
       inputIntent: queued ? "queued_turn" : "turn_start",
-      text: command.text,
+      text,
       attachments: command.attachments,
       createdBy: command.createdBy,
       creationSource: command.creationSource,
@@ -391,6 +421,22 @@ export const install = (
                 checkpointId: command.checkpointId,
                 requestedAt: now,
               },
+            },
+          ]);
+        }
+        case "thread.guest-share.close":
+        case "thread.guest-message.dismiss": {
+          const projection = threads.projection(command.threadId);
+          if (projection === undefined) break;
+          const decided = decideGuestShareCommand({ thread: projection.thread, command, now });
+          if (Result.isFailure(decided)) break;
+          return threads.emit(command.threadId, [
+            {
+              type: "thread.guest-share-updated",
+              threadId: command.threadId,
+              providerInstanceId: projection.thread.providerInstanceId,
+              occurredAt: now,
+              payload: decided.success,
             },
           ]);
         }

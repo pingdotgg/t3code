@@ -4,6 +4,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import { msg } from "gt-i18n";
 
+import { readDataUrlBlob } from "../src/lib/mediaContent.ts";
+import * as MediaReader from "../src/services/MediaReader.ts";
 import * as UploadTransport from "../src/services/UploadTransport.ts";
 
 class MemoryStorage implements Storage {
@@ -164,5 +166,29 @@ export const layerUploadTransport = (fetch: typeof globalThis.fetch) =>
                 ),
           ),
         ),
+    }),
+  );
+
+/**
+ * Media actions read through the Play's servers: inline data decoded as the browser layer does,
+ * anything else fetched from the server that serves it. A failed read says so, as a browser's does.
+ */
+export const layerMediaReader = (fetch: typeof globalThis.fetch) =>
+  Layer.succeed(
+    MediaReader.MediaReader,
+    MediaReader.MediaReader.of({
+      read: (src) =>
+        /^data:/i.test(src)
+          ? Effect.try({ try: () => readDataUrlBlob(src), catch: MediaReader.mediaReadError })
+          : Effect.tryPromise({
+              try: async () => {
+                const response = await fetch(src);
+                if (!response.ok) {
+                  throw new Error(`The file could not be fetched (HTTP ${response.status}).`);
+                }
+                return response.blob();
+              },
+              catch: MediaReader.mediaReadError,
+            }),
     }),
   );

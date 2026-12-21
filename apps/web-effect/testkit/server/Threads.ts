@@ -37,6 +37,8 @@ export interface FakeTimeline {
    * projection's `thread` is the shell's.
    */
   readonly projection?: Partial<Omit<OrchestrationV2ThreadProjection, "thread">>;
+  /** Fields of the thread's record the shell row doesn't carry, such as its guest share. */
+  readonly record?: Partial<OrchestrationV2ThreadProjection["thread"]>;
   /** Older history the page loads on request, newest page first; none unless set. */
   readonly earlier?: ReadonlyArray<FakeHistoryPage>;
   /** Work the server deferred behind an item, by the item's `deferredWork.cursor`. */
@@ -75,7 +77,12 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: ThreadsOp
     const row = shell.thread(threadId);
     if (row === undefined) return undefined;
     const timeline = timelines[threadId]?.projection;
-    const projection = { ...threadProjection(row), ...timeline };
+    const base = threadProjection(row);
+    const projection = {
+      ...base,
+      ...timeline,
+      thread: { ...base.thread, ...timelines[threadId]?.record },
+    };
     // A timeline written as its visible rows holds those items, so later events land on them.
     return timeline?.turnItems === undefined
       ? { ...projection, turnItems: projection.visibleTurnItems.map((row) => row.item) }

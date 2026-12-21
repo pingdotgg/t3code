@@ -21,6 +21,7 @@ import { msg } from "gt-i18n";
 import { ChevronLeft, ChevronRight, MessageSquarePlus, Pencil, X } from "lucide";
 
 import { readMediaFile } from "../components/files/imageActions.ts";
+import * as MediaReader from "../services/MediaReader.ts";
 import { PreviewComposerInbox } from "../components/preview/PreviewComposerInbox.ts";
 import type { SessionGrantsResult } from "../components/settings/connections/connectionsData.ts";
 import { GetSessionGrants, grantsScope } from "../queries/settings/GetSessionGrants.ts";
@@ -404,7 +405,10 @@ export class AttachLightboxMedia extends Command.Service<AttachLightboxMedia>()(
   static readonly layer = this.toLayer(
     Effect.gen(function* () {
       const context = yield* Effect.context<
-        Environments.Environments | EnvironmentServices.EnvironmentServices | ThreadApi.ThreadApi
+        | Environments.Environments
+        | EnvironmentServices.EnvironmentServices
+        | ThreadApi.ThreadApi
+        | MediaReader.MediaReader
       >();
       return ({ threadId, item }) =>
         Effect.gen(function* () {

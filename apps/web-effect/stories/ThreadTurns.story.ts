@@ -3,6 +3,8 @@ import {
   AuthStandardClientScopes,
   ChatAttachmentId,
   CheckpointId,
+  GuestMessageId,
+  GuestShareId,
   RunId,
 } from "@t3tools/contracts";
 import type { FakeHost } from "@t3tools/client-runtime/testkit/FakeHost";
@@ -281,4 +283,75 @@ it.effect("a viewer who can't operate the thread gets no queue moves [#50351]", 
       ),
     ),
   ),
+);
+
+const guestShot = {
+  type: "image" as const,
+  id: ChatAttachmentId.make("guest-shot"),
+  name: "guest.png",
+  mimeType: "image/png",
+  sizeBytes: 8,
+};
+
+/** The clamp thread shared with Sam, whose message with a picture waits for the owner. */
+const guestApp = Layer.merge(
+  makePlayApp({
+    url: `/local/${THREAD}`,
+    primary: {
+      threads: {
+        timelines: {
+          [THREAD]: {
+            projection: clampTurn,
+            record: {
+              guestShare: {
+                id: GuestShareId.make("share-1"),
+                host: "guest.example.test",
+                createdAt: "2026-01-01T00:00:00.000Z",
+                expiresAt: "2999-01-01T00:00:00.000Z",
+                guestName: "Sam",
+                messages: [
+                  {
+                    id: GuestMessageId.make("guest-1"),
+                    text: "Can you add a test?",
+                    status: "pending",
+                    submittedAt: "2026-01-01T00:01:00.000Z",
+                    attachments: [guestShot, queuedNotes],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      attachments: { held: { "guest-shot": PNG_BYTES } },
+    },
+  }),
+  ImageLightbox.layer,
+);
+
+it.effect(
+  "the owner adds a waiting guest message's picture to chat, sends the message, and stops sharing",
+  () =>
+    Effect.gen(function* () {
+      const server = (yield* PlayServers).primary;
+      const share = () => server.threads.projection(THREAD)?.thread.guestShare ?? null;
+      const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+      yield* play.expect(Locator.text("Sam is a guest")).toExist();
+      yield* play.expect(Locator.text("Can you add a test?")).toExist();
+
+      // The waiting message's picture previews and adds to chat, as a timeline picture does.
+      yield* play.expect(HtmlLocator.role("button", { name: "Preview notes.txt" })).toExist();
+      yield* play.click(HtmlLocator.role("button", { name: "Preview guest.png" }));
+      yield* play.click(HtmlLocator.role("button", { name: "Add to chat" }));
+      yield* play.expect(HtmlLocator.role("button", { name: "Remove guest.png" })).toExist();
+
+      yield* play.click(HtmlLocator.role("button", { name: "Send message from Sam" }));
+      const sent = server.commands.messages().at(-1);
+      assert.strictEqual(sent?.guestMessageId, GuestMessageId.make("guest-1"));
+      assert.strictEqual(share()?.messages[0]?.status, "sent");
+
+      yield* play.click(HtmlLocator.role("button", { name: "Stop sharing" }));
+      yield* play.expect(Locator.text("Sam is a guest")).toBeAbsent();
+      assert.isNull(share());
+    }).pipe(Effect.provide(guestApp)),
 );

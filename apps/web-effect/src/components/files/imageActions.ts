@@ -1,4 +1,4 @@
-import { errorI18nMessage, MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
+import { MarkedText, resolveMarkedText } from "@t3tools/client-runtime/errors";
 import { previewFileMimeType } from "@t3tools/client-runtime/state/attachments";
 import { Command } from "effect/ui";
 import { HtmlFiles } from "effect/ui/html";
@@ -8,7 +8,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { desktopBridge } from "../../lib/desktop.ts";
-import { readMediaBlob } from "../../lib/mediaContent.ts";
+import * as MediaReader from "../../services/MediaReader.ts";
 import { focusedClipboard } from "../../lib/ownerWindow.ts";
 
 // apps/web's MediaActions and mediaContent for a workspace image: Save image downloads its bytes,
@@ -54,14 +54,11 @@ export const imageActionFailureText = (failure: ImageActionFailure, m: M) => {
   }
 };
 
-const unreadable: MarkedText = [msg("The media action failed.")];
-
 /** apps/web's readMediaBlob: inline data decoded here, else fetched, else read by desktop. */
 const readImageBlob = (src: string) =>
-  Effect.tryPromise({
-    try: () => readMediaBlob(src),
-    catch: (error) => fail({ _tag: "Read", text: errorI18nMessage(error) ?? unreadable }),
-  });
+  Effect.flatMap(MediaReader.MediaReader, (reader) => reader.read(src)).pipe(
+    Effect.mapError((error) => fail({ _tag: "Read", text: error.text })),
+  );
 
 const mimeOf = (blob: Blob) => blob.type.split(";", 1)[0];
 
@@ -109,16 +106,20 @@ export const readMediaFile = (media: {
   readonly name: string;
   readonly kind: "image" | "video";
 }) =>
-  Effect.tryPromise({
-    try: async () => {
-      const blob = await readMediaBlob(media.src);
-      const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
-      return new File([blob], media.name, {
-        type: previewFileMimeType({ kind: media.kind, reportedType: blob.type, head }),
-      });
-    },
-    catch: (error): MarkedText => errorI18nMessage(error) ?? unreadable,
-  });
+  Effect.flatMap(MediaReader.MediaReader, (reader) => reader.read(media.src)).pipe(
+    Effect.flatMap((blob) =>
+      Effect.tryPromise({
+        try: async () => {
+          const head = new Uint8Array(await blob.slice(0, 12).arrayBuffer());
+          return new File([blob], media.name, {
+            type: previewFileMimeType({ kind: media.kind, reportedType: blob.type, head }),
+          });
+        },
+        catch: MediaReader.mediaReadError,
+      }),
+    ),
+    Effect.mapError((error): MarkedText => error.text),
+  );
 
 /** Saves the image under `name`, fetched as a Blob so desktop's app scheme never navigates. */
 export class SaveImage extends Command.Service<SaveImage>()("t3/files/SaveImage", {
@@ -128,10 +129,16 @@ export class SaveImage extends Command.Service<SaveImage>()("t3/files/SaveImage"
   mode: "queue",
 }) {
   static readonly layer = this.toLayer(
-    Effect.succeed(({ src, name }) =>
-      readImageBlob(src).pipe(
-        Effect.flatMap((blob) => HtmlFiles.download(new File([blob], name, { type: blob.type }))),
-      ),
+    Effect.map(
+      MediaReader.MediaReader,
+      (reader) =>
+        ({ src, name }) =>
+          readImageBlob(src).pipe(
+            Effect.flatMap((blob) =>
+              HtmlFiles.download(new File([blob], name, { type: blob.type })),
+            ),
+            Effect.provideService(MediaReader.MediaReader, reader),
+          ),
     ),
   );
 }
@@ -167,7 +174,14 @@ export class CopyImage extends Command.Service<CopyImage>()("t3/files/CopyImage"
   error: ImageActionError,
   mode: "switch",
 }) {
-  static readonly layer = this.toLayer(Effect.succeed(({ src }) => copyImage(src)));
+  static readonly layer = this.toLayer(
+    Effect.map(
+      MediaReader.MediaReader,
+      (reader) =>
+        ({ src }) =>
+          copyImage(src).pipe(Effect.provideService(MediaReader.MediaReader, reader)),
+    ),
+  );
 }
 
 /** Whether this browser can put an image on the clipboard, which apps/web's Copy image needs. */

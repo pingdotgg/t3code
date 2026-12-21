@@ -26,6 +26,7 @@ import * as T3Connect from "./T3Connect.ts";
 import * as T3Server from "./T3Server.ts";
 import * as CloudAuth from "./CloudAuth.ts";
 import * as Environments from "./Environments.ts";
+import * as MediaReader from "./MediaReader.ts";
 import * as Microphone from "./Microphone.ts";
 import * as SpeechPrewarm from "./SpeechPrewarm.ts";
 import * as UploadTransport from "./UploadTransport.ts";
@@ -48,8 +49,15 @@ import { AccountPageRoots } from "../components/clerk/accountPages.ts";
  */
 const settingsCore = SettingsCoreApi.layer.pipe(Layer.provideMerge(ServerSettingsApi.layer));
 
-/** The browser pieces the services use: the microphone and the XHR that uploads attachments. */
-const browserPlatform = Layer.merge(Microphone.layerBrowser, UploadTransport.layerXhr);
+/**
+ * The browser pieces the services use: the microphone, the XHR that uploads attachments, and the
+ * reads behind media actions.
+ */
+const browserPlatform = Layer.mergeAll(
+  Microphone.layerBrowser,
+  UploadTransport.layerXhr,
+  MediaReader.layerBrowser,
+);
 
 /**
  * The app runs `layer`, on the browser's microphone and uploads. This is the same composition on

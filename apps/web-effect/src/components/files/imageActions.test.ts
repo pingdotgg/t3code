@@ -21,8 +21,9 @@ it.effect(
       });
       vi.stubGlobal("navigator", { clipboard: { write: clipboard } });
       const { copyImage } = yield* Effect.promise(() => import("./imageActions.ts"));
+      const MediaReader = yield* Effect.promise(() => import("../../services/MediaReader.ts"));
 
-      yield* copyImage("data:image/png;base64,cG5n");
+      yield* copyImage("data:image/png;base64,cG5n").pipe(Effect.provide(MediaReader.layerBrowser));
 
       assert.deepStrictEqual(written, [new TextEncoder().encode("png")]);
       assert.strictEqual(clipboard.mock.calls.length, 0);

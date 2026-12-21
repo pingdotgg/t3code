@@ -47,7 +47,12 @@ import { HoverGroup } from "../src/ui/HoverGroup.ts";
 import { analyticsDevice, PageLocation } from "../src/services/connection/platform.ts";
 import * as Environments from "../src/services/Environments.ts";
 import * as Layers from "../src/services/layers.ts";
-import { layerUploadTransport, layerWindow, type PageStorage } from "./FakeBrowser.ts";
+import {
+  layerMediaReader,
+  layerUploadTransport,
+  layerWindow,
+  type PageStorage,
+} from "./FakeBrowser.ts";
 import * as FakeMicrophone from "./FakeMicrophone.ts";
 import {
   codex,
@@ -226,7 +231,11 @@ const servers = (options: PlayAppOptions) =>
       connectionPlatform,
       FetchHttpClient.layer.pipe(Layer.provide(Layer.succeed(FetchHttpClient.Fetch, fetch))),
     );
-    const browserPlatform = Layer.merge(FakeMicrophone.layer, layerUploadTransport(fetch));
+    const browserPlatform = Layer.mergeAll(
+      FakeMicrophone.layer,
+      layerUploadTransport(fetch),
+      layerMediaReader(fetch),
+    );
     return Layers.layerOnPlatform(environments, browserPlatform).pipe(
       Layer.merge(Layer.succeed(PlayDevice, platform)),
       Layer.merge(

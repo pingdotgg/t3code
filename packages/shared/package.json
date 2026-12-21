@@ -34,6 +34,10 @@
       "types": "./src/authScopeOptions.ts",
       "import": "./src/authScopeOptions.ts"
     },
+    "./guestShareDecider": {
+      "types": "./src/guestShareDecider.ts",
+      "import": "./src/guestShareDecider.ts"
+    },
     "./orchestrationV2QueuedRuns": {
       "types": "./src/orchestrationV2QueuedRuns.ts",
       "import": "./src/orchestrationV2QueuedRuns.ts"

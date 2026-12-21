@@ -50,7 +50,7 @@ import {
 import * as ServerConfig from "../config.ts";
 import { CloudManagedEndpointRuntime } from "../cloud/ManagedEndpointRuntime.ts";
 import * as CommandOutputHub from "../orchestration-v2/CommandOutputHub.ts";
-import { GUEST_FAILURE } from "../orchestration-v2/GuestShareDecider.ts";
+import { GUEST_FAILURE } from "@t3tools/shared/guestShareDecider";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import {
   buildBoundedThreadProjection,
