@@ -41,7 +41,15 @@ function dropCanceledEscapes(text: string): string {
   for (let search = 0; ;) {
     const esc = text.indexOf("\u001b", search);
     if (esc === -1) return result + text.slice(cursor);
-    if (esc > cursor) result += beforeCanceledEscapes(text.slice(cursor, esc));
+    if (esc > cursor) {
+      const span = text.slice(cursor, esc);
+      const kept = beforeCanceledEscapes(span);
+      const dropped = span.slice(kept.length);
+      // Live output runs controls inside a CSI, so a carriage return still starts a redraw.
+      result += /^(?:\u001b\0*\[|\u009b)/u.test(dropped)
+        ? kept + dropped.replace(/[^\u0007\b\t\v\f\r]/gu, "")
+        : kept;
+    }
     let after = esc + 1;
     while (text[after] === "\0") after += 1;
     const intro = text[after];
