@@ -157,6 +157,7 @@ export function ThreadHeader(props: {
           >
         >,
       ) => {
+        if (!canOperate || (enabled && !canWriteSourceControl)) return;
         void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         const result = await setAutoMergeSettle({
           environmentId,
@@ -197,14 +198,16 @@ export function ThreadHeader(props: {
           onPress: () => void runAutoMerge(true, target),
         });
       } else if (autoMerge.targets.length > 1) {
+        const disabled = !canOperate || !canWriteSourceControl;
         titleMenu.push({
           id: "auto-merge-settle",
           title: t("Merge & settle when checks pass"),
           icon: PullRequestGlyph.merged,
-          disabled: !canOperate || !canWriteSourceControl,
+          disabled,
           items: autoMerge.targets.map((target) => ({
             id: `auto-merge-settle:${target.url}`,
             title: target.title ? `#${target.number} ${target.title}` : `#${target.number}`,
+            disabled,
             onPress: () => void runAutoMerge(true, target),
           })),
         });
@@ -260,7 +263,7 @@ export function ThreadHeader(props: {
   if (botMenuAction !== null && botThread !== null) {
     const { action, botName, disabled, icon, id } = botMenuAction;
     const toggleBotSupervision = async () => {
-      if (isUpdatingBotSupervision) return;
+      if (!canUpdateBotSettings || isUpdatingBotSupervision) return;
       setIsUpdatingBotSupervision(true);
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
       const result = await updateMobileBotSupervision(environmentId, botThread.id, action).catch(

@@ -47,6 +47,7 @@ export function menuActionsFromAppBarItems(
               title: item.title ?? "",
               image: item.icon,
               displayInline: item.inline,
+              ...(item.disabled ? { attributes: { disabled: true } } : {}),
               ...(item.compactSection ? { compactSection: true } : {}),
               subactions: menuActionsFromAppBarItems(item.items),
             },

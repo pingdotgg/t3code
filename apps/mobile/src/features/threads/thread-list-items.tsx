@@ -1,5 +1,16 @@
 import type { ThreadGroupRow } from "@t3tools/client-runtime/state/thread-groups";
 import { useAtomValue } from "@effect/atom-react";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import {
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  resolveThreadAutoMergeMenuState,
+  type ThreadAutoMergeTarget,
+} from "@t3tools/client-runtime/thread-pull-request-compatibility";
+import { AsyncResult } from "effect/reactivity";
+import * as Haptics from "expo-haptics";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ThreadRowProviderInstance } from "./thread-provider-instance";
 import {
@@ -24,10 +35,15 @@ import { useAndroidControlSizing } from "../../components/ui/useAndroidControlSi
 import { CustomSnoozeSheet } from "./CustomSnoozeSheet";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { threadArrangementOpenAtom } from "../../state/thread-order";
 import { staleThreadRowEnvironmentIdsAtom, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { DEFAULT_BOT_NAME, effectiveBotName } from "@t3tools/contracts";
+import {
+  AuthSourceControlWriteScope,
+  DEFAULT_BOT_NAME,
+  effectiveBotName,
+} from "@t3tools/contracts";
 import { hasArmedAutoMergePullRequest } from "@t3tools/shared/threadPullRequests";
 import {
   botNativeIosSfSymbol,
@@ -1615,11 +1631,21 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
 
   const visitThread = useAtomCommand(threadEnvironment.visit, { reportFailure: false });
   const markThreadUnread = useAtomCommand(threadEnvironment.markUnread, { reportFailure: false });
+  const setAutoMergeSettle = useAtomCommand(threadEnvironment.setPullRequestAutoMergeSettle, {
+    reportFailure: false,
+  });
   const updateServerSettings = useAtomCommand(serverEnvironment.updateSettings, {
     reportFailure: false,
   });
   const canUpdateBotSettings = useAtomValue(
     serverEnvironment.updateSettings.permissionAtom(props.preview ? null : thread.environmentId),
+  );
+  const canWriteSourceControl = useEnvironmentScope(
+    props.preview ? null : thread.environmentId,
+    AuthSourceControlWriteScope,
+  );
+  const environmentCapabilities = useAtomValue(environmentServerConfigsAtom, (configs) =>
+    props.preview ? null : (configs.get(thread.environmentId)?.environment.capabilities ?? null),
   );
   const botSupervisionState = useBotSupervisionState(
     props.preview ? null : thread.environmentId,
@@ -1811,6 +1837,45 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
         : [],
     [props.autoSettleOptOutSupported, thread.autoSettleDisabledAt, t],
   );
+  const autoMergeState = useMemo(
+    () =>
+      resolveThreadAutoMergeMenuState({
+        capabilities: environmentCapabilities,
+        thread,
+      }),
+    [environmentCapabilities, thread],
+  );
+  const autoMergeMenuItem = useMemo<MenuAction | undefined>(() => {
+    if (autoMergeState === null) return undefined;
+    if (autoMergeState.mode === "armed") {
+      return {
+        id: "cancel-auto-merge-settle",
+        title: t("Cancel merge & settle"),
+        image: "xmark.circle",
+        attributes: { disabled: !canOperateThread },
+      };
+    }
+    const disabled = !canOperateThread || !canWriteSourceControl;
+    if (autoMergeState.targets.length === 1) {
+      return {
+        id: "auto-merge-settle",
+        title: t("Merge & settle when checks pass"),
+        image: PullRequestGlyph.merged,
+        attributes: { disabled },
+      };
+    }
+    return {
+      id: "auto-merge-settle",
+      title: t("Merge & settle when checks pass"),
+      image: PullRequestGlyph.merged,
+      attributes: { disabled },
+      subactions: autoMergeState.targets.map((target) => ({
+        id: `auto-merge-settle:${target.url}`,
+        title: target.title ? `#${target.number} ${target.title}` : `#${target.number}`,
+        attributes: { disabled },
+      })),
+    };
+  }, [autoMergeState, canOperateThread, canWriteSourceControl, t]);
   const botMenuItems = useMemo<MenuAction[]>(
     () =>
       botSupervisionState === null
@@ -2013,11 +2078,13 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       "copy-thread-id": { id: "copy-thread-id", title: gt`Copy thread ID`, image: "doc.on.doc" },
       arrange: arrangeAction,
       "auto-settle": props.settlementSupported ? autoSettleMenuItems[0] : undefined,
+      "auto-merge-settle": autoMergeMenuItem,
       bot: botMenuItems[0],
     };
 
     return layoutThreadListRowMenuActions({ actionsBySlot, layout: menuLayout }, m);
   }, [
+    autoMergeMenuItem,
     autoSettleMenuItems,
     botMenuItems,
     canContinueElsewhere,
@@ -2066,6 +2133,56 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       if (nativeEvent.event === "unpin") handleUnpin();
       if (nativeEvent.event === "auto-settle:enabled") handleSetAutoSettle(true);
       if (nativeEvent.event === "auto-settle:disabled") handleSetAutoSettle(false);
+      if (
+        nativeEvent.event === "cancel-auto-merge-settle" ||
+        nativeEvent.event === "auto-merge-settle" ||
+        nativeEvent.event.startsWith("auto-merge-settle:")
+      ) {
+        const enabled = nativeEvent.event !== "cancel-auto-merge-settle";
+        if (!canOperateThread || (enabled && !canWriteSourceControl)) return;
+        let target:
+          | Partial<
+              Pick<
+                ThreadAutoMergeTarget,
+                "url" | "host" | "target" | "repository" | "number" | "projectId"
+              >
+            >
+          | undefined;
+        if (!enabled) {
+          target = autoMergeState?.mode === "armed" ? autoMergeState.link : undefined;
+        } else if (nativeEvent.event === "auto-merge-settle") {
+          target = autoMergeState?.mode === "available" ? autoMergeState.targets[0] : undefined;
+        } else {
+          const url = nativeEvent.event.slice("auto-merge-settle:".length);
+          target =
+            autoMergeState?.mode === "available"
+              ? (autoMergeState.targets.find((candidate) => candidate.url === url) ?? { url })
+              : { url };
+        }
+        void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        void setAutoMergeSettle({
+          environmentId: thread.environmentId,
+          input: {
+            threadId: thread.id,
+            enabled,
+            ...(target?.projectId !== undefined ? { projectId: target.projectId } : {}),
+            ...(target?.url !== undefined ? { url: target.url } : {}),
+            ...(target?.host !== undefined ? { host: target.host } : {}),
+            ...(target?.target !== undefined ? { target: target.target } : {}),
+            ...(target?.repository !== undefined ? { repository: target.repository } : {}),
+            ...(target?.number !== undefined ? { number: target.number } : {}),
+          },
+        }).then((result) => {
+          if (AsyncResult.isFailure(result) && !isAtomCommandInterrupted(result)) {
+            Dialog.alert(
+              enabled ? t("Could not enable auto-merge") : t("Could not cancel auto-merge"),
+              errorDisplayMessage(squashAtomCommandFailure(result), m) ??
+                m(msg("An error occurred.")),
+            );
+          }
+        });
+        return;
+      }
       if (nativeEvent.event === "bot:pause" || nativeEvent.event === "bot:resume") {
         const settings = appAtomRegistry
           .get(environmentServerConfigsAtom)
@@ -2170,7 +2287,11 @@ export const ThreadListRow = memo(function ThreadListRow(props: {
       handleUnpin,
       handleUnsettle,
       handleUnsnooze,
+      autoMergeState,
+      canOperateThread,
+      canWriteSourceControl,
       markThreadUnread,
+      setAutoMergeSettle,
       setCustomSnoozeOpen,
       snoozePresets,
       props.snoozePresets,

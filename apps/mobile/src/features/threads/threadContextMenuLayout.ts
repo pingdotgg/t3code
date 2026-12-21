@@ -1,6 +1,7 @@
 import { msg, type Msg } from "gt-react-native";
 
 import type { AppSymbolName } from "../../components/ui/AppSymbol";
+import { PullRequestGlyph } from "../pull-requests/pullRequestGlyphs";
 
 export const THREAD_CONTEXT_MENU_ZONES = ["quick", "primary", "secondary", "hidden"] as const;
 export type ThreadContextMenuZone = (typeof THREAD_CONTEXT_MENU_ZONES)[number];
@@ -27,6 +28,7 @@ export type ThreadContextMenuItemId =
   | "copy-thread-id"
   | "arrange"
   | "auto-settle"
+  | "auto-merge-settle"
   | "bot";
 
 export interface ThreadContextMenuItemSpec {
@@ -95,6 +97,11 @@ export const THREAD_CONTEXT_MENU_ITEMS: ReadonlyArray<ThreadContextMenuItemSpec>
     submenu: true,
   },
   {
+    id: "auto-merge-settle",
+    label: msg("Merge & settle when checks pass"),
+    icon: PullRequestGlyph.merged,
+  },
+  {
     id: "bot",
     label: msg({ context: "thread menu item for bot supervision" })`Bot supervision`,
     icon: "eye.slash",
@@ -118,7 +125,14 @@ export type StoredThreadContextMenuLayout = Readonly<Record<string, ReadonlyArra
 
 export const DEFAULT_THREAD_CONTEXT_MENU_LAYOUT: ThreadContextMenuLayout = {
   quick: ["pin", "rename", "copy-thread", "archive", "delete"],
-  primary: ["snooze", "new-thread-on-branch", "continue-elsewhere", "select", "bot"],
+  primary: [
+    "snooze",
+    "new-thread-on-branch",
+    "continue-elsewhere",
+    "select",
+    "auto-merge-settle",
+    "bot",
+  ],
   secondary: [
     "settle",
     "share-guest",
