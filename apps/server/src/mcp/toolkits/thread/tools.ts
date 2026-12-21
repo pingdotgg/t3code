@@ -232,7 +232,7 @@ const ThreadTransferTool = Tool.make("mn_thread_transfer", {
 const ThreadSearchTool = Tool.make("mn_thread_search", {
   ...commandTool,
   description:
-    "Search threads by title, branch, PR, project, then message text. Skips subagent threads. `projectId`: one project, else yours; `allProjects` searches every project. `includeArchived` also searches archived threads. Not exhaustive.",
+    "Search threads by title, branch, PR, project, then message text, not commands or their output. If a subagent wrote the match, read `subagentThreadId` for it. `projectId`: one project, else yours; `allProjects` searches every project. `includeArchived` also searches archived threads. `hasMore`: matches were left out, so narrow the query.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
@@ -245,6 +245,7 @@ const ThreadSearchTool = Tool.make("mn_thread_search", {
     matches: Schema.Array(
       Schema.Struct({
         threadId: OrchestrationThreadSearchMatch.fields.threadId,
+        subagentThreadId: Schema.optional(ThreadId),
         projectId: OrchestrationThreadSearchMatch.fields.projectId,
         title: Schema.String,
         link: Schema.optional(Schema.String),
@@ -254,6 +255,7 @@ const ThreadSearchTool = Tool.make("mn_thread_search", {
         archived: Schema.optional(Schema.Boolean),
       }),
     ),
+    hasMore: Schema.optional(Schema.Boolean),
   }),
   dependencies: [...commandTool.dependencies, ThreadSearch.ThreadSearch],
 })

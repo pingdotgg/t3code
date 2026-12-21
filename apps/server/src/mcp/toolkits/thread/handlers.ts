@@ -293,7 +293,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
       const threadSearch = yield* ThreadSearch.ThreadSearch;
       const projectId =
         input.allProjects === true ? undefined : (input.projectId ?? caller?.projectId);
-      const { matches } = yield* threadSearch
+      const { matches, hasMore } = yield* threadSearch
         .searchThreads({
           ...input,
           projectId,
@@ -309,6 +309,7 @@ export const layer = McpToolAccess.toLayer(ThreadToolkit, {
           ...match,
           link: McpInvocationContext.threadLinkFor(scope, match.threadId, match.title),
         })),
+        ...(hasMore ? { hasMore } : {}),
       };
     }),
   ),

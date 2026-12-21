@@ -1558,6 +1558,22 @@ it.layer(layerTest)("ThreadSearch subagents", (it) => {
       assert.deepEqual(yield* found("oystercatcher", true), [
         [id("archived"), id("archived-child"), "archived-child-1"],
       ]);
+      // An agent's search names the subagent to read, and says when its limit left threads out.
+      const agentHits = (limit: number) =>
+        search.searchThreads({ query: "oystercatcher", projectId: project, limit }).pipe(
+          Effect.map(({ matches, hasMore }) => ({
+            hits: matches.map((match) => [match.threadId, match.subagentThreadId]),
+            hasMore,
+          })),
+        );
+      assert.deepEqual(yield* agentHits(10), {
+        hits: [
+          [id("both"), undefined],
+          [id("parent"), id("child")],
+        ],
+        hasMore: undefined,
+      });
+      assert.deepEqual(yield* agentHits(1), { hits: [[id("both"), undefined]], hasMore: true });
       // Clients that do not ask keep getting only the threads' own messages.
       assert.deepEqual(
         (yield* search.search({ query: "oystercatcher" })).matches.map((match) => match.threadId),

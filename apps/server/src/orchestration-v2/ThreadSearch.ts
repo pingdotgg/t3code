@@ -797,6 +797,8 @@ interface MessageHit {
 
 export interface ThreadSearchHit {
   readonly threadId: ThreadId;
+  /** The subagent of `threadId` that wrote the matching message. */
+  readonly subagentThreadId?: ThreadId;
   readonly projectId: ProjectId;
   readonly title: string;
   readonly source: "title" | OrchestrationThreadSearchSource;
@@ -831,7 +833,14 @@ export class ThreadSearch extends Context.Service<
         readonly includeArchived?: boolean | undefined;
         readonly allProjects?: boolean | undefined;
       },
-    ) => Effect.Effect<{ readonly matches: ReadonlyArray<ThreadSearchHit> }, ThreadSearchError>;
+    ) => Effect.Effect<
+      {
+        readonly matches: ReadonlyArray<ThreadSearchHit>;
+        /** More threads match than `matches` lists. */
+        readonly hasMore?: true;
+      },
+      ThreadSearchError
+    >;
     /**
      * The settled threads before `before` that clients omitting older settled threads should
      * receive for a query: the best title, branch, pull request and project matches, ranked as
@@ -1568,12 +1577,13 @@ export const make = Effect.gen(function* () {
     // The message slots are for threads the titles miss: a weaker title match
     // found again by its messages would push out a better one.
     const shown = new Set(titleRanked.map(({ item }) => item.base.id));
-    const { matches } = yield* searchMessages({
+    const { matches, hasMore: hasMoreMessages } = yield* searchMessages({
       query: input.query,
       limit: 50,
       projectIds,
       excludedThreadIds: shown,
       picks: false,
+      includeSubagents: true,
     });
     const messageHits = matches
       .filter((match) => titleById.has(match.threadId))
@@ -1588,9 +1598,12 @@ export const make = Effect.gen(function* () {
       0,
       limit,
     );
-    if (input.includeArchived !== true) {
-      return { matches: activeHits };
-    }
+    const activeTotal = titleRanked.length + messageHits.length;
+    const activeResult = {
+      matches: activeHits,
+      ...(hasMoreMessages || activeTotal > activeHits.length ? { hasMore: true as const } : {}),
+    };
+    if (input.includeArchived !== true) return activeResult;
 
     const archivedCandidates = yield* archivedTitleSubjects(projectIds, null);
     const archivedTitleById = new Map(
@@ -1603,14 +1616,16 @@ export const make = Effect.gen(function* () {
       picks: false,
     });
     const archivedShown = new Set(archivedTitleRanked.map(({ item }) => item.base.id));
-    const { matches: archivedMessageMatches } = yield* searchMessages({
-      query: input.query,
-      limit: 50,
-      projectIds,
-      excludedThreadIds: archivedShown,
-      picks: false,
-      archived: true,
-    });
+    const { matches: archivedMessageMatches, hasMore: hasMoreArchivedMessages } =
+      yield* searchMessages({
+        query: input.query,
+        limit: 50,
+        projectIds,
+        excludedThreadIds: archivedShown,
+        picks: false,
+        archived: true,
+        includeSubagents: true,
+      });
     const archivedMessageHits: ThreadSearchHit[] = archivedMessageMatches
       .filter((match) => archivedTitleById.has(match.threadId))
       .map(({ quality: _quality, hits: _hits, messageId: _messageId, ...match }) => ({
@@ -1628,9 +1643,7 @@ export const make = Effect.gen(function* () {
         archived: true,
       }));
     const totalArchived = archivedTitleHits.length + archivedMessageHits.length;
-    if (totalArchived === 0) {
-      return { matches: activeHits };
-    }
+    if (totalArchived === 0) return activeResult;
     const reservedArchivedSlots =
       activeHits.length < limit
         ? Math.min(totalArchived, Math.max(limit - activeHits.length, Math.floor(limit / 4)))
@@ -1644,7 +1657,14 @@ export const make = Effect.gen(function* () {
       ...archivedMessageHits,
     ].slice(0, reservedArchivedSlots);
     const activeBudget = Math.min(activeHits.length, limit - archivedHits.length);
-    return { matches: [...activeHits.slice(0, activeBudget), ...archivedHits] };
+    const listed = [...activeHits.slice(0, activeBudget), ...archivedHits];
+    const total = activeTotal + archivedTitleRanked.length + archivedMessageHits.length;
+    return {
+      matches: listed,
+      ...(hasMoreMessages || hasMoreArchivedMessages || total > listed.length
+        ? { hasMore: true as const }
+        : {}),
+    };
   });
 
   const searchArchived: ThreadSearch["Service"]["searchArchived"] = Effect.fn(
