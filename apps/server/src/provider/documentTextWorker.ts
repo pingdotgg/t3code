@@ -303,12 +303,14 @@ interface XmlNode {
   odfSymbol?: boolean;
   odfSlideName?: string;
   odfSlideNameField?: boolean;
+  odfControl?: boolean;
 }
 
 // ODF 1.3 Part 3 §6.1.2: paragraph character data turns TAB, CR and LF into spaces, collapses
 // space runs and trims the ends; only <text:s>, <text:tab> and <text:line-break> keep literal ones.
 function collapseOdfWhitespace(paragraph: XmlNode) {
   let afterSpace = true;
+  let afterHardSpace = false;
   let tail: { node: XmlNode; index: number; value: string } | undefined;
   const visit = (node: XmlNode) => {
     for (const [index, child] of node.children.entries()) {
@@ -321,14 +323,21 @@ function collapseOdfWhitespace(paragraph: XmlNode) {
         )
           visit(child);
         else {
+          afterHardSpace =
+            child.imageDescription === undefined && child.name !== "p" && child.name !== "h";
+          // An inline control's padding gives way to the hard space Writer saves beside it.
+          if (afterHardSpace && afterSpace && tail?.node.odfControl)
+            tail.node.children[tail.index] = tail.value.slice(0, -1);
           afterSpace = false;
           tail = undefined;
         }
         continue;
       }
       let value = child.replaceAll(/[ \t\r\n]+/g, " ");
-      if (afterSpace && value.startsWith(" ")) value = value.slice(1);
+      if ((afterSpace || (afterHardSpace && node.odfControl)) && value.startsWith(" "))
+        value = value.slice(1);
       if (value) {
+        afterHardSpace = false;
         afterSpace = value.endsWith(" ");
         tail = { node, index, value };
       }
@@ -2113,6 +2122,7 @@ function xml(
     ) {
       odtControlChars += control.length;
       node.children.unshift(` ${control} `);
+      node.odfControl = true;
       node.hasText = true;
     }
     if (odf && node.name !== "page" && namespaceOf(tag.name, [...stack, node]) === ODF_DRAW_NS) {
