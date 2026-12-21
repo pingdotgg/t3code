@@ -381,7 +381,10 @@ export function ThreadReviewScreen(props?: { readonly inspector?: ThreadReviewIn
           })()
         : !access.canReadFiles && !access.isPending
           ? (access.error ?? m(msg("This connection cannot read local diffs.")))
-          : null;
+          : // With no section listed, refresh reads Changes; its failure is the screen's error.
+            branch.result?._tag === "Failure"
+            ? formatQueryError(branch.result.cause)
+            : null;
   const empty =
     data.rows.length === 0
       ? error
