@@ -52,9 +52,10 @@ describe("parseTimeCandidates", () => {
     expect(parseTimeCandidates("12:30", { hour12: true })).toEqual(["12:30", "00:30"]);
   });
 
-  it("round-trips localized day periods, non-Latin digits and the h11 hour cycle", () => {
+  it("round-trips localized day periods, non-Latin digits, bidi marks and the h11 hour cycle", () => {
     expect(parseTimeInput("၂၁:၃၇", { hour12: false })).toBe("21:37");
     expect(parseTimeInput("٩:٣٧", { hour12: false })).toBe("09:37");
+    expect(parseTimeInput("\u200f٩:٣٧", { hour12: false })).toBe("09:37");
     expect(parseTimeInput("٩:٣٧ م", { hour12: true, amTokens: ["ص"], pmTokens: ["م"] })).toBe(
       "21:37",
     );

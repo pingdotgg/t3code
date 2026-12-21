@@ -66,8 +66,10 @@ function toAsciiDigit(digit: string): string {
   return String((codePoint - start) % 10);
 }
 
+// Also drops invisible format characters such as bidi marks that ride along with pasted text.
 function normalizeDigits(text: string): string {
   return text
+    .replace(/\p{Cf}/gu, "")
     .replace(/\p{Nd}/gu, (digit) => (digit >= "0" && digit <= "9" ? digit : toAsciiDigit(digit)))
     .replaceAll("：", ":")
     .replaceAll("．", ".");
