@@ -82,6 +82,9 @@ export function createEnvironmentQueryStore(backend: QueryStoreBackend) {
         try: () => backend.readFile(path),
         catch: () => undefined,
       }).pipe(Effect.orElseSucceed(() => undefined));
+      // An answer that was saved during the read is newer, and the file can be its own by now.
+      const newer = memory.get(fullKey);
+      if (newer !== undefined) return Option.some(newer.payload);
       if (raw === undefined) return Option.none<string>();
       const decoded = decodeStoredQueryEntry(raw);
       if (Option.isNone(decoded) || decoded.value.key !== key) return Option.none<string>();

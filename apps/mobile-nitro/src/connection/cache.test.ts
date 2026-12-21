@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -45,6 +46,23 @@ describe("createEnvironmentQueryStore", () => {
       expect(files.size).toBe(0);
       // An app that stayed open still has it in memory.
       expect(yield* reopened.store.load(envA, '["pull-requests","list"]')).toEqual(Option.none());
+
+      // An answer that is saved while the expired file is still being read stays.
+      let finishRead = () => {};
+      const racing = createEnvironmentQueryStore({
+        ...backend,
+        readFile: () =>
+          new Promise((resolve) => {
+            finishRead = () => resolve(JSON.stringify({ key: "list", payload: "old", savedAt: 0 }));
+          }),
+      });
+      const loading = yield* Effect.forkChild(racing.store.load(envA, "list"), {
+        startImmediately: true,
+      });
+      yield* racing.store.save(envA, "list", "new");
+      finishRead();
+      expect(yield* Fiber.join(loading)).toEqual(Option.some("new"));
+      expect(files.size).toBe(1);
     }),
   );
 
