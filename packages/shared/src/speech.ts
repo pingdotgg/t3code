@@ -307,22 +307,24 @@ export function encodeSpeechPcmRequest(
 }
 
 /** Splits the framed request without widening PCM16, so WAV/PCM16 consumers avoid extra copies. */
-export function decodeSpeechPcmRequestRaw(body: Uint8Array) {
+export function decodeSpeechUpload(body: Uint8Array) {
   if (body.byteLength < 4) throw new Error("Missing speech options.");
   const header = new DataView(body.buffer, body.byteOffset, body.byteLength).getUint32(0, true);
   const pcm16 = header >= PCM16_FLAG;
-  const length = pcm16 ? header - PCM16_FLAG : header;
+  const m4a = !pcm16 && header >= 0x4000_0000;
+  const length = header - (pcm16 ? PCM16_FLAG : m4a ? 0x4000_0000 : 0);
   if (length > SPEECH_MAX_OPTIONS_BYTES || 4 + length >= body.byteLength)
     throw new Error("Invalid speech options length.");
   const options = decodeOptions(textDecoder.decode(body.subarray(4, 4 + length)));
   const audio = body.subarray(4 + length);
   if (pcm16 && audio.byteLength % 2 !== 0) throw new Error("Invalid 16-bit PCM audio length.");
-  const encoding: SpeechAudioEncoding = pcm16 ? "pcm16" : "float32";
+  const encoding: SpeechAudioEncoding | "m4a" = m4a ? "m4a" : pcm16 ? "pcm16" : "float32";
   return { audio, encoding, options };
 }
 
-/** Returns Float32 PCM, whichever samples the request carried. */
+/** Returns Float32 PCM for an uncompressed request. */
 export function decodeSpeechPcmRequest(body: Uint8Array) {
-  const { audio, encoding, options } = decodeSpeechPcmRequestRaw(body);
+  const { audio, encoding, options } = decodeSpeechUpload(body);
+  if (encoding === "m4a") throw new Error("Expected PCM audio.");
   return { pcm: encoding === "pcm16" ? speechPcm16ToFloat32(audio) : audio, options };
 }
