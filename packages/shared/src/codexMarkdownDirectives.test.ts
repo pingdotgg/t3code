@@ -42,6 +42,12 @@ function parseOrdinaryMarkdown(markdown: string): TestNode {
 }
 
 describe("remarkCodexDirectives", () => {
+  it("still renders directives when the file carries no source", () => {
+    const processor = unified().use(remarkParse).use(remarkCodexDirectives);
+    const tree = processor.runSync(processor.parse(FILE_CITATION)) as TestNode;
+    expect(tree.children?.[0]?.children?.[0]).toMatchObject({ type: "link" });
+  });
+
   it("resolves a sandbox drive citation written with backslashes", () => {
     const source = String.raw`:codex-file-citation{path="sandbox:C:\Users\test\report.md" line_range_start="7"}`;
     const link = parse(source).children?.[0]?.children?.[0];
