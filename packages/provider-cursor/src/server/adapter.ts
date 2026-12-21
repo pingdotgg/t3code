@@ -1296,6 +1296,40 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
           });
         });
 
+        const emitCompaction = Effect.fnUntraced(function* (context: ActiveCursorTurn) {
+          const nativeItemId = `compaction:${context.run.runId}:${context.itemOrdinals.size}`;
+          const now = yield* DateTime.now;
+          yield* emitProviderEvent({
+            type: "turn_item.updated",
+            driver: CursorAgentSdk.CURSOR_PROVIDER,
+            turnItem: {
+              id: idAllocator.derive.turnItemFromProviderItem({
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                nativeItemId,
+              }),
+              threadId: context.input.threadId,
+              runId: context.input.runId,
+              nodeId: context.input.rootNodeId,
+              providerThreadId: context.input.providerThread.id,
+              providerTurnId: context.providerTurnId,
+              nativeItemRef: {
+                driver: CursorAgentSdk.CURSOR_PROVIDER,
+                nativeId: nativeItemId,
+                strength: "weak",
+              },
+              parentItemId: null,
+              ordinal: yield* resolveItemOrdinal(context, nativeItemId),
+              status: "completed",
+              title: "Context compacted",
+              startedAt: now,
+              completedAt: now,
+              updatedAt: now,
+              type: "compaction",
+              driver: CursorAgentSdk.CURSOR_PROVIDER,
+            },
+          });
+        });
+
         const resolvePlanId = Effect.fnUntraced(function* (
           context: ActiveCursorTurn,
           nativeItemId: string,
@@ -2547,6 +2581,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
             case "summary-completed":
               if (update.failed !== true) {
                 context.compacted = true;
+                yield* emitCompaction(context);
                 yield* Ref.set(told, {
                   agent: context.run.agentId,
                   orchestration: false,

@@ -3029,8 +3029,10 @@ export const layer: Layer.Layer<
                 Effect.map((records) => records.turnItems),
                 Effect.orElseSucceed(() => projection.turnItems),
               );
+      // The bounded projection can omit the delivery run or the compaction run.
+      const sideChatRuns = sideChatCompactions.length === 0 ? [] : yield* handoffRuns;
       const runOrdinal = (runId: RunId | null | undefined) =>
-        projection.runs.find((source) => source.id === runId)?.ordinal;
+        sideChatRuns.find((source) => source.id === runId)?.ordinal;
       const sideChatHandoffForThread = (targetThread: OrchestrationV2ProviderThread) => {
         if (run.freshContext === true) return undefined;
         if (sideChatHandoff !== undefined) return sideChatHandoff;

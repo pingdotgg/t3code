@@ -364,6 +364,29 @@ describe("Regressions: Fork Recovery", () => {
           side,
           /side chat[\s\S]*thread:compacted-side-parent[\s\S]*tell the main agent to record task B/,
         ),
+        Story.emit(Provider.assistantMessage(side, "Sent")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // The note was already re-sent, so a plain turn carries only the user's text.
+        Story.when(Thread.send(side, "anything else?")),
+        Story.turnStarts(side, /^anything else\?$/),
+        Story.emit(
+          Provider.turnItem(side, {
+            id: "side-chat-second-compaction",
+            type: "compaction",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.assistantMessage(side, "No")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        // The run that last carried the note has left the bounded turn-start projection.
+        Story.when(Thread.send(side, "tell the lead to record task C")),
+        Story.turnStarts(
+          side,
+          /side chat[\s\S]*thread:compacted-side-parent[\s\S]*tell the lead to record task C/,
+        ),
       );
     },
   );
