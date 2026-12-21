@@ -33,6 +33,8 @@ export interface ProviderAuthFlowContext {
     respond?: (response: ProviderAuthResponse) => Effect.Effect<void, ProviderSetupError>,
     complete?: (callbackUrl: string) => Effect.Effect<void, ProviderSetupError>,
   ) => Effect.Effect<void>;
+  /** Replaces the status text without changing the phase or interaction. */
+  readonly setMessage: (message: string) => Effect.Effect<void>;
   readonly verifying: Effect.Effect<void>;
 }
 
@@ -342,6 +344,7 @@ export const make = Effect.fn("ProviderAuthFlow.make")(function* (options: {
                   message: "Complete sign-in to continue.",
                 });
               }),
+              setMessage: (message) => publish(flow, { message }),
               verifying: Effect.gen(function* () {
                 flow.respond = undefined;
                 flow.complete = undefined;
