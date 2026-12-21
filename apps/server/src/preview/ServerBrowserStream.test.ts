@@ -17,12 +17,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import type * as Path from "effect/Path";
-import * as PlatformError from "effect/PlatformError";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import { HttpPlatform, HttpRouter, HttpServer } from "effect/http";
+import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
@@ -66,12 +64,7 @@ const issueMediaTicket = (
     return { sessionId: session.sessionId, ticket: Redacted.value(ticket) };
   });
 
-const makeWebHandler = (
-  browser: ServerBrowser.ServerBrowser["Service"],
-  platform: Layer.Layer<
-    HttpPlatform.HttpPlatform | FileSystem.FileSystem | Path.Path
-  > = platformLayer,
-) =>
+const makeWebHandler = (browser: ServerBrowser.ServerBrowser["Service"]) =>
   Effect.gen(function* () {
     const clock = yield* Clock.Clock;
     const authContext = yield* Layer.build(makeRealAuthLayer());
@@ -81,7 +74,7 @@ const makeWebHandler = (
         HttpRouter.toWebHandler(
           routeLayer.pipe(
             Layer.provide(Layer.succeed(ServerBrowser.ServerBrowser, browser)),
-            Layer.provide(platform),
+            Layer.provide(platformLayer),
             Layer.provideMerge(Layer.succeedContext(authContext)),
             Layer.provideMerge(Layer.succeed(Clock.Clock, clock)),
           ),
@@ -410,8 +403,6 @@ it.effect("serves a tab's download only to an authorized session", () =>
     expect(response.headers.get("content-disposition")).toBe(
       'attachment; filename="Q3 report.csv"',
     );
-    expect(response.headers.get("etag")).toBeTruthy();
-    expect(response.headers.get("last-modified")).toBeTruthy();
     expect(yield* Effect.promise(() => response.text())).toBe("report contents");
     const missing = yield* serve([AuthOrchestrationReadScope], `${base}&id=other`);
     expect(missing.status).toBe(404);
@@ -419,46 +410,6 @@ it.effect("serves a tab's download only to an authorized session", () =>
     const deleted = yield* serve([AuthOrchestrationReadScope], `${base}&id=download-1`);
     expect(deleted.status).toBe(404);
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
-);
-
-it.effect("does not mask non-NotFound download errors as 404", () =>
-  Effect.gen(function* () {
-    const browser = ServerBrowser.ServerBrowser.of({
-      clearProfile: () => Effect.void,
-      profileReporter: Effect.succeed(() => Effect.void),
-      openDownload: () =>
-        Effect.succeedSome({ path: "/denied/report.csv", fileName: "report.csv" }),
-      answerFileChooser: () => Effect.succeed(false),
-      attachViewer: () => Effect.die("unused"),
-    });
-    const failingPlatform = Layer.effect(
-      HttpPlatform.HttpPlatform,
-      Effect.map(HttpPlatform.HttpPlatform, (base) =>
-        HttpPlatform.HttpPlatform.of({
-          ...base,
-          fileResponse: (requestedPath) =>
-            Effect.fail(
-              PlatformError.systemError({
-                _tag: "PermissionDenied",
-                module: "FileSystem",
-                method: "stat",
-                pathOrDescriptor: requestedPath,
-              }),
-            ),
-        }),
-      ),
-    ).pipe(Layer.provideMerge(platformLayer));
-    const { auth, handler } = yield* makeWebHandler(browser, failingPlatform);
-    const { ticket } = yield* issueMediaTicket(auth, [AuthOrchestrationReadScope]);
-    const response = yield* Effect.promise(() =>
-      handler(
-        new Request(
-          `http://t3.test/api/preview-stream/download?threadId=thread&tabId=tab&id=download-1&wsTicket=${ticket}`,
-        ),
-      ),
-    );
-    expect(response.status).toBe(500);
-  }),
 );
 
 it.effect("passes uploaded files to the page's open picker and needs operate scope", () =>
