@@ -7,12 +7,13 @@ import {
 } from "@t3tools/contracts";
 
 import type * as SettingsDataApi from "../../services/SettingsDataApi.ts";
-import { memoryEnvironmentId } from "../../services/T3Server.test-fixtures.ts";
 import { draftToUpsert, newTaskDraft, type TaskDraft } from "./DataScheduledTasks.ts";
+
+const ENVIRONMENT_ID = EnvironmentId.make("env-1");
 
 const project = {
   id: ProjectId.make("proj-1"),
-  environmentId: memoryEnvironmentId,
+  environmentId: ENVIRONMENT_ID,
   title: "codething-mvp",
   workspaceRoot: "/workspace/codething-mvp",
   defaultProvider: ProviderInstanceId.make("codex"),
@@ -22,7 +23,7 @@ const project = {
 it("scheduled tasks: a new task starts on the model every client picks (#61425)", () => {
   const claude = ProviderInstanceId.make("claudeAgent");
   const source = {
-    environmentId: memoryEnvironmentId,
+    environmentId: ENVIRONMENT_ID,
     settings: {
       ...DEFAULT_SERVER_SETTINGS,
       defaultModelSelection: { instanceId: claude, model: "claude-environment" },
