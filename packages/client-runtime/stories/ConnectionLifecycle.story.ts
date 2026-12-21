@@ -1022,10 +1022,11 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
   it.effect(
     "reconnects relay on credentials-changed, upgrades to learned LAN, switches back on dead LAN, and manages learned routes from discovery",
     () => {
+      const lan = "http://192.168.1.61:3773";
       const relayLanBox = Story.Host.define("env-relay-lan-deep", {
         label: "Relay LAN Deep",
         httpBaseUrl: "https://relay-lan-deep.example.test",
-        aliasOrigins: ["http://192.168.1.61:3773"],
+        aliasOrigins: [lan],
         dpopEnabled: true,
       });
 
@@ -1044,15 +1045,15 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.Client.awaitConnected(relayLanBox, { minGeneration: 2 }),
 
         Connection.pushDiscovery(relayLanBox, {
-          directEndpoints: [{ httpBaseUrl: "http://192.168.1.61:3773", kind: "lan" }],
+          directEndpoints: [{ httpBaseUrl: lan, kind: "lan" }],
         }),
         Connection.stepUntil(relayLanBox, {
           step: "100 millis",
           maxSteps: 10,
-          preparedUrlIncludes: "http://192.168.1.61:3773",
+          preparedUrlIncludes: lan,
         }),
         Connection.expectState(relayLanBox, {
-          prepared: { httpBaseUrlContains: "http://192.168.1.61:3773" },
+          prepared: { httpBaseUrlContains: lan },
         }),
 
         // Omitted directEndpoints preserves learned route.
@@ -1060,9 +1061,23 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         Story.settle(2),
         Connection.expectEntry(relayLanBox, { hasLearnedBearerRoute: true }),
 
+        // The socket and the pooled HTTP connection died together. Only the first check stalls.
+        Story.advance("31 seconds"),
+        Story.Host.dropSockets(relayLanBox, { code: 1012 }),
+        Story.Client.awaitPhase(relayLanBox, "backoff"),
+        Connection.setEndpoint(relayLanBox, { origin: lan, httpSilent: true }),
+        Story.Network.wakeup("network-changed"),
+        Story.advance("100 millis"),
+        Connection.setEndpoint(relayLanBox, { origin: lan, httpSilent: false }),
+        Connection.stepUntil(relayLanBox, { step: "100 millis", maxSteps: 10, connected: true }),
+        Connection.expectState(relayLanBox, {
+          phase: "connected",
+          prepared: { httpBaseUrlContains: lan },
+        }),
+
         // Silent LAN switches back to Relay.
         Connection.setEndpoint(relayLanBox, {
-          origin: "http://192.168.1.61:3773",
+          origin: lan,
           httpSilent: true,
           socketSilent: true,
         }),

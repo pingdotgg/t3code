@@ -1838,11 +1838,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           const next = yield* Queue.take(signals);
           switch (next._tag) {
             case "Wakeup": {
-              // In saved order a dead LAN can hold up cellular fallback for a full cold check.
+              // A cold check can stall on a pooled HTTP connection from the old network.
               const previous = lastLive;
               if (
                 next.reason === "network-changed" &&
-                driver.routeOrder === "saved" &&
                 previous?.target._tag === "BearerConnectionTarget" &&
                 usableRoutes(yield* Ref.get(currentEntry)).length > 1
               ) {
