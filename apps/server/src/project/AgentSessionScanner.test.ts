@@ -1197,6 +1197,9 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           null,
         ],
       ]);
+      yield* writeSummaries("antigravity-acp", [
+        ["77777777-7777-4777-8777-777777777777", "ACP chat", JSON.stringify([workspaceUri]), null],
+      ]);
       yield* writeAntigravityTranscript(
         "antigravity",
         "11111111-1111-4111-8111-111111111111",
@@ -1241,6 +1244,13 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         nowMs - 500,
       );
       yield* writeAntigravityTranscript(
+        "antigravity-acp",
+        "77777777-7777-4777-8777-777777777777",
+        "transcript.jsonl",
+        transcript("ACP prompt", "ACP reply"),
+        nowMs - 750,
+      );
+      yield* writeAntigravityTranscript(
         "antigravity-ide",
         "99999999-9999-4999-8999-999999999999",
         "transcript.jsonl",
@@ -1253,6 +1263,11 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           [
             // Older history beyond the 1 MiB tail read must flag truncation.
             "x".repeat(1_100_000),
+            encodeTranscriptRecord({
+              conversationId: "66666666-6666-4666-8666-666666666666",
+              workspace,
+              display: "",
+            }),
             encodeTranscriptRecord({
               conversationId: "66666666-6666-4666-8666-666666666666",
               workspace,
@@ -1281,6 +1296,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
             driver: ProviderDriverKind.make("antigravity"),
             enabled: true,
             config: {},
+            environment: [{ name: "GEMINI_HOME", value: geminiHome, sensitive: false }],
           },
         },
       };
@@ -1293,7 +1309,7 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
           path: workspace,
           title: "my project",
           sources: ["antigravity"],
-          threadCount: 3,
+          threadCount: 4,
           lastActiveAt: new Date(nowMs - 500).toISOString(),
           alreadyImported: false,
           git: null,
@@ -1307,8 +1323,10 @@ it.layer(NodeServices.layer)("AgentSessionScanner", (it) => {
         "11111111-1111-4111-8111-111111111111",
         "55555555-5555-4555-8555-555555555555",
         "66666666-6666-4666-8666-666666666666",
+        "77777777-7777-4777-8777-777777777777",
       ]);
       expect(threads.map((thread) => thread.title).toSorted()).toEqual([
+        "ACP chat",
         "App chat",
         "CLI chat",
         "IDE chat",
@@ -2946,6 +2964,29 @@ describe("parseAgentSessionTranscript", () => {
         { role: "assistant", text: "Fixed the login bug." },
       ],
     );
+  });
+
+  it("ignores non-string Antigravity content while parsing later messages", () => {
+    const thread = AgentSessionScanner.parseAgentSessionTranscript({
+      contents: [
+        JSON.stringify({ type: "USER_INPUT", content: { future: "payload" } }),
+        JSON.stringify({
+          type: "USER_INPUT",
+          content: "<USER_REQUEST>Keep parsing</USER_REQUEST>",
+        }),
+        JSON.stringify({ type: "PLANNER_RESPONSE", content: ["future", "payload"] }),
+        JSON.stringify({ type: "PLANNER_RESPONSE", content: "Still parsed." }),
+      ].join("\n"),
+      source: "antigravity",
+      providerInstanceId: ProviderInstanceId.make("antigravity"),
+      fallbackSessionId: "ag-future-content",
+      lastActiveAtMs: Date.parse("2026-08-24T12:00:03.000Z"),
+    });
+
+    expect(thread?.messages.map((message) => message.text)).toEqual([
+      "Keep parsing",
+      "Still parsed.",
+    ]);
   });
 
   it("skips Antigravity transcripts with no USER_INPUT", () => {

@@ -143,7 +143,7 @@ const TranscriptRecord = Schema.Struct({
   isCompactSummary: Schema.optional(Schema.Boolean),
   // Antigravity transcript records carry content/created_at/model directly.
   created_at: Schema.optional(Schema.String),
-  content: Schema.optional(Schema.String),
+  content: Schema.optional(Schema.Unknown),
   model: Schema.optional(Schema.String),
   message: Schema.optional(TranscriptMessage),
   attachment: Schema.optional(
@@ -2114,11 +2114,13 @@ export const make = Effect.gen(function* () {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(conversationId)) {
         return;
       }
-      if (operationsRemaining <= 0) {
+      // A missing or empty full transcript falls through to the compact file, so
+      // reserve for both stat calls before resolving a conversation.
+      if (operationsRemaining < 2) {
         truncated = true;
         return;
       }
-      operationsRemaining -= 1;
+      operationsRemaining -= 2;
       const found = yield* resolveAntigravityTranscriptPath(storeDir, conversationId);
       if (found === null || seenPaths.has(found.filePath)) return;
       seenPaths.add(found.filePath);
@@ -2134,7 +2136,7 @@ export const make = Effect.gen(function* () {
       });
     });
 
-    for (const storeName of ["antigravity", "antigravity-ide"] as const) {
+    for (const storeName of ["antigravity", "antigravity-ide", "antigravity-acp"] as const) {
       const storeDir = path.join(geminiHome, storeName);
       const dbPath = path.join(storeDir, "conversation_summaries.db");
       const dbStats = yield* statOption(dbPath);
@@ -2159,8 +2161,25 @@ export const make = Effect.gen(function* () {
             database.close();
           }
         },
-        catch: () => null,
-      }).pipe(Effect.orElseSucceed(() => []));
+        catch: (cause) => cause,
+      }).pipe(
+        Effect.catch((cause) => {
+          truncated = true;
+          return Effect.logWarning("Could not read Antigravity conversation summaries", {
+            databasePath: dbPath,
+            cause,
+          }).pipe(
+            Effect.as(
+              [] as Array<{
+                conversation_id?: unknown;
+                title?: unknown;
+                workspace_uris?: unknown;
+                parent_conversation_id?: unknown;
+              }>,
+            ),
+          );
+        }),
+      );
       if (rows.length > rowLimit) truncated = true;
       for (const row of rows) {
         if (operationsRemaining <= 0) {
@@ -2234,14 +2253,18 @@ export const make = Effect.gen(function* () {
             const conversationId =
               typeof entry.conversationId === "string" ? entry.conversationId.trim() : "";
             const workspace = typeof entry.workspace === "string" ? entry.workspace.trim() : "";
-            const cwd = parseFileUriPath(workspace) ?? workspace;
+            const cwd =
+              parseFileUriPath(workspace) ??
+              (workspace.toLowerCase().startsWith("file://") ? "" : workspace);
             if (conversationId.length === 0 || cwd.length === 0) continue;
             const title =
               typeof entry.display === "string" && entry.display.trim().length > 0
                 ? graphemePrefix(entry.display.trim().split("\n", 1)[0] ?? "", 100)
                 : undefined;
-            if (!cliConversations.has(conversationId)) {
-              cliConversations.set(conversationId, { cwd, title });
+            const existing = cliConversations.get(conversationId);
+            if (existing === undefined) cliConversations.set(conversationId, { cwd, title });
+            else if (existing.title === undefined && title !== undefined) {
+              cliConversations.set(conversationId, { ...existing, title });
             }
           } catch {
             // Skip malformed history lines
