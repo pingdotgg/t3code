@@ -1,9 +1,11 @@
 import { ProjectId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 
+import { isStalePullRequestReply } from "../pullRequestReply.ts";
 import {
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
+  comparePullRequestSummaries,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
   pullRequestRefreshMatchesList,
   pullRequestRefreshMatchesListStats,
@@ -596,4 +598,38 @@ it("matches Azure DevOps URL, legacy, shorthand, and selector panels against can
   expect(pullRequestRefreshMatchesListStats(coldAzureMutation, { refs: [otherOrgLegacyRef] })).toBe(
     false,
   );
+});
+
+it("keeps merged replies over non-merged state and matches comparePullRequestSummaries", () => {
+  const states = ["open", "closed", "merged"] as const;
+  const timestamps = [
+    "2026-09-01T00:00:00Z",
+    "2026-09-01T00:00:01Z",
+    "2026-09-01T00:00:02Z",
+  ] as const;
+  const observations = [undefined, 100, 200] as const;
+
+  for (const shownState of states) {
+    for (const replyState of states) {
+      for (const replyUpdatedAt of timestamps) {
+        for (const shownObservedAt of observations) {
+          for (const replyObservedAt of observations) {
+            const shown = {
+              state: shownState,
+              updatedAt: timestamps[1],
+              ...(shownObservedAt === undefined ? {} : { observedAt: shownObservedAt }),
+            };
+            const reply = {
+              state: replyState,
+              updatedAt: replyUpdatedAt,
+              ...(replyObservedAt === undefined ? {} : { observedAt: replyObservedAt }),
+            };
+            expect(isStalePullRequestReply(shown, reply)).toBe(
+              comparePullRequestSummaries(shown, reply) < 0,
+            );
+          }
+        }
+      }
+    }
+  }
 });
