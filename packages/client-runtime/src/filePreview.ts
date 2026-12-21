@@ -55,7 +55,10 @@ export async function readFilePreviewResponse(
   try {
     while (length < limit) {
       if (signal.aborted) throw translatableError(msg("Preview cancelled."));
-      const next = await reader.read();
+      const next = await reader.read().catch(() => {
+        if (signal.aborted) throw translatableError(msg("Preview cancelled."));
+        throw translatableError(msg("The file could not be loaded. Reconnect and try again."));
+      });
       if (next.done) break;
       const chunk = next.value.subarray(0, limit - length);
       chunks.push(chunk);
@@ -63,7 +66,7 @@ export async function readFilePreviewResponse(
     }
   } finally {
     signal.removeEventListener("abort", cancel);
-    await reader.cancel();
+    await reader.cancel().catch(() => undefined);
   }
   if (signal.aborted) throw translatableError(msg("Preview cancelled."));
   const bytes = new Uint8Array(length);

@@ -58,9 +58,14 @@ async function readAttachmentText(url: string, ranged: boolean, signal: AbortSig
     signal,
     ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
   });
-  if (!response.ok)
-    throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
-  return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
+  const loadFailed = () =>
+    new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
+  if (!response.ok) throw loadFailed();
+  const bytes = await response.arrayBuffer().catch((cause: unknown) => {
+    if (signal.aborted) throw cause;
+    throw loadFailed();
+  });
+  return decodeFilePreviewText(new Uint8Array(bytes));
 }
 
 const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>

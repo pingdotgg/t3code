@@ -117,7 +117,8 @@ private constructor(
       } catch (error: Throwable) {
         mainHandler.post {
           if (loadGeneration == gen) {
-            onErrorListener?.callAndForget(error.message ?: "Could not load PDF.")
+            // Empty: the JS side shows its localized load error instead of a transport message.
+            onErrorListener?.callAndForget("")
           }
         }
       }

@@ -27,4 +27,18 @@ describe("readFilePreviewResponse", () => {
     expect(result.truncated).toBe(true);
     expect(cancelled).toBe(true);
   });
+
+  it("reports a body that fails mid-stream as a load error", async () => {
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([123]));
+      },
+      pull(controller) {
+        controller.error(new TypeError("Connection reset"));
+      },
+    });
+    await expect(
+      readFilePreviewResponse(new Response(body), new AbortController().signal),
+    ).rejects.toThrow("The file could not be loaded. Reconnect and try again.");
+  });
 });
