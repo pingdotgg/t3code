@@ -123,12 +123,22 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
     "opening",
   );
   const opening = state === "opening";
+  const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
   useEffect(() => {
     if (!opening || url === null) return;
     const controller = new AbortController();
-    const path = `${directory}/${name.split(/[\\/]/).at(-1)?.trim() || "file"}`;
     void (async () => {
       try {
+        // Open pressed again: the first download stays cached until this screen unmounts.
+        const cached = await t3Platform()
+          .cacheFilesSize(path)
+          .catch(() => 0);
+        if (controller.signal.aborted) return;
+        if (cached > 0) {
+          previewCacheFile(path, name);
+          setState("opened");
+          return;
+        }
         const response = await platformFetch(url, { signal: controller.signal });
         if (!response.ok)
           throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
@@ -149,7 +159,7 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
       }
     })();
     return () => controller.abort();
-  }, [opening, url, directory, name, m]);
+  }, [opening, url, path, name, m]);
   useEffect(
     () => () =>
       void t3Platform()
