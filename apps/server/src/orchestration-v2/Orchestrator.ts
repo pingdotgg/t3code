@@ -196,6 +196,7 @@ import {
   restartContinuationBlockReason,
   runOutcome,
 } from "./RestartBackgroundNote.ts";
+import { isInitialSteerCommand, renderPromptMessagePart } from "./restartSteerPrompt.ts";
 import {
   isBufferedProviderNotification,
   isLaunchCompletion,
@@ -15007,16 +15008,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           m !== undefined &&
           m.delegatedCompletion === undefined &&
           m.notification === undefined &&
-          !isSlashCommand(m) &&
-          !isNativeMaintenanceCommand(m) &&
-          parseGoalCommand(m) === null;
+          !isInitialSteerCommand(m);
         const targetMessage = byId.get(state.run.userMessageId);
-        if (isFoldable(targetMessage)) {
+        if (state.run.manualContinuationOfRunId === undefined && isFoldable(targetMessage)) {
           const adapter = yield* providerAdapters
             .get(state.run.providerInstanceId)
             .pipe(Effect.orElseSucceed(() => undefined));
           let nextOrdinal = yield* nextTurnItemOrdinal(projection);
-          let combinedLength = expandAssistantCitationsForProvider(targetMessage.text).length;
+          let lastCreatedBy = targetMessage.createdBy;
+          let combinedLength = renderPromptMessagePart(targetMessage).length;
           const runScope = {
             threadId: command.threadId,
             runId: state.run.id,
@@ -15048,13 +15048,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 providerThreadId: state.providerThread.id,
               }) ?? Effect.succeed(false)
             ).pipe(Effect.orElseSucceed(() => false));
-            const addedLength = expandAssistantCitationsForProvider(msg.text).length;
-            if (
-              needsOwnTurn ||
-              combinedLength + 2 + addedLength > PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-            )
-              break;
-            combinedLength += 2 + addedLength;
+            const addedLength = renderPromptMessagePart(msg, lastCreatedBy).length;
+            const nextLength =
+              addedLength === 0
+                ? combinedLength
+                : combinedLength === 0
+                  ? addedLength
+                  : combinedLength + 2 + addedLength;
+            if (needsOwnTurn || nextLength > PROVIDER_SEND_TURN_MAX_INPUT_CHARS) break;
+            combinedLength = nextLength;
+            lastCreatedBy = msg.createdBy;
             const { steerWhenReadyRunId: _, ...cancelledRun } = queuedRun;
             const { followsThreadSelection: _f, ...attached } = msg;
             const {
