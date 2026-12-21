@@ -622,6 +622,31 @@ class CodexAppServerRetiredError extends Schema.TaggedError<CodexAppServerRetire
   }
 }
 
+const CODEX_NETWORK_PERMISSION_REVOKED_PATTERN = /\bapplication network permission was revoked\b/i;
+
+const CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE =
+  "Codex revoked this shared server's network permission after credentials changed. The old Codex server was recycled. Retry or resume to launch a fresh Codex server with the updated authentication.";
+
+class CodexAppServerNetworkPermissionRevokedError extends Schema.TaggedError<CodexAppServerNetworkPermissionRevokedError>()(
+  "CodexAppServerNetworkPermissionRevokedError",
+  {},
+) {
+  override get message() {
+    return CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE;
+  }
+}
+
+function isCodexNetworkPermissionRevoked(
+  message: string | undefined,
+  code: string | null | undefined,
+): boolean {
+  return (
+    typeof message === "string" &&
+    (code === null || code === undefined || code === "other") &&
+    CODEX_NETWORK_PERMISSION_REVOKED_PATTERN.test(message)
+  );
+}
+
 function codexMcpAppResourceUri(item: CodexDynamicToolItem): string | undefined {
   if (item.type !== "mcpToolCall") return undefined;
   const uri = item.mcpAppUi?.resourceUri ?? item.mcpAppResourceUri ?? item.appContext?.resourceUri;
@@ -2615,9 +2640,12 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
         // Queue.fail lets readers take items already buffered before they see the failure.
         // Buffered events drain before the session manager drops this runtime; refuse work meanwhile.
         let retired = false;
+        let streamRetired = false;
         const retireAppServer = (cause: unknown) =>
           Effect.suspend(() => {
             retired = true;
+            if (streamRetired) return Effect.void;
+            streamRetired = true;
             return Queue.fail(
               events,
               new ProviderAdapter.ProviderAdapterEventStreamError({
@@ -6336,29 +6364,45 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
 
         yield* client.handleServerNotification("error", (payload) =>
           Effect.gen(function* () {
+            const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
+            const networkPermissionRevoked =
+              !payload.willRetry &&
+              isCodexNetworkPermissionRevoked(payload.error.message, notificationCode);
             const context = yield* awaitActiveTurn(payload.turnId);
             if (context === undefined) {
+              if (networkPermissionRevoked) {
+                yield* retireAppServer(new CodexAppServerNetworkPermissionRevokedError());
+              }
               return;
             }
-            const notificationCode = codexErrorInfoCode(payload.error.codexErrorInfo);
             if (!payload.willRetry) {
+              if (networkPermissionRevoked) {
+                // Reject new work immediately; turn/completed drains this turn before retiring the stream.
+                retired = true;
+              }
               context.latestProviderFailure = {
                 nativeMessage: payload.error.message,
                 nativeCode: notificationCode,
                 ...(payload.error.codexErrorInfo === undefined
                   ? {}
                   : { errorInfo: payload.error.codexErrorInfo }),
-                failure: withCodexManagedFailure(
-                  makeProviderFailure({
-                    message: payload.error.additionalDetails?.trim() || payload.error.message,
-                    code: notificationCode,
-                    class: codexTerminalFailureClass(
-                      payload.error.codexErrorInfo,
-                      notificationCode,
+                failure: networkPermissionRevoked
+                  ? makeProviderFailure({
+                      message: CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE,
+                      code: notificationCode,
+                      class: "provider_error",
+                    })
+                  : withCodexManagedFailure(
+                      makeProviderFailure({
+                        message: payload.error.additionalDetails?.trim() || payload.error.message,
+                        code: notificationCode,
+                        class: codexTerminalFailureClass(
+                          payload.error.codexErrorInfo,
+                          notificationCode,
+                        ),
+                      }),
+                      payload.error,
                     ),
-                  }),
-                  payload.error,
-                ),
               };
               return;
             }
@@ -7702,6 +7746,10 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const completionHasClass =
                 failureCode != null &&
                 !codexTerminalErrorNeedsEvidence(input.failureErrorInfo, failureCode);
+              const networkPermissionRevoked = isCodexNetworkPermissionRevoked(
+                input.failureMessage,
+                failureCode,
+              );
               let failure =
                 previousFailure !== undefined &&
                 (input.failureMessage === undefined ||
@@ -7709,14 +7757,20 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 (failureCode === undefined || failureCode === previousFailure.nativeCode) &&
                 (!completionHasClass || previousFailure.failure.class === failureClass)
                   ? previousFailure.failure
-                  : withCodexManagedFailure(
-                      makeProviderFailure({
-                        message: input.failureMessage,
+                  : networkPermissionRevoked
+                    ? makeProviderFailure({
+                        message: CODEX_NETWORK_PERMISSION_REVOKED_MESSAGE,
                         code: failureCode,
-                        class: failureClass,
-                      }),
-                      input.failureMessage,
-                    );
+                        class: "provider_error",
+                      })
+                    : withCodexManagedFailure(
+                        makeProviderFailure({
+                          message: input.failureMessage,
+                          code: failureCode,
+                          class: failureClass,
+                        }),
+                        input.failureMessage,
+                      );
               const retry = input.providerRetry;
               const notification = input.context.latestProviderFailure;
               // Codex 0.164 reports an exhausted stream error as `other` with the same details.
@@ -8804,7 +8858,23 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                       : { failureErrorInfo: payload.turn.error.codexErrorInfo }),
                   }),
             };
-            if (!(yield* retryTerminalFailure(terminal))) yield* finalizeCodexTurn(terminal);
+            const terminalFailureMessage =
+              terminal.failureMessage ?? context.latestProviderFailure?.nativeMessage;
+            const terminalFailureCode =
+              terminal.failureErrorInfo === undefined
+                ? context.latestProviderFailure?.nativeCode
+                : codexErrorInfoCode(terminal.failureErrorInfo);
+            const networkPermissionRevoked =
+              terminal.status === "failed" &&
+              isCodexNetworkPermissionRevoked(terminalFailureMessage, terminalFailureCode);
+            if (networkPermissionRevoked || !(yield* retryTerminalFailure(terminal))) {
+              yield* finalizeCodexTurn(terminal);
+            }
+            // A revoked shared app-server stays poisoned until recycled; retiring the stream
+            // tears it down after the terminal event above drains so the next turn starts fresh.
+            if (networkPermissionRevoked) {
+              yield* retireAppServer(new CodexAppServerNetworkPermissionRevokedError());
+            }
           }).pipe(
             // The retry watchdog can register an orphan while completion waits for the permit.
             Effect.ensuring(endOrphanTurn(payload.threadId, payload.turn.id)),

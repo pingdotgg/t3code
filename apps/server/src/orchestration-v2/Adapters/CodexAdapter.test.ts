@@ -933,6 +933,105 @@ describe("CodexAdapter session lifecycle & initialize", () => {
         assert.isTrue(Option.isSome(settled) && failedOnDeadline(settled.value));
       }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
   );
+
+  // regression: #61323 a revoked shared app-server failed active turns without recycling the server
+  it.effect(
+    "retires the shared app-server when Codex revokes its application network permission",
+    () =>
+      Effect.gen(function* () {
+        const revokedError = {
+          message: "Fatal error: application network permission was revoked",
+          codexErrorInfo: "other" as const,
+        };
+        const { harness, thread } = yield* openCodexHarness({
+          scenario: "network-permission-revoked",
+          client: {
+            onTurnStart: ({ threadId, turnId, controller }) =>
+              controller
+                .emitError({
+                  threadId,
+                  turnId,
+                  willRetry: false,
+                  message: revokedError.message,
+                  codexErrorInfo: revokedError.codexErrorInfo,
+                })
+                .pipe(
+                  Effect.andThen(
+                    controller.completeTurn({
+                      threadId,
+                      turnId,
+                      status: "failed",
+                      error: revokedError,
+                    }),
+                  ),
+                ),
+          },
+        });
+        yield* thread.startTurn("Hello");
+        const terminal = yield* harness.awaitEventOf("turn.terminal");
+        assert.equal(terminal.status, "failed");
+        assert.include(terminal.failure?.message ?? "", "recycled");
+
+        const streamExit = yield* harness.awaitStreamExit();
+        const streamError = Exit.isFailure(streamExit) ? Cause.squash(streamExit.cause) : undefined;
+        assert.isTrue(isProviderAdapterEventStreamError(streamError));
+        assert.isTrue(
+          Predicate.hasProperty(streamError, "cause") &&
+            Predicate.isTagged(streamError.cause, "CodexAppServerNetworkPermissionRevokedError"),
+        );
+
+        const refused = yield* Effect.exit(
+          harness.ensureThread({ threadId: ThreadId.make("thread-after-network-revoked") }),
+        );
+        const refusal = Exit.isFailure(refused) ? Cause.squash(refused.cause) : undefined;
+        assert.isTrue(
+          Predicate.hasProperty(refusal, "cause") &&
+            Predicate.isTagged(refusal.cause, "CodexAppServerRetiredError"),
+        );
+      }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
+
+  it.effect("keeps the shared app-server alive on unrelated other terminal failures", () =>
+    Effect.gen(function* () {
+      const otherError = {
+        message: "Fatal error: unexpected model failure",
+        codexErrorInfo: "other" as const,
+      };
+      const { harness, thread } = yield* openCodexHarness({
+        scenario: "other-terminal-failure-stays-alive",
+        client: {
+          onTurnStart: ({ threadId, turnId, controller }) =>
+            controller
+              .emitError({
+                threadId,
+                turnId,
+                willRetry: false,
+                message: otherError.message,
+                codexErrorInfo: otherError.codexErrorInfo,
+              })
+              .pipe(
+                Effect.andThen(
+                  controller.completeTurn({
+                    threadId,
+                    turnId,
+                    status: "failed",
+                    error: otherError,
+                  }),
+                ),
+              ),
+        },
+      });
+      yield* thread.startTurn("Hello");
+      const terminal = yield* harness.awaitEventOf("turn.terminal");
+      assert.equal(terminal.status, "failed");
+      assert.equal(terminal.failure?.message, otherError.message);
+
+      const next = yield* Effect.exit(
+        harness.ensureThread({ threadId: ThreadId.make("thread-after-unrelated-other") }),
+      );
+      assert.isTrue(Exit.isSuccess(next));
+    }).pipe(Effect.scoped, Effect.provide(layerAdapterTest)),
+  );
 });
 
 describe("CodexAdapter model, approvals, MCP & steering", () => {
