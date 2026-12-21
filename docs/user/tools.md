@@ -93,7 +93,8 @@ in a private settings file until Claude exits.
 Project and plugin servers stay with Claude. A subagent that uses the exact same command and
 arguments as a user server can lose access to that command.
 For these servers, or for one that must start right away to watch files or open a port, turn on
-**Start with every Claude session** in Settings → Tools.
+**Start with every Claude session** in Settings → Tools. This applies to every server with the
+same name across all projects in the environment.
 
 Set `"enabled": false` on a server to switch it off without removing it. The names `t3-code` and
 `t3-code-direct` are taken by T3 Code's own servers.

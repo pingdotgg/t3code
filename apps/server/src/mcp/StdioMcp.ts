@@ -91,7 +91,10 @@ export function connectStdio(
         ),
       );
   };
-  // A final reply may still be buffered on stdout when the process exits.
+  // Allow a buffered final reply to drain, but a helper may keep stdout open after a crash.
+  child.once("exit", () => {
+    if (!closed) Effect.runFork(Effect.delay(Effect.sync(close), "2 seconds"));
+  });
   child.once("error", close).once("close", close);
   child.stdin!.on("error", close);
   // Only LF frames MCP messages. JSON strings can contain literal U+2028 and U+2029.
