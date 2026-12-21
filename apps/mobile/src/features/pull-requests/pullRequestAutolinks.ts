@@ -52,7 +52,7 @@ export function nativePullRequestMarkdown(
   const visit = (node: MarkdownNode, inLink: boolean) => {
     // Only a bracketed label is prose; an autolink's text is its destination.
     const labelled = source[node.position?.start.offset ?? -1] === "[";
-    if (node.type === "link" && labelled && !inLink) {
+    if ((node.type === "link" || node.type === "linkReference") && labelled && !inLink) {
       node.children?.forEach((child) => visit(child, true));
       return;
     }

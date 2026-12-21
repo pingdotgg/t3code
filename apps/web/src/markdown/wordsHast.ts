@@ -986,13 +986,16 @@ function expandChildren(children: ElementContent[]) {
 function applyImageAttributes(
   node: Root | Element,
   read: NonNullable<MarkdownExtensions["imageAttributes"]>,
+  source: string,
 ) {
   node.children.forEach((child, index) => {
     if (child.type !== "element") return;
-    applyImageAttributes(child, read);
+    applyImageAttributes(child, read, source);
     const next = node.children[index + 1];
-    // Raw HTML has no position, and only a Markdown image takes a list.
-    if (child.tagName !== "img" || !child.position || next?.type !== "text") return;
+    const end = child.position?.end.offset;
+    // Raw HTML has no position, only a Markdown image takes a list, and `\{` stays text.
+    if (child.tagName !== "img" || end === undefined || source[end] !== "{") return;
+    if (next?.type !== "text") return;
     const attributes = read(next.value);
     if (attributes === null) return;
     const { length, ...size } = attributes;
@@ -1729,11 +1732,15 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
       ]
         .map((definition) => `${definition}\n\n`)
         .join(""),
-    render: (markdown, indent) =>
-      parse(markdown, {
+    render: (markdown, indent) => {
+      const root = parse(markdown, {
         ...renderOptions,
         leadingWhitespace: extensions.leadingWhitespace === true && { indent },
-      }),
+      });
+      if (extensions.imageAttributes)
+        applyImageAttributes(root, extensions.imageAttributes, markdown);
+      return root;
+    },
     source,
     options,
     mathEnabled,
@@ -1742,7 +1749,7 @@ export function wordsHast(text: string, options: WordsHastOptions): Root {
     insightMarker: insights?.marker ?? null,
     breakHeadings: options.breaks && !hasRawHeading(source, renderOptions),
   };
-  if (extensions.imageAttributes) applyImageAttributes(tree, extensions.imageAttributes);
+  if (extensions.imageAttributes) applyImageAttributes(tree, extensions.imageAttributes, source);
   transform(tree, walk, false, false);
   preserveImageSourceMeta(tree as never);
   normalizeLocalFileLinks(tree as never);

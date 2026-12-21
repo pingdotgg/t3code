@@ -468,6 +468,8 @@ describe("wordsHast", () => {
     expect(sized).not.toContain("{");
     expect(html("![a](https://x.dev/a.png){width=100 foo}")).toContain("{width=100 foo}");
     expect(html("`![a](a.png){width=1}` {width=1}")).toContain("</code> {width=1}");
+    expect(html("![a](https://x.dev/a.png)\\{width=1}")).toContain("{width=1}");
+    expect(html("-      ![a](https://x.dev/a.png){width=120}")).toContain('width="120"');
   });
 
   it("renders math as SVG, and keeps money as text", () => {
