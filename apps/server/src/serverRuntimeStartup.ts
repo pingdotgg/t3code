@@ -200,14 +200,40 @@ interface AutoBootstrapWelcomeTargets {
 // duration, so a huge checkout cannot keep Git busy around the clock.
 const AUTO_PULL_DURATION_PACING_FACTOR = 4;
 const AUTO_PULL_MAX_PACING_DELAY = Duration.minutes(15);
+// Idle passes (already up to date, non-default branch, ahead, dirty, etc.) back off exponentially
+// up to this cap — matching VcsStatusBroadcaster's idle poll cap — and reset as soon as a pull runs.
+const AUTO_PULL_IDLE_MAX_DELAY = Duration.minutes(5);
+
+function autoPullIdleDelay(
+  consecutiveIdle: number,
+  interval: Duration.Duration,
+): Duration.Duration {
+  if (consecutiveIdle <= 0) return Duration.zero;
+  const baseMs = Duration.toMillis(interval);
+  if (baseMs <= 0) return Duration.zero;
+  const maxMs = Math.max(baseMs, Duration.toMillis(AUTO_PULL_IDLE_MAX_DELAY));
+  const multiplier = 2 ** Math.min(consecutiveIdle - 1, 10);
+  return Duration.millis(Math.min(baseMs * multiplier, maxMs));
+}
 
 export interface AutoPullPacing {
   readonly interval: Duration.Duration;
-  readonly roots: Map<string, { readonly consecutiveFailures: number; readonly retryAtMs: number }>;
+  readonly roots: Map<
+    string,
+    {
+      readonly consecutiveFailures: number;
+      readonly consecutiveIdle?: number;
+      readonly retryAtMs: number;
+    }
+  >;
 }
 
 export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
-  projects: ReadonlyArray<Pick<Project, "id" | "workspaceRoot" | "autoPull">>,
+  projects: ReadonlyArray<
+    Pick<Project, "id" | "workspaceRoot" | "autoPull"> & {
+      readonly archivedAt?: string | null | undefined;
+    }
+  >,
   settings = DEFAULT_SERVER_SETTINGS,
   pacing?: AutoPullPacing,
 ) {
@@ -216,10 +242,22 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
   const workspaceRoots = [
     ...new Set(
       projects
-        .filter((project) => resolveProjectSettings(settings, project.id).settings.defaultAutoPull)
+        .filter(
+          (project) =>
+            !project.archivedAt &&
+            resolveProjectSettings(settings, project.id).settings.defaultAutoPull,
+        )
         .map((project) => project.workspaceRoot),
     ),
   ];
+  if (pacing) {
+    const activeRoots = new Set(workspaceRoots);
+    for (const root of pacing.roots.keys()) {
+      if (!activeRoots.has(root)) {
+        pacing.roots.delete(root);
+      }
+    }
+  }
   const passStartedAtMs = yield* Clock.currentTimeMillis;
   const dueRoots = pacing
     ? workspaceRoots.filter((cwd) => (pacing.roots.get(cwd)?.retryAtMs ?? 0) <= passStartedAtMs)
@@ -230,20 +268,22 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
     (cwd) =>
       Effect.gen(function* () {
         const startedAtMs = yield* Clock.currentTimeMillis;
-        const failure = yield* Effect.gen(function* () {
+        const outcome = yield* Effect.gen(function* () {
           // Startup checks once, so it waits for the fetch rather than reading the old references.
           // The remote status is cheap; the working-tree scan runs only for a checkout that is behind.
           const remote = yield* git
             .statusDetailsRemote(cwd, { includeAheadOfDefault: false })
             .pipe(Effect.provideService(GitVcsDriver.AwaitStatusFetch, true));
           const skip = (reason: string) =>
-            Effect.logDebug("Skipped automatic project pull", { cwd, reason });
+            Effect.logDebug("Skipped automatic project pull", { cwd, reason }).pipe(
+              Effect.as("idle" as const),
+            );
           if (!remote.isRepo) return yield* skip("not-a-repository");
           if (!remote.isDefaultBranch || remote.branch === null)
             return yield* skip("not-on-default-branch");
           if (!remote.hasUpstream) return yield* skip("no-upstream");
           if (remote.aheadCount > 0) return yield* skip("local-commits");
-          if (remote.behindCount <= 0) return;
+          if (remote.behindCount <= 0) return "idle" as const;
 
           const result = yield* workflow.autoPullDefaultBranch(cwd, remote.branch);
           if (typeof result === "string") return yield* skip(result);
@@ -252,19 +292,18 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
             status: result.status,
             refName: result.refName,
           });
-        }).pipe(
-          Effect.as(undefined),
-          Effect.catch((cause) => Effect.succeed({ cause })),
-        );
+          return "pulled" as const;
+        }).pipe(Effect.catch((cause) => Effect.succeed({ cause })));
+        const failure = typeof outcome === "string" ? undefined : outcome;
         if (!pacing) {
           if (failure)
             yield* Effect.logWarning("Automatic project pull failed", { cwd, ...failure });
           return;
         }
         const finishedAtMs = yield* Clock.currentTimeMillis;
-        const consecutiveFailures = failure
-          ? (pacing.roots.get(cwd)?.consecutiveFailures ?? 0) + 1
-          : 0;
+        const previous = pacing.roots.get(cwd);
+        const consecutiveFailures = failure ? (previous?.consecutiveFailures ?? 0) + 1 : 0;
+        const consecutiveIdle = outcome === "idle" ? (previous?.consecutiveIdle ?? 0) + 1 : 0;
         const nextDelayMs = Math.max(
           Math.min(
             (finishedAtMs - startedAtMs) * AUTO_PULL_DURATION_PACING_FACTOR,
@@ -272,9 +311,13 @@ export const autoPullProjects = Effect.fn("autoPullProjects")(function* (
           ),
           failure
             ? Duration.toMillis(remoteRefreshFailureDelay(consecutiveFailures, pacing.interval))
-            : 0,
+            : Duration.toMillis(autoPullIdleDelay(consecutiveIdle, pacing.interval)),
         );
-        pacing.roots.set(cwd, { consecutiveFailures, retryAtMs: finishedAtMs + nextDelayMs });
+        pacing.roots.set(cwd, {
+          consecutiveFailures,
+          consecutiveIdle,
+          retryAtMs: finishedAtMs + nextDelayMs,
+        });
         if (failure) {
           yield* Effect.logWarning("Automatic project pull failed", {
             cwd,
@@ -635,11 +678,12 @@ const make = Effect.fn("serverRuntimeStartup.make")(function* (options?: Startup
     const backgroundPolicy = yield* BackgroundPolicy.BackgroundPolicy;
     const autoPullRoots: AutoPullPacing["roots"] = new Map();
     const autoPullEnabledProjects = Effect.gen(function* () {
+      const interval = yield* automaticFetchInterval;
+      if (Duration.isZero(interval)) return;
       const projects = yield* projectStore.listShells();
       const settings = yield* serverSettings.getSettings;
-      const interval = yield* automaticFetchInterval;
       yield* autoPullProjects(projects, settings, {
-        interval: Duration.isZero(interval) ? DEFAULT_AUTOMATIC_GIT_FETCH_INTERVAL : interval,
+        interval,
         roots: autoPullRoots,
       });
     }).pipe(

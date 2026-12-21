@@ -658,12 +658,13 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
             return TestClock.adjust(bigScan).pipe(
               Effect.as(
                 remoteStatusDetails({
-                  isDefaultBranch: false,
-                  branch: "feature",
-                  upstreamRef: "origin/feature",
+                  behindCount: 1,
                 }),
               ),
             );
+          }
+          if (cwd === "/fast") {
+            return Effect.succeed(remoteStatusDetails({ behindCount: 1 }));
           }
           return cwd === "/slow" && slowFails
             ? Effect.fail(
@@ -674,8 +675,11 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
                   detail: "Git command timed out.",
                 }),
               )
-            : Effect.succeed(remoteStatusDetails());
+            : Effect.succeed(remoteStatusDetails({ behindCount: 1 }));
         }),
+      statusDetailsLocal: () => Effect.succeed(localStatusDetails({ behindCount: 1 })),
+      pullCurrentBranch: () =>
+        Effect.succeed({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
     });
     const workflow = GitWorkflowService.layerGitOnly.pipe(
       Layer.provide([
@@ -706,7 +710,7 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
       });
 
     yield* pass;
-    // Failures wait 30 s, 60 s, 120 s, ... before the next try; healthy roots keep every pass.
+    // Failures wait 30 s, 60 s, 120 s, ... before the next try; actively pulling roots keep every pass.
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast"]);
     assert.deepStrictEqual(yield* passAfter(30), ["/fast", "/slow"]);
@@ -735,8 +739,75 @@ it.effect("automatic pull backs off failing checkouts and paces slow ones", () =
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 0);
     assert.strictEqual(yield* bigPassAfter(30), 1);
-    // Once the scan is fast again, it runs on every pass.
+    // Once the scan is fast again and pulling, it runs on every pass.
     assert.strictEqual(yield* bigPassAfter(30), 1);
+  }),
+);
+
+it.effect("automatic pull skips archived projects and backs off unchanged checkouts", () =>
+  Effect.gen(function* () {
+    const attempts: string[] = [];
+    let activeBehind = false;
+    const git = layerGitVcsDriver({
+      statusDetailsRemote: (cwd: string) =>
+        Effect.sync(() => {
+          attempts.push(cwd);
+          return remoteStatusDetails({ behindCount: cwd === "/active" && activeBehind ? 1 : 0 });
+        }),
+      statusDetailsLocal: () => Effect.succeed(localStatusDetails({ behindCount: 1 })),
+      pullCurrentBranch: () =>
+        Effect.succeed({ status: "pulled" as const, refName: "main", upstreamRef: "origin/main" }),
+    });
+    const workflow = GitWorkflowService.layerGitOnly.pipe(
+      Layer.provide([
+        git,
+        layerStubVcsDriverRegistry,
+        FileSystem.layerNoop({ realPath: Effect.succeed }),
+      ]),
+    );
+    const projects = [
+      { id: ProjectId.make("/active"), workspaceRoot: "/active", archivedAt: null },
+      {
+        id: ProjectId.make("/archived"),
+        workspaceRoot: "/archived",
+        archivedAt: "2026-01-01T00:00:00.000Z",
+      },
+    ];
+    const pacing: ServerRuntimeStartup.AutoPullPacing = {
+      interval: Duration.seconds(30),
+      roots: new Map([["/archived", { consecutiveFailures: 0, consecutiveIdle: 0, retryAtMs: 0 }]]),
+    };
+    const pass = ServerRuntimeStartup.autoPullProjects(
+      projects,
+      { ...DEFAULT_SERVER_SETTINGS, defaultAutoPull: true },
+      pacing,
+    ).pipe(Effect.provide([git, workflow]));
+    const passAfter = (seconds: number) =>
+      Effect.gen(function* () {
+        attempts.length = 0;
+        yield* TestClock.adjust(Duration.seconds(seconds));
+        yield* pass;
+        return [...attempts];
+      });
+
+    // Archived projects are skipped and pruned from pacing state.
+    yield* pass;
+    assert.deepStrictEqual(attempts, ["/active"]);
+    assert.isFalse(pacing.roots.has("/archived"));
+
+    // Idle checkouts back off 30s -> 60s -> 120s -> 240s -> 300s (5m cap).
+    assert.deepStrictEqual(yield* passAfter(30), ["/active"]); // consecutiveIdle = 2 -> 60s
+    assert.deepStrictEqual(yield* passAfter(30), []);
+    assert.deepStrictEqual(yield* passAfter(30), ["/active"]); // consecutiveIdle = 3 -> 120s
+    assert.deepStrictEqual(yield* passAfter(90), []);
+    assert.deepStrictEqual(yield* passAfter(30), ["/active"]); // consecutiveIdle = 4 -> 240s
+    assert.deepStrictEqual(yield* passAfter(210), []);
+    assert.deepStrictEqual(yield* passAfter(30), ["/active"]); // consecutiveIdle = 5 -> 300s cap
+    assert.deepStrictEqual(yield* passAfter(270), []);
+    activeBehind = true;
+    assert.deepStrictEqual(yield* passAfter(30), ["/active"]); // pulls -> resets idle streak
+    assert.strictEqual(pacing.roots.get("/active")?.consecutiveIdle, 0);
+    assert.deepStrictEqual(yield* passAfter(30), ["/active"]);
   }),
 );
 
