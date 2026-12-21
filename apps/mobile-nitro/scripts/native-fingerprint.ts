@@ -95,6 +95,7 @@ export function nativeFingerprint(platform: NativePlatform, repo: string): strin
     const realTarget = NodeFS.realpathSync(absolute);
     if (visited.has(realTarget)) return;
     const targetRelative = NodePath.relative(realRepo, realTarget);
+    // A linked directory inside the repo is listed through git, so its ignore rules apply.
     if (
       NodeFS.lstatSync(absolute).isSymbolicLink() &&
       targetRelative !== ".." &&
@@ -103,15 +104,12 @@ export function nativeFingerprint(platform: NativePlatform, repo: string): strin
     ) {
       const target = targetRelative.split(NodePath.sep).join("/");
       visited.add(realTarget);
-      try {
-        for (const nested of listFiles(repo, [target])) {
-          if (nested.startsWith(`${target}/`)) {
-            addEntry(nested, `${key}/${nested.slice(target.length + 1)}`, visited);
-          }
+      for (const nested of listFiles(repo, [target])) {
+        if (nested.startsWith(`${target}/`)) {
+          addEntry(nested, `${key}/${nested.slice(target.length + 1)}`, visited);
         }
-      } finally {
-        visited.delete(realTarget);
       }
+      visited.delete(realTarget);
       return;
     }
     for (const [suffix, hash] of walk(absolute, key)) entries.set(suffix, hash);
