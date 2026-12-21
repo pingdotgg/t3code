@@ -114,26 +114,22 @@ const COMMAND_WRAPPER_FLAGS: Record<CommandWrapper, ReadonlySet<string>> = {
     "--stdin",
     "-s",
     "--shell",
+    "--preserve-env",
   ]),
 };
+
+const ASSIGNMENTS_ONLY = /^\s*(?:[A-Za-z_]\w*=(?:"[^"\\]*"|'[^'\\]*'|[^\s"'\\])*(?:\s+|$))+$/u;
 
 // An assignment-only split string leaves the executable in the following words.
 function splitStringOption(value: string | undefined, width: number) {
   if (!value) return null;
-  return value
-    .trim()
-    .split(/\s+/u)
-    .every((word) => /^[A-Za-z_]\w*=/u.test(word))
-    ? width
-    : value;
+  return ASSIGNMENTS_ONLY.test(value) ? width : value;
 }
 
 // Return the number of words consumed, or the command string carried by env -S.
 export function wrapperOption(wrapper: CommandWrapper, token: string, next: string | undefined) {
   const values = COMMAND_WRAPPER_OPTIONS_WITH_VALUE[wrapper];
   const flags = COMMAND_WRAPPER_FLAGS[wrapper];
-  if (wrapper === "sudo" && (token === "--preserve-env" || token.startsWith("--preserve-env=")))
-    return 1;
   if (wrapper === "env") {
     if (token === "--split-string") return splitStringOption(next, 2);
     if (token.startsWith("--split-string="))
@@ -141,8 +137,7 @@ export function wrapperOption(wrapper: CommandWrapper, token: string, next: stri
   }
   if (flags.has(token)) return 1;
   if (token.startsWith("--")) {
-    const equals = token.indexOf("=");
-    if (equals > 2) return values.has(token.slice(0, equals)) ? 1 : null;
+    if (token.includes("=")) return 1;
     return values.has(token) && next !== undefined ? 2 : null;
   }
   if (token.length < 2) return null;
