@@ -270,7 +270,7 @@ const make = Effect.gen(function* () {
                 displayName,
                 ...(owner ? { owner } : {}),
                 ...(name ? { name } : {}),
-                locator,
+                locator: { ...locator, remoteUrl: url },
               }).map((candidate) => ({ ...candidate, locator })),
               unknownVersion: false,
             };
