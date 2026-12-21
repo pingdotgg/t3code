@@ -59,6 +59,7 @@ const decodeRequest = Schema.decodeUnknownSync(
       type: Schema.String,
       entryId: Schema.optional(Schema.String),
       sessionPath: Schema.optional(Schema.String),
+      since: Schema.optional(Schema.String),
     }),
   ),
 );
@@ -74,6 +75,7 @@ it.effect.each([
   "handoff prompt left in the source",
   "a checkpoint recorded before upgrading, followed by a session switch",
   "switch timed out after attaching",
+  "an earlier checkpoint when the full listing is too large to read over RPC",
 ] as const)("restores exactly the retained Pi history for %s", (scenario) =>
   Effect.gen(function* () {
     const repro =
@@ -106,14 +108,16 @@ it.effect.each([
       [currentFile, newEntries],
     ]);
     if (repeated) sessions.set(previousForkFile, [...oldEntries, entry("u3", "a2", "user", 50)]);
-    for (const [file, entries] of sessions) {
-      yield* fs.writeFileString(
+    const writeSession = (file: string, entries: typeof oldEntries) =>
+      fs.writeFileString(
         file,
         [{ type: "session", version: 3, cwd: process.cwd() }, ...entries]
           .map((item) => JSON.stringify(item))
           .join("\n") + "\n",
       );
-    }
+    for (const [file, entries] of sessions) yield* writeSession(file, entries);
+    const oversized =
+      scenario === "an earlier checkpoint when the full listing is too large to read over RPC";
 
     const output = yield* Queue.unbounded<Uint8Array>();
     const switchApplied = yield* Deferred.make<void>();
@@ -132,8 +136,14 @@ it.effect.each([
           let data: unknown = {};
           let error: string | undefined;
           if (request.type === "get_state") data = { sessionFile: liveFile };
-          if (request.type === "get_entries")
-            data = { entries, leafId: entries.at(-1)?.id ?? null };
+          if (request.type === "get_entries") {
+            const sinceIndex = entries.findIndex(({ id }) => id === request.since);
+            if (request.since !== undefined && sinceIndex === -1) error = "Entry not found";
+            else if (oversized && request.since === undefined)
+              error = "response is larger than the limit";
+            else
+              data = { entries: entries.slice(sinceIndex + 1), leafId: entries.at(-1)?.id ?? null };
+          }
           if (request.type === "switch_session") {
             if (request.sessionPath !== undefined && sessions.has(request.sessionPath)) {
               liveFile = request.sessionPath;
@@ -151,6 +161,7 @@ it.effect.each([
             else {
               sessionRequests.push({ type: "fork", file: liveFile });
               sessions.set(forkedFile, entries.slice(0, index));
+              yield* writeSession(forkedFile, entries.slice(0, index)).pipe(Effect.orDie);
               liveFile = forkedFile;
               data = { cancelled: false };
             }
@@ -234,7 +245,8 @@ it.effect.each([
         completedAt: time(ordinal * 20),
       }),
     );
-    const shouldFork = scenario === "earlier checkpoint" || scenario === "legacy turns";
+    const shouldFork =
+      scenario === "earlier checkpoint" || scenario === "legacy turns" || oversized;
     const target = turns[shouldFork ? 0 : 1]!;
     const rollback = runtime.rollbackThread({
       providerThread,

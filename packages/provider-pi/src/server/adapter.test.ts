@@ -57,7 +57,7 @@ import {
   PI_PROVIDER,
   type PiAdapterV2Options,
 } from "./adapter.ts";
-import { makePiRpcConnection, type PiRpcRecord } from "./rpc.ts";
+import { makePiRpcConnection, type PiRpcRecord, PiRpcTimeoutError } from "./rpc.ts";
 import { loadMcpBridge } from "./mcpBridge.testkit.ts";
 import { PI_T3_SERVICE_TIER_COMMAND } from "./mcpExtensionSource.ts";
 import { turnItemOutputText } from "../../../client-runtime/src/work-log/itemDetail.ts";
@@ -8727,6 +8727,56 @@ describe("PiRpc framing", () => {
       ),
     );
   });
+
+  it.effect("fails the pending request when its response is oversized instead of timing out", () =>
+    Effect.gen(function* () {
+      const stdout = yield* Queue.unbounded<Uint8Array>();
+      const requested = yield* Deferred.make<void>();
+      const spawner = ChildProcessSpawner.make(() =>
+        Effect.succeed(
+          ChildProcessSpawner.makeHandle({
+            pid: ChildProcessSpawner.ProcessId(FAKE_PID),
+            exitCode: Effect.never,
+            isRunning: Effect.succeed(true),
+            kill: () => Effect.void,
+            unref: Effect.succeed(Effect.void),
+            stdin: Sink.forEach(() => Deferred.succeed(requested, undefined)),
+            stdout: Stream.fromQueue(stdout),
+            stderr: Stream.empty,
+            all: Stream.empty,
+            getInputFd: () => Sink.drain,
+            getOutputFd: () => Stream.empty,
+          }),
+        ),
+      );
+      const connection = yield* makePiRpcConnection({
+        command: "pi",
+        args: ["--mode", "rpc"],
+        cwd: undefined,
+        env: {},
+      }).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner));
+
+      const listing = yield* connection
+        .request({ type: "get_entries" }, 15_000)
+        .pipe(Effect.exit, Effect.forkScoped);
+      yield* Deferred.await(requested);
+      const push = (text: string) =>
+        Queue.offer(stdout, new TextEncoder().encode(text)).pipe(Effect.asVoid);
+      yield* push(
+        '{"id":"t3-0","type":"response","command":"get_entries","success":true,"data":{"entries":[{"text":"',
+      );
+      const chunk = new TextEncoder().encode("x".repeat(8 * 1024 * 1024));
+      for (let i = 0; i < 32; i++) yield* Queue.offer(stdout, chunk);
+      yield* push('"}]}}\n{"type":"after_oversized"}\n');
+      assert.equal((yield* Queue.take(connection.events))["type"], "after_oversized");
+
+      yield* TestClock.adjust(Duration.millis(15_000));
+      const exit = yield* Fiber.join(listing);
+      assert.isTrue(Exit.isFailure(exit));
+      const error = Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined;
+      assert.notInstanceOf(error, PiRpcTimeoutError);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });
 
 describe("PiRpc early process exit", () => {
