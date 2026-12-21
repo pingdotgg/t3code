@@ -3176,8 +3176,8 @@ export const make = Effect.gen(function* () {
     }
     const settings = new Map<string, string>();
     const keys = /^https?:\/\//i.test(url)
-      ? ["uploadpack", "proxy", "proxyauthmethod"]
-      : ["uploadpack"];
+      ? ["uploadpack", "vcs", "proxy", "proxyauthmethod"]
+      : ["uploadpack", "vcs"];
     for (const key of keys) {
       const result = yield* gitCore.execute({
         operation: "GitManager.readRemoteTransport",
@@ -3750,10 +3750,10 @@ export const make = Effect.gen(function* () {
         }),
       );
     }).pipe(
-      // A push changes the ahead count, and a new PR changes the branch's PR lookup, so
-      // both leave cached status stale whatever the PR step does next.
+      // A successful push changes the ahead count even if opening the PR fails.
+      // A reused PR can replace a cached lookup that found no PR.
       Effect.onExit((exit) =>
-        push?.status === "pushed" || (Exit.isSuccess(exit) && exit.value.status === "created")
+        push?.status === "pushed" || Exit.isSuccess(exit)
           ? invalidateStatus(input.cwd)
           : Effect.void,
       ),
@@ -3890,7 +3890,7 @@ export const make = Effect.gen(function* () {
         () => Effect.succeed({ title: input.title, body: input.body }),
         { publishedBranch: branch, upstreamRef: unchecked.upstreamRef },
       );
-      if (result.status === "created") yield* invalidateStatus(cwd);
+      yield* invalidateStatus(cwd);
       return result;
     });
     const opened = yield* input.pushHooks === undefined

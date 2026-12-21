@@ -3919,6 +3919,23 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         ).toContain("different commit");
         yield* runGit(repoDir, ["branch", "-D", "feature/idle"]);
         yield* open(published, "feature/idle", repoDir, true);
+        // Another client opens the PR after a branch lookup cached its absence.
+        const external: FakeChangeRequest[] = [];
+        const warmed = yield* makeManager({ providerScenario: { prListOtherwise: external } });
+        const lookup = warmed.manager.branchPullRequest({ cwd: repoDir, branch: "feature/idle" });
+        expect(yield* lookup).toBeNull();
+        external.push({
+          number: 7,
+          title: "Feature",
+          url: "https://github.com/pingdotgg/codething-mvp/pull/7",
+          baseRefName: "main",
+          headRefName: "feature/idle",
+        });
+        expect(yield* open(warmed, "feature/idle", repoDir, true)).toMatchObject({
+          status: "opened_existing",
+          number: 7,
+        });
+        expect(yield* lookup).toMatchObject({ number: 7 });
         expect((yield* open(refused, "feature/idle").pipe(Effect.flip)).message).toContain(
           "no local branch feature/idle",
         );

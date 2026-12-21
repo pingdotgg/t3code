@@ -194,6 +194,8 @@ export const pinnedRemoteConfig = Effect.fnUntraced(function* (
 ) {
   const entries: Array<readonly [string, string]> = [[`url.${url}.insteadOf`, alias]];
   if ("settings" in remote) {
+    // A remote with a vcs helper needs an explicit URL even when its name rewrites to one.
+    entries.push([`remote.${alias}.url`, alias]);
     for (const [key, value] of remote.settings) entries.push([`remote.${alias}.${key}`, value]);
   }
   const env = gitConfigEntriesEnv(
