@@ -29,4 +29,29 @@ describe("getProjectFilePickerMatches", () => {
       pathMatchIndices: [4, 6, 8, 9],
     });
   });
+
+  it("highlights contiguous matches ahead of scattered subsequences", () => {
+    assert.deepEqual(
+      getProjectFilePickerMatches([{ kind: "file", path: "src/button.tsx" }], "ts"),
+      [
+        {
+          name: "button.tsx",
+          nameMatchIndices: [7, 8],
+          path: "src/button.tsx",
+          pathMatchIndices: [11, 12],
+        },
+      ],
+    );
+    assert.deepEqual(
+      getProjectFilePickerMatches([{ kind: "file", path: "src/café_et.ts" }], "et"),
+      [
+        {
+          name: "café_et.ts",
+          nameMatchIndices: [5, 6],
+          path: "src/café_et.ts",
+          pathMatchIndices: [9, 10],
+        },
+      ],
+    );
+  });
 });

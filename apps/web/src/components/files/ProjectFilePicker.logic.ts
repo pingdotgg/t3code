@@ -57,11 +57,20 @@ function fileName(path: string): string {
 }
 
 /** Return null for unmatched subsequences; server-matched entries still render without highlights. */
-function findMatchIndices(value: string, queryChars: ReadonlyArray<string>): number[] | null {
+function findMatchIndices(
+  value: string,
+  queryChars: ReadonlyArray<string>,
+  query: string,
+): number[] | null {
   if (queryChars.length === 0) return [];
 
   // Whole-string lowercasing preserves context-sensitive rules like Greek final sigma (Σ → ς).
   const normalizedValue = value.toLowerCase();
+  const contiguous = normalizedValue.indexOf(query);
+  if (contiguous !== -1 && normalizedValue.length === value.length) {
+    const match = Array.from({ length: query.length }, (_, index) => contiguous + index);
+    return ASCII.test(value) ? match : wholeGraphemes(value, match);
+  }
   const indices: number[] = [];
   let offset = 0;
   if (ASCII.test(value)) {
@@ -140,17 +149,18 @@ export function getProjectFilePickerMatches(
   )
     .map(foldCharacter)
     .filter((char) => char.length > 0);
+  const query = queryChars.join("");
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {
     if (entry.kind !== "file") continue;
 
     const name = fileName(entry.path);
-    const nameMatchIndices = findMatchIndices(name, queryChars);
+    const nameMatchIndices = findMatchIndices(name, queryChars, query);
     // The path bolds the name's match, not the first letters it finds across folder names.
     const pathMatchIndices =
       nameMatchIndices?.map((index) => index + entry.path.length - name.length) ??
-      findMatchIndices(entry.path, queryChars);
+      findMatchIndices(entry.path, queryChars, query);
     matches.push({
       name,
       nameMatchIndices: nameMatchIndices ?? [],
