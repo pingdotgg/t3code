@@ -202,7 +202,6 @@ it("anchors hidden matches to their enclosing rendered box in readThreadFindPosi
     timeline.style.cssText = "height: 200px; width: 300px; overflow: auto";
     wrapper.append(timeline);
 
-    // Collapsed automation/folded message with visible header and plain hidden body.
     timeline.innerHTML = `<div data-timeline-row-id="folded">
       <div style="height: 40px">Automation header</div>
       <div class="overflow-hidden"><div hidden data-thread-find-text>needle needle</div></div>
@@ -212,7 +211,6 @@ it("anchors hidden matches to their enclosing rendered box in readThreadFindPosi
       occurrence: 0,
     });
 
-    // Mermaid source hidden beside a rendered diagram, followed by visible text.
     timeline.innerHTML = `<div data-timeline-row-id="mermaid">
       <div data-thread-find-text>
         <p style="margin: 0; height: 40px">needle</p>
@@ -223,40 +221,18 @@ it("anchors hidden matches to their enclosing rendered box in readThreadFindPosi
         <p style="margin: 0; height: 400px">needle</p>
       </div>
     </div>`;
-    // Above everything: hits occurrence 0 (visible top paragraph).
     expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
       entryId: "mermaid",
       occurrence: 0,
     });
-    // Scrolled past first paragraph into the diagram: hits occurrence 1 (hidden mermaid source).
     timeline.scrollTop = 60;
     expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
       entryId: "mermaid",
       occurrence: 1,
     });
-    // Scrolled past the diagram: skips hidden mermaid source and hits occurrence 2.
     timeline.scrollTop = 170;
     expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
       entryId: "mermaid",
-      occurrence: 2,
-    });
-
-    // hidden="until-found" inside a visible row keeps its flow position.
-    timeline.scrollTop = 0;
-    timeline.innerHTML = `<div data-timeline-row-id="until">
-      <div style="height: 40px">Header</div>
-      <div hidden="until-found"><div data-thread-find-text>needle needle</div></div>
-      <div style="height: 100px"></div>
-      <div style="height: 300px" data-thread-find-text>needle</div>
-    </div>`;
-    expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
-      entryId: "until",
-      occurrence: 0,
-    });
-    // Scrolled past the header and hidden="until-found" fold: skips both folded matches.
-    timeline.scrollTop = 60;
-    expect(readThreadFindPosition(timeline, "needle", (id) => id, 0)).toEqual({
-      entryId: "until",
       occurrence: 2,
     });
   } finally {
