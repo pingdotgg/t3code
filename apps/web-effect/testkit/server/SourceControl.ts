@@ -1,4 +1,9 @@
-import { type VcsStatusStreamEvent, WS_METHODS } from "@t3tools/contracts";
+import {
+  SourceControlProviderKind,
+  type VcsStatusStreamEvent,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 
 import type { ServerContext } from "./Context.ts";
@@ -24,6 +29,38 @@ export const install = (ctx: ServerContext, options: SourceControlOptions = {}) 
         : [{ name: local.refName, current: true, isDefault: true, worktreePath: null }],
     nextCursor: null,
     totalCount: local?.refName == null ? 0 : 1,
+  }));
+  // Git and the GitHub CLI are installed, signed in as octocat on github.com.
+  answer(ctx.host, WS_METHODS.serverDiscoverSourceControl, () => ({
+    versionControlSystems: [
+      {
+        kind: "git",
+        label: "Git",
+        implemented: true,
+        executable: "git",
+        status: "available",
+        version: Option.some("2.47.0"),
+        installHint: "Install Git",
+        detail: Option.none(),
+      },
+    ],
+    sourceControlProviders: [
+      {
+        kind: SourceControlProviderKind.make("github"),
+        label: "GitHub",
+        executable: "gh",
+        status: "available",
+        version: Option.some("2.60.0"),
+        installHint: "Install the GitHub CLI",
+        detail: Option.none(),
+        auth: {
+          status: "authenticated",
+          account: Option.some("octocat"),
+          host: Option.some("github.com"),
+          detail: Option.none(),
+        },
+      },
+    ],
   }));
   return { status, refLists };
 };

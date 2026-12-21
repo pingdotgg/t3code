@@ -2,6 +2,8 @@ import {
   type IssueDetail,
   IssueOperationError,
   type IssueTrackerConnectionList,
+  IssueTrackerConnectionError,
+  type IssueTrackerScope,
   WS_METHODS,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -23,6 +25,10 @@ export interface IssuesOptions {
   readonly hosted?: ReadonlyArray<MemoryIssue>;
   /** Standalone trackers (such as Linear) and the projects bound to them; none unless set. */
   readonly trackers?: IssueTrackerConnectionList;
+  /** Who a key for each tracker signs in as, and the scopes it reaches; any key is refused unless set. */
+  readonly credentials?: Readonly<
+    Record<string, { readonly account: string; readonly scopes: ReadonlyArray<IssueTrackerScope> }>
+  >;
 }
 
 const VIEWER = "julius";
@@ -108,11 +114,41 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
     };
   });
   answer(ctx.host, WS_METHODS.issuesDetail, (ref) => read(ref, (issue) => issue));
-  answer(
-    ctx.host,
-    WS_METHODS.issueTrackersList,
-    () => options.trackers ?? { trackers: [], bindings: {} },
-  );
+  let trackers: IssueTrackerConnectionList = options.trackers ?? { trackers: [], bindings: {} };
+  answer(ctx.host, WS_METHODS.issueTrackersList, () => trackers);
+  // A key connects the tracker as the account it signs in as; a null key disconnects it.
+  const connects = answer(ctx.host, WS_METHODS.issueTrackersConnect, (input) => {
+    const known = trackers.trackers.find((entry) => entry.tracker === input.tracker);
+    if (known === undefined) {
+      ctx.miss(`a connect to ${input.tracker}, which the story listed no tracker for`);
+      return Effect.fail(
+        new IssueTrackerConnectionError({
+          tracker: input.tracker,
+          reason: "unknown-tracker",
+          detail: "Unknown tracker.",
+        }),
+      );
+    }
+    const credential = options.credentials?.[input.tracker];
+    const connected =
+      input.token === null || credential === undefined
+        ? { ...known, connected: false, account: null, scopes: [] }
+        : { ...known, connected: true, account: credential.account, scopes: credential.scopes };
+    trackers = {
+      ...trackers,
+      trackers: trackers.trackers.map((entry) =>
+        entry.tracker === input.tracker ? connected : entry,
+      ),
+    };
+    return Effect.succeed(connected);
+  });
+  const binds = answer(ctx.host, WS_METHODS.issueTrackersBindProject, ({ projectId, binding }) => {
+    const { [projectId]: _previous, ...others } = trackers.bindings;
+    trackers = {
+      ...trackers,
+      bindings: binding === null ? others : { ...others, [projectId]: binding },
+    };
+  });
   answer(ctx.host, WS_METHODS.issuesSummaries, ({ keys }) =>
     keys.flatMap((key) => {
       const issue = hosted.get(key);
@@ -201,6 +237,8 @@ export const install = (ctx: ServerContext, shell: FakeShell, options: IssuesOpt
 
   return {
     lists,
+    connects,
+    binds,
     comments,
     hosted,
     /** Every read from now on fails, as a tracker that went offline. */
