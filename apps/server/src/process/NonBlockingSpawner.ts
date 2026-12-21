@@ -192,6 +192,16 @@ const findExecutable = Effect.fnUntraced(function* (
   return yield* spawnFailure(command, failure);
 });
 
+const hasNul = (value: string | Redacted.Redacted<string>) =>
+  (Redacted.isRedacted(value) ? Redacted.value(value) : value).includes("\0");
+
+// Effect deletes undefined env entries before Node validates keys or values.
+const hasEnvNul = (env: ChildProcess.CommandOptions["env"]) =>
+  env !== undefined &&
+  Object.entries(env).some(
+    ([key, value]) => value !== undefined && (key.includes("\0") || hasNul(value)),
+  );
+
 const make = Effect.gen(function* () {
   const native = yield* ChildProcessSpawner.ChildProcessSpawner;
   if ((yield* HostProcess.Platform) !== "linux") return native;
@@ -201,12 +211,13 @@ const make = Effect.gen(function* () {
   // Runs inside the NonBlockingSpawner.spawn span.
   const prepareStandard = Effect.fnUntraced(function* (input: ChildProcess.StandardCommand) {
     const { cwd: givenCwd, shell, ...options } = input.options;
-    // Effect rejects a shell command with arguments, and a NUL, itself.
+    // Effect and Node reject a shell command with arguments, and NUL bytes, themselves.
     if (
       (shell && input.args.length > 0) ||
-      [input.command, ...input.args].some((arg) =>
-        (Redacted.isRedacted(arg) ? Redacted.value(arg) : arg).includes("\0"),
-      )
+      hasNul(input.command) ||
+      input.args.some(hasNul) ||
+      (givenCwd !== undefined && givenCwd.includes("\0")) ||
+      hasEnvNul(options.env)
     ) {
       return input;
     }
