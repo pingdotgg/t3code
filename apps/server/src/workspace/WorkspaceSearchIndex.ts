@@ -392,7 +392,7 @@ function preserveRegexWhitespace(query: string): string {
 }
 
 function foldCaseForFffLiteralQuery(query: string): string {
-  const matches = [...query.matchAll(/\S+/g)];
+  const matches = [...query.matchAll(/\P{White_Space}+/gu)];
   const wordCount = matches.length;
   let result = "";
   let index = 0;
@@ -400,9 +400,12 @@ function foldCaseForFffLiteralQuery(query: string): string {
 
   const flushRun = (end: number) => {
     const raw = query.slice(runStart, end);
-    const encoded = foldCaseForLiteralSearch(raw)
-      .replaceAll(" ", "\\x20")
-      .replaceAll("\t", "\\x09");
+    const encoded = foldCaseForLiteralSearch(raw).replace(/\p{White_Space}/gu, (character) => {
+      const codePoint = character.codePointAt(0)!;
+      return codePoint <= 0x7f
+        ? `\\x${codePoint.toString(16).padStart(2, "0")}`
+        : `\\u{${codePoint.toString(16)}}`;
+    });
     result +=
       isGrepFilterWord(encoded) || /^(?:\\[*!/]|[!*])/.test(encoded)
         ? `\\x00{0}${encoded}`

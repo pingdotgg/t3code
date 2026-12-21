@@ -619,7 +619,7 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
     const cwd = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-search-capitals-" });
     yield* fileSystem.writeFileString(
       path.join(cwd, "notes.md"),
-      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\n",
+      "Über alles\nÜBER?\nCafé au lait\nη οδος εδω\nÉCOLE/X\nécole/x\nStraße\nSTRAẞE\néfoo\né\u00a0*foo\n",
     );
     yield* fileSystem.writeFileString(
       path.join(cwd, "words.md"),
@@ -714,6 +714,8 @@ it.live("finds non-ASCII capitals as typed with match case off", () =>
       ["foo ÉCOLE/X", [["src/notes.rs", 5]]],
       ["foo école/x", [["src/notes.rs", 5]]],
       ["café  au", [["src/notes.rs", 4]]],
+      ["é\n*foo", []],
+      ["É\u00a0*FOO", [["notes.md", 10]]],
     ] as const) {
       const result = yield* searchIndex.searchContents({
         query,
