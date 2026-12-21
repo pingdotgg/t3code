@@ -17,7 +17,7 @@ import { useBottomInset } from "../../ui/bottomInsets.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 import { useTheme } from "../../ui/theme.ts";
 import { CommentComposer, ListMessage, TextButton } from "../forge/ForgeUI.tsx";
-import { relativeTime } from "../home/threadRowStatus.ts";
+import { formatCompactRelativeTime } from "@t3tools/client-runtime/relative-time";
 import { ForgeMarkdown } from "../forge/ForgeMarkdown.tsx";
 import { pullRequestTarget } from "./pullRequestDiff.ts";
 import { usePullRequestPermissions } from "./pullRequestPermissions.ts";
@@ -204,7 +204,7 @@ export function PullRequestDiscussionScreen() {
               {comment.author?.login ?? m(msg("Unknown author"))}
             </Text>
             <Text fontSize={11} color={theme.secondary}>
-              {relativeTime(comment.createdAt, nowMs)}
+              {formatCompactRelativeTime(comment.createdAt, m, nowMs)}
             </Text>
           </View>
           <ForgeMarkdown text={comment.body} />
