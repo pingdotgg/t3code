@@ -1,8 +1,12 @@
+import "../composer-markdown-math";
 import { useNativeFileDrag } from "../useNativeFileDrag";
 import { resolvePathLinkTarget } from "@t3tools/shared/fileLinks";
 import { useAtomValue } from "@effect/atom-react";
 import { documentChipKindForFileName } from "~/pierre-icons";
-import { isProviderSkillUserInvocable } from "@t3tools/client-runtime/providerSkills";
+import {
+  isProviderSkillUserInvocable,
+  providerSkillHasFile,
+} from "@t3tools/client-runtime/providerSkills";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import {
   Extension,
@@ -74,16 +78,22 @@ import {
 } from "~/composer-logic";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
-import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
+import {
+  caretLineDirection,
+  ComposerTextDirectionExtension,
+} from "@t3tools/client-runtime/composer-editor/text-direction";
 import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
-} from "~/composer-markdown-source";
-import { inlineMarkdownUnitMarks, MARKDOWN_SOURCE_MARK } from "~/composer-rich-text";
+} from "@t3tools/client-runtime/composer-editor/markdown-source";
+import {
+  inlineMarkdownUnitMarks,
+  MARKDOWN_SOURCE_MARK,
+} from "@t3tools/client-runtime/composer-editor/rich-text";
 import {
   collectComposerPromptInlineTokens,
   selectionTouchesMentionBoundary,
-} from "~/composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
 import {
   buildDocJson,
   ComposerBlockExtensions,
@@ -113,7 +123,7 @@ import {
   type RichDocMap,
   type RichRun,
   type SkillMeta,
-} from "~/composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 import {
   convertCodeFenceOnEnter,
   exitCodeBlockOnClosingFence,
@@ -121,15 +131,15 @@ import {
   indentCodeBlock,
   indentedNewlineInCodeBlock,
   selectionInOneCodeBlock,
-} from "~/composer-code-block";
+} from "@t3tools/client-runtime/composer-editor/code-block";
 import {
   COMPOSER_UNDO_GROUP_DELAY,
   type ComposerChangeKind,
   groupUndoByChangeKind,
   markAsClipboardEdit,
   markAsCompositionReplace,
-} from "~/composer-undo-grouping";
-import { collectInlineContextIds } from "~/lib/composerContextReferences";
+} from "@t3tools/client-runtime/composer-editor/undo-grouping";
+import { collectInlineContextIds } from "@t3tools/client-runtime/composer-editor/inline-context-references";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { isRichTextFormattingShortcut } from "~/keybindings";
@@ -149,8 +159,8 @@ import { HiddenThreadContext } from "./chat/backgroundThread";
 import {
   restoreComposerDraftEditorState,
   saveComposerDraftEditorState,
-} from "./chat/composerDraftHistory";
-import type { ComposerEditorMode } from "./chat/composerDraftHistoryCache";
+} from "@t3tools/client-runtime/composer-editor/draft-history";
+import type { ComposerEditorMode } from "@t3tools/client-runtime/composer-editor/draft-history-cache";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import {
   getTimelinePageScrollKey,
@@ -179,11 +189,11 @@ import {
   readPastedPlainText,
   readPastedComposerClipboard,
 } from "./composerInlineTokenPaste";
-import { didComposerSelectionChangeVisibly } from "./composerSelection";
+import { didComposerSelectionChangeVisibly } from "@t3tools/client-runtime/composer-editor/selection";
 import {
   captureComposerAttachmentInsertion,
   type ComposerAttachmentInsertion,
-} from "./composerAttachmentInsertion";
+} from "@t3tools/client-runtime/composer-editor/attachment-insertion";
 import type { ComposerDraftContextRecords } from "./composerContextPresentation";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -557,7 +567,9 @@ function ComposerSkillNodeView({ node }: NodeViewProps) {
         label={skillLabel}
         description={skill ? skillPopoverDescription(skill) : skillDescription}
         onViewInstructions={
-          skill?.path && actions.environmentId ? () => actions.openMention(skill.path) : undefined
+          skill?.path && providerSkillHasFile(skill) && actions.environmentId
+            ? () => actions.openMention(skill.path)
+            : undefined
         }
       />
     </NodeViewWrapper>
@@ -1412,11 +1424,13 @@ function ComposerPromptEditorTiptapInner(
   );
 
   const initialExpandedCursor = Math.max(0, Math.min(value.length, props.initialExpandedCursor));
+  // Lazy: an inline read would reparse the whole draft on every render.
+  const [initialContextIds] = useState(() => (literalText ? [] : collectInlineContextIds(value)));
   const snapshotRef = useRef({
     value,
     cursor,
     expandedCursor: initialExpandedCursor,
-    contextIds: literalText ? [] : collectInlineContextIds(value),
+    contextIds: initialContextIds,
   });
   const selectionRangeRef = useRef({ start: initialExpandedCursor, end: initialExpandedCursor });
   const isApplyingControlledUpdateRef = useRef(false);
@@ -1502,7 +1516,12 @@ function ComposerPromptEditorTiptapInner(
       return;
     }
     // Tiptap fires both onUpdate and onSelectionUpdate for one edit; collapse after deduping.
-    const nextCursor = collapseExpandedComposerCursor(nextValue, nextExpandedCursor, literalText);
+    const nextCursor = collapseExpandedComposerCursor(
+      nextValue,
+      nextExpandedCursor,
+      literalText,
+      map.contextReferences,
+    );
     snapshotRef.current = {
       value: nextValue,
       cursor: nextCursor,
@@ -1731,6 +1750,11 @@ function ComposerPromptEditorTiptapInner(
             };
             // ProseMirror claims every Escape, which hid it from app commands such as stopping a turn.
             if (event.key === "Escape" && !event.isComposing && event.keyCode !== 229) {
+              // Some browsers drop isComposing mid-composition; keep that Escape from app commands.
+              if (view.composing) {
+                event.stopPropagation();
+                return true;
+              }
               if (view.someProp("handleKeyDown", (handler) => handler(view, event))) {
                 event.preventDefault();
               }
@@ -2189,7 +2213,12 @@ function ComposerPromptEditorTiptapInner(
     const expandedCursor = Math.max(0, Math.min(map.value.length, flatToMarkdown(map, fromFlat)));
     const next: typeof snapshot = {
       value: map.value,
-      cursor: collapseExpandedComposerCursor(map.value, expandedCursor, literalText),
+      cursor: collapseExpandedComposerCursor(
+        map.value,
+        expandedCursor,
+        literalText,
+        map.contextReferences,
+      ),
       expandedCursor,
       contextIds: literalText ? [] : [...map.contextIds],
     };

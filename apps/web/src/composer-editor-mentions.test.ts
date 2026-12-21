@@ -7,7 +7,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   selectionTouchesMentionBoundary,
   splitPromptIntoComposerSegments,
-} from "./composer-editor-mentions";
+} from "@t3tools/client-runtime/composer-editor/mentions";
 import { formatTerminalContextReference } from "./lib/terminalContext";
 import { markdownMathRanges } from "./markdown/wordsHast";
 

@@ -481,7 +481,7 @@
   "774325636ca6ed11": "Ten wątek nie ma aktywnej ścieżki obszaru roboczego.",
   "2bf8727fc8b84460": "Otwieranie pliku...",
   "3ca50086601d8df1": "Skopiuj ścieżkę",
-  "d3fb0919525e849b": "This file contains binary data and cannot be shown as text.",
+  "d3fb0919525e849b": "Ten plik zawiera dane binarne i nie można go wyświetlić jako tekstu.",
   "aba618e6a2fb5f83": "Podgląd ograniczony do pierwszego 1 MB obciętego pliku.",
   "2f88c222a37f8bb1": "Stuknij inny wiersz, aby zaznaczyć zakres",
   "96d0a9d0e6ec43e4": [
@@ -761,6 +761,7 @@
   ],
   "1f2a2df3d9d79339": [["section"], " (", ["count"], ")"],
   "d5b0e09ba936e07b": "Działające",
+  "7a5fe3b80532692e": "Odłóż grupę",
   "9d9449dceadb1b2c": [
     [
       "count",
@@ -774,6 +775,10 @@
     ]
   ],
   "9b51a3499fc09585": "Niestandardowe…",
+  "41a56c46e2dd681d": "Odepnij grupę",
+  "4da8560a17b4d404": "Przypnij grupę",
+  "11808094777900f8": "Otwórz grupę ponownie",
+  "6e8a03b314b28718": "Zakończ grupę",
   "9f6b439458af058c": "Łączenie",
   "6709f3d2bb833134": "Łączenie ponownie",
   "7ca97056e5a14fad": "Offline",
@@ -890,11 +895,6 @@
   "97be0bc26acbaf9b": "Nie udało się przenieść wątku",
   "81e765a9d8205e0d": "Serwer tego środowiska nie obsługuje jeszcze zmieniania kolejności tych wątków. Zaktualizuj serwer, aby je ułożyć.",
   "a43197fc01c3931b": "Nie udało się przenieść wątku.",
-  "2c48d0c6ee3cc9ec": "teraz",
-  "be0b1613de92e6ea": [["count"], " min"],
-  "2623428ac6566efa": [["count"], " godz."],
-  "0494da6b334ce1dc": [["count"], " d."],
-  "740d0e527a516259": [["count"], "w"],
   "b4ccae094c938f64": "Wątek dokończony",
   "a8fc51f0b2663813": "Wątek uśpiony",
   "01d4c303ea0528cd": "Wątek odpięty",
@@ -922,8 +922,6 @@
   "49e9fd60a80f16b4": ["Stan zgłoszenia, ", ["state"]],
   "10970e64555d9978": "Stan zgłoszenia",
   "dba9c00ab2c89e1a": "Nieznany autor",
-  "1f2a1a01291a134d": ["Closed ", ["time"], " ago"],
-  "e6b4b5bdcd6e1fdd": ["Opened ", ["time"], " ago"],
   "da726a0e478a93bd": "Edytuj",
   "c250e7baa84197cf": "Dodaj etykiety",
   "f44329dc97a47c84": "brak",
@@ -1398,7 +1396,6 @@
     ", który odwróci te zmiany?"
   ],
   "f1a92226021b1db2": "Prywatne",
-  "635cf59a04929016": ["Updated ", ["time"], " ago"],
   "d87f14c8d9a1e099": "Przegląd",
   "bbb056dfb2f5537f": "Artefakty",
   "1fbb9b3b758e0d32": "Przewodnik",
@@ -2557,14 +2554,16 @@
   "0c642bfe7530bfda": "Gdy zapytasz, widzisz krótki raport i wysyłasz go po zatwierdzeniu.",
   "7649181bd2173f19": "Automatycznie",
   "1c3550ca6f3e631a": "Agenci zgłaszają też samodzielnie problemy T3 Code, na które trafiają.",
+  "81db114dcfa23e26": "Informacje zwrotne agentów",
+  "84629ebbe25ce4a5": ["Informacje zwrotne agentów · ", ["label"]],
   "7f4410b72f4ab572": ["Beta: ", ["feature"]],
   "eaa192350a5a77de": "Szybki checkout worktree",
   "852caba091be79ab": "Na Macu klonuj nowe worktree z checkoutu zapisanego w pamięci podręcznej w folderze domowym T3 zamiast zapisywać każdy plik. Używa normalnego checkoutu Gita, gdy się nie da. Wyłączenie usuwa pamięć podręczną.",
   "bfe8496c33b2169d": "Kompaktowanie w tle",
+  "889c35cc22f62748": "Brama MCP",
+  "4674823505f89562": "Agenci łączą się z serwerami HTTP MCP przez T3 Code, który się na nich loguje i trzyma logowanie poza konfiguracją agenta. Serwery zalogowane gdzie indziej logują się tu ponownie. Otwarte wątki przełączają się po ponownym uruchomieniu agenta.",
   "6bcab932555ed08c": "Raporty trafiają do zespołu T3. Raport, o który poprosisz, jest najpierw pokazywany Tobie w karcie, wraz ze zarysami ostatnich tur. Włącz tam Dołącz rozmowę, aby dodać wiadomości tur, których dotyczy raport.",
   "e16a9dad2a2b646f": "Connect an environment to try its betas.",
-  "115808deb6cce3ae": "Beta: Feedback agentów",
-  "0679c5c182b11ff5": ["Beta: Feedback agentów · ", ["label"]],
   "2e9a0d339c3466d9": "The bottom bar shows the first three enabled sections alongside Settings. Remaining sections appear at the top of Settings. Hidden sections appear only here. Settings always stays last. Saved on this device.",
   "55e1dbf06069a49a": "Kolejność kart",
   "2d1af586539c9b77": "Ukryte",
@@ -2778,6 +2777,7 @@
   "ee3624f690dee81b": "Uruchom teraz",
   "fd18f42dccbb6610": "Usunąć zadanie?",
   "323911d52a848a99": "Nowe zaplanowane zadanie",
+  "6c58d7f5133ae3a8": "Zacznij od przykładu",
   "151c342d587d346a": "To zadanie już nie istnieje.",
   "acd51e3666266cfb": "Wybierz model",
   "a24d19fb446705f6": "Brak dostępnych modeli",
@@ -2949,6 +2949,8 @@
   "8a0d63098b57730b": "Domyślny obszar roboczy",
   "87116d3aa4641da2": "Domyślne uprawnienia",
   "6e01051c277edcf0": "Strumieniowanie odpowiedzi",
+  "ab8c13ed56c1c28b": "Proponuj następny prompt",
+  "8c876bf61f962449": "Pokazuj przewidywaną następną wiadomość w pustym composerze po turze, u dostawców, którzy to obsługują. W przeglądarce i na komputerze wpisuje ją Tab, na telefonie spacja. Każda to dodatkowe zapisane żądanie w ramach Twojego planu. Otwarte wątki mogą wymagać restartu, by uwzględnić zmianę.",
   "080216bcb7953282": "Przeglądarka podglądu",
   "cc274ca68179cb42": "Dostęp agenta do przeglądarki",
   "f10b70ce3d236ea6": "Pozwalaj agentom używać przeglądarki podglądu w aplikacji.",
@@ -3076,6 +3078,9 @@
   "732ee0e54c1a3a7a": "domyślne uprawnienia",
   "be92b27f88d00bca": "strumieniowanie odpowiedzi",
   "1bc077d73c9484de": "dostęp do przeglądarki",
+  "df8a013dbb54d56e": "proponuj następny prompt",
+  "a68b70b8c6e78dfc": "uzupełnianie tabem",
+  "04e194d3cc7ae81e": "autouzupełnianie",
   "9ee8326c8132871d": "automatyczne dokańczanie",
   "e3e59889b55da4b1": "automatyzacje",
   "d1b6ae22b856c2b1": "harmonogram",
@@ -3299,6 +3304,12 @@
     ["environment"]
   ],
   "a30f97d7f85ecb99": "Selected",
+  "eeb001ea5e6cefc8": "Nie udało się zwolnić modelu z pamięci",
+  "dc6f407ba5e69d41": "Model w pamięci",
+  "64b7380f4187297c": "Silnik rozpoznawania mowy jest zajęty.",
+  "0f9626425493a0bf": "Żaden model rozpoznawania mowy nie jest załadowany.",
+  "7a04546cd84a02fd": "Model załaduje się ponownie przy następnej transkrypcji.",
+  "4e571ddcd370f1fc": "Zwolnij teraz",
   "de8c535b20542f32": "Zapomnij",
   "c067130b3f0daf9d": ["Zapomnij ", ["title"]],
   "7fd64dbb5d3ef423": "Dostawca chmury",
@@ -3657,6 +3668,7 @@
   "dd49d96a064a7fc3": "Cytuj w odpowiedzi",
   "9291d0f6e8eeb956": "Biblioteka zdjęć",
   "bff221736dc3a885": "Wybierz pliki",
+  "bb79a7ca8beeecaf": "Dodaj sekret",
   "cfa7bb72203c70a8": "Dodaj załącznik",
   "d6515e16e908a762": "Zrób zdjęcie lub nagraj film",
   "a1aa5adb2216d8b8": ["Zatwierdzenie od ", ["title"]],
@@ -3675,8 +3687,10 @@
   "d373676784a91203": "zamknięty",
   "24b2406e0c651daa": "scalony",
   "4dd0ee6dfdf759be": "Przełącz model",
+  "d081e3732b61a373": "Dodaj klucz lub hasło, trzymane poza czatem",
   "7622fc5f36567f48": "Zadaj pytanie poboczne w nowym czacie bocznym",
   "fc03ea4f0b8998b7": "To samo co /side",
+  "18617c48ad63b6fb": "Forkuj z ostatniej odpowiedzi",
   "1569c234ac53787a": "Rozpocznij nową sesję",
   "a1959ad320a84f28": "Polecenia",
   "3625049ca3119da9": "Umiejętności",
@@ -4097,6 +4111,7 @@
   "9993eae2878cea04": "Kompaktowanie kontekstu",
   "c00fece8b9e39d92": "Ładowanie wcześniejszej aktywności…",
   "98445e1881643eb7": "Wczytaj wcześniejszą aktywność",
+  "f583165987358d39": "Oczekiwanie na ponowną próbę.",
   "d78f456d2f703d4b": ["Wznawia ", ["date"], "."],
   "d9bd02973d2041d5": ["Resetuj ", ["date"], "."],
   "08dda9f2f412fd4b": ["Resetuje ", ["date"], "."],
@@ -4107,6 +4122,7 @@
   "7d916906b652735a": "Żądanie skopiowane. Wyślij je do administratora swojego obszaru roboczego.",
   "f67e08a6379e5113": "Twój obszar roboczy osiągnął limit używania planu ChatGPT w innych aplikacjach. Skopiuj żądanie, aby poprosić administratora obszaru roboczego o zwiększenie limitów użycia.",
   "b152a7ea4ea18e5b": "Sprawdź swoje ustawienia użycia w ChatGPT.",
+  "248c22f54b1a8665": "Osiągnięto limit użycia. Oczekiwanie na ponowną próbę.",
   "b67b773912cc66c3": ["Osiągnięto limit użycia. Wznawia się ", ["date"], "."],
   "848872c6a6fcce86": ["Osiągnięto limit użycia. Resetuj ", ["date"], "."],
   "e071a7d8652e5d25": ["Osiągnięto limit użycia. Resetuje się ", ["date"], "."],
@@ -4156,6 +4172,17 @@
   "e83195b8efce45d6": "Czat boczny nie jest już dostępny.",
   "9f2c6d51d49ab51c": "Nie udało się ustawić trybu uprawnień czatu bocznego.",
   "ca4a81232e0343af": "Nie udało się wysłać wiadomości czatu bocznego.",
+  "cc40fa7b1a0a2f5b": "Zapisać ten klucz prywatnie?",
+  "2cb9e12025a5b275": "Zapisać te klucze prywatnie?",
+  "be73d131bed13c80": [
+    ["names"],
+    " wygląda na klucz API. Zapisz go w prywatnym pliku, a czat pokaże tylko jego nazwę. Polecenia agenta mogą go czytać przez 24 godziny."
+  ],
+  "fc14e544fd463669": [
+    ["names"],
+    " wyglądają na klucze API. Zapisz je w prywatnych plikach, a czat pokaże tylko ich nazwy. Polecenia agenta mogą je czytać przez 24 godziny."
+  ],
+  "701a74d85479226f": "Dodaj sekret",
   "f79e35cb72c72980": "Kolejka",
   "106be1e8dc6f2be8": "Steruj",
   "c09ec4b564598a2f": "Uruchom ponownie",
@@ -4299,7 +4326,6 @@
   "71c5c59d780cc21a": "Transkrypcja głosowa nie powiodła się.",
   "d5c3087874b4aaba": "Nie udało się wysłać odpowiedzi",
   "a39bd5adbd093b60": "Potrzebuje Ciebie",
-  "d468c34ed4d4c170": ["asked ", ["time"]],
   "b309ef79a47395cb": "Dlaczego, w jednym zdaniu. Towarzyszy dowolnej odpowiedzi, którą wybierzesz.",
   "2aba4111ef8b63ea": [["choice"], " needs a reason."],
   "c1b3a8d67bf48697": "Najpierw zapytaj agenta",
@@ -4315,7 +4341,6 @@
   "c5b5baa12282ba8b": "Nie może kontynuować, dopóki jego wersja workflow nie zostanie ponownie zarejestrowana.",
   "3c1a42111c032ddc": "Czeka, aż je wznowisz.",
   "a5c7dbc7c3a4452d": "Próbuje ponownie samodzielnie, albo wznowić je teraz.",
-  "9c37dfce9fdbb448": [["workflow"], " · started ", ["time"]],
   "cc1e7cb932c643db": "Ładowanie kroków uruchomienia…",
   "2f5a7fc2b59e90be": "Ładowanie uruchomienia…",
   "1560ba9b106abab6": "Nie udało się załadować uruchomienia",
@@ -4328,9 +4353,6 @@
   "6f9212ed860d178f": "Gotowe",
   "8594db67359d5fac": ["Odpowiedziano ", ["choice"]],
   "65ce18ed9e68a629": ["Odpowiedziano ", ["choice"], ": ", ["reason"]],
-  "366e81c3514df129": ["by you, ", ["time"]],
-  "71c95a5976a3f601": ["answered ", ["time"]],
-  "2f09590a7f4f03e3": ["by ", ["who"], ", ", ["time"]],
   "cd29db2808e23bcb": ["Wycofane przez ", ["by"], "."],
   "f6f26af74f5e9ec3": ["Wycofane przez ", ["by"], ": ", ["reason"]],
   "5cf1711f75abaf49": "Oglądaj na żywo",
@@ -5129,6 +5151,14 @@
   "8e204ff0a93b163a": "Poza czatem, w prywatnym pliku, który polecenia tego agenta mogą odczytać przez 24 godziny",
   "a378af4be3c2c500": "Poza czatem, w prywatnych plikach, które polecenia tego agenta mogą odczytać przez 24 godziny",
   "a5d0450a81e31cfa": "Wklej sekret",
+  "2006d0a0a9f8ebcb": "Nazwa",
+  "8952c7b5414527c2": "Dodaj do wiadomości",
+  "6ea1dcffff0db492": "Ta wiadomość ma już klucz o tej nazwie.",
+  "f5a4f5ff72463432": "Użyj liter, cyfr i podkreśleń, zaczynając od litery lub podkreślenia.",
+  "045c9363e47784ef": "Nie udało się zapisać sekretu. Spróbuj ponownie.",
+  "3e18133e696d7e8c": "Wklej jako tekst",
+  "f68ff0d3f701cb10": "Zapisz prywatnie",
+  "be8d454af1a073e6": "Klucz został usunięty z wersji roboczej. Wklej go ponownie, aby spróbować jeszcze raz.",
   "5b9acf8a434c232e": "Zapisane bezpiecznie i prywatne",
   "383ec0d25615ca90": ["Użyj odnośnika 1Password, np. ", ["example"], "."],
   "6e0ac92f285866e9": ["Niedostępne na tym serwerze: ", ["hint"]],
@@ -7906,6 +7936,9 @@
   "b069ded57ef01684": "Przejrzyj teksty wprowadzenia",
   "01f591cca48d38b4": "Przenieś edytor na nowe API",
   "10205cfa484b5416": "Sprawdź, dlaczego pasek boczny skacze przy zmianie rozmiaru okna w widoku podzielonym",
+  "d6064ab3de2ceb9b": "Zapomnieć tę próbę wysłania?",
+  "95f6e6eb39eb739a": "Nie potwierdzono dostarczenia wiadomości. Pierwotna wiadomość może jeszcze dotrzeć.",
+  "5862b59a59f2ffb3": "Wersja robocza zostanie tutaj. Jeśli zapomnisz tę próbę, ponowne wysłanie rozpocznie osobny czat boczny.",
   "df4fdf30955a7955": "Kompaktowanie przed wygaśnięciem cache…",
   "01072a167f10eb08": "Kompaktowanie…",
   "cd7b04b6cf312a8e": "Automatycznie skompaktowano przed wygaśnięciem cache",
@@ -8383,6 +8416,7 @@
     ]
   ],
   "5906e2d9c2a37c35": ["'", ["name"], "' przekracza limit załącznika ", ["size"], "."],
+  "b4761d662bed1fc9": "Nie można utworzyć forka z ostatniej odpowiedzi.",
   "7a852a806bf97a90": "Nie udało się dotrzeć do tego środowiska przez T3 Connect z tego konta.",
   "2cab5cc58b8bf952": "Wersje narzędzi urządzenia nie zostały sprawdzone.",
   "faf9a54c3da0cfa0": "Centrum urządzeń",
@@ -8857,7 +8891,13 @@
   "82aeb2358dc16045": ["Oczekiwanie na ", ["groups"]],
   "1bd9dfcadea4c554": ["Uruchomiono ", ["groups"]],
   "5caab9cd43475707": ["Czeka na ciebie · ", ["kind"]],
-  "ece450a743ee54dc": ["Czeka na ciebie · ", { "i": 1, "v": "v" }],
+  "ece450a743ee54dc": [
+    "Czeka na ciebie · ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3e1325a7c4923f84": "Czeka na ciebie",
   "94d9357656f20c22": ["Czeka na ciebie · ", ["tasks"]],
   "d0a56145cb89b208": "Oczekiwanie na subagenta",
@@ -8899,8 +8939,8 @@
     "`"
   ],
   "a1dbcb6bfbe48af8": ["Nie udało się wysłać informacji zwrotnej do OpenAI.\n\n", ["errorMessage"]],
-  "7c3356f5c9b20257": "<1 min",
   "99176868269d7231": "Więcej",
+  "945d51eefb352167": "Gość wysłał wiadomość do tego wątku. Przejrzyj ją, zanim uśpisz wątek.",
   "9d8419ae066f8832": "Zmień kolejność",
   "912fa18b4e5bb780": "Cofnij dokończenie",
   "1fd83569bffef27c": "Obudź",
@@ -10983,6 +11023,48 @@
   "099eef32a2cf82a1": "Szablon obrazu",
   "26916b8f5cd2d44b": "Szablon e-maila",
   "06b52c7c27f85367": "Szablon Slacka",
+  "1fa5fc7da32a345d": "Open VSX zwróciło nieprawidłowe szczegóły motywu.",
+  "c2e3c3c3b63ea680": "Open VSX zbyt długo nie odpowiadało.",
+  "027f403ccd41459f": "Wyszukiwanie Open VSX jest teraz niedostępne.",
+  "4d61476f04edf4a9": "Open VSX zwróciło nieoczekiwanie dużą odpowiedź.",
+  "2e694fc04d46f45a": "Open VSX zwróciło nieczytelną odpowiedź.",
+  "84f1da06fe6a969e": "Open VSX zwróciło nieczytelną odpowiedź wyszukiwania.",
+  "ec69f8d97868d1c4": "Szczegóły motywu Open VSX są niedostępne.",
+  "6319cbefc79efd83": "Open VSX zwróciło nieoczekiwanie dużą odpowiedź ze szczegółami.",
+  "ebae9b409a1fa046": "Open VSX zwróciło nieoczekiwanie duży manifest.",
+  "2d4b659296aa63ad": "Manifest rozszerzenia",
+  "f6984f01415c7949": "Open VSX zwróciło nieczytelne szczegóły motywu.",
+  "97bc0c1adce990b6": "Szczegóły motywu Open VSX są teraz niedostępne.",
+  "b1af34ecfb358375": [["description"], " nie jest prawidłowym formatem JSON."],
+  "d7c1bbca6cd628f4": "Ścieżka motywu nie jest bezpieczną względną ścieżką pakietu.",
+  "ce1beeedeb1b46a6": "Ścieżka motywu wykracza poza pakiet rozszerzenia.",
+  "9c16b6c4dda2ddbd": "Ten pakiet rozszerzenia nie ma katalogu ZIP.",
+  "8960d0b3fbb841c4": "Ten pakiet rozszerzenia ma nieprawidłowy katalog ZIP.",
+  "037fb626ffb2a749": "Ten pakiet rozszerzenia ma zbyt wiele plików.",
+  "71a445a24349db4f": "Ten pakiet rozszerzenia ma nieobsługiwane metadane ZIP64.",
+  "470973131e369710": "Ten pakiet rozszerzenia rozpakowuje się poza bezpieczny limit importu.",
+  "d433b9cbdfdd059a": "Ten pakiet rozszerzenia ma niebezpieczny współczynnik kompresji.",
+  "1c56b4b9364b22d4": ["Brak ", ["description"], " w pakiecie rozszerzenia."],
+  "95745db4630ee73f": [["description"], " ma nieczytelne metadane rozmiaru."],
+  "9d8ceefbe758be27": [["description"], " jest za duże."],
+  "331d927b0401fd43": "Dołączenia motywu są zagnieżdżone zbyt głęboko.",
+  "a9fea5530c531a91": "Dołączenia motywu zawierają cykl.",
+  "fecee82bdd64ccc9": "To rozszerzenie odwołuje się do zbyt wielu plików motywów.",
+  "91c6c1ad2a9d6a9c": "Nie udało się pobrać tego motywu Open VSX.",
+  "4af9ddcb8e34d86e": "To rozszerzenie motywu jest za duże, aby zaimportować je bezpiecznie.",
+  "a70a730797ff0829": "To rozszerzenie Open VSX nie ma czytelnego manifestu.",
+  "1c63acc81dd47294": "Manifest tego rozszerzenia Open VSX jest za duży.",
+  "7f5db54c4b687546": "To rozszerzenie nie zawiera motywów kolorystycznych.",
+  "89d828d37f0323e9": "To rozszerzenie zawiera zbyt wiele motywów kolorystycznych, aby zaimportować je bezpiecznie.",
+  "75c450c2fa57ab13": "Ten motyw Open VSX nie ma czytelnej sumy kontrolnej.",
+  "0e3160abf579fbe3": "Odpowiedź sumy kontrolnej Open VSX jest nieprawidłowa.",
+  "d714ff16813afa89": "Ten motyw Open VSX ma nieprawidłową sumę kontrolną.",
+  "5567f39cde88160b": "Ten motyw Open VSX nie przeszedł sprawdzenia integralności.",
+  "4d514e1225a5edba": "Nie udało się otworzyć pakietu rozszerzenia Open VSX.",
+  "fa5e7cd6b78fa81f": "Ten pakiet rozszerzenia nie pasuje do wybranego motywu Open VSX.",
+  "db8f903a7fe7f4bc": "Ten pakiet rozszerzenia nie pasuje do deklarowanej licencji.",
+  "1e04834c2ea257b5": "Co najmniej jeden motyw kolorystyczny w tym rozszerzeniu nie mógł zostać zaimportowany bezpiecznie.",
+  "c6b2ce032370ce8d": "To rozszerzenie nie ma zgodnych motywów kolorystycznych.",
   "a9fc75232c0c5868": [["ms"], "ms"],
   "e52d745db2bfc09c": [["minutes"], " min ", ["seconds"], " s"],
   "69643c4709fff61e": [["hours"], " godz. ", ["minutes"], " min ", ["seconds"], " s"],
@@ -11133,6 +11215,35 @@
   "adc1435d48c7bf60": "Wyrenderuj stronę HTML",
   "badd5d18a9ce67c5": "Wyślij wiadomość",
   "0a88f7770070aeed": ["Terminal ", ["number"]],
+  "ad2f325760285323": [
+    "Kolor dla \"",
+    ["role"],
+    "\" musi być dosłownym kolorem CSS, np. oklch(0.62 0.2 280)."
+  ],
+  "d5dfb268e502f3b3": "Kolory motywu muszą być obiektami.",
+  "dd60a46ac888eaea": ["\"", ["role"], "\" nie jest obsługiwaną rolą koloru motywu."],
+  "8a864eb35972718e": "Dodaj co najmniej jedną rolę koloru do pliku motywu.",
+  "e2d0451ba6d5d4b9": ["Wartość \"", ["name"], "\" motywu musi być dosłownym kolorem CSS."],
+  "3dd8c94d9649c4fd": "Pliki motywów muszą zawierać obiekt JSON.",
+  "707881616f159f66": [
+    "Ten plik motywu używa nieobsługiwanej wersji. Oczekiwano ",
+    ["version"],
+    "."
+  ],
+  "5b6419104919e4c6": "Pliki motywów potrzebują nazwy (maksymalnie 48 znaków).",
+  "fca3d4d32e9d71cf": "Pliki motywów potrzebują wyglądu \"light\" lub \"dark\".",
+  "5333882d6c788a59": "Pliki motywów potrzebują obiektu kolorów.",
+  "0e8dde6012141c76": "Identyfikatory motywów mogą zawierać tylko małe litery, cyfry i łączniki.",
+  "3d51a008799623ef": ["Identyfikator motywu \"", ["id"], "\" jest zarezerwowany."],
+  "1b5616c4e07395de": "Kolekcje motywów potrzebują prawidłowego identyfikatora i etykiety.",
+  "ba7d611583efec3f": ["CSS motywu musi być tekstem o długości maksymalnie ", ["max"], " znaków."],
+  "2824b01c94cdc642": "Warianty motywu muszą być obiektem.",
+  "cae547f9f04e2b93": "Warianty motywu mogą mieć tylko nazwy \"light\" lub \"dark\".",
+  "52655ea85f8fb5ab": [
+    "Warianty motywu nie mogą powtarzać wyglądu podstawowego \"",
+    ["appearance"],
+    "\"."
+  ],
   "c6fd2848c9e031cd": ["Wpis licencji ", ["number"], " nie jest obiektem."],
   "2b05c9878fcc5d2a": ["Wpis licencji ", ["number"], " ma nieprawidłowy kształt."],
   "16cb762620e33d30": "Manifest licencji open source ma nieobsługiwany format.",
@@ -11156,6 +11267,8 @@
   "68a6002c522ab033": ["Przeczytano plik +", ["count"], " więcej"],
   "27b24e3e8eaada60": ["Przeczytano ", ["path"], " +", ["count"], " więcej"],
   "1eda8f0046341481": ["Przeczytano ", ["path"]],
+  "15166c1be00d83be": "Niedostępne",
+  "9934be8a15d616f3": [["amount"], " (częściowo)"],
   "730cbd27813906fc": [
     [
       "count",
@@ -11250,6 +11363,9 @@
   "83f1507db48c66df": "resetuje się teraz",
   "39adbae8d6cc5a6e": ["za ", ["duration"]],
   "ef8e07afd76da1f0": ["↻ ", ["duration"]],
+  "5a9071da109c45cb": "Ten plik motywu nie jest prawidłowym formatem JSON.",
+  "891e0ec4c7b45484": "Motyw VS Code",
+  "a7bcc4ed3e4e3383": "Ten motyw VS Code nie ma koloru \"editor.background\", więc nie ma z czego zbudować palety.",
   "816a5b426cba009e": "Archiwum",
   "16da8b4d8924a6a2": "Czat",
   "e16a5f04ad34bea6": "Edytuj zaplanowane zadanie",
@@ -11381,6 +11497,8 @@
   "fd9d2ae3840573a0": "Zapisywanie i udostępnianie plików jest niedostępne na tym urządzeniu.",
   "5190febb53736f24": "Nie udało się otworzyć arkusza udostępniania. Spróbuj ponownie.",
   "b90994319a7ac242": "Żadna aplikacja na tym urządzeniu nie potrafi wyświetlić tego formatu. Zapisz go lub udostępnij, aby otworzyć go gdzie indziej.",
+  "624eea0e74492d5d": "Ten plik otwiera się w przeglądarce plików.",
+  "6d55f7af5d5b5d2c": "Otwórz",
   "cca98c0d56cffc58": "Nie udało się otworzyć pliku. Sprawdź połączenie i spróbuj ponownie.",
   "4d258e6c91caf3af": "Nie udało się pobrać załącznika. Sprawdź połączenie i spróbuj ponownie.",
   "9767cd85f2cdc1fd": "Nie udało się przygotować załącznika do udostępnienia.",
@@ -11497,6 +11615,7 @@
   "3326a14ee3ac5341": "Dodaj do czatu",
   "3751256d2cd6d469": "Skopiuj pełną ścieżkę",
   "a8d56811af708de0": "Skopiuj ścieżkę względną",
+  "0a669d9783403000": "Otwórz diff",
   "e3c66e03f487e479": "Skopiuj URL",
   "dc739255cb39d311": "Otwórz w przeglądarce plików",
   "bfea4e1c08096661": "Zapisywanie filmu…",
@@ -12442,26 +12561,6 @@
   "c8d9ad531533cb32": [["status"], " pull request ", ["number"], ", ", ["title"]],
   "ef739f0494c3851b": ["Otwórz wątek ", ["title"]],
   "ccb1bd8c7385aa66": "Wczytywanie zgłoszenia",
-  "dd9fcfe87ea82d44": [
-    "Zamknięte",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "temu"
-  ],
-  "a2660cb34c30e67d": [
-    "Otwarte",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "temu"
-  ],
   "115e0df4e8da2704": "Przydzieleni",
   "7dd58ad67a6de5ba": "brak",
   "325276a3fe4e9d12": "Powiązane pull requesty",
@@ -12795,16 +12894,6 @@
   ],
   "14ef7f4326f2df8f": "Ponów wczytywanie pozostałych plików",
   "129a5cce3c991555": "Żadna aktywność nie pasuje do tych filtrów.",
-  "eee7d2e73ea2c1eb": [
-    "Zaktualizowano",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " ",
-    "temu"
-  ],
   "624da266e73f125b": "Wybierz bieżący wiersz, a następnie wybierz z jego menu “Przenieś szkic do tego wiersza”.",
   "8731a3896978fa9f": "Gałąź się zmieniła. Przeładuj przed dodaniem komentarzy w wierszach.",
   "099f09dc56979b98": "Wczytywanie kolejnych plików…",
@@ -13259,6 +13348,7 @@
       "v": "v"
     }
   ],
+  "a36c546f930bd744": "Zacznij od przykładu",
   "9a37cdfacc43fef7": [["subtitle"], " ", ["reason"]],
   "3df28e6504fad0c4": "Użyj filtru powyżej, aby wybrać połączone środowisko.",
   "5debd2174f396089": "Wybrane checkouty projektu używają różnych wartości",
@@ -13456,6 +13546,7 @@
   ],
   "43c5fbd02c6f330a": "Pokaż mniej",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
+  "8d152cc8a5489b5d": "Wartość",
   "4be158f9c86c2b99": "Brak pasujących wzmianek.",
   "9202658afc17a39b": "Nie znaleziono umiejętności.",
   "4381c94345c4140e": "Brak pasujących poleceń.",
@@ -14419,14 +14510,6 @@
   "136e886dfbe5951a": "Rejestrator głosu nie jest gotowy. Spróbuj ponownie.",
   "8aa3e3ac3bbc5255": "Zaktualizuj T3 Code, aby transkrybować na środowisku.",
   "60fbd9ca94b40a70": ["Powód dla ", ["title"]],
-  "5609160185fd6322": [
-    "zapytano",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "15cf3d003cde7ed7": [
     {
       "i": 1,
@@ -14435,47 +14518,6 @@
     " wymaga podania powodu."
   ],
   "9de4e24c9273b496": "To połączenie może odczytywać uruchomienia, ale nie może na nie odpowiadać.",
-  "de0fac3298075778": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " · rozpoczęto",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
-  "4706e84535c91ec9": [
-    "od Ciebie,",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "182751b6ee839a4a": [
-    "odpowiedziano:",
-    " ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "9697d26849df3c8d": [
-    "od ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ",",
-    " ",
-    {
-      "i": 2,
-      "v": "v"
-    }
-  ],
   "f86e230035fbc5eb": "Filtruj zgłoszenia",
   "34bb3200495d37ad": "Filtruj pull requesty",
   "51e4c77f8ed218f0": [
@@ -14684,7 +14726,6 @@
     ["version"]
   ],
   "e126665a344fb619": ["Widziane z ", ["observed"]],
-  "ae12614ead202764": ["Żądanie ", ["time"]],
   "7edc09b5a4d33940": "Dodaj go tylko wtedy, gdy komputer pokazuje ten kod.",
   "e302302d2510a1fc": "Oczekiwanie na połączenie komputera",
   "b62ac288a6997417": "Klucz tego żądania się nie zgadza. Odrzuć je.",
@@ -14714,6 +14755,9 @@
   "2538540e3b2f58ed": "Włącz nieciekawy panel boczny",
   "ccc1e5c173b087a2": "Nieciekawy panel boczny (grupowanie po projekcie)",
   "016a8894ec3445da": "Rozgrupuj wątki",
+  "dabce79473702a2b": "Wybudź grupę",
+  "eb14d290369ac632": "Odłóż grupę…",
+  "4c8a1ee83d5e3939": "Nie udało się odłożyć grupy",
   "0d3c18666db35887": ["Działania dla grupy ", ["name"]],
   "f5deed8066f7edd5": "Przenieś do grupy",
   "56b266bf0bdd0a1c": "Dodaj do grupy",
@@ -14844,6 +14888,135 @@
   "e86e515f1ecc08b7": "Ta sesja środowiska została odwołana. Sparuj to urządzenie ponownie, aby przywrócić dostęp.",
   "efe351f7ec99eea8": "Nie udało się odczytać tej odpowiedzi.",
   "15dd6ee655517763": "Nie udało się wznowić mowy.",
+  "e91952ce5869d80c": "teraz",
+  "a97d902d2ae15d65": [["count"], "m"],
+  "0cb3ef0a31d378bd": [["count"], "h"],
+  "1c5bbc27975de5fd": [["count"], "d"],
+  "b14f3ea04823081f": "właśnie teraz",
+  "e8218ab1e3f848fe": [["count"], "m temu"],
+  "2ca22ce96f00d9a1": [["count"], "h temu"],
+  "fa500368c74b6c98": [["count"], "d temu"],
+  "72cd46bcad05b934": "temu",
+  "9f42ea1a264a99bd": [
+    "Otwarto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "dd64ea6549b72a54": [
+    "Zamknięto ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0ae5631a48a3f69f": [
+    "Zaktualizowano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "9da2c420fd6b4f71": [
+    "Żądanie ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "6788f89a9d8b676d": [
+    "zapytano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "82db057fe2984d62": [
+    "odpowiedziano ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "87b26e723e2264c4": [
+    "przez ciebie, ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "f1acf6250b2122a1": [
+    "przez ",
+    ["who"],
+    ", ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
+  "0423fedc1a75d222": [
+    ["workflow"],
+    " · uruchomiono ",
+    [
+      "unit",
+      "select",
+      {
+        "hours": [["count"], "h temu"],
+        "minutes": [["count"], "m temu"],
+        "now": "właśnie teraz",
+        "other": [["count"], "d temu"]
+      }
+    ]
+  ],
   "a64fc1719e73c34e": "Czytaj od tego miejsca",
   "96596a9c1cf43dcc": "Nie udało się przeczytać na głos",
   "728880184d08afe6": [["speed"], "×"],
@@ -15319,6 +15492,15 @@
   "a49146194dd37d55": "Czeka na zakończenie bieżącej tury, a potem rozpoczyna nową turę.",
   "db00c929f2ff47c0": "Steruj lub rozpocznij",
   "8f978068b714399f": "Steruje bieżącą turą, gdy może ona przyjąć nowe dane. W przeciwnym razie działa jak Kolejkuj, czyli rozpoczyna nową turę, gdy wątek jest bezczynny.",
+  "e28153207f21dbf5": "Codziennie o 02:00",
+  "c7ad0565a997b609": "Nocne sprawdzanie zależności",
+  "a9578aef80c2bf95": "Zaktualizuj przestarzałe zależności i otwórz PR, jeśli testy przejdą.",
+  "e8026bc1ecebaeb9": "W dni robocze o 09:30",
+  "6e3e60deba762662": "Przejrzyj nowe zgłoszenia",
+  "4d9fd9a664938601": "Oznacz etykietami i podsumuj zgłoszenia otwarte od wczoraj.",
+  "3a213909e52af774": "Co 6 godzin",
+  "6cb54d08789d796f": "Obserwuj niestabilne testy",
+  "0b56144cfba079e9": "Uruchom ponownie niestabilny zestaw i zgłoś testy, które zawiodły dwa razy.",
   "ed38905fcb789a13": ["Twoja sesja na ", ["targetName"], " nie może tworzyć kodów parowania."],
   "1ea17acfdb86b419": "Użyj zamiast tego kodu parowania",
   "0f383e3376d7de0b": ["Sprawdzanie dostępu na ", ["target"], "…"],
@@ -15580,5 +15762,6 @@
   "1200e62a6d540c14": [["hop"], " · Nie sprawdzono"],
   "35191466396e93e0": ["+", ["percent"], "% teraz"],
   "eb1790e015a8b351": ["+", ["percent"], "% resetuje się za chwilę"],
-  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]]
+  "8e371011c030c973": ["+", ["percent"], "% za ", ["duration"]],
+  "69b9a667f6add019": ["Odwołanie w ", ["source"]]
 }

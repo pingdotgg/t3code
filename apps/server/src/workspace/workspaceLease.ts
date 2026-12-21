@@ -1,3 +1,8 @@
+// oxlint-disable effecttsgo/node-builtin-import -- lease wrappers do not require FileSystem/Path services
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "node:path";
+
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Quiescence from "@t3tools/shared/Quiescence";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -6,6 +11,66 @@ import type * as Path from "effect/Path";
 import * as Semaphore from "effect/Semaphore";
 
 const EXCLUSIVE = Number.MAX_SAFE_INTEGER;
+
+// Resolve symlinks on the nearest existing ancestor so symlinked parents and
+// removed-then-recreated checkouts share one semaphore key across callers.
+const canonicalizeLeaseKey = async (cwd: string) => {
+  let candidate = cwd;
+  const missingSuffix: Array<string> = [];
+  let links = 0;
+  while (true) {
+    try {
+      const ancestor = await NodeFSP.realpath(candidate);
+      // After missing/.. the next component may be a symlink. Resolve it before any later "..".
+      const up = missingSuffix.indexOf("..");
+      const rest = up < 0 ? [] : missingSuffix.splice(up + 1);
+      const resolved = NodePath.resolve(ancestor, ...missingSuffix);
+      if (rest.length === 0) return resolved;
+      candidate = [resolved, ...rest].join(NodePath.sep);
+      missingSuffix.length = 0;
+      continue;
+    } catch (cause) {
+      if ((cause as NodeJS.ErrnoException | undefined)?.code !== "ENOENT") {
+        break;
+      }
+    }
+    const linkPath = candidate.replace(NodePath.sep === "/" ? /\/+$/ : /[/\\]+$/, "");
+    const parent = NodePath.dirname(linkPath);
+    if (!linkPath || parent === linkPath) break;
+    const target = await NodeFSP.readlink(linkPath).catch(() => undefined);
+    if (target !== undefined) {
+      if (++links > 40) break;
+      // Let the filesystem follow symlinks before interpreting any ".." components.
+      candidate = NodePath.isAbsolute(target) ? target : `${parent}${NodePath.sep}${target}`;
+    } else {
+      missingSuffix.unshift(NodePath.basename(linkPath));
+      candidate = parent;
+    }
+  }
+  return NodePath.resolve(cwd);
+};
+
+// Share only in-flight lookups so a later turn cannot race a checkout to the
+// same semaphore, and a subsequent operation can still observe a changed link.
+const pendingKeys = new Map<string, Promise<string>>();
+const leaseKey = (cwd: string) =>
+  Effect.promise(() => {
+    const pending = pendingKeys.get(cwd);
+    if (pending) return pending;
+    const key = canonicalizeLeaseKey(cwd).finally(() => pendingKeys.delete(cwd));
+    pendingKeys.set(cwd, key);
+    return key;
+  });
+
+const withCanonicalKey = <A, E, R>(
+  cwd: string,
+  run: (key: string) => Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> =>
+  HostProcess.isWindows.pipe(
+    Effect.flatMap((isWindows) =>
+      leaseKey(cwd).pipe(Effect.flatMap((key) => run(isWindows ? key.toLowerCase() : key))),
+    ),
+  );
 
 const makeKeyedLease = () => {
   const leases = new Map<string, { semaphore: Semaphore.Semaphore; users: number }>();
@@ -40,7 +105,7 @@ const turnStartLease = makeKeyedLease();
 export const withWorkspaceLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => workspaceLease(cwd, EXCLUSIVE, effect);
+): Effect.Effect<A, E, R> => withCanonicalKey(cwd, (key) => workspaceLease(key, EXCLUSIVE, effect));
 
 /** Waits out exclusive holders of the folder; shared holders never wait on each other. */
 const withSharedWorkspaceLease = <A, E, R>(
@@ -48,12 +113,35 @@ const withSharedWorkspaceLease = <A, E, R>(
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> => workspaceLease(cwd, 1, effect);
 
+// Aliases can name the same non-reentrant lease, and projects can list checkouts in opposite orders.
+export const withTurnStartLeases = <A, E, R>(
+  roots: ReadonlyArray<string>,
+  effect: Effect.Effect<A, E, R>,
+): Effect.Effect<A, E, R> => {
+  if (roots.length === 1) return withTurnStartLease(roots[0]!, effect);
+  return Effect.forEach(roots, (root) => withCanonicalKey(root, Effect.succeed), {
+    concurrency: 8,
+  }).pipe(
+    Effect.flatMap((keys) =>
+      [...new Set(keys)]
+        .sort()
+        .reduceRight(
+          (next, key) => withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, next)),
+          effect,
+        ),
+    ),
+  );
+};
+
 // Turn startup can recreate the checkout. Keep it apart from terminal startup
 // and local Git changes, but let it overlap publishing an already prepared branch.
 export const withTurnStartLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
-): Effect.Effect<A, E, R> => withSharedWorkspaceLease(cwd, turnStartLease(cwd, EXCLUSIVE, effect));
+): Effect.Effect<A, E, R> =>
+  withCanonicalKey(cwd, (key) =>
+    withSharedWorkspaceLease(key, turnStartLease(key, EXCLUSIVE, effect)),
+  );
 
 export type WithLocalChanges = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>;
 
@@ -62,12 +150,14 @@ export const withGitActionLease = <A, E, R>(
   cwd: string,
   run: (local: WithLocalChanges) => Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withSharedWorkspaceLease(
-    cwd,
-    checkoutLease(
-      cwd,
-      EXCLUSIVE,
-      run((effect) => turnStartLease(cwd, 1, effect)),
+  withCanonicalKey(cwd, (key) =>
+    withSharedWorkspaceLease(
+      key,
+      checkoutLease(
+        key,
+        EXCLUSIVE,
+        run((effect) => turnStartLease(key, 1, effect)),
+      ),
     ),
   );
 
@@ -77,7 +167,9 @@ export const withGitCheckoutLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, checkoutLease(cwd, EXCLUSIVE, effect)));
+  withCanonicalKey(cwd, (key) =>
+    withSharedWorkspaceLease(key, turnStartLease(key, 1, checkoutLease(key, EXCLUSIVE, effect))),
+  );
 
 // Terminal startup can recreate a removed worktree, so opens on one path exclude
 // each other; they hold the folder shared so they do not wait for Git work.
@@ -85,7 +177,9 @@ export const withTerminalLease = <A, E, R>(
   cwd: string,
   effect: Effect.Effect<A, E, R>,
 ): Effect.Effect<A, E, R> =>
-  terminalLease(cwd, EXCLUSIVE, withSharedWorkspaceLease(cwd, turnStartLease(cwd, 1, effect)));
+  withCanonicalKey(cwd, (key) =>
+    terminalLease(key, EXCLUSIVE, withSharedWorkspaceLease(key, turnStartLease(key, 1, effect))),
+  );
 
 // A restore rewrites files under its directory, so it must exclude provider
 // startup in any overlapping workspace: symlink aliases, parents, and children.

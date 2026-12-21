@@ -3,10 +3,14 @@ import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
-  listedThreadGroups,
   threadGroupEditTargets,
   threadGroupName,
 } from "@t3tools/client-runtime/state/thread-groups";
+import {
+  resolveThreadGroupHeadingAction,
+  type ThreadGroupHeadingAction,
+  type ThreadListGroupHeading,
+} from "@t3tools/client-runtime/state/thread-list";
 import { AuthOrchestrationOperateScope, type ThreadGroup } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import { getMessages, type M, msg, part, plural } from "gt-react-native";
@@ -16,6 +20,7 @@ import { uuidv4 } from "../../lib/uuid";
 import { appAtomRegistry } from "../../state/atom-registry";
 import { readEnvironmentScope } from "../../state/session";
 import { environmentThreadShells, threadEnvironment } from "../../state/threads";
+import type { BulkThreadListHandlers } from "./ThreadListSelectionBar";
 
 // Native menus and prompts call these outside React, as the web dialog's actions do.
 
@@ -85,7 +90,11 @@ async function setThreadGroups(changes: ReadonlyArray<GroupChange>) {
   );
 }
 
-export function joinThreadGroup(input: Thread, group: ThreadGroup, m: M) {
+export function joinThreadGroup(input: Thread, groupId: string, m: M) {
+  const group = appAtomRegistry
+    .get(environmentThreadShells.listedThreadGroupsAtom)
+    .find((candidate) => candidate.id === groupId);
+  if (!group) return;
   const thread = liveThread(input);
   if (thread.group?.id === group.id || !canChange([thread], m)) return;
   void setThreadGroups([{ thread, group }]);
@@ -112,9 +121,12 @@ export function addThreadToNewGroup(input: Thread, m: M) {
       const name = threadGroupName(value);
       if (name === null) return;
       // Match only offered groups so typing a name cannot silently reopen a settled group.
-      const group = listedThreadGroups(liveThreads()).find(
-        (listed) => listed.name.toLowerCase() === name.toLowerCase(),
-      ) ?? { id: uuidv4(), name };
+      const group = appAtomRegistry
+        .get(environmentThreadShells.listedThreadGroupsAtom)
+        .find((listed) => listed.name.toLowerCase() === name.toLowerCase()) ?? {
+        id: uuidv4(),
+        name,
+      };
       if (thread.group?.id === group.id) return;
       void setThreadGroups([{ thread, group }]);
     },
@@ -143,4 +155,48 @@ export function ungroupThreadGroup(group: ThreadGroup, m: M) {
       void setThreadGroups(targets.map((thread) => ({ thread, group: null })));
     },
   });
+}
+
+export type ThreadGroupHeadingChoice =
+  | Exclude<ThreadGroupHeadingAction, "snooze">
+  | { readonly snoozedUntil: string };
+
+/** A group heading's Pin, Settle, Snooze and Wake run the bulk thread actions on its threads. */
+export function runThreadGroupHeadingAction(
+  heading: ThreadListGroupHeading,
+  choice: ThreadGroupHeadingChoice,
+  actions: Pick<
+    BulkThreadListHandlers,
+    | "pinThreads"
+    | "unpinThreads"
+    | "settleThreads"
+    | "unsettleThreads"
+    | "snoozeThreads"
+    | "unsnoozeThreads"
+  >,
+  m: M,
+) {
+  const plan = resolveThreadGroupHeadingAction({
+    heading,
+    action: typeof choice === "string" ? choice : "snooze",
+    threads: liveThreads(),
+    now: new Date().toISOString(),
+  });
+  switch (plan.kind) {
+    case "pin":
+      return void actions.pinThreads(plan.threads);
+    case "unpin":
+      return void actions.unpinThreads(plan.threads);
+    case "settle":
+      return void actions.settleThreads(plan.threads);
+    case "unsettle":
+      return void actions.unsettleThreads(plan.threads);
+    case "unsnooze":
+      return void actions.unsnoozeThreads(plan.threads);
+    case "snooze":
+      if (typeof choice !== "string") void actions.snoozeThreads(plan.threads, choice.snoozedUntil);
+      return;
+    case "cannot-snooze":
+      Dialog.alert(m(msg("Could not snooze group")), m(plan.reason));
+  }
 }
