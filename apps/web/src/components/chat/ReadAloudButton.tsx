@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useGT } from "gt-react";
 import { Volume2Icon } from "lucide-react";
+import type { ReadAloudSettings } from "@t3tools/contracts";
 import { useClientSettings } from "../../hooks/useSettings";
 import { readAloudButtonAction } from "@t3tools/client-runtime/read-aloud";
 import { readAloudController, warmReadAloud } from "../../speech/readAloud";
@@ -15,26 +16,44 @@ export function toastReadAloudError(id: string, title: string) {
     toastManager.add({ type: "error", title, description: result.error });
 }
 
-export function ReadAloudButton({
-  id,
-  text,
-  windowsDrivePaths,
-}: {
+type ReadAloudButtonProps = {
   id: string;
   text: string;
   /** The reply's host's `windowsDrivePaths` capability. */
   windowsDrivePaths: boolean | undefined;
-}) {
+};
+
+type ReadAloudButtonAction = ReturnType<typeof readAloudButtonAction>;
+type ReadAloudButtonState = ReadAloudButtonAction | `error:${string}`;
+
+function getReadAloudButtonState(id: string): ReadAloudButtonState {
+  const snapshot = readAloudController.getSnapshot();
+  const action = readAloudButtonAction(snapshot, id);
+  if (action !== "read") return action;
+  return snapshot.id === id && snapshot.error ? `error:${snapshot.error}` : "read";
+}
+
+export function ReadAloudButton(props: ReadAloudButtonProps) {
   const settings = useClientSettings((value) => value.readAloud);
-  const state = useSyncExternalStore(
-    readAloudController.subscribe,
-    readAloudController.getSnapshot,
+  if (settings.provider === "off") return null;
+  return <EnabledReadAloudButton {...props} settings={settings} />;
+}
+
+function EnabledReadAloudButton({
+  id,
+  text,
+  settings,
+  windowsDrivePaths,
+}: ReadAloudButtonProps & { settings: ReadAloudSettings }) {
+  const status = useSyncExternalStore(readAloudController.subscribe, () =>
+    getReadAloudButtonState(id),
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loading the environment's local model while replies are on screen hides its startup from the first click.
   useEffect(() => warmReadAloud(settings), [settings]);
   const gt = useGT();
-  if (settings.provider === "off") return null;
-  const action = readAloudButtonAction(state, id);
+  const error = status.startsWith("error:") ? status.slice(6) : undefined;
+  const action: ReadAloudButtonAction =
+    status === "cancel" || status === "stop" || status === "resume" ? status : "read";
   const reading = action !== "read";
   const label =
     action === "stop" || action === "cancel"
@@ -63,11 +82,7 @@ export function ReadAloudButton({
         }
       />
       <TooltipPopup>
-        {action === "cancel"
-          ? gt`Cancel speech generation`
-          : state.id === id && state.error
-            ? state.error
-            : label}
+        {action === "cancel" ? gt`Cancel speech generation` : (error ?? label)}
       </TooltipPopup>
     </Tooltip>
   );
