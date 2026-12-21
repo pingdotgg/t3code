@@ -13,12 +13,12 @@ consume the runtime. Keeping retry and session ownership here prevents competing
 - Foregrounding, network changes, explicit retries, offline reports, and a request the socket
   leaves unanswered probe the established session rather than blindly reconnecting (OS offline
   reports are often wrong, especially for loopback). A socket that died during suspension or a
-  network change can give no close event. On network changes and long resumes, dial a replacement while
-  probing the old session. A brief app switch gives the probe a head start. A faster dial
-  cannot establish that the old path failed. Keep the original session until its probe or
-  silence check fails so a slow link does not refetch mounted queries or spend GitHub quota.
-  Drop a candidate that closes while it waits. Frames queued during suspension can outlast
-  the silence check, so keep the long-resume dial available until the probe settles.
+  network change can give no close event. On a brief app switch, give the probe a head start
+  before dialing. After a long suspension, dial immediately and give the probe the same extra
+  time after the dial finishes. The silence check can end either wait sooner. Ignore queued
+  frames until that check starts counting new traffic. Drop a replacement that closes while it waits.
+  A network change alone starts the dial but keeps the route's usual silence rules. A faster
+  handshake cannot prove a live socket failed, and switching sessions refetches mounted queries.
   Try the last live route first without changing saved priorities, so the LAN can still take
   over. Overlap public host checks when a replacement needs HTTP, including route selection,
   so a dead pooled connection cannot stall the only request.

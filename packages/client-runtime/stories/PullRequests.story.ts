@@ -87,12 +87,12 @@ describe("Spec: Pull Requests Routing, Mutations, Optimistic State, Persistence,
       Story.advance("700 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
 
-      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "130 millis" }),
+      Story.Host.setProbeBehavior(ORIGIN_HOST, { mode: "ok", delay: "200 millis" }),
       Story.Network.wakeup("application-active-long"),
       Story.settle(),
-      Story.advance("110 millis"),
+      Story.advance("160 millis"),
       Story.settle(),
-      Story.advance("100 millis"),
+      Story.advance("150 millis"),
       Story.Client.expectConnected(ORIGIN_HOST, { generation: 1 }),
       Story.Host.configure(ORIGIN_HOST, "live probes keep the mounted queries", ({ sockets }) => {
         expect(

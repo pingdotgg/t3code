@@ -26,7 +26,7 @@ const ROUTING_CEILINGS = {
   "silent-lan-tailnet-http-probes-in-30m": 10,
   "relay-refused-dead-direct-attempt-ms": 6_000,
   "relay-refused-dead-direct-http-probes": 4,
-  "mobile-long-resume-dead-socket-ms": 650,
+  "mobile-long-resume-dead-socket-ms": 450,
   "mobile-long-resume-open-sockets": 1,
   "cold-start-remembered-route-ms": 150,
   "cold-start-dual-lan-same-tier-ms": 150,
