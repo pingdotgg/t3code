@@ -4,6 +4,7 @@ import {
   type ProviderRuntimeModeLimitsResult,
   WS_METHODS,
 } from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import { answer } from "@t3tools/client-runtime/testkit/Wire";
 import {
@@ -30,11 +31,20 @@ export interface SettingsOptions {
  */
 export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
   const { host } = ctx;
+  // Writes held from `holdWrites` on, each until its own release.
+  const held: Array<Deferred.Deferred<void>> = [];
+  let holding = false;
   const settingsWrites = answer(host, WS_METHODS.serverUpdateSettings, ({ patch }) => {
-    const settings = applyServerSettingsPatch(host.serverConfig.settings, patch);
-    host.serverConfig = { ...host.serverConfig, settings };
-    host.pushServerConfig({ version: 1, type: "settingsUpdated", payload: { settings } });
-    return settings;
+    const save = Effect.sync(() => {
+      const settings = applyServerSettingsPatch(host.serverConfig.settings, patch);
+      host.serverConfig = { ...host.serverConfig, settings };
+      host.pushServerConfig({ version: 1, type: "settingsUpdated", payload: { settings } });
+      return settings;
+    });
+    if (!holding) return save;
+    const gate = Deferred.makeUnsafe<void>();
+    held.push(gate);
+    return Effect.andThen(Deferred.await(gate), save);
   });
   const providerRefreshes = answer(host, WS_METHODS.serverRefreshProviders, () => ({
     providers: host.serverConfig.providers,
@@ -67,7 +77,22 @@ export const install = (ctx: ServerContext, options: SettingsOptions = {}) => {
     });
     return Effect.succeed({ keybindings, issues: [] });
   });
-  return { settingsWrites, providerRefreshes, runtimeModeLimitReads, keybindingWrites };
+  return {
+    settingsWrites,
+    providerRefreshes,
+    runtimeModeLimitReads,
+    keybindingWrites,
+    /** Later settings writes wait, each until `releaseWrite` lets the oldest one through. */
+    holdWrites: () => {
+      holding = true;
+    },
+    releaseWrite: Effect.suspend(() => {
+      const gate = held.shift();
+      return gate === undefined
+        ? Effect.die(new Error("no settings write is held"))
+        : Deferred.succeed(gate, undefined);
+    }),
+  };
 };
 
 export type FakeSettings = ReturnType<typeof install>;

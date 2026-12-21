@@ -5,8 +5,10 @@ import {
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ShellStreamItem,
   type OrchestrationV2ThreadShell,
+  ProjectId,
+  ThreadId,
 } from "@t3tools/contracts";
-import { subscription } from "@t3tools/client-runtime/testkit/Wire";
+import { answer, subscription } from "@t3tools/client-runtime/testkit/Wire";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -29,12 +31,14 @@ const encodeHttpShell = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2Shel
  * it; once the server changes the thread, its row is the one `Threads` derives from the projection.
  */
 export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
+  const given = options.threads ?? [thread({ id: "thread-1", projectId: "proj-1" })];
   let snapshot: OrchestrationV2ShellSnapshot = {
     schemaVersion: 1,
     snapshotSequence: 1,
     projects: options.projects ?? [project({ id: "proj-1" })],
-    threads: options.threads ?? [thread({ id: "thread-1", projectId: "proj-1" })],
-    archivedThreads: [],
+    // An archived thread is listed apart, as the server's shell read splits them.
+    threads: given.filter((row) => row.archivedAt === null),
+    archivedThreads: given.filter((row) => row.archivedAt !== null),
   };
   const loads = ctx.route("/api/orchestration/shell", () =>
     Effect.sync(() => Response.json(encodeHttpShell(snapshot))),
@@ -47,20 +51,28 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
         ? [{ kind: "synchronized" }]
         : [{ kind: "snapshot", snapshot }, { kind: "synchronized" }],
   );
+  answer(ctx.host, ORCHESTRATION_V2_WS_METHODS.getArchivedShellSnapshot, () => ({
+    schemaVersion: snapshot.schemaVersion,
+    snapshotSequence: snapshot.snapshotSequence,
+    projects: snapshot.projects,
+    threads: snapshot.archivedThreads,
+  }));
   const next = () => {
     snapshot = { ...snapshot, snapshotSequence: snapshot.snapshotSequence + 1 };
     return snapshot.snapshotSequence;
   };
   const find = (threadId: string) =>
     snapshot.threads.find((candidate) => candidate.id === threadId);
+  const findArchived = (threadId: string) =>
+    snapshot.archivedThreads.find((candidate) => candidate.id === threadId);
 
   return {
     loads,
     subscriptions: stream.payloads,
     /** The shell as the server holds it now. */
     current: () => snapshot,
-    /** An active thread as the server holds it. */
-    thread: find,
+    /** A thread as the server holds it, active or archived. */
+    thread: (threadId: string) => find(threadId) ?? findArchived(threadId),
     /**
      * Replaces a thread's row where it is (or adds it last) and streams the change. An archived
      * row leaves the active list for the archive, as apps/server's shell stream removes it.
@@ -101,16 +113,48 @@ export const install = (ctx: ServerContext, options: ShellOptions = {}) => {
       };
       stream.push([{ kind: "project.updated", sequence: next(), project: changed }]);
     },
-    /** Removes a thread's row and streams its removal. */
+    /** Removes a project and its threads, as the server's delete does, and streams it. */
+    removeProject: (projectId: string) => {
+      const gone = (row: OrchestrationV2ThreadShell) => row.projectId === projectId;
+      const threadIds = [...snapshot.threads, ...snapshot.archivedThreads].filter(gone).map(
+        (row) =>
+          ({
+            id: row.id,
+            location: snapshot.threads.includes(row) ? "active" : "archive",
+          }) as const,
+      );
+      snapshot = {
+        ...snapshot,
+        projects: snapshot.projects.filter((project) => project.id !== projectId),
+        threads: snapshot.threads.filter((row) => !gone(row)),
+        archivedThreads: snapshot.archivedThreads.filter((row) => !gone(row)),
+      };
+      stream.push([
+        ...threadIds.map(({ id, location }) => ({
+          kind: "thread.removed" as const,
+          sequence: next(),
+          location,
+          threadId: id,
+        })),
+        { kind: "project.removed", sequence: next(), projectId: ProjectId.make(projectId) },
+      ]);
+    },
+    /** Removes a thread's row, active or archived, and streams its removal. */
     removeRow: (threadId: string) => {
-      const removed = find(threadId);
-      if (removed === undefined) return;
+      const location =
+        find(threadId) !== undefined
+          ? "active"
+          : findArchived(threadId) !== undefined
+            ? "archive"
+            : null;
+      if (location === null) return;
       snapshot = {
         ...snapshot,
         threads: snapshot.threads.filter((candidate) => candidate.id !== threadId),
+        archivedThreads: snapshot.archivedThreads.filter((candidate) => candidate.id !== threadId),
       };
       stream.push([
-        { kind: "thread.removed", sequence: next(), location: "active", threadId: removed.id },
+        { kind: "thread.removed", sequence: next(), location, threadId: ThreadId.make(threadId) },
       ]);
     },
   };

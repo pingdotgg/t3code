@@ -1,0 +1,102 @@
+import {
+  type Project,
+  ProjectMutationError,
+  type OrchestrationProjectShell,
+  type WorktreeLayoutCommand,
+  WS_METHODS,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import { answer } from "@t3tools/client-runtime/testkit/Wire";
+
+import type { ServerContext } from "./Context.ts";
+import type { FakeShell } from "./Shell.ts";
+
+// What the server stamps a project change with, after every fixture project.
+const NOW = "2026-11-27T00:00:00.000Z";
+
+const projectOf = (row: OrchestrationProjectShell): Project => ({
+  id: row.id,
+  title: row.title,
+  workspaceRoot: row.workspaceRoot,
+  repositoryIdentity: row.repositoryIdentity ?? null,
+  defaultModelSelection: row.defaultModelSelection,
+  scripts: row.scripts,
+  ...(row.pinnedAt === undefined ? {} : { pinnedAt: row.pinnedAt }),
+  createdAt: row.createdAt,
+  updatedAt: row.updatedAt,
+  deletedAt: null,
+});
+
+/**
+ * The server's projects: a change saves onto the shell's row and streams it, and a delete takes
+ * the project and its threads away, refusing when the threads it was confirmed for changed.
+ */
+export interface ProjectsOptions {
+  /** The worktree layout commands a project's t3.json declares, unapproved; none unless set. */
+  readonly layoutCommands?: ReadonlyArray<Omit<WorktreeLayoutCommand, "approved">>;
+}
+
+export const install = (ctx: ServerContext, shell: FakeShell, options: ProjectsOptions = {}) => {
+  const mutations = answer(ctx.host, WS_METHODS.projectsMutate, (mutation) => {
+    const row = shell.current().projects.find((project) => project.id === mutation.projectId);
+    const refuse = (message: string) =>
+      Effect.fail(new ProjectMutationError({ commandId: mutation.commandId, message }));
+    if (row === undefined) {
+      ctx.miss(`${mutation.type} for unknown project ${mutation.projectId}`);
+      return refuse("Project not found.");
+    }
+    switch (mutation.type) {
+      case "project.update": {
+        const changed: OrchestrationProjectShell = {
+          ...row,
+          ...(mutation.title === undefined ? {} : { title: mutation.title }),
+          ...(mutation.scripts === undefined ? {} : { scripts: mutation.scripts }),
+          ...(mutation.pinned === undefined ? {} : { pinnedAt: mutation.pinned ? NOW : null }),
+          ...(mutation.projectIcon === undefined ? {} : { projectIcon: mutation.projectIcon }),
+          updatedAt: NOW,
+        };
+        shell.setProject(changed);
+        return Effect.succeed(projectOf(changed));
+      }
+      case "project.delete": {
+        const threads = [...shell.current().threads, ...shell.current().archivedThreads]
+          .filter((thread) => thread.projectId === row.id)
+          .map((thread) => thread.id);
+        const expected = new Set(mutation.expectedThreadIds ?? threads);
+        if (threads.some((id) => !expected.has(id))) {
+          return refuse("The project gained threads since the delete was confirmed.");
+        }
+        shell.removeProject(row.id);
+        return Effect.succeed(projectOf(row));
+      }
+      case "project.create":
+        ctx.miss("project.create, which no story has needed yet");
+        return refuse("Not supported.");
+    }
+  });
+  // A folder with no repository and nothing beside it to add.
+  answer(ctx.host, WS_METHODS.workspaceScanFolders, ({ workspaceRoot }) => ({
+    workspaceRoot,
+    isGitRepository: false,
+    codeWorkspaceFile: null,
+    folders: [],
+  }));
+  // Approvals are kept by the exact text approved, so a changed command needs approving again.
+  const approved = new Map<string, string>();
+  const layoutCommands = () =>
+    (options.layoutCommands ?? []).map((entry) => ({
+      ...entry,
+      approved: approved.get(entry.kind) === entry.command,
+    }));
+  answer(ctx.host, WS_METHODS.workspaceLayoutCommands, () => ({ commands: layoutCommands() }));
+  const approvals = answer(ctx.host, WS_METHODS.workspaceApproveLayoutCommands, (input) => {
+    for (const { kind, command } of input.approvals) {
+      if (command === null) approved.delete(kind);
+      else approved.set(kind, command);
+    }
+    return { commands: layoutCommands() };
+  });
+  return { mutations, approvals };
+};
+
+export type FakeProjects = ReturnType<typeof install>;
