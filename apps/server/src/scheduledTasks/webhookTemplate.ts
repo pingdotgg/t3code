@@ -75,7 +75,7 @@ export const isWebhookRawNumber = (value: unknown): value is { readonly rawJSON:
 
 // Integers above 2^53, such as 64-bit IDs, would round to a neighbouring double; keep their exact
 // digits as raw JSON, so they still print as numbers inside an object or list placeholder.
-const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
+export const keepUnsafeInteger = (_key: string, value: unknown, context?: { source?: string }) =>
   typeof value === "number" &&
   !Number.isSafeInteger(value) &&
   context?.source !== undefined &&

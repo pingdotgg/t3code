@@ -13,6 +13,7 @@ import {
 } from "@t3tools/shared/notebookOutput";
 import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
+import { keepUnsafeInteger } from "../scheduledTasks/webhookTemplate.ts";
 
 const MAX_INPUT = 16 * 1024 * 1024;
 const MAX_EXPANDED = 32 * 1024 * 1024;
@@ -3056,7 +3057,8 @@ const stripNotebookControls = (text: string) =>
   );
 
 function* notebook(source: string): Generator<TextPart, void> {
-  const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""));
+  // JSON display data is printed back out, so integers above 2^53 keep their source digits.
+  const book: unknown = JSON.parse(source.replace(/^\uFEFF/u, ""), keepUnsafeInteger);
   if (!book || typeof book !== "object" || !("cells" in book) || !Array.isArray(book.cells))
     throw new Error("Invalid notebook");
   function* lines(value: unknown): Generator<string, void> {

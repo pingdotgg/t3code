@@ -720,15 +720,21 @@ describe("DocumentText", () => {
           { "text/plain": plain, "application/json": { results: [1, 2] } },
           { "text/plain": "Better summary", "application/json": { ignored: true } },
           { "application/json": false },
+          { "application/json": "IDS" },
         ].map((data) => ({ output_type: "display_data", data, metadata: {} }));
+        // Integers above 2^53 cannot pass through JSON.stringify, so they go in as source text.
+        const ids =
+          '{"ids":[9007199254740992,9007199254740993,-1000000000000000000001],"ratio":1.5}';
         NodeFS.writeFileSync(
           path,
-          JSON.stringify({ cells: [{ cell_type: "code", source: "display(results)", outputs }] }),
+          JSON.stringify({
+            cells: [{ cell_type: "code", source: "display(results)", outputs }],
+          }).replace('"IDS"', ids),
         );
-        NodeFS.writeFileSync(path + "-v3.txt", plain);
+        NodeFS.writeFileSync(path + "-v10.txt", plain);
         expect(yield* documents.ensure(path)).toBe(extractedTextPath(path));
         const extracted = NodeFS.readFileSync(extractedTextPath(path), "utf8");
-        expect(extracted).toContain('{"results":[1,2]}\nBetter summary\nfalse');
+        expect(extracted).toContain(`{"results":[1,2]}\nBetter summary\nfalse\n${ids}`);
         expect(extracted).not.toContain(plain);
       }).pipe(Effect.provide(layer)),
   );
