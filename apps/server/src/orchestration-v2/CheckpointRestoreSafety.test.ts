@@ -34,7 +34,10 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
-import { isCheckpointRestoreIsolated } from "./CheckpointRestoreSafety.ts";
+import {
+  hasActiveWorkspaceWriter,
+  isCheckpointRestoreIsolated,
+} from "./CheckpointRestoreSafety.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as CheckpointService from "./CheckpointService.ts";
 import * as EventSink from "./EventSink.ts";
@@ -99,6 +102,52 @@ const checkIsolated = (
       path: yield* Path.Path,
       projections: yield* ProjectionStore.ProjectionStoreV2,
       projects: yield* ProjectStore.ProjectStoreV2,
+    });
+  });
+
+const checkActiveWriter = (
+  thread: { readonly id: ThreadId; readonly worktreePath: string | null },
+  scope: { readonly cwd: string },
+  taskFolder: {
+    readonly repositories: ReadonlyArray<{
+      readonly repositoryPath: string;
+      readonly worktreePath: string;
+      readonly name: string;
+    }>;
+  } | null = null,
+) =>
+  Effect.gen(function* () {
+    return yield* hasActiveWorkspaceWriter(thread, scope, taskFolder, {
+      fileSystem: yield* FileSystem.FileSystem,
+      path: yield* Path.Path,
+      projections: yield* ProjectionStore.ProjectionStoreV2,
+      projects: yield* ProjectStore.ProjectStoreV2,
+    });
+  });
+
+const seedProject = (projectId: ProjectId, workspaceRoot: string) =>
+  Effect.gen(function* () {
+    const projects = yield* ProjectStore.ProjectStoreV2;
+    yield* projects.apply({
+      sequence: 0,
+      eventId: EventId.make(`seed:project:${projectId}`),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      occurredAt: DateTime.formatIso(NOW),
+      commandId: null,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Restore Project",
+        workspaceRoot,
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: DateTime.formatIso(NOW),
+        updatedAt: DateTime.formatIso(NOW),
+      },
     });
   });
 
@@ -924,4 +973,325 @@ it.effect(
         );
       }).pipe(Effect.provide(layerTest));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it.effect.each([
+  { name: "local checkout with no other threads", blocked: false, isolated: false },
+  {
+    name: "local checkout with idle sibling thread that edited files and retained ready session",
+    blocked: false,
+    isolated: false,
+  },
+  { name: "sibling thread with active run in same checkout", blocked: true, isolated: false },
+  { name: "sibling thread with held queued run in same checkout", blocked: true, isolated: false },
+  { name: "unfinished subagent in same checkout", blocked: true, isolated: false },
+  { name: "pending background task in same checkout", blocked: true, isolated: false },
+  { name: "settled subagent in same checkout", blocked: false, isolated: false },
+  { name: "idle native swarm subagent in same checkout", blocked: false, isolated: false },
+  {
+    name: "parked idle native subagent with idle provider thread",
+    blocked: false,
+    isolated: false,
+  },
+  { name: "failed inactive native subagent in same checkout", blocked: false, isolated: false },
+  {
+    name: "idle native subagent with active provider thread",
+    blocked: true,
+    isolated: false,
+  },
+  { name: "active writer in overlapping task-folder repository", blocked: true, isolated: false },
+  { name: "active thread in non-overlapping project", blocked: false, isolated: false },
+  { name: "idle thread with missing project", blocked: false, isolated: false },
+  { name: "active thread with missing project", blocked: true, isolated: false },
+] as const)("hasActiveWorkspaceWriter: $name -> $blocked", ({ name, blocked, isolated }) =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const root = yield* fileSystem.realPath(
+      yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-v2-active-writer-" }),
+    );
+    const localCheckout = path.join(root, "local");
+    const otherCheckout = path.join(root, "other");
+    const repoWeb = path.join(root, "task-web");
+    yield* fileSystem.makeDirectory(localCheckout, { recursive: true });
+    yield* fileSystem.makeDirectory(otherCheckout, { recursive: true });
+    yield* fileSystem.makeDirectory(repoWeb, { recursive: true });
+
+    const projectId = ProjectId.make("active-writer-project");
+    const otherProjectId = ProjectId.make("active-writer-other-project");
+    const missingProjectId = ProjectId.make("active-writer-missing-project");
+    yield* seedProject(projectId, localCheckout);
+    yield* seedProject(otherProjectId, otherCheckout);
+
+    const threadId = ThreadId.make("active-writer-current");
+    const siblingId = ThreadId.make("active-writer-sibling");
+    const childId = ThreadId.make("active-writer-child");
+    const taskNodeId = NodeId.make("active-writer-task");
+
+    yield* projections.apply(
+      threadCreatedEvent(
+        "seed:aw:current",
+        makeThread(threadId, NOW, { projectId, worktreePath: null }),
+      ),
+    );
+
+    if (
+      name ===
+      "local checkout with idle sibling thread that edited files and retained ready session"
+    ) {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:idle-sibling",
+          makeThread(siblingId, NOW, { projectId, worktreePath: null }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:aw:idle-run",
+          "run.created",
+          makeRun(siblingId, RunId.make("idle-run"), NOW, { status: "completed" }),
+        ),
+      );
+      yield* projections.apply(
+        turnItemUpdatedEvent("seed:aw:idle-file-change", {
+          id: TurnItemId.make("idle-file-change"),
+          type: "file_change",
+          threadId: siblingId,
+          runId: RunId.make("idle-run"),
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: 1,
+          status: "completed",
+          title: null,
+          fileName: TrimmedNonEmptyString.make("src/app.ts"),
+          startedAt: NOW,
+          completedAt: NOW,
+          updatedAt: NOW,
+        }),
+      );
+      yield* projections.apply({
+        id: EventId.make("seed:aw:idle-session"),
+        type: "provider-session.attached",
+        threadId: siblingId,
+        occurredAt: NOW,
+        payload: makeProviderSession(ProviderSessionId.make("idle-session"), NOW, {
+          driver: DRIVER,
+          status: "ready",
+          cwd: localCheckout,
+          capabilities: {
+            ...CodexProviderCapabilities,
+            sessions: {
+              ...CodexProviderCapabilities.sessions,
+              supportsMultipleProviderThreadsPerSession: false,
+            },
+          },
+        }),
+      });
+    } else if (name === "sibling thread with active run in same checkout") {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:active-sibling",
+          makeThread(siblingId, NOW, { projectId, worktreePath: null }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:aw:active-run",
+          "run.created",
+          makeRun(siblingId, RunId.make("active-run"), NOW, { status: "running" }),
+        ),
+      );
+    } else if (name === "sibling thread with held queued run in same checkout") {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:held-sibling",
+          makeThread(siblingId, NOW, { projectId, worktreePath: null }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:aw:held-done",
+          "run.created",
+          makeRun(siblingId, RunId.make("held-done"), NOW, { ordinal: 1, status: "completed" }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:aw:held-queued",
+          "run.created",
+          makeRun(siblingId, RunId.make("held-queued"), NOW, { ordinal: 2, status: "queued" }),
+        ),
+      );
+    } else if (
+      name === "unfinished subagent in same checkout" ||
+      name === "settled subagent in same checkout"
+    ) {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:subagent",
+          makeThread(childId, NOW, {
+            projectId,
+            worktreePath: null,
+            creationSource: "mcp",
+            forkedFrom: { type: "node", nodeId: taskNodeId },
+            lineage: {
+              parentThreadId: threadId,
+              relationshipToParent: "subagent",
+              rootThreadId: threadId,
+            },
+          }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:aw:subagent-run",
+          "run.created",
+          makeRun(childId, RunId.make("subagent-run"), NOW, { status: "completed" }),
+        ),
+      );
+      yield* projections.apply(
+        subagentUpdatedEvent(
+          "seed:aw:subagent-task",
+          makeSubagentRecord(threadId, taskNodeId, childId, {
+            status: name === "unfinished subagent in same checkout" ? "running" : "completed",
+          }),
+        ),
+      );
+    } else if (
+      name === "idle native swarm subagent in same checkout" ||
+      name === "parked idle native subagent with idle provider thread" ||
+      name === "failed inactive native subagent in same checkout" ||
+      name === "idle native subagent with active provider thread"
+    ) {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:native-subagent",
+          makeThread(childId, NOW, {
+            projectId,
+            worktreePath: null,
+            creationSource: "provider",
+            forkedFrom: { type: "node", nodeId: taskNodeId },
+            lineage: {
+              parentThreadId: threadId,
+              relationshipToParent: "subagent",
+              rootThreadId: threadId,
+            },
+          }),
+        ),
+      );
+      yield* projections.apply(
+        subagentUpdatedEvent(
+          "seed:aw:native-subagent-task",
+          makeSubagentRecord(threadId, taskNodeId, childId, {
+            origin: "provider_native",
+            status: name === "failed inactive native subagent in same checkout" ? "failed" : "idle",
+            ...(name === "parked idle native subagent with idle provider thread"
+              ? { parked: true }
+              : {}),
+          }),
+        ),
+      );
+      if (
+        name === "parked idle native subagent with idle provider thread" ||
+        name === "idle native subagent with active provider thread"
+      ) {
+        yield* projections.apply(
+          providerThreadUpdatedEvent(
+            "seed:aw:native-subagent-pt",
+            makeProviderThread(childId, ProviderThreadId.make("native-subagent-pt"), NOW, {
+              status:
+                name === "idle native subagent with active provider thread" ? "active" : "idle",
+            }),
+          ),
+        );
+      }
+    } else if (name === "pending background task in same checkout") {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:bg-sibling",
+          makeThread(siblingId, NOW, { projectId, worktreePath: null }),
+        ),
+      );
+      yield* projections.apply(
+        providerThreadUpdatedEvent(
+          "seed:aw:bg-provider",
+          makeProviderThread(siblingId, ProviderThreadId.make("bg-provider"), NOW, {
+            pendingBackgroundTasks: [{ taskId: "bg-cmd", kind: "command" }],
+          }),
+        ),
+      );
+    } else if (name === "active writer in overlapping task-folder repository") {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:repo-sibling",
+          makeThread(siblingId, NOW, { projectId: otherProjectId, worktreePath: repoWeb }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:aw:repo-run",
+          "run.created",
+          makeRun(siblingId, RunId.make("repo-run"), NOW, { status: "running" }),
+        ),
+      );
+    } else if (name === "active thread in non-overlapping project") {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:other-sibling",
+          makeThread(siblingId, NOW, { projectId: otherProjectId, worktreePath: null }),
+        ),
+      );
+      yield* projections.apply(
+        runEvent(
+          "seed:aw:other-run",
+          "run.created",
+          makeRun(siblingId, RunId.make("other-run"), NOW, { status: "running" }),
+        ),
+      );
+    } else if (
+      name === "idle thread with missing project" ||
+      name === "active thread with missing project"
+    ) {
+      yield* projections.apply(
+        threadCreatedEvent(
+          "seed:aw:missing-project-sibling",
+          makeThread(siblingId, NOW, { projectId: missingProjectId, worktreePath: null }),
+        ),
+      );
+      if (name === "active thread with missing project") {
+        yield* projections.apply(
+          runEvent(
+            "seed:aw:missing-project-run",
+            "run.created",
+            makeRun(siblingId, RunId.make("missing-project-run"), NOW, { status: "running" }),
+          ),
+        );
+      }
+    }
+
+    const taskFolder =
+      name === "active writer in overlapping task-folder repository"
+        ? {
+            repositories: [{ repositoryPath: "/tracked/web", worktreePath: repoWeb, name: "web" }],
+          }
+        : null;
+
+    const writerBlocked = yield* checkActiveWriter(
+      { id: threadId, worktreePath: null },
+      { cwd: localCheckout },
+      taskFolder,
+    );
+    const isolatedResult = yield* checkIsolated(
+      { id: threadId, worktreePath: null },
+      { cwd: localCheckout },
+      taskFolder,
+    );
+
+    assert.equal(writerBlocked, blocked);
+    assert.equal(isolatedResult, isolated);
+  }).pipe(Effect.scoped, Effect.provide(makeIsolationStoreLayer())),
 );

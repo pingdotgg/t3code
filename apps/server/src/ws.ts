@@ -82,6 +82,7 @@ import {
   type OrchestrationV2SearchThreadInput,
   type OrchestrationV2ThreadProjection,
   OrchestrationGetTurnDiffError,
+  OrchestrationV2PreviewCheckpointRollbackError,
   ORCHESTRATION_V2_WS_METHODS,
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   CLIENT_CAPABILITIES_QUERY_PARAM,
@@ -156,6 +157,7 @@ import { RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
+import * as CheckpointRollbackService from "./orchestration-v2/CheckpointRollbackService.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as SwarmBoardQuery from "./orchestration-v2/SwarmBoardQuery.ts";
 import * as ServerConfig from "./config.ts";
@@ -3465,6 +3467,8 @@ const layerWsRpc = (
         const agentSessionScanner = yield* AgentSessionScanner.AgentSessionScanner;
         const agentSessionImporter = yield* AgentSessionImporter.AgentSessionImporter;
         const checkpointDiffQuery = yield* CheckpointDiffQuery.CheckpointDiffQuery;
+        const checkpointRollbackService =
+          yield* CheckpointRollbackService.CheckpointRollbackServiceV2;
         const nativeChildWork = yield* NativeChildWorkQuery.NativeChildWorkQuery;
         const swarmBoard = yield* SwarmBoardQuery.SwarmBoardQuery;
         const externalLauncher = yield* ExternalLauncher.ExternalLauncher;
@@ -3710,6 +3714,16 @@ const layerWsRpc = (
                 (cause) =>
                   new OrchestrationGetTurnDiffError({
                     message: "Failed to load turn diff",
+                    cause,
+                  }),
+              ),
+            ),
+          [ORCHESTRATION_V2_WS_METHODS.previewCheckpointRollback]: (input) =>
+            checkpointRollbackService.previewScopedRollback(input).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationV2PreviewCheckpointRollbackError({
+                    message: "Failed to preview checkpoint rollback",
                     cause,
                   }),
               ),

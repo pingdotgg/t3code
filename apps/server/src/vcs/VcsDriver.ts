@@ -64,6 +64,60 @@ export interface VcsRestoreCheckpointInput {
 
 export const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
 
+export const SCOPED_RESTORE_STALE_DETAIL =
+  "One or more selected files changed since the preview was loaded. Refresh and review changes before reverting.";
+
+export type VcsScopedCheckpointRestoreAction = "restore" | "recreate" | "delete";
+
+export interface VcsScopedCheckpointRestoreFile {
+  readonly path: string;
+  readonly action: VcsScopedCheckpointRestoreAction;
+  readonly conflicted: boolean;
+  readonly stateHash: string;
+}
+
+export interface VcsPreviewScopedCheckpointRestoreInput {
+  readonly cwd: string;
+  readonly targetCheckpointRef: CheckpointRef;
+  readonly latestCheckpointRef: CheckpointRef;
+  readonly excludePaths?: ReadonlyArray<string>;
+  readonly maxFiles?: number;
+}
+
+export interface VcsPreviewScopedCheckpointRestoreResult {
+  readonly files: ReadonlyArray<VcsScopedCheckpointRestoreFile>;
+  readonly skippedUnsupportedPaths: ReadonlyArray<string>;
+  readonly truncated: boolean;
+}
+
+export interface VcsScopedCheckpointRestorePath {
+  readonly path: string;
+  readonly expectedStateHash: string;
+}
+
+export interface VcsVerifyScopedCheckpointRestoreInput {
+  readonly cwd: string;
+  readonly targetCheckpointRef: CheckpointRef;
+  readonly latestCheckpointRef: CheckpointRef;
+  readonly paths: ReadonlyArray<VcsScopedCheckpointRestorePath>;
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
+export interface VcsVerifyScopedCheckpointRestoreResult {
+  readonly valid: boolean;
+  readonly missingRefs: boolean;
+  readonly mismatchedPaths: ReadonlyArray<string>;
+  readonly disallowedPaths: ReadonlyArray<string>;
+}
+
+export interface VcsRestoreScopedCheckpointInput {
+  readonly cwd: string;
+  readonly targetCheckpointRef: CheckpointRef;
+  readonly latestCheckpointRef: CheckpointRef;
+  readonly paths: ReadonlyArray<VcsScopedCheckpointRestorePath>;
+  readonly excludePaths?: ReadonlyArray<string>;
+}
+
 export interface VcsDiffCheckpointsInput {
   readonly cwd: string;
   readonly fromCheckpointRef: CheckpointRef;
@@ -133,6 +187,15 @@ export interface VcsCheckpointOps {
   ) => Effect.Effect<boolean, VcsError>;
   readonly restoreCheckpoint: (
     input: VcsRestoreCheckpointInput,
+  ) => Effect.Effect<boolean, VcsError>;
+  readonly previewScopedCheckpointRestore?: (
+    input: VcsPreviewScopedCheckpointRestoreInput,
+  ) => Effect.Effect<VcsPreviewScopedCheckpointRestoreResult | null, VcsError>;
+  readonly verifyScopedCheckpointRestore?: (
+    input: VcsVerifyScopedCheckpointRestoreInput,
+  ) => Effect.Effect<VcsVerifyScopedCheckpointRestoreResult, VcsError>;
+  readonly restoreScopedCheckpoint?: (
+    input: VcsRestoreScopedCheckpointInput,
   ) => Effect.Effect<boolean, VcsError>;
   readonly diffCheckpoints: (input: VcsDiffCheckpointsInput) => Effect.Effect<string, VcsError>;
   readonly listAuthoredPaths: (

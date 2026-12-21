@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
+  CheckpointRef,
   CheckpointScopeId,
   NodeId,
   ProjectId,
@@ -522,4 +523,157 @@ it.effect("copies the baseline of a repository whose uncommitted work a turn lef
       ]);
     }).pipe(Effect.provide(layerTest));
   }),
+);
+
+it.effect("previewScopedRestore reports missing or errored latest checkpoints", () =>
+  Effect.gen(function* () {
+    const scope = scopeFor("preview-missing-latest", "/repo/scoped");
+    const targetRef = CheckpointRef.make("refs/t3/test/target");
+    const latestRef = CheckpointRef.make("refs/t3/test/latest");
+    const existing = new Set<string>([targetRef]);
+    const layerTest = CheckpointService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          IdAllocator.layer,
+          layerNoTrackedFolders,
+          checkpointStoreTestLayer({
+            isGitRepository: () => Effect.succeed(true),
+            hasCheckpointRef: ({ checkpointRef }) => Effect.succeed(existing.has(checkpointRef)),
+          }),
+        ),
+      ),
+      Layer.provideMerge(NodeCrypto.layer),
+    );
+
+    yield* Effect.gen(function* () {
+      const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+      const errored = yield* checkpoints.previewScopedRestore({
+        scope,
+        targetCheckpoint: { ordinalWithinScope: 0, ref: targetRef, status: "ready" },
+        latestCheckpoint: { ordinalWithinScope: 1, ref: latestRef, status: "error" },
+        scopes: [scope],
+      });
+      assert.deepEqual(errored, { status: "missing-latest" });
+
+      const missingRef = yield* checkpoints.previewScopedRestore({
+        scope,
+        targetCheckpoint: { ordinalWithinScope: 0, ref: targetRef, status: "ready" },
+        latestCheckpoint: { ordinalWithinScope: 1, ref: latestRef, status: "ready" },
+        scopes: [scope],
+      });
+      assert.deepEqual(missingRef, { status: "missing-latest" });
+    }).pipe(Effect.provide(layerTest));
+  }),
+);
+
+it.effect(
+  "restoreScoped recovers from pre-rewind on midway failure and keeps unrecovered snapshots",
+  () =>
+    Effect.gen(function* () {
+      const first = scopeFor("scoped-first", "/repo/first");
+      const second = scopeFor("scoped-second", "/repo/second");
+      const targetRef = CheckpointRef.make("refs/t3/test/target");
+      const latestRef = CheckpointRef.make("refs/t3/test/latest");
+      const actions = yield* Ref.make<ReadonlyArray<string>>([]);
+      const record = (entry: string) => Ref.update(actions, (current) => [...current, entry]);
+      let failRecovery = false;
+
+      const layerTest = CheckpointService.layer.pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            layerNoTrackedFolders,
+            checkpointStoreTestLayer({
+              isGitRepository: () => Effect.succeed(true),
+              hasCheckpointRef: ({ checkpointRef }) =>
+                Effect.succeed(checkpointRef === targetRef || checkpointRef === latestRef),
+              captureCheckpoint: ({ cwd }) => record(`capture:${cwd}`).pipe(Effect.as(null)),
+              restoreScopedCheckpoint: ({ cwd }) =>
+                record(`restoreScoped:${cwd}`).pipe(
+                  Effect.andThen(
+                    cwd === second.cwd
+                      ? Effect.fail(
+                          new VcsProcessExitError({
+                            operation: "test.restoreScoped",
+                            command: "git",
+                            cwd,
+                            exitCode: 1,
+                            detail: "simulated midway failure",
+                          }),
+                        )
+                      : Effect.succeed(true),
+                  ),
+                ),
+              restoreCheckpoint: ({ cwd }) =>
+                record(`recover:${cwd}`).pipe(
+                  Effect.andThen(
+                    failRecovery && cwd === first.cwd
+                      ? Effect.fail(
+                          new VcsProcessExitError({
+                            operation: "test.recover",
+                            command: "git",
+                            cwd,
+                            exitCode: 1,
+                            detail: "simulated recovery failure",
+                          }),
+                        )
+                      : Effect.succeed(true),
+                  ),
+                ),
+              deleteCheckpointRefs: ({ cwd }) => record(`delete:${cwd}`),
+            }),
+          ),
+        ),
+        Layer.provideMerge(NodeCrypto.layer),
+      );
+
+      yield* Effect.gen(function* () {
+        const checkpoints = yield* CheckpointService.CheckpointServiceV2;
+        const targets = [
+          {
+            scope: first,
+            targetCheckpoint: { ordinalWithinScope: 0, ref: targetRef, status: "ready" as const },
+            latestCheckpoint: { ordinalWithinScope: 1, ref: latestRef, status: "ready" as const },
+            paths: [{ path: "a.ts", expectedStateHash: "file:1" }],
+          },
+          {
+            scope: second,
+            targetCheckpoint: { ordinalWithinScope: 0, ref: targetRef, status: "ready" as const },
+            latestCheckpoint: { ordinalWithinScope: 1, ref: latestRef, status: "ready" as const },
+            paths: [{ path: "b.ts", expectedStateHash: "file:2" }],
+          },
+        ];
+
+        const firstFailure = yield* checkpoints
+          .restoreScoped({ targets, scopes: [first, second] })
+          .pipe(Effect.flip);
+        assert.strictEqual(firstFailure._tag, "CheckpointRestoreError");
+        assert.deepEqual(yield* Ref.get(actions), [
+          "capture:/repo/first",
+          "restoreScoped:/repo/first",
+          "capture:/repo/second",
+          "restoreScoped:/repo/second",
+          "recover:/repo/second",
+          "recover:/repo/first",
+          "delete:/repo/first",
+          "delete:/repo/second",
+        ]);
+
+        yield* Ref.set(actions, []);
+        failRecovery = true;
+        const secondFailure = yield* checkpoints
+          .restoreScoped({ targets, scopes: [first, second] })
+          .pipe(Effect.flip);
+        assert.strictEqual(secondFailure._tag, "CheckpointRestoreError");
+        assert.deepEqual(yield* Ref.get(actions), [
+          "capture:/repo/first",
+          "restoreScoped:/repo/first",
+          "capture:/repo/second",
+          "restoreScoped:/repo/second",
+          "recover:/repo/second",
+          "recover:/repo/first",
+          "delete:/repo/second",
+        ]);
+      }).pipe(Effect.provide(layerTest));
+    }),
 );

@@ -226,6 +226,12 @@ export function createOrchestrationEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getFullThreadDiff,
       ...onCheckpointDiffAnswer,
     }),
+    previewCheckpointRollback: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:orchestration:preview-checkpoint-rollback",
+      tag: ORCHESTRATION_V2_WS_METHODS.previewCheckpointRollback,
+      staleTimeMs: 0,
+      idleTtlMs: 0,
+    }),
     threadFind: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:orchestration:thread-find",
       tag: ORCHESTRATION_V2_WS_METHODS.searchThread,

@@ -1279,4 +1279,189 @@ describe("V2 environment commands", () => {
         expect(launches[1]?.reuseExistingThread).toBe(true);
       }).pipe(Effect.provide(layerTestRandom)),
   );
+
+  it.effect("forwards scopedRestore with restoreFiles true and rejects restoreFiles false", () =>
+    Effect.gen(function* () {
+      const scopeId = CheckpointScopeId.make("checkpoint-scope-root");
+      const checkpointId = CheckpointId.make("checkpoint-1");
+      const scopedRestore = {
+        scopes: [
+          {
+            scopeId,
+            paths: [{ path: "src/app.ts", expectedStateHash: "abc123" }],
+          },
+        ],
+      } as const;
+      const commands: OrchestrationV2Command[] = [];
+      const supervisor = yield* makeSupervisor({ commands, projects: [] });
+
+      yield* revertThreadCheckpoint({
+        commandId: CommandId.make("scoped-direct"),
+        threadId: v2ThreadId,
+        scopeId,
+        checkpointId,
+        scopedRestore,
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+      expect(commands).toEqual([
+        {
+          type: "checkpoint.rollback",
+          commandId: "scoped-direct",
+          threadId: v2ThreadId,
+          scopeId,
+          checkpointId,
+          restoreFiles: true,
+          scopedRestore,
+        },
+      ]);
+
+      const rejected = yield* revertThreadCheckpoint({
+        commandId: CommandId.make("scoped-restore-files-false"),
+        threadId: v2ThreadId,
+        scopeId,
+        checkpointId,
+        restoreFiles: false,
+        scopedRestore,
+      }).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.flip,
+      );
+      expect(rejected._tag).toBe("OrchestrationV2CheckpointUnavailableError");
+    }).pipe(Effect.provide(layerTestRandom)),
+  );
+
+  it.effect(
+    "allows missing root checkpoint for scopedRestore targeting ready repository scopes and rejects conversationOnly",
+    () =>
+      Effect.gen(function* () {
+        const rootScopeId = CheckpointScopeId.make("checkpoint-scope-root");
+        const repositoryScopeId = CheckpointScopeId.make("checkpoint-scope-repo");
+        const rootCheckpointId = CheckpointId.make("checkpoint-root-missing");
+        const conversationOnlyCheckpointId = CheckpointId.make("checkpoint-conv-only");
+        const projection: OrchestrationV2ThreadProjection = {
+          ...v2Projection,
+          checkpoints: [
+            {
+              id: rootCheckpointId,
+              threadId: v2ThreadId,
+              scopeId: rootScopeId,
+              runId: null,
+              nodeId: NodeId.make("node-run-1"),
+              parentCheckpointId: null,
+              ordinalWithinScope: 1,
+              appRunOrdinal: 1,
+              ref: CheckpointRef.make("refs/t3/missing-1"),
+              status: "missing",
+              files: [],
+              capturedAt: v2Now,
+            },
+            {
+              id: CheckpointId.make("checkpoint-repo-ready"),
+              threadId: v2ThreadId,
+              scopeId: repositoryScopeId,
+              runId: null,
+              nodeId: NodeId.make("node-run-1"),
+              parentCheckpointId: null,
+              ordinalWithinScope: 1,
+              appRunOrdinal: 1,
+              ref: CheckpointRef.make("refs/t3/repo-ready-1"),
+              status: "ready",
+              files: [],
+              capturedAt: v2Now,
+            },
+            {
+              id: conversationOnlyCheckpointId,
+              threadId: v2ThreadId,
+              scopeId: rootScopeId,
+              runId: null,
+              nodeId: NodeId.make("node-run-2"),
+              parentCheckpointId: null,
+              ordinalWithinScope: 2,
+              appRunOrdinal: 2,
+              ref: CheckpointRef.make("refs/t3/conv-only-2"),
+              status: "ready",
+              conversationOnly: true,
+              files: [],
+              capturedAt: v2Now,
+            },
+          ],
+          checkpointScopes: [
+            {
+              id: repositoryScopeId,
+              threadId: v2ThreadId,
+              runId: null,
+              nodeId: NodeId.make("node-run-1"),
+              parentScopeId: rootScopeId,
+              providerThreadId: null,
+              kind: "manual",
+              ordinalWithinParent: 1,
+              advancesAppRunCount: false,
+              cwd: "/workspace/api",
+              label: "api",
+              repositoryPath: "/workspace/api",
+              createdAt: v2Now,
+            },
+          ],
+        };
+        const commands: OrchestrationV2Command[] = [];
+        const supervisor = yield* makeSupervisor({ commands, projects: [], projection });
+
+        const repoScopedRestore = {
+          scopes: [
+            {
+              scopeId: repositoryScopeId,
+              paths: [{ path: "index.ts", expectedStateHash: "deadbeef" }],
+            },
+          ],
+        } as const;
+
+        yield* revertThreadCheckpoint({
+          commandId: CommandId.make("scoped-missing-root-repo"),
+          threadId: v2ThreadId,
+          turnCount: 1,
+          scopedRestore: repoScopedRestore,
+        }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+
+        expect(commands).toEqual([
+          {
+            type: "checkpoint.rollback",
+            commandId: "scoped-missing-root-repo",
+            threadId: v2ThreadId,
+            scopeId: rootScopeId,
+            checkpointId: rootCheckpointId,
+            restoreFiles: true,
+            scopedRestore: repoScopedRestore,
+          },
+        ]);
+
+        const rootScopedError = yield* revertThreadCheckpoint({
+          commandId: CommandId.make("scoped-missing-root-non-repo"),
+          threadId: v2ThreadId,
+          turnCount: 1,
+          scopedRestore: {
+            scopes: [
+              {
+                scopeId: rootScopeId,
+                paths: [{ path: "README.md", expectedStateHash: "deadbeef" }],
+              },
+            ],
+          },
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.flip,
+        );
+        expect(rootScopedError._tag).toBe("OrchestrationV2CheckpointUnavailableError");
+
+        const convOnlyError = yield* revertThreadCheckpoint({
+          commandId: CommandId.make("scoped-conv-only"),
+          threadId: v2ThreadId,
+          turnCount: 2,
+          scopedRestore: repoScopedRestore,
+        }).pipe(
+          Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+          Effect.flip,
+        );
+        expect(convOnlyError._tag).toBe("OrchestrationV2CheckpointUnavailableError");
+      }).pipe(Effect.provide(layerTestRandom)),
+  );
 });

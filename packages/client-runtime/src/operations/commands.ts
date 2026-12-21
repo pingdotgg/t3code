@@ -8,11 +8,13 @@ import {
   CheckpointScopeId,
   ORCHESTRATION_V2_WS_METHODS,
   OrchestrationV2CheckpointUnavailableError,
+  repositoryRewindCheckpoint,
   WS_METHODS,
   type ChatAttachment,
   MessageId,
   type ModelSelection,
   type NodeId,
+  type OrchestrationV2CheckpointScopedRestore,
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   type OrchestrationV2GetThreadProjectionInput,
@@ -55,6 +57,7 @@ import {
 } from "../rpc/client.ts";
 import type { RpcSession } from "../rpc/session.ts";
 import { findRevertCheckpoint } from "../state/threadCheckpoints.ts";
+import { repositoryCheckpointScopeIds } from "../state/threadRepositories.ts";
 
 interface CommandMetadata {
   readonly commandId?: CommandId;
@@ -272,6 +275,7 @@ export interface DismissThreadUserInputInput extends ThreadCommandInput {
 
 export interface RevertThreadCheckpointInput extends ThreadCommandInput {
   readonly restoreFiles?: boolean;
+  readonly scopedRestore?: OrchestrationV2CheckpointScopedRestore;
   readonly checkpointId?: string;
   readonly scopeId?: string;
   readonly turnCount?: number;
@@ -1166,10 +1170,24 @@ export const dismissThreadUserInput = Effect.fn("EnvironmentCommands.dismissThre
 
 export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThreadCheckpoint")(
   function* (input: RevertThreadCheckpointInput) {
+    const target =
+      input.checkpointId === undefined
+        ? `run ordinal ${input.turnCount ?? "unknown"}`
+        : `checkpoint ${input.checkpointId}`;
+    if (input.scopedRestore !== undefined && input.restoreFiles === false) {
+      return yield* new OrchestrationV2CheckpointUnavailableError({
+        threadId: input.threadId,
+        target,
+      });
+    }
     if (input.checkpointId !== undefined && input.scopeId !== undefined) {
       return yield* dispatch({
         type: "checkpoint.rollback",
-        ...(input.restoreFiles === undefined ? {} : { restoreFiles: input.restoreFiles }),
+        ...(input.scopedRestore === undefined
+          ? input.restoreFiles === undefined
+            ? {}
+            : { restoreFiles: input.restoreFiles }
+          : { restoreFiles: true, scopedRestore: input.scopedRestore }),
         commandId: yield* allocateCommandId(input),
         threadId: input.threadId,
         scopeId: CheckpointScopeId.make(input.scopeId),
@@ -1181,6 +1199,40 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
       omitCheckpointFiles: true,
     });
     const checkpoint = findRevertCheckpoint(projection, input.turnCount);
+    const scopedRestore = input.scopedRestore;
+    if (scopedRestore !== undefined) {
+      const targetOrdinal = checkpoint?.appRunOrdinal ?? 0;
+      const repositoryScopes = repositoryCheckpointScopeIds(projection.checkpointScopes);
+      const targetsOnlyReadyRepositories =
+        checkpoint?.status === "missing" &&
+        scopedRestore.scopes.every(
+          (scope) =>
+            repositoryScopes.has(scope.scopeId) &&
+            repositoryRewindCheckpoint(
+              projection.checkpoints.filter((candidate) => candidate.scopeId === scope.scopeId),
+              targetOrdinal,
+            ) !== null,
+        );
+      if (
+        checkpoint === undefined ||
+        checkpoint.conversationOnly ||
+        (checkpoint.status !== "ready" && !targetsOnlyReadyRepositories)
+      ) {
+        return yield* new OrchestrationV2CheckpointUnavailableError({
+          threadId: input.threadId,
+          target,
+        });
+      }
+      return yield* dispatch({
+        type: "checkpoint.rollback",
+        restoreFiles: true,
+        scopedRestore,
+        commandId: yield* allocateCommandId(input),
+        threadId: input.threadId,
+        scopeId: checkpoint.scopeId,
+        checkpointId: checkpoint.id,
+      });
+    }
     if (
       checkpoint === undefined ||
       (checkpoint.conversationOnly && input.restoreFiles !== false) ||
@@ -1188,10 +1240,6 @@ export const revertThreadCheckpoint = Effect.fn("EnvironmentCommands.revertThrea
       (checkpoint.status !== "ready" &&
         !(input.restoreFiles === false && checkpoint.status !== "stale"))
     ) {
-      const target =
-        input.checkpointId === undefined
-          ? `run ordinal ${input.turnCount ?? "unknown"}`
-          : `checkpoint ${input.checkpointId}`;
       return yield* new OrchestrationV2CheckpointUnavailableError({
         threadId: input.threadId,
         target,

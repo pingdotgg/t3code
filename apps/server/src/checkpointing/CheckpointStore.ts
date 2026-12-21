@@ -1,4 +1,4 @@
-import { type CheckpointRef } from "@t3tools/contracts";
+import { VcsUnsupportedOperationError, type CheckpointRef } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -7,17 +7,44 @@ import * as Semaphore from "effect/Semaphore";
 
 import type { CheckpointStoreError } from "./Errors.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
-import type {
-  VcsCaptureCheckpointInput,
-  VcsCheckpointOps,
-  VcsCheckpointRange,
+import {
+  SCOPED_RESTORE_STALE_DETAIL,
+  type VcsCaptureCheckpointInput,
+  type VcsCheckpointOps,
+  type VcsCheckpointRange,
+  type VcsPreviewScopedCheckpointRestoreInput,
+  type VcsPreviewScopedCheckpointRestoreResult,
+  type VcsRestoreScopedCheckpointInput,
+  type VcsScopedCheckpointRestoreAction,
+  type VcsScopedCheckpointRestoreFile,
+  type VcsScopedCheckpointRestorePath,
+  type VcsVerifyScopedCheckpointRestoreInput,
+  type VcsVerifyScopedCheckpointRestoreResult,
 } from "../vcs/VcsDriver.ts";
 import * as VcsDriverRegistry from "../vcs/VcsDriverRegistry.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 
+export { SCOPED_RESTORE_STALE_DETAIL };
+
 export type CaptureCheckpointInput = VcsCaptureCheckpointInput;
 
 export type CheckpointRange = VcsCheckpointRange;
+
+export type ScopedCheckpointRestoreAction = VcsScopedCheckpointRestoreAction;
+
+export type ScopedCheckpointRestoreFile = VcsScopedCheckpointRestoreFile;
+
+export type PreviewScopedCheckpointRestoreInput = VcsPreviewScopedCheckpointRestoreInput;
+
+export type PreviewScopedCheckpointRestoreResult = VcsPreviewScopedCheckpointRestoreResult;
+
+export type ScopedCheckpointRestorePath = VcsScopedCheckpointRestorePath;
+
+export type VerifyScopedCheckpointRestoreInput = VcsVerifyScopedCheckpointRestoreInput;
+
+export type VerifyScopedCheckpointRestoreResult = VcsVerifyScopedCheckpointRestoreResult;
+
+export type RestoreScopedCheckpointInput = VcsRestoreScopedCheckpointInput;
 
 export interface CaptureHeadCheckpointInput {
   readonly cwd: string;
@@ -104,6 +131,18 @@ export class CheckpointStore extends Context.Service<
 
     readonly restoreCheckpoint: (
       input: RestoreCheckpointInput,
+    ) => Effect.Effect<boolean, CheckpointStoreError>;
+
+    readonly previewScopedCheckpointRestore: (
+      input: PreviewScopedCheckpointRestoreInput,
+    ) => Effect.Effect<PreviewScopedCheckpointRestoreResult | null, CheckpointStoreError>;
+
+    readonly verifyScopedCheckpointRestore: (
+      input: VerifyScopedCheckpointRestoreInput,
+    ) => Effect.Effect<VerifyScopedCheckpointRestoreResult, CheckpointStoreError>;
+
+    readonly restoreScopedCheckpoint: (
+      input: RestoreScopedCheckpointInput,
     ) => Effect.Effect<boolean, CheckpointStoreError>;
 
     readonly diffCheckpoints: (
@@ -209,6 +248,58 @@ export const make = Effect.gen(function* () {
     return yield* checkpoints.restoreCheckpoint(input);
   });
 
+  const resolveScopedCheckpoints = Effect.fn("CheckpointStore.resolveScopedCheckpoints")(function* (
+    cwd: string,
+    operation: string,
+  ) {
+    const handle = yield* vcsRegistry.resolve({ cwd });
+    const checkpoints = handle.driver.checkpoints;
+    if (
+      !checkpoints.previewScopedCheckpointRestore ||
+      !checkpoints.verifyScopedCheckpointRestore ||
+      !checkpoints.restoreScopedCheckpoint
+    ) {
+      return yield* new VcsUnsupportedOperationError({
+        operation,
+        kind: handle.kind,
+        detail: `Scoped checkpoint restore is not supported for ${handle.kind} repositories.`,
+      });
+    }
+    return {
+      previewScopedCheckpointRestore: checkpoints.previewScopedCheckpointRestore,
+      verifyScopedCheckpointRestore: checkpoints.verifyScopedCheckpointRestore,
+      restoreScopedCheckpoint: checkpoints.restoreScopedCheckpoint,
+    };
+  });
+
+  const previewScopedCheckpointRestore: CheckpointStore["Service"]["previewScopedCheckpointRestore"] =
+    Effect.fn("CheckpointStore.previewScopedCheckpointRestore")(function* (input) {
+      const checkpoints = yield* resolveScopedCheckpoints(
+        input.cwd,
+        "CheckpointStore.previewScopedCheckpointRestore",
+      );
+      return yield* checkpoints.previewScopedCheckpointRestore(input);
+    });
+
+  const verifyScopedCheckpointRestore: CheckpointStore["Service"]["verifyScopedCheckpointRestore"] =
+    Effect.fn("CheckpointStore.verifyScopedCheckpointRestore")(function* (input) {
+      const checkpoints = yield* resolveScopedCheckpoints(
+        input.cwd,
+        "CheckpointStore.verifyScopedCheckpointRestore",
+      );
+      return yield* checkpoints.verifyScopedCheckpointRestore(input);
+    });
+
+  const restoreScopedCheckpoint: CheckpointStore["Service"]["restoreScopedCheckpoint"] = Effect.fn(
+    "CheckpointStore.restoreScopedCheckpoint",
+  )(function* (input) {
+    const checkpoints = yield* resolveScopedCheckpoints(
+      input.cwd,
+      "CheckpointStore.restoreScopedCheckpoint",
+    );
+    return yield* checkpoints.restoreScopedCheckpoint(input);
+  });
+
   const diffCheckpoints: CheckpointStore["Service"]["diffCheckpoints"] = Effect.fn(
     "diffCheckpoints",
   )(function* (input) {
@@ -240,6 +331,9 @@ export const make = Effect.gen(function* () {
     copyCheckpointRef,
     copyCheckpointRefIfUnchanged,
     restoreCheckpoint,
+    previewScopedCheckpointRestore,
+    verifyScopedCheckpointRestore,
+    restoreScopedCheckpoint,
     diffCheckpoints,
     listAuthoredPaths,
     deleteCheckpointRefs,

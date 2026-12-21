@@ -174,6 +174,18 @@ export const nestedScopePaths = Effect.fn("CheckpointService.nestedScopePaths")(
   return nested as NestedScopePaths;
 });
 
+export interface ScopedRestoreTarget {
+  readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+  readonly targetCheckpoint: Pick<
+    OrchestrationV2Checkpoint,
+    "ordinalWithinScope" | "ref" | "status"
+  >;
+  readonly latestCheckpoint: Pick<
+    OrchestrationV2Checkpoint,
+    "ordinalWithinScope" | "ref" | "status"
+  >;
+}
+
 export interface CheckpointServiceV2Shape {
   readonly prepareRootRunScope: (input: {
     readonly threadId: ThreadId;
@@ -270,6 +282,66 @@ export interface CheckpointServiceV2Shape {
       readonly checkpoint: Pick<OrchestrationV2Checkpoint, "ordinalWithinScope" | "ref" | "status">;
     }>;
     /** Every folder of the thread with checkpoints of its own; a restore leaves the others' alone. */
+    readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+  }) => Effect.Effect<void, CheckpointServiceV2Error>;
+  readonly previewScopedRestore: (input: {
+    readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+    readonly targetCheckpoint: Pick<
+      OrchestrationV2Checkpoint,
+      "ordinalWithinScope" | "ref" | "status"
+    >;
+    readonly latestCheckpoint: Pick<
+      OrchestrationV2Checkpoint,
+      "ordinalWithinScope" | "ref" | "status"
+    >;
+    readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+    readonly maxFiles?: number;
+  }) => Effect.Effect<
+    | { readonly status: "unsupported" }
+    | { readonly status: "missing-target" }
+    | { readonly status: "missing-latest" }
+    | {
+        readonly status: "ok";
+        readonly result: CheckpointStore.PreviewScopedCheckpointRestoreResult;
+      },
+    CheckpointServiceV2Error
+  >;
+  readonly verifyScopedRestore: (input: {
+    readonly targets: ReadonlyArray<{
+      readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+      readonly targetCheckpoint: Pick<
+        OrchestrationV2Checkpoint,
+        "ordinalWithinScope" | "ref" | "status"
+      >;
+      readonly latestCheckpoint: Pick<
+        OrchestrationV2Checkpoint,
+        "ordinalWithinScope" | "ref" | "status"
+      >;
+      readonly paths: ReadonlyArray<CheckpointStore.ScopedCheckpointRestorePath>;
+    }>;
+    readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
+  }) => Effect.Effect<
+    {
+      readonly valid: boolean;
+      readonly missingRefs: boolean;
+      readonly mismatchedPaths: ReadonlyArray<string>;
+      readonly disallowedPaths: ReadonlyArray<string>;
+    },
+    CheckpointServiceV2Error
+  >;
+  readonly restoreScoped: (input: {
+    readonly targets: ReadonlyArray<{
+      readonly scope: Pick<OrchestrationV2CheckpointScope, "id" | "cwd">;
+      readonly targetCheckpoint: Pick<
+        OrchestrationV2Checkpoint,
+        "ordinalWithinScope" | "ref" | "status"
+      >;
+      readonly latestCheckpoint: Pick<
+        OrchestrationV2Checkpoint,
+        "ordinalWithinScope" | "ref" | "status"
+      >;
+      readonly paths: ReadonlyArray<CheckpointStore.ScopedCheckpointRestorePath>;
+    }>;
     readonly scopes: ReadonlyArray<Pick<OrchestrationV2CheckpointScope, "id" | "cwd">>;
   }) => Effect.Effect<void, CheckpointServiceV2Error>;
   readonly deleteStaleRefs: (input: {
@@ -1062,6 +1134,267 @@ export const layer: Layer.Layer<
       },
     );
 
+    const previewScopedRestore: CheckpointServiceV2Shape["previewScopedRestore"] = Effect.fn(
+      "CheckpointService.previewScopedRestore",
+    )(function* (input) {
+      const failRestore = (cause: unknown): Effect.Effect<never, CheckpointRestoreError> =>
+        isCheckpointRestoreError(cause)
+          ? Effect.fail(cause)
+          : checkpointIdForScopeOrdinal(idAllocator, {
+              scopeId: input.scope.id,
+              ordinalWithinScope: input.targetCheckpoint.ordinalWithinScope,
+            }).pipe(
+              Effect.orDie,
+              Effect.flatMap((checkpointId) =>
+                Effect.fail(
+                  new CheckpointRestoreError({ scopeId: input.scope.id, checkpointId, cause }),
+                ),
+              ),
+            );
+      if (input.targetCheckpoint.status !== "ready") {
+        return { status: "missing-target" as const };
+      }
+      if (input.latestCheckpoint.status !== "ready") {
+        return { status: "missing-latest" as const };
+      }
+      const nested = yield* resolveNestedScopePaths(input.scopes);
+      const excludePaths = nested.get(input.scope.id);
+      return yield* withWorkspaceLock(
+        input.scope.cwd,
+        Effect.gen(function* () {
+          const hasTarget = yield* checkpointStore.hasCheckpointRef({
+            cwd: input.scope.cwd,
+            checkpointRef: input.targetCheckpoint.ref,
+          });
+          if (!hasTarget) return { status: "missing-target" as const };
+          const hasLatest = yield* checkpointStore.hasCheckpointRef({
+            cwd: input.scope.cwd,
+            checkpointRef: input.latestCheckpoint.ref,
+          });
+          if (!hasLatest) return { status: "missing-latest" as const };
+          const result = yield* checkpointStore.previewScopedCheckpointRestore({
+            cwd: input.scope.cwd,
+            targetCheckpointRef: input.targetCheckpoint.ref,
+            latestCheckpointRef: input.latestCheckpoint.ref,
+            ...(excludePaths === undefined ? {} : { excludePaths }),
+            ...(input.maxFiles === undefined ? {} : { maxFiles: input.maxFiles }),
+          });
+          if (result === null) return { status: "missing-latest" as const };
+          return { status: "ok" as const, result };
+        }),
+      ).pipe(
+        Effect.catchTags({
+          VcsUnsupportedOperationError: () => Effect.succeed({ status: "unsupported" as const }),
+        }),
+        Effect.catch(failRestore),
+      );
+    });
+
+    const verifyScopedRestore: CheckpointServiceV2Shape["verifyScopedRestore"] = Effect.fn(
+      "CheckpointService.verifyScopedRestore",
+    )(function* (input) {
+      const failRestore = (
+        target: (typeof input.targets)[number],
+        cause: unknown,
+      ): Effect.Effect<never, CheckpointRestoreError> =>
+        isCheckpointRestoreError(cause)
+          ? Effect.fail(cause)
+          : checkpointIdForScopeOrdinal(idAllocator, {
+              scopeId: target.scope.id,
+              ordinalWithinScope: target.targetCheckpoint.ordinalWithinScope,
+            }).pipe(
+              Effect.orDie,
+              Effect.flatMap((checkpointId) =>
+                Effect.fail(
+                  new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
+                ),
+              ),
+            );
+      const nested = yield* resolveNestedScopePaths(input.scopes);
+      let missingRefs = false;
+      const mismatchedPaths: string[] = [];
+      const disallowedPaths: string[] = [];
+      for (const target of input.targets) {
+        if (
+          target.targetCheckpoint.status !== "ready" ||
+          target.latestCheckpoint.status !== "ready"
+        ) {
+          missingRefs = true;
+          continue;
+        }
+        const excludePaths = nested.get(target.scope.id);
+        const verified = yield* withWorkspaceLock(
+          target.scope.cwd,
+          checkpointStore.verifyScopedCheckpointRestore({
+            cwd: target.scope.cwd,
+            targetCheckpointRef: target.targetCheckpoint.ref,
+            latestCheckpointRef: target.latestCheckpoint.ref,
+            paths: target.paths,
+            ...(excludePaths === undefined ? {} : { excludePaths }),
+          }),
+        ).pipe(Effect.catch((cause) => failRestore(target, cause)));
+        if (verified.missingRefs) missingRefs = true;
+        mismatchedPaths.push(...verified.mismatchedPaths);
+        disallowedPaths.push(...verified.disallowedPaths);
+      }
+      return {
+        valid: !missingRefs && mismatchedPaths.length === 0 && disallowedPaths.length === 0,
+        missingRefs,
+        mismatchedPaths,
+        disallowedPaths,
+      };
+    });
+
+    const restoreScoped: CheckpointServiceV2Shape["restoreScoped"] = Effect.fn(
+      "CheckpointService.restoreScoped",
+    )(function* (input) {
+      type Target = (typeof input.targets)[number];
+      const failRestore = (
+        target: Target,
+        cause: unknown,
+      ): Effect.Effect<never, CheckpointRestoreError> =>
+        isCheckpointRestoreError(cause)
+          ? Effect.fail(cause)
+          : checkpointIdForScopeOrdinal(idAllocator, {
+              scopeId: target.scope.id,
+              ordinalWithinScope: target.targetCheckpoint.ordinalWithinScope,
+            }).pipe(
+              Effect.orDie,
+              Effect.flatMap((checkpointId) =>
+                Effect.fail(
+                  new CheckpointRestoreError({ scopeId: target.scope.id, checkpointId, cause }),
+                ),
+              ),
+            );
+      for (const target of input.targets) {
+        if (target.targetCheckpoint.status !== "ready") {
+          return yield* failRestore(
+            target,
+            `Checkpoint status is ${target.targetCheckpoint.status}.`,
+          );
+        }
+        if (target.latestCheckpoint.status !== "ready") {
+          return yield* failRestore(
+            target,
+            `Latest checkpoint status is ${target.latestCheckpoint.status}.`,
+          );
+        }
+        const hasTarget = yield* checkpointStore
+          .hasCheckpointRef({
+            cwd: target.scope.cwd,
+            checkpointRef: target.targetCheckpoint.ref,
+          })
+          .pipe(Effect.catch((cause) => failRestore(target, cause)));
+        if (!hasTarget) return yield* failRestore(target, "Checkpoint ref is unavailable.");
+        const hasLatest = yield* checkpointStore
+          .hasCheckpointRef({
+            cwd: target.scope.cwd,
+            checkpointRef: target.latestCheckpoint.ref,
+          })
+          .pipe(Effect.catch((cause) => failRestore(target, cause)));
+        if (!hasLatest) {
+          return yield* failRestore(target, "Latest checkpoint ref is unavailable.");
+        }
+      }
+      const nested = yield* resolveNestedScopePaths(input.scopes);
+      const realPath = (cwd: string) =>
+        fileSystem.realPath(cwd).pipe(Effect.orElseSucceed(() => path.resolve(cwd)));
+      const snapshots: Array<Omit<CheckpointStore.RestoreCheckpointInput, "fallbackToHead">> = [];
+      const unrecovered = new Set<string>();
+      yield* Effect.forEach(
+        input.targets,
+        (target) =>
+          withWorkspaceLock(
+            target.scope.cwd,
+            Effect.gen(function* () {
+              const readers = Array.from(preparations, ([cwd]) => cwd);
+              for (const cwd of readers) {
+                if (
+                  cwd === target.scope.cwd ||
+                  isWithinRoot(path, yield* realPath(cwd), yield* realPath(target.scope.cwd))
+                ) {
+                  yield* FiberMap.remove(preparations, cwd);
+                }
+              }
+              const excludePaths = nested.get(target.scope.id);
+              const folder = {
+                cwd: target.scope.cwd,
+                ...(excludePaths === undefined ? {} : { excludePaths }),
+              };
+              const preRewindRef = yield* scopeRef(target.scope.id, "pre-rewind").pipe(
+                Effect.provideService(Digest.Digest, crypto),
+              );
+              const kept = yield* checkpointStore.hasCheckpointRef({
+                cwd: target.scope.cwd,
+                checkpointRef: preRewindRef,
+              });
+              if (!kept) {
+                yield* checkpointStore.captureCheckpoint({
+                  ...folder,
+                  checkpointRef: preRewindRef,
+                });
+                yield* Cache.invalidate(preparationAttempts, folder.cwd);
+              }
+              snapshots.push({ ...folder, checkpointRef: preRewindRef });
+              repositoryStates.delete(target.scope.id);
+              const restored = yield* checkpointStore.restoreScopedCheckpoint({
+                ...folder,
+                targetCheckpointRef: target.targetCheckpoint.ref,
+                latestCheckpointRef: target.latestCheckpoint.ref,
+                paths: target.paths,
+              });
+              if (!restored) return yield* Effect.fail("Checkpoint ref is unavailable.");
+            }),
+          ).pipe(Effect.catch((cause) => failRestore(target, cause))),
+        { discard: true },
+      ).pipe(
+        Effect.onError(() =>
+          Effect.forEach(
+            snapshots.toReversed(),
+            (snapshot) =>
+              withWorkspaceLock(
+                snapshot.cwd,
+                checkpointStore
+                  .restoreCheckpoint(snapshot)
+                  .pipe(
+                    Effect.flatMap((restored) =>
+                      restored
+                        ? Effect.void
+                        : Effect.fail("Pre-rewind checkpoint ref is unavailable."),
+                    ),
+                  ),
+              ).pipe(
+                Effect.catchCause((cause) => {
+                  unrecovered.add(snapshot.checkpointRef);
+                  return Effect.logWarning("A failed rewind left a folder partly restored", {
+                    cwd: snapshot.cwd,
+                    preRewindRef: snapshot.checkpointRef,
+                    cause,
+                  });
+                }),
+              ),
+            { discard: true },
+          ),
+        ),
+        Effect.ensuring(
+          Effect.suspend(() =>
+            Effect.forEach(
+              snapshots.filter((snapshot) => !unrecovered.has(snapshot.checkpointRef)),
+              (snapshot) =>
+                withWorkspaceLock(
+                  snapshot.cwd,
+                  checkpointStore.deleteCheckpointRefs({
+                    cwd: snapshot.cwd,
+                    checkpointRefs: [snapshot.checkpointRef],
+                  }),
+                ).pipe(Effect.ignore),
+              { discard: true },
+            ),
+          ),
+        ),
+      );
+    });
+
     const repositoryScopesIfReadable: CheckpointServiceV2Shape["repositoryScopesIfReadable"] =
       Effect.fn("CheckpointService.repositoryScopes")(
         function* (input) {
@@ -1346,6 +1679,9 @@ export const layer: Layer.Layer<
       capturesSoFar: (cwd: string) => Effect.sync(() => capturesSoFar(cwd)),
       captureRepository,
       restore,
+      previewScopedRestore,
+      verifyScopedRestore,
+      restoreScoped,
       deleteStaleRefs,
       discardRepositorySnapshots,
     } satisfies CheckpointServiceV2Shape);

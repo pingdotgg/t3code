@@ -9657,6 +9657,38 @@
   "e97a2d246812a23c": "Bild nicht verfügbar",
   "8ad0c5cca6bc8209": "Bild wird geladen",
   "b0869ddd3f0cf8c2": "Diese Verbindung kann keine Dateien des Hosts lesen. Kopple erneut mit einem neuen Link, um sie anzuzeigen.",
+  "2e291e4090020c44": "This checkpoint only supports rewinding the conversation.",
+  "8dc9d74babedc60f": "The target checkpoint for this message is missing or incomplete.",
+  "992b5a333d9c4ec5": "The latest checkpoint is missing or incomplete, so changed files cannot be previewed.",
+  "aa57a6d5cd323a35": "Another active thread is currently running in this workspace.",
+  "d1f81cd1da269792": "File preview is unavailable for this version control setup.",
+  "bca069a01f08f5e8": "Repository changes could not be read for this workspace.",
+  "da285ccff007130a": "Whole-checkout revert requires an isolated worktree.",
+  "5b719ef40ea20ddd": "Whole-checkout revert is unavailable because the target checkpoint is missing.",
+  "3f207fb12db19963": "Checking task folder repositories…",
+  "a30de6ee3a05eb13": "Whole-checkout revert is unavailable because this turn’s snapshot is missing or incomplete.",
+  "c918d6a064bc32ef": "Target checkpoint is unavailable for file preview.",
+  "0467ee9b5273d6d3": "Loading changed files…",
+  "cf52387f8f66d7f0": "File preview is unavailable.",
+  "c45695a7c2c19f49": "File preview is unavailable for this checkpoint.",
+  "272b2550d7ade0a9": "No files changed since this message.",
+  "3c9b94285ef54add": "Select at least one file to revert.",
+  "375cd44b689d09fb": "Refresh file preview",
+  "dcb2c53a76933810": "Restore",
+  "2f73d1722202d2a3": "Recreate",
+  "23f77f6c3f91a859": "Delete",
+  "5598bfecf3f00e8a": [
+    "Skipped ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unsupported path (", ["paths"], ")"],
+        "other": [["count"], " unsupported paths (", ["paths"], ")"]
+      }
+    ],
+    "."
+  ],
   "1651eb07eccaf7ce": [
     "Zu",
     " ",
@@ -9675,8 +9707,26 @@
   "2369e92930d2d529": "Ab hier bearbeiten?",
   "987f9aa263ef7cfd": "Chat auf den Stand vor dieser Nachricht zurückspulen. Dein Prompt und deine Anhänge kehren ins Eingabefeld zurück. „Auch Repositorys zurücksetzen“ macht auch deine eigenen Änderungen in den Repository-Worktrees dieses Threads rückgängig. Dateien im Projektordner selbst bleiben unverändert.",
   "2028c02df18f2ccd": "Chat auf den Stand vor dieser Nachricht zurückspulen. Dein Prompt und deine Anhänge kehren ins Eingabefeld zurück. „Auch Dateien zurücksetzen“ macht auch deine eigenen Änderungen rückgängig.",
+  "9ae1490a7542889b": [
+    "Changed files (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "selected)"
+  ],
+  "6910f4e1fcfd9733": "Checking changed files…",
+  "e2fb20ffcf133b45": "Changed files",
+  "3cfc045e1f3f9e3c": "Deselect all",
   "cf29d70fe35f9529": "Auch Repositorys zurücksetzen",
   "95021203628e2378": "Auch Dateien zurücksetzen",
+  "d707a5a8b2414a6d": "Revert selected files",
   "c1c9ebabaa960f8c": "Zurücksetzen und Änderungen behalten",
   "a1aa5adb2216d8b8": ["Genehmigung von ", ["title"]],
   "a78c8455ab1af621": "Die Genehmigungsentscheidung konnte nicht übermittelt werden.",
@@ -10343,6 +10393,26 @@
   "5a0125dd9241cdec": "Wird geladen…",
   "292cccd1075abd6e": "Der Anbieter hat keine Aufzeichnung darüber, welche Subagenten dieser Aufruf gestartet hat.",
   "893bb44a7b9c9094": "Aktualisieren",
+  "2b0018c4d3864b10": "Loading changed files…",
+  "adf57ccf75092cf8": "File preview is unavailable for this checkpoint.",
+  "ec0e804ed58c4f51": "No files changed since this message.",
+  "7f05a83fbf31fb22": "Modified after turn",
+  "de8d702651c4096b": "Some changed files were omitted because the diff exceeded the preview limit.",
+  "64547f21c2ecfca9": "Selected files modified after this turn will overwrite newer edits on disk.",
+  "4f20e0746939b7de": [
+    "Revert files too: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f265fce7195b8fe8": [
+    "Revert selected files: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "9c1ae7fa9c9b2d0d": "Frühere Schritte werden nicht angezeigt.",
   "19074843c7d134dc": "Noch kein Transkript.",
   "fa0f26ad5ff3153c": "Öffnen",
@@ -24049,8 +24119,21 @@
   "a0a40e4f3b7652dd": [["label"], ": Einträge"],
   "6bfbb7478e35f0f6": "Wörterbuch",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" über ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " über ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Die Skill-Anweisungen konnten nicht eingefügt werden. Wähle eine vollständige, lesbare lokale Skill-Datei.",
   "c626556267b04869": "Das Diktat wurde nicht gesendet. Sichere oder entferne die Schlüssel im ursprünglichen Entwurf und sende ihn erneut.",
@@ -24074,11 +24157,21 @@
     " in den Versionskontrolle-Einstellungen."
   ],
   "a21254b9f28477f8": [["label"], " Konto für ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Standard (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Standard (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Standard",
   "9074ac3bf0bf490a": [
     "Diese Anmeldung ist nicht mehr angemeldet, daher verwendet ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " das Standardkonto."
   ],
   "4e1b110c75783939": "Überschreibung entfernen",

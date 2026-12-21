@@ -3538,6 +3538,26 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
 ]);
 export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJson.Type;
 
+export const OrchestrationV2CheckpointScopedRestorePath = Schema.Struct({
+  path: Schema.String,
+  expectedStateHash: Schema.String,
+});
+export type OrchestrationV2CheckpointScopedRestorePath =
+  typeof OrchestrationV2CheckpointScopedRestorePath.Type;
+
+export const OrchestrationV2CheckpointScopedRestoreScope = Schema.Struct({
+  scopeId: CheckpointScopeId,
+  paths: Schema.NonEmptyArray(OrchestrationV2CheckpointScopedRestorePath),
+});
+export type OrchestrationV2CheckpointScopedRestoreScope =
+  typeof OrchestrationV2CheckpointScopedRestoreScope.Type;
+
+export const OrchestrationV2CheckpointScopedRestore = Schema.Struct({
+  scopes: Schema.NonEmptyArray(OrchestrationV2CheckpointScopedRestoreScope),
+});
+export type OrchestrationV2CheckpointScopedRestore =
+  typeof OrchestrationV2CheckpointScopedRestore.Type;
+
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("thread.stop"),
@@ -4037,6 +4057,7 @@ export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("checkpoint.rollback"),
     restoreFiles: Schema.optional(Schema.Boolean),
+    scopedRestore: Schema.optional(OrchestrationV2CheckpointScopedRestore),
     commandId: CommandId,
     threadId: ThreadId,
     scopeId: CheckpointScopeId,
@@ -4442,6 +4463,7 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   dispatchCommand: "orchestration.dispatchCommand",
   getTurnDiff: "orchestration.getTurnDiff",
   getFullThreadDiff: "orchestration.getFullThreadDiff",
+  previewCheckpointRollback: "orchestration.previewCheckpointRollback",
   searchThreads: "orchestration.searchThreads",
   searchThread: "orchestration.searchThread",
   searchThreadStream: "orchestration.searchThreadStream",
@@ -5379,6 +5401,71 @@ export class OrchestrationV2SearchThreadError extends Schema.TaggedError<Orchest
   }
 }
 
+export const OrchestrationV2CheckpointRollbackFileAction = Schema.Literals([
+  "restore",
+  "recreate",
+  "delete",
+]);
+export type OrchestrationV2CheckpointRollbackFileAction =
+  typeof OrchestrationV2CheckpointRollbackFileAction.Type;
+
+export const OrchestrationV2CheckpointRollbackBlockedReason = Schema.Literals([
+  "conversation-only",
+  "missing-target-checkpoint",
+  "missing-latest-checkpoint",
+  "active-writer",
+  "unsupported-vcs",
+  "unreadable-repositories",
+]);
+export type OrchestrationV2CheckpointRollbackBlockedReason =
+  typeof OrchestrationV2CheckpointRollbackBlockedReason.Type;
+
+export const OrchestrationV2PreviewCheckpointRollbackInput = Schema.Struct({
+  threadId: ThreadId,
+  scopeId: CheckpointScopeId,
+  checkpointId: CheckpointId,
+});
+export type OrchestrationV2PreviewCheckpointRollbackInput =
+  typeof OrchestrationV2PreviewCheckpointRollbackInput.Type;
+
+export const OrchestrationV2PreviewCheckpointRollbackFile = Schema.Struct({
+  path: Schema.String,
+  action: OrchestrationV2CheckpointRollbackFileAction,
+  conflicted: Schema.Boolean,
+  stateHash: Schema.String,
+});
+export type OrchestrationV2PreviewCheckpointRollbackFile =
+  typeof OrchestrationV2PreviewCheckpointRollbackFile.Type;
+
+export const OrchestrationV2PreviewCheckpointRollbackScope = Schema.Struct({
+  scopeId: CheckpointScopeId,
+  name: Schema.String,
+  cwd: Schema.String,
+  relativePath: Schema.optionalKey(Schema.String),
+  files: Schema.Array(OrchestrationV2PreviewCheckpointRollbackFile),
+  blockedReason: Schema.optionalKey(OrchestrationV2CheckpointRollbackBlockedReason),
+  truncated: Schema.optionalKey(Schema.Boolean),
+  skippedUnsupportedPaths: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+export type OrchestrationV2PreviewCheckpointRollbackScope =
+  typeof OrchestrationV2PreviewCheckpointRollbackScope.Type;
+
+export const OrchestrationV2PreviewCheckpointRollbackResult = Schema.Struct({
+  available: Schema.Boolean,
+  blockedReason: Schema.optionalKey(OrchestrationV2CheckpointRollbackBlockedReason),
+  scopes: Schema.Array(OrchestrationV2PreviewCheckpointRollbackScope),
+});
+export type OrchestrationV2PreviewCheckpointRollbackResult =
+  typeof OrchestrationV2PreviewCheckpointRollbackResult.Type;
+
+export class OrchestrationV2PreviewCheckpointRollbackError extends Schema.TaggedError<OrchestrationV2PreviewCheckpointRollbackError>()(
+  "OrchestrationV2PreviewCheckpointRollbackError",
+  {
+    message: TrimmedNonEmptyString,
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {}
+
 export const OrchestrationV2RpcSchemas = {
   searchThread: {
     input: OrchestrationV2SearchThreadInput,
@@ -5395,6 +5482,10 @@ export const OrchestrationV2RpcSchemas = {
   getFullThreadDiff: {
     input: OrchestrationGetFullThreadDiffInput,
     output: OrchestrationGetFullThreadDiffResult,
+  },
+  previewCheckpointRollback: {
+    input: OrchestrationV2PreviewCheckpointRollbackInput,
+    output: OrchestrationV2PreviewCheckpointRollbackResult,
   },
   getArchivedShellSnapshot: {
     input: OrchestrationV2GetArchivedShellSnapshotInput,

@@ -588,6 +588,9 @@ export const layerExecutor: Layer.Layer<
                 ...(effect.request.restoreFiles === undefined
                   ? {}
                   : { restoreFiles: effect.request.restoreFiles }),
+                ...(effect.request.scopedRestore === undefined
+                  ? {}
+                  : { scopedRestore: effect.request.scopedRestore }),
               })
               .pipe(
                 Effect.tapCause((cause) =>

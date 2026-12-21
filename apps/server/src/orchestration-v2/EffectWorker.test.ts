@@ -100,6 +100,12 @@ function makeExecutorLayer(input: {
       CheckpointRollbackService.CheckpointRollbackServiceV2,
       CheckpointRollbackService.CheckpointRollbackServiceV2.of({
         execute: input.rollback ?? (() => Effect.void),
+        previewScopedRollback: () =>
+          Effect.succeed({
+            available: false,
+            blockedReason: "missing-target-checkpoint",
+            scopes: [],
+          }),
       }),
     ),
   );

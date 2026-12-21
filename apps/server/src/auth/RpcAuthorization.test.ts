@@ -117,6 +117,12 @@ describe("RPC authorization scopes", () => {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
   });
+
+  it("requires orchestration read scope for checkpoint rollback preview", () => {
+    expect(requiredScopeForRpcMethod(ORCHESTRATION_V2_WS_METHODS.previewCheckpointRollback)).toBe(
+      AuthOrchestrationReadScope,
+    );
+  });
 });
 
 it("requires operate permission for host retry while preserving read-only listing", () => {

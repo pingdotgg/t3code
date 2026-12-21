@@ -150,6 +150,8 @@ import * as Stream from "effect/Stream";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
 import {
+  ACTIVE_WORKSPACE_WRITER_MESSAGE,
+  hasActiveWorkspaceWriter,
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
@@ -16832,9 +16834,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         });
       }
       const intermediateBaseline = isIntermediateCheckpointBaseline(targetCheckpoint);
+      const hasScopedRestore = command.scopedRestore !== undefined;
+      if (hasScopedRestore && command.restoreFiles === false) {
+        return yield* new OrchestratorDispatchError({
+          commandId: command.commandId,
+          commandType: command.type,
+          cause: "Scoped file revert cannot be combined with restoreFiles: false.",
+        });
+      }
       const targetOrdinal = targetCheckpoint.appRunOrdinal ?? targetCheckpoint.ordinalWithinScope;
       if (intermediateBaseline) {
-        if (command.restoreFiles !== false) {
+        if (hasScopedRestore || command.restoreFiles !== false) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
             commandType: command.type,
@@ -16884,12 +16894,22 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ) !== null,
         );
       // Missing or failed snapshots otherwise support conversation rewind only.
+      const scopedTargetsOnlyRepositories =
+        command.scopedRestore !== undefined &&
+        command.scopedRestore.scopes.every(
+          (candidate) => candidate.scopeId !== targetCheckpoint.scopeId,
+        );
       if (
         targetCheckpoint.status !== "ready" &&
-        !(targetCheckpoint.status === "error" && command.restoreFiles === false) &&
+        !(
+          targetCheckpoint.status === "error" &&
+          command.restoreFiles === false &&
+          !hasScopedRestore
+        ) &&
         !(
           targetCheckpoint.status === "missing" &&
-          (command.restoreFiles === false || restoresRepositories)
+          ((command.restoreFiles === false && !hasScopedRestore) ||
+            (restoresRepositories && (!hasScopedRestore || scopedTargetsOnlyRepositories)))
         )
       ) {
         return yield* new OrchestratorDispatchError({
@@ -16923,7 +16943,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Checkpoint ${command.checkpointId} belongs to a tracked repository; roll back to the thread's own checkpoint instead.`,
         });
       }
-      if (command.restoreFiles !== false) {
+      if (hasScopedRestore) {
+        const activeWriter = yield* hasActiveWorkspaceWriter(
+          projection.thread,
+          targetScope,
+          taskFolder,
+          {
+            projects,
+            path,
+            fileSystem,
+            projections: projectionStore,
+          },
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              }),
+          ),
+        );
+        if (activeWriter)
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: ACTIVE_WORKSPACE_WRITER_MESSAGE,
+          });
+      } else if (command.restoreFiles !== false) {
         const isolated = yield* isCheckpointRestoreIsolated(
           projection.thread,
           targetScope,
@@ -17016,6 +17063,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           request: {
             type: "provider-thread.rollback",
             ...(command.restoreFiles === undefined ? {} : { restoreFiles: command.restoreFiles }),
+            ...(command.scopedRestore === undefined
+              ? {}
+              : { scopedRestore: command.scopedRestore }),
             providerThreadId: providerThread.id,
             checkpointId: targetCheckpoint.id,
             scopeId: targetScope.id,

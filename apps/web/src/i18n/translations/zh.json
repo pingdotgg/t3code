@@ -8757,6 +8757,38 @@
   "e97a2d246812a23c": "图片不可用",
   "8ad0c5cca6bc8209": "正在加载图片",
   "b0869ddd3f0cf8c2": "此连接无法读取主机文件。请使用新链接重新配对后查看。",
+  "2e291e4090020c44": "This checkpoint only supports rewinding the conversation.",
+  "8dc9d74babedc60f": "The target checkpoint for this message is missing or incomplete.",
+  "992b5a333d9c4ec5": "The latest checkpoint is missing or incomplete, so changed files cannot be previewed.",
+  "aa57a6d5cd323a35": "Another active thread is currently running in this workspace.",
+  "d1f81cd1da269792": "File preview is unavailable for this version control setup.",
+  "bca069a01f08f5e8": "Repository changes could not be read for this workspace.",
+  "da285ccff007130a": "Whole-checkout revert requires an isolated worktree.",
+  "5b719ef40ea20ddd": "Whole-checkout revert is unavailable because the target checkpoint is missing.",
+  "3f207fb12db19963": "Checking task folder repositories…",
+  "a30de6ee3a05eb13": "Whole-checkout revert is unavailable because this turn’s snapshot is missing or incomplete.",
+  "c918d6a064bc32ef": "Target checkpoint is unavailable for file preview.",
+  "0467ee9b5273d6d3": "Loading changed files…",
+  "cf52387f8f66d7f0": "File preview is unavailable.",
+  "c45695a7c2c19f49": "File preview is unavailable for this checkpoint.",
+  "272b2550d7ade0a9": "No files changed since this message.",
+  "3c9b94285ef54add": "Select at least one file to revert.",
+  "375cd44b689d09fb": "Refresh file preview",
+  "dcb2c53a76933810": "Restore",
+  "2f73d1722202d2a3": "Recreate",
+  "23f77f6c3f91a859": "Delete",
+  "5598bfecf3f00e8a": [
+    "Skipped ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unsupported path (", ["paths"], ")"],
+        "other": [["count"], " unsupported paths (", ["paths"], ")"]
+      }
+    ],
+    "."
+  ],
   "1651eb07eccaf7ce": [
     "切换到",
     " ",
@@ -8775,8 +8807,26 @@
   "2369e92930d2d529": "从这里开始编辑？",
   "987f9aa263ef7cfd": "聊天将回退到这条消息之前，你的提示词和附件会回到输入框。选择“同时还原仓库”还会撤销你在此会话的仓库工作树中自己做的修改。项目文件夹本身的文件保持不变。",
   "2028c02df18f2ccd": "聊天将回退到这条消息之前，你的提示词和附件会回到输入框。选择“同时还原文件”还会撤销你自己做的修改。",
+  "9ae1490a7542889b": [
+    "Changed files (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "selected)"
+  ],
+  "6910f4e1fcfd9733": "Checking changed files…",
+  "e2fb20ffcf133b45": "Changed files",
+  "3cfc045e1f3f9e3c": "Deselect all",
   "cf29d70fe35f9529": "同时还原仓库",
   "95021203628e2378": "同时还原文件",
+  "d707a5a8b2414a6d": "Revert selected files",
   "c1c9ebabaa960f8c": "回退并保留更改",
   "a1aa5adb2216d8b8": ["来自 ", ["title"], " 的审批"],
   "a78c8455ab1af621": "无法提交审批决定。",
@@ -9409,6 +9459,26 @@
   "5a0125dd9241cdec": "加载中…",
   "292cccd1075abd6e": "提供方没有记录这次调用启动了哪些子智能体。",
   "893bb44a7b9c9094": "刷新",
+  "2b0018c4d3864b10": "Loading changed files…",
+  "adf57ccf75092cf8": "File preview is unavailable for this checkpoint.",
+  "ec0e804ed58c4f51": "No files changed since this message.",
+  "7f05a83fbf31fb22": "Modified after turn",
+  "de8d702651c4096b": "Some changed files were omitted because the diff exceeded the preview limit.",
+  "64547f21c2ecfca9": "Selected files modified after this turn will overwrite newer edits on disk.",
+  "4f20e0746939b7de": [
+    "Revert files too: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f265fce7195b8fe8": [
+    "Revert selected files: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "9c1ae7fa9c9b2d0d": "更早的步骤未显示。",
   "19074843c7d134dc": "暂无记录。",
   "fa0f26ad5ff3153c": "打开",
@@ -22373,8 +22443,22 @@
   "a0a40e4f3b7652dd": [["label"], "条目"],
   "6bfbb7478e35f0f6": "词典",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": ["（经由 ", { "i": 3, "v": "v" }, "）"] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        "（经由 ",
+        {
+          "i": 3,
+          "v": "v"
+        },
+        "）"
+      ]
+    }
   ],
   "1d39176684bf17b3": "无法插入技能说明。请选择完整且可读的本地技能文件。",
   "c626556267b04869": "听写内容未发送。请先安全保存或移除原草稿中的密钥，然后重新发送。",
@@ -22398,9 +22482,23 @@
     " 所有者的设置。"
   ],
   "a21254b9f28477f8": [["repository"], " 使用的 ", ["label"], " 账户"],
-  "ee6b90e6f14ca6b5": ["默认（", { "t": "RedactedLogin", "i": 1 }, "）"],
+  "ee6b90e6f14ca6b5": [
+    "默认（",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    "）"
+  ],
   "affaa9baf4210546": "默认",
-  "9074ac3bf0bf490a": ["此登录账户已不再登录，因此 ", { "i": 1, "v": "v" }, " 使用默认账户。"],
+  "9074ac3bf0bf490a": [
+    "此登录账户已不再登录，因此 ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " 使用默认账户。"
+  ],
   "4e1b110c75783939": "清除覆盖",
   "8c55d525001ecbb6": "仓库所有者",
   "4e15e440ba9dc3f5": "仓库",

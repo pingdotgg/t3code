@@ -662,4 +662,57 @@ it.layer(layerTest)("CheckpointStore.layer", (it) => {
       }),
     );
   });
+
+  describe("scoped checkpoint restore", () => {
+    it.effect("forwards preview, verify, and restore through CheckpointStore", () =>
+      Effect.gen(function* () {
+        const tmp = yield* makeTmpDir();
+        const checkpointStore = yield* CheckpointStore.CheckpointStore;
+        yield* initRepoWithCommit(tmp);
+        const threadId = ThreadId.make("thread-scoped-store");
+        const targetCheckpointRef = checkpointRefForThreadTurn(threadId, 0);
+        const latestCheckpointRef = checkpointRefForThreadTurn(threadId, 1);
+
+        yield* writeTextFile(NodePath.join(tmp, "file.txt"), "before\n");
+        yield* git(tmp, ["add", "file.txt"]);
+        yield* git(tmp, ["commit", "-m", "track file"]);
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: targetCheckpointRef });
+
+        yield* writeTextFile(NodePath.join(tmp, "file.txt"), "after\n");
+        yield* checkpointStore.captureCheckpoint({ cwd: tmp, checkpointRef: latestCheckpointRef });
+
+        const preview = yield* checkpointStore.previewScopedCheckpointRestore({
+          cwd: tmp,
+          targetCheckpointRef,
+          latestCheckpointRef,
+        });
+        expect(preview?.files).toEqual([
+          {
+            path: "file.txt",
+            action: "restore",
+            conflicted: false,
+            stateHash: expect.stringMatching(/^file:[0-9a-f]+$/),
+          },
+        ]);
+
+        const verify = yield* checkpointStore.verifyScopedCheckpointRestore({
+          cwd: tmp,
+          targetCheckpointRef,
+          latestCheckpointRef,
+          paths: [{ path: "file.txt", expectedStateHash: preview!.files[0]!.stateHash }],
+        });
+        expect(verify.valid).toBe(true);
+
+        const restored = yield* checkpointStore.restoreScopedCheckpoint({
+          cwd: tmp,
+          targetCheckpointRef,
+          latestCheckpointRef,
+          paths: [{ path: "file.txt", expectedStateHash: preview!.files[0]!.stateHash }],
+        });
+        expect(restored).toBe(true);
+        const fileSystem = yield* FileSystem.FileSystem;
+        expect(yield* fileSystem.readFileString(NodePath.join(tmp, "file.txt"))).toBe("before\n");
+      }),
+    );
+  });
 });

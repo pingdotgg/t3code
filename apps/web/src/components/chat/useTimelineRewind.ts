@@ -10,6 +10,7 @@ import {
   AuthOrchestrationOperateScope,
   type EnvironmentId,
   type MessageId,
+  type OrchestrationV2CheckpointScopedRestore,
   type ScopedThreadRef,
   type ThreadId,
   type RunId,
@@ -99,6 +100,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     turnCount: number,
     messageId: MessageId,
     restoreFiles?: boolean,
+    scopedRestore?: OrchestrationV2CheckpointScopedRestore,
   ) => {
     const localApi = readLocalApi();
     if (
@@ -154,6 +156,7 @@ export function useTimelineRewind(input: TimelineRewindInput) {
       threadId: activeThread.id,
       turnCount,
       restoreFiles,
+      ...(scopedRestore === undefined ? {} : { scopedRestore }),
       // Keep the live checkpoint identity when command context refetches a bounded window.
       checkpoint: findRevertCheckpoint(serverProjection, turnCount),
       draftTarget: composerDraftTarget,
@@ -180,8 +183,13 @@ export function useTimelineRewind(input: TimelineRewindInput) {
     }
   };
   const onRevertToTurnCountStable = useStableCallback(onRevertToTurnCount);
-  const onConfirmRevert = (turnCount: number, messageId: MessageId, restoreFiles: boolean) => {
-    void onRevertToTurnCount(turnCount, messageId, restoreFiles);
+  const onConfirmRevert = (
+    turnCount: number,
+    messageId: MessageId,
+    restoreFiles: boolean,
+    scopedRestore?: OrchestrationV2CheckpointScopedRestore,
+  ) => {
+    void onRevertToTurnCount(turnCount, messageId, restoreFiles, scopedRestore);
   };
   const onConfirmRevertStable = useStableCallback(onConfirmRevert);
 

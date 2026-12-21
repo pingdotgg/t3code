@@ -54,6 +54,7 @@ import {
 import * as CheckoutCloner from "./CheckoutCloner.ts";
 import * as CheckpointCaptureIndex from "./checkpointCaptureIndex.ts";
 import { indexHasFlaggedEntries } from "./gitIndexStat.ts";
+import { removeEmptyDirectory } from "./removeEmptyDirectory.ts";
 import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 
@@ -2433,6 +2434,426 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
     }, Effect.scoped),
   };
 
+  const DEFAULT_SCOPED_PREVIEW_MAX_FILES = 500;
+  const HASH_OBJECT_BATCH_MAX_FILES = 200;
+  const HASH_OBJECT_BATCH_MAX_BYTES = 16_384;
+
+  const isMissingPathError = (cause: {
+    readonly reason: { readonly _tag: string; readonly cause?: unknown };
+  }) =>
+    cause.reason._tag === "NotFound" ||
+    (cause.reason.cause as NodeJS.ErrnoException | undefined)?.code === "ENOTDIR";
+
+  const isValidScopedRelativePath = (relativePath: string) => {
+    if (
+      relativePath.length === 0 ||
+      relativePath.includes("\0") ||
+      relativePath.includes("\\") ||
+      relativePath.startsWith("/") ||
+      relativePath.endsWith("/") ||
+      /^[A-Za-z]:/.test(relativePath)
+    ) {
+      return false;
+    }
+    return relativePath
+      .split("/")
+      .every(
+        (segment) =>
+          segment.length > 0 && segment !== "." && segment !== ".." && segment !== ".git",
+      );
+  };
+
+  const latestStateHashFromRaw = (newMode: string, newOid: string, status: string): string => {
+    if (status === "D" || newMode === "000000" || /^0+$/.test(newOid)) {
+      return "absent";
+    }
+    if (newMode === "120000") {
+      return `symlink:${newOid}`;
+    }
+    if (newMode === "100644" || newMode === "100755") {
+      return `file:${newOid}`;
+    }
+    return `other:${newMode}:${newOid}`;
+  };
+
+  const chunkStringsByBytes = (
+    items: ReadonlyArray<string>,
+    maxItems: number,
+    maxBytes: number,
+  ) => {
+    const chunks: string[][] = [];
+    let chunk: string[] = [];
+    let chunkBytes = 0;
+    for (const item of items) {
+      const byteLength = Buffer.byteLength(item) + 1;
+      if (chunk.length > 0 && (chunk.length >= maxItems || chunkBytes + byteLength > maxBytes)) {
+        chunks.push(chunk);
+        chunk = [];
+        chunkBytes = 0;
+      }
+      chunk.push(item);
+      chunkBytes += byteLength;
+    }
+    if (chunk.length > 0) chunks.push(chunk);
+    return chunks;
+  };
+
+  interface ScopedDiffEntry {
+    readonly path: string;
+    readonly action: VcsDriver.VcsScopedCheckpointRestoreAction;
+    readonly latestStateHash: string;
+  }
+
+  const isPathWithinRoot = (root: string, candidate: string) => {
+    const relative = path.relative(root, candidate);
+    return (
+      relative === "" ||
+      (relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative))
+    );
+  };
+
+  // Helpers below run under the calling checkpoint operation's span.
+  const readScopedDiffEntries = Effect.fnUntraced(function* (input: {
+    readonly operation: string;
+    readonly cwd: string;
+    readonly targetCommitOid: string;
+    readonly latestCommitOid: string;
+    readonly excludePaths: ReadonlyArray<string> | undefined;
+    readonly maxFiles?: number;
+    readonly outputMode: "truncate" | "error";
+  }) {
+    const exclusions = excludedPathspecs(
+      input.excludePaths?.filter((relativePath) => relativePath.length > 0),
+    );
+    const result = yield* execute({
+      operation: input.operation,
+      cwd: input.cwd,
+      args: [
+        "-c",
+        "diff.relative=true",
+        "diff",
+        "--relative",
+        "--raw",
+        "--no-abbrev",
+        "--no-renames",
+        "--no-color",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--ignore-submodules=none",
+        "-z",
+        `${input.targetCommitOid}^{commit}`,
+        `${input.latestCommitOid}^{commit}`,
+        "--",
+        ".",
+        ...exclusions,
+      ],
+      maxOutputBytes: VcsDriver.CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
+      outputMode: input.outputMode,
+    });
+    const entries: ScopedDiffEntry[] = [];
+    const skippedUnsupportedPaths: string[] = [];
+    let truncated = result.stdoutTruncated;
+    const tokens = result.stdout.split("\0");
+    const limit = tokens.length - 1;
+    for (let index = 0; index + 1 < limit; index += 2) {
+      const meta = tokens[index]!;
+      const filePath = tokens[index + 1]!;
+      const match = /^:([0-7]{6}) ([0-7]{6}) ([0-9a-f]+) ([0-9a-f]+) ([A-Z])$/.exec(meta);
+      if (match === null || !isValidScopedRelativePath(filePath)) continue;
+      const [, oldMode = "", newMode = "", , newOid = "", status = ""] = match;
+      if (oldMode === "160000" || newMode === "160000") {
+        skippedUnsupportedPaths.push(filePath);
+        continue;
+      }
+      let action: VcsDriver.VcsScopedCheckpointRestoreAction;
+      if (status === "M" || status === "T") {
+        action = "restore";
+      } else if (status === "D") {
+        action = "recreate";
+      } else if (status === "A") {
+        action = "delete";
+      } else {
+        skippedUnsupportedPaths.push(filePath);
+        continue;
+      }
+      if (input.maxFiles !== undefined && entries.length >= input.maxFiles) {
+        truncated = true;
+        break;
+      }
+      entries.push({
+        path: filePath,
+        action,
+        latestStateHash: latestStateHashFromRaw(newMode, newOid, status),
+      });
+    }
+    return { entries, skippedUnsupportedPaths, truncated };
+  });
+
+  const checkParentChain = Effect.fnUntraced(function* (input: {
+    readonly cwd: string;
+    readonly canonicalCwd: string;
+    readonly relativePath: string;
+    readonly createMissingDirs: boolean;
+    readonly operation: string;
+  }) {
+    const segments = input.relativePath.split("/");
+    const parentSegments = segments.slice(0, -1);
+    let missingFrom = -1;
+    for (let index = 0; index < parentSegments.length; index++) {
+      const ancestor = path.join(input.cwd, ...parentSegments.slice(0, index + 1));
+      const info = yield* fileSystem.lstat(ancestor).pipe(
+        Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation: input.operation,
+              command: "lstat",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not inspect parent directory for '${input.relativePath}': ${cause.message}`,
+            }),
+        ),
+      );
+      if (info === null) {
+        missingFrom = index;
+        break;
+      }
+      if (info.type === "SymbolicLink") {
+        return "unsafe-parent" as const;
+      }
+      if (info.type !== "Directory") {
+        return input.createMissingDirs
+          ? ("non-directory-parent" as const)
+          : ("missing-parent" as const);
+      }
+      const realAncestor = yield* fileSystem.realPath(ancestor).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation: input.operation,
+              command: "realPath",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not resolve parent directory for '${input.relativePath}': ${cause.message}`,
+            }),
+        ),
+      );
+      if (
+        realAncestor === input.canonicalCwd ||
+        !isPathWithinRoot(input.canonicalCwd, realAncestor)
+      ) {
+        return "unsafe-parent" as const;
+      }
+    }
+    if (missingFrom !== -1) {
+      if (!input.createMissingDirs) {
+        return "missing-parent" as const;
+      }
+      const parentDir = path.join(input.cwd, ...parentSegments);
+      yield* fileSystem.makeDirectory(parentDir, { recursive: true }).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation: input.operation,
+              command: "mkdir",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not create parent directory for '${input.relativePath}': ${cause.message}`,
+            }),
+        ),
+      );
+      const realParent = yield* fileSystem.realPath(parentDir).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation: input.operation,
+              command: "realPath",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not resolve parent directory for '${input.relativePath}': ${cause.message}`,
+            }),
+        ),
+      );
+      if (realParent === input.canonicalCwd || !isPathWithinRoot(input.canonicalCwd, realParent)) {
+        return "unsafe-parent" as const;
+      }
+    }
+    return "ok" as const;
+  });
+
+  const inspectWorkingTreeStates = Effect.fnUntraced(function* (input: {
+    readonly operation: string;
+    readonly cwd: string;
+    readonly canonicalCwd: string;
+    readonly paths: ReadonlyArray<string>;
+  }) {
+    const results = new Map<
+      string,
+      { readonly stateHash: string; readonly hasSymlinkParent: boolean }
+    >();
+    const regularFiles: string[] = [];
+
+    const hashSymlink = (targetPath: string, relativePath: string) =>
+      fileSystem.readLink(targetPath).pipe(
+        Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation: input.operation,
+              command: "readlink",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not read symlink '${relativePath}': ${cause.message}`,
+            }),
+        ),
+        Effect.flatMap((linkTarget) =>
+          linkTarget === null
+            ? Effect.succeed({ stateHash: "absent", hasSymlinkParent: false })
+            : execute({
+                operation: input.operation,
+                cwd: input.cwd,
+                args: ["hash-object", "--stdin", "--no-filters"],
+                stdin: linkTarget,
+              }).pipe(
+                Effect.map((result) => ({
+                  stateHash: `symlink:${result.stdout.trim()}`,
+                  hasSymlinkParent: false,
+                })),
+              ),
+        ),
+      );
+
+    yield* Effect.forEach(
+      input.paths,
+      Effect.fnUntraced(function* (relativePath) {
+        if (!isValidScopedRelativePath(relativePath)) {
+          results.set(relativePath, { stateHash: "other", hasSymlinkParent: true });
+          return;
+        }
+        const parentStatus = yield* checkParentChain({
+          cwd: input.cwd,
+          canonicalCwd: input.canonicalCwd,
+          relativePath,
+          createMissingDirs: false,
+          operation: input.operation,
+        });
+        if (parentStatus === "unsafe-parent") {
+          results.set(relativePath, { stateHash: "other", hasSymlinkParent: true });
+          return;
+        }
+        if (parentStatus === "missing-parent" || parentStatus === "non-directory-parent") {
+          results.set(relativePath, { stateHash: "absent", hasSymlinkParent: false });
+          return;
+        }
+        const targetPath = path.join(input.cwd, ...relativePath.split("/"));
+        const info = yield* fileSystem.lstat(targetPath).pipe(
+          Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+          Effect.mapError(
+            (cause) =>
+              new VcsProcessExitError({
+                operation: input.operation,
+                command: "lstat",
+                cwd: input.cwd,
+                exitCode: 1,
+                detail: `Could not inspect '${relativePath}': ${cause.message}`,
+              }),
+          ),
+        );
+        if (info === null) {
+          results.set(relativePath, { stateHash: "absent", hasSymlinkParent: false });
+          return;
+        }
+        if (info.type === "Directory") {
+          results.set(relativePath, { stateHash: "directory", hasSymlinkParent: false });
+          return;
+        }
+        if (info.type === "SymbolicLink") {
+          results.set(relativePath, yield* hashSymlink(targetPath, relativePath));
+          return;
+        }
+        if (info.type === "File") {
+          regularFiles.push(relativePath);
+          return;
+        }
+        results.set(relativePath, { stateHash: "other", hasSymlinkParent: false });
+      }),
+      { concurrency: 16, discard: true },
+    );
+
+    const hashSingleFile = Effect.fnUntraced(function* (relativePath: string) {
+      const targetPath = path.join(input.cwd, ...relativePath.split("/"));
+      const info = yield* fileSystem.lstat(targetPath).pipe(
+        Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation: input.operation,
+              command: "lstat",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not inspect '${relativePath}': ${cause.message}`,
+            }),
+        ),
+      );
+      if (info === null) return { stateHash: "absent", hasSymlinkParent: false };
+      if (info.type === "Directory") return { stateHash: "directory", hasSymlinkParent: false };
+      if (info.type === "SymbolicLink") return yield* hashSymlink(targetPath, relativePath);
+      if (info.type !== "File") return { stateHash: "other", hasSymlinkParent: false };
+      const result = yield* execute({
+        operation: input.operation,
+        cwd: input.cwd,
+        args: ["-c", "core.safecrlf=false", ...longPaths, "hash-object", "--", relativePath],
+        allowNonZeroExit: true,
+      });
+      if (result.exitCode !== 0) {
+        const retryInfo = yield* fileSystem.lstat(targetPath).pipe(
+          Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+          Effect.orElseSucceed(() => null),
+        );
+        if (retryInfo === null) return { stateHash: "absent", hasSymlinkParent: false };
+        return yield* new VcsProcessExitError({
+          operation: input.operation,
+          command: "git hash-object",
+          cwd: input.cwd,
+          exitCode: result.exitCode,
+          detail: result.stderr.trim() || `git hash-object failed for '${relativePath}'.`,
+        });
+      }
+      return { stateHash: `file:${result.stdout.trim()}`, hasSymlinkParent: false };
+    });
+
+    const chunks = chunkStringsByBytes(
+      regularFiles,
+      HASH_OBJECT_BATCH_MAX_FILES,
+      HASH_OBJECT_BATCH_MAX_BYTES,
+    );
+
+    for (const batch of chunks) {
+      const batchResult = yield* execute({
+        operation: input.operation,
+        cwd: input.cwd,
+        args: ["-c", "core.safecrlf=false", ...longPaths, "hash-object", "--", ...batch],
+        allowNonZeroExit: true,
+      });
+      const oids = batchResult.exitCode === 0 ? batchResult.stdout.trimEnd().split("\n") : [];
+      if (
+        batchResult.exitCode === 0 &&
+        oids.length === batch.length &&
+        oids.every((oid) => /^[0-9a-f]{40,64}$/.test(oid))
+      ) {
+        batch.forEach((relativePath, index) => {
+          results.set(relativePath, { stateHash: `file:${oids[index]!}`, hasSymlinkParent: false });
+        });
+      } else {
+        for (const relativePath of batch) {
+          results.set(relativePath, yield* hashSingleFile(relativePath));
+        }
+      }
+    }
+
+    return results;
+  });
+
   const checkpoints: VcsDriver.VcsCheckpointOps = {
     prepareCheckpoint,
     // A kept index that turns out stale costs one more capture, rebuilt as before.
@@ -2865,6 +3286,570 @@ export const makeVcsDriverShape = Effect.fn("makeGitVcsDriverShape")(function* (
 
       return true;
     }, Effect.scoped),
+
+    previewScopedCheckpointRestore: Effect.fn(
+      "GitVcsDriver.checkpoints.previewScopedCheckpointRestore",
+    )(function* (input) {
+      const operation = "GitVcsDriver.checkpoints.previewScopedCheckpointRestore";
+      const [targetCommitOid, latestCommitOid] = yield* Effect.all(
+        [
+          resolveCheckpointCommit(input.cwd, input.targetCheckpointRef),
+          resolveCheckpointCommit(input.cwd, input.latestCheckpointRef),
+        ],
+        { concurrency: 2 },
+      );
+      if (targetCommitOid === null || latestCommitOid === null) {
+        return null;
+      }
+      const maxFiles = Math.max(0, input.maxFiles ?? DEFAULT_SCOPED_PREVIEW_MAX_FILES);
+      const diff = yield* readScopedDiffEntries({
+        operation,
+        cwd: input.cwd,
+        targetCommitOid,
+        latestCommitOid,
+        excludePaths: input.excludePaths,
+        maxFiles,
+        outputMode: "truncate",
+      });
+      if (diff.entries.length === 0) {
+        return {
+          files: [],
+          skippedUnsupportedPaths: diff.skippedUnsupportedPaths,
+          truncated: diff.truncated,
+        } satisfies VcsDriver.VcsPreviewScopedCheckpointRestoreResult;
+      }
+      const canonicalCwd = yield* fileSystem.realPath(input.cwd).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation,
+              command: "realPath",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not resolve canonical workspace path: ${cause.message}`,
+            }),
+        ),
+      );
+      const inspected = yield* inspectWorkingTreeStates({
+        operation,
+        cwd: input.cwd,
+        canonicalCwd,
+        paths: diff.entries.map((entry) => entry.path),
+      });
+      const files = diff.entries.map((entry) => {
+        const stateHash = inspected.get(entry.path)?.stateHash ?? "other";
+        return {
+          path: entry.path,
+          action: entry.action,
+          conflicted: stateHash !== entry.latestStateHash,
+          stateHash,
+        } satisfies VcsDriver.VcsScopedCheckpointRestoreFile;
+      });
+      return {
+        files,
+        skippedUnsupportedPaths: diff.skippedUnsupportedPaths,
+        truncated: diff.truncated,
+      } satisfies VcsDriver.VcsPreviewScopedCheckpointRestoreResult;
+    }),
+
+    verifyScopedCheckpointRestore: Effect.fn(
+      "GitVcsDriver.checkpoints.verifyScopedCheckpointRestore",
+    )(function* (input) {
+      const operation = "GitVcsDriver.checkpoints.verifyScopedCheckpointRestore";
+      if (input.paths.length === 0) {
+        return {
+          valid: true,
+          missingRefs: false,
+          mismatchedPaths: [],
+          disallowedPaths: [],
+        } satisfies VcsDriver.VcsVerifyScopedCheckpointRestoreResult;
+      }
+      const [targetCommitOid, latestCommitOid] = yield* Effect.all(
+        [
+          resolveCheckpointCommit(input.cwd, input.targetCheckpointRef),
+          resolveCheckpointCommit(input.cwd, input.latestCheckpointRef),
+        ],
+        { concurrency: 2 },
+      );
+      if (targetCommitOid === null || latestCommitOid === null) {
+        return {
+          valid: false,
+          missingRefs: true,
+          mismatchedPaths: [],
+          disallowedPaths: [],
+        } satisfies VcsDriver.VcsVerifyScopedCheckpointRestoreResult;
+      }
+      const diff = yield* readScopedDiffEntries({
+        operation,
+        cwd: input.cwd,
+        targetCommitOid,
+        latestCommitOid,
+        excludePaths: input.excludePaths,
+        outputMode: "error",
+      });
+      const allowedPaths = new Set(diff.entries.map((entry) => entry.path));
+      const canonicalCwd = yield* fileSystem.realPath(input.cwd).pipe(
+        Effect.mapError(
+          (cause) =>
+            new VcsProcessExitError({
+              operation,
+              command: "realPath",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Could not resolve canonical workspace path: ${cause.message}`,
+            }),
+        ),
+      );
+      const validSyntaxPaths: string[] = [];
+      const disallowedSet = new Set<string>();
+      for (const item of input.paths) {
+        if (!isValidScopedRelativePath(item.path) || !allowedPaths.has(item.path)) {
+          disallowedSet.add(item.path);
+        } else {
+          validSyntaxPaths.push(item.path);
+        }
+      }
+      const inspected =
+        validSyntaxPaths.length === 0
+          ? new Map<string, { readonly stateHash: string; readonly hasSymlinkParent: boolean }>()
+          : yield* inspectWorkingTreeStates({
+              operation,
+              cwd: input.cwd,
+              canonicalCwd,
+              paths: validSyntaxPaths,
+            });
+      const mismatchedSet = new Set<string>();
+      for (const item of input.paths) {
+        if (disallowedSet.has(item.path)) continue;
+        const current = inspected.get(item.path);
+        if (current === undefined || current.hasSymlinkParent) {
+          disallowedSet.add(item.path);
+          continue;
+        }
+        if (current.stateHash !== item.expectedStateHash) {
+          mismatchedSet.add(item.path);
+        }
+      }
+      const disallowedPaths = [...disallowedSet];
+      const mismatchedPaths = [...mismatchedSet];
+      return {
+        valid: disallowedPaths.length === 0 && mismatchedPaths.length === 0,
+        missingRefs: false,
+        mismatchedPaths,
+        disallowedPaths,
+      } satisfies VcsDriver.VcsVerifyScopedCheckpointRestoreResult;
+    }),
+
+    restoreScopedCheckpoint: Effect.fn("GitVcsDriver.checkpoints.restoreScopedCheckpoint")(
+      function* (input) {
+        const operation = "GitVcsDriver.checkpoints.restoreScopedCheckpoint";
+        if (input.paths.length === 0) {
+          return true;
+        }
+        const [targetCommitOid, latestCommitOid] = yield* Effect.all(
+          [
+            resolveCheckpointCommit(input.cwd, input.targetCheckpointRef),
+            resolveCheckpointCommit(input.cwd, input.latestCheckpointRef),
+          ],
+          { concurrency: 2 },
+        );
+        if (targetCommitOid === null || latestCommitOid === null) {
+          return false;
+        }
+        const canonicalCwd = yield* fileSystem.realPath(input.cwd).pipe(
+          Effect.mapError(
+            (cause) =>
+              new VcsProcessExitError({
+                operation,
+                command: "realPath",
+                cwd: input.cwd,
+                exitCode: 1,
+                detail: `Could not resolve canonical workspace path: ${cause.message}`,
+              }),
+          ),
+        );
+        const diff = yield* readScopedDiffEntries({
+          operation,
+          cwd: input.cwd,
+          targetCommitOid,
+          latestCommitOid,
+          excludePaths: input.excludePaths,
+          outputMode: "error",
+        });
+        const diffByPath = new Map(diff.entries.map((entry) => [entry.path, entry]));
+        for (const item of input.paths) {
+          if (!isValidScopedRelativePath(item.path) || !diffByPath.has(item.path)) {
+            return yield* new VcsProcessExitError({
+              operation,
+              command: "git restore",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Path '${item.path}' is not eligible for scoped checkpoint restore.`,
+            });
+          }
+        }
+        const inspected = yield* inspectWorkingTreeStates({
+          operation,
+          cwd: input.cwd,
+          canonicalCwd,
+          paths: [...new Set(input.paths.map((item) => item.path))],
+        });
+        for (const item of input.paths) {
+          const current = inspected.get(item.path);
+          if (current === undefined || current.hasSymlinkParent) {
+            return yield* new VcsProcessExitError({
+              operation,
+              command: "git restore",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Path '${item.path}' resolves through an unsafe symlink parent directory.`,
+            });
+          }
+          if (current.stateHash !== item.expectedStateHash) {
+            return yield* new VcsProcessExitError({
+              operation,
+              command: "git restore",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: VcsDriver.SCOPED_RESTORE_STALE_DETAIL,
+            });
+          }
+        }
+
+        const deletePaths: string[] = [];
+        const restorePaths: string[] = [];
+        const seenPaths = new Set<string>();
+        for (const item of input.paths) {
+          if (seenPaths.has(item.path)) continue;
+          seenPaths.add(item.path);
+          const entry = diffByPath.get(item.path)!;
+          if (entry.action === "delete") {
+            deletePaths.push(entry.path);
+          } else {
+            restorePaths.push(entry.path);
+          }
+        }
+        const allPaths = [...deletePaths, ...restorePaths];
+        const allStdin = allPaths.map((relativePath) => `:(literal)${relativePath}\0`).join("");
+
+        const resetSelectedIndex = execute({
+          operation,
+          cwd: input.cwd,
+          args: [...longPaths, "reset", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul"],
+          stdin: allStdin,
+        });
+
+        let mutationStarted = false;
+        const onSpawn = () => {
+          mutationStarted = true;
+        };
+        yield* Effect.addFinalizer((exit) =>
+          mutationStarted && Exit.hasInterrupts(exit)
+            ? resetSelectedIndex.pipe(Effect.ignore)
+            : Effect.void,
+        );
+
+        const config =
+          restorePaths.length > 0
+            ? yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: ["config", "--null", "--get-regexp", "^core\\.(sparsecheckout|ignorecase)$"],
+                allowNonZeroExit: true,
+              })
+            : null;
+        const configEnabled = (key: string) => {
+          const value =
+            config === null
+              ? undefined
+              : CheckpointCaptureIndex.lastConfigValue(config.stdout, key);
+          return value !== undefined && CheckpointCaptureIndex.gitBool(value);
+        };
+        const sparseCheckout = configEnabled("core.sparsecheckout");
+        const ignoreCase = configEnabled("core.ignorecase");
+
+        // Deletions run first so case-colliding delete+recreate renames succeed cleanly.
+        for (const relativePath of deletePaths) {
+          const parentStatus = yield* checkParentChain({
+            cwd: input.cwd,
+            canonicalCwd,
+            relativePath,
+            createMissingDirs: false,
+            operation,
+          });
+          if (parentStatus === "unsafe-parent") {
+            return yield* new VcsProcessExitError({
+              operation,
+              command: "git restore",
+              cwd: input.cwd,
+              exitCode: 1,
+              detail: `Path '${relativePath}' resolves through an unsafe symlink parent directory.`,
+            });
+          }
+          if (parentStatus === "missing-parent") {
+            continue;
+          }
+          const segments = relativePath.split("/");
+          const targetPath = path.join(input.cwd, ...segments);
+          const targetInfo = yield* fileSystem.lstat(targetPath).pipe(
+            Effect.map((info) => info),
+            Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+            Effect.mapError(
+              (cause) =>
+                new VcsProcessExitError({
+                  operation,
+                  command: "lstat",
+                  cwd: input.cwd,
+                  exitCode: 1,
+                  detail: `Could not inspect '${relativePath}' for deletion: ${cause.message}`,
+                }),
+            ),
+          );
+          if (targetInfo === null) {
+            continue;
+          }
+          if (targetInfo.type === "Directory") {
+            mutationStarted = true;
+            const removed = yield* removeEmptyDirectory(targetPath).pipe(
+              Effect.mapError(
+                (cause) =>
+                  new VcsProcessExitError({
+                    operation,
+                    command: "rmdir",
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: `Could not remove directory '${relativePath}': ${cause.message}`,
+                  }),
+              ),
+            );
+            if (!removed) {
+              return yield* new VcsProcessExitError({
+                operation,
+                command: "rmdir",
+                cwd: input.cwd,
+                exitCode: 1,
+                detail: `Cannot delete non-empty directory '${relativePath}' during scoped checkpoint restore.`,
+              });
+            }
+          } else {
+            mutationStarted = true;
+            yield* fileSystem.remove(targetPath).pipe(
+              Effect.catchIf(isMissingPathError, () => Effect.void),
+              Effect.mapError(
+                (cause) =>
+                  new VcsProcessExitError({
+                    operation,
+                    command: "unlink",
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: `Could not remove '${relativePath}': ${cause.message}`,
+                  }),
+              ),
+            );
+          }
+
+          for (let depth = segments.length - 1; depth >= 1; depth--) {
+            const parentDir = path.join(input.cwd, ...segments.slice(0, depth));
+            const parentInfo = yield* fileSystem.lstat(parentDir).pipe(
+              Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+              Effect.orElseSucceed(() => null),
+            );
+            if (parentInfo === null || parentInfo.type !== "Directory") break;
+            const realParent = yield* fileSystem
+              .realPath(parentDir)
+              .pipe(Effect.orElseSucceed(() => null));
+            if (
+              realParent === null ||
+              realParent === canonicalCwd ||
+              !isPathWithinRoot(canonicalCwd, realParent)
+            ) {
+              break;
+            }
+            const removedParent = yield* removeEmptyDirectory(parentDir).pipe(
+              Effect.orElseSucceed(() => false),
+            );
+            if (!removedParent) break;
+          }
+        }
+
+        if (restorePaths.length > 0) {
+          let inConeSparsePaths: ReadonlyArray<string> | null = null;
+          if (sparseCheckout) {
+            const prefixResult = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["rev-parse", "--show-prefix"],
+            });
+            const prefix = prefixResult.stdout.replace(/\n$/, "");
+            const checkStdin = restorePaths
+              .map((relativePath) => `${prefix}${relativePath}\0`)
+              .join("");
+            inConeSparsePaths = yield* execute({
+              operation,
+              cwd: input.cwd,
+              args: ["sparse-checkout", "check-rules", "-z"],
+              stdin: checkStdin,
+              maxOutputBytes: Buffer.byteLength(checkStdin),
+              outputMode: "error",
+            }).pipe(
+              Effect.map((result) =>
+                result.stdout
+                  .split("\0")
+                  .filter((entry) => entry.length > 0 && entry.startsWith(prefix))
+                  .map((entry) => entry.slice(prefix.length)),
+              ),
+              Effect.orElseSucceed((): ReadonlyArray<string> | null => null),
+            );
+          }
+
+          const pathsNeedingParents = inConeSparsePaths ?? restorePaths;
+          for (const relativePath of pathsNeedingParents) {
+            const parentStatus = yield* checkParentChain({
+              cwd: input.cwd,
+              canonicalCwd,
+              relativePath,
+              createMissingDirs: true,
+              operation,
+            });
+            if (parentStatus === "unsafe-parent") {
+              return yield* new VcsProcessExitError({
+                operation,
+                command: "git restore",
+                cwd: input.cwd,
+                exitCode: 1,
+                detail: `Path '${relativePath}' resolves through an unsafe symlink parent directory.`,
+              });
+            }
+            if (parentStatus === "non-directory-parent") {
+              return yield* new VcsProcessExitError({
+                operation,
+                command: "git restore",
+                cwd: input.cwd,
+                exitCode: 1,
+                detail: `Cannot restore '${relativePath}' because a parent path is not a directory.`,
+              });
+            }
+            const targetPath = path.join(input.cwd, ...relativePath.split("/"));
+            const targetInfo = yield* fileSystem.lstat(targetPath).pipe(
+              Effect.catchIf(isMissingPathError, () => Effect.succeed(null)),
+              Effect.mapError(
+                (cause) =>
+                  new VcsProcessExitError({
+                    operation,
+                    command: "lstat",
+                    cwd: input.cwd,
+                    exitCode: 1,
+                    detail: `Could not inspect '${relativePath}' before restore: ${cause.message}`,
+                  }),
+              ),
+            );
+            if (targetInfo?.type === "Directory") {
+              mutationStarted = true;
+              const removed = yield* removeEmptyDirectory(targetPath).pipe(
+                Effect.mapError(
+                  (cause) =>
+                    new VcsProcessExitError({
+                      operation,
+                      command: "rmdir",
+                      cwd: input.cwd,
+                      exitCode: 1,
+                      detail: `Could not replace directory '${relativePath}': ${cause.message}`,
+                    }),
+                ),
+              );
+              if (!removed) {
+                return yield* new VcsProcessExitError({
+                  operation,
+                  command: "rmdir",
+                  cwd: input.cwd,
+                  exitCode: 1,
+                  detail: `Cannot overwrite non-empty directory '${relativePath}' during scoped checkpoint restore.`,
+                });
+              }
+            }
+          }
+
+          const restoreStdin = restorePaths
+            .map((relativePath) => `:(literal)${relativePath}\0`)
+            .join("");
+          const restoreBaseArgs = [
+            ...longPaths,
+            "restore",
+            "--source",
+            targetCommitOid,
+            "--worktree",
+            "--staged",
+          ];
+          const runRestore = (args: ReadonlyArray<string>, stdin: string) =>
+            execute({
+              operation,
+              cwd: input.cwd,
+              args,
+              stdin,
+              onSpawn,
+            });
+
+          yield* runRestore(
+            [
+              ...restoreBaseArgs,
+              ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
+              "--pathspec-from-file=-",
+              "--pathspec-file-nul",
+            ],
+            restoreStdin,
+          );
+
+          if (inConeSparsePaths !== null && inConeSparsePaths.length > 0) {
+            yield* runRestore(
+              [
+                ...restoreBaseArgs,
+                "--ignore-skip-worktree-bits",
+                "--pathspec-from-file=-",
+                "--pathspec-file-nul",
+              ],
+              inConeSparsePaths.map((relativePath) => `:(literal)${relativePath}\0`).join(""),
+            );
+          }
+
+          if (ignoreCase) {
+            let hasMissingRestoredPath = false;
+            const pathspecArgs = restorePaths.map((relativePath) => `:(literal)${relativePath}`);
+            for (const batch of chunkStringsByBytes(
+              pathspecArgs,
+              HASH_OBJECT_BATCH_MAX_FILES,
+              HASH_OBJECT_BATCH_MAX_BYTES,
+            )) {
+              const missing = yield* execute({
+                operation,
+                cwd: input.cwd,
+                args: [...longPaths, "ls-files", "--deleted", "-z", "--", ...batch],
+                maxOutputBytes: 1,
+                outputMode: "truncate",
+              });
+              if (missing.stdout.length > 0) {
+                hasMissingRestoredPath = true;
+                break;
+              }
+            }
+            if (hasMissingRestoredPath) {
+              yield* runRestore(
+                [
+                  ...restoreBaseArgs,
+                  ...(sparseCheckout ? [] : ["--ignore-skip-worktree-bits"]),
+                  "--pathspec-from-file=-",
+                  "--pathspec-file-nul",
+                ],
+                restoreStdin,
+              );
+            }
+          }
+        }
+
+        yield* resetSelectedIndex;
+        return true;
+      },
+      Effect.scoped,
+    ),
 
     diffCheckpoints: Effect.fn("GitVcsDriver.checkpoints.diffCheckpoints")(function* (input) {
       const operation = "GitVcsDriver.checkpoints.diffCheckpoints";

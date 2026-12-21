@@ -4,7 +4,14 @@ import {
   type CommandId,
   isIntermediateCheckpointBaseline,
   latestProviderTurnForAttempt,
+  type OrchestrationV2Checkpoint,
+  type OrchestrationV2CheckpointScopedRestore,
+  type OrchestrationV2CheckpointRollbackBlockedReason,
   type OrchestrationV2DomainEvent,
+  type OrchestrationV2PreviewCheckpointRollbackInput,
+  type OrchestrationV2PreviewCheckpointRollbackResult,
+  type OrchestrationV2PreviewCheckpointRollbackScope,
+  type OrchestrationV2Run,
   ProviderThreadId,
   repositoryRewindCheckpoint,
   ThreadId,
@@ -29,10 +36,17 @@ import {
   withWorkspaceLease,
 } from "../workspace/workspaceLease.ts";
 import {
+  ACTIVE_WORKSPACE_WRITER_MESSAGE,
+  hasActiveWorkspaceWriter,
   isCheckpointRestoreIsolated,
   SHARED_WORKSPACE_RESTORE_MESSAGE,
 } from "./CheckpointRestoreSafety.ts";
-import { CheckpointRestoreError, CheckpointServiceV2 } from "./CheckpointService.ts";
+import { SCOPED_RESTORE_STALE_DETAIL } from "../checkpointing/CheckpointStore.ts";
+import {
+  CheckpointRestoreError,
+  CheckpointServiceV2,
+  type ScopedRestoreTarget,
+} from "./CheckpointService.ts";
 import { EventSinkV2 } from "./EventSink.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import { ProjectionStoreV2 } from "./ProjectionStore.ts";
@@ -45,6 +59,8 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 
 export const ROLLBACK_FAILED_MESSAGE =
   "The provider could not roll back this conversation. Try again; if it keeps failing, check the provider and server logs.";
+export const SCOPED_RESTORE_UNAVAILABLE_MESSAGE =
+  "The checkpoint snapshots needed for scoped file revert are unavailable. Refresh and try again, or rewind without restoring files.";
 
 export class CheckpointRollbackExecutionError extends Schema.TaggedError<CheckpointRollbackExecutionError>()(
   "CheckpointRollbackExecutionError",
@@ -55,6 +71,9 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
       "provider-turn-unavailable",
       "unexpected-failure",
       "shared-workspace",
+      "active-writer",
+      "stale-preview",
+      "scoped-restore-unavailable",
     ]),
     threadId: ThreadId,
     providerThreadId: ProviderThreadId,
@@ -72,6 +91,12 @@ export class CheckpointRollbackExecutionError extends Schema.TaggedError<Checkpo
         return `Provider turn for rollback target ${this.checkpointId} is unavailable on provider thread ${this.providerThreadId}.`;
       case "shared-workspace":
         return SHARED_WORKSPACE_RESTORE_MESSAGE;
+      case "active-writer":
+        return ACTIVE_WORKSPACE_WRITER_MESSAGE;
+      case "stale-preview":
+        return SCOPED_RESTORE_STALE_DETAIL;
+      case "scoped-restore-unavailable":
+        return SCOPED_RESTORE_UNAVAILABLE_MESSAGE;
       case "unexpected-failure":
         return ROLLBACK_FAILED_MESSAGE;
     }
@@ -84,16 +109,75 @@ const isCheckpointRestoreError = Schema.is(CheckpointRestoreError);
 const isRuntimePolicyAboveCeilingError = Schema.is(RuntimePolicyAboveCeilingError);
 
 /**
- * The message clients see when a rollback fails. Only a held Git index lock
- * gets its own explanation; other reasons carry internal ids or raw Git
- * output, so they fall back to the generic message.
+ * The message clients see when a rollback fails. Only known user-actionable
+ * failures get their own explanation; other reasons carry internal ids or raw
+ * Git output, so they fall back to the generic message.
  */
 export function rollbackFailureClientMessage(error: CheckpointRollbackExecutionError): string {
+  switch (error.reason) {
+    case "active-writer":
+      return ACTIVE_WORKSPACE_WRITER_MESSAGE;
+    case "stale-preview":
+      return SCOPED_RESTORE_STALE_DETAIL;
+    case "scoped-restore-unavailable":
+      return SCOPED_RESTORE_UNAVAILABLE_MESSAGE;
+    default:
+      break;
+  }
   if (isRuntimePolicyAboveCeilingError(error.cause)) return error.cause.message;
   const restoreCause = isCheckpointRestoreError(error.cause) ? error.cause.cause : undefined;
-  return isVcsProcessExitError(restoreCause) && restoreCause.detail === GIT_INDEX_LOCKED_DETAIL
-    ? GIT_INDEX_LOCKED_DETAIL
-    : ROLLBACK_FAILED_MESSAGE;
+  if (isVcsProcessExitError(restoreCause)) {
+    if (restoreCause.detail === GIT_INDEX_LOCKED_DETAIL) return GIT_INDEX_LOCKED_DETAIL;
+    if (restoreCause.detail === SCOPED_RESTORE_STALE_DETAIL) return SCOPED_RESTORE_STALE_DETAIL;
+  }
+  return ROLLBACK_FAILED_MESSAGE;
+}
+
+type ScopedLatestCheckpoint = Pick<
+  OrchestrationV2Checkpoint,
+  "scopeId" | "ordinalWithinScope" | "status" | "ref"
+>;
+
+function resolveLatestCheckpointForScope<T extends ScopedLatestCheckpoint>(input: {
+  readonly checkpoints: ReadonlyArray<T>;
+  readonly scopeId: CheckpointScopeId;
+  readonly targetOrdinal: number;
+  readonly runs: ReadonlyArray<Pick<OrchestrationV2Run, "ordinal" | "status">>;
+  readonly isRoot: boolean;
+}):
+  | { readonly kind: "none" }
+  | { readonly kind: "unavailable" }
+  | { readonly kind: "ready"; readonly checkpoint: T } {
+  let latest: T | undefined;
+  for (const candidate of input.checkpoints) {
+    if (
+      candidate.scopeId !== input.scopeId ||
+      candidate.ordinalWithinScope <= input.targetOrdinal ||
+      candidate.status === "stale"
+    ) {
+      continue;
+    }
+    if (latest === undefined || candidate.ordinalWithinScope > latest.ordinalWithinScope) {
+      latest = candidate;
+    }
+  }
+  let maxDiscardedRunOrdinal: number | undefined;
+  if (input.isRoot) {
+    for (const run of input.runs) {
+      if (run.ordinal <= input.targetOrdinal || run.status === "rolled_back") continue;
+      if (maxDiscardedRunOrdinal === undefined || run.ordinal > maxDiscardedRunOrdinal) {
+        maxDiscardedRunOrdinal = run.ordinal;
+      }
+    }
+  }
+  if (latest === undefined) {
+    return maxDiscardedRunOrdinal === undefined ? { kind: "none" } : { kind: "unavailable" };
+  }
+  if (latest.status !== "ready") return { kind: "unavailable" };
+  if (maxDiscardedRunOrdinal !== undefined && latest.ordinalWithinScope < maxDiscardedRunOrdinal) {
+    return { kind: "unavailable" };
+  }
+  return { kind: "ready", checkpoint: latest };
 }
 
 export interface CheckpointRollbackServiceV2Shape {
@@ -103,9 +187,13 @@ export interface CheckpointRollbackServiceV2Shape {
     readonly checkpointId: CheckpointId;
     readonly scopeId: CheckpointScopeId;
     readonly restoreFiles?: boolean;
+    readonly scopedRestore?: OrchestrationV2CheckpointScopedRestore;
     /** The rewind command: names the request when repositories are reported as left unrestored. */
     readonly requestId?: CommandId;
   }) => Effect.Effect<void, CheckpointRollbackExecutionError>;
+  readonly previewScopedRollback: (
+    input: OrchestrationV2PreviewCheckpointRollbackInput,
+  ) => Effect.Effect<OrchestrationV2PreviewCheckpointRollbackResult>;
 }
 
 export class CheckpointRollbackServiceV2 extends Context.Service<
@@ -175,6 +263,7 @@ export const layer: Layer.Layer<
       readonly checkpointId: CheckpointId;
       readonly scopeId: CheckpointScopeId;
       readonly restoreFiles?: boolean;
+      readonly scopedRestore?: OrchestrationV2CheckpointScopedRestore;
       readonly requestId?: CommandId;
     }) {
       // A leftover folder set aside for a new checkout, kept until the session opens: the
@@ -207,6 +296,8 @@ export const layer: Layer.Layer<
       }
       const { providerThread, checkpoint, scope, targetAttempt, runsToRollback, staleCheckpoints } =
         context;
+      const scopedRestore = input.scopedRestore;
+      const hasScopedRestore = scopedRestore !== undefined;
       const restoreFiles = input.restoreFiles !== false;
       const { worktreePath, branch } = context.thread;
       const taskFolder = worktreePath === null ? null : yield* taskFolders.find(worktreePath);
@@ -219,6 +310,15 @@ export const layer: Layer.Layer<
           providerThreadId: input.providerThreadId,
           checkpointId: input.checkpointId,
         });
+      const scopedUnavailable = (cause?: unknown) =>
+        new CheckpointRollbackExecutionError({
+          reason: "scoped-restore-unavailable",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+          ...(cause === undefined ? {} : { cause }),
+        });
+      if (hasScopedRestore && !restoreFiles) return yield* invalidTarget();
       if (
         providerThread === undefined ||
         providerThread.providerSessionId === null ||
@@ -230,10 +330,13 @@ export const layer: Layer.Layer<
         // Missing or failed snapshots support conversation rewind; missing ones also restoring a
         // task folder's repositories.
         (checkpoint.status !== "ready" &&
-          !(checkpoint.status === "error" && !restoreFiles) &&
-          !(checkpoint.status === "missing" && (!restoreFiles || linkedProjectFolder)))
+          !(checkpoint.status === "error" && !restoreFiles && !hasScopedRestore) &&
+          !(
+            checkpoint.status === "missing" &&
+            ((!restoreFiles && !hasScopedRestore) || linkedProjectFolder)
+          ))
       ) {
-        return yield* invalidTarget();
+        return yield* hasScopedRestore ? scopedUnavailable() : invalidTarget();
       }
       if (
         providerThread.id !== context.thread.activeProviderThreadId ||
@@ -300,12 +403,33 @@ export const layer: Layer.Layer<
         projects,
         path,
       });
+      const activeWriter = hasActiveWorkspaceWriter(context.thread, scope, taskFolder, {
+        fileSystem,
+        projections,
+        projects,
+        path,
+      });
       const sharedWorkspace = () =>
         new CheckpointRollbackExecutionError({
           reason: "shared-workspace",
           threadId: input.threadId,
           providerThreadId: input.providerThreadId,
           checkpointId: input.checkpointId,
+        });
+      const activeWriterError = () =>
+        new CheckpointRollbackExecutionError({
+          reason: "active-writer",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+        });
+      const stalePreviewError = (cause?: unknown) =>
+        new CheckpointRollbackExecutionError({
+          reason: "stale-preview",
+          threadId: input.threadId,
+          providerThreadId: input.providerThreadId,
+          checkpointId: input.checkpointId,
+          ...(cause === undefined ? {} : { cause }),
         });
 
       const expectedDriver = providerThread.nativeThreadRef?.driver ?? providerThread.driver;
@@ -317,7 +441,9 @@ export const layer: Layer.Layer<
         expectedDriver,
       });
 
-      if (taskFolder !== null && branch != null) {
+      if (hasScopedRestore) {
+        if (yield* activeWriter) return yield* activeWriterError();
+      } else if (taskFolder !== null && branch != null) {
         yield* ensureProviderCanOpen;
         // Cleanup can remove any of the folder's checkouts; the linked project folder has none.
         yield* taskFolders.restore({
@@ -379,7 +505,11 @@ export const layer: Layer.Layer<
         }
       }
 
-      if (restoreFiles && !(yield* isolated)) return yield* sharedWorkspace();
+      if (hasScopedRestore) {
+        if (yield* activeWriter) return yield* activeWriterError();
+      } else if (restoreFiles && !(yield* isolated)) {
+        return yield* sharedWorkspace();
+      }
 
       // Before the provider conversation changes: a rewind with nothing to restore is refused.
       const readable =
@@ -392,19 +522,23 @@ export const layer: Layer.Layer<
           : [];
       // Unknown repositories are not "none": the rewind would leave their changes unmentioned.
       if (readable === null) {
-        return yield* new CheckpointRollbackExecutionError({
-          reason: "unexpected-failure",
-          threadId: input.threadId,
-          providerThreadId: input.providerThreadId,
-          checkpointId: input.checkpointId,
-          cause: new Error("The thread's repositories could not be read."),
-        });
+        return yield* hasScopedRestore
+          ? scopedUnavailable(new Error("The thread's repositories could not be read."))
+          : new CheckpointRollbackExecutionError({
+              reason: "unexpected-failure",
+              threadId: input.threadId,
+              providerThreadId: input.providerThreadId,
+              checkpointId: input.checkpointId,
+              cause: new Error("The thread's repositories could not be read."),
+            });
       }
       const repositories = readable;
-      const recorded =
-        repositories.length === 0
-          ? []
-          : (yield* projections.getCheckpointContext(input.threadId)).checkpoints;
+      const checkpointContext =
+        repositories.length === 0 && !hasScopedRestore
+          ? null
+          : yield* projections.getCheckpointContext(input.threadId);
+      const recorded = checkpointContext?.checkpoints ?? [];
+      const allRuns = checkpointContext?.runs ?? [];
       const repositoryTargets = repositories.flatMap((repository) => {
         const target = repositoryRewindCheckpoint(
           recorded.filter((candidate) => candidate.scopeId === repository.id),
@@ -424,7 +558,7 @@ export const layer: Layer.Layer<
               (candidate.status === "ready" || candidate.runId !== null),
           ),
       );
-      if (unrestorable.length > 0) {
+      if (unrestorable.length > 0 && !hasScopedRestore) {
         yield* Effect.logWarning("Edit from here cannot restore repositories without a snapshot", {
           threadId: input.threadId,
           repositories: unrestorable.map((repository) => repository.cwd),
@@ -434,7 +568,65 @@ export const layer: Layer.Layer<
         ...(checkpoint.status === "ready" ? [{ scope, checkpoint }] : []),
         ...repositoryTargets,
       ];
-      if (restoreFiles && restoreTargets.length === 0) return yield* invalidTarget();
+      if (!hasScopedRestore && restoreFiles && restoreTargets.length === 0) {
+        return yield* invalidTarget();
+      }
+
+      const scopedTargets: Array<
+        ScopedRestoreTarget & {
+          readonly paths: OrchestrationV2CheckpointScopedRestore["scopes"][number]["paths"];
+        }
+      > = [];
+      if (scopedRestore !== undefined) {
+        const candidates = new Map(
+          [
+            ...(checkpoint.status === "ready"
+              ? [{ scope, targetCheckpoint: checkpoint, isRoot: true }]
+              : []),
+            ...repositoryTargets.map((entry) => ({
+              scope: entry.scope,
+              targetCheckpoint: entry.checkpoint,
+              isRoot: false,
+            })),
+          ].map((entry) => [entry.scope.id, entry] as const),
+        );
+        for (const requestedScope of scopedRestore.scopes) {
+          const candidate = candidates.get(requestedScope.scopeId);
+          if (candidate === undefined) {
+            return yield* scopedUnavailable(
+              new Error(`Scope ${requestedScope.scopeId} is unavailable for scoped revert.`),
+            );
+          }
+          const latest = resolveLatestCheckpointForScope({
+            checkpoints: recorded,
+            scopeId: candidate.scope.id,
+            targetOrdinal: candidate.isRoot
+              ? candidate.targetCheckpoint.ordinalWithinScope
+              : targetOrdinal,
+            runs: allRuns,
+            isRoot: candidate.isRoot,
+          });
+          if (latest.kind !== "ready") {
+            return yield* scopedUnavailable(
+              new Error(`Latest checkpoint for scope ${candidate.scope.id} is unavailable.`),
+            );
+          }
+          scopedTargets.push({
+            scope: candidate.scope,
+            targetCheckpoint: candidate.targetCheckpoint,
+            latestCheckpoint: latest.checkpoint,
+            paths: requestedScope.paths,
+          });
+        }
+        const verified = yield* checkpoints.verifyScopedRestore({
+          targets: scopedTargets,
+          scopes: [scope, ...repositories],
+        });
+        if (!verified.valid) {
+          if (verified.missingRefs) return yield* scopedUnavailable();
+          return yield* stalePreviewError();
+        }
+      }
 
       const modelSelection = context.thread.modelSelection;
       const resolvedRuntimePolicy = yield* runtimePolicy.resolve({
@@ -495,7 +687,18 @@ export const layer: Layer.Layer<
               target: rollbackTarget,
               providerThreadTurns,
             });
-      if (restoreFiles) {
+      if (hasScopedRestore) {
+        yield* checkpoints
+          .restoreScoped({ targets: scopedTargets, scopes: [scope, ...repositories] })
+          .pipe(
+            Effect.mapError((cause) => {
+              const inner = isCheckpointRestoreError(cause) ? cause.cause : undefined;
+              return isVcsProcessExitError(inner) && inner.detail === SCOPED_RESTORE_STALE_DETAIL
+                ? stalePreviewError(cause)
+                : cause;
+            }),
+          );
+      } else if (restoreFiles) {
         yield* checkpoints.restore({ targets: restoreTargets, scopes: [scope, ...repositories] });
       }
       const rootNodesById = new Map(context.rootNodes.map((node) => [node.id, node]));
@@ -660,13 +863,206 @@ export const layer: Layer.Layer<
       });
     }, Effect.scoped);
 
+    const previewScopedRollback: CheckpointRollbackServiceV2Shape["previewScopedRollback"] =
+      Effect.fn("orchestrationV2.checkpointRollback.previewScopedRollback")(function* (input) {
+        const unavailable = (
+          blockedReason: OrchestrationV2CheckpointRollbackBlockedReason,
+        ): OrchestrationV2PreviewCheckpointRollbackResult => ({
+          available: false,
+          blockedReason,
+          scopes: [],
+        });
+        const checkpointContext = yield* projections
+          .getThreadRecords(input.threadId, ["runs", "checkpoints", "checkpointScopes"])
+          .pipe(Effect.orElseSucceed(() => null));
+        if (checkpointContext === null) return unavailable("missing-target-checkpoint");
+        const thread = yield* projections
+          .getThread(input.threadId)
+          .pipe(Effect.orElseSucceed(() => null));
+        if (thread === null || thread.deletedAt !== null) {
+          return unavailable("missing-target-checkpoint");
+        }
+        const scope = checkpointContext.checkpointScopes.find(
+          (candidate) => candidate.id === input.scopeId,
+        );
+        const checkpoint = checkpointContext.checkpoints.find(
+          (candidate) => candidate.id === input.checkpointId,
+        );
+        if (
+          scope === undefined ||
+          checkpoint === undefined ||
+          typeof scope.repositoryPath === "string" ||
+          checkpoint.scopeId !== scope.id
+        ) {
+          return unavailable("missing-target-checkpoint");
+        }
+        if (isIntermediateCheckpointBaseline(checkpoint)) {
+          return unavailable("conversation-only");
+        }
+        const worktreePath = thread.worktreePath;
+        const taskFolder =
+          worktreePath === null
+            ? null
+            : yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
+        const linkedProjectFolder = taskFolder !== null && !taskFolder.projectIsWorktree;
+        if (
+          checkpoint.status !== "ready" &&
+          !(checkpoint.status === "missing" && linkedProjectFolder)
+        ) {
+          return unavailable("missing-target-checkpoint");
+        }
+        const activeWriter = yield* hasActiveWorkspaceWriter(thread, scope, taskFolder, {
+          fileSystem,
+          projections,
+          projects,
+          path,
+        }).pipe(Effect.orElseSucceed(() => true));
+        if (activeWriter) return unavailable("active-writer");
+        const readable =
+          taskFolder !== null
+            ? yield* checkpoints.repositoryScopesIfReadable({
+                rootScope: scope,
+                projectId: thread.projectId,
+                worktreePath,
+              })
+            : [];
+        if (readable === null) return unavailable("unreadable-repositories");
+        const repositories = readable;
+        const targetOrdinal = checkpoint.appRunOrdinal ?? checkpoint.ordinalWithinScope;
+        const repositoryTargets = repositories.flatMap((repository) => {
+          const target = repositoryRewindCheckpoint(
+            checkpointContext.checkpoints.filter(
+              (candidate) => candidate.scopeId === repository.id,
+            ),
+            targetOrdinal,
+          );
+          return target === null ? [] : [{ scope: repository, checkpoint: target }];
+        });
+        const candidates = [
+          ...(checkpoint.status === "ready"
+            ? [{ scope, targetCheckpoint: checkpoint, isRoot: true }]
+            : []),
+          ...repositoryTargets.map((entry) => ({
+            scope: entry.scope,
+            targetCheckpoint: entry.checkpoint,
+            isRoot: false,
+          })),
+        ];
+        if (candidates.length === 0) return unavailable("missing-target-checkpoint");
+        const allScopes = [scope, ...repositories];
+        const scopesOut: Array<OrchestrationV2PreviewCheckpointRollbackScope> = [];
+        let topBlocked: OrchestrationV2CheckpointRollbackBlockedReason | undefined;
+        for (const candidate of candidates) {
+          const rel = candidate.isRoot
+            ? undefined
+            : path.relative(scope.cwd, candidate.scope.cwd).split(path.sep).join("/");
+          const baseScope = {
+            scopeId: candidate.scope.id,
+            name: candidate.scope.label ?? path.basename(candidate.scope.cwd),
+            cwd: candidate.scope.cwd,
+            ...(rel !== undefined && rel !== "" ? { relativePath: rel } : {}),
+          };
+          const latest = resolveLatestCheckpointForScope({
+            checkpoints: checkpointContext.checkpoints,
+            scopeId: candidate.scope.id,
+            targetOrdinal: candidate.isRoot
+              ? candidate.targetCheckpoint.ordinalWithinScope
+              : targetOrdinal,
+            runs: checkpointContext.runs,
+            isRoot: candidate.isRoot,
+          });
+          if (latest.kind === "none") {
+            scopesOut.push({ ...baseScope, files: [] });
+            continue;
+          }
+          if (latest.kind === "unavailable") {
+            if (candidate.isRoot && topBlocked === undefined) {
+              topBlocked = "missing-latest-checkpoint";
+            }
+            scopesOut.push({
+              ...baseScope,
+              files: [],
+              blockedReason: "missing-latest-checkpoint",
+            });
+            continue;
+          }
+          const preview = yield* checkpoints
+            .previewScopedRestore({
+              scope: candidate.scope,
+              targetCheckpoint: candidate.targetCheckpoint,
+              latestCheckpoint: latest.checkpoint,
+              scopes: allScopes,
+            })
+            .pipe(Effect.orElseSucceed(() => ({ status: "missing-latest" as const })));
+          if (preview.status === "unsupported") {
+            if (topBlocked === undefined) topBlocked = "unsupported-vcs";
+            scopesOut.push({ ...baseScope, files: [], blockedReason: "unsupported-vcs" });
+            continue;
+          }
+          if (preview.status === "missing-target") {
+            if (candidate.isRoot && topBlocked === undefined) {
+              topBlocked = "missing-target-checkpoint";
+            }
+            scopesOut.push({
+              ...baseScope,
+              files: [],
+              blockedReason: "missing-target-checkpoint",
+            });
+            continue;
+          }
+          if (preview.status === "missing-latest") {
+            if (candidate.isRoot && topBlocked === undefined) {
+              topBlocked = "missing-latest-checkpoint";
+            }
+            scopesOut.push({
+              ...baseScope,
+              files: [],
+              blockedReason: "missing-latest-checkpoint",
+            });
+            continue;
+          }
+          scopesOut.push({
+            ...baseScope,
+            files: preview.result.files,
+            ...(preview.result.truncated ? { truncated: true } : {}),
+            ...(preview.result.skippedUnsupportedPaths.length > 0
+              ? { skippedUnsupportedPaths: preview.result.skippedUnsupportedPaths }
+              : {}),
+          });
+        }
+        if (
+          topBlocked === undefined &&
+          linkedProjectFolder &&
+          scopesOut.length > 0 &&
+          scopesOut.every((entry) => entry.blockedReason !== undefined)
+        ) {
+          topBlocked = scopesOut[0]?.blockedReason;
+        }
+        if (topBlocked !== undefined) {
+          return { available: false, blockedReason: topBlocked, scopes: scopesOut };
+        }
+        return { available: true, scopes: scopesOut };
+      });
+
     return CheckpointRollbackServiceV2.of({
+      previewScopedRollback,
       // The inner execute owns the rollback span; this wrapper selects the workspace lease.
       execute: Effect.fnUntraced(
         function* (input) {
           // Storage cleanup removes worktrees under the same lease.
           const thread = yield* projections.getThread(input.threadId);
-          if (thread.worktreePath === null) return yield* execute(input);
+          if (thread.worktreePath === null) {
+            if (input.scopedRestore === undefined) return yield* execute(input);
+            const context = yield* projections.getCheckpointRollbackContext(input.threadId, input);
+            if (context.scope === undefined) return yield* execute(input);
+            const localPath = path.resolve(context.scope.cwd);
+            return yield* withCheckpointRestoreReservation(
+              fileSystem,
+              path,
+              localPath,
+              withWorkspaceLease(localPath, execute(input)),
+            );
+          }
           const worktreePath = path.resolve(thread.worktreePath);
           const rollback = withWorkspaceLease(worktreePath, execute(input));
           // Shared-workspace restores are rejected and conversation-only rewinds

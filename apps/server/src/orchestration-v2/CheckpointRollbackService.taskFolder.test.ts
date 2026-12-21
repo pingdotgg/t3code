@@ -16,6 +16,7 @@ import {
   RunId,
   ThreadId,
 } from "@t3tools/contracts";
+import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -66,6 +67,7 @@ interface Options {
 /** What the test supplies before the layer is built; the last commit's events land in `committed`. */
 interface State extends TaskFoldersTestState {
   readonly committed: Array<OrchestrationV2DomainEvent>;
+  readonly rollbackCalls?: Array<ProviderAdapter.ProviderAdapterRollbackThreadInput>;
 }
 
 const layerFor = (state: State) => {
@@ -97,7 +99,14 @@ const layerFor = (state: State) => {
   const layerRuntime = ProviderReplayHarness.layerWithRegistry(
     { name: "checkpoint-rollback-task-folder" },
     ProviderAdapterRegistry.layerFromAdapters([
-      makeRollbackAdapter({ instanceId: providerInstanceId, driver }),
+      makeRollbackAdapter({
+        instanceId: providerInstanceId,
+        driver,
+        onRollbackThread: (input) =>
+          Effect.sync(() => {
+            state.rollbackCalls?.push(input);
+          }),
+      }),
     ]),
     {
       databaseLayer: layerDatabase,
@@ -415,6 +424,34 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
       ...(requestId === undefined ? {} : { requestId }),
     });
   });
+  const checkpointIdFor = (ordinal: number) =>
+    ids.allocate
+      .checkpoint({ checkpointScopeId: rootScope.id, name: String(ordinal) })
+      .pipe(Effect.orDie);
+  const preview = Effect.fnUntraced(function* (ordinal: number) {
+    const checkpointId = yield* checkpointIdFor(ordinal);
+    return yield* rollbacks.previewScopedRollback({
+      threadId,
+      scopeId: rootScope.id,
+      checkpointId,
+    });
+  });
+  const rewindScoped = Effect.fnUntraced(function* (
+    ordinal: number,
+    scopedRestore: Parameters<typeof rollbacks.execute>[0]["scopedRestore"],
+    requestId?: CommandId,
+  ) {
+    const checkpointId = yield* checkpointIdFor(ordinal);
+    yield* rollbacks.execute({
+      threadId,
+      providerThreadId,
+      checkpointId,
+      scopeId: rootScope.id,
+      restoreFiles: true,
+      ...(scopedRestore === undefined ? {} : { scopedRestore }),
+      ...(requestId === undefined ? {} : { requestId }),
+    });
+  });
   /** Run statuses by ordinal, and each folder's checkpoint statuses by ordinal. */
   const recorded = Effect.gen(function* () {
     const { runs, checkpoints: all } = yield* records;
@@ -439,6 +476,9 @@ const taskFolderThread = Effect.fn(function* (state: State, options: Options) {
     taskFolder,
     turn,
     rewind,
+    checkpointIdFor,
+    preview,
+    rewindScoped,
     recorded,
     records,
     apply,
@@ -449,11 +489,18 @@ const withThread = <A, E>(
   options: Options,
   test: (
     thread: Effect.Success<ReturnType<typeof taskFolderThread>>,
+    state: State,
   ) => Effect.Effect<A, E, Layer.Success<ReturnType<typeof layerFor>>>,
 ) => {
-  const state: State = { workspaceRoot: "/unset", trackedFolders: [], thread: null, committed: [] };
+  const state: State = {
+    workspaceRoot: "/unset",
+    trackedFolders: [],
+    thread: null,
+    committed: [],
+    rollbackCalls: [],
+  };
   return taskFolderThread(state, options).pipe(
-    Effect.flatMap(test),
+    Effect.flatMap((thread) => test(thread, state)),
     Effect.provide(layerFor(state)),
     Effect.scoped,
   );
@@ -733,4 +780,202 @@ it.live("a rewind marks a linked project folder's discarded root checkpoints sta
       });
     }),
   ),
+);
+
+it.live("previews scoped rollback grouped by repository and flags missing latest checkpoints", () =>
+  withThread({ projectIsRepository: true }, (thread) =>
+    Effect.gen(function* () {
+      const { path, folders, write } = thread;
+      yield* thread.turn(
+        1,
+        Effect.all([
+          write(path.join(folders.shop, "root.txt"), "1"),
+          write(path.join(folders.api, "api.txt"), "1"),
+          write(path.join(folders.web, "web.txt"), "1"),
+        ]),
+      );
+      yield* thread.turn(
+        2,
+        Effect.all([
+          write(path.join(folders.shop, "root.txt"), "2"),
+          write(path.join(folders.api, "api.txt"), "2"),
+          write(path.join(folders.web, "web.txt"), "2"),
+        ]),
+      );
+
+      const preview = yield* thread.preview(1);
+      assert.isTrue(preview.available, JSON.stringify(preview));
+      assert.sameDeepMembers(
+        preview.scopes.map((scope) => ({
+          relativePath: scope.relativePath,
+          files: scope.files.map((file) => ({
+            path: file.path,
+            action: file.action,
+            conflicted: file.conflicted,
+          })),
+        })),
+        [
+          {
+            relativePath: undefined,
+            files: [{ path: "root.txt", action: "restore", conflicted: false }],
+          },
+          {
+            relativePath: "api",
+            files: [{ path: "api.txt", action: "restore", conflicted: false }],
+          },
+          {
+            relativePath: "../web",
+            files: [{ path: "web.txt", action: "restore", conflicted: false }],
+          },
+        ],
+      );
+
+      // Corrupting the latest root checkpoint blocks scoped preview instead of guessing paths.
+      const { checkpoints, checkpointScopes } = yield* thread.records;
+      const rootScope = checkpointScopes.find((scope) => scope.repositoryPath === undefined)!;
+      const latestRoot = checkpoints.find(
+        (checkpoint) => checkpoint.scopeId === rootScope.id && checkpoint.ordinalWithinScope === 2,
+      )!;
+      yield* thread.apply({
+        type: "checkpoint.captured",
+        nodeId: latestRoot.nodeId,
+        payload: { ...latestRoot, status: "error" },
+      });
+
+      const blocked = yield* thread.preview(1);
+      assert.isFalse(blocked.available);
+      assert.equal(blocked.blockedReason, "missing-latest-checkpoint");
+    }),
+  ),
+);
+
+it.live(
+  "rejects stale preview and active writer before provider rollback and keeps unrelated files on scoped revert",
+  () =>
+    withThread({ projectIsRepository: true }, (thread, state) =>
+      Effect.gen(function* () {
+        const { path, folders, write, read } = thread;
+        const now = yield* DateTime.now;
+        yield* thread.turn(1, write(path.join(folders.shop, "a.txt"), "1"));
+        yield* thread.turn(2, write(path.join(folders.shop, "a.txt"), "2"));
+        yield* write(path.join(folders.shop, "scratch.txt"), "keep me");
+
+        const preview = yield* thread.preview(1);
+        assert.isTrue(preview.available, JSON.stringify(preview));
+        const rootScope = preview.scopes[0]!;
+        const fileA = rootScope.files.find((file) => file.path === "a.txt")!;
+        const scopedRestore = {
+          scopes: [
+            {
+              scopeId: rootScope.scopeId,
+              paths: [{ path: fileA.path, expectedStateHash: fileA.stateHash }],
+            },
+          ],
+        } as const;
+
+        // 1. Edit after preview -> stale-preview before provider rollback.
+        yield* write(path.join(folders.shop, "a.txt"), "edited-after-preview");
+        const staleError = yield* thread.rewindScoped(1, scopedRestore).pipe(Effect.flip);
+        assert.equal(staleError.reason, "stale-preview");
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(staleError),
+          CheckpointStore.SCOPED_RESTORE_STALE_DETAIL,
+        );
+        assert.lengthOf(state.rollbackCalls ?? [], 0);
+        assert.equal(yield* read(path.join(folders.shop, "a.txt")), "edited-after-preview");
+
+        // 2. Refresh preview, start an active sibling thread in the same folder -> active-writer before provider rollback.
+        const refreshed = yield* thread.preview(1);
+        assert.isTrue(refreshed.available);
+        const refreshedFileA = refreshed.scopes[0]!.files.find((file) => file.path === "a.txt")!;
+        const refreshedRestore = {
+          scopes: [
+            {
+              scopeId: refreshed.scopes[0]!.scopeId,
+              paths: [{ path: refreshedFileA.path, expectedStateHash: refreshedFileA.stateHash }],
+            },
+          ],
+        } as const;
+        const store = yield* ProjectionStore.ProjectionStoreV2;
+        const siblingId = ThreadId.make("thread:active-sibling");
+        const siblingRunId = RunId.make("run:active-sibling");
+        const siblingNodeId = NodeId.make("node:active-sibling");
+        yield* store
+          .apply({
+            id: EventId.make("event:sibling:thread"),
+            type: "thread.created",
+            threadId: siblingId,
+            occurredAt: now,
+            payload: makeThread(siblingId, now, {
+              projectId,
+              title: "Sibling",
+              providerInstanceId,
+              modelSelection,
+              worktreePath: folders.shop,
+            }),
+          })
+          .pipe(Effect.orDie);
+        yield* store
+          .apply({
+            id: EventId.make("event:sibling:run"),
+            type: "run.created",
+            threadId: siblingId,
+            occurredAt: now,
+            payload: makeRun(siblingId, siblingRunId, now, {
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              userMessageId: MessageId.make("message:sibling:1"),
+              rootNodeId: siblingNodeId,
+              status: "running",
+            }),
+          })
+          .pipe(Effect.orDie);
+
+        const activeError = yield* thread.rewindScoped(1, refreshedRestore).pipe(Effect.flip);
+        assert.equal(activeError.reason, "active-writer");
+        assert.include(
+          CheckpointRollbackService.rollbackFailureClientMessage(activeError),
+          "running",
+        );
+        assert.lengthOf(state.rollbackCalls ?? [], 0);
+        assert.equal(yield* read(path.join(folders.shop, "a.txt")), "edited-after-preview");
+
+        // 3. Once the sibling finishes, scoped revert succeeds and preserves unrelated untracked files.
+        yield* store
+          .apply({
+            id: EventId.make("event:sibling:done"),
+            type: "run.updated",
+            threadId: siblingId,
+            occurredAt: now,
+            payload: makeRun(siblingId, siblingRunId, now, {
+              ordinal: 1,
+              providerInstanceId,
+              modelSelection,
+              userMessageId: MessageId.make("message:sibling:1"),
+              rootNodeId: siblingNodeId,
+              status: "completed",
+            }),
+          })
+          .pipe(Effect.orDie);
+
+        yield* thread.rewindScoped(1, refreshedRestore);
+        assert.lengthOf(state.rollbackCalls ?? [], 1);
+        assert.equal(yield* read(path.join(folders.shop, "a.txt")), "1");
+        assert.equal(yield* read(path.join(folders.shop, "scratch.txt")), "keep me");
+
+        // Actionable message for scoped-restore-unavailable too.
+        assert.equal(
+          CheckpointRollbackService.rollbackFailureClientMessage(
+            new CheckpointRollbackService.CheckpointRollbackExecutionError({
+              reason: "scoped-restore-unavailable",
+              threadId,
+              providerThreadId,
+              checkpointId: yield* thread.checkpointIdFor(1),
+            }),
+          ),
+          CheckpointRollbackService.SCOPED_RESTORE_UNAVAILABLE_MESSAGE,
+        );
+      }),
+    ),
 );

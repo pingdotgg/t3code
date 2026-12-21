@@ -25,11 +25,13 @@ import {
   VcsProcessTimeoutError,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
 import { gitCommandDuration, gitCommandsTotal } from "../observability/Metrics.ts";
 import * as ProcessLauncher from "../process/ProcessLauncher.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as VcsDriver from "./VcsDriver.ts";
 import * as VcsProcess from "./VcsProcess.ts";
 import { runVcsDriverContractSuite } from "./testing/VcsDriverContractHarness.ts";
 
@@ -2497,4 +2499,486 @@ it.effect("GitVcsDriver meters each git command once under its operation", () =>
     Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
     Effect.provideService(Metric.MetricRegistry, new Map()),
   ),
+);
+
+it.effect(
+  "scoped checkpoint preview and restore handles actions, renames, binary files, and preserves unrelated state",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scoped-restore-core-" });
+      const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+      const targetRef = CheckpointRef.make(`${checkpointRef}/target`);
+      const latestRef = CheckpointRef.make(`${checkpointRef}/latest`);
+      const missingRef = CheckpointRef.make(`${checkpointRef}/missing`);
+
+      const binaryBefore = new Uint8Array([0, 1, 2, 255]);
+      const binaryAfter = new Uint8Array([0, 9, 8, 254]);
+      yield* fs.writeFileString(path.join(cwd, "modify.ts"), "before\n");
+      yield* fs.writeFileString(path.join(cwd, "delete-me.ts"), "keep me\n");
+      yield* fs.writeFileString(
+        path.join(cwd, "old.ts"),
+        "rename content line 1\nline 2\nline 3\n",
+      );
+      yield* fs.writeFile(path.join(cwd, "asset.bin"), binaryBefore);
+      yield* fs.writeFileString(path.join(cwd, "unrelated-staged.ts"), "staged base\n");
+      yield* git(["add", "."]);
+      yield* git(["commit", "-m", "baseline"]);
+      yield* git(["config", "core.autocrlf", "true"]);
+      yield* fs.writeFileString(path.join(cwd, "crlf.txt"), "one\r\ntwo\r\n");
+
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
+
+      // Missing refs return null / missingRefs / false.
+      assert.isNull(
+        yield* driver.checkpoints.previewScopedCheckpointRestore!({
+          cwd,
+          targetCheckpointRef: missingRef,
+          latestCheckpointRef: targetRef,
+        }),
+      );
+      assert.deepStrictEqual(
+        yield* driver.checkpoints.verifyScopedCheckpointRestore!({
+          cwd,
+          targetCheckpointRef: targetRef,
+          latestCheckpointRef: missingRef,
+          paths: [{ path: "modify.ts", expectedStateHash: "absent" }],
+        }),
+        { valid: false, missingRefs: true, mismatchedPaths: [], disallowedPaths: [] },
+      );
+      assert.isFalse(
+        yield* driver.checkpoints.restoreScopedCheckpoint!({
+          cwd,
+          targetCheckpointRef: targetRef,
+          latestCheckpointRef: missingRef,
+          paths: [{ path: "modify.ts", expectedStateHash: "absent" }],
+        }),
+      );
+      assert.isTrue(
+        yield* driver.checkpoints.restoreScopedCheckpoint!({
+          cwd,
+          targetCheckpointRef: targetRef,
+          latestCheckpointRef: missingRef,
+          paths: [],
+        }),
+      );
+
+      // Apply turn changes: modify, delete, create in subdir, rename, binary, and crlf edit.
+      yield* fs.writeFileString(path.join(cwd, "modify.ts"), "after\n");
+      yield* fs.remove(path.join(cwd, "delete-me.ts"));
+      yield* fs.makeDirectory(path.join(cwd, "created"), { recursive: true });
+      yield* fs.writeFileString(path.join(cwd, "created", "new.ts"), "new file\n");
+      yield* fs.rename(path.join(cwd, "old.ts"), path.join(cwd, "new.ts"));
+      yield* fs.writeFile(path.join(cwd, "asset.bin"), binaryAfter);
+      yield* fs.writeFileString(path.join(cwd, "crlf.txt"), "one\r\nchanged\r\n");
+      yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: latestRef });
+
+      // Add unrelated uncommitted, staged, and untracked changes after latestRef.
+      yield* fs.writeFileString(path.join(cwd, "file.txt"), "unrelated dirty\n");
+      yield* fs.writeFileString(path.join(cwd, "unrelated-staged.ts"), "unrelated staged\n");
+      yield* git(["add", "unrelated-staged.ts"]);
+      yield* fs.writeFileString(path.join(cwd, "scratch.txt"), "keep untracked\n");
+      yield* fs.writeFileString(path.join(cwd, "created", "keep.txt"), "keep sibling\n");
+
+      const preview = yield* driver.checkpoints.previewScopedCheckpointRestore!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+      });
+      assert.isNotNull(preview);
+      assert.isFalse(preview!.truncated);
+      assert.deepStrictEqual(preview!.skippedUnsupportedPaths, []);
+      assert.deepStrictEqual(
+        preview!.files.map(({ path: filePath, action, conflicted }) => ({
+          path: filePath,
+          action,
+          conflicted,
+        })),
+        [
+          { path: "asset.bin", action: "restore", conflicted: false },
+          { path: "created/new.ts", action: "delete", conflicted: false },
+          { path: "crlf.txt", action: "restore", conflicted: false },
+          { path: "delete-me.ts", action: "recreate", conflicted: false },
+          { path: "modify.ts", action: "restore", conflicted: false },
+          { path: "new.ts", action: "delete", conflicted: false },
+          { path: "old.ts", action: "recreate", conflicted: false },
+        ],
+      );
+
+      const verification = yield* driver.checkpoints.verifyScopedCheckpointRestore!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+        paths: preview!.files.map((file) => ({
+          path: file.path,
+          expectedStateHash: file.stateHash,
+        })),
+      });
+      assert.isTrue(verification.valid);
+
+      assert.isTrue(
+        yield* driver.checkpoints.restoreScopedCheckpoint!({
+          cwd,
+          targetCheckpointRef: targetRef,
+          latestCheckpointRef: latestRef,
+          paths: preview!.files.map((file) => ({
+            path: file.path,
+            expectedStateHash: file.stateHash,
+          })),
+        }),
+      );
+
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "modify.ts")), "before\n");
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "delete-me.ts")), "keep me\n");
+      assert.isFalse(yield* fs.exists(path.join(cwd, "created", "new.ts")));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(cwd, "created", "keep.txt")),
+        "keep sibling\n",
+      );
+      assert.isFalse(yield* fs.exists(path.join(cwd, "new.ts")));
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(cwd, "old.ts")),
+        "rename content line 1\nline 2\nline 3\n",
+      );
+      assert.deepStrictEqual(yield* fs.readFile(path.join(cwd, "asset.bin")), binaryBefore);
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "crlf.txt")), "one\r\ntwo\r\n");
+
+      // Unrelated edits, staged files, and untracked files remain untouched.
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "file.txt")), "unrelated dirty\n");
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(cwd, "scratch.txt")),
+        "keep untracked\n",
+      );
+      const staged = yield* git(["diff", "--cached", "--name-only"]);
+      assert.strictEqual(staged.stdout.trim(), "unrelated-staged.ts");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("scoped checkpoint preview detects conflicts and rejects stale restores", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scoped-conflict-" });
+    const { git, checkpointRef } = yield* makeCheckpointFixture(driver, cwd);
+    const targetRef = CheckpointRef.make(`${checkpointRef}/target`);
+    const latestRef = CheckpointRef.make(`${checkpointRef}/latest`);
+
+    yield* fs.writeFileString(path.join(cwd, "edited.ts"), "v1\n");
+    yield* fs.writeFileString(path.join(cwd, "deleted-then-added.ts"), "orig\n");
+    yield* fs.writeFileString(path.join(cwd, "bin.dat"), "before\0");
+    if (symlinksSupported) {
+      yield* fs.writeFileString(path.join(cwd, "typechange.ts"), "regular\n");
+    }
+    yield* git(["add", "."]);
+    yield* git(["commit", "-m", "base"]);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
+
+    yield* fs.writeFileString(path.join(cwd, "edited.ts"), "v2\n");
+    yield* fs.remove(path.join(cwd, "deleted-then-added.ts"));
+    yield* fs.writeFileString(path.join(cwd, "created-then-deleted.ts"), "created\n");
+    yield* fs.writeFile(path.join(cwd, "bin.dat"), new Uint8Array([0, 255, 1]));
+    if (symlinksSupported) {
+      yield* fs.writeFileString(path.join(cwd, "typechange.ts"), "still regular\n");
+    }
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: latestRef });
+
+    // Mutate after latestRef.
+    yield* fs.writeFileString(path.join(cwd, "edited.ts"), "v3-post-turn\n");
+    yield* fs.writeFileString(path.join(cwd, "deleted-then-added.ts"), "recreated-post-turn\n");
+    yield* fs.remove(path.join(cwd, "created-then-deleted.ts"));
+    yield* fs.writeFile(path.join(cwd, "bin.dat"), new Uint8Array([0, 255, 2]));
+    if (symlinksSupported) {
+      yield* fs.remove(path.join(cwd, "typechange.ts"));
+      yield* fs.symlink("edited.ts", path.join(cwd, "typechange.ts"));
+    }
+
+    const preview = yield* driver.checkpoints.previewScopedCheckpointRestore!({
+      cwd,
+      targetCheckpointRef: targetRef,
+      latestCheckpointRef: latestRef,
+    });
+    assert.isNotNull(preview);
+    for (const file of preview!.files) {
+      assert.isTrue(file.conflicted, `${file.path} should be conflicted`);
+    }
+
+    // Stale expectedStateHash is rejected by both verify and restore without mutating disk.
+    const staleVerify = yield* driver.checkpoints.verifyScopedCheckpointRestore!({
+      cwd,
+      targetCheckpointRef: targetRef,
+      latestCheckpointRef: latestRef,
+      paths: [
+        { path: "edited.ts", expectedStateHash: "file:0000000000000000000000000000000000000000" },
+      ],
+    });
+    assert.isFalse(staleVerify.valid);
+    assert.deepStrictEqual(staleVerify.mismatchedPaths, ["edited.ts"]);
+
+    const staleRestoreError = yield* Effect.flip(
+      driver.checkpoints.restoreScopedCheckpoint!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+        paths: [
+          { path: "edited.ts", expectedStateHash: "file:0000000000000000000000000000000000000000" },
+        ],
+      }),
+    );
+    assert.strictEqual(staleRestoreError._tag, "VcsProcessExitError");
+    if (staleRestoreError._tag === "VcsProcessExitError") {
+      assert.strictEqual(staleRestoreError.detail, VcsDriver.SCOPED_RESTORE_STALE_DETAIL);
+    }
+    assert.strictEqual(yield* fs.readFileString(path.join(cwd, "edited.ts")), "v3-post-turn\n");
+
+    // Opting in with the live conflicted stateHash succeeds.
+    assert.isTrue(
+      yield* driver.checkpoints.restoreScopedCheckpoint!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+        paths: preview!.files.map((file) => ({
+          path: file.path,
+          expectedStateHash: file.stateHash,
+        })),
+      }),
+    );
+    assert.strictEqual(yield* fs.readFileString(path.join(cwd, "edited.ts")), "v1\n");
+    assert.strictEqual(yield* fs.readFileString(path.join(cwd, "deleted-then-added.ts")), "orig\n");
+    assert.strictEqual(yield* fs.readFileString(path.join(cwd, "bin.dat")), "before\0");
+    if (symlinksSupported) {
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "typechange.ts")), "regular\n");
+    }
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect(
+  "scoped checkpoint restore skips gitlinks, honors excludePaths/maxFiles/nested cwd, and rejects unsafe paths",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const driver = yield* GitVcsDriver.makeVcsDriverShape();
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scoped-safety-" });
+      const outside = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scoped-outside-" });
+      yield* fs.writeFileString(path.join(outside, "secret.txt"), "keep\n");
+
+      yield* runGit(root, ["init"]);
+      yield* runGit(root, ["config", "user.email", "test@test.com"]);
+      yield* runGit(root, ["config", "user.name", "Test"]);
+      yield* fs.writeFileString(path.join(root, "root-outside.txt"), "root\n");
+      yield* fs.makeDirectory(path.join(root, "workspace", "sub"), { recursive: true });
+      yield* fs.writeFileString(path.join(root, "workspace", "a.txt"), "a1\n");
+      yield* fs.writeFileString(path.join(root, "workspace", "b.txt"), "b1\n");
+      yield* fs.writeFileString(path.join(root, "workspace", "sub", "escape.txt"), "safe\n");
+
+      // Create a committed submodule gitlink + an excluded nested repo inside workspace.
+      const subRepo = path.join(root, "workspace", "submodule-dir");
+      yield* fs.makeDirectory(subRepo);
+      yield* runGit(subRepo, ["init"]);
+      yield* runGit(subRepo, ["config", "user.email", "test@test.com"]);
+      yield* runGit(subRepo, ["config", "user.name", "Test"]);
+      yield* fs.writeFileString(path.join(subRepo, "nested.txt"), "sub1\n");
+      yield* runGit(subRepo, ["add", "."]);
+      yield* runGit(subRepo, ["commit", "-m", "sub1"]);
+
+      const excludedRepo = path.join(root, "workspace", "excluded-repo");
+      yield* fs.makeDirectory(excludedRepo);
+      yield* runGit(excludedRepo, ["init"]);
+      yield* runGit(excludedRepo, ["config", "user.email", "test@test.com"]);
+      yield* runGit(excludedRepo, ["config", "user.name", "Test"]);
+      yield* fs.writeFileString(path.join(excludedRepo, "inner.txt"), "excl1\n");
+      yield* runGit(excludedRepo, ["add", "."]);
+      yield* runGit(excludedRepo, ["commit", "-m", "excl1"]);
+
+      yield* runGit(root, [
+        "add",
+        "root-outside.txt",
+        "workspace/a.txt",
+        "workspace/b.txt",
+        "workspace/sub/escape.txt",
+        "workspace/submodule-dir",
+      ]);
+      yield* runGit(root, ["commit", "-m", "init"]);
+
+      const cwd = path.join(root, "workspace");
+      const targetRef = CheckpointRef.make("refs/t3/checkpoints/nested/target");
+      const latestRef = CheckpointRef.make("refs/t3/checkpoints/nested/latest");
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: targetRef,
+        excludePaths: ["excluded-repo"],
+      });
+
+      // Advance submodule commit, edit workspace files, edit root file outside workspace.
+      yield* fs.writeFileString(path.join(subRepo, "nested.txt"), "sub2\n");
+      yield* runGit(subRepo, ["add", "."]);
+      yield* runGit(subRepo, ["commit", "-m", "sub2"]);
+      yield* fs.writeFileString(path.join(cwd, "a.txt"), "a2\n");
+      yield* fs.writeFileString(path.join(cwd, "b.txt"), "b2\n");
+      yield* fs.writeFileString(path.join(cwd, "sub", "escape.txt"), "changed\n");
+      yield* fs.writeFileString(path.join(root, "root-outside.txt"), "root-staged\n");
+      yield* runGit(root, ["add", "root-outside.txt"]);
+      yield* driver.checkpoints.captureCheckpoint({
+        cwd,
+        checkpointRef: latestRef,
+        excludePaths: ["excluded-repo"],
+      });
+
+      const fullPreview = yield* driver.checkpoints.previewScopedCheckpointRestore!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+        excludePaths: ["excluded-repo"],
+      });
+      assert.isNotNull(fullPreview);
+      assert.isFalse(fullPreview!.truncated);
+      assert.lengthOf(fullPreview!.files, 3);
+      assert.deepStrictEqual(fullPreview!.skippedUnsupportedPaths, ["submodule-dir"]);
+
+      const preview = yield* driver.checkpoints.previewScopedCheckpointRestore!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+        excludePaths: ["excluded-repo"],
+        maxFiles: 2,
+      });
+      assert.isNotNull(preview);
+      assert.isTrue(preview!.truncated);
+      assert.lengthOf(preview!.files, 2);
+
+      // Reject path traversal and paths outside diff.
+      const badVerify = yield* driver.checkpoints.verifyScopedCheckpointRestore!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+        excludePaths: ["excluded-repo"],
+        paths: [
+          { path: "../root-outside.txt", expectedStateHash: "absent" },
+          { path: "/etc/passwd", expectedStateHash: "absent" },
+          { path: "submodule-dir", expectedStateHash: "other" },
+        ],
+      });
+      assert.isFalse(badVerify.valid);
+      assert.deepStrictEqual(badVerify.disallowedPaths, [
+        "../root-outside.txt",
+        "/etc/passwd",
+        "submodule-dir",
+      ]);
+
+      if (symlinksSupported) {
+        yield* fs.remove(path.join(cwd, "sub"), { recursive: true });
+        yield* fs.symlink(outside, path.join(cwd, "sub"));
+        const symlinkVerify = yield* driver.checkpoints.verifyScopedCheckpointRestore!({
+          cwd,
+          targetCheckpointRef: targetRef,
+          latestCheckpointRef: latestRef,
+          excludePaths: ["excluded-repo"],
+          paths: [{ path: "sub/escape.txt", expectedStateHash: "other" }],
+        });
+        assert.isFalse(symlinkVerify.valid);
+        assert.deepStrictEqual(symlinkVerify.disallowedPaths, ["sub/escape.txt"]);
+
+        const symlinkRestore = yield* Effect.flip(
+          driver.checkpoints.restoreScopedCheckpoint!({
+            cwd,
+            targetCheckpointRef: targetRef,
+            latestCheckpointRef: latestRef,
+            excludePaths: ["excluded-repo"],
+            paths: [{ path: "sub/escape.txt", expectedStateHash: "other" }],
+          }),
+        );
+        assert.strictEqual(symlinkRestore._tag, "VcsProcessExitError");
+        assert.strictEqual(yield* fs.readFileString(path.join(outside, "secret.txt")), "keep\n");
+      }
+
+      // Restoring inside nested cwd keeps root-outside.txt staged & untouched.
+      const aEntry = preview!.files.find((file) => file.path === "a.txt")!;
+      assert.isTrue(
+        yield* driver.checkpoints.restoreScopedCheckpoint!({
+          cwd,
+          targetCheckpointRef: targetRef,
+          latestCheckpointRef: latestRef,
+          excludePaths: ["excluded-repo"],
+          paths: [{ path: aEntry.path, expectedStateHash: aEntry.stateHash }],
+        }),
+      );
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "a.txt")), "a1\n");
+      assert.strictEqual(yield* fs.readFileString(path.join(cwd, "b.txt")), "b2\n");
+      assert.strictEqual(
+        yield* fs.readFileString(path.join(root, "root-outside.txt")),
+        "root-staged\n",
+      );
+      const rootStaged = yield* driver.execute({
+        operation: "test",
+        cwd: root,
+        args: ["diff", "--cached", "--name-only"],
+      });
+      assert.strictEqual(rootStaged.stdout.trim(), "root-outside.txt");
+    }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
+);
+
+it.effect("scoped checkpoint restore deletes before recreating on ignoreCase renames", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const driver = yield* GitVcsDriver.makeVcsDriverShape();
+    const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "t3-scoped-ignorecase-" });
+    yield* runGit(cwd, ["init"]);
+    yield* runGit(cwd, ["config", "user.email", "test@test.com"]);
+    yield* runGit(cwd, ["config", "user.name", "Test"]);
+    yield* fs.makeDirectory(path.join(cwd, "Components"));
+    yield* fs.writeFileString(path.join(cwd, "Components", "Button.tsx"), "button\n");
+    yield* runGit(cwd, ["add", "."]);
+    yield* runGit(cwd, ["commit", "-m", "initial"]);
+
+    const targetRef = CheckpointRef.make("refs/t3/checkpoints/ignorecase/target");
+    const latestRef = CheckpointRef.make("refs/t3/checkpoints/ignorecase/latest");
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: targetRef });
+
+    yield* runGit(cwd, ["mv", "Components", "renaming"]);
+    yield* runGit(cwd, ["mv", "renaming", "components"]);
+    yield* runGit(cwd, ["mv", "components/Button.tsx", "components/renaming.tsx"]);
+    yield* runGit(cwd, ["mv", "components/renaming.tsx", "components/button.tsx"]);
+    yield* runGit(cwd, ["commit", "-m", "lowercase"]);
+    yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef: latestRef });
+    yield* runGit(cwd, ["config", "core.ignoreCase", "true"]);
+
+    const preview = yield* driver.checkpoints.previewScopedCheckpointRestore!({
+      cwd,
+      targetCheckpointRef: targetRef,
+      latestCheckpointRef: latestRef,
+    });
+    assert.isNotNull(preview);
+    assert.deepStrictEqual(
+      preview!.files.map(({ path: filePath, action, conflicted }) => ({
+        path: filePath,
+        action,
+        conflicted,
+      })),
+      [
+        { path: "Components/Button.tsx", action: "recreate", conflicted: false },
+        { path: "components/button.tsx", action: "delete", conflicted: false },
+      ],
+    );
+
+    assert.isTrue(
+      yield* driver.checkpoints.restoreScopedCheckpoint!({
+        cwd,
+        targetCheckpointRef: targetRef,
+        latestCheckpointRef: latestRef,
+        paths: preview!.files.map((file) => ({
+          path: file.path,
+          expectedStateHash: file.stateHash,
+        })),
+      }),
+    );
+
+    assert.strictEqual(
+      yield* fs.readFileString(path.join(cwd, "Components", "Button.tsx")),
+      "button\n",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );

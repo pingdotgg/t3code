@@ -65,6 +65,15 @@ const environmentQuery = vi.hoisted(() => ({
   data: null as unknown,
   titles: null as Atom.Atom<AsyncResult.AsyncResult<Record<ThreadId, string>, never>> | null,
   titleEnvironments: [] as EnvironmentId[],
+  previewAtoms: new WeakSet<object>(),
+  previewRollback: null as {
+    readonly data: unknown;
+    readonly dataUpdatedAt?: number;
+    readonly error: string | null;
+    readonly isPending: boolean;
+    readonly isSuccess: boolean;
+    readonly refresh: () => void;
+  } | null,
 }));
 vi.mock(import("~/state/orchestration"), async (original) => {
   const actual = await original();
@@ -77,6 +86,11 @@ vi.mock(import("~/state/orchestration"), async (original) => {
           return actual.orchestrationEnvironment.threadTitles(target);
         environmentQuery.titleEnvironments.push(target.environmentId);
         return environmentQuery.titles;
+      },
+      previewCheckpointRollback: (target) => {
+        const atom = actual.orchestrationEnvironment.previewCheckpointRollback(target);
+        environmentQuery.previewAtoms.add(atom);
+        return atom;
       },
     },
   };
@@ -100,15 +114,28 @@ vi.mock(import("~/state/presentation"), async (original) => {
 });
 vi.mock(import("~/state/query"), async (original) => ({
   ...(await original()),
-  useEnvironmentQuery: (() => ({
-    data: environmentQuery.data,
-    dataUpdatedAt: 0,
-    error: environmentQuery.error,
-    failure: null,
-    isPending: false,
-    isSuccess: false,
-    refresh: () => {},
-  })) as never,
+  useEnvironmentQuery: ((atom: object | null) => {
+    if (
+      atom !== null &&
+      environmentQuery.previewAtoms.has(atom) &&
+      environmentQuery.previewRollback !== null
+    ) {
+      return {
+        dataUpdatedAt: 0,
+        failure: null,
+        ...environmentQuery.previewRollback,
+      };
+    }
+    return {
+      data: environmentQuery.data,
+      dataUpdatedAt: 0,
+      error: environmentQuery.error,
+      failure: null,
+      isPending: false,
+      isSuccess: false,
+      refresh: () => {},
+    };
+  }) as never,
 }));
 
 const stubbedAsset = vi.hoisted(() => ({ url: "", failed: false }));
@@ -330,6 +357,7 @@ it("opens Edit on the first destination prompt and only offers a conversation re
       <RevertConfirmHost
         threadKey={props.routeThreadKey}
         environmentId={ENVIRONMENT_ID}
+        threadId={ThreadId.make("thread")}
         projection={projection}
         worktreePath="/worktree"
         taskFolderPath={null}
@@ -343,6 +371,318 @@ it("opens Edit on the first destination prompt and only offers a conversation re
   await expect.element(page.getByRole("button", { name: "Revert files too" })).toBeDisabled();
   await page.getByRole("button", { name: "Revert and keep changes" }).click();
   expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), false);
+});
+
+describe("RevertConfirmHost scoped file revert", () => {
+  function readyCheckpointProjection() {
+    const capturedAt = DateTime.makeUnsafe(CREATED_AT);
+    return {
+      checkpointScopes: [],
+      checkpoints: [
+        {
+          id: CheckpointId.make("before-destination"),
+          scopeId: CheckpointScopeId.make("root"),
+          threadId: ThreadId.make("thread"),
+          runId: null,
+          nodeId: NodeId.make("destination"),
+          parentCheckpointId: null,
+          ordinalWithinScope: 1,
+          appRunOrdinal: 1,
+          ref: CheckpointRef.make("refs/t3/baseline"),
+          status: "ready" as const,
+          files: [],
+          capturedAt,
+        },
+      ],
+    };
+  }
+
+  it("offers selective file revert on a local checkout and opts in to conflicted files", async () => {
+    const props = baseProps();
+    const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
+    const entries = runs.map((runId) =>
+      message(runId, { runId, inputIntent: "turn_start" }, runId),
+    );
+    const onConfirm = vi.fn();
+    onTestFinished(() => {
+      environmentQuery.previewRollback = null;
+    });
+    environmentQuery.previewRollback = {
+      data: {
+        available: true,
+        scopes: [
+          {
+            scopeId: CheckpointScopeId.make("root"),
+            name: "repo",
+            cwd: "/repo",
+            files: [
+              { path: "a.ts", action: "restore", conflicted: false, stateHash: "hash-a" },
+              { path: "b.ts", action: "recreate", conflicted: false, stateHash: "hash-b" },
+              { path: "c.ts", action: "delete", conflicted: true, stateHash: "hash-c" },
+            ],
+          },
+        ],
+      },
+      dataUpdatedAt: 1,
+      error: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    };
+    await using screen = await renderElement(
+      <RegistryContext value={appAtomRegistry}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={entries}
+          supportsConversationRollback
+          availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
+          onRevertToTurnCount={(turnCount, messageId) =>
+            openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
+          }
+        />
+        <RevertConfirmHost
+          threadKey={props.routeThreadKey}
+          environmentId={ENVIRONMENT_ID}
+          threadId={ThreadId.make("thread")}
+          projection={readyCheckpointProjection()}
+          worktreePath={null}
+          taskFolderPath={null}
+          onConfirm={onConfirm}
+        />
+      </RegistryContext>,
+    );
+    await screen.getByRole("button", { name: "Edit from here" }).first().click();
+
+    await expect.element(page.getByRole("button", { name: "Revert files too" })).toBeDisabled();
+    await expect
+      .element(page.getByText(/Whole-checkout revert requires an isolated worktree\./))
+      .toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Revert selected files" })).toBeEnabled();
+
+    const aCheckbox = page.getByRole("checkbox", { name: "a.ts" });
+    const bCheckbox = page.getByRole("checkbox", { name: "b.ts" });
+    const cCheckbox = page.getByRole("checkbox", { name: "c.ts" });
+    await expect.element(aCheckbox).toBeChecked();
+    await expect.element(bCheckbox).toBeChecked();
+    await expect.element(cCheckbox).not.toBeChecked();
+    await expect.element(page.getByText("Modified after turn")).toBeVisible();
+
+    const selectAllButton = page.getByRole("button", { name: "Select all" });
+    const deselectAllButton = page.getByRole("button", { name: "Deselect all" });
+    await expect.element(selectAllButton).toBeEnabled();
+    await expect.element(deselectAllButton).toBeEnabled();
+
+    await deselectAllButton.click();
+    await expect.element(aCheckbox).not.toBeChecked();
+    await expect.element(bCheckbox).not.toBeChecked();
+    await expect.element(cCheckbox).not.toBeChecked();
+    await expect.element(deselectAllButton).toBeDisabled();
+    await expect
+      .element(page.getByRole("button", { name: "Revert selected files" }))
+      .toBeDisabled();
+
+    await selectAllButton.click();
+    await expect.element(aCheckbox).toBeChecked();
+    await expect.element(bCheckbox).toBeChecked();
+    await expect.element(cCheckbox).toBeChecked();
+    await expect.element(selectAllButton).toBeDisabled();
+    await expect
+      .element(
+        page.getByText(
+          "Selected files modified after this turn will overwrite newer edits on disk.",
+        ),
+      )
+      .toBeVisible();
+
+    await page.getByRole("button", { name: "Revert selected files" }).click();
+    expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), true, {
+      scopes: [
+        {
+          scopeId: CheckpointScopeId.make("root"),
+          paths: [
+            { path: "a.ts", expectedStateHash: "hash-a" },
+            { path: "b.ts", expectedStateHash: "hash-b" },
+            { path: "c.ts", expectedStateHash: "hash-c" },
+          ],
+        },
+      ],
+    });
+  });
+
+  it("disables Revert selected files when zero files changed", async () => {
+    const props = baseProps();
+    const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
+    const entries = runs.map((runId) =>
+      message(runId, { runId, inputIntent: "turn_start" }, runId),
+    );
+    const onConfirm = vi.fn();
+    onTestFinished(() => {
+      environmentQuery.previewRollback = null;
+    });
+    environmentQuery.previewRollback = {
+      data: {
+        available: true,
+        scopes: [
+          {
+            scopeId: CheckpointScopeId.make("root"),
+            name: "repo",
+            cwd: "/repo",
+            files: [],
+          },
+        ],
+      },
+      dataUpdatedAt: 2,
+      error: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    };
+    await using screen = await renderElement(
+      <RegistryContext value={appAtomRegistry}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={entries}
+          supportsConversationRollback
+          availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
+          onRevertToTurnCount={(turnCount, messageId) =>
+            openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
+          }
+        />
+        <RevertConfirmHost
+          threadKey={props.routeThreadKey}
+          environmentId={ENVIRONMENT_ID}
+          threadId={ThreadId.make("thread")}
+          projection={readyCheckpointProjection()}
+          worktreePath={null}
+          taskFolderPath={null}
+          onConfirm={onConfirm}
+        />
+      </RegistryContext>,
+    );
+    await screen.getByRole("button", { name: "Edit from here" }).first().click();
+
+    await expect.element(page.getByText("No files changed since this message.")).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Revert selected files" }))
+      .toBeDisabled();
+    await expect
+      .element(page.getByRole("button", { name: "Revert and keep changes" }))
+      .toBeEnabled();
+  });
+
+  it("shows an inline explanation when scoped preview is blocked", async () => {
+    const props = baseProps();
+    const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
+    const entries = runs.map((runId) =>
+      message(runId, { runId, inputIntent: "turn_start" }, runId),
+    );
+    onTestFinished(() => {
+      environmentQuery.previewRollback = null;
+    });
+    environmentQuery.previewRollback = {
+      data: {
+        available: false,
+        blockedReason: "missing-latest-checkpoint",
+        scopes: [],
+      },
+      dataUpdatedAt: 3,
+      error: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    };
+    await using screen = await renderElement(
+      <RegistryContext value={appAtomRegistry}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={entries}
+          supportsConversationRollback
+          availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
+          onRevertToTurnCount={(turnCount, messageId) =>
+            openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
+          }
+        />
+        <RevertConfirmHost
+          threadKey={props.routeThreadKey}
+          environmentId={ENVIRONMENT_ID}
+          threadId={ThreadId.make("thread")}
+          projection={readyCheckpointProjection()}
+          worktreePath={null}
+          taskFolderPath={null}
+          onConfirm={vi.fn()}
+        />
+      </RegistryContext>,
+    );
+    await screen.getByRole("button", { name: "Edit from here" }).first().click();
+
+    await expect
+      .element(
+        page.getByText(
+          "The latest checkpoint is missing or incomplete, so changed files cannot be previewed.",
+        ),
+      )
+      .toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Revert selected files" }))
+      .toBeDisabled();
+  });
+
+  it("preserves whole-checkout Revert files too on an isolated worktree", async () => {
+    const props = baseProps();
+    const runs = ["failed", "destination", "later"].map((id) => RunId.make(id));
+    const entries = runs.map((runId) =>
+      message(runId, { runId, inputIntent: "turn_start" }, runId),
+    );
+    const onConfirm = vi.fn();
+    onTestFinished(() => {
+      environmentQuery.previewRollback = null;
+    });
+    environmentQuery.previewRollback = {
+      data: {
+        available: true,
+        scopes: [
+          {
+            scopeId: CheckpointScopeId.make("root"),
+            name: "worktree",
+            cwd: "/worktree",
+            files: [{ path: "a.ts", action: "restore", conflicted: false, stateHash: "hash-a" }],
+          },
+        ],
+      },
+      dataUpdatedAt: 4,
+      error: null,
+      isPending: false,
+      isSuccess: true,
+      refresh: () => {},
+    };
+    await using screen = await renderElement(
+      <RegistryContext value={appAtomRegistry}>
+        <MessagesTimeline
+          {...props}
+          timelineEntries={entries}
+          supportsConversationRollback
+          availableRevertTurnCounts={new Map(runs.map((id, index) => [id, index + 1]))}
+          onRevertToTurnCount={(turnCount, messageId) =>
+            openRevertConfirm(props.routeThreadKey, { turnCount, messageId })
+          }
+        />
+        <RevertConfirmHost
+          threadKey={props.routeThreadKey}
+          environmentId={ENVIRONMENT_ID}
+          threadId={ThreadId.make("thread")}
+          projection={readyCheckpointProjection()}
+          worktreePath="/worktree"
+          taskFolderPath={null}
+          onConfirm={onConfirm}
+        />
+      </RegistryContext>,
+    );
+    await screen.getByRole("button", { name: "Edit from here" }).first().click();
+
+    await expect.element(page.getByRole("button", { name: "Revert files too" })).toBeEnabled();
+    await page.getByRole("button", { name: "Revert files too" }).click();
+    expect(onConfirm).toHaveBeenCalledWith(1, MessageId.make("destination"), true);
+  });
 });
 
 describe("MessagesTimeline work rows", () => {

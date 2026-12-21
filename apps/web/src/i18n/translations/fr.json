@@ -9633,6 +9633,38 @@
   "e97a2d246812a23c": "Image indisponible",
   "8ad0c5cca6bc8209": "Chargement de l’image",
   "b0869ddd3f0cf8c2": "Cette connexion ne peut pas lire les fichiers de l’hôte. Appairez à nouveau avec un nouveau lien pour les voir.",
+  "2e291e4090020c44": "This checkpoint only supports rewinding the conversation.",
+  "8dc9d74babedc60f": "The target checkpoint for this message is missing or incomplete.",
+  "992b5a333d9c4ec5": "The latest checkpoint is missing or incomplete, so changed files cannot be previewed.",
+  "aa57a6d5cd323a35": "Another active thread is currently running in this workspace.",
+  "d1f81cd1da269792": "File preview is unavailable for this version control setup.",
+  "bca069a01f08f5e8": "Repository changes could not be read for this workspace.",
+  "da285ccff007130a": "Whole-checkout revert requires an isolated worktree.",
+  "5b719ef40ea20ddd": "Whole-checkout revert is unavailable because the target checkpoint is missing.",
+  "3f207fb12db19963": "Checking task folder repositories…",
+  "a30de6ee3a05eb13": "Whole-checkout revert is unavailable because this turn’s snapshot is missing or incomplete.",
+  "c918d6a064bc32ef": "Target checkpoint is unavailable for file preview.",
+  "0467ee9b5273d6d3": "Loading changed files…",
+  "cf52387f8f66d7f0": "File preview is unavailable.",
+  "c45695a7c2c19f49": "File preview is unavailable for this checkpoint.",
+  "272b2550d7ade0a9": "No files changed since this message.",
+  "3c9b94285ef54add": "Select at least one file to revert.",
+  "375cd44b689d09fb": "Refresh file preview",
+  "dcb2c53a76933810": "Restore",
+  "2f73d1722202d2a3": "Recreate",
+  "23f77f6c3f91a859": "Delete",
+  "5598bfecf3f00e8a": [
+    "Skipped ",
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " unsupported path (", ["paths"], ")"],
+        "other": [["count"], " unsupported paths (", ["paths"], ")"]
+      }
+    ],
+    "."
+  ],
   "1651eb07eccaf7ce": [
     "Basculer sur",
     " ",
@@ -9651,8 +9683,26 @@
   "2369e92930d2d529": "Modifier à partir d’ici ?",
   "987f9aa263ef7cfd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les dépôts » annule également vos propres modifications dans les worktrees de dépôt de ce fil. Les fichiers du dossier du projet lui-même restent tels quels.",
   "2028c02df18f2ccd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les fichiers » annule également vos propres modifications.",
+  "9ae1490a7542889b": [
+    "Changed files (",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    "/",
+    {
+      "i": 2,
+      "v": "v"
+    },
+    " ",
+    "selected)"
+  ],
+  "6910f4e1fcfd9733": "Checking changed files…",
+  "e2fb20ffcf133b45": "Changed files",
+  "3cfc045e1f3f9e3c": "Deselect all",
   "cf29d70fe35f9529": "Annuler aussi les dépôts",
   "95021203628e2378": "Annuler aussi les fichiers",
+  "d707a5a8b2414a6d": "Revert selected files",
   "c1c9ebabaa960f8c": "Revenir en arrière en gardant les modifications",
   "a1aa5adb2216d8b8": ["Approbation de ", ["title"]],
   "a78c8455ab1af621": "Échec de l’envoi de la décision d’approbation.",
@@ -10321,6 +10371,26 @@
   "5a0125dd9241cdec": "Chargement…",
   "292cccd1075abd6e": "Le fournisseur n’a aucune trace des sous-agents lancés par cet appel.",
   "893bb44a7b9c9094": "Actualiser",
+  "2b0018c4d3864b10": "Loading changed files…",
+  "adf57ccf75092cf8": "File preview is unavailable for this checkpoint.",
+  "ec0e804ed58c4f51": "No files changed since this message.",
+  "7f05a83fbf31fb22": "Modified after turn",
+  "de8d702651c4096b": "Some changed files were omitted because the diff exceeded the preview limit.",
+  "64547f21c2ecfca9": "Selected files modified after this turn will overwrite newer edits on disk.",
+  "4f20e0746939b7de": [
+    "Revert files too: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
+  "f265fce7195b8fe8": [
+    "Revert selected files: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "9c1ae7fa9c9b2d0d": "Les étapes précédentes ne sont pas affichées.",
   "19074843c7d134dc": "Pas encore de transcription.",
   "fa0f26ad5ff3153c": "Ouvrir",
@@ -24094,8 +24164,21 @@
   "a0a40e4f3b7652dd": ["Entrées du ", ["label"]],
   "6bfbb7478e35f0f6": "dictionnaire",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" via ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " via ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Impossible d'insérer les instructions de la compétence. Choisissez un fichier de compétence local complet et lisible.",
   "c626556267b04869": "La dictée n’a pas été envoyée. Sécurisez ou retirez les clés du brouillon d’origine, puis renvoyez-le.",
@@ -24119,11 +24202,21 @@
     " dans les réglages de Gestion de versions."
   ],
   "a21254b9f28477f8": ["Compte ", ["label"], " pour ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Par défaut (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Par défaut (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Par défaut",
   "9074ac3bf0bf490a": [
     "Cet identifiant n’est plus connecté, ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " utilise donc le compte par défaut."
   ],
   "4e1b110c75783939": "Supprimer le remplacement",
