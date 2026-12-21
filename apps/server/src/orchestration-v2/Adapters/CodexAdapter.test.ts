@@ -2847,6 +2847,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
   );
 
   const audioBudget = 50 * 1024 * 1024;
+  const audioFileBudget = ((audioBudget - 64) / 4) * 3;
   const mp3 = Buffer.alloc(417);
   mp3.writeUInt32BE(0xfffb9000);
   const webp = Buffer.from("RIFF\x26\0\0\0WEBP".padEnd(46, "\0"));
@@ -2857,7 +2858,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
     Buffer.from(box("ftyp", "isom\0\0\0\0") + box("mdat") + box("moov", tracks));
 
   it.effect.each([
-    { name: "mislabeled.wav", bytes: webp, wavSize: audioBudget, native: 1, noAudio: false },
+    { name: "mislabeled.wav", bytes: webp, wavSize: audioFileBudget, native: 1, noAudio: false },
     { name: "over-budget.mp3", bytes: mp3, wavSize: audioBudget, native: 0, noAudio: false },
     { name: "music.MP3", bytes: mp3, wavSize: 46, native: 0, noAudio: true },
     {
@@ -2890,7 +2891,7 @@ describe("CodexAdapter compaction, hooks, audio, effort & thread resume", () => 
         const file = { ...wav, id: "other", name, sizeBytes: bytes.length };
         const wavPath = resolveAttachmentPath({ attachmentsDir, attachment: wav })!;
         const otherPath = resolveAttachmentPath({ attachmentsDir, attachment: file })!;
-        // 24 kHz PCM16 decodes to its size on disk, so only the 50 MiB file limit applies.
+        // 24 kHz PCM16 decodes to its size on disk, so only the file size limits apply.
         const header = Buffer.from(
           "524946460000000057415645666d74201000000001000100c05d000080bb0000020010006461746100000000",
           "hex",
