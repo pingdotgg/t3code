@@ -2632,6 +2632,36 @@ it.layer(testLayer)("OpenCodeAdapter", (it) => {
     }),
   );
 
+  it.effect("surfaces an OpenCode 1.x usage-limit retry while the turn waits (#61691)", () =>
+    Effect.gen(function* () {
+      const { thread, push, harness, promptIds } = yield* openHarness({ suffix: "usage-retry" });
+      yield* thread.startTurn("hello");
+      yield* push(ev.user(promptIds[0]!), ev.status("busy"), {
+        type: "session.status",
+        properties: {
+          sessionID: "root",
+          status: {
+            type: "retry",
+            attempt: 1,
+            message: "Go usage limit exceeded. It will reset in 1 hour.",
+            action: {
+              reason: "account_rate_limit",
+              provider: "opencode-go",
+              title: "Usage limit reached",
+              message: "Go usage limit exceeded.",
+              label: "Usage",
+            },
+            next: 1766184000000,
+          },
+        },
+      });
+      const retry = harness.turnItems().flatMap((i) => (i.type === "error" ? [i] : []))[0];
+      assert.isDefined(retry, "the retry is shown in the thread");
+      assert.equal(retry?.status, "running");
+      assert.equal(retry?.failure.class, "usage_limit");
+    }),
+  );
+
   it.effect.each(["during", "idle-during-status", "busy-during-status"] as const)(
     "completes the turn when the session goes idle %s a rejected steer",
     (timing) =>
