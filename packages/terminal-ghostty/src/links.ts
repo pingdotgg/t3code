@@ -378,9 +378,10 @@ const TSC_SPACED_LOCATION_PATTERN =
 const WEBPACK_SPACED_MODULE_PATTERN =
   /^(?:ERROR|WARNING) in ((?=\S*[\\/])(?:[A-Za-z]:)?[^\s:"`<>]+(?: +[^\s:"`<>]+)+?)(?= \d+:\d+(?:-\d+(?::\d+)?)?\s*$)/du;
 // Node heads an uncaught error with the script and line alone on the row, unquoted, e.g.
-// `/w/my dir/a.js:1`. The space must sit in a folder name, and no later word may start another path.
+// `/w/my dir/a.js:1`. The space must sit in a folder name, and no later word may start another path
+// or quote one.
 const NODE_ERROR_HEADER_PATTERN =
-  /^\/(?=[^:]* [^:]*\/)(?![^:]* \/)[^:"`<>\r\n]*\.[cm]?[jt]sx?:\d+$/u;
+  /^\/(?=[^:]* [^:]*\/)(?![^:]* \/)[^:'"`<>\r\n]*\.[cm]?[jt]sx?:\d+$/u;
 // Its error summary names the file as `Found 1 error in a b.ts:3`, or `  2  a b.ts:3` in a table.
 const TSC_SUMMARY_LOCATION_PATTERN =
   /(?<=^Found 1 error in |^Found \d+ errors in the same file, starting at: |^ *\d+  )(?:[A-Za-z]:)?[^\s:"`<>]+ [^:"`<>]*\.\w+:\d+$/u;
