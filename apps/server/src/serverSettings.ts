@@ -1282,7 +1282,14 @@ const make = Effect.gen(function* () {
             nowMs: yield* Clock.currentTimeMillis,
             ...syncOptions,
           }).settings
-        : migrated;
+        : settingsFileTrusted &&
+            previous?.resolved.settingsSyncLocal.participated === true &&
+            !migrated.settingsSyncLocal.participated
+          ? {
+              ...migrated,
+              settingsSyncLocal: { ...migrated.settingsSyncLocal, participated: true as const },
+            }
+          : migrated;
     // External editors don't hold the semaphore. Seeding alone must never replace their file.
     const mustMigrate =
       migrated !== loaded ||
