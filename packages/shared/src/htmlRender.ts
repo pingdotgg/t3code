@@ -637,10 +637,10 @@ const blankNonMarkup = (html: string) => {
 
     if (!closing && RAW_TEXT_TAGS.has(tag)) {
       const openEnd = scanTag(afterName, "skip");
-      const closePattern = new RegExp(`</${tag}(?:[\\s/][^>]*)?>`, "gi");
+      const closePattern = new RegExp(`</${tag}(?=[\\s/>])`, "gi");
       closePattern.lastIndex = openEnd;
       const closeMatch = closePattern.exec(html);
-      const end = closeMatch ? closeMatch.index + closeMatch[0].length : html.length;
+      const end = closeMatch ? scanTag(closePattern.lastIndex, "skip") : html.length;
       if (templateDepth === 0) blank(lt, end);
       index = end;
       continue;
