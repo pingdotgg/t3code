@@ -2652,6 +2652,12 @@ describe("extractTerminalLinks", () => {
       start: 0,
       end: 17,
     });
+    expect(extractTerminalLinks("./my\\ dir/build.fish (line 3): Missing end")[0]).toMatchObject({
+      kind: "path",
+      text: "./my dir/build.fish:3",
+      start: 0,
+      end: 20,
+    });
   });
 });
 

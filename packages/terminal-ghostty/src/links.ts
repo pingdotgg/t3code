@@ -1241,7 +1241,7 @@ function extractUnframedLinks(
     (jshintFile?.[0].includes(" ") ? jshintFile : null) ??
     (prettierFile?.[0].includes(" ") ? prettierFile : null) ??
     (boxArrowFile?.[0].includes(" ") ? boxArrowFile : null) ??
-    (fishFile?.[0].includes(" ") ? fishFile : null) ??
+    (fishFile?.[0].includes(" ") && !fishFile[0].includes("\\ ") ? fishFile : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (terraformFile?.[0].includes(" ") ? terraformFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
