@@ -1,4 +1,4 @@
-import { readAloudShownText } from "@t3tools/shared/read-aloud";
+import { readAloudShownText, type ReadAloudShownOptions } from "@t3tools/shared/read-aloud";
 import { useRef, useState, useSyncExternalStore } from "react";
 import { useGT } from "gt-react-native";
 import { View, type ViewInstance } from "react-native";
@@ -28,15 +28,20 @@ const locators = new WeakMap<
   RenderedTextChangeEvent,
   {
     readonly markdown: string;
-    readonly math: boolean;
+    readonly options: ReadAloudShownOptions;
     readonly locate: ReturnType<typeof readAloudShownText>;
   }
 >();
-function locator(markdown: string, shown: RenderedTextChangeEvent, math: boolean) {
+function locator(markdown: string, shown: RenderedTextChangeEvent, options: ReadAloudShownOptions) {
   const cached = locators.get(shown);
-  if (cached?.markdown === markdown && cached.math === math) return cached.locate;
-  const locate = readAloudShownText(markdown, shown.text, { math });
-  locators.set(shown, { markdown, math, locate });
+  if (
+    cached?.markdown === markdown &&
+    cached.options.math === options.math &&
+    cached.options.windowsDrivePaths === options.windowsDrivePaths
+  )
+    return cached.locate;
+  const locate = readAloudShownText(markdown, shown.text, options);
+  locators.set(shown, { markdown, options, locate });
   return locate;
 }
 
@@ -64,7 +69,13 @@ export function ReadAloudMarkdownText(
   const { themeAppearance, mathRenderingEnabled: math } = useAppearancePreferences();
   const [shown, setShown] = useState<RenderedTextChangeEvent | null>(null);
   const container = useRef<ViewInstance>(null);
-  const ranges = highlight && shown ? locator(readAloud.markdown, shown, math)(highlight) : null;
+  // What is being read was made for the host the reading started on.
+  const readingOptions = () => ({
+    math,
+    windowsDrivePaths: readAloudController.getReadingHost(readAloud.id).windowsDrivePaths,
+  });
+  const ranges =
+    highlight && shown ? locator(readAloud.markdown, shown, readingOptions())(highlight) : null;
   // Code blocks and tables are tinted whole, so only the paragraph tint marks them.
   const opaque = shown?.blocks.find(
     (block) =>
@@ -98,7 +109,7 @@ export function ReadAloudMarkdownText(
         onTextPress={
           reading && shown
             ? (tap) => {
-                const place = readAloudTapSource(readAloud.markdown, shown, tap, { math });
+                const place = readAloudTapSource(readAloud.markdown, shown, tap, readingOptions());
                 const moved = !place
                   ? null
                   : place.word
@@ -111,20 +122,22 @@ export function ReadAloudMarkdownText(
         onReadFromSelection={
           readAloud.readable && settings.provider !== "off" && shown
             ? (selection) => {
+                const host = { windowsDrivePaths: markdownProps.windowsDrivePaths };
                 const from = readAloudSelectionSource(readAloud.markdown, shown, selection, {
                   math,
+                  ...host,
                 });
-                void (
-                  from === null
-                    ? readAloudController.start(readAloud.id, readAloud.markdown, settings)
-                    : readAloudController.start(
-                        readAloud.id,
-                        readAloud.markdown,
-                        settings,
-                        from,
-                        true,
-                      )
-                ).then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
+                void readAloudController
+                  .start(
+                    readAloud.id,
+                    readAloud.markdown,
+                    settings,
+                    from ?? undefined,
+                    from !== null,
+                    undefined,
+                    host,
+                  )
+                  .then(() => alertReadAloudError(readAloud.id, gt`Could not read aloud`));
               }
             : undefined
         }

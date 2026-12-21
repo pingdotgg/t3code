@@ -588,3 +588,73 @@ it("keeps words separate across raw HTML line breaks", () => {
   expect(readAloudSourceAtShown(table, shown, shown.indexOf("Fix"))).toBe(table.indexOf("Fix"));
   expect(readAloudText("Alpha<br />Beta", true)).toBe("Alpha.\nBeta.");
 });
+
+it("reads a bare file path in prose as the chip it shows as, cued where the path holds it", () => {
+  const markdown = "See /home/me/.t3/app.ts:42, then **/home/me/b.ts#L4-L9** and /api/users.json.";
+  const speech = readAloudSpeech(markdown, false);
+  expect(speech.text).toBe("See app.ts line 42, then b.ts lines 4 to 9 and /api/users.json.");
+  const word = (text: string) => {
+    const at = speech.text.indexOf(text);
+    return readAloudPosition(speech, at, at + text.length)?.word;
+  };
+  expect(word("app.ts")).toEqual({
+    start: markdown.indexOf("app.ts"),
+    end: markdown.indexOf(":42"),
+    cue: { text: "app.ts", occurrence: 0 },
+  });
+  // The comma after the path stays with the last word said for it.
+  expect(word("42,")).toEqual({
+    start: markdown.indexOf("42"),
+    end: markdown.indexOf("42") + 3,
+    cue: { text: "42,", occurrence: 0 },
+  });
+  expect(word("line")?.cue).toBeNull();
+  expect(word("9")?.cue).toEqual({ text: "9", occurrence: 0 });
+  // A table cell's path is a chip too.
+  expect(readAloudText("| File |\n|---|\n| /tmp/a.ts:1 |", false)).toBe("File.\na.ts line 1.");
+});
+
+it("reads a path that is a link's label as written, since the label shows as the link", () => {
+  expect(readAloudText("[/tmp/a.ts](https://example.com) then /tmp/a.ts", false)).toBe(
+    "/tmp/a.ts then a.ts.",
+  );
+  expect(readAloudText("[see /tmp/a.ts][r] now\n\n[r]: https://example.com", false)).toBe(
+    "see /tmp/a.ts now.",
+  );
+  expect(readAloudText('<a href="https://example.com">/tmp/a.ts</a> and /tmp/b.ts', false)).toBe(
+    "/tmp/a.ts and b.ts.",
+  );
+});
+
+it("reads a drive path in prose as a file only where the host shows it as one", () => {
+  const markdown = "Open C:\\Users\\me\\.t3\\shot.png and C:/work/a.ts:3 too";
+  expect(readAloudText(markdown, false)).toBe("Open shot.png and a.ts line 3 too.");
+  expect(readAloudText(markdown, false, { windowsDrivePaths: false })).toBe(
+    "Open C:\\Users\\me\\.t3\\shot.png and C:/work/a.ts:3 too.",
+  );
+  // The words a renderer shows are matched to the speech made for the same host.
+  const from = (windowsDrivePaths: boolean) =>
+    readAloudSourceAtShown(markdown, markdown, markdown.indexOf("C:/"), { windowsDrivePaths });
+  expect(from(false)).toBe(markdown.indexOf("C:/"));
+  expect(from(true)).toBe(markdown.indexOf("too"));
+});
+
+it("places a bare path a renderer shows as a chip between the words around it", () => {
+  const markdown = "See /home/me/app.ts:42 for the list.\n\nNow proceed here.";
+  // A native view shows the chip as an attachment; the web shows its name and line.
+  for (const chip of ["\uFFFC", "app.ts 42"]) {
+    const shown = `See ${chip} for the list.\nNow proceed here.`;
+    const speech = readAloudSpeech(markdown, false);
+    const at = speech.text.indexOf("line");
+    const position = readAloudPosition(speech, at, at + 4);
+    const found = position && readAloudShownText(markdown, shown)(position);
+    expect(found?.block).toEqual({ start: 0, end: shown.indexOf("\n") });
+    expect(readAloudTapAtShown(markdown, shown, shown.indexOf("proceed"))).toEqual({
+      from: markdown.indexOf("proceed"),
+      word: true,
+    });
+    expect(readAloudSourceAtShown(markdown, shown, shown.indexOf("for"))).toBe(
+      markdown.indexOf("for"),
+    );
+  }
+});
