@@ -983,6 +983,19 @@ describe("inbox tracking", () => {
     assert.isUndefined(read(due.next, failed, now + 5 * 86_400_000).notice);
   });
 
+  it("wakes a one-time snooze for approval on the first read without replaying old failures", () => {
+    const initial = watch({ inbox: { once: true }, awaitingBaseline: "all" });
+    const approval = {
+      ...inboxDetail,
+      checks: [check("old", "failure"), check("deploy", "action-required")],
+    };
+    const first = read(initial, approval);
+    assert.equal(first.notice?.kind, "blocked");
+    assert.include(first.notice?.summary, "deploy");
+    assert.notInclude(first.notice?.summary, "old");
+    assert.isUndefined(read(first.next, approval).notice);
+  });
+
   it("keeps incomplete label membership and alerts on a confirmed removal and re-addition", () => {
     const first = read(watch({ inbox: {} }), pr);
     const partial = read(first.next, { ...pr, labels: [], labelsComplete: false });

@@ -135,7 +135,7 @@ export function evaluatePullRequestInbox(input: {
   const known = blockers.map((blocker) =>
     digest(blocker.includes(":") ? `${report.next.headSha}:${blocker}` : blocker),
   );
-  const newBlockers = blockers.filter((_, i) => !oldBlockers.has(known[i]!));
+  let newBlockers = blockers.filter((_, i) => !oldBlockers.has(known[i]!));
   // An incomplete response can establish a failure, but cannot clear one.
   digests["$blockers"] = detail.checks.some((check) => check.placeholder)
     ? [...new Set([...oldBlockers, ...known])].join(",")
@@ -164,7 +164,7 @@ export function evaluatePullRequestInbox(input: {
       watch.awaitingBaseline === "all" &&
       !report.changes.some((change) => change.kind === "checks-failed")
     )
-      newBlockers.length = 0;
+      newBlockers = newBlockers.filter((blocker) => blocker.startsWith("action-required:"));
   }
   if (feedback.length) {
     const first = feedback[feedback.length - 1]!;
