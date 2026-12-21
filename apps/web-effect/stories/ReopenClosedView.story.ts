@@ -1,7 +1,8 @@
-import { ThreadId } from "@t3tools/contracts";
+import { DEFAULT_SERVER_SETTINGS, ThreadId } from "@t3tools/contracts";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { Router } from "effect/ui";
 import { HtmlLocator, HtmlPlay, TestGlobalEvents } from "effect/ui/html/testing";
+import { Locator } from "effect/ui/testing";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,6 +12,7 @@ import { AppRoute } from "../src/routes.ts";
 import { thread, WORKSPACE_FILES } from "../testkit/FakeServer.ts";
 import { makePlayApp, PRIMARY_ENVIRONMENT_ID } from "../testkit/PlayApp.ts";
 import { initialMemoryPullRequests } from "../testkit/fixtures/SourceControl.ts";
+import { defaultWorkflowsState } from "../testkit/fixtures/Workflows.ts";
 
 const mod = () => (isMacPlatform(navigator.platform) ? { meta: true } : { ctrl: true });
 const reopen = { ...mod(), shift: true };
@@ -81,6 +83,60 @@ it.effect("Reopen Closed Tab brings back the pull request the page had open", ()
               threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
             },
             pullRequests: { hosted: initialMemoryPullRequests() },
+          },
+        }),
+        TestGlobalEvents.layer,
+      ),
+    ),
+  ),
+);
+
+it.effect("a reopen an unsaved workflow file stops leaves nothing waiting, and Leave reopens", () =>
+  Effect.gen(function* () {
+    const play = yield* HtmlPlay.make(AppNoDeps, Router.props(AppRoute));
+    const router = yield* Router.Router;
+    const leaving = Locator.text("Leave without saving? Your changes to this file are lost.");
+    yield* play.press("b", { ...mod(), alt: true });
+    yield* play.click(HtmlLocator.role("button", { name: /^Files/ }));
+    yield* play.click(HtmlLocator.role("treeitem", { name: "README.md" }));
+    yield* play.expect(readme).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Close README.md" }));
+
+    yield* router.push(AppRoute.Workflows());
+    yield* play.click(HtmlLocator.role("button", { name: "Definitions" }));
+    yield* play.click(HtmlLocator.role("button", { name: "New file" }));
+    yield* play.type(HtmlLocator.label("File name"), "draft.ts");
+    yield* play.click(HtmlLocator.role("button", { name: "Create" }));
+    const editing = router.location().url;
+
+    // The reopen's navigation is stopped; Cancel keeps the page and nothing waits on it.
+    yield* play.press("t", reopen);
+    yield* play.expect(leaving).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Cancel" }));
+    yield* play.expect(leaving).toBeAbsent();
+    assert.strictEqual(router.location().url, editing);
+
+    // The tab went back into its thread's panel all the same.
+    yield* router.push(
+      AppRoute.EnvironmentThread({
+        params: { environmentId: PRIMARY_ENVIRONMENT_ID, threadId: ThreadId.make("thread-1") },
+      }),
+    );
+    yield* play.expect(leaving).toExist();
+    yield* play.click(HtmlLocator.role("button", { name: "Leave" }));
+    yield* play.expect(readme).toExist();
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        makePlayApp({
+          url: "/local/thread-1",
+          primary: {
+            shell: {
+              threads: [thread({ id: "thread-1", projectId: "proj-1", title: "Try Effect UI" })],
+            },
+            workspace: { files: WORKSPACE_FILES },
+            workflows: { state: defaultWorkflowsState },
+            serverConfig: { settings: { ...DEFAULT_SERVER_SETTINGS, workflowsEnabled: true } },
           },
         }),
         TestGlobalEvents.layer,
