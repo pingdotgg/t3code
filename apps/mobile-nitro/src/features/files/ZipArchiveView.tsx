@@ -30,6 +30,7 @@ import { shareFile, shareUrl } from "../../ui/uikit.ts";
 import { ListMessage } from "../forge/ForgeUI.tsx";
 import { Markdown } from "../markdown/Markdown.tsx";
 import { DelimitedFilePreview } from "./DelimitedFilePreview.tsx";
+import { openElsewhereHint } from "./FilePreviews.tsx";
 import { FilePasswordPrompt } from "./FilePasswordPrompt.tsx";
 import { SourceView } from "./SourceView.tsx";
 import { SvgFilePreview } from "./SvgFilePreview.tsx";
@@ -40,15 +41,6 @@ import {
   zipFolderLabel,
   type ZipEntry,
 } from "./zipTree.ts";
-
-export function isZipFile(file: { readonly name: string; readonly mimeType?: string }) {
-  const mime = file.mimeType?.split(";", 1)[0]?.trim().toLowerCase();
-  return (
-    mime === "application/zip" ||
-    mime === "application/x-zip-compressed" ||
-    file.name.toLowerCase().endsWith(".zip")
-  );
-}
 
 function bytesToBase64(bytes: Uint8Array): string {
   const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -406,7 +398,7 @@ function ZipArchiveSession(props: {
     });
 
   return (
-    <ScrollPage paddingBottom={28}>
+    <ScrollPage lazy paddingBottom={28}>
       <View
         key="search"
         layout={{ paddingLeft: 16, paddingRight: 16, paddingTop: 12, paddingBottom: 8 }}
@@ -640,7 +632,7 @@ function ZipEntryPreview(props: {
           <ListMessage
             icon="doc"
             title={m(msg("Preview not available here"))}
-            detail={m(msg("Open it in Safari or share it to another app."))}
+            detail={openElsewhereHint(m)}
           />
           <View layout={{ flexDirection: "row", gap: 10 }}>
             <Button

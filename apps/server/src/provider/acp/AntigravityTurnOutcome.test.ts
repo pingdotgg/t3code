@@ -79,6 +79,10 @@ const INVALID_SIGNATURE_ERROR = errorPayload(
 const MALFORMED_MEDIA_ERROR = errorPayload(
   "INVALID_ARGUMENT (code 400): Unable to process input: the file or media data is empty, corrupted, or malformed.",
 );
+// Trimmed from Antigravity 1.5.31 after one turn read two videos with read_file.
+const MEDIA_BUDGET_ERROR = errorPayload(
+  "generating and executing: resolving message[47] media: mediaresolve: request inline media budget exceeded: request media exceeds limit 25165824",
+);
 const NOT_FOUND_ERROR = errorPayload(
   "Error 404, Message: Requested entity was not found., Status: NOT_FOUND, Details: []",
 );
@@ -497,13 +501,17 @@ describe("watchAntigravityPromptOutcome", () => {
         );
       }
       assert.isUndefined(yield* turn([[PLANNER_RESPONSE, verificationError(VERIFICATION_URL)]]));
-      // A saved thinking block without a valid signature fails every later prompt.
-      for (const error of [MISSING_SIGNATURE_ERROR, INVALID_SIGNATURE_ERROR]) {
+      // Saved history the harness or the model refuses fails every later prompt.
+      for (const [error, code] of [
+        [MISSING_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
+        [INVALID_SIGNATURE_ERROR, "INVALID_THINKING_SIGNATURE"],
+        [MEDIA_BUDGET_ERROR, "INLINE_MEDIA_BUDGET_EXCEEDED"],
+      ] as const) {
         const outcome = yield* turn([
           [USER_INPUT, input],
           [ERROR_MESSAGE, error],
         ]);
-        assert.equal(outcome?.failure.code, "INVALID_THINKING_SIGNATURE");
+        assert.equal(outcome?.failure.code, code);
         assert.equal(outcome?.threadDisposition, "broken");
       }
       // Undecodable media read into the native history fails every later text-only prompt.
@@ -582,9 +590,19 @@ describe("watchAntigravityPromptOutcome", () => {
           ]),
         );
         let nextIndex = 0;
-        const runRetired = (steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>) =>
+        const runRetired = (
+          steps: ReadonlyArray<readonly [number, number, number, Uint8Array]>,
+          steered = false,
+        ) =>
           Effect.gen(function* () {
-            const check = yield* watchAntigravityPromptOutcome(profileDirectory, sessionId);
+            const turnStart = steered
+              ? yield* watchAntigravityPromptOutcome(profileDirectory, sessionId)
+              : undefined;
+            const check = yield* watchAntigravityPromptOutcome(
+              profileDirectory,
+              sessionId,
+              turnStart,
+            );
             const database = new NodeSqlite.DatabaseSync(
               path.join(conversations, `${sessionId}.db`),
             );
@@ -621,6 +639,20 @@ describe("watchAntigravityPromptOutcome", () => {
             [USER_INPUT, 3, 0, Buffer.from("Still thinking")],
             [PLANNER_RESPONSE, 2, 0, finalPlannerPayload],
           ]),
+        );
+        assert.isUndefined(
+          yield* runRetired([[PLANNER_RESPONSE, 3, 0, finalPlannerPayload]], true),
+          "a steered prompt's final reply counts only after agy reads the steer",
+        );
+        assert.equal(
+          yield* runRetired(
+            [
+              [USER_INPUT, 3, 0, Buffer.from("Keep it brief")],
+              [PLANNER_RESPONSE, 3, 0, finalPlannerPayload],
+            ],
+            true,
+          ),
+          "completed",
         );
       }).pipe(Effect.provide(NodeServices.layer)),
   );
