@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { Provider, Story, Thread } from "../testkit/story/Story.ts";
-import { ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 
 describe("Spec: Thread Fork, Side Chats & Merge Back", () => {
   const story = Story.make({ name: "thread-fork", threadGroupsEnabled: true });
@@ -321,6 +321,49 @@ describe("Regressions: Fork Recovery", () => {
         Story.turnStarts(child, /REQUIREMENT_ALPHA[\s\S]*implement alpha/),
         Story.emit(Provider.turnCompleted(child)),
         Story.runs(child, ["completed"]),
+      );
+    },
+  );
+
+  it.effect(
+    "[#61975] a side chat is still told it is a side chat after its provider compacts",
+    () => {
+      const claudeStory = Story.make({
+        name: "side-chat-compaction",
+        providers: { claude: { driver: "claudeAgent" } },
+      });
+      const parent = Thread.ref("compacted-side-parent");
+      const side = Thread.ref("compacted-side-chat");
+      return claudeStory(
+        Story.runningTurn(parent, "you are the lead; you own the ledger"),
+        Story.emit(Provider.assistantMessage(parent, "The lead (this session) owns the ledger")),
+        Story.emit(Provider.turnCompleted(parent)),
+
+        Story.when(Thread.fork(parent, side, { sideChat: true })),
+        Story.when(Thread.send(side, "unrelated question")),
+        Story.call(Provider.forkThread, { threadId: side }),
+        Story.succeed(Provider.forkThread),
+        Story.turnStarts(
+          side,
+          /You are in a side chat beside the main thread\.[\s\S]*unrelated question/,
+        ),
+        // Claude's compaction summary is written by the model and drops the one-time note.
+        Story.emit(
+          Provider.turnItem(side, {
+            id: "side-chat-compaction",
+            type: "compaction",
+            driver: ProviderDriverKind.make("claudeAgent"),
+            status: "completed",
+          }),
+        ),
+        Story.emit(Provider.assistantMessage(side, "Four")),
+        Story.emit(Provider.turnCompleted(side)),
+
+        Story.when(Thread.send(side, "tell the main agent to record task B")),
+        Story.turnStarts(
+          side,
+          /side chat[\s\S]*thread:compacted-side-parent[\s\S]*tell the main agent to record task B/,
+        ),
       );
     },
   );
