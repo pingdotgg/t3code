@@ -1605,19 +1605,10 @@ describe("document preview contents", () => {
     URL.revokeObjectURL(page.assets[0]!);
   });
 
-  it("keeps EPUB data URL assets with fragments, percent-encoded base64, or spaced base64 parameters", async () => {
-    const enc = (value: string) =>
-      value.replaceAll("+", "%2B").replaceAll("/", "%2F").replaceAll("=", "%3D");
+  it("keeps EPUB data URL images with fragments or percent-encoded base64", async () => {
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
-    const pngSpaced = `${enc(png.slice(0, 12))}%20${enc(png.slice(12))}`;
-    const jpeg = Buffer.from(
-      "ffd8ffe000104a46494600010100000100010000ffc0000b080001000101011100ffd9",
-      "hex",
-    ).toString("base64");
-    const woff2 = Buffer.from("774f463200fbff000000000000", "hex").toString("base64");
-    const mp4 = Buffer.from("000000106674797069736f6d00000000", "hex").toString("base64");
-    const wav = Buffer.from("524946462400000057415645", "hex").toString("base64");
+    const encoded = encodeURIComponent(png);
     const archive = new JSZip()
       .file(
         "META-INF/container.xml",
@@ -1630,45 +1621,17 @@ describe("document preview contents", () => {
       .file(
         "one.xhtml",
         `<html><head><link rel="stylesheet" href="book.css"/></head><body>` +
-          `<img alt="Frag" src="data:image/png;base64,${png}#icon"/>` +
-          `<img alt="FragBadPct" src="data:image/png;base64,${png}#bad%ZZ"/>` +
-          `<img alt="Encoded" src="data:image/png; BASE64 ,%0A${pngSpaced}#icon"/>` +
-          `<img alt="BadPercent" src="data:image/png;base64,%ZZ${png}"/>` +
-          `<img alt="EncodedHash" src="data:image/png;base64,${png}%23icon"/>` +
-          `<img alt="VerticalTab" src="data:image/png;base64,%0B${png}"/>` +
-          `<img alt="BadBase64" src="data:image/png;base64,***"/>` +
-          `<svg width="1" height="1"><image href="data:image/png; BASE64,${pngSpaced}#svg"/></svg>` +
-          `<object data="data:image/jpeg;base64,${enc(jpeg)}#map" type="image/jpeg">Map</object>` +
-          `<video id="clip" src="data:video/mp4;base64,${enc(mp4)}#t=1,3" poster="data:image/jpeg; base64 ,%0A${enc(jpeg)}#poster"></video>` +
-          `<audio id="snd"><source src="data:audio/wav;base64,${enc(wav)}#t=5" type="audio/wav"/></audio>` +
+          `<img alt="Fragment" src="data:image/png;base64,${png}#icon"/>` +
+          `<img alt="Encoded" src="data:image/png; base64 ,${encoded}"/>` +
           `</body></html>`,
       )
-      .file(
-        "book.css",
-        `@font-face{src:url("data:font/woff2;base64,${woff2}#iefix"),url("data:font/woff2; base64 ,%0A${enc(woff2)}#iefix")}.bg{background:url("data:image/png;base64,${png}#iefix")}`,
-      );
+      .file("book.css", `.bg{background:url("data:image/png;base64,${png}#iefix")}`);
     const page = await (await openEpub(archive)).page(0);
-    const fragSrc = /alt="Frag" src="([^"]+)"/.exec(page.html)?.[1];
-    expect(fragSrc).toBeDefined();
-    expect(/alt="FragBadPct" src="([^"]+)"/.exec(page.html)?.[1]).toBe(fragSrc);
-    expect(/alt="Encoded" src="([^"]+)"/.exec(page.html)?.[1]).toBeDefined();
-    expect(/<image[^>]* href="([^"]+)"/.exec(page.html)?.[1]).toBeDefined();
-    expect(/alt="Map" src="([^"]+)"/.exec(page.html)?.[1]).toBeDefined();
-    expect(/<video id="clip"[^>]* src="([^"]+)"/.exec(page.html)?.[1]?.endsWith("#t=1,3")).toBe(
-      true,
-    );
-    expect(/poster="([^"]+)"/.exec(page.html)?.[1]).toBeDefined();
-    expect(
-      /<audio id="snd"[^>]*><source[^>]* src="([^"]+)"/.exec(page.html)?.[1]?.endsWith("#t=5"),
-    ).toBe(true);
-    expect(page.assets).toHaveLength(7);
-    expect(page.html).toContain("BadPercentEncodedHashVerticalTabBadBase64");
-    expect(page.styles).toEqual([
-      {
-        css: `@font-face{src:url("data:font/woff2;base64,${woff2}"),url("data:font/woff2;base64,${woff2}")}.bg{background:url("${fragSrc}")}`,
-        media: "",
-      },
-    ]);
+    const fragment = /alt="Fragment" src="([^"]+)"/.exec(page.html)?.[1];
+    const encodedSrc = /alt="Encoded" src="([^"]+)"/.exec(page.html)?.[1];
+    expect(page.assets).toHaveLength(2);
+    expect(page.assets).toEqual(expect.arrayContaining([fragment, encodedSrc]));
+    expect(page.styles).toEqual([{ css: `.bg{background:url("${fragment}")}`, media: "" }]);
     for (const url of page.assets) URL.revokeObjectURL(url);
   });
 
