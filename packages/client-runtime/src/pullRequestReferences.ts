@@ -25,7 +25,7 @@ export function changeRequestReferenceAutolinker(
 }
 
 /** The web URL of the repository a change request or issue belongs to. */
-export function pageRepositoryUrl(page: {
+function pageRepositoryUrl(page: {
   readonly provider: string;
   readonly url: string;
 }): string | null {
