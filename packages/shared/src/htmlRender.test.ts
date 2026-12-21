@@ -77,6 +77,18 @@ describe("injectHtmlRenderBootstrap", () => {
     },
   );
 
+  it.each(["<head>", "<html>", "<script>", "<!--"])(
+    "does not read %s inside a quoted attribute value as markup",
+    (value) => {
+      const html = `<!doctype html><html data-example="${value}" data-other='${value}'><head><meta name="viewport" content="width=1"></head><body>Hi</body></html>`;
+      const injected = injectHtmlRenderBootstrap(html);
+      expect(injected.indexOf('<meta charset="utf-8">')).toBe(
+        html.indexOf("'><head>") + "'><head>".length,
+      );
+      expect(injected.match(/name="viewport"/g)).toHaveLength(1);
+    },
+  );
+
   it.each(["<script/src=x>", "<title\n>", "<plaintext>"])(
     "still skips a head inside the raw text of %s",
     (open) => {
