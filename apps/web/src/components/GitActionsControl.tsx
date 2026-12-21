@@ -66,7 +66,6 @@ import {
   resolveFeatureBranchUnavailableReason,
   resolveGitActionProgressPresentation,
   resolveGitActionResultToastTiming,
-  resolveGitActionSuccessDescription,
   resolveLiveThreadBranchUpdate,
   getMenuActionDisabledReason,
   resolveThreadBranchMetadataPatch,
@@ -140,6 +139,7 @@ import {
   type OfferedSourceControlProviders,
 } from "@t3tools/client-runtime/operations/projects";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { resolveGitActionResultDescription } from "@t3tools/client-runtime/state/vcs";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { useFormattingLocale } from "~/i18n/I18nProvider";
 import { ChangeBreakdownGrid } from "./pullRequest/ChangeBreakdownGrid";
@@ -1374,7 +1374,7 @@ function CheckoutGitActionsControl({
             },
           )}`
         : actionResult.toast.title,
-      description: resolveGitActionSuccessDescription(actionResult),
+      description: createdPullRequest ? null : resolveGitActionResultDescription(actionResult),
       expiresAtMs: inlineSuccessExpiresAt(),
     });
     return true;

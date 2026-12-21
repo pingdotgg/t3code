@@ -56,19 +56,6 @@ export interface GitActionResultToastTiming {
 
 export const GIT_ACTION_SUCCESS_VISIBLE_MS = 10_000;
 
-/** Swaps a commit subject the server shortened for the whole one. Any other description, such as a warning, stays. */
-export function resolveGitActionSuccessDescription(
-  result: Pick<GitRunStackedActionResult, "commit" | "pr" | "toast">,
-): string | null {
-  if (result.pr.status === "created") return null;
-  const description = result.toast.description ?? null;
-  const { subject } = result.commit;
-  if (result.pr.status === "opened_existing" || !subject || !description?.endsWith("...")) {
-    return description;
-  }
-  return subject.startsWith(description.slice(0, -3)) ? subject : description;
-}
-
 export function resolveGitActionResultToastTiming(
   type: "error" | "success",
 ): GitActionResultToastTiming {

@@ -5,50 +5,10 @@ import {
   buildMenuItems,
   requiresDefaultBranchConfirmation,
   resolveChangesTotals,
-  resolveGitActionSuccessDescription,
   resolveLiveThreadBranchUpdate,
   resolveQuickAction,
   getMenuActionDisabledReason,
 } from "./GitActionsControl.logic";
-
-describe("resolveGitActionSuccessDescription", () => {
-  const subject = `fix(web): ${"keep the whole subject readable ".repeat(4).trim()}`;
-  const committed = {
-    commit: { status: "created", subject },
-    pr: { status: "skipped_not_requested" },
-    toast: {
-      title: "Committed abc1234",
-      description: `${subject.slice(0, 69)}...`,
-      cta: { kind: "none" },
-    },
-  } as const;
-
-  it("keeps the whole commit subject", () => {
-    assert.equal(resolveGitActionSuccessDescription(committed), subject);
-  });
-
-  it("keeps the server's warning when the index could not be updated", () => {
-    const description = "Git could not update its index after the commit.";
-    assert.equal(
-      resolveGitActionSuccessDescription({
-        ...committed,
-        toast: { ...committed.toast, description },
-      }),
-      description,
-    );
-  });
-
-  it("keeps the pull request title when an existing pull request was opened", () => {
-    assert.equal(
-      resolveGitActionSuccessDescription({
-        ...committed,
-        pr: { status: "opened_existing" },
-        toast: { ...committed.toast, description: "Existing title" },
-      }),
-      "Existing title",
-    );
-  });
-});
 
 function status(overrides: Partial<VcsStatusResult> = {}): VcsStatusResult {
   return {
