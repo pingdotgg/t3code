@@ -278,12 +278,14 @@ const BOX_ARROW_LOCATION_PATTERN = new RegExp(
   String.raw`(?<=^ *┌─ )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.\p{L}[\p{L}\p{M}\p{N}_-]*:\d+(?::\d+)?$`,
   "u",
 );
-// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// fish names a script as given, e.g. `my dir/build.fish (line 3): Missing end`.
 // The path runs to the line, spaces included.
 const FISH_SPACED_FILE_PATTERN = new RegExp(
-  String.raw`^(?=[^:]* )(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.fish(?= \(line \d+\):)`,
+  String.raw`^(?! )(?:[A-Za-z]:)?(?:${BARE_CHAR}|[ \\/])+\.fish(?= \(line \d+\):)`,
   "u",
 );
+// checkbashisms names a shell script as given, e.g. `possible bashism in build.sh line 3 (...):`.
+// The path runs to the line, spaces included.
 const CHECKBASHISMS_FILE_PATTERN = new RegExp(
   String.raw`(?<=^possible bashism in )(?!\s)(?:${BARE_CHAR}|[ /])+?(?= line \d+ \()`,
   "u",
