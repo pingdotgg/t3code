@@ -48,7 +48,11 @@ import {
   type VcsRef,
 } from "@t3tools/contracts";
 import { createLegacyTextEncodingDetector } from "@t3tools/shared/filePreview";
-import { isOriginRefShadowedByLocal, refSearchMatcher } from "@t3tools/shared/git";
+import {
+  isOriginRefShadowedByLocal,
+  refSearchMatcher,
+  stripLocalBranchPrefix,
+} from "@t3tools/shared/git";
 import { unquoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { RAISE_OOM_SCORE_LINE } from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -11425,18 +11429,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const remoteNames = (yield* listRemoteNames(input.cwd)).toSorted(
         (left, right) => right.length - left.length,
       );
+      const localName = stripLocalBranchPrefix(input.refName);
+      const localRef = `refs/heads/${localName}`;
       // Upstream atoms read config even before the tracking ref has been fetched.
       // Match the exact local ref: for-each-ref also returns its descendants.
       const localBranch = yield* runGitStdout("GitVcsDriver.resolveWorktreeBaseRemote", input.cwd, [
         "for-each-ref",
         "--format=%(refname)\t%(upstream:remotename)\t%(upstream:remoteref)",
-        `refs/heads/${input.refName}`,
+        localRef,
       ]).pipe(
         Effect.map((stdout) =>
           stdout
             .split("\n")
             .map((line) => line.split("\t"))
-            .find(([refName]) => refName === `refs/heads/${input.refName}`),
+            .find(([refName]) => refName === localRef),
         ),
       );
       let target: { remoteName: string; branchName: string } | null;
@@ -11452,7 +11458,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       }
       const { remoteName, branchName } = target ?? {
         remoteName: "origin",
-        branchName: input.refName,
+        branchName: localName,
       };
       // `<remote>/HEAD` is the remote's default-branch pointer, not a branch it can serve, and
       // a revision expression such as `HEAD~1`, `@{-1}` or `:/text` is no branch name at all.

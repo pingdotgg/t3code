@@ -8,7 +8,7 @@ import {
   type VcsStatusSubscriptionInput,
   WS_METHODS,
 } from "@t3tools/contracts";
-import { trackedRepositoryBranch } from "@t3tools/shared/git";
+import { stripLocalBranchPrefix, trackedRepositoryBranch } from "@t3tools/shared/git";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -526,7 +526,9 @@ export async function readRefExists<E>(
   const signal = AbortSignal.timeout(5_000);
   for (const cwd of [target.cwd, ...(target.selectedRepositories ?? [])]) {
     const tracked = cwd !== target.cwd;
-    const name = tracked ? trackedRepositoryBranch(target.name) : target.name;
+    const name = tracked
+      ? trackedRepositoryBranch(target.name)
+      : stripLocalBranchPrefix(target.name);
     let cursor: number | undefined;
     do {
       const page = await runAtomCommand(
@@ -547,9 +549,11 @@ export async function readRefExists<E>(
       );
       if (page._tag !== "Success") return null;
       if (
-        page.value.refs.some(
-          (ref) => ref.name === (tracked && ref.isRemote ? `origin/${name}` : name),
-        )
+        page.value.refs.some((ref) => {
+          if (!ref.isRemote) return ref.name === name;
+          if (tracked) return ref.name === `origin/${name}`;
+          return ref.name === target.name;
+        })
       )
         return true;
       if (target.startFromOrigin && page.value.hasPrimaryRemote) return null;

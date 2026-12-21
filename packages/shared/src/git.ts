@@ -135,6 +135,11 @@ export function deriveLocalBranchNameFromRemoteRef(
   return branchName.slice(firstSeparatorIndex + 1);
 }
 
+/** A local branch can itself be named `origin/topic`. Only strip the local ref namespace. */
+export function stripLocalBranchPrefix(ref: string): string {
+  return ref.replace(/^refs\/heads\//, "");
+}
+
 /** A tracked repository uses its own local branch or origin, regardless of the project's ref spelling. */
 export function trackedRepositoryBranch(baseRef: string): string {
   return baseRef.replace(/^(?:refs\/heads\/|refs\/remotes\/origin\/|origin\/)/, "");

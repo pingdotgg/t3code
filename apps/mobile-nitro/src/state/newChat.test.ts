@@ -75,7 +75,10 @@ vi.mock("./vcs.ts", () => ({
       label: "list refs",
       run: (_registry: unknown, { input }: { input: { cwd: string } }) =>
         Effect.succeed({
-          refs: [{ name: input.cwd === "/api" ? "develop" : "development" }],
+          refs: [
+            { name: input.cwd === "/api" ? "develop" : "development" },
+            { name: "origin/topic", isRemote: true },
+          ],
           nextCursor: null,
           hasPrimaryRemote: false,
         }),
@@ -220,6 +223,23 @@ it("keeps a missing base editable until a selected repository supplies it or the
   updateNewChat({ baseBranch: "release" });
   expect((await send()).failure).toBeNull();
   expect(enqueueNewChat.mock.calls[1]?.[0]).toMatchObject({ branch: "release", text: "hello" });
+});
+
+it("recognizes a fully qualified local base without mistaking a tracking ref for it", async () => {
+  const { pullRequestReference: _pr, ...worktree } = appAtomRegistry.get(newChatDraftAtom)!;
+  for (const baseBranch of ["refs/heads/origin/topic", "refs/heads/development"]) {
+    appAtomRegistry.set(config, {
+      settings: {
+        ...DEFAULT_SERVER_SETTINGS,
+        projectSettingsOverrides: { project: { defaultWorktreeBaseBranch: baseBranch } },
+      },
+    });
+    appAtomRegistry.set(newChatDraftAtom, { ...worktree, baseBranch, startFromOrigin: false });
+    await send();
+  }
+  expect(enqueueNewChat.mock.calls.map(([chat]) => chat.branch)).toEqual([
+    "refs/heads/development",
+  ]);
 });
 
 it("starts a pull request chat switched to the current checkout without the pull request", async () => {

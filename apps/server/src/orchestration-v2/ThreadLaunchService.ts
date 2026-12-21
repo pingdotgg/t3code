@@ -55,6 +55,7 @@ import {
   flattenTemporaryWorktreeBranchName,
   formatGeneratedBranchName,
   isTemporaryWorktreeBranch,
+  stripLocalBranchPrefix,
 } from "@t3tools/shared/git";
 
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
@@ -507,7 +508,7 @@ const make = Effect.gen(function* () {
     // Git treats `-` as the previous checkout and `:/text` as a commit search.
     if (baseRef.startsWith(":")) return Effect.succeed(true);
     const refName = requireLocalBranch
-      ? `refs/heads/${baseRef}`
+      ? `refs/heads/${stripLocalBranchPrefix(baseRef)}`
       : baseRef === "-"
         ? "@{-1}"
         : baseRef;
