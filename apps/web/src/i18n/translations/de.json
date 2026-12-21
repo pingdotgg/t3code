@@ -23981,5 +23981,17 @@
   "c92bbabf1eecd3d7": "Beitrittsanfragen für T3 Connect",
   "af82430ae1f4707a": "Benachrichtigen, wenn eine Maschine beitreten möchte. Wenn du die Benachrichtigung schließt oder die Anfrage ablehnst, erhältst du 24 Stunden lang keine neuen Benachrichtigungen.",
   "01a419e11bbdf6df": "Maschine hinzufügen",
-  "db97f5806fa2df30": "Gemeldeter Name"
+  "db97f5806fa2df30": "Gemeldeter Name",
+  "9410d335c2702f0a": "Auf skills.sh verfügbar",
+  "703a04310e961aff": ["Install", " ", {"t": "code", "i": 1, "c": {"i": 2, "v": "v"}}, "?"],
+  "c71ae7f7074887f9": ["Von ", {"i": 1, "v": "v"}, " auf skills.sh, mit", " ", {"i": 2, "v": "v"}, " Installationen. Skills sind Anweisungen, denen dein Agent folgt. Installiere nur Skills, denen du vertraust."],
+  "867ddb13b88243dc": "Auf skills.sh ansehen",
+  "294a64da18f11c1c": "Installieren...",
+  "5624016c1907b478": "Global installieren",
+  "44e43c44ea81c03f": "Im Projekt installieren",
+  "cd24913577529094": [["source"], " · ", ["installs"], " Installationen"],
+  "5c9ff56ae98f9a53": ["", ["name"], " konnte nicht installiert werden."],
+  "558f3f297f08986b": ["Installiert: ", ["name"]],
+  "9197ce3551635052": "In jedem Projekt verfügbar. Starte die Agentensitzung neu, falls der Skill nicht erscheint.",
+  "0bb30bf4944cc017": "In diesem Projekt installiert. Starte die Agentensitzung neu, falls der Skill nicht erscheint."
 }

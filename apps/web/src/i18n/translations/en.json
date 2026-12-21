@@ -23602,5 +23602,17 @@
   "c92bbabf1eecd3d7": "T3 Connect join requests",
   "af82430ae1f4707a": "Show a notification when a machine asks to join. Dismissing or rejecting a request silences new notifications for 24 hours.",
   "01a419e11bbdf6df": "Add machine",
-  "db97f5806fa2df30": "Reported name"
+  "db97f5806fa2df30": "Reported name",
+  "9410d335c2702f0a": "Available on skills.sh",
+  "703a04310e961aff": ["Install", " ", {"t": "code", "i": 1, "c": {"i": 2, "v": "v"}}, "?"],
+  "c71ae7f7074887f9": ["From ", {"i": 1, "v": "v"}, " on skills.sh, with", " ", {"i": 2, "v": "v"}, " installs. Skills are instructions your agent follows, so only install ones you trust."],
+  "867ddb13b88243dc": "View on skills.sh",
+  "294a64da18f11c1c": "Installing...",
+  "5624016c1907b478": "Install globally",
+  "44e43c44ea81c03f": "Install to project",
+  "cd24913577529094": [["source"], " · ", ["installs"], " installs"],
+  "5c9ff56ae98f9a53": ["Could not install ", ["name"], "."],
+  "558f3f297f08986b": ["Installed ", ["name"]],
+  "9197ce3551635052": "Available in every project. Restart the agent session if it does not appear.",
+  "0bb30bf4944cc017": "Installed to this project. Restart the agent session if it does not appear."
 }
