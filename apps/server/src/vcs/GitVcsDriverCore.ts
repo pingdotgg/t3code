@@ -401,11 +401,13 @@ function parseReviewNumstatWithMeta(stdout: string): ParsedReviewNumstat {
     const filePath = previousPath !== null ? fields[++index]! : match[3]!;
     const changeType = changeTypes.get(filePath);
     const meta = rawByPath.get(filePath);
-    // A symlink's content is its target path, whatever its name says.
-    const symlink =
+    // Symlinks and gitlinks contain paths and commit IDs regardless of their extension.
+    const linksOnly =
       meta !== undefined &&
-      [meta.oldMode, meta.newMode].every((mode) => mode === "120000" || mode === "000000");
-    const binary = match[1] === "-" || (!symlink && isBinaryFormat(filePath));
+      [meta.oldMode, meta.newMode].every(
+        (mode) => mode === "120000" || mode === "160000" || mode === "000000",
+      );
+    const binary = match[1] === "-" || (!linksOnly && isBinaryFormat(filePath));
     if (binary) binaryPaths.add(filePath);
     files.push({
       path: filePath,
@@ -4607,7 +4609,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "GitVcsDriver.statusDetails.refreshIndex",
             cwd,
             [
-              // fsmonitor stays off as in every workspace read; keep leaves the untracked cache alone.
+              // Keep fsmonitor off for index writes and leave the untracked cache alone.
               "-c",
               "core.fsmonitor=false",
               "-c",
@@ -4668,6 +4670,36 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const isDefaultRefName = (name: string | null, base: string | null) =>
     name !== null && (name === base || (base === null && (name === "main" || name === "master")));
 
+  // Nested status inherits -c even if the submodule opted out. A gitlink can outlive
+  // .gitmodules, so check modes once per index version across the whole worktree.
+  const indexWithoutGitlinks = yield* Cache.makeWith(
+    ({ root, modesOnly }: { root: string; stamp: string; modesOnly: boolean }) =>
+      executeGit(
+        "GitVcsDriver.statusDetails.gitlinks",
+        root,
+        [
+          ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "ls-files",
+          modesOnly ? "--format=%(objectmode)" : "--stage",
+          "-z",
+        ],
+        { maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES },
+      ).pipe(
+        Effect.map(
+          ({ stdout, stdoutTruncated }) => !stdoutTruncated && !/(?:^|\0)160000[ \0]/.test(stdout),
+        ),
+        // Oversized listings stay ineligible until the index changes. Retry transient failures.
+        Effect.catchIf(
+          (error) => error.outputLength !== undefined,
+          () => Effect.succeed(false),
+        ),
+      ),
+    {
+      capacity: STATUS_UPSTREAM_REFRESH_CACHE_CAPACITY,
+      timeToLive: (exit) => (Exit.isSuccess(exit) ? Duration.infinity : Duration.zero),
+    },
+  );
+
   const readStatusDetailsLocal = Effect.fn("readStatusDetailsLocal")(function* (
     cwd: string,
     options?: GitVcsDriver.GitLocalStatusOptions,
@@ -4703,7 +4735,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             "config",
             "--null",
             "--get-regexp",
-            "^(status\\.showuntrackedfiles|core\\.trustctime|core\\.checkstat)$",
+            "^(status\\.showuntrackedfiles|core\\.(trustctime|checkstat|fsmonitor|untrackedcache))$",
           ],
           { allowNonZeroExit: true, env: configEnv },
         ).pipe(Effect.orElseSucceed(() => null)),
@@ -4734,28 +4766,19 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
           const newline = entry.indexOf("\n");
           return newline === -1
             ? [entry, null]
-            : [entry.slice(0, newline), entry.slice(newline + 1).trim()];
+            : [entry.slice(0, newline), entry.slice(newline + 1)];
         }),
     );
     // Hidden untracked files could not be committed; `all` stays as configured.
     const untrackedFilesHidden = untrackedFilesHiddenByConfig(
-      configValues.get("status.showuntrackedfiles") || null,
+      configValues.get("status.showuntrackedfiles")?.trim() || null,
     );
     // With weaker stat checks, an in-place edit restoring size and mtime matches stats a skipped
     // refresh left behind, so only a full refresh keeps the index's stats current.
     const indexRefreshReusable =
       configLookupOk &&
-      /^true$/i.test(configValues.get("core.trustctime") ?? "true") &&
-      /^default$/i.test(configValues.get("core.checkstat") ?? "default");
-    const statusArgs = [
-      ...WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
-      "status",
-      "--porcelain=2",
-      "--branch",
-      "-z",
-      ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
-      ...(includeDivergence ? [] : ["--no-ahead-behind"]),
-    ];
+      /^true$/i.test(configValues.get("core.trustctime")?.trim() ?? "true") &&
+      /^default$/i.test(configValues.get("core.checkstat")?.trim() ?? "default");
     const fields = paths.stdout.replace(/\n$/, "").split("\n");
     const pinnedHead =
       pinHead && paths.exitCode === 0 && /^(?:[\da-f]{40}|[\da-f]{64})$/.test(fields.at(-1) ?? "")
@@ -4797,6 +4820,31 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         return yield* lockError;
       }
     }
+    // Recheck the executable on each eligible read. Before Git 2.37, "true" can run as a
+    // hook and hide edits. Pin the boolean so a config change cannot substitute a command.
+    const readStatusConfig = Effect.gen(function* () {
+      const monitor = /^true$/i.test(configValues.get("core.fsmonitor") ?? "");
+      const untracked = /^true$/i.test(configValues.get("core.untrackedcache") ?? "");
+      if (
+        includeDivergence ||
+        !indexRefreshReusable ||
+        (!monitor && !untracked) ||
+        index === undefined ||
+        root === undefined
+      ) {
+        return WORKSPACE_GIT_HARDENED_CONFIG_ARGS;
+      }
+      const version = yield* executeGit("GitVcsDriver.version", cwd, ["version"]);
+      if (!gitVersionAtLeast(version.stdout, 37)) return WORKSPACE_GIT_HARDENED_CONFIG_ARGS;
+      // Git 2.38 added --format, avoiding paths and hashes in the bounded listing.
+      const modesOnly = gitVersionAtLeast(version.stdout, 38);
+      const stamp = yield* readIndexStamp(cwd, index);
+      const eligible = yield* Cache.get(indexWithoutGitlinks, { root, stamp, modesOnly });
+      if (!eligible || (yield* readIndexStamp(cwd, index)) !== stamp) {
+        return WORKSPACE_GIT_HARDENED_CONFIG_ARGS;
+      }
+      return ["-c", `core.fsmonitor=${monitor}`, "-c", `core.untrackedCache=${untracked}`];
+    }).pipe(Effect.orElseSucceed(() => WORKSPACE_GIT_HARDENED_CONFIG_ARGS));
     const repositoryPaths =
       commonDir && root
         ? {
@@ -4811,8 +4859,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const statusCacheKey = repositoryPaths?.gitCommonDir;
     const refsGeneration =
       statusCacheKey === undefined ? undefined : currentListRefsGeneration(statusCacheKey);
-    const readStatus = (env: NodeJS.ProcessEnv | undefined) =>
-      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, statusArgs, {
+    const readStatus = (env: NodeJS.ProcessEnv | undefined, args: readonly string[]) =>
+      executeGitWithStableDiagnostics("GitVcsDriver.statusDetails.status", cwd, args, {
         allowNonZeroExit: true,
         maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
         ...(env ? { env } : {}),
@@ -4823,22 +4871,30 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         }),
       );
     // Porcelain diff rewrites indexes despite GIT_OPTIONAL_LOCKS=0; plumbing with -M preserves rename detection.
-    const readNumstat = (env: NodeJS.ProcessEnv | undefined) => (ref: string) =>
+    const readNumstat = (
+      ref: string,
+      env: NodeJS.ProcessEnv | undefined,
+      statusConfig: readonly string[] = WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+    ) =>
       executeGitWithStableDiagnostics(
         "GitVcsDriver.statusDetails.numstat",
         cwd,
-        [...WORKSPACE_GIT_HARDENED_CONFIG_ARGS, "diff-index", "-M", "--numstat", "-z", ref, "--"],
+        [...statusConfig, "diff-index", "-M", "--numstat", "-z", ref, "--"],
         {
           allowNonZeroExit: true,
           maxOutputBytes: REVIEW_METADATA_MAX_OUTPUT_BYTES,
           ...(env ? { env } : {}),
         },
       );
-    const readWorkingTree = (ref: string, env: NodeJS.ProcessEnv | undefined) =>
-      readNumstat(env)(ref).pipe(
+    const readWorkingTree = (
+      ref: string,
+      env: NodeJS.ProcessEnv | undefined,
+      config?: readonly string[],
+    ) =>
+      readNumstat(ref, env, config).pipe(
         Effect.filterOrElse(
           (result) => result.exitCode === 0 || !isUnbornHeadStderr(result.stderr),
-          () => Effect.flatMap(readEmptyTreeHash(cwd), readNumstat(env)),
+          () => Effect.flatMap(readEmptyTreeHash(cwd), (empty) => readNumstat(empty, env)),
         ),
         Effect.flatMap((result) => {
           if (result.exitCode === 0) {
@@ -4889,7 +4945,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
     const resolvedIndexPath = indexPath ? path.resolve(cwd, indexPath) : undefined;
-    const [[statusResult, numstatResult, skippedRefresh], [hasPrimaryRemote, defaultBranch]] =
+    const [[statusResult, numstatResult, skippedRefresh, args], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
@@ -4899,12 +4955,23 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             ).pipe(
               Effect.flatMap((skippedRefresh) =>
                 Effect.gen(function* () {
+                  // The index can gain a gitlink while the private refresh runs.
+                  const config = yield* readStatusConfig;
+                  const args = [
+                    ...config,
+                    "status",
+                    "--porcelain=2",
+                    "--branch",
+                    "-z",
+                    ...(untrackedFilesHidden ? ["--untracked-files=normal"] : []),
+                    ...(includeDivergence ? [] : ["--no-ahead-behind"]),
+                  ];
                   const startedAt = yield* Clock.currentTimeMillis;
                   const [status, numstat] = yield* Effect.all(
                     [
-                      readStatus(env),
+                      readStatus(env, args),
                       (includeNumstat
-                        ? readWorkingTree(pinnedHead ?? "HEAD", env)
+                        ? readWorkingTree(pinnedHead ?? "HEAD", env, config)
                         : Effect.succeed([])
                       ).pipe(Effect.result),
                     ],
@@ -4923,7 +4990,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       }),
                     ),
                   );
-                  return [status, numstat, skippedRefresh] as const;
+                  return [status, numstat, skippedRefresh, args] as const;
                 }),
               ),
             ),
@@ -4960,7 +5027,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         ...gitCommandContext({
           operation: "GitVcsDriver.statusDetails.status",
           cwd,
-          args: statusArgs,
+          args,
         }),
         detail: "Git status failed.",
         exitCode: statusResult.exitCode,
@@ -8755,6 +8822,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
       const message = yield* Effect.forkChild(readReviewCommitMessage(cwd, commit.sha));
       const diffArgs = [
         ...REVIEW_DIFF_ARGS,
+        "--ignore-submodules=none",
         ...(input.ignoreWhitespace ? ["--ignore-all-space"] : []),
       ];
       const readCommitStats = executeGit(
@@ -9328,6 +9396,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     ).pipe(retryWhileConfigLocked);
   });
 
+  // Git refuses, or resolves to nothing, a name that a branch and a tag share.
+  const qualifyBranchName = Effect.fnUntraced(function* (cwd: string, refName: string) {
+    return !refName.startsWith("refs/") && (yield* branchExists(cwd, refName))
+      ? `refs/heads/${refName}`
+      : refName;
+  });
+
   // `git branch` writes a remote start point's upstream itself and fails outright if the
   // config is locked, so tracking is recorded afterwards by a write that retries.
   const createBranchAt = Effect.fn("createBranchAt")(function* (
@@ -9336,7 +9411,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     fallbackErrorDetail: string,
   ) {
     // `git branch` does not read a lone - as the previous checkout.
-    const startPoint = input.startPoint === "-" ? "@{-1}" : input.startPoint;
+    const startPoint =
+      input.startPoint === "-" ? "@{-1}" : yield* qualifyBranchName(input.cwd, input.startPoint);
     yield* executeGitWithStableDiagnostics(
       operation,
       input.cwd,
@@ -9386,7 +9462,13 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const result = yield* executeGitWithStableDiagnostics(
       "GitVcsDriver.resolveBranchName.resolveRef",
       cwd,
-      ["rev-parse", "--symbolic-full-name", "--verify", "--end-of-options", refName],
+      [
+        "rev-parse",
+        "--symbolic-full-name",
+        "--verify",
+        "--end-of-options",
+        yield* qualifyBranchName(cwd, refName),
+      ],
       { allowNonZeroExit: true },
     );
     if (result.exitCode !== 0) {
@@ -10989,17 +11071,17 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const fetchRemoteBranch: GitVcsDriver.GitVcsDriver["Service"]["fetchRemoteBranch"] = Effect.fn(
     "fetchRemoteBranch",
   )(function* (input) {
+    const targetRef = `refs/remotes/${input.remoteName}/${input.remoteBranch}`;
     yield* runGit("GitVcsDriver.fetchRemoteBranch.fetch", input.cwd, [
       "fetch",
       "--quiet",
       "--no-tags",
       "--",
       input.remoteName,
-      `+refs/heads/${input.remoteBranch}:refs/remotes/${input.remoteName}/${input.remoteBranch}`,
+      `+refs/heads/${input.remoteBranch}:${targetRef}`,
     ]);
 
     const localBranchAlreadyExists = yield* branchExists(input.cwd, input.localBranch);
-    const targetRef = `${input.remoteName}/${input.remoteBranch}`;
     if (!localBranchAlreadyExists) {
       return yield* createBranchAt(
         "GitVcsDriver.fetchRemoteBranch.materialize",
