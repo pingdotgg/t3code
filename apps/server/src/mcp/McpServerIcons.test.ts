@@ -65,6 +65,7 @@ const iconServer = (options?: {
     Effect.promise(
       () =>
         new Promise<{ readonly url: string; readonly close: () => void }>((resolve) => {
+          const pending = new Set<NodeHttp.ServerResponse>();
           const server = NodeHttp.createServer((request, response) => {
             let body = "";
             request.on("data", (chunk) => (body += chunk));
@@ -80,6 +81,11 @@ const iconServer = (options?: {
               if (request.headers.authorization !== "Bearer t3-token") {
                 response.writeHead(401);
                 return response.end();
+              }
+              if (request.url === "/slow.png") {
+                pending.add(response);
+                request.on("close", () => pending.delete(response));
+                return;
               }
               if (request.url === "/page.html") {
                 response.writeHead(200, { "content-type": "text/html" });
@@ -126,7 +132,13 @@ const iconServer = (options?: {
           });
           server.listen(0, "127.0.0.1", () => {
             const { port } = server.address() as { port: number };
-            resolve({ url: `http://127.0.0.1:${port}/mcp`, close: () => server.close() });
+            resolve({
+              url: `http://127.0.0.1:${port}/mcp`,
+              close: () => {
+                for (const response of pending) response.destroy();
+                server.close();
+              },
+            });
           });
         }),
     ),
@@ -189,6 +201,22 @@ it.effect("stops after the advertised icon cap and falls back to the favicon", (
         { src: "/huge.png" },
         { src: PIXEL },
       ],
+    });
+    const icons = yield* McpServerIcons.McpServerIcons;
+    assert.strictEqual(
+      yield* icons.iconFor(server.url, { authorization: "Bearer t3-token" }),
+      `data:image/x-icon;base64,${Buffer.from("ico").toString("base64")}`,
+    );
+  }).pipe(
+    Effect.scoped,
+    Effect.provide(McpServerIcons.layer.pipe(Layer.provide(FetchHttpClient.layer))),
+  ),
+);
+
+it.live("reserves time for favicon fallback when a later advertised icon stalls", () =>
+  Effect.gen(function* () {
+    const server = yield* iconServer({
+      icons: [{ src: "https://cdn.other.example/logo.png" }, { src: "/slow.png" }],
     });
     const icons = yield* McpServerIcons.McpServerIcons;
     assert.strictEqual(

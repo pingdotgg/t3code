@@ -18,7 +18,8 @@ import { parseCredentialDestination } from "./mcpUpstreamDestination.ts";
 /** Kept small: every icon travels with each listing. */
 const MAX_ICON_BYTES = 24 * 1024;
 const MAX_REDIRECTS = 2;
-const LOOKUP_TIMEOUT = "4 seconds";
+const LOOKUP_TIMEOUT_MS = 4_000;
+const FAVICON_RESERVE_MS = 1_000;
 const FOUND_TTL_MS = 6 * 60 * 60_000;
 const MISSING_TTL_MS = 10 * 60_000;
 
@@ -178,8 +179,17 @@ const make = Effect.gen(function* () {
   const lookUp = Effect.fn("McpServerIcons.lookUp")(
     function* (destination: URL, headers: Readonly<Record<string, string>> | undefined) {
       if (headers !== undefined) {
+        const deadline = (yield* Clock.currentTimeMillis) + LOOKUP_TIMEOUT_MS - FAVICON_RESERVE_MS;
         for (const source of yield* advertised(destination, headers)) {
-          const icon = yield* advertisedImage(destination, source, headers);
+          const inline = source.startsWith("data:image/");
+          const remaining = deadline - (yield* Clock.currentTimeMillis);
+          if (!inline && remaining <= 0) continue;
+          const icon = yield* inline
+            ? advertisedImage(destination, source, headers)
+            : advertisedImage(destination, source, headers).pipe(
+                Effect.timeout(remaining),
+                Effect.orElseSucceed(() => undefined),
+              );
           if (icon !== undefined) return icon;
         }
       }
@@ -190,7 +200,7 @@ const make = Effect.gen(function* () {
       return undefined;
     },
     // The whole lookup, body reads included: a server that stalls gets no icon, not a hung list.
-    Effect.timeout(LOOKUP_TIMEOUT),
+    Effect.timeout(LOOKUP_TIMEOUT_MS),
     Effect.orElseSucceed(() => undefined),
   );
 
