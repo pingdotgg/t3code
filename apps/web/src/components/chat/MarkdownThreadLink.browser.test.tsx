@@ -67,7 +67,8 @@ vi.mock(import("../../state/environments"), () => ({
     { environmentId: EnvironmentId.make("remote"), label: "Remote" },
     { environmentId: EnvironmentId.make("saved-vm"), label: "Saved VM" },
   ],
-  useConnectedEnvironmentIds: () => state.connected as never,
+  useEnvironmentConnected: (environmentId: string | null) =>
+    environmentId !== null && state.connected.includes(environmentId),
 }));
 vi.mock(import("../../state/peerLinks"), () => ({
   useLinkedEnvironments: ((environmentId: string | null) =>
