@@ -18720,7 +18720,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         if (
-          isDelegatedAppThread(thread) &&
           latest?.status === "failed" &&
           latest.providerInstanceId === thread.providerInstanceId
         ) {
@@ -18729,10 +18728,28 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             turnItemStatuses: ["failed"],
             turnItemRunId: latest.id,
           });
-          if (latestRootProviderFailure(latest, turnItems)?.class === "usage_limit") {
+          const failure = latestRootProviderFailure(latest, turnItems);
+          if (failure?.class === "usage_limit") {
             // Arming and settlement share this lock, including commits at the snapshot's timestamp.
             const settings = yield* serverSettings.getSettings.pipe(Effect.orDie);
             const now = yield* DateTime.now;
+            const nowMs = DateTime.toEpochMillis(now);
+            const delegated = isDelegatedAppThread(thread);
+            const armedSnooze =
+              !delegated &&
+              thread.limitRecovery?.snooze === true &&
+              thread.limitRecovery.runId === latest.id &&
+              (failure.resetAt == null || thread.limitRecovery.resetAt === failure.resetAt) &&
+              thread.snoozedUntil != null &&
+              DateTime.toEpochMillis(thread.snoozedUntil) > nowMs &&
+              Date.parse(thread.limitRecovery.resetAt) > nowMs;
+            if (armedSnooze) {
+              return yield* new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause: "The thread is waiting for usage-limit recovery.",
+              });
+            }
             const recoveries = yield* projectionStore
               .getLimitRecoveryCandidates({
                 threadId: thread.id,
@@ -18748,23 +18765,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               limitRecoveryCommand(
                 recovery,
                 settings.autoResumeLimitedThreads,
-                DateTime.toEpochMillis(now),
+                nowMs,
                 settings.snoozeLimitedThreads,
               );
             const armed =
-              recovery?.limitRecovery?.autoResume &&
+              recovery?.limitRecovery?.autoResume === true &&
               recovery.limitRecovery.runId === recovery.latestRunId &&
               recovery.limitRecovery.resetAt === recovery.usageLimitResetAt;
-            if (
-              armed ||
-              (arm?.type === "thread.metadata.update" &&
-                arm.limitRecovery?.autoResume &&
-                !(yield* stopReachedRun(command, thread.id, arm.limitRecovery.runId)))
-            ) {
+            const pendingArm =
+              arm?.type === "thread.metadata.update" &&
+              arm.limitRecovery != null &&
+              (arm.limitRecovery.autoResume || (!delegated && arm.limitRecovery.snooze === true)) &&
+              !(yield* stopReachedRun(command, thread.id, arm.limitRecovery.runId));
+            if (armed || pendingArm) {
               return yield* new OrchestratorDispatchError({
                 commandId: command.commandId,
                 commandType: command.type,
-                cause: "The delegated thread is waiting for usage-limit recovery.",
+                cause: delegated
+                  ? "The delegated thread is waiting for usage-limit recovery."
+                  : "The thread is waiting for usage-limit recovery.",
               });
             }
           }
