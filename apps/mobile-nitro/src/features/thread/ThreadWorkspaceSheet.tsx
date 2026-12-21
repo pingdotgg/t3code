@@ -200,24 +200,27 @@ export function ThreadWorkspaceSheet() {
                   paddingBottom: 12,
                 }}
               >
-                <ProjectFavicon
-                  environmentId={project.environmentId}
-                  faviconPath={project.faviconPath}
-                  projectIcon={project.projectIcon}
-                  projectTitle={project.title}
-                  size={20}
-                  workspaceRoot={project.workspaceRoot}
-                />
-                <View layout={{ flex: 1, gap: 2 }}>
-                  <Text
-                    fontSize={15}
-                    fontWeight="medium"
-                    color={theme.foreground}
-                    numberOfLines={1}
-                    iosRenderer="label"
-                  >
-                    {project.title}
-                  </Text>
+                <View layout={{ flex: 1, gap: 4 }}>
+                  <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+                    <ProjectFavicon
+                      environmentId={project.environmentId}
+                      faviconPath={project.faviconPath}
+                      projectIcon={project.projectIcon}
+                      projectTitle={project.title}
+                      size={18}
+                      workspaceRoot={project.workspaceRoot}
+                    />
+                    <Text
+                      layout={{ flex: 1 }}
+                      fontSize={15}
+                      fontWeight="medium"
+                      color={theme.foreground}
+                      numberOfLines={1}
+                      iosRenderer="label"
+                    >
+                      {project.title}
+                    </Text>
+                  </View>
                   <Text
                     fontSize={12}
                     color={theme.secondary}
@@ -245,14 +248,14 @@ export function ThreadWorkspaceSheet() {
               layout={{
                 flexDirection: "row",
                 alignItems: "center",
-                gap: 12,
+                gap: 8,
                 paddingLeft: 14,
                 paddingRight: 14,
                 paddingTop: 12,
                 paddingBottom: 12,
               }}
             >
-              <Icon name="folder" size={20} color={theme.iconMuted} />
+              <Icon name="text.bubble" size={18} color={theme.iconMuted} />
               <Text fontSize={15} fontWeight="medium" color={theme.foreground} layout={{ flex: 1 }}>
                 {m(msg("No project"))}
               </Text>

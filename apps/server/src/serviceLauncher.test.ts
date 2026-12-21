@@ -867,6 +867,7 @@ import assert from "node:assert/strict";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 const context = JSON.parse(process.env.T3_SERVICE_LAUNCHER_CONTEXT);
 assert.equal(context.protocol, ${SERVICE_LAUNCHER_PROTOCOL});
+assert.equal(context.waitsForMigrations, true);
 if (context.update?.status === "pending") {
   const state = JSON.parse(readFileSync(${JSON.stringify(statePath)}, "utf8"));
   assert.equal(state.activeVersion, "1.0.0");
@@ -1522,11 +1523,25 @@ if (context.update?.status === "pending") {
           activeVersion: "1.0.0",
         }),
       );
+      // Linux reflinks online, whatever filesystem and kernel run the test: a shim stands in
+      // for the reflink. macOS `cp -c` clones offline.
+      const canClone = (yield* HostProcess.Platform) === "linux";
+      if (canClone) {
+        const bin = path.join(root, "bin");
+        yield* fs.makeDirectory(bin);
+        yield* fs.writeFileString(
+          path.join(bin, "cp"),
+          `#!${process.execPath}\nrequire("node:fs").copyFileSync(...process.argv.slice(-2));\n`,
+        );
+        yield* fs.chmod(path.join(bin, "cp"), 0o755);
+        vi.stubEnv("PATH", `${bin}:${(yield* HostProcess.Environment).PATH ?? ""}`);
+        yield* Effect.addFinalizer(() => Effect.sync(() => vi.unstubAllEnvs()));
+      }
       const launcher = new Launcher(
         root,
         yield* Effect.promise(() => readServiceState(statePath)),
         {
-          backupSpaceProbe: { canClone: async () => false },
+          backupSpaceProbe: { canClone: async () => canClone, cloneBlocksReads: async () => false },
         },
       );
       yield* Effect.promise(() =>
