@@ -11,6 +11,11 @@ import {
   isUnknownUnionMember,
   UnknownUnionMember,
 } from "./baseSchemas.ts";
+import {
+  SourceControlPublishHostInput,
+  SourceControlPublishRepositoryInput,
+  SourceControlRepositoryLookupInput,
+} from "./sourceControl.ts";
 
 const at = "2026-10-05T00:00:00.000Z";
 const Shape = Schema.Union([
@@ -76,5 +81,28 @@ describe("ForwardCompatibleUnionArray", () => {
       { kind: "square", side: 2 },
     ]);
     expect(decoded.map((shape) => shape.kind)).toEqual(["circle", "square"]);
+  });
+});
+
+describe("source control cwd edge whitespace", () => {
+  it("preserves leading and trailing spaces in lookup and publish cwd", () => {
+    const cwd = " /tmp/demo/repo ";
+    const lookup = { provider: "github", repository: "octocat/t3code", cwd };
+    const publish = {
+      cwd,
+      provider: "github",
+      repository: "octocat/t3code",
+      visibility: "private",
+    };
+    const publishHost = { cwd, provider: "github" };
+
+    expect(fromWire(SourceControlRepositoryLookupInput)(lookup).cwd).toBe(cwd);
+    expect(fromWire(SourceControlPublishRepositoryInput)(publish).cwd).toBe(cwd);
+    expect(fromWire(SourceControlPublishHostInput)(publishHost).cwd).toBe(cwd);
+    expect(() => fromWire(SourceControlRepositoryLookupInput)({ ...lookup, cwd: "   " })).toThrow();
+    expect(() =>
+      fromWire(SourceControlPublishRepositoryInput)({ ...publish, cwd: "   " }),
+    ).toThrow();
+    expect(() => fromWire(SourceControlPublishHostInput)({ ...publishHost, cwd: "   " })).toThrow();
   });
 });
