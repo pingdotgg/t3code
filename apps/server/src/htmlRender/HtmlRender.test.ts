@@ -631,4 +631,23 @@ describe("HtmlRender", () => {
       expect(yield* htmlRender.prepare(uncHtml, true)).toContain(uncHtml);
     }).pipe(Effect.provide(layerTest)),
   );
+
+  it.effect("decodes a file:/// image URL before trying its literal path", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const htmlRender = yield* HtmlRender.HtmlRender;
+      const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-html-images-" });
+      const spaced = path.join(directory, "a b.png");
+      const GIF_BYTES = new TextEncoder().encode("GIF89a");
+      yield* fileSystem.writeFile(spaced, PNG_BYTES);
+      yield* fileSystem.writeFile(path.join(directory, "a%20b.png"), GIF_BYTES);
+
+      const prepared = yield* htmlRender.prepare(
+        `<img src="${NodeURL.pathToFileURL(spaced).href}">`,
+        true,
+      );
+      expect(prepared).toContain(`<img src="data:image/png;base64,${Base64.encode(PNG_BYTES)}">`);
+    }).pipe(Effect.provide(layerTest)),
+  );
 });
