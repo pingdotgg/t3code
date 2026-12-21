@@ -452,6 +452,20 @@ it("matches the words beside a formula drawn as math", () => {
   expect(word && shown.slice(word.start, word.end)).not.toBe("over");
 });
 
+it("resyncs on the first equal run ahead, however far the shown text has drifted", () => {
+  const filler = (count: number) => Array.from({ length: count }, () => "aside").join(" ");
+  const markdown = "One two three four. Five six seven eight.";
+  const shown = `${filler(300)} One two zero. ${filler(300)} One two three four. ${filler(20)} Five six seven eight. Five six seven eight.`;
+  const speech = readAloudSpeech(markdown, true);
+  const locate = readAloudShownText(markdown, shown);
+  const at = (spoken: string) => {
+    const start = speech.text.indexOf(spoken);
+    return locate(readAloudPosition(speech, start, start + spoken.length)!).word?.start;
+  };
+  expect(at("three")).toBe(shown.indexOf("three"));
+  expect(at("six")).toBe(shown.indexOf("six"));
+});
+
 it("reads from a tapped word, else from the block of the line tapped", () => {
   const markdown = "Einstein wrote $E = mc^2$.\n\nNext paragraph.";
   const shown = "Einstein wrote \uFFFC.\nNext paragraph.";

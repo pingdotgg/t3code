@@ -2200,9 +2200,9 @@
   "db330a304b3c7a17": "Non connecté",
   "f642a2c310cf519a": "Vidé.",
   "cb3de01825167957": "Impossible de vider le cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Cet appareil met en cache la liste des fils de chaque environnement, les fils ouverts et la configuration du serveur sous ",
+  "9e2624f11f648c4c": "Cet appareil met en cache la liste des fils de chaque environnement, les fils ouverts, leurs images et la configuration du serveur dans le répertoire de cache de l’app pour afficher les fils avant leur chargement. Le vider conserve vos environnements, connexions et paramètres ; le cache se remplit à nouveau à mesure que vous utilisez l’app. Android peut aussi le vider quand l’espace de stockage se fait rare.",
+  "e82d9cb4f8739fb0": [
+    "Cet appareil met en cache la liste des fils de chaque environnement, les fils ouverts, leurs images et la configuration du serveur sous ",
     ["path"],
     " pour afficher les fils avant leur chargement. Le vider conserve vos environnements, connexions et paramètres ; le cache se remplit à nouveau à mesure que vous utilisez l’app. iOS peut aussi le vider quand l’espace de stockage se fait rare."
   ],
@@ -11612,6 +11612,7 @@
   "4d8592f80d61f581": "Aucun fichier trouvé",
   "a8241e5e113bd569": "Sélectionner la ligne",
   "3febc68d653d9a80": "Sélectionner une plage de lignes",
+  "9e0d01a5e08c6f0a": "Cette ligne est trop longue pour les lecteurs d’écran. Désactivez le retour à la ligne pour la lire.",
   "bbb646ab4aec078f": "Sélectionner du texte",
   "0894d32c42fe7e31": "Texte brut",
   "f6709876b351298a": "Fermer la recherche de fichiers",

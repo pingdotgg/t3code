@@ -2191,9 +2191,9 @@
   "db330a304b3c7a17": "Não conectado",
   "f642a2c310cf519a": "Limpo.",
   "cb3de01825167957": "Não foi possível limpar o cache.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "Este dispositivo guarda em cache a lista de threads, as threads abertas e a configuração do servidor de cada ambiente em ",
+  "9e2624f11f648c4c": "Este dispositivo guarda em cache a lista de threads, as threads abertas, suas imagens e a configuração do servidor de cada ambiente no diretório de cache do app, para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O Android também pode limpá-lo quando o armazenamento estiver baixo.",
+  "e82d9cb4f8739fb0": [
+    "Este dispositivo guarda em cache a lista de threads, as threads abertas, suas imagens e a configuração do servidor de cada ambiente em ",
     ["path"],
     ", para que as threads apareçam antes de carregar. Limpar o cache mantém seus ambientes, logins e configurações; o cache volta a ser preenchido conforme você usa o app. O iOS também pode limpá-lo quando o armazenamento estiver baixo."
   ],
@@ -11549,6 +11549,7 @@
   "4d8592f80d61f581": "Nenhum arquivo encontrado",
   "a8241e5e113bd569": "Selecionar linha",
   "3febc68d653d9a80": "Selecionar intervalo de linhas",
+  "9e0d01a5e08c6f0a": "Esta linha é longa demais para leitores de tela. Desative a quebra de linha para lê-la.",
   "bbb646ab4aec078f": "Selecionar texto",
   "0894d32c42fe7e31": "Texto simples",
   "f6709876b351298a": "Fechar pesquisa de arquivos",

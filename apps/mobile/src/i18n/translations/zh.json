@@ -2090,9 +2090,9 @@
   "db330a304b3c7a17": "未连接",
   "f642a2c310cf519a": "已清除。",
   "cb3de01825167957": "无法清除缓存。",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "此设备会将每个环境的会话列表、已打开的会话和服务器配置缓存在 ",
+  "9e2624f11f648c4c": "此设备会将每个环境的会话列表、已打开的会话及其图片和服务器配置缓存在应用的缓存目录中，以便会话在加载完成前就能显示。清除缓存会保留你的环境、登录信息和设置；缓存会随着使用重新填充。存储空间不足时，Android 也可能会清除它。",
+  "e82d9cb4f8739fb0": [
+    "此设备会将每个环境的会话列表、已打开的会话及其图片和服务器配置缓存在 ",
     ["path"],
     " 下，以便会话在加载完成前就能显示。清除缓存会保留你的环境、登录信息和设置；缓存会随着使用重新填充。存储空间不足时，iOS 也可能会清除它。"
   ],
@@ -10573,6 +10573,7 @@
   "4d8592f80d61f581": "未找到文件",
   "a8241e5e113bd569": "选择行",
   "3febc68d653d9a80": "选择行范围",
+  "9e0d01a5e08c6f0a": "此行过长，屏幕阅读器无法读取。关闭自动换行即可阅读。",
   "bbb646ab4aec078f": "选择文本",
   "0894d32c42fe7e31": "纯文本",
   "f6709876b351298a": "关闭文件搜索",

@@ -2123,9 +2123,9 @@
   "db330a304b3c7a17": "연결되지 않음",
   "f642a2c310cf519a": "지웠습니다.",
   "cb3de01825167957": "캐시를 지울 수 없습니다.",
-  "bb9c3e90a29d5145": "This device caches each environment's thread list, opened threads and server config in the app cache directory so threads paint before they load. Clearing it keeps your environments, sign-ins and settings; the cache refills as you use the app. Android may also clear it when storage runs low.",
-  "fc4c03fcf791c13d": [
-    "이 기기는 스레드가 로드되기 전에 표시되도록 각 환경의 스레드 목록, 연 스레드, 서버 구성을 ",
+  "9e2624f11f648c4c": "이 기기는 스레드가 로드되기 전에 표시되도록 각 환경의 스레드 목록, 연 스레드와 그 이미지, 서버 구성을 앱 캐시 디렉터리에 캐시합니다. 지워도 환경, 로그인 정보, 설정은 유지되며 앱을 사용하면 캐시가 다시 채워집니다. 저장 공간이 부족하면 Android가 지울 수도 있습니다.",
+  "e82d9cb4f8739fb0": [
+    "이 기기는 스레드가 로드되기 전에 표시되도록 각 환경의 스레드 목록, 연 스레드와 그 이미지, 서버 구성을 ",
     ["path"],
     "에 캐시합니다. 지워도 환경, 로그인 정보, 설정은 유지되며 앱을 사용하면 캐시가 다시 채워집니다. 저장 공간이 부족하면 iOS가 지울 수도 있습니다."
   ],
@@ -10873,6 +10873,7 @@
   "4d8592f80d61f581": "파일이 없습니다",
   "a8241e5e113bd569": "줄 선택",
   "3febc68d653d9a80": "줄 범위 선택",
+  "9e0d01a5e08c6f0a": "이 줄은 스크린 리더로 읽기에는 너무 깁니다. 읽으려면 줄 바꿈을 끄세요.",
   "bbb646ab4aec078f": "텍스트 선택",
   "0894d32c42fe7e31": "일반 텍스트",
   "f6709876b351298a": "파일 검색 닫기",
