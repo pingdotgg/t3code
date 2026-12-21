@@ -326,6 +326,15 @@ function labelText(node: XmlNode): string {
   // script, or an SVG's metadata and description.
   const tag = tagName(node);
   if (omitted.has(tag) || tag === "metadata" || tag === "desc") return "";
+  // Pandoc's $5\,\mathrm{kg}$ and $x=1 \quad y=2$ space their parts with <mspace>. Keep a space
+  // where it has a positive width, as the page shows, so the title does not read 5kg or x=1y=2.
+  if (tag === "mspace") {
+    const width = node.attrs.width?.trim() ?? "";
+    const named = /^(?:(?:very){0,2}(?:thin|thick)|medium)mathspace$/.test(width);
+    const length =
+      /^\+?(?:\d+(?:\.\d*)?|\.\d+)(?:px|in|cm|mm|pt|pc|q|r?(?:em|ex|ch|cap|ic|lh)|(?:[sld]?v|cq)(?:[whib]|min|max))$/i;
+    return named || (length.test(width) && parseFloat(width) > 0) ? " " : "";
+  }
   if (node.name === "img")
     return node.attrs.alt?.trim() ? node.attrs.alt : (node.attrs.title ?? "");
   // A plain-text title keeps the 2 of m² and H₂O raised or lowered, as the page shows it.
@@ -352,7 +361,25 @@ function labelText(node: XmlNode): string {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
     if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
   }
-  return node.name === "#text" ? node.text : node.children.map(navLabelText).join("");
+  if (node.name === "#text") return node.text;
+  const parts = node.children.map(navLabelText);
+  // As in the document text, a MathML space only parts a word or number from the next one; beside
+  // an operator it is left out, so $a \, + b$ reads a+b.
+  node.children.forEach((child, index) => {
+    if (tagName(child) !== "mspace" || parts[index] !== " ") return;
+    const before = parts.slice(0, index).join("").trimEnd().slice(-1);
+    const after = parts
+      .slice(index + 1)
+      .join("")
+      .trimStart()
+      .slice(0, 1);
+    if (
+      (before && !/[\p{L}\p{M}\p{Nd})]/u.test(before)) ||
+      (after && !/[\p{L}\p{Nd}(]/u.test(after))
+    )
+      parts[index] = "";
+  });
+  return parts.join("");
 }
 
 // Resolve references once per navigation document, including labels after the table of contents.
