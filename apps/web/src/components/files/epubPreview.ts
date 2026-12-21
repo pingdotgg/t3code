@@ -320,6 +320,12 @@ function labelText(node: XmlNode): string {
   }
   // Pandoc's $\frac{1}{2}$ and $\sqrt{2}$ read 1/2 and √2, not as digits run together.
   if (tag === "msqrt") return `√${mathGroup(node.children)}`;
+  // $\sqrt[3]{125}$ reads ³√125, not 1253, when the index is a plain number.
+  if (tag === "mroot") {
+    const [base, index, extra] = node.children.filter((child) => child.name !== "#text");
+    const number = index && !extra ? scriptNumber("sup", navLabelText(index).trim()) : undefined;
+    if (base && number) return `${number}√${mathGroup([base])}`;
+  }
   if (tag === "mfrac" && parseFloat(node.attrs.linethickness ?? "1") !== 0) {
     const [top, bottom, extra] = node.children.filter((child) => child.name !== "#text");
     if (top && bottom && !extra) return `${mathGroup([top])}/${mathGroup([bottom])}`;
