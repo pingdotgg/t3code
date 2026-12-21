@@ -142,14 +142,12 @@ export function getProjectFilePickerMatches(
 ): ProjectFilePickerMatch[] {
   if (limit <= 0) return [];
 
-  const queryChars = composedCharacters(
-    normalizeSearchQuery(rawQuery, {
-      trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
-    }).replaceAll(/\s/g, ""),
-  )
+  const query = normalizeSearchQuery(rawQuery, {
+    trimLeadingPattern: PATH_QUERY_PREFIX_PATTERN,
+  }).replaceAll(/\s/g, "");
+  const queryChars = composedCharacters(query)
     .map(foldCharacter)
     .filter((char) => char.length > 0);
-  const query = queryChars.join("");
   const matches: ProjectFilePickerMatch[] = [];
 
   for (const entry of entries) {

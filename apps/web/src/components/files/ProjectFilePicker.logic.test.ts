@@ -53,5 +53,10 @@ describe("getProjectFilePickerMatches", () => {
         },
       ],
     );
+    assert.deepEqual(
+      getProjectFilePickerMatches([{ kind: "file", path: "src/café-cafe.ts" }], "café")[0]
+        ?.nameMatchIndices,
+      [0, 1, 2, 3],
+    );
   });
 });
