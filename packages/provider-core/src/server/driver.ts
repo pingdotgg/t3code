@@ -51,6 +51,7 @@ export interface ProviderInstance {
   readonly snapshot: ManagedServerProvider;
   readonly snapshotForCwd?: (
     cwd: string,
+    extraRoots?: ReadonlyArray<string>,
   ) => Effect.Effect<ProviderWorkspaceSnapshot, ProviderDriverError>;
   /** `snapshotForCwd` can return `workspaceModels`. Without it, model lookups skip the scan. */
   readonly listsWorkspaceModels?: boolean;

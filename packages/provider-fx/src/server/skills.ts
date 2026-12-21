@@ -225,25 +225,29 @@ function validSkillName(name: string): boolean {
  * fx scans the workspace roots of each directory from the workspace up to,
  * not including, HOME, then its managed root, then the home roots.
  */
-function skillRoots(path: Path.Path, cwd: string, home: string) {
+function skillRoots(path: Path.Path, cwd: string, home: string, extraRoots: ReadonlyArray<string>) {
   const roots: Array<{
     readonly directory: string;
     readonly scope: string;
     readonly rank: number;
     readonly followsLinks: boolean;
   }> = [];
+  const workspaceDirs: Array<string> = [];
   for (let current = cwd; current !== home;) {
+    workspaceDirs.push(current);
+    const parent = path.dirname(current);
+    if (parent === current) break;
+    current = parent;
+  }
+  for (const dir of [...workspaceDirs, ...extraRoots.filter((r) => r !== home)]) {
     for (const root of FX_WORKSPACE_ROOTS) {
       roots.push({
-        directory: path.join(current, root.relative),
+        directory: path.join(dir, root.relative),
         scope: "project",
         rank: root.rank,
         followsLinks: root.followsLinks ?? true,
       });
     }
-    const parent = path.dirname(current);
-    if (parent === current) break;
-    current = parent;
   }
   for (const root of FX_HOME_ROOTS) {
     roots.push({
@@ -347,6 +351,7 @@ const discoverSkillsInRoot = Effect.fn("discoverFxSkillsInRoot")(function* (inpu
  */
 export const discoverFxSkills = Effect.fn("discoverFxSkills")(function* (input: {
   readonly cwd: string;
+  readonly extraRoots?: ReadonlyArray<string>;
   readonly environment: NodeJS.ProcessEnv;
 }): Effect.fn.Return<ReadonlyArray<ServerProviderSkill>, never, FileSystem.FileSystem | Path.Path> {
   // fx reads skills only under a set HOME, and compares HOME and the
@@ -358,13 +363,14 @@ export const discoverFxSkills = Effect.fn("discoverFxSkills")(function* (input: 
     fileSystem.realPath(target).pipe(Effect.orElseSucceed(() => target));
   const home = yield* realPath(configuredHome);
   const cwd = yield* realPath(input.cwd);
+  const extraRoots = yield* Effect.forEach(input.extraRoots ?? [], realPath);
   const path = yield* Path.Path;
   const seenFolders = new Set<string>();
   // `$review` and `$Review` each load the skill whose name matches the typed
   // case, so only an exact repeat of a name is dropped.
   const seenNames = new Set<string>();
   const found: Array<{ readonly skill: ServerProviderSkill; readonly rank: number }> = [];
-  for (const root of skillRoots(path, cwd, home)) {
+  for (const root of skillRoots(path, cwd, home, extraRoots)) {
     for (const { skill, folder } of yield* discoverSkillsInRoot(root)) {
       if (seenFolders.has(folder)) continue;
       seenFolders.add(folder);

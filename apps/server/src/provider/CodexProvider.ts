@@ -508,12 +508,19 @@ function appendCustomCodexModels(
 
 function parseCodexSkillsListResponse(
   response: CodexSchema.V2SkillsListResponse,
-  cwd: string,
+  cwds: string | ReadonlyArray<string>,
 ): ReadonlyArray<ServerProviderSkill> {
-  const matchingEntry = response.data.find((entry) => entry.cwd === cwd);
-  const skills = matchingEntry
-    ? matchingEntry.skills
-    : response.data.flatMap((entry) => entry.skills);
+  const requested = typeof cwds === "string" ? [cwds] : cwds;
+  const matched = requested.flatMap((cwd) => response.data.filter((entry) => entry.cwd === cwd));
+  const seen = new Set<string>();
+  const skills = (matched.length > 0 ? matched : response.data)
+    .flatMap((entry) => entry.skills)
+    .filter((skill) => {
+      const key = skill.name.trim().toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
 
   return skills.map((skill) => {
     const shortDescription =
@@ -929,14 +936,16 @@ export const probeCodexSkillsForCwd = Effect.fn("probeCodexSkillsForCwd")(functi
   readonly homePath?: string;
   readonly launchArgs?: string;
   readonly cwd: string;
+  readonly extraRoots?: ReadonlyArray<string>;
   readonly environment?: NodeJS.ProcessEnv;
 }) {
   const { client } = yield* withCodexAppServerClient({
     ...input,
     environment: providerProbeEnvironment(input.environment ?? process.env),
   });
-  const skillsResponse = yield* client.request("skills/list", { cwds: [input.cwd] });
-  return parseCodexSkillsListResponse(skillsResponse, input.cwd);
+  const cwds = [input.cwd, ...(input.extraRoots ?? []).filter((r) => r !== input.cwd)];
+  const skillsResponse = yield* client.request("skills/list", { cwds });
+  return parseCodexSkillsListResponse(skillsResponse, cwds);
 });
 
 // Long enough for a burst of workspace switches; short because the helper holds the user's
@@ -1002,13 +1011,15 @@ export const makeCodexSkillsProbe = Effect.fn("makeCodexSkillsProbe")(function* 
     readonly homePath?: string;
     readonly launchArgs?: string;
     readonly cwd: string;
+    readonly extraRoots?: ReadonlyArray<string>;
     readonly environment?: NodeJS.ProcessEnv;
   }) {
-    const { cwd, ...rest } = input;
+    const { cwd, extraRoots, ...rest } = input;
+    const cwds = [cwd, ...(extraRoots ?? []).filter((r) => r !== cwd)];
     const skillsResponse = yield* helper.withClient(rest, (client) =>
-      client.request("skills/list", { cwds: [cwd], forceReload: true }),
+      client.request("skills/list", { cwds, forceReload: true }),
     );
-    return parseCodexSkillsListResponse(skillsResponse, cwd);
+    return parseCodexSkillsListResponse(skillsResponse, cwds);
   });
 });
 

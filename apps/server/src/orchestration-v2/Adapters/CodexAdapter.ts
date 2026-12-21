@@ -2414,6 +2414,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
   adapterOptions: CodexAdapterOptions,
 ) {
   const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const pathService = yield* Path.Path;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   // The elicitation handler shows T3 Code's own requests and passes on the person's answer to each.
   yield* mcpSessions.showsApprovalRequests(adapterOptions.instanceId);
@@ -2606,6 +2607,22 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               });
             if (refused) return yield* refused;
             yield* client.notify("initialized", undefined);
+            const skillRoots = (yield* Effect.forEach(
+              input.runtimePolicy.workspace?.folders ?? [],
+              (folder) => {
+                const dir = pathService.join(folder.path, ".agents", "skills");
+                return fileSystem.exists(dir).pipe(
+                  Effect.map((ok) => (ok ? [dir] : [])),
+                  Effect.orElseSucceed(() => []),
+                );
+              },
+            )).flat();
+            if (skillRoots.length > 0) {
+              // Older Codex CLIs lack `skills/extraRoots/set`; ignore unsupported RPC errors.
+              yield* client
+                .request("skills/extraRoots/set", { extraRoots: skillRoots })
+                .pipe(Effect.ignore);
+            }
             yield* Ref.set(initialized, true);
           }),
         );

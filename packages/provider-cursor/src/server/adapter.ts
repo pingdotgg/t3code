@@ -2863,12 +2863,17 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
         const resolveCursorSkillText = Effect.fn("CursorAdapter.resolveCursorSkillText")(function* (
           rawText: string,
           cwd: string | undefined,
+          extraRoots?: ReadonlyArray<string>,
         ) {
           if (
             cursorSkills === undefined &&
             (hasCursorSkillMention(rawText) || cursorSlashSkillNames(rawText).size > 0)
           ) {
-            const skills = yield* discoverCursorSkills(cwd, adapterOptions.environment).pipe(
+            const skills = yield* discoverCursorSkills(
+              cwd,
+              adapterOptions.environment,
+              extraRoots,
+            ).pipe(
               Effect.provideService(FileSystem.FileSystem, fileSystem),
               Effect.provideService(Path.Path, path),
             );
@@ -2915,6 +2920,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
               text: yield* resolveCursorSkillText(
                 rawText,
                 turnInput.runtimePolicy.cwd ?? undefined,
+                turnInput.runtimePolicy.workspace?.folders.map((f) => f.path),
               ),
               attachments: turnInput.message.attachments,
               resolveAttachmentPath: host.resolveAttachmentPath,
@@ -3528,6 +3534,7 @@ export const makeCursorAdapter = Effect.fn("makeCursorAdapter")(function* (
                 text: yield* resolveCursorSkillText(
                   turnInput.message.text,
                   context.input.runtimePolicy.cwd ?? undefined,
+                  context.input.runtimePolicy.workspace?.folders.map((f) => f.path),
                 ),
                 attachments: turnInput.message.attachments,
                 resolveAttachmentPath: host.resolveAttachmentPath,

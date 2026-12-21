@@ -64,6 +64,7 @@ export class WorkspaceFolders extends Context.Service<
       readonly projectId: ProjectId;
       readonly worktreePath: string | null;
     }) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
+    readonly forCwd: (cwd: string) => Effect.Effect<ThreadWorkspace, WorkspaceFoldersError>;
     /**
      * Submodules checked out inside the thread's cwd or its folders. Their repository owns how
      * they get there, so they are reviewed like the folders but never granted or announced.
@@ -695,6 +696,28 @@ const make = Effect.gen(function* () {
     return { folders, extraRoots: [...new Set(outside.flat())] };
   });
 
+  const forCwd: WorkspaceFolders["Service"]["forCwd"] = Effect.fn("WorkspaceFolders.forCwd")(
+    function* (cwd) {
+      const taskFolder = yield* taskFolders
+        .findContaining(cwd)
+        .pipe(
+          Effect.mapError(
+            (cause) => new WorkspaceFoldersError({ operation: "list", detail: cause.detail }),
+          ),
+        );
+      if (taskFolder !== null) return yield* forTaskFolder(cwd, taskFolder);
+      const project = yield* projects.findActiveByWorkspaceRoot(path.resolve(cwd)).pipe(
+        Effect.mapError(
+          // oxlint-disable-next-line t3code/require-error-cause -- RPC wire error with no cause field; clients show only this detail
+          () => new WorkspaceFoldersError({ operation: "list", detail: "Failed to read project." }),
+        ),
+      );
+      return Option.isNone(project)
+        ? EMPTY_WORKSPACE
+        : yield* forThread({ projectId: project.value.projectId, worktreePath: null });
+    },
+  );
+
   const submodules: WorkspaceFolders["Service"]["submodules"] = Effect.fn(
     "WorkspaceFolders.submodules",
   )(function* (input) {
@@ -754,7 +777,7 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  return WorkspaceFolders.of({ forThread, submodules, list, scan });
+  return WorkspaceFolders.of({ forThread, forCwd, submodules, list, scan });
 });
 
 export const layer = Layer.effect(WorkspaceFolders, make);

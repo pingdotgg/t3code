@@ -16,6 +16,8 @@ import {
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -306,16 +308,40 @@ const discoverPiViaRpc = Effect.fn("PiProviderStatus.discoverPiViaRpc")(function
   } satisfies PiDiscovery;
 }, Effect.scoped);
 
+export const resolvePiExtraSkillArgs = Effect.fn("resolvePiExtraSkillArgs")(function* (
+  extraRoots?: ReadonlyArray<string>,
+) {
+  if (!extraRoots?.length) return [] as ReadonlyArray<string>;
+  const fileSystem = yield* FileSystem.FileSystem;
+  const pathService = yield* Path.Path;
+  const dirs = extraRoots.flatMap((root) => [
+    pathService.join(root, ".agents", "skills"),
+    pathService.join(root, ".pi", "skills"),
+  ]);
+  return (yield* Effect.forEach(dirs, (dir) =>
+    fileSystem.exists(dir).pipe(
+      Effect.map((ok) => (ok ? ["--skill", dir] : [])),
+      Effect.orElseSucceed(() => []),
+    ),
+  )).flat();
+});
+
 export const discoverPiCommandsForCwd = Effect.fn("discoverPiCommandsForCwd")(
-  function* (piSettings: PiSettings, environment: NodeJS.ProcessEnv, cwd: string) {
+  function* (
+    piSettings: PiSettings,
+    environment: NodeJS.ProcessEnv,
+    cwd: string,
+    extraRoots?: ReadonlyArray<string>,
+  ) {
     const launchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
     if (!launchArgs.ok) {
       return yield* new PiRpcError({ operation: "launch", detail: launchArgs.message });
     }
+    const extraSkillArgs = yield* resolvePiExtraSkillArgs(extraRoots);
     const connection = yield* makePiDiscoveryConnection(
       piSettings,
       providerProbeEnvironment(environment),
-      launchArgs.args,
+      [...launchArgs.args, ...extraSkillArgs],
       cwd,
     );
     // A failed read must not replace a previously usable workspace catalog with an empty one.

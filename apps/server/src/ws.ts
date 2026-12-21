@@ -2270,6 +2270,9 @@ export const layerServerConfigWsRpc = (options: {
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const projectService = yield* ProjectService.ProjectService;
+      const workspaceFolders = Option.getOrUndefined(
+        yield* Effect.serviceOption(WorkspaceFolders.WorkspaceFolders),
+      );
       const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
       const serverEnvironment = yield* ServerEnvironment.ServerEnvironment;
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -2543,6 +2546,13 @@ export const layerServerConfigWsRpc = (options: {
                   instanceId: input.instanceId,
                   cwd: input.cwd,
                   scanCwd: yield* projectService.workspaceScanDirectory(input.cwd),
+                  extraRoots:
+                    workspaceFolders === undefined
+                      ? []
+                      : yield* workspaceFolders.forCwd(input.cwd).pipe(
+                          Effect.map((w) => w.folders.map((f) => f.path)),
+                          Effect.orElseSucceed(() => []),
+                        ),
                   fresh: input.fresh === true,
                 })
               : input.reloadSecrets === true
@@ -3626,7 +3636,30 @@ const layerWsRpc = (
         const mutateProject = Effect.fn("ws.projects.mutate")(function* (
           mutation: ProjectMutation,
         ) {
-          return yield* mutateProjectWithClone(projectService, projectCloneTracker, mutation);
+          const result = yield* mutateProjectWithClone(
+            projectService,
+            projectCloneTracker,
+            mutation,
+          );
+          if (
+            mutation.type === "project.update" &&
+            (mutation.trackedFolders !== undefined ||
+              mutation.trackFolders !== undefined ||
+              mutation.untrackFolders !== undefined)
+          ) {
+            yield* workspaceFolders
+              .forThread({ projectId: mutation.projectId, worktreePath: null })
+              .pipe(
+                Effect.flatMap((w) =>
+                  providerRegistry.rescanWorkspace(
+                    result.workspaceRoot,
+                    w.folders.map((f) => f.path),
+                  ),
+                ),
+                Effect.ignore,
+              );
+          }
+          return result;
         });
 
         const handlers = RemainingWsRpcGroup.of({
@@ -4333,6 +4366,17 @@ const layerWsRpc = (
                   ));
             if (cwd !== undefined) {
               const scanCwd = yield* projectService.workspaceScanDirectory(cwd);
+              const extraRoots = yield* (
+                projectId !== null
+                  ? workspaceFolders.forThread({
+                      projectId,
+                      worktreePath: thread?.worktreePath ?? null,
+                    })
+                  : workspaceFolders.forCwd(cwd)
+              ).pipe(
+                Effect.map((w) => w.folders.map((f) => f.path)),
+                Effect.orElseSucceed(() => []),
+              );
               yield* Effect.forEach(
                 (yield* providerRegistry.getProviders).filter((provider) => provider.enabled),
                 (provider) =>
@@ -4340,6 +4384,7 @@ const layerWsRpc = (
                     instanceId: provider.instanceId,
                     cwd,
                     scanCwd,
+                    extraRoots,
                   }),
                 { concurrency: "unbounded", discard: true },
               );

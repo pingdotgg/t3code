@@ -200,12 +200,16 @@ export const FxDriver: ProviderDriver<FxSettings, FxDriverEnv> = {
       accentColor,
       enabled,
       snapshot,
-      snapshotForCwd: (cwd) =>
+      snapshotForCwd: (cwd, extraRoots) =>
         !effectiveConfig.enabled
           ? snapshot.getSnapshot
           : Effect.all([
               snapshot.getSnapshot,
-              discoverFxSkills({ cwd, environment: processEnv }).pipe(
+              discoverFxSkills({
+                cwd,
+                ...(extraRoots === undefined ? {} : { extraRoots }),
+                environment: processEnv,
+              }).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
               ),

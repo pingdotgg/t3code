@@ -422,7 +422,7 @@ export const CodexDriver: ProviderDriver<
     const probeSkills = yield* makeCodexSkillsProbe(codexHelper).pipe(
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
-    const snapshotForCwd = (cwd: string) =>
+    const snapshotForCwd = (cwd: string, extraRoots?: ReadonlyArray<string>) =>
       !effectiveConfig.enabled
         ? snapshot.getSnapshot
         : Effect.all([
@@ -432,6 +432,7 @@ export const CodexDriver: ProviderDriver<
               homePath: effectiveConfig.homePath,
               launchArgs: resolveCodexLaunchArgs(effectiveConfig.launchArgs, processEnv),
               cwd,
+              ...(extraRoots === undefined ? {} : { extraRoots }),
               environment: processEnv,
             }).pipe(Effect.timeout(resolveProviderProbeTimeoutMs("codex", 20_000, processEnv))),
           ]).pipe(
