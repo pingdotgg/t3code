@@ -1,3 +1,4 @@
+import appCss from "~/index.css?inline";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   scopeProjectRef,
@@ -1444,4 +1445,79 @@ it("/fork in an embedded side chat forks from its last completed response", asyn
     .element(page.getByRole("textbox", { name: `Message ${sideChat.title} fork`, exact: true }))
     .toBeVisible();
   expect(readComposerDraftPrompt(sideChatRef)).toBe("");
+});
+
+it("dragging a timeline selection downward across the composer does not select placeholder, controls, or draft text", async () => {
+  const style = document.createElement("style");
+  style.textContent = appCss;
+  document.head.append(style);
+  using _style = { [Symbol.dispose]: () => style.remove() };
+  await page.viewport(1400, 900);
+  const thread = threadWithHistory("timeline-drag-select", 1);
+  using _environment = installFakeEnvironment([thread]);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+
+  const answerText = `Answer 0 for ${thread.id}.`;
+  const answer = page.getByText(answerText);
+  await expect.element(answer).toBeVisible();
+  const editor = page.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+
+  const dragFromTimelineAcrossComposer = async () => {
+    const frame = window.frameElement?.getBoundingClientRect() ?? { left: 0, top: 0 };
+    const mouse = (type: "mousePressed" | "mouseMoved" | "mouseReleased", x: number, y: number) =>
+      cdp().send("Input.dispatchMouseEvent", {
+        type,
+        x: Math.round(frame.left + x),
+        y: Math.round(frame.top + y),
+        button: "left",
+        buttons: type === "mouseReleased" ? 0 : 1,
+        clickCount: type === "mouseMoved" ? 0 : 1,
+      });
+    const answerRect = answer.element().getBoundingClientRect();
+    const editorRect = editor.element().getBoundingClientRect();
+    const overlay = document.querySelector<HTMLElement>('[data-chat-composer-overlay="true"]');
+    expect(overlay).not.toBeNull();
+    const overlayRect = overlay!.getBoundingClientRect();
+
+    await mouse("mousePressed", answerRect.left + 4, answerRect.top + answerRect.height / 2);
+    await mouse("mouseMoved", answerRect.right - 4, answerRect.top + answerRect.height / 2);
+    await mouse("mouseMoved", editorRect.left + editorRect.width / 2, editorRect.top + 12);
+    await mouse("mouseMoved", overlayRect.right - 8, overlayRect.bottom - 4);
+    await mouse("mouseReleased", overlayRect.right - 8, overlayRect.bottom - 4);
+    return window.getSelection()?.toString() ?? "";
+  };
+
+  // Empty composer: placeholder, model picker, and context strip must not enter the selection.
+  const emptyComposerSelection = await dragFromTimelineAcrossComposer();
+  expect(emptyComposerSelection).toContain(answerText);
+  expect(emptyComposerSelection).not.toContain("Ask anything");
+  expect(emptyComposerSelection).not.toContain("GPT");
+  expect(emptyComposerSelection).not.toContain("Local");
+
+  // Draft inside composer: timeline drag must still stop before the contenteditable draft.
+  await userEvent.click(editor);
+  await insertText("unsent draft text");
+  await expect.element(editor).toHaveTextContent("unsent draft text");
+
+  const draftComposerSelection = await dragFromTimelineAcrossComposer();
+  expect(draftComposerSelection).toContain(answerText);
+  expect(draftComposerSelection).not.toContain("unsent draft text");
+
+  // Selecting inside the composer itself still works after the timeline drag finishes.
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Meta>}a{/Meta}");
+  expect(window.getSelection()?.toString()).toContain("unsent draft text");
+  window.getSelection()?.removeAllRanges();
 });
