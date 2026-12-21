@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { cdp } from "vite-plus/test/browser";
 
 import { act, render, stubGlobal, type Screen } from "../../../test/render";
+import { shouldTypeToFocusComposer } from "../chat/composerFocusRedirect";
 import { MediaVideoPlayer } from "./MediaVideoPlayer";
 
 // The observer never reports the video as visible, so it keeps preload="none" and never
@@ -75,5 +76,29 @@ describe("MediaVideoPlayer", () => {
       <MediaVideoPlayer src="/asset/changed-renewed/clip.mp4" label="clip" revision="file-2" />,
     );
     await expectVideoSrc(screen, "/asset/changed/clip.mp4");
+  });
+
+  it("keeps keys pressed on its timeline instead of typing them into the composer", async () => {
+    using _observer = stubGlobal("IntersectionObserver", HiddenIntersectionObserver);
+    const typed: string[] = [];
+    const redirect = (event: KeyboardEvent) => {
+      if (shouldTypeToFocusComposer(event)) typed.push(event.key);
+    };
+    await using screen = await render(<MediaVideoPlayer src="/asset/clip.mp4" label="clip" />);
+    window.addEventListener("keydown", redirect, true);
+    using _redirect = {
+      [Symbol.dispose]: () => window.removeEventListener("keydown", redirect, true),
+    };
+    const timeline = screen.getByRole("slider", { name: "Seek" });
+    await expect.element(timeline).toBeInTheDocument();
+
+    await act(() => {
+      timeline
+        .element()
+        .dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true, cancelable: true }));
+    });
+
+    expect(typed).toEqual([]);
+    await expect.element(screen.getByRole("button", { name: "Unmute" })).toBeInTheDocument();
   });
 });

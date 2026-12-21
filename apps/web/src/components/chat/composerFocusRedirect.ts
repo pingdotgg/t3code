@@ -16,6 +16,8 @@ const TYPE_TO_FOCUS_INTERACTIVE_SELECTOR = [
   "summary",
   "audio[controls]",
   "video[controls]",
+  // Its timeline and volume slider take focus, and its video has no `controls`.
+  "[data-media-video-player]",
   '[role="application"]',
   '[role="button"]',
   '[role="checkbox"]',
