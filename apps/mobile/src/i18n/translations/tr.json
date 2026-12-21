@@ -727,7 +727,7 @@
   "aad5a5d9845ece1b": [["title"], " öğesini sonuçlandır"],
   "ab1555e69ea98628": "Dal üzerinde yeni konuşma",
   "646a8bc95b317f8c": "Konuşmayı kopyala",
-  "90b4f7b247511d54": "İş parçacığı kimliğini kopyala",
+  "90b4f7b247511d54": "Konuşma kimliğini kopyala",
   "37217296b2d03faf": "Projeye taşı…",
   "08a29ac62ed7b44d": "Sabitlemeyi kaldır",
   "a0e3354bdf2fe7d5": "Sabitle",
@@ -750,23 +750,23 @@
       }
     ]
   ],
-  "a2412ead2d9184c9": "İş parçacığı arşivlenemedi",
-  "aaf8d3347f250eb2": "İş parçacığı silinemedi",
-  "909243eceb30cb0f": "İş parçacığı sonuçlandırılamadı",
-  "285a81db1c306669": "İş parçacığının sonuçlandırması geri alınamadı",
-  "cd15620d82aebb2b": "İş parçacığı arşivlenemedi.",
-  "88bfd515a4849e8f": "İş parçacığı silinemedi.",
-  "aee4f63ebd0a7bc5": "İş parçacığı sonuçlandırılamadı.",
-  "57e709214d46e57b": "İş parçacığının sonuçlandırması geri alınamadı.",
+  "a2412ead2d9184c9": "Konuşma arşivlenemedi",
+  "aaf8d3347f250eb2": "Konuşma silinemedi",
+  "909243eceb30cb0f": "Konuşma sonuçlandırılamadı",
+  "285a81db1c306669": "Konuşmanın sonuçlandırılması geri alınamadı",
+  "cd15620d82aebb2b": "Konuşma arşivlenemedi.",
+  "88bfd515a4849e8f": "Konuşma silinemedi.",
+  "aee4f63ebd0a7bc5": "Konuşma sonuçlandırılamadı.",
+  "57e709214d46e57b": "Konuşmanın sonuçlandırılması geri alınamadı.",
   "e45dcf348dd8213e": "Bu bağlantı konuşmaları değiştiremez.",
   "00fd39155f15d018": "Bu ortamın sunucusu henüz sonuçlandırmayı desteklemiyor. Sonuçlandır özelliğini kullanmak için sunucuyu güncelleyin.",
   "1bc98082547bea7b": "Bu konuşma çalışıyor. Önce yarıda kesin, ardından tekrar deneyin.",
   "62665fcc9d0035d5": "Sabitlemeyi kaldırma geri alınamadı",
   "462b43405ff77a6b": "Sonuçlandırma geri alınamadı",
   "d1d4186f433d5161": "Erteleme geri yüklenemedi",
-  "94a3b12ed12fc440": "İş parçacığı ertelenemedi.",
-  "094a9abda77d1989": "İş parçacığı eylemi geri alınamadı",
-  "c81f48a1488d2e78": "İş parçacığı silinsin mi?",
+  "94a3b12ed12fc440": "Konuşma ertelenemedi.",
+  "094a9abda77d1989": "Konuşma eylemi geri alınamadı",
+  "c81f48a1488d2e78": "Konuşma silinsin mi?",
   "64030fb4a166c441": ["“", ["title"], "” terminal geçmişi dahil kalıcı olarak silinecek."],
   "b380e2b9067dce82": "Sil",
   "ab1925265e8f195c": "Dakika",
@@ -1849,7 +1849,7 @@
   "f2eb3f208fea4be1": "Yeni bir konuşma başlat",
   "52ac6b901825e792": [["title"], " · Arşivlendi"],
   "bf71c45f4bc0373f": [["title"], " · Sonuçlandı"],
-  "c14ef1651db95d7f": "İş parçacığını aç",
+  "c14ef1651db95d7f": "Konuşmayı aç",
   "a79c4de5be78c27b": ["Eski satır ", ["line"]],
   "85f11a02707e14fa": ["Satır ", ["line"]],
   "ba8ee110f0416097": [
@@ -3144,7 +3144,7 @@
   "041fe556d6c3aed9": "Boş",
   "fd31bcfde2acb452": "Boşluk ekle",
   "3d34e58fcc4397f3": "Satır yüksekliği",
-  "51b6768e2444e508": "Her ileti dizisine uydur",
+  "51b6768e2444e508": "Her konuşmaya göre boyutlandır",
   "52d8225fa570dd7e": "Aynı yükseklik",
   "1ae0f59f32d82ff4": "Varsayılana sıfırla",
   "808b3a9d2407bcf3": "Kablolu",
@@ -3596,7 +3596,7 @@
   "79660b93d914e497": "Bu araç takımı silindi.",
   "2fe2e8bfed08e676": "Sayfa kullanılamıyor",
   "cbb0ab0547a749c5": "Salt okunur",
-  "9240bd2df689ab30": "Projeleri ve ileti dizilerini okur. Başlatamaz, mesaj gönderemez veya hiçbir şeyi değiştiremez.",
+  "9240bd2df689ab30": "Projeleri ve konuşmaları okur. Başlatamaz, mesaj gönderemez veya hiçbir şeyi değiştiremez.",
   "a6acbdd310cb0a6e": "Bu ortama bir makine bağla",
   "3b9e74970ae903b3": [["target"], " makinesini bu ortama bağla"],
   "6f9afd26b0a99540": "Makine seçin…",
@@ -3794,7 +3794,7 @@
   "85c008045c774474": [["machine"], " makinesine bağlanılıyor…"],
   "fa8c2a354a92a66a": ["Bu konuşma ", ["machine"], " üzerinde devam ediyor"],
   "8b89c0dbe806dc05": [["machine"], " makinesine taşınamadı"],
-  "baf64071cc2e04c5": "Bunun yerine bir mesaj göndermek konuyu burada tutar.",
+  "baf64071cc2e04c5": "Bunun yerine bir mesaj göndermek konuşmayı burada tutar.",
   "99203222db28dd1c": "Bu kopya salt okunur.",
   "5d4b16777d8d0444": "İptal ediliyor…",
   "7741c39a6118bd1b": "Burada tut",
@@ -3944,7 +3944,7 @@
   "771498d98b72af60": "Bu konuşma boş bir klasörde devam edecek. Sohbet geçmişi burada kalır.",
   "c2998382ff71411f": "Sohbet geçmişi konuşmayla kalır. Dosyalar mevcut klasörlerinde kalır.",
   "e9500a8df9584e76": "Mevcut klasör",
-  "6984eaf8ef935d1e": "İleti dizisini taşı",
+  "6984eaf8ef935d1e": "Konuşmayı taşı",
   "db44555e00604086": [["duration"], " süredir çalışıyor"],
   "946012c2d263ccd3": "Düşünüyor",
   "98766e54ad2d4470": "Çıktı yok.",
@@ -7961,7 +7961,7 @@
   "87bf9917a9349f91": [["hours"], " sa ", ["minutes"], " dk"],
   "16fdda75ed209332": "Ortamın oturumu yok.",
   "73697a9ce78c8797": "Kaynak ortam bağlı değil.",
-  "a4737907fab5726a": "Projesiz thread'ler için klasör henüz bu cihaza ulaşmadı. Tekrar deneyin.",
+  "a4737907fab5726a": "Projesiz konuşmalar için klasör henüz bu cihaza ulaşmadı. Tekrar deneyin.",
   "c4b7304c1507325a": [
     [
       "count",
@@ -7972,14 +7972,14 @@
           ["label"],
           "\" checkout'u kaldırılsın ve ",
           ["count"],
-          " thread'i silinsin mi?"
+          " konuşması silinsin mi?"
         ],
         "other": [
           "\"",
           ["label"],
           "\" checkout'u kaldırılsın ve ",
           ["count"],
-          " thread'i silinsin mi?"
+          " konuşması silinsin mi?"
         ]
       }
     ]
@@ -7989,13 +7989,19 @@
       "count",
       "plural",
       {
-        "one": ["\"", ["label"], "\" projesi kaldırılsın ve ", ["count"], " thread'i silinsin mi?"],
+        "one": [
+          "\"",
+          ["label"],
+          "\" projesi kaldırılsın ve ",
+          ["count"],
+          " konuşması silinsin mi?"
+        ],
         "other": [
           "\"",
           ["label"],
           "\" projesi kaldırılsın ve ",
           ["count"],
-          " thread'i silinsin mi?"
+          " konuşması silinsin mi?"
         ]
       }
     ]
@@ -8005,8 +8011,8 @@
   "94e485621988ab44": ["Yol: ", ["path"]],
   "ff56417bdb195448": ["Ortam: ", ["environment"]],
   "d4c2ae84e841347e": ["Bu işlem gruplanmış ", ["count"], " proje girişini kaldırır."],
-  "883dcb0264d65bf1": "Bu thread'ler ve arşivlenmiş tüm thread'ler T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
-  "f8991a490732b907": "Arşivlenmiş tüm thread'ler T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
+  "883dcb0264d65bf1": "Bu konuşmalar ve arşivlenmiş tüm konuşmalar T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
+  "f8991a490732b907": "Arşivlenmiş tüm konuşmalar T3 Code'dan silinir. Sağlayıcı oturumları korunur.",
   "bebcd316dae945d9": "Bu işlem yalnızca proje girişlerini kaldırır, diskteki dosyaları silmez.",
   "35dbd4fa0d95b57e": "Bu gruplanmış projedeki diğer girişler etkilenmez.",
   "0e54bead1984a4c7": "Bu işlem geri alınamaz.",
@@ -8228,7 +8234,7 @@
   "46192a8d0101dc1d": ["Konuşma Kimliği: ", ["feedbackId"]],
   "dd07bcf545851ad4": "OpenAI'a geri bildirim gönderilemedi",
   "b194c0c461e28712": [
-    "OpenAI'a geri bildirim gönderildi.\n\nKonu Kimliği: `",
+    "OpenAI'a geri bildirim gönderildi.\n\nKonuşma Kimliği: `",
     ["feedbackId"],
     "`"
   ],
@@ -11358,7 +11364,7 @@
       "t": "s"
     }
   },
-  "bb42e5259b4a0da4": "T3 Code ekibinin bağlantı sorunlarını gidermesine yardımcı olur. İzler zamanlamaları, hata türlerini, bu uygulama oturumunun kimliğini ve uygulama sürümünü içerir; iş parçacıklarınızı, istemlerinizi veya kodunuzu asla içermez. Bunu Ayarlar > T3 Code Hakkında > Tanılama bölümünden değiştirebilirsiniz.",
+  "bb42e5259b4a0da4": "T3 Code ekibinin bağlantı sorunlarını gidermesine yardımcı olur. İzler zamanlamaları, hata türlerini, bu uygulama oturumunun kimliğini ve uygulama sürümünü içerir; konuşmalarınızı, istemlerinizi veya kodunuzu asla içermez. Bunu Ayarlar > T3 Code Hakkında > Tanılama bölümünden değiştirebilirsiniz.",
   "303f9e0e53a6ce33": [["environment"], " için işlemler"],
   "380ac33a4ff9f22e": "Ortamlar yükleniyor",
   "5db99c0d6e154509": "Bu cihazdaki bağlantılar Ayarlar'dan yönetilir.",
@@ -11518,7 +11524,7 @@
   "e98d7b1583b5057c": [
     "Uygulama ",
     ["product"],
-    " üzerinden bir bilgisayara bağlandığında T3 Code ekibine her adımın ne kadar sürdüğünü, hata türünü, bu uygulama oturumu için bir kimliği ve uygulama sürümünü gönderir. İzler iş parçacıklarınızı, istemlerinizi veya kodunuzu asla içermez."
+    " üzerinden bir bilgisayara bağlandığında T3 Code ekibine her adımın ne kadar sürdüğünü, hata türünü, bu uygulama oturumu için bir kimliği ve uygulama sürümünü gönderir. İzler konuşmalarınızı, istemlerinizi veya kodunuzu asla içermez."
   ],
   "93eb8ae0bf209025": "Çökme günlüğü okunuyor…",
   "4429ccae147b2b2f": "Raporu bir GitHub sorununa yapıştırın. Uygulama sürümünü, JavaScript hata mesajını ve bileşen yığınını içerir. Hata mesajları uygulamadan değerler içerebilir, bu nedenle paylaşmadan önce gözden geçirin.",
@@ -12913,13 +12919,13 @@
   "1d6d80b2f96bbc4e": [
     "Bu ajanın ",
     ["label"],
-    " üzerindeki konusunun salt okunur görünümünü açar"
+    " üzerindeki konuşmasının salt okunur görünümünü açar"
   ],
   "9f8dd2a1ed8088ef": [["title"], " öğesini yeniden sırala"],
   "dc00611d101531f3": "Yukarı taşı ve Aşağı taşı bu bölüm içinde yeniden sıralar. Diğer eylemler bölümler arasında taşır.",
   "667bf02685203ecc": "Konuşmaları düzenlemeyi kapat",
   "7f26d39b2e4645a9": "Yükleniyor",
-  "b655b62eded46c1a": "Eski iş parçacıkları yüklenemedi. Tekrar dene",
+  "b655b62eded46c1a": "Eski konuşmalar yüklenemedi. Tekrar dene",
   "aa485acaeb072b16": "Yeniden sıralamak, sabitlemek veya sonuçlandırmak için sürükleyin. Değişiklikler bıraktığınızda kaydedilir.",
   "9a471246c0b75e69": "Alt ajanlar",
   "a97a2bca7216d622": "Onayı aç",
@@ -13136,7 +13142,7 @@
   "2a61b633ec5035a5": "Henüz ajan yok",
   "0ee67c40e79362f8": "Çalışma alanı klasörü eksik",
   "2df76011417604dd": "Bu konuşma boş bir klasörde devam edecek. Sohbet geçmişi burada kalır.",
-  "9ed416604a3e6a5f": "Sohbet konuyla birlikte kalır. Dosyalar mevcut klasörlerinde kalır.",
+  "9ed416604a3e6a5f": "Sohbet geçmişi konuşmayla birlikte kalır. Dosyalar mevcut klasörlerinde kalır.",
   "6837963e9a802a65": "Mevcut klasör",
   "e3c5b4c1821c139f": "İstek kopyalanamadı. Tekrar deneyin.",
   "e2dd1df33d37f171": "ChatGPT kullanım limitine ulaşıldı",
@@ -13878,7 +13884,7 @@
   "36cb362e5532a52c": "Sıkıcı kenar çubuğunu kapat",
   "2538540e3b2f58ed": "Sıkıcı kenar çubuğunu aç",
   "ccc1e5c173b087a2": "Sıkıcı kenar çubuğu (projeye göre grupla)",
-  "016a8894ec3445da": "İş parçacıklarını gruptan çıkar",
+  "016a8894ec3445da": "Konuşmaları gruptan çıkar",
   "0d3c18666db35887": [["name"], " için grup eylemleri"],
   "f5deed8066f7edd5": "Gruba taşı",
   "56b266bf0bdd0a1c": "Gruba ekle",
@@ -14432,7 +14438,7 @@
   "73620f3c287e81a6": "Hâlâ geliştiriliyor",
   "0c4be7438a3bdded": "Buradaki özellikler herhangi bir güncellemede değişebilir veya kaldırılabilir.",
   "7d2f836f6eff012a": "Bazı şeyler bozulabilir",
-  "a5c40a364c408a84": "Bazıları konularınız ve makineleriniz üzerinde işlem yapar; bu nedenle aksaklıklara hazırlıklı olun.",
+  "a5c40a364c408a84": "Bazıları konuşmalarınız ve makineleriniz üzerinde işlem yapar; bu nedenle aksaklıklara hazırlıklı olun.",
   "d0a912f64f4ba86f": "Kontrol sizde kalır",
   "a6a0b3a2fd82fcfe": "Tam kaydırma",
   "53e02d9eaab60f5a": "İkinci düğme",
