@@ -445,7 +445,11 @@ export const make = Effect.gen(function* () {
             checkpoint.ordinalWithinScope === 0 &&
             (checkpoint.status === "missing" || checkpoint.status === "error"),
         ) &&
-        !(yield* hasRef(fromCheckpointRef));
+        // A failed lookup must not drop the baseline: that would return a partial diff.
+        !(yield* checkpointStore.hasCheckpointRef({
+          cwd: toScope.cwd,
+          checkpointRef: fromCheckpointRef,
+        }));
       if (missingBaseline) fromCheckpointRef = undefined;
       if (
         missingBaseline ||
