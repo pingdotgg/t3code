@@ -449,9 +449,16 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
       });
       return Effect.gen(function* () {
         const gh = yield* GitHubSourceControlProvider.make;
-        const list = (headSelector: string, recheck: boolean) =>
+        const reads = { known: {}, slow: {} };
+        const list = (headSelector: keyof typeof reads, recheck: boolean) =>
           gh
-            .listChangeRequests({ cwd: "/repo", headSelector, state: "open", recheck })
+            .listChangeRequests({
+              cwd: "/repo",
+              headSelector,
+              state: "open",
+              checkoutRead: reads[headSelector],
+              recheck,
+            })
             .pipe(Effect.forkChild);
         yield* list("known", false);
         yield* TestClock.adjust("500 millis");
@@ -460,9 +467,12 @@ describe("GitHubSourceControlProvider change request lookups by head", () => {
         yield* TestClock.adjust("1900 millis");
         yield* list("slow", false);
         yield* TestClock.adjust("100 millis");
+        // "slow" has read the new repository. "known" still belongs to the old one.
+        yield* list("known", true);
+        yield* TestClock.adjust("2 seconds");
         assert.deepStrictEqual(
           graphqlCalls.map(({ lookups }) => lookups.map(({ owner, head }) => `${owner}:${head}`)),
-          [["acme:known"], ["acme:known", "other:slow"]],
+          [["acme:known"], ["acme:known", "other:slow"], ["acme:known"]],
         );
       }).pipe(Effect.provide(layer));
     },

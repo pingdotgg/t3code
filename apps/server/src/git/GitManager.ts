@@ -2738,6 +2738,7 @@ export const make = Effect.gen(function* () {
         headSelector,
         state: "all",
         limit: probe.limit,
+        checkoutRead: headContext,
         recheck,
       });
       const pullRequests = yield* probe.batches ? read : withBackgroundPermit(read);

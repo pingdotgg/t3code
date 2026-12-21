@@ -560,8 +560,6 @@ const BatchWindow = Context.Reference<Duration.Input>(
 const BACKGROUND_HEAD_LOOKUPS_PER_DOCUMENT = 25;
 const HEAD_LOOKUP_MAX_RESPONSE_BYTES = 16_000_000;
 const OWNER_HEAD_SCAN_LIMIT = 100;
-// As many checkouts as GitManager keeps lookups for.
-const LISTED_REPOSITORIES_CAPACITY = 2_048;
 
 function trimmed(value: string): string | null {
   const text = value.trim();
@@ -713,7 +711,8 @@ export const make = Effect.gen(function* () {
     RequestResolver.setDelayEffect(Effect.flatMap(BatchWindow, Effect.sleep)),
   );
 
-  const listedRepositories = new Map<string, GitHubRepositoryLocator>();
+  // Not by checkout: another branch's lookup may already have read a new default repository.
+  const repositoryOfRead = new WeakMap<object, GitHubRepositoryLocator>();
   const listByHead = Effect.fn("GitHubSourceControlProvider.listByHead")(function* (input: {
     readonly cwd: string;
     readonly headSelector: string;
@@ -722,15 +721,13 @@ export const make = Effect.gen(function* () {
     readonly context?: SourceControlProvider.SourceControlProviderContext | undefined;
     readonly host?: string | undefined;
     readonly repository?: string | undefined;
-    readonly recheck?: boolean | undefined;
+    readonly checkoutRead?: object | undefined;
     readonly allowReserve: boolean;
   }) {
-    const checkout = [input.host, input.context?.remoteUrl, input.cwd].join("\0");
     const base =
-      (input.recheck ? listedRepositories.get(checkout) : undefined) ??
+      (input.checkoutRead && repositoryOfRead.get(input.checkoutRead)) ??
       (yield* resolveRepository(input));
-    if (listedRepositories.size >= LISTED_REPOSITORIES_CAPACITY) listedRepositories.clear();
-    listedRepositories.set(checkout, base);
+    if (input.checkoutRead) repositoryOfRead.set(input.checkoutRead, base);
     const locator =
       input.repository === undefined
         ? base
@@ -1245,7 +1242,7 @@ export const make = Effect.gen(function* () {
               host: contextHost(input.context),
               context: input.context,
               repository: input.repository,
-              recheck: input.recheck,
+              checkoutRead: input.checkoutRead,
               allowReserve,
             }),
           ),

@@ -216,10 +216,9 @@ export class SourceControlProvider extends Context.Service<
        * host with `createsChangeRequestsIn` can target another repository, so others ignore it.
        */
       readonly repository?: string;
-      /**
-       * A background check of a checkout that has not changed since the last one: what that one
-       * read from it can be used again, and nobody waits for the answer.
-       */
+      /** Stands for one read of the checkout. A provider can keep its own reads for this object. */
+      readonly checkoutRead?: object;
+      /** A background check that reads nothing from the checkout, so nobody waits for the answer. */
       readonly recheck?: boolean;
     }) => Effect.Effect<ReadonlyArray<ChangeRequest>, SourceControlProviderError>;
     readonly getChangeRequest: (input: {
