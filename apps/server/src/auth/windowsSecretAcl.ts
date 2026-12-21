@@ -8,7 +8,7 @@ import * as Context from "effect/Context";
 // A single-executable server resolves packages on disk only through `require`.
 const requireForKoffi = NodeModule.createRequire(import.meta.url);
 
-type KoffiModule = Pick<typeof import("koffi"), "load" | "sizeof">;
+type KoffiModule = Pick<typeof import("koffi"), "load" | "sizeof" | "decode">;
 
 export interface WindowsSecretAclService {
   /**
@@ -17,6 +17,12 @@ export interface WindowsSecretAclService {
    * access lists. Throws when a native call fails.
    */
   readonly restrictToCurrentUser: (directory: string) => boolean;
+  /**
+   * Lets the accounts whose grants on `directory` reach the files in it read `file`, next to the
+   * current user and SYSTEM. Does nothing on a volume that keeps no access lists. Throws when a
+   * native call fails.
+   */
+  readonly allowReadersOf: (file: string, directory: string) => void;
 }
 
 const SE_FILE_OBJECT = 1;
@@ -30,6 +36,35 @@ const SDDL_REVISION_1 = 1;
 const ERROR_FILE_NOT_FOUND = 2;
 const ERROR_PATH_NOT_FOUND = 3;
 const MAX_VOLUME_PATH_CHARS = 1024;
+
+const SDDL_ACE = /\(([^;()]*);([^;()]*);([^;()]*);;;([^;()]*)\)/g;
+const SDDL_READ_RIGHTS = ["FA", "FR", "GA", "GR", "CC"];
+const FILE_READ_DATA = 0x1;
+// CREATOR OWNER and OWNER RIGHTS name whoever owns an object, not an account.
+const SDDL_OWNER_PLACEHOLDERS = ["CO", "OW", "S-1-3-0", "S-1-3-4"];
+
+const grantsRead = (rights: string): boolean =>
+  rights.startsWith("0x")
+    ? (Number.parseInt(rights, 16) & FILE_READ_DATA) !== 0
+    : Array.from(rights.matchAll(/../g)).some(([right]) => SDDL_READ_RIGHTS.includes(right));
+
+/**
+ * The entries a file would inherit from a directory with this access list, cut down to reading:
+ * a denial is kept as it is, an allowance that includes reading becomes read-only.
+ */
+export const readOnlyFileEntries = (directorySddl: string): string =>
+  Array.from(directorySddl.matchAll(SDDL_ACE))
+    .flatMap(([, type, flags, rights, trustee]) => {
+      if (type === undefined || flags === undefined || rights === undefined) return [];
+      if (trustee === undefined || SDDL_OWNER_PLACEHOLDERS.includes(trustee)) return [];
+      if (!flags.includes("OI")) return [];
+      if (type === "D") return [{ denial: true, entry: `(D;;${rights};;;${trustee})` }];
+      if (type !== "A" || !grantsRead(rights)) return [];
+      return [{ denial: false, entry: `(A;;FR;;;${trustee})` }];
+    })
+    .toSorted((left, right) => Number(right.denial) - Number(left.denial))
+    .map(({ entry }) => entry)
+    .join("");
 
 const failed = (call: string, code?: number) =>
   new Error(`${call} failed${code === undefined ? "" : ` with Windows error ${code}`}.`);
@@ -72,6 +107,13 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
       getSecurityDescriptorDacl: advapi32.func(
         "bool GetSecurityDescriptorDacl(void *descriptor, _Out_ int *present, _Out_ void **dacl, _Out_ int *defaulted)",
       ),
+      getNamedSecurityInfo: advapi32.func(
+        "uint32 GetNamedSecurityInfoW(str16 name, int objectType, uint32 securityInfo, void *owner, void *group, void *dacl, void *sacl, _Out_ void **descriptor)",
+      ),
+      convertSecurityDescriptorToString: advapi32.func(
+        "bool ConvertSecurityDescriptorToStringSecurityDescriptorW(void *descriptor, uint32 revision, uint32 securityInfo, _Out_ void **sddl, void *length)",
+      ),
+      decodeString: (pointer: unknown) => koffi.decode(pointer, "char16_t", -1) as string,
       setNamedSecurityInfo: advapi32.func(
         "uint32 SetNamedSecurityInfoW(str16 name, int objectType, uint32 securityInfo, void *owner, void *group, void *dacl, void *sacl)",
       ),
@@ -151,6 +193,42 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
     }
   };
 
+  const readDacl = (target: string): string => {
+    const descriptor: [unknown] = [null];
+    const status = native().getNamedSecurityInfo(
+      target,
+      SE_FILE_OBJECT,
+      DACL_SECURITY_INFORMATION,
+      null,
+      null,
+      null,
+      null,
+      descriptor,
+    ) as number;
+    if (status !== 0) throw failed("GetNamedSecurityInfoW", status);
+    try {
+      const sddl: [unknown] = [null];
+      if (
+        !native().convertSecurityDescriptorToString(
+          descriptor[0],
+          SDDL_REVISION_1,
+          DACL_SECURITY_INFORMATION,
+          sddl,
+          null,
+        )
+      ) {
+        throw failed("ConvertSecurityDescriptorToStringSecurityDescriptorW");
+      }
+      try {
+        return native().decodeString(sddl[0]);
+      } finally {
+        native().localFree(sddl[0]);
+      }
+    } finally {
+      native().localFree(descriptor[0]);
+    }
+  };
+
   // An entry's own grants and a blocked inheritance both outlive a change to the parent, so each
   // one is reset to an empty list that inherits. A junction or symlink is left alone: resetting
   // it would rewrite whatever it points at.
@@ -177,6 +255,15 @@ function makeWindowsSecretAcl(loadKoffi: () => KoffiModule): WindowsSecretAclSer
       if (status !== 0) throw failed("SetNamedSecurityInfoW", status);
       inheritBelow(directory);
       return true;
+    },
+    allowReadersOf: (file, directory) => {
+      if (!volumeKeepsAcls(file)) return;
+      const status = setDacl(
+        file,
+        `D:${readOnlyFileEntries(readDacl(directory))}(A;;FA;;;${currentUserSid()})(A;;FA;;;SY)`,
+        PROTECTED_DACL_SECURITY_INFORMATION,
+      );
+      if (status !== 0) throw failed("SetNamedSecurityInfoW", status);
     },
   };
 }

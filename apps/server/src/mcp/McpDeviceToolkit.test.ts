@@ -638,7 +638,10 @@ describe("device targeting across hosts", () => {
       },
     ).pipe(
       Effect.provideService(HostProcess.Platform, "win32"),
-      Effect.provideService(WindowsSecretAcl, { restrictToCurrentUser: () => true }),
+      Effect.provideService(WindowsSecretAcl, {
+        restrictToCurrentUser: () => true,
+        allowReadersOf: () => undefined,
+      }),
     ),
   );
 

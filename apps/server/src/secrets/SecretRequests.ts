@@ -13,6 +13,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -28,6 +29,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import { WindowsSecretAcl } from "../auth/windowsSecretAcl.ts";
 import * as Metrics from "../observability/Metrics.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 
@@ -109,6 +111,8 @@ const make = Effect.gen(function* () {
   const path = yield* Path.Path;
   const threadManagement = yield* ThreadManagementService.ThreadManagementService;
   const resolver = yield* SecretResolver.SecretResolver;
+  const isWindows = yield* HostProcess.isWindows;
+  const windowsAcl = yield* WindowsSecretAcl;
   // Beside the store's own files so the same owner-only directory and cleanup rules apply.
   const filesDir = store.directory === undefined ? undefined : path.join(store.directory, "files");
 
@@ -331,6 +335,19 @@ const make = Effect.gen(function* () {
     return value;
   });
 
+  // The store's directory admits only the server's own Windows account, and a provider may run
+  // the agent's commands as another one. Such an account gets to read this one file, by the path
+  // the agent was given, if it could already read files in the state directory; it still cannot
+  // list the deliveries or open the store.
+  const stateDir = store.directory === undefined ? undefined : path.dirname(store.directory);
+  const handOff = (file: string) =>
+    isWindows && stateDir !== undefined
+      ? Effect.try({
+          try: () => windowsAcl.allowReadersOf(file, stateDir),
+          catch: (cause) => new SecretRequestError({ reason: "store_failed", cause }),
+        })
+      : Effect.void;
+
   const writeSecretFile = (dir: string, file: string, value: string) => {
     const partial = `${file}.partial`;
     return fileSystem.makeDirectory(dir, { recursive: true, mode: 0o700 }).pipe(
@@ -343,6 +360,7 @@ const make = Effect.gen(function* () {
           mode: 0o600,
         }),
       ),
+      Effect.andThen(handOff(partial)),
       Effect.andThen(fileSystem.rename(partial, file)),
       Effect.mapError((cause) => new SecretRequestError({ reason: "store_failed", cause })),
     );

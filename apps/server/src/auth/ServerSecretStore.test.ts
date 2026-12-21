@@ -133,7 +133,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
       const build = (restrictToCurrentUser: () => boolean) =>
         Layer.build(layerServerSecretStore()).pipe(
           Effect.provideService(HostProcess.Platform, "win32"),
-          Effect.provideService(WindowsSecretAcl, { restrictToCurrentUser }),
+          Effect.provideService(WindowsSecretAcl, {
+            restrictToCurrentUser,
+            allowReadersOf: () => undefined,
+          }),
           Effect.scoped,
           Effect.exit,
         );
@@ -149,7 +152,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
   );
 
   it.effect.skipIf(HostProcess.Platform.defaultValue() !== "win32")(
-    "leaves stored and delivered secrets readable only by the current Windows user",
+    "closes the store to other Windows accounts and hands a delivery over for reading only",
     () =>
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
@@ -171,7 +174,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
         yield* fileSystem.makeDirectory(path.dirname(delivered), { recursive: true });
         yield* fileSystem.writeFileString(saved, "saved");
         yield* fileSystem.writeFileString(delivered, "delivered");
-        icacls(secretsDir, "/grant", "*S-1-5-32-545:(OI)(CI)M");
+        icacls(path.dirname(secretsDir), "/grant", "*S-1-5-32-545:(OI)(CI)M");
         icacls(saved, "/inheritance:d");
         assert.include(grantees(delivered), "BUILTIN\\Users");
 
@@ -189,6 +192,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerSecretStor
             assert.deepEqual(grantees(target), allowed, target);
           }
           assert.equal(yield* fileSystem.readFileString(saved), "saved");
+
+          // A delivery handed to the agent's commands: accounts that reach files in the state
+          // directory may read that one file, and nothing else in the store opens up.
+          const acl = yield* WindowsSecretAcl;
+          acl.allowReadersOf(deliveredAfter, path.dirname(secretsDir));
+          assert.match(icacls(deliveredAfter), /BUILTIN\\Users:\(R\)/);
+          assert.notMatch(icacls(deliveredAfter), /BUILTIN\\Users:\((?!R\))/);
+          assert.deepEqual(grantees(created), allowed);
+          assert.deepEqual(grantees(path.dirname(deliveredAfter)), allowed);
         }).pipe(Effect.provide(ServerSecretStore.layer));
       }).pipe(Effect.provide(layerServerConfig())),
   );

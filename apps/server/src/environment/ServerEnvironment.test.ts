@@ -188,7 +188,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("ServerEnvironmen
       }).pipe(
         Effect.provide(layerServerEnvironment(baseDir)),
         Effect.provideService(HostProcess.Platform, host.platform),
-        Effect.provideService(WindowsSecretAcl, { restrictToCurrentUser: () => true }),
+        Effect.provideService(WindowsSecretAcl, {
+          restrictToCurrentUser: () => true,
+          allowReadersOf: () => undefined,
+        }),
         Effect.provideService(HostProcess.Architecture, host.architecture),
         Effect.provideService(HostProcess.LinuxLibc, "libc" in host ? host.libc : "gnu"),
       );
