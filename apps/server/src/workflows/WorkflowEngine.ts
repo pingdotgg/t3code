@@ -1472,7 +1472,7 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
     if (row.ended_at !== null || cancelling.has(runId)) return;
     const engine = byTag.get(row.engine_tag);
     cancelling.add(runId);
-    const cancelled = yield* Effect.gen(function* () {
+    const cleanup = yield* Effect.gen(function* () {
       const handedOver = handingOver.get(runId);
       if (handedOver !== undefined) yield* Deferred.await(handedOver);
       // Ended first, so nothing the run still does can be recorded as its outcome. A run that
@@ -1487,22 +1487,23 @@ const make = Effect.fn("WorkflowEngine.make")(function* (
           return true;
         }),
       );
-      if (endedNow && stopNow) yield* stopSteps(runId);
-      return endedNow;
+      if (!endedNow || !stopNow) return undefined;
+      yield* stopSteps(runId);
+      // What this run invoked was part of it.
+      yield* Effect.forEach(
+        yield* store.children(runId, "unfinished"),
+        (child) => Effect.ignore(cancel(child.run_id, reason)),
+        { discard: true },
+      );
+      // Started at once and while `cancelling` holds the sweep off, so this cleanup claims the
+      // run and its first try is counted as the first.
+      return yield* Effect.forkIn(endCancelled({ ...row, detail: reason ?? null }, true), scope, {
+        startImmediately: true,
+      });
     }).pipe(Effect.ensuring(Effect.sync(() => cancelling.delete(runId))));
-    if (!cancelled || !stopNow) return;
-    // What this run invoked was part of it.
-    yield* Effect.forEach(
-      yield* store.children(runId, "unfinished"),
-      (child) => Effect.ignore(cancel(child.run_id, reason)),
-      { discard: true },
-    );
+    if (cleanup === undefined) return;
     // Waited for briefly, so the caller usually hears of a run that is cleaned up. A cleanup
     // can take minutes; it goes on by itself, and the sweep finishes one that is cut short.
-    const cleanup = yield* Effect.forkIn(
-      endCancelled({ ...row, detail: reason ?? null }, true),
-      scope,
-    );
     yield* Fiber.join(cleanup).pipe(Effect.timeoutOption(CANCEL_WAITS));
   });
   const cancel: Workflows["Service"]["cancel"] = Effect.fn("Workflows.cancel")(
