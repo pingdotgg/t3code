@@ -2403,8 +2403,9 @@ export const layer = Layer.effect(
                       ? initialGeneration
                       : ensureTaskGeneration(id);
                 if (
-                  input.requireExisting === true &&
-                  (existingTask === null || initialGeneration === null)
+                  (input.requireExisting === true &&
+                    (existingTask === null || initialGeneration === null)) ||
+                  (existingTask !== null && liveTaskGenerations.get(id) !== existingGeneration)
                 ) {
                   return yield* taskError("Schedule task not found.", { taskId: id });
                 }
