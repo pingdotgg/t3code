@@ -1255,7 +1255,8 @@ describe("document preview contents", () => {
           <item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>
           <item id="a" href="a.xhtml" media-type="application/xhtml+xml"/>
           <item id="b" href="b.xhtml" media-type="application/xhtml+xml"/>
-        </manifest><spine><itemref idref="a"/><itemref idref="b"/></spine></package>`,
+          <item id="c" href="c.xhtml" media-type="application/xhtml+xml"/>
+        </manifest><spine><itemref idref="a"/><itemref idref="b"/><itemref idref="c"/></spine></package>`,
       )
       .file(
         "nav.xhtml",
@@ -1268,6 +1269,13 @@ describe("document preview contents", () => {
       .file(
         "b.xhtml",
         `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>Side ${math("<mroot><mn>125</mn><mn>3</mn></mroot>")}</h1></body></html>`,
+      )
+      // An index that is itself a root is read once, not once per nesting level per level.
+      .file(
+        "c.xhtml",
+        `<html xmlns="http://www.w3.org/1999/xhtml"><body><h1>${math(
+          "<mroot><mn>2</mn>".repeat(40) + "<mn>3</mn>" + "</mroot>".repeat(40),
+        )}</h1></body></html>`,
       );
     const book = await openEpub(archive);
     expect(book.contents).toEqual([
@@ -1275,6 +1283,7 @@ describe("document preview contents", () => {
       { index: 1, title: "Fourth root ⁴√(x+1)" },
     ]);
     expect((await book.page(1)).title).toBe("Side ³√125");
+    expect((await book.page(2)).title).toBe(`${"2".repeat(39)}³√2`);
   });
 
   it("leaves MathML annotations out of EPUB chapter titles", async () => {
