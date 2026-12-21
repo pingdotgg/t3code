@@ -1768,6 +1768,11 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Whether a bot's proactive check first asks Kev if anything warrants a turn; fails open. */
   botsProactiveGate: BotsProactiveGate.pipe(Schema.withDecodingDefault(Effect.succeed("kev"))),
+  /**
+   * Team bots with a `trusphereBotId` in their Slack app take Slack events from TruSphere's inbox
+   * while TruSphere receives them, and stop Socket Mode once its cutover is `completed`.
+   */
+  botsSlackTruSphereInbox: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   /** A Kev server's base URL, such as `http://127.0.0.1:8009`; empty means Kev through TruSphere. */
   kevUrl: Schema.String.pipe(Schema.withDecodingDefault(Effect.succeed(""))),
   kevModel: TrimmedNonEmptyString.pipe(Schema.withDecodingDefault(Effect.succeed("kev-latest"))),
@@ -2580,6 +2585,7 @@ export const ServerSettingsPatch = Schema.Struct({
   botsEnabled: Schema.optionalKey(Schema.Boolean),
   botsDefaultRuntimeMode: Schema.optionalKey(RuntimeMode),
   botsProactiveGate: Schema.optionalKey(BotsProactiveGate),
+  botsSlackTruSphereInbox: Schema.optionalKey(Schema.Boolean),
   kevUrl: Schema.optionalKey(Schema.String),
   kevModel: Schema.optionalKey(TrimmedNonEmptyString),
   kevEngageThreshold: Schema.optionalKey(KevEngageThreshold),

@@ -17,6 +17,7 @@
     "botsDefaultRuntimeMode": { "value": "full-access", "locked": true },
     "botsEnabled": { "value": true, "locked": true },
     "botsProactiveGate": { "value": "kev", "locked": true },
+    "botsSlackTruSphereInbox": { "value": false, "locked": true },
     "branchNameInstructions": { "value": "", "locked": true },
     "branchNamePrefix": { "value": "corp", "locked": false },
     "branchNamingMode": { "value": "static", "locked": true },

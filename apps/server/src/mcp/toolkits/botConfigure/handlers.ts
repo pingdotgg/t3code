@@ -14,7 +14,7 @@ import {
   type ServerSettingsPatch,
   type ThreadId,
 } from "@t3tools/contracts";
-import { SlackBotConfig } from "../../../slack/SlackBots.ts";
+import { readSlackBotConfig, SlackBotConfig } from "../../../slack/SlackBots.ts";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -591,10 +591,13 @@ export const layer = McpToolAccess.toLayer(BotConfigureToolkit, {
             return yield* invalid("Only a team bot has its own Slack app.");
           const botToken = yield* consume(params.botTokenRef);
           const appToken = yield* consume(params.appTokenRef);
+          // Set by `bot connect slack`; a reconnect here keeps it.
+          const trusphereBotId = (yield* readSlackBotConfig(params.botId))?.trusphereBotId;
           const config = yield* encodeSlackConfig({
             botToken,
             appToken,
             ...(params.linkBaseUrl === undefined ? {} : { linkBaseUrl: params.linkBaseUrl }),
+            ...(trusphereBotId === undefined ? {} : { trusphereBotId }),
           }).pipe(
             // The schema error would quote the token, so it is not passed on.
             Effect.mapError(() =>

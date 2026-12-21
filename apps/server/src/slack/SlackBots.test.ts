@@ -3,6 +3,7 @@ import { BOT_T3_CHANNEL, type Bot, BotError, type BotAsker } from "@t3tools/cont
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 import type { SqlError } from "effect/sql/SqlError";
 
@@ -13,6 +14,7 @@ import type { SlackMessageEvent } from "../routineTriggers/eventMatch.ts";
 import * as RoutineOutputs from "../routineTriggers/RoutineOutputs.ts";
 import { SlackApi, type SlackEnvelope, type SlackMessage } from "./SlackApi.ts";
 import * as SlackBots from "./SlackBots.ts";
+import { SlackInbox, type SlackReceiver } from "./SlackInbox.ts";
 
 const bot = (fields: Partial<Bot> = {}) =>
   ({
@@ -40,6 +42,12 @@ const harness = Effect.sync(() => {
   const routed: Array<SlackMessageEvent> = [];
   const secretFiles = new Map<string, Uint8Array>();
   const revoked: Array<string> = [];
+  const trusphere = {
+    enabled: false,
+    receiver: { receiver: "local_socket", cutover: "none" } as SlackReceiver,
+    queued: [] as Array<SlackEnvelope>,
+    calls: [] as Array<string>,
+  };
   const api = SlackApi.of({
     client: (tokens) => ({
       authTest: Effect.succeed({ userId: "UBOT", botId: "BBOT", teamId: "T1" }),
@@ -56,7 +64,12 @@ const harness = Effect.sync(() => {
           displayName: people[userId]?.displayName ?? userId,
           isBot: false,
         }),
-      listen: (onEnvelope) => Effect.sync(() => void listeners.set(tokens.botToken, onEnvelope)),
+      listen: (onEnvelope) =>
+        Effect.sync(() => void listeners.set(tokens.botToken, onEnvelope)).pipe(
+          Effect.andThen(
+            Effect.addFinalizer(() => Effect.sync(() => void listeners.delete(tokens.botToken))),
+          ),
+        ),
     }),
   });
   const registry = BotChannel.makeRegistry([
@@ -80,6 +93,19 @@ const harness = Effect.sync(() => {
                 ? { personId: "person-ada", displayName: "Ada L." }
                 : undefined,
             ),
+        }),
+        Layer.succeed(SlackInbox, {
+          enabled: Effect.sync(() => trusphere.enabled),
+          receiver: (id) =>
+            Effect.sync(() => {
+              trusphere.calls.push(`receiver ${id}`);
+              return Option.some(trusphere.receiver);
+            }),
+          drain: (id) =>
+            Effect.sync(() => {
+              trusphere.calls.push(`drain ${id}`);
+              return trusphere.queued.splice(0);
+            }),
         }),
         Layer.mock(ServerSecretStore.ServerSecretStore)({
           get: (name) => Effect.sync(() => Option.fromNullishOr(secretFiles.get(name))),
@@ -118,6 +144,7 @@ const harness = Effect.sync(() => {
     routed,
     secretFiles,
     revoked,
+    trusphere,
     registry,
     targets,
     layer,
@@ -356,6 +383,61 @@ it.effect("posts a routine's Slack output with its hop count in the message meta
       });
       assert.equal(posts[0]!.threadTs, "5.5");
       assert.include(JSON.stringify(posts[0]!.blocks), "posted by AI bot");
+    }),
+  ),
+);
+
+const viaTrusphere = { botToken: "xoxb-1", appToken: "xapp-1", trusphereBotId: "hb1" };
+
+it.effect(
+  "takes TruSphere's inbox through the same handler, and stops Socket Mode only at completed",
+  () =>
+    run(({ slack, send, trusphere, listeners, wakes, targets, posts }) =>
+      Effect.gen(function* () {
+        trusphere.enabled = true;
+        trusphere.receiver = { receiver: "trusphere_http", cutover: "testing" };
+        yield* slack.configure("bot-1" as never, viaTrusphere);
+        const dm = (eventId: string, ts: string): SlackEnvelope => ({
+          type: "events_api",
+          payload: {
+            event_id: eventId,
+            event: { type: "message", channel: "D1", channel_type: "im", ts, user: "UADA" },
+          },
+        });
+        // During the cutover both receivers hear the same event; it wakes the bot once.
+        yield* send(dm("Ev1", "1.1"));
+        trusphere.queued.push(dm("Ev1", "1.1"), dm("Ev2", "1.2"));
+        yield* TestClock.adjust("5 seconds");
+        assert.deepEqual(
+          wakes.map((wake) => wake.wakeId),
+          ["slack:D1:1.1", "slack:D1:1.2"],
+        );
+        assert.isTrue(listeners.has("xoxb-1"));
+
+        trusphere.receiver = { receiver: "trusphere_http", cutover: "completed" };
+        yield* slack.configure("bot-1" as never, viaTrusphere);
+        assert.isFalse(listeners.has("xoxb-1"));
+        // Replies still go out with the bot's own token.
+        yield* targets.get().slackPost!({
+          botId: "bot-1",
+          channel: "C9",
+          text: "still here",
+          hops: 0,
+          threadId: "thread-9",
+        });
+        assert.lengthOf(posts, 1);
+      }),
+    ),
+);
+
+it.effect("with the setting off, never asks TruSphere and keeps Socket Mode", () =>
+  run(({ slack, trusphere, listeners }) =>
+    Effect.gen(function* () {
+      trusphere.receiver = { receiver: "trusphere_http", cutover: "completed" };
+      yield* slack.configure("bot-1" as never, viaTrusphere);
+      yield* TestClock.adjust("5 seconds");
+      assert.deepEqual(trusphere.calls, []);
+      assert.isTrue(listeners.has("xoxb-1"));
     }),
   ),
 );

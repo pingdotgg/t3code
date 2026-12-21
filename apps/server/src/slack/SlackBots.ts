@@ -1,7 +1,8 @@
 /**
  * Slack as a bot channel (docs/bots.md, "Slack"): one Socket Mode app per team bot. Askers are
  * resolved by email to relay people; only the asker's Yes/No counts; secrets link to T3.
- * Every message the app hears also goes to the bot's Slack routines.
+ * Every message the app hears also goes to the bot's Slack routines. With `botsSlackTruSphereInbox`
+ * and a `trusphereBotId`, events TruSphere receives over HTTP take the same path (SlackInbox.ts).
  */
 import {
   RuntimeRequestId,
@@ -31,6 +32,8 @@ import { RoutineOutputError, RoutineOutputTargets } from "../routineTriggers/Rou
 import * as TeamRelayHost from "../teamRelay/TeamRelayHost.ts";
 import * as SlackApiLive from "./SlackApi.ts";
 import { SlackApi, type SlackClient, type SlackEnvelope } from "./SlackApi.ts";
+import * as SlackInboxLive from "./SlackInbox.ts";
+import { SlackInbox } from "./SlackInbox.ts";
 
 const SLACK_BOT_CHANNEL: BotChannelId = "slack";
 const APPROVAL_ACTION = "t3_approval";
@@ -38,6 +41,7 @@ const HOPS_EVENT = "t3_routine";
 /** Slack refuses text blocks over 3000 characters; the T3 thread has the whole answer. */
 const SECTION_LIMIT = 2_900;
 const RECONCILE_EVERY = "2 minutes";
+const INBOX_EVERY = "5 seconds";
 
 export type BotWaker = Pick<BotService["Service"], "wake" | "answerApproval" | "list">;
 
@@ -49,6 +53,8 @@ export const SlackBotConfig = Schema.Struct({
   linkBaseUrl: Schema.optional(Schema.String.check(Schema.isPattern(/^https:\/\/\S+$/))),
   /** Slack user id → email, for people whose Slack profile hides or lacks one. */
   people: Schema.optional(Schema.Record(Schema.String, Schema.String)),
+  /** The bot's id on TruSphere, whose Slack app TruSphere adopted or installed. */
+  trusphereBotId: Schema.optional(Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,64}$/))),
 });
 export type SlackBotConfig = typeof SlackBotConfig.Type;
 const ConfigJson = Schema.fromJsonString(SlackBotConfig);
@@ -105,6 +111,16 @@ const decoder = new TextDecoder();
 export const slackSecretName = (botId: string) =>
   `slack-bot-${bytesToHex(sha256(encoder.encode(botId))).slice(0, 32)}`;
 
+/** The bot's stored Slack app; undefined when there is none or it doesn't read. */
+export const readSlackBotConfig = Effect.fn("SlackBots.readConfig")(function* (botId: string) {
+  const secrets = yield* ServerSecretStore.ServerSecretStore;
+  const stored = yield* secrets.get(slackSecretName(botId)).pipe(Effect.orElseSucceed(Option.none));
+  if (Option.isNone(stored)) return undefined;
+  return yield* decodeConfig(decoder.decode(stored.value)).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+});
+
 const record = (value: unknown): Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -127,32 +143,42 @@ interface Session {
   readonly client: SlackClient;
   readonly self: { readonly userId: string; readonly botId: string };
   readonly scope: Scope.Closeable;
+  /** Socket Mode; closed once TruSphere's cutover is `completed`. Posts keep the session. */
+  listener: Scope.Closeable | undefined;
+  /** TruSphere receives the app's events: drain its inbox. */
+  inbox: boolean;
 }
+
+/** Remembers `key`; false when it was already there. */
+const remember = (set: Set<string>, key: string) => {
+  if (set.has(key)) return false;
+  set.add(key);
+  if (set.size > 2_000) for (const old of [...set].slice(0, 1_000)) set.delete(old);
+  return true;
+};
 
 const make = Effect.gen(function* () {
   const api = yield* SlackApi;
   const secrets = yield* ServerSecretStore.ServerSecretStore;
   const outputs = yield* RoutineOutputTargets;
   const people = yield* SlackPeople;
+  const inbox = yield* SlackInbox;
   const sql = yield* SqlClient.SqlClient;
   const layerScope = yield* Effect.scope;
   const sessions = new Map<BotId, Session>();
   const bots = new Map<BotId, Bot>();
   /** channel:ts already handled: Slack sends a mention as both message and app_mention. */
   const seen = new Set<string>();
+  /** botId|event_id already handled: Socket Mode and TruSphere's inbox overlap during a cutover. */
+  const seenEvents = new Set<string>();
   let waker: BotWaker | null = null;
   let router: RoutineEventRouter["Service"] | null = null;
   let t3Link: (threadId: ThreadId) => string = (threadId) => `/${threadId}`;
 
-  const readConfig = Effect.fn("SlackBots.readConfig")(function* (botId: BotId) {
-    const stored = yield* secrets
-      .get(slackSecretName(botId))
-      .pipe(Effect.orElseSucceed(Option.none));
-    if (Option.isNone(stored)) return undefined;
-    return yield* decodeConfig(decoder.decode(stored.value)).pipe(
-      Effect.orElseSucceed(() => undefined),
+  const readConfig = (botId: BotId) =>
+    readSlackBotConfig(botId).pipe(
+      Effect.provideService(ServerSecretStore.ServerSecretStore, secrets),
     );
-  });
 
   const link = (config: SlackBotConfig | undefined, threadId: string) => {
     const path = t3Link(threadId as ThreadId);
@@ -226,10 +252,7 @@ const make = Effect.gen(function* () {
       !["bot_message", "thread_broadcast", "file_share"].includes(subtype)
     )
       return;
-    const seenKey = `${session.botId}|${channel}|${ts}`;
-    if (seen.has(seenKey)) return;
-    seen.add(seenKey);
-    if (seen.size > 2_000) for (const key of [...seen].slice(0, 1_000)) seen.delete(key);
+    if (!remember(seen, `${session.botId}|${channel}|${ts}`)) return;
 
     const user = str(event.user);
     const text = str(event.text) ?? "";
@@ -336,18 +359,21 @@ const make = Effect.gen(function* () {
 
   const onEnvelope = (session: Session) => (envelope: SlackEnvelope) => {
     const payload = record(envelope.payload);
+    const eventId = str(payload.event_id);
     const handled =
-      envelope.type === "events_api"
-        ? (() => {
-            const event = record(payload.event);
-            const type = str(event.type);
-            return type === "message" || type === "app_mention"
-              ? onMessage(session, event)
-              : Effect.void;
-          })()
-        : envelope.type === "interactive"
-          ? onInteraction(session, payload)
-          : Effect.void;
+      eventId !== undefined && !remember(seenEvents, `${session.botId}|${eventId}`)
+        ? Effect.void
+        : envelope.type === "events_api"
+          ? (() => {
+              const event = record(payload.event);
+              const type = str(event.type);
+              return type === "message" || type === "app_mention"
+                ? onMessage(session, event)
+                : Effect.void;
+            })()
+          : envelope.type === "interactive"
+            ? onInteraction(session, payload)
+            : Effect.void;
     return handled.pipe(
       Effect.catchCause((cause) =>
         Effect.logWarning("slack: handling an event failed", { botId: session.botId, cause }),
@@ -360,9 +386,42 @@ const make = Effect.gen(function* () {
     const client = api.client({ botToken: config.botToken, appToken: config.appToken });
     const self = yield* client.authTest;
     const scope = yield* Scope.fork(layerScope);
-    const session: Session = { botId, config, client, self, scope };
-    sessions.set(botId, session);
-    yield* client.listen(onEnvelope(session)).pipe(Scope.provide(scope));
+    sessions.set(botId, { botId, config, client, self, scope, listener: undefined, inbox: false });
+  });
+
+  const receiverOf = Effect.fn("SlackBots.receiverOf")(function* (config: SlackBotConfig) {
+    if (config.trusphereBotId === undefined || !(yield* inbox.enabled)) return undefined;
+    return Option.getOrUndefined(yield* inbox.receiver(config.trusphereBotId));
+  });
+
+  /**
+   * TruSphere's inbox drains whenever TruSphere receives the app's events, which a cutover needs
+   * before it can complete; Socket Mode stays on until the cutover is `completed`.
+   */
+  const route = Effect.fn("SlackBots.route")(function* (botId: BotId) {
+    const session = sessions.get(botId);
+    if (session === undefined) return;
+    const answer = yield* receiverOf(session.config);
+    session.inbox = answer?.receiver === "trusphere_http";
+    const socket = !(session.inbox && answer?.cutover === "completed");
+    if (socket && session.listener === undefined) {
+      const listener = yield* Scope.fork(session.scope);
+      session.listener = listener;
+      yield* session.client.listen(onEnvelope(session)).pipe(Scope.provide(listener));
+    } else if (!socket && session.listener !== undefined) {
+      const listener = session.listener;
+      session.listener = undefined;
+      yield* Scope.close(listener, Exit.void);
+    }
+  });
+
+  const drainInboxes = Effect.gen(function* () {
+    for (const session of sessions.values()) {
+      const trusphereBotId = session.config.trusphereBotId;
+      if (!session.inbox || trusphereBotId === undefined) continue;
+      for (const envelope of yield* inbox.drain(trusphereBotId))
+        yield* onEnvelope(session)(envelope);
+    }
   });
 
   /** Team bots that are on and have a Slack app connect; the rest disconnect. */
@@ -377,13 +436,18 @@ const make = Effect.gen(function* () {
       current.config.appToken === config.appToken
     ) {
       sessions.set(botId, { ...current, config });
-      return;
+    } else {
+      const connected = yield* connect(botId, config).pipe(
+        Effect.as(true),
+        Effect.catchCause((cause) =>
+          Effect.logWarning("slack: a bot's app did not connect", { botId, cause }).pipe(
+            Effect.as(false),
+          ),
+        ),
+      );
+      if (!connected) return;
     }
-    yield* connect(botId, config).pipe(
-      Effect.catchCause((cause) =>
-        Effect.logWarning("slack: a bot's app did not connect", { botId, cause }),
-      ),
-    );
+    yield* route(botId);
   });
 
   const reconcileAll = Effect.gen(function* () {
@@ -593,6 +657,12 @@ const make = Effect.gen(function* () {
       Effect.repeat(Schedule.spaced(RECONCILE_EVERY)),
       Effect.forkIn(layerScope),
     );
+    yield* drainInboxes.pipe(
+      Effect.catchCause((cause) => Effect.logWarning("slack: draining an inbox failed", { cause })),
+      Effect.delay(INBOX_EVERY),
+      Effect.forever,
+      Effect.forkIn(layerScope),
+    );
   });
 
   return SlackBots.of({
@@ -632,5 +702,7 @@ const layerPeopleFromTeamRelay = Layer.effect(
 
 /** The live adapter: Slack over HTTPS and Socket Mode, askers through Team Relay. */
 export const layerLive = layer.pipe(
-  Layer.provide(Layer.mergeAll(SlackApiLive.layer, layerPeopleFromTeamRelay)),
+  Layer.provide(
+    Layer.mergeAll(SlackApiLive.layer, layerPeopleFromTeamRelay, SlackInboxLive.layerLive),
+  ),
 );

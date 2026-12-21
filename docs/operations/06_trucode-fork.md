@@ -80,6 +80,14 @@ Settings → Labs, under Bots, holds the switch and the endpoint:
 
   Then set the Kev URL to `http://127.0.0.1:8009`. The model name defaults to `kev-latest`.
 
+## Slack through TruSphere's inbox
+
+TruSphere can adopt a team bot's Slack app and receive its events over HTTP (TruSphere `apps/api/src/services/bots/slack/FEATURE.md`). With `botsSlackTruSphereInbox` on (off by default; no UI yet) and a `trusphereBotId` in the bot's Slack config (set with `trucode bot-connect slack`, because The Hub has no other way to learn the hosted bot's id), `apps/server/src/slack/SlackBots.ts` checks `GET /api/v1/bots/:id/slack/receiver` at every 2-minute sync and drains `POST /api/v1/bots/:id/slack/inbox/drain` every 5 seconds while the receiver is `trusphere_http`. Drained events take the Socket Mode path, deduped by `event_id`.
+
+- Drain during the cutover too: TruSphere completes a cutover only after a drain that followed its delivery test.
+- Socket Mode closes only when the cutover is `completed`, and reopens when TruSphere answers anything else or nothing (404 while its flags are off, 503, signed out).
+- TruSphere has no route to post as the bot, so replies still use the local `xoxb-` token.
+
 ## Agents in Messaging
 
 The user's own agent threads can reach teammates over Messaging through three T3 MCP tools (`apps/server/src/mcp/toolkits/messaging/`):
