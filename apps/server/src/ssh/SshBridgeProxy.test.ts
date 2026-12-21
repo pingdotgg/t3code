@@ -10,6 +10,7 @@ import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   AuthAccessTokenType,
   AuthAccessWriteScope,
+  AuthBrowserBridgeConnectScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   EnvironmentId,
@@ -65,7 +66,7 @@ const startMockRemoteServer = Effect.acquireRelease(
     const requests: Array<UpstreamRequestLog> = [];
     const pairingCalls: Array<Record<string, unknown>> = [];
     let hostTokenVersion = 1;
-    let rejectFirstHostToken = false;
+    let rejectFirstHostToken: false | "auth" | "scope" = false;
 
     const server = NodeHttp.createServer((req, res) => {
       const chunks: Array<Buffer> = [];
@@ -107,7 +108,7 @@ const startMockRemoteServer = Effect.acquireRelease(
           return;
         }
         if (req.url === "/api/auth/pairing-token" && req.method === "POST") {
-          if (rejectFirstHostToken) {
+          if (rejectFirstHostToken === "auth") {
             rejectFirstHostToken = false;
             res.writeHead(401, { "content-type": "application/json" });
             res.end(
@@ -116,6 +117,19 @@ const startMockRemoteServer = Effect.acquireRelease(
                 code: "auth_invalid",
                 reason: "invalid_token",
                 message: "Revoked",
+              }),
+            );
+            return;
+          }
+          if (rejectFirstHostToken === "scope") {
+            rejectFirstHostToken = false;
+            res.writeHead(403, { "content-type": "application/json" });
+            res.end(
+              JSON.stringify({
+                _tag: "EnvironmentScopeRequiredError",
+                code: "insufficient_scope",
+                requiredScope: AuthBrowserBridgeConnectScope,
+                traceId: "trace-scope-1",
               }),
             );
             return;
@@ -223,7 +237,7 @@ const startMockRemoteServer = Effect.acquireRelease(
       requests,
       pairingCalls,
       wsConnections,
-      setRejectFirstHostToken: (value: boolean) => {
+      setRejectFirstHostToken: (value: false | "auth" | "scope") => {
         rejectFirstHostToken = value;
       },
       close: () =>
@@ -509,14 +523,31 @@ it.live(
           assert.strictEqual(mockRemote.pairingCalls.at(-1)?.purpose, "peer-link");
           assert.strictEqual(mockRemote.pairingCalls.at(-1)?.access, "auto");
 
-          // Verify re-bootstrapping host session when B rejects cached host token once.
-          mockRemote.setRejectFirstHostToken(true);
+          // Verify re-bootstrapping host session when B rejects cached host token with 401 or 403 missing scope.
+          mockRemote.setRejectFirstHostToken("auth");
           const clientPairing = yield* manager.mintBridgeClientPairing({
             bridgeId: added.id,
             callerScopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
             clientLabel: "Phone C",
           });
           assert.strictEqual(clientPairing.environmentId, REMOTE_ENV_ID);
+          assert.deepStrictEqual(mockRemote.pairingCalls.at(-1)?.scopes, [
+            AuthOrchestrationReadScope,
+            AuthOrchestrationOperateScope,
+          ]);
+
+          mockRemote.setRejectFirstHostToken("scope");
+          const clientPairingAfterScopeUpgrade = yield* manager.mintBridgeClientPairing({
+            bridgeId: added.id,
+            callerScopes: [
+              AuthOrchestrationReadScope,
+              AuthOrchestrationOperateScope,
+              AuthBrowserBridgeConnectScope,
+            ],
+            clientLabel: "Phone C",
+          });
+          assert.strictEqual(clientPairingAfterScopeUpgrade.environmentId, REMOTE_ENV_ID);
+          // Host B's fresh token omits `browser-bridge:connect`, so retry narrows to B's granted scopes.
           assert.deepStrictEqual(mockRemote.pairingCalls.at(-1)?.scopes, [
             AuthOrchestrationReadScope,
             AuthOrchestrationOperateScope,

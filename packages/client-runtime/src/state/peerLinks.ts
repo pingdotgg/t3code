@@ -40,12 +40,17 @@ const threadViewKey = ({ environmentId, input }: LinkedThreadViewTarget) =>
 
 export function createPeerLinkEnvironmentAtoms<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+  options?: { readonly bridgeReachabilityVersion?: Atom.Atom<number> },
 ) {
+  const bridgeReachabilityVersion = options?.bridgeReachabilityVersion;
   const list = createEnvironmentRpcQueryAtomFamily(runtime, {
     label: "environment-data:peer-links:list",
     tag: WS_METHODS.peerLinksList,
     // Listing probes every linked environment, so a list stays fresh briefly.
     staleTimeMs: 10_000,
+    ...(bridgeReachabilityVersion === undefined
+      ? {}
+      : { refreshTrigger: () => bridgeReachabilityVersion }),
   });
   // Names only, for opening linked threads with thread read access; it probes nothing.
   const names = createEnvironmentRpcQueryAtomFamily(runtime, {

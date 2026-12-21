@@ -22,7 +22,9 @@ import { useEnvironmentQuery } from "./query";
 import { sshEnvironments } from "./sshEnvironments";
 import { useAtomCommand } from "./use-atom-command";
 
-export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime);
+export const peerLinkEnvironment = createPeerLinkEnvironmentAtoms(connectionAtomRuntime, {
+  bridgeReachabilityVersion: sshEnvironments.bridgeReachabilityVersion,
+});
 
 const sharedSshListsAtom = Atom.family((key: string) => {
   const ids = JSON.parse(key) as ReadonlyArray<EnvironmentId>;
