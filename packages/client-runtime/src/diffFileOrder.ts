@@ -74,6 +74,7 @@ const COMMENT_LINE = new RegExp(
 );
 const QUOTED_LINE_START = /^\s*["']/;
 const DANGLING_IMPORT = /^\s*(?:import|(?:import|export)\b[^;]*\bfrom|\}\s*from)\s*$/;
+const DIRECTORY_SPECIFIER = /(?:^|\/)(?:\.{1,2})?$/;
 
 function importedPaths(
   path: string,
@@ -83,6 +84,28 @@ function importedPaths(
   byModuleName: ReadonlyMap<string, string>,
 ): ReadonlySet<string> {
   const imported = new Set<string>();
+  const exactPath = (candidate: string) => (exactPaths.has(candidate) ? candidate : undefined);
+  const commonJsPath = (stem: string) =>
+    exactPath(`${stem}.js`) ?? exactPath(`${stem}.json`) ?? exactPath(`${stem}.node`);
+  const resolveLocalRequire = (resolvedPath: string, directoryOnly: boolean) => {
+    if (resolvedPath === "") return commonJsPath("index");
+    const file = directoryOnly
+      ? undefined
+      : (exactPath(resolvedPath) ?? commonJsPath(resolvedPath));
+    return file ?? commonJsPath(`${resolvedPath}/index`);
+  };
+  const inferModulePath = (resolvedPath: string, isRelative: boolean, directoryOnly: boolean) => {
+    if (resolvedPath === "") return byModulePath.get("index");
+    const resolved = stripModuleExtension(resolvedPath);
+    const file = directoryOnly
+      ? undefined
+      : (exactPath(resolvedPath) ?? byModulePath.get(resolved));
+    return (
+      file ??
+      byModulePath.get(`${resolved}/index`) ??
+      (isRelative ? undefined : byModuleName.get(moduleName(resolved)))
+    );
+  };
   const scan = (line: string) => {
     if (!line.includes('"') && !line.includes("'")) return;
     // Every IMPORT_SPECIFIER alternative needs one of these, so most JSX and string lines stop here.
@@ -92,20 +115,16 @@ function importedPaths(
       // Bundler queries such as `?worker` or `?url` name the same file.
       const request = (match[1] ?? match[2] ?? "").replace(/\?.*$/, "");
       const isRelative = request.startsWith(".");
+      const localRequire = isRelative && match[0].startsWith("require");
       // CommonJS treats # as part of the filename, unlike relative ES module URLs.
-      const specifier =
-        isRelative && !match[0].startsWith("require") ? request.replace(/#.*$/, "") : request;
+      const specifier = isRelative && !localRequire ? request.replace(/#.*$/, "") : request;
       const resolvedPath = isRelative ? resolveRelative(path, specifier) : specifier;
       if (specifier === "" || resolvedPath === null) continue;
-      const resolved = stripModuleExtension(resolvedPath);
-      // `.` or `..` that lands on the repository root can only mean its index file.
+      const directoryRequire = localRequire && DIRECTORY_SPECIFIER.test(specifier);
       const target =
-        resolvedPath === ""
-          ? byModulePath.get("index")
-          : ((exactPaths.has(resolvedPath) ? resolvedPath : undefined) ??
-            byModulePath.get(resolved) ??
-            byModulePath.get(`${resolved}/index`) ??
-            (isRelative ? undefined : byModuleName.get(moduleName(resolved))));
+        // Node's file and index candidates win over inferred paths such as an extensionless .cjs.
+        (localRequire ? resolveLocalRequire(resolvedPath, directoryRequire) : undefined) ??
+        inferModulePath(resolvedPath, isRelative, directoryRequire);
       if (target !== undefined && target !== path) imported.add(target);
     }
   };
