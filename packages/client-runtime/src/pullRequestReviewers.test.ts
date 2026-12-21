@@ -4,6 +4,7 @@ import {
   hostReviewerQuery,
   mergeReviewerCandidates,
   reviewerCandidateView,
+  reviewerLoadError,
 } from "./pullRequestReviewers.ts";
 
 const reviewer = (
@@ -106,5 +107,26 @@ describe("reviewerCandidateView", () => {
       searchPending: view.searchPending,
       truncation: view.truncation,
     }).toEqual(expected);
+  });
+});
+
+describe("reviewerLoadError", () => {
+  it.each([
+    [
+      "detail failure wins over candidates and search",
+      "detail",
+      "cand",
+      "search",
+      "detail",
+      "detail",
+    ],
+    ["candidates failure wins over search", null, "cand", "search", "cand", "candidates"],
+    ["search failure surfaces when others succeed", null, null, "search", "search", "search"],
+    ["no failures return null error and retry target", null, null, null, null, null],
+  ])("%s", (_name, detailError, candidatesError, searchError, error, retryTarget) => {
+    expect(reviewerLoadError(detailError, candidatesError, searchError)).toEqual({
+      error,
+      retryTarget,
+    });
   });
 });

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   hostReviewerQuery,
   reviewerCandidateView,
+  reviewerLoadError,
   type ReviewerTruncation,
 } from "@t3tools/client-runtime/pull-request-reviewers";
 import {
@@ -68,7 +69,8 @@ export function PullRequestReviewersScreen() {
   const m = useMessages();
   const params = useRoute().params as DetailRoutes["PullRequestReviewers"];
   const target = pullRequestTarget(params);
-  const pr = AsyncResult.getOrElse(useAtomValue(pullRequests.detail(target)), () => null);
+  const detailResult = useAtomValue(pullRequests.detail(target));
+  const pr = AsyncResult.getOrElse(detailResult, () => null);
   const permissions = usePullRequestPermissions(params.environmentId, pr);
   const allowed = permissions.canRequestReviewers;
   const listCandidates = pr?.capabilities.reviewers.listCandidates === true;
@@ -102,22 +104,33 @@ export function PullRequestReviewersScreen() {
   const candidates = [...view.candidates].sort(
     (a, b) => Number(b.isRequested) - Number(a.isRequested) || a.login.localeCompare(b.login),
   );
+  const detailError =
+    detailResult._tag === "Failure" && pr === null ? formatQueryError(detailResult.cause) : null;
   const loadError =
     result._tag === "Failure" && loaded === null ? formatQueryError(result.cause) : null;
-  const queryError = loadError ?? view.searchError;
+  const { error: queryError, retryTarget } = reviewerLoadError(
+    detailError,
+    loadError,
+    view.searchError,
+  );
   const [draft, setDraft] = useState(emptySelection<PullRequestReviewerCandidate>);
 
-  const latest = useRef({ draft, known: [] as ReadonlyArray<PullRequestReviewerCandidate> });
+  const latest = useRef({
+    draft,
+    known: [] as ReadonlyArray<PullRequestReviewerCandidate>,
+    hostQuery: null as string | null,
+  });
   useLayoutEffect(() => {
     latest.current = {
       draft,
       known: [...(loaded?.candidates ?? []), ...(searched?.candidates ?? [])],
+      hostQuery,
     };
   });
   // Picks are sent when the screen leaves the stack, however it is dismissed.
   useEffect(
     () => () => {
-      const { draft: picks, known } = latest.current;
+      const { draft: picks, known, hostQuery: activeHostQuery } = latest.current;
       const { add, remove } = selectionChanges(
         picks,
         (key, person) =>
@@ -157,7 +170,17 @@ export function PullRequestReviewersScreen() {
       // Removing first lets a host that keeps one reviewer take the new one.
       void send(remove, false)
         .then(() => send(add, true))
-        .then(() => appAtomRegistry.refresh(pullRequests.detail(target)));
+        .then(() => {
+          appAtomRegistry.refresh(pullRequests.detail(target));
+          if (activeHostQuery !== null) {
+            appAtomRegistry.refresh(
+              pullRequests.reviewerSearch({
+                ...target,
+                input: { ...target.input, query: activeHostQuery },
+              }),
+            );
+          }
+        });
     },
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- runs once, on leaving
     [],
@@ -256,16 +279,21 @@ export function PullRequestReviewersScreen() {
               {queryError ? (
                 <TextButton
                   label={m(msg("Retry"))}
-                  onPress={() =>
+                  onPress={() => {
+                    if (retryTarget === null) return;
+                    if (retryTarget === "detail") {
+                      appAtomRegistry.refresh(pullRequests.detail(target));
+                      return;
+                    }
                     appAtomRegistry.refresh(
-                      loadError !== null || hostQuery === null
-                        ? pullRequests.reviewerCandidates(target)
-                        : pullRequests.reviewerSearch({
+                      retryTarget === "search" && hostQuery !== null
+                        ? pullRequests.reviewerSearch({
                             ...target,
                             input: { ...target.input, query: hostQuery },
-                          }),
-                    )
-                  }
+                          })
+                        : pullRequests.reviewerCandidates(target),
+                    );
+                  }}
                 />
               ) : null}
             </View>
