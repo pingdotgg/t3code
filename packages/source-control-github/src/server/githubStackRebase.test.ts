@@ -230,4 +230,43 @@ it.layer(layer)("cascadeRebaseStack", (it) => {
       expect(yield* repo.head("feat/answer-42")).toBe(repo.layers[0]!.headSha);
     }),
   );
+
+  it.effect("ignores user global git hooks when rebasing and pushing a stack", () =>
+    Effect.gen(function* () {
+      const repo = yield* setup;
+      const fs = yield* FileSystem.FileSystem;
+      const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cascade-hooks-" });
+      const hooks = `${home}/hooks`;
+      const hookLog = `${home}/hook-invocations.log`;
+      const quotedLog = hookLog.replaceAll("'", "'\\''");
+      yield* fs.makeDirectory(hooks);
+      for (const hook of ["post-checkout", "post-rewrite", "pre-rebase", "pre-push"]) {
+        const script =
+          hook === "pre-push"
+            ? `#!/bin/sh\necho "${hook}" >> '${quotedLog}'\nexit 1\n`
+            : `#!/bin/sh\necho "${hook}" >> '${quotedLog}'\n`;
+        const hookPath = `${hooks}/${hook}`;
+        yield* fs.writeFileString(hookPath, script);
+        yield* fs.chmod(hookPath, 0o755);
+      }
+      yield* fs.writeFileString(`${home}/gitconfig`, `[core]\n\thooksPath = ${hooks}\n`);
+      yield* Effect.acquireRelease(
+        Effect.sync(() => vi.stubEnv("GIT_CONFIG_GLOBAL", `${home}/gitconfig`)),
+        () => Effect.sync(() => vi.unstubAllEnvs()),
+      );
+
+      const completed = yield* cascadeRebaseStack({
+        host: "github.com",
+        repository: "acme/web",
+        base: "main",
+        layers: repo.layers,
+        remote: repo.remote,
+      });
+      assert.strictEqual(completed, 2);
+      const invocations = (yield* fs.exists(hookLog))
+        ? (yield* fs.readFileString(hookLog)).trim().split("\n").filter(Boolean)
+        : [];
+      expect(invocations).toEqual([]);
+    }),
+  );
 });

@@ -67,7 +67,7 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
   const authorization = `AUTHORIZATION: basic ${Base64.encode(`x-access-token:${Redacted.value(token)}`)}`;
   const env = {
     GIT_TERMINAL_PROMPT: "0",
-    GIT_CONFIG_COUNT: "4",
+    GIT_CONFIG_COUNT: "5",
     GIT_CONFIG_KEY_0: `http.${remote}.extraheader`,
     GIT_CONFIG_VALUE_0: authorization,
     GIT_CONFIG_KEY_1: "user.name",
@@ -77,6 +77,9 @@ export const cascadeRebaseStack = Effect.fn("cascadeRebaseStack")(function* (inp
     // Commits are made as T3 Code, which the user's signing key cannot sign for.
     GIT_CONFIG_KEY_3: "commit.gpgsign",
     GIT_CONFIG_VALUE_3: "false",
+    // Scratch clones run as T3 Code, not in the user's checkout.
+    GIT_CONFIG_KEY_4: "core.hooksPath",
+    GIT_CONFIG_VALUE_4: "/dev/null",
   };
   const git = (args: ReadonlyArray<string>, allowNonZeroExit = false) =>
     process.run({
