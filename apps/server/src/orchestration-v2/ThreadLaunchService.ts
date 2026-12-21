@@ -1066,10 +1066,11 @@ const make = Effect.gen(function* () {
       // Do not rewrite reused worktrees; that could undo the original branch rename.
       if (reused === undefined) {
         // An existing worktree launched without a branch records its checkout's. Kept out of
-        // `branch` so a checkout on a temporary branch is not renamed below.
+        // `branch` so a checkout on a temporary branch is not renamed below. Scratch is never
+        // in a repository, and a Git probe there can hold the run in preparing on a slow host.
         const recordedBranch =
           branch ??
-          (worktreePath === null
+          (worktreePath === null || (yield* managedFolders.isScratchProject(input.projectId))
             ? null
             : yield* git.currentBranch(worktreePath).pipe(Effect.orElseSucceed(() => null)));
         yield* threads
