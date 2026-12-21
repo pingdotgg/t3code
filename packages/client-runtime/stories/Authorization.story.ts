@@ -436,6 +436,31 @@ describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
     },
   );
 
+  it.effect("gives a slow unchanged tunnel a full ticket timeout after rediscovery", () => {
+    const box = Story.Host.define("slow-tunnel", {
+      label: "Laptop",
+      httpBaseUrl: "https://slow.example.test",
+      dpopEnabled: true,
+    });
+    return Story.make({
+      name: "slow-cached-tunnel",
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [box],
+    })(
+      Story.Relay.linkHost(box),
+      Story.Client.registerRelay(box),
+      Story.Client.awaitConnected(box),
+      Auth.saveRelayToken(box, "original"),
+      Auth.rememberCounts(box),
+      Story.Connection.setEndpoint(box, { httpDelay: "3200 millis" }),
+      Story.Client.restart(),
+      Story.Connection.stepUntil(box, { step: "500 millis", maxSteps: 30, connected: true }),
+      Story.Client.expectConnected(box),
+      Auth.expectDpopCache(box, { relaySameAs: "original" }),
+      Auth.expectCounts(box, { relayConnectsDelta: 1, tokenExchangesDelta: 0 }),
+    );
+  });
+
   it.effect("finds a moved T3 Connect host when the saved tunnel no longer answers", () => {
     const box = Story.Host.define("env-moved-relay", {
       label: "Laptop",

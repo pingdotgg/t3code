@@ -940,7 +940,18 @@ const makeWithOptions = Effect.fn("RemoteEnvironmentAuthorization.make")(functio
       }
     }
     if (selected.fromCache) {
-      const cachedSocket = yield* openSocket(selected, CACHED_ENDPOINT_SOCKET_TIMEOUT_MS);
+      // A short timeout lets us find a moved tunnel quickly. While relay discovery
+      // is on cooldown it would only keep a slow, unchanged tunnel from connecting.
+      const owner = tokenOwners.get(input.expectedEnvironmentId);
+      const retryingTunnel =
+        endpoint === undefined &&
+        owner?.accessToken === selected.token.accessToken &&
+        owner.recheckAt !== undefined &&
+        (yield* Clock.monotonicTimeNanos) < owner.recheckAt;
+      const cachedSocket = yield* openSocket(
+        selected,
+        retryingTunnel ? undefined : CACHED_ENDPOINT_SOCKET_TIMEOUT_MS,
+      );
       if (Result.isSuccess(cachedSocket)) {
         yield* assertSession(selected.identity);
         return cachedSocket.success;

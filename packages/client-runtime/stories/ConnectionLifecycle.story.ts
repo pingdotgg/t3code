@@ -493,9 +493,17 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
           generation: 3,
           prepared: { targetTag: "RelayConnectionTarget" },
         }),
-        Story.Host.setProbeBehavior(box, { mode: "ok" }),
-        Connection.setEndpoint(box, { httpSilent: false, socketSilent: false }),
+        Connection.setEndpoint(box, {
+          httpSilent: false,
+          socketSilent: false,
+          httpDelay: "100 millis",
+        }),
         Story.Network.wakeup("network-changed"),
+        Story.settle(),
+        Story.advance("40 millis"),
+        Story.Host.configure(box, "lose cellular before LAN answers", (host) => {
+          host.sockets[3]!.serverClose();
+        }),
         Connection.stepUntil(box, {
           step: "500 millis",
           maxSteps: 20,
@@ -504,6 +512,7 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
         }),
         Connection.expectState(box, {
           phase: "connected",
+          generation: 4,
           prepared: { targetTag: "BearerConnectionTarget" },
         }),
       );

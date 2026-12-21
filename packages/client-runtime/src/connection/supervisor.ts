@@ -1048,15 +1048,18 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Counted apart from the attempt that adopts the replacement, so that attempt
   // still gives a route that reached synchronizing its snapshot budget.
   const replacementSynchronizedRoutes = yield* Ref.make(0);
-  const connectReplacement = Effect.fnUntraced(function* (lease: ConnectedLease) {
+  const connectReplacement = Effect.fnUntraced(function* (
+    lease: ConnectedLease,
+    preferCurrentRoute: boolean,
+  ) {
     const latest = yield* Ref.get(currentEntry);
     const routes = connectionRoutes(latest);
     const activeId = connectionRouteId(lease.prepared.target);
     const active = routes.find((route) => connectionRouteId(route.target) === activeId);
-    // Only this dial prefers the last working route. The normal better-route
-    // check still moves the session back to the LAN when it becomes reachable.
+    // On a network change the LAN may be back. Publishing a tunnel first
+    // would reload mounted queries twice on the way home.
     const preferred =
-      active && active !== routes[0]
+      preferCurrentRoute && active && active !== routes[0]
         ? entryWithRoutes(latest, [active, ...routes.filter((route) => route !== active)])
         : latest;
     const scope = yield* Scope.make();
@@ -1397,15 +1400,17 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       });
       yield* armSilentSocketCheck(next);
       let resumeDue: Fiber.Fiber<void> | undefined;
-      const startReplacement = Effect.gen(function* () {
+      const startReplacement = Effect.fnUntraced(function* (preferCurrentRoute: boolean) {
         yield* Ref.set(replacementSynchronizedRoutes, 0);
-        replacement = yield* connectReplacement(lease).pipe(Effect.forkIn(supervisorScope));
+        replacement = yield* connectReplacement(lease, preferCurrentRoute).pipe(
+          Effect.forkIn(supervisorScope),
+        );
       });
       const armReplacement = Effect.fnUntraced(function* (signal: ConnectedLeaseSignal) {
         if (signal._tag !== "Wakeup") return;
         const dialNow =
           !replacement && (signal.reason === "network-changed" || isLongResume(signal));
-        if (dialNow) yield* startReplacement;
+        if (dialNow) yield* startReplacement(isLongResume(signal));
         if (resuming && !dialNow) return;
         resuming ||= isResume(signal);
         if (!resuming) return;
@@ -1459,7 +1464,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         ]);
         if (probeEvent._tag === "ResumeDue") {
           resumeDue = undefined;
-          if (!replacement) yield* startReplacement;
+          if (!replacement) yield* startReplacement(true);
           continue;
         }
         if (probeEvent._tag === "ReplacementReady") {
@@ -1563,8 +1568,8 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     // One that already failed decides nothing, so this attempt connects afresh.
     const adopting = replacementStatus(pending) === "failed" ? undefined : pending;
-    if (!seamless) {
-      yield* setLease(prepared, Option.none());
+    if (!seamless || adopting === undefined) {
+      yield* clearLease;
       if (adopting !== undefined) {
         yield* setState(
           connectingState(yield* Ref.get(intent), nextGeneration, attempt, lastFailure),

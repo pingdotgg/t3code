@@ -19,9 +19,9 @@ consume the runtime. Keeping retry and session ownership here prevents competing
   frames until that check starts counting new traffic. Drop a replacement that closes while it waits.
   A network change alone starts the dial but keeps the route's usual silence rules. A faster
   handshake cannot prove a live socket failed, and switching sessions refetches mounted queries.
-  Try the last live route first without changing saved priorities, so the LAN can still take
-  over. Overlap public host checks when a replacement needs HTTP, including route selection,
-  so a dead pooled connection cannot stall the only request.
+  Prefer the last live route on resume. On a network change use saved priorities, so a reachable
+  LAN can win without an extra switch through the tunnel. When route selection or authorization
+  needs HTTP, overlap public host checks so a dead pooled connection cannot stall the only request.
   A failed setup requires a host check on retry, even if a wake reset the backoff. Desktop uses
   Electron's resume event because the window can stay visible across sleep. Ordinary visibility
   changes still give a busy host time to answer.
