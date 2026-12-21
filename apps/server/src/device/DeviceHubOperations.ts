@@ -83,6 +83,21 @@ const ServeEmuHealth = Schema.Struct({
   status: Schema.optional(Schema.String),
   error: Schema.optional(Schema.String),
 });
+const SimctlList = Schema.fromJsonString(
+  Schema.Struct({
+    devicetypes: Schema.Array(Schema.Struct({ identifier: Schema.String, name: Schema.String })),
+    devices: Schema.Record(
+      Schema.String,
+      Schema.Array(
+        Schema.Struct({
+          udid: Schema.String,
+          deviceTypeIdentifier: Schema.optional(Schema.String),
+        }),
+      ),
+    ),
+  }),
+);
+const decodeSimctlList = Schema.decodeUnknownEffect(SimctlList);
 
 // Hub diagnostics can carry a whole stderr dump.
 const boundDiagnostics = (text: string) =>
@@ -162,6 +177,24 @@ export const makeDeviceHubOperations = (options: {
       Effect.flatMap((request) => hubJson(request, HubActionResult, "attach stream", BOOT_TIMEOUT)),
     );
 
+  // The hub reports only the user's simulator name; the device type survives renames.
+  const listSimulatorModels = Effect.fn("DeviceHubOperations.listSimulatorModels")(
+    function* () {
+      const models = new Map<string, string>();
+      const result = yield* run("xcrun", ["simctl", "list", "-j"], { timeoutMs: 5_000 });
+      if (result.code !== 0) return models;
+      const { devicetypes, devices } = yield* decodeSimctlList(result.stdout);
+      const names = new Map(devicetypes.map((type) => [type.identifier, type.name]));
+      for (const device of Object.values(devices).flat()) {
+        if (!device.deviceTypeIdentifier) continue;
+        const name = names.get(device.deviceTypeIdentifier);
+        if (name) models.set(device.udid, name);
+      }
+      return models;
+    },
+    Effect.orElseSucceed(() => new Map<string, string>()),
+  );
+
   // Mirrors the hub's own adb discovery for when it skips it.
   const listAdbDevices = Effect.gen(function* () {
     const listed = yield* run("adb", ["devices", "-l"]);
@@ -227,7 +260,15 @@ export const makeDeviceHubOperations = (options: {
       };
     }
     const hubList = listed.value;
-    const devices: Array<HostDevice> = [...hubList.simulators, ...hubList.emulators];
+    const simulatorModels =
+      hubList.simulators.length > 0 ? yield* listSimulatorModels() : new Map<string, string>();
+    const devices: Array<HostDevice> = [
+      ...hubList.simulators.map((device) => {
+        const model = simulatorModels.get(device.id);
+        return model ? { ...device, model } : device;
+      }),
+      ...hubList.emulators,
+    ];
     const androidAvailable = yield* options.platformAvailable("android");
     const avdsAvailable =
       androidAvailable && (yield* options.avdsAvailable ?? Effect.succeed(true));
