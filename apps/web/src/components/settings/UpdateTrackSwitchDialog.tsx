@@ -7,13 +7,14 @@ import { acceptsTrackSwitchRelease, desktopUpdateChannelOf } from "@t3tools/shar
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { T, useGT, useMessages, Var } from "gt-react";
 import { useState } from "react";
-import { AsyncResult } from "effect/reactivity";
+import { AsyncResult, Atom } from "effect/reactivity";
 
 import { APP_VERSION } from "~/branding";
 import { isLocalEnvironmentDisabled } from "~/localEnvironment";
 import { useDesktopUpdateState } from "~/state/desktopUpdate";
 import { useEnvironments } from "~/state/environments";
 import { npmReleaseAtom, npmReleaseFailureMessage } from "~/state/npmRelease";
+import { isOfficialDesktopReleaseRepository } from "../desktopUpdate.logic";
 import { downloadLocalUpdate, installLocalUpdate } from "../sidebar/SidebarUpdatePill";
 import { UpdateEverythingDialog } from "../sidebar/UpdateEverythingDialog";
 import {
@@ -39,6 +40,8 @@ import {
 import { Button } from "../ui/button";
 import { stackedThreadToast, toastManager } from "../ui/toast";
 
+const noReleaseLookupAtom = Atom.make(AsyncResult.success<null>(null));
+
 /** Moves this app and every connected machine to `channel`. */
 export function UpdateTrackSwitchDialog({
   channel,
@@ -49,8 +52,10 @@ export function UpdateTrackSwitchDialog({
 }) {
   const gt = useGT();
   const m = useMessages();
-  // npm dist-tags match the desktop channel names.
-  const release = useAtomValue(npmReleaseAtom(channel));
+  // npm dist-tags match official desktop channels; custom desktop repositories do not publish to npm.
+  const release = useAtomValue(
+    isOfficialDesktopReleaseRepository() ? npmReleaseAtom(channel) : noReleaseLookupAtom,
+  );
   if (AsyncResult.isSuccess(release) && release.value !== null) {
     return <SwitchPlan release={{ channel, ...release.value }} onClose={onClose} />;
   }

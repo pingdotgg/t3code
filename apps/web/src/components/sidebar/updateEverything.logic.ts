@@ -22,6 +22,7 @@ import {
   resolveVersionMismatch,
   supportsDesktopAppUpdate,
 } from "~/versionSkew";
+import { isOfficialDesktopReleaseRepository } from "../desktopUpdate.logic";
 import {
   countUpdatedProviders,
   type ProviderUpdateRunOutcome,
@@ -84,6 +85,25 @@ export interface SkippedMachine {
 // Desktop servers without the desktop control fd (older apps, WSL backends: wsl.exe cannot pass
 // fds) cannot be updated from here, and their desktop app is not necessarily the stale part.
 const UPDATE_ON_THAT_MACHINE = msg("update T3 Code on that machine");
+
+/** Servers follow the npm registry only when this official app updates in the same run, so they
+ * never move ahead of it. Preview builds have no registry track, a managed fleet can trail the
+ * registry on its mirror, and a custom desktop release repository does not publish to npm. */
+export function shouldLookUpFleetRegistryRelease(input: {
+  readonly lookUpNewest: boolean;
+  readonly localUpdateVersion: string | null;
+  readonly appVersion: string;
+  readonly hasManagedPolicy: boolean;
+  readonly desktopUpdateRepository: string | undefined;
+}): boolean {
+  return (
+    input.lookUpNewest &&
+    input.localUpdateVersion !== null &&
+    isOfficialDesktopReleaseRepository(input.desktopUpdateRepository) &&
+    cliReleaseChannelOf(input.appVersion) !== "preview" &&
+    !input.hasManagedPolicy
+  );
+}
 
 /** The registry can know a release this app's own check has not found yet. Only a newer release on
  * the app's track raises the version servers move to. */

@@ -9,12 +9,16 @@ identity=$2
 publish=${3:-}
 repo=kargnas/t3code
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d "${TMPDIR:-/tmp}/t3-fork-release.XXXXXX")
-out="$work/out"
 name="T3-Code-$version-arm64"
 
-[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]] || { echo "version must look like 0.1.17-nightly.20261214.9002" >&2; exit 1; }
+expected_base=$(node "$root/scripts/resolve-nightly-release.ts" --date 20000101 --run-number 1 --sha 0000000 --root "$root" | awk -F= '$1 == "base_version" { print $2 }')
+[[ -n $expected_base ]] || { echo "could not resolve expected nightly base version from apps/desktop/package.json" >&2; exit 1; }
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+-nightly\.[0-9]{8}\.[0-9]+$ ]] || { echo "version must look like ${expected_base}-nightly.20261221.9001" >&2; exit 1; }
+[[ ${version%%-*} == "$expected_base" ]] || { echo "version base '${version%%-*}' must match expected nightly base '$expected_base' from apps/desktop/package.json" >&2; exit 1; }
 [[ -z $(git -C "$root" status --porcelain) ]] || { echo "commit your changes first" >&2; exit 1; }
+
+work=$(mktemp -d "${TMPDIR:-/tmp}/t3-fork-release.XXXXXX")
+out="$work/out"
 
 env -u GITHUB_REPOSITORY -u CSC_LINK -u CSC_KEY_PASSWORD T3CODE_DESKTOP_UPDATE_REPOSITORY=$repo \
   node "$root/scripts/build-desktop-artifact.ts" --platform mac --arch arm64 \

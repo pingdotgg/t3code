@@ -31,6 +31,17 @@ function desktopReleaseRepositoryUrl(repository: string | undefined): string {
   return `https://github.com/${releaseRepository}/releases`;
 }
 
+/** Empty means the official default; any non-empty custom or malformed value stays off npm. */
+export function isOfficialDesktopReleaseRepository(
+  repository: string | undefined = import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY,
+): boolean {
+  const configuredRepository = repository?.trim() ?? "";
+  return (
+    configuredRepository === "" ||
+    configuredRepository.toLowerCase() === DEFAULT_DESKTOP_RELEASE_REPOSITORY
+  );
+}
+
 /** The download RPC can beat the updater's downloadedVersion event; fall back to the requested version. */
 export function getDesktopUpdateDownloadedVersion(state: DesktopUpdateState): string | null {
   return state.downloadedVersion ?? state.availableVersion;

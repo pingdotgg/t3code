@@ -16,6 +16,7 @@ import {
   resolveFleetTargetVersion,
   resolveRestoredRetry,
   runUpdateEverything,
+  shouldLookUpFleetRegistryRelease,
   type UpdateEverythingMachine,
   type UpdateRunMachine,
 } from "./updateEverything.logic";
@@ -66,6 +67,33 @@ function withoutDesktopControl(base: UpdateEverythingMachine): UpdateEverythingM
     },
   };
 }
+
+describe("shouldLookUpFleetRegistryRelease", () => {
+  const forkOffer = "0.1.17-nightly.20261221.9006";
+  const upstreamNpm = "0.1.18-nightly.20261221.6559";
+
+  it("keeps a fork's offered build instead of raising fleet targets to upstream npm", () => {
+    const targetFor = (desktopUpdateRepository: string) =>
+      resolveFleetTargetVersion(
+        forkOffer,
+        shouldLookUpFleetRegistryRelease({
+          lookUpNewest: true,
+          localUpdateVersion: forkOffer,
+          appVersion: "0.1.17-nightly.20261221.9005",
+          hasManagedPolicy: false,
+          desktopUpdateRepository,
+        })
+          ? upstreamNpm
+          : null,
+      );
+
+    expect(targetFor("kargnas/t3code")).toBe(forkOffer);
+    expect(targetFor("kargnas /t3code")).toBe(forkOffer);
+    expect(targetFor("")).toBe(upstreamNpm);
+    expect(targetFor("pingdotgg/t3code")).toBe(upstreamNpm);
+    expect(targetFor("PingDotGG/t3code")).toBe(upstreamNpm);
+  });
+});
 
 describe("resolveFleetTargetVersion", () => {
   it("moves servers to a newer release on this app's track only", () => {

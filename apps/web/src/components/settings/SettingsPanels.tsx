@@ -53,6 +53,7 @@ import {
   getDesktopUpdateButtonTooltip,
   getDesktopUpdateDisabledReason,
   isDesktopUpdateButtonDisabled,
+  isOfficialDesktopReleaseRepository,
   manualUpdateGuidance,
   resolveDesktopUpdateButtonAction,
 } from "../../components/desktopUpdate.logic";
@@ -356,7 +357,7 @@ function AboutVersionSection() {
           </Tooltip>
         }
       />
-      {hasDesktopBridge ? (
+      {hasDesktopBridge && isOfficialDesktopReleaseRepository() ? (
         <SettingsRow
           {...setting("update-track")}
           description={
