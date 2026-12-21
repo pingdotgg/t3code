@@ -342,14 +342,16 @@ export function collectBotTodosToDelete(todo: BotTodo): ReadonlyArray<BotDeleted
   return items;
 }
 
-/** Unclosed descendants closed alongside `todo` (0 for a leaf or when every child is already closed). */
+/** Unclosed descendants closed alongside `todo`, excluding synthetic `reviewGroup` headers over unclosed children. */
 export function botTodoOpenDescendantCount(todo: BotTodo): number {
-  let count = 0;
-  const visit = (node: BotTodo) => {
-    if (!isBotTodoClosed(node.status)) count += 1;
-    for (const child of node.children) visit(child);
+  const visit = (node: BotTodo): number => {
+    let childOpen = 0;
+    for (const child of node.children) childOpen += visit(child);
+    const selfOpen = !isBotTodoClosed(node.status) && !(node.reviewGroup && childOpen > 0) ? 1 : 0;
+    return selfOpen + childOpen;
   };
-  for (const child of todo.children) visit(child);
+  let count = 0;
+  for (const child of todo.children) count += visit(child);
   return count;
 }
 
@@ -388,11 +390,25 @@ export function applyPendingBotTodoDeletes(
     const nextChildren = todo.children.map(mark);
     const childChanged = nextChildren.some((child, index) => child !== todo.children[index]);
     const cancelSelf = !isBotTodoClosed(todo.status) && deletedIds.has(todo.id);
-    if (!cancelSelf && !childChanged) return todo;
+    const autoCloseGroup =
+      !cancelSelf &&
+      childChanged &&
+      todo.reviewGroup &&
+      !isBotTodoClosed(todo.status) &&
+      nextChildren.length > 0 &&
+      nextChildren.every(allBotTodosClosed);
+    if (!cancelSelf && !autoCloseGroup && !childChanged) return todo;
     changed = true;
+    const nextStatus: BotTodoStatus = cancelSelf
+      ? "cancelled"
+      : autoCloseGroup
+        ? nextChildren.every((child) => child.status === "cancelled")
+          ? "cancelled"
+          : "done"
+        : todo.status;
     return {
       ...todo,
-      ...(cancelSelf ? { status: "cancelled" as const } : {}),
+      status: nextStatus,
       children: nextChildren,
     };
   };
@@ -411,7 +427,8 @@ export function applyPendingBotTodoDeletes(
 
 /**
  * Marks pending-closed review to-dos as done so they move to Closed to-dos before refresh.
- * Closing a `reviewGroup` parent cascades optimistically to its review descendants.
+ * Closing a `reviewGroup` parent cascades optimistically to its review descendants, and closing
+ * the last unclosed child of a `reviewGroup` bubbles up to close empty ancestor groups too.
  */
 export function applyPendingBotTodoCloses(
   tree: BotTodoTree,
@@ -425,11 +442,25 @@ export function applyPendingBotTodoCloses(
     const cascade = cascadeReviewGroup || (closeSelf && todo.reviewGroup);
     const nextChildren = todo.children.map((child) => mark(child, cascade));
     const childChanged = nextChildren.some((child, index) => child !== todo.children[index]);
-    if (!closeSelf && !childChanged) return todo;
+    const autoCloseGroup =
+      !closeSelf &&
+      childChanged &&
+      todo.reviewGroup &&
+      isBotTodoReview(todo.status) &&
+      nextChildren.length > 0 &&
+      nextChildren.every(allBotTodosClosed);
+    if (!closeSelf && !autoCloseGroup && !childChanged) return todo;
     changed = true;
+    const nextStatus: BotTodoStatus = closeSelf
+      ? "done"
+      : autoCloseGroup
+        ? nextChildren.every((child) => child.status === "cancelled")
+          ? "cancelled"
+          : "done"
+        : todo.status;
     return {
       ...todo,
-      ...(closeSelf ? { status: "done" as const } : {}),
+      status: nextStatus,
       children: nextChildren,
     };
   };
@@ -510,16 +541,55 @@ export function countReviewBotTodos(tree: BotTodoTree | null): number {
   return countReviewBotTodosInTrees(tree.open) + countReviewBotTodosInTrees(tree.review);
 }
 
-/** Count shown on a `reviewGroup` parent row: review descendants when present, else total descendants. */
-export function reviewGroupItemCount(todo: BotTodo): number {
-  const counts = countBotTodos(todo.children);
-  const review = reviewBotTodoCount(counts);
-  return review > 0 ? review : totalBotTodoCount(counts);
+/** How many non-synthetic to-dos of each status `trees` holds, excluding `reviewGroup` headers over children. */
+export function countBotTodoSummary(trees: ReadonlyArray<BotTodo>): BotTodoCounts {
+  const counts = {
+    open: 0,
+    doing: 0,
+    waiting: 0,
+    review: 0,
+    done: 0,
+    cancelled: 0,
+    unknown: 0,
+  };
+  const visit = (todo: BotTodo) => {
+    if (!(todo.reviewGroup && todo.children.length > 0)) {
+      if (isKnownBotTodoStatus(todo.status)) counts[todo.status] += 1;
+      else counts.unknown += 1;
+    }
+    todo.children.forEach(visit);
+  };
+  trees.forEach(visit);
+  return counts;
 }
 
-/** Whether `todo`'s children start collapsed until the user expands them. */
-export function isBotTodoCollapsedByDefault(todo: BotTodo): boolean {
-  return todo.reviewGroup && todo.children.length > 0 && !hasOpenBotTodo(todo);
+/** Maximum visual nesting depth for `reviewGroup` headers in Waiting for review. */
+export const BOT_TODO_MAX_REVIEW_GROUP_DEPTH = 3;
+
+export type BotTodoReviewGroupLevel = 1 | 2 | 3;
+
+/** Whether `todo` renders as an active grouped-review summary row. */
+function isBotTodoReviewGroupRow(todo: BotTodo): boolean {
+  return todo.reviewGroup && !isBotTodoClosed(todo.status) && todo.children.length > 0;
+}
+
+/** Count shown on a `reviewGroup` parent row: review descendants when present, else non-synthetic descendants. */
+export function reviewGroupItemCount(todo: BotTodo): number {
+  const review = countReviewBotTodosInTrees(todo.children);
+  return review > 0 ? review : countClosedBotTodosInTrees(todo.children);
+}
+
+/** Whether `todo`'s children start collapsed until the user expands them. Groups beyond level 3 start expanded. */
+export function isBotTodoCollapsedByDefault(
+  todo: BotTodo,
+  reviewGroupDepth = todo.reviewGroup ? 1 : 0,
+): boolean {
+  return (
+    todo.reviewGroup &&
+    reviewGroupDepth <= BOT_TODO_MAX_REVIEW_GROUP_DEPTH &&
+    todo.children.length > 0 &&
+    !hasOpenBotTodo(todo)
+  );
 }
 
 /** Whether `todo`'s children are currently hidden. */
@@ -527,9 +597,71 @@ export function isBotTodoCollapsed(
   todo: BotTodo,
   collapsed: ReadonlySet<string>,
   expandedGroups: ReadonlySet<string> = EMPTY_TODO_IDS,
+  reviewGroupDepth = todo.reviewGroup ? 1 : 0,
 ): boolean {
   if (todo.children.length === 0) return false;
-  return isBotTodoCollapsedByDefault(todo) ? !expandedGroups.has(todo.id) : collapsed.has(todo.id);
+  return isBotTodoCollapsedByDefault(todo, reviewGroupDepth)
+    ? !expandedGroups.has(todo.id)
+    : collapsed.has(todo.id);
+}
+
+export interface BotTodoRowPresentation {
+  /** 0-based indent level, capped at `BOT_TODO_MAX_REVIEW_GROUP_DEPTH` inside review-group trees. */
+  readonly indentLevel: number;
+  /** True when `depth` exceeded the effective indent cap and sits level with its parent. */
+  readonly depthClamped: boolean;
+  /** 1-based visual tier (`1 | 2 | 3`) when `todo` renders as a review-group row, else `null`. */
+  readonly reviewGroupLevel: BotTodoReviewGroupLevel | null;
+  /** Parent title breadcrumb when detached or depth-clamped, else `null`. */
+  readonly parentLabel: string | null;
+}
+
+const clampReviewGroupLevel = (depth: number): BotTodoReviewGroupLevel =>
+  depth <= 1 ? 1 : depth === 2 ? 2 : 3;
+
+/** Computes visual indent, group tier, and parent breadcrumb for one to-do row across all clients. */
+export function resolveBotTodoRowPresentation(input: {
+  readonly todo: BotTodo;
+  readonly depth: number;
+  readonly parent: BotTodo | null;
+  readonly reviewGroupDepth: number;
+  readonly insideReviewGroup: boolean;
+  readonly maxIndentLevels: number;
+}): BotTodoRowPresentation {
+  const effectiveMaxIndent = input.insideReviewGroup
+    ? Math.min(input.maxIndentLevels, BOT_TODO_MAX_REVIEW_GROUP_DEPTH)
+    : input.maxIndentLevels;
+  const depthClamped = input.depth > effectiveMaxIndent;
+  return {
+    indentLevel: Math.min(input.depth, effectiveMaxIndent),
+    depthClamped,
+    reviewGroupLevel: isBotTodoReviewGroupRow(input.todo)
+      ? clampReviewGroupLevel(Math.max(1, input.reviewGroupDepth))
+      : null,
+    parentLabel: depthClamped
+      ? (input.parent?.title ?? null)
+      : (input.todo.detachedParentTitle ?? null),
+  };
+}
+
+/** Computes visual indent and parent breadcrumb for a folded `"N completed"` row across all clients. */
+export function resolveClosedTodoGroupRowPresentation(input: {
+  readonly parent: BotTodo;
+  readonly depth: number;
+  readonly insideReviewGroup: boolean;
+  readonly maxIndentLevels: number;
+}): {
+  readonly indentLevel: number;
+  readonly parentLabel: string | null;
+} {
+  const effectiveMaxIndent = input.insideReviewGroup
+    ? Math.min(input.maxIndentLevels, BOT_TODO_MAX_REVIEW_GROUP_DEPTH)
+    : input.maxIndentLevels;
+  const depthClamped = input.depth > effectiveMaxIndent;
+  return {
+    indentLevel: Math.min(input.depth, effectiveMaxIndent),
+    parentLabel: depthClamped ? input.parent.title : null,
+  };
 }
 
 /** The order a collapsed to-do lists its children's statuses in. */
@@ -565,7 +697,7 @@ export function partitionBotTodoChildren(todo: BotTodo): BotTodoChildPartition {
   return {
     active,
     closed,
-    closedCount: closed.length === 0 ? 0 : totalBotTodoCount(countBotTodos(closed)),
+    closedCount: closed.length === 0 ? 0 : countClosedBotTodosInTrees(closed),
   };
 }
 
@@ -577,6 +709,10 @@ export type BotTodoRow =
       readonly todo: BotTodo;
       readonly depth: number;
       readonly parent: BotTodo | null;
+      /** 1-based `reviewGroup` nesting depth (may exceed 3 on deeper data), or 0 for non-groups. */
+      readonly reviewGroupDepth: number;
+      /** True when this row is a `reviewGroup` or sits under one. */
+      readonly insideReviewGroup: boolean;
     }
   | {
       readonly kind: "closed-group";
@@ -584,6 +720,7 @@ export type BotTodoRow =
       readonly depth: number;
       readonly count: number;
       readonly expanded: boolean;
+      readonly insideReviewGroup: boolean;
     };
 
 /** The rows the trees show, depth first, with closed children of open parents folded until expanded. */
@@ -594,11 +731,23 @@ export function visibleBotTodoRows(
   expandedGroups: ReadonlySet<string> = EMPTY_TODO_IDS,
 ): ReadonlyArray<BotTodoRow> {
   const rows: BotTodoRow[] = [];
-  const visit = (todo: BotTodo, depth: number, parent: BotTodo | null) => {
-    rows.push({ kind: "todo", todo, depth, parent });
-    if (isBotTodoCollapsed(todo, collapsed, expandedGroups)) return;
+  const visit = (
+    todo: BotTodo,
+    depth: number,
+    parent: BotTodo | null,
+    ancestorReviewGroupDepth: number,
+  ) => {
+    const reviewGroupDepth = todo.reviewGroup ? ancestorReviewGroupDepth + 1 : 0;
+    const nextAncestorReviewGroupDepth = todo.reviewGroup
+      ? reviewGroupDepth
+      : ancestorReviewGroupDepth;
+    const insideReviewGroup = nextAncestorReviewGroupDepth > 0;
+    rows.push({ kind: "todo", todo, depth, parent, reviewGroupDepth, insideReviewGroup });
+    if (isBotTodoCollapsed(todo, collapsed, expandedGroups, reviewGroupDepth)) return;
     const { active, closed, closedCount } = partitionBotTodoChildren(todo);
-    for (const child of active) visit(child, depth + 1, todo);
+    for (const child of active) {
+      visit(child, depth + 1, todo, nextAncestorReviewGroupDepth);
+    }
     if (closed.length > 0) {
       const expanded = expandedClosed.has(todo.id);
       rows.push({
@@ -607,13 +756,16 @@ export function visibleBotTodoRows(
         depth: depth + 1,
         count: closedCount,
         expanded,
+        insideReviewGroup,
       });
       if (expanded) {
-        for (const child of closed) visit(child, depth + 1, todo);
+        for (const child of closed) {
+          visit(child, depth + 1, todo, nextAncestorReviewGroupDepth);
+        }
       }
     }
   };
-  for (const tree of trees) visit(tree, 0, null);
+  for (const tree of trees) visit(tree, 0, null, 0);
   return rows;
 }
 
@@ -1057,17 +1209,22 @@ export function toggleBotTodoCloseDraft(
   const next = new Set(current);
   const chain =
     findTodoAncestorChain(tree.review, todo.id) ?? findTodoAncestorChain(tree.open, todo.id);
-  const stagedGroupAncestor =
+  const stagedAncestorIndex =
     chain
       ?.slice(0, -1)
-      .find(
+      .findIndex(
         (ancestor) =>
           ancestor.reviewGroup && isBotTodoReview(ancestor.status) && current.has(ancestor.id),
-      ) ?? null;
+      ) ?? -1;
 
-  if (stagedGroupAncestor !== null) {
+  if (stagedAncestorIndex !== -1 && chain !== null) {
+    const stagedGroupAncestor = chain[stagedAncestorIndex]!;
     next.delete(stagedGroupAncestor.id);
     const excluded = new Set<string>([todo.id]);
+    for (let index = stagedAncestorIndex; index < chain.length - 1; index += 1) {
+      const ancestor = chain[index]!;
+      if (ancestor.reviewGroup) excluded.add(ancestor.id);
+    }
     collectDescendantReviewIds(todo, excluded);
     const groupReviewDescendants = new Set<string>();
     collectDescendantReviewIds(stagedGroupAncestor, groupReviewDescendants);
@@ -1170,7 +1327,7 @@ export function areAllReviewBotTodosStaged(
 }
 
 /** Stages every item in Waiting for review, or clears them all when every one is already staged. */
-function toggleAllReviewBotTodoCloseDrafts(
+export function toggleAllReviewBotTodoCloseDrafts(
   tree: BotTodoTree,
   drafts: ReadonlySet<string>,
 ): ReadonlySet<string> {

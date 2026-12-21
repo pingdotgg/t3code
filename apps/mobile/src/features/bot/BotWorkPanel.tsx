@@ -26,6 +26,7 @@ import {
   canDeleteBotTodo,
   collectReopenedRemoteTaskIds,
   countBotTodos,
+  countBotTodoSummary,
   countClosedBotTodosInTrees,
   countReviewBotTodosInTrees,
   findBotQuestionMessage,
@@ -36,6 +37,8 @@ import {
   isKnownBotTodoStatus,
   openBotTodoCount,
   partitionBotSettledAgents,
+  resolveBotTodoRowPresentation,
+  resolveClosedTodoGroupRowPresentation,
   reviewBotTodoCount,
   reviewGroupItemCount,
   toggleCollapsedBotTodo,
@@ -46,6 +49,7 @@ import {
   type BotQuestion,
   type BotTodo,
   type BotTodoCounts,
+  type BotTodoReviewGroupLevel,
   type BotTodoStatus,
   type BotWorkTab,
   type KnownBotTodoStatus,
@@ -185,10 +189,7 @@ import {
 import { useFormattingLocale } from "../../i18n/formattingLocale";
 import { BotTokenUsagePage } from "./BotTokenUsagePage";
 import {
-  discardMobileBotTodoCloseDrafts,
   sendMobileBotTodoCloseDrafts,
-  toggleAllMobileBotTodoCloseDrafts,
-  toggleMobileBotTodoCloseDraft,
   useBotTodos,
   useMobileBotTodoCloseDrafts,
 } from "./botTodoClose";
@@ -625,22 +626,25 @@ export function BotWorkContent(props: {
     stagedCount: stagedCloseCount,
     allReviewStaged,
     sending: sendingTodoCloses,
+    toggleDraft: toggleCloseDraft,
+    toggleAllReviewDrafts: toggleAllReviewCloseDrafts,
+    discardDrafts: discardCloseDrafts,
   } = useMobileBotTodoCloseDrafts(props.environmentId, todos);
   const [todoCloseFailure, setTodoCloseFailure] = useState<string | null>(null);
   const handleToggleCloseTodo = (targetTodo: BotTodo) => {
     if (!canOperateTodos || todos === null || sendingTodoCloses) return;
     setTodoCloseFailure(null);
-    toggleMobileBotTodoCloseDraft(props.environmentId, todos, targetTodo);
+    toggleCloseDraft(todos, targetTodo);
   };
   const handleToggleAllReviewCloses = () => {
     if (!canOperateTodos || todos === null || sendingTodoCloses) return;
     setTodoCloseFailure(null);
-    toggleAllMobileBotTodoCloseDrafts(props.environmentId, todos);
+    toggleAllReviewCloseDrafts(todos);
   };
   const handleDiscardStagedCloses = () => {
     if (sendingTodoCloses) return;
     setTodoCloseFailure(null);
-    discardMobileBotTodoCloseDrafts(props.environmentId);
+    discardCloseDrafts();
   };
   const handleSendStagedCloses = () => {
     if (!canOperateTodos || todos === null || stagedCloseCount === 0 || sendingTodoCloses) return;
@@ -805,28 +809,40 @@ export function BotWorkContent(props: {
       expandedReviewGroupIds,
     )) {
       if (row.kind === "closed-group") {
+        const closedPresentation = resolveClosedTodoGroupRowPresentation({
+          parent: row.parent,
+          depth: row.depth,
+          insideReviewGroup: row.insideReviewGroup,
+          maxIndentLevels: TODO_INDENT_LEVELS,
+        });
         add(
           todoRows,
           `todo-closed:${row.parent.id}`,
           <ClosedTodoGroupRow
-            depth={row.depth}
+            indentLevel={closedPresentation.indentLevel}
             count={row.count}
             expanded={row.expanded}
-            under={row.depth > TODO_INDENT_LEVELS ? row.parent.title : null}
+            under={closedPresentation.parentLabel}
             onToggle={() => toggleExpandedClosedTodos(row.parent.id)}
           />,
         );
         continue;
       }
-      const { todo, depth, parent } = row;
-      const under =
-        depth > TODO_INDENT_LEVELS ? (parent?.title ?? null) : (todo.detachedParentTitle ?? null);
+      const { todo, depth, parent, reviewGroupDepth, insideReviewGroup } = row;
+      const presentation = resolveBotTodoRowPresentation({
+        todo,
+        depth,
+        parent,
+        reviewGroupDepth,
+        insideReviewGroup,
+        maxIndentLevels: TODO_INDENT_LEVELS,
+      });
       const isCollapsed =
         todo.children.length === 0
           ? null
-          : isBotTodoCollapsed(todo, collapsedTodos, expandedReviewGroupIds);
+          : isBotTodoCollapsed(todo, collapsedTodos, expandedReviewGroupIds, reviewGroupDepth);
       const onToggleRow = () => {
-        if (isBotTodoCollapsedByDefault(todo)) {
+        if (isBotTodoCollapsedByDefault(todo, reviewGroupDepth)) {
           toggleExpandedReviewGroup(todo.id);
         } else {
           toggleTodo(todo.id);
@@ -835,14 +851,16 @@ export function BotWorkContent(props: {
       const closeable = canCloseBotTodo(todo);
       const stagedClose = closeable && stagedCloseDisplayIds.has(todo.id);
       const onCloseRow = closeable ? () => handleToggleCloseTodo(todo) : undefined;
-      if (todo.reviewGroup && !isBotTodoClosed(todo.status) && todo.children.length > 0) {
+      if (presentation.reviewGroupLevel !== null) {
         add(
           todoRows,
           `todo:${todo.id}`,
           <ReviewGroupTodoRow
             todo={todo}
-            depth={depth}
-            under={under}
+            indentLevel={presentation.indentLevel}
+            level={presentation.reviewGroupLevel}
+            depthClamped={presentation.depthClamped}
+            under={presentation.parentLabel}
             count={reviewGroupItemCount(todo)}
             expanded={isCollapsed === false}
             onToggle={onToggleRow}
@@ -868,8 +886,8 @@ export function BotWorkContent(props: {
         `todo:${todo.id}`,
         <TodoRow
           todo={todo}
-          depth={depth}
-          under={under}
+          indentLevel={presentation.indentLevel}
+          under={presentation.parentLabel}
           closedTime={closedTime}
           collapsed={isCollapsed}
           onToggle={onToggleRow}
@@ -1383,7 +1401,7 @@ const todoIconOf = (status: BotTodoStatus): readonly [AppSymbolName, string] =>
   isKnownBotTodoStatus(status) ? TODO_ICON[status] : ["circle.dashed", "accent-icon-subtle"];
 
 function ClosedTodoGroupRow(props: {
-  readonly depth: number;
+  readonly indentLevel: number;
   readonly count: number;
   readonly expanded: boolean;
   readonly under: string | null;
@@ -1391,7 +1409,7 @@ function ClosedTodoGroupRow(props: {
 }) {
   const gt = useGT();
   const [icon, tint] = TODO_ICON.done;
-  const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
+  const levels = props.indentLevel;
   const chevronStyle = useAnimatedStyle(() => ({
     transform: [
       {
@@ -1456,7 +1474,9 @@ function ClosedTodoGroupRow(props: {
 
 function ReviewGroupTodoRow(props: {
   readonly todo: BotTodo;
-  readonly depth: number;
+  readonly indentLevel: number;
+  readonly level: BotTodoReviewGroupLevel;
+  readonly depthClamped: boolean;
   readonly under: string | null;
   readonly count: number;
   readonly expanded: boolean;
@@ -1469,6 +1489,9 @@ function ReviewGroupTodoRow(props: {
 }) {
   const {
     todo,
+    indentLevel,
+    level,
+    depthClamped,
     under,
     count,
     expanded,
@@ -1480,7 +1503,8 @@ function ReviewGroupTodoRow(props: {
     onClose,
   } = props;
   const gt = useGT();
-  const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
+  const levels = indentLevel;
+  const showUnder = under !== null && (expanded || depthClamped);
   const countLabel = gt({
     context: "item count on a grouped review to-do row, e.g. 3 items",
   })`${plural(
@@ -1529,7 +1553,7 @@ function ReviewGroupTodoRow(props: {
         <View className="w-4 items-center">
           <SymbolView
             name={stagedClose ? "checkmark.circle.fill" : "list.bullet.indent"}
-            size={15}
+            size={level === 3 ? 13 : level === 2 ? 14 : 15}
             tintColorClassName={
               stagedClose ? "accent-adaptive-emerald-600-400" : "accent-adaptive-amber-700-300"
             }
@@ -1541,7 +1565,8 @@ function ReviewGroupTodoRow(props: {
           <Text
             numberOfLines={expanded ? undefined : 1}
             className={cn(
-              "min-w-0 flex-1 font-t3-medium text-sm",
+              "min-w-0 flex-1 font-t3-medium",
+              level === 3 ? "text-xs" : "text-sm",
               stagedClose ? "text-foreground-muted line-through" : "text-foreground",
             )}
           >
@@ -1550,13 +1575,13 @@ function ReviewGroupTodoRow(props: {
           <View
             className={cn(
               "shrink-0 rounded px-1.5 py-0.5",
-              stagedClose ? "bg-subtle" : "bg-warning",
+              stagedClose || level === 3 ? "bg-subtle" : "bg-warning",
             )}
           >
             <Text
               className={cn(
                 "font-t3-semibold text-[10px] tabular-nums",
-                stagedClose ? "text-foreground-muted" : "text-warning-foreground",
+                stagedClose || level === 3 ? "text-foreground-muted" : "text-warning-foreground",
               )}
             >
               {countLabel}
@@ -1566,7 +1591,7 @@ function ReviewGroupTodoRow(props: {
         {expanded && todo.content !== null ? (
           <Text className="text-xs text-foreground-muted">{todo.content}</Text>
         ) : null}
-        {expanded && under !== null ? (
+        {showUnder ? (
           <View className="min-w-0 max-w-full flex-row items-center gap-1">
             <SymbolView
               name="arrow.turn.down.right"
@@ -1582,17 +1607,24 @@ function ReviewGroupTodoRow(props: {
     </Pressable>
   );
   return (
-    <View className="py-1" style={{ paddingLeft: levels * TODO_INDENT }}>
-      {Array.from({ length: levels }, (_, level) => (
+    <View className={level === 3 ? "py-0.5" : "py-1"} style={{ paddingLeft: levels * TODO_INDENT }}>
+      {Array.from({ length: levels }, (_, guideIndex) => (
         <View
-          key={level}
+          key={guideIndex}
           className="absolute inset-y-0 w-5 items-center"
-          style={{ left: level * TODO_INDENT }}
+          style={{ left: guideIndex * TODO_INDENT }}
         >
           <View className="h-full w-px bg-border-subtle" />
         </View>
       ))}
-      <View className="min-h-12 flex-row items-start rounded-lg bg-grouped-card px-2.5 py-2.5">
+      <View
+        className={cn(
+          "flex-row items-start",
+          level === 1 && "min-h-12 rounded-lg bg-grouped-card px-2.5 py-2.5",
+          level === 2 && "min-h-11 rounded-lg border border-border-subtle bg-subtle px-2.5 py-2",
+          level === 3 && "min-h-10 rounded-md border border-border-subtle px-2 py-1.5",
+        )}
+      >
         <View className="min-w-0 flex-1">
           {onDelete === undefined ? (
             toggleButton
@@ -1656,7 +1688,7 @@ function ReviewGroupTodoRow(props: {
 /** One row of the to-do tree. `collapsed` is null for a to-do with nothing under it. */
 function TodoRow(props: {
   readonly todo: BotTodo;
-  readonly depth: number;
+  readonly indentLevel: number;
   /** The parent's title, for a to-do deeper than the indent goes, which sits level with it. */
   readonly under: string | null;
   readonly closedTime: string | null;
@@ -1670,6 +1702,7 @@ function TodoRow(props: {
 }) {
   const {
     todo,
+    indentLevel,
     under,
     closedTime,
     collapsed,
@@ -1686,8 +1719,8 @@ function TodoRow(props: {
   const autoClosedLabel = gt({
     context: "badge on a closed to-do automatically closed by the assistant",
   })`Auto-closed`;
-  const levels = Math.min(props.depth, TODO_INDENT_LEVELS);
-  const summary = collapsed === true ? countBotTodos(todo.children) : null;
+  const levels = indentLevel;
+  const summary = collapsed === true ? countBotTodoSummary(todo.children) : null;
   const summaryLabel =
     summary === null
       ? null
