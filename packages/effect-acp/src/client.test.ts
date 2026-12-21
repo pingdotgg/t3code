@@ -1270,7 +1270,7 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
       headers: [],
     });
 
-  it.effect("routes a request-scoped mcp/message from an ACP agent without a connection ID", () =>
+  it.effect("reuses IDs after a request-scoped mcp/message is cancelled before dispatch", () =>
     Effect.scoped(
       Effect.gen(function* () {
         const { stdio, input, output } = yield* makeInMemoryStdio();
@@ -1283,7 +1283,9 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           toolCallId: "agent-tool-call",
           params: { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28" } },
         };
+        let calls = 0;
         yield* acp.handleMcpMessage((request) => {
+          calls++;
           assert.deepEqual(request, params);
           return Effect.succeed({ result: { tools: [] } });
         });
@@ -1300,12 +1302,28 @@ it.layer(NodeServices.layer)("effect-acp client", (it) => {
           }),
         );
         assert.property(yield* reply, "error");
-        yield* Queue.offer(input, yield* encodeMcpMessage("outer-1", params));
+
+        const message = yield* encodeMcpMessage("outer-1", params);
+        const cancel = yield* encodeJsonl(jsonRpcNotification("$/cancel_request", Schema.Unknown), {
+          jsonrpc: "2.0",
+          method: "$/cancel_request",
+          params: { requestId: "outer-1" },
+        });
+        yield* Queue.offer(input, concatBytes([message, cancel]));
+        assert.deepEqual(yield* reply, {
+          jsonrpc: "2.0",
+          id: "outer-1",
+          error: { code: -32800, message: "Request cancelled" },
+        });
+        assert.equal(calls, 0);
+
+        yield* Queue.offer(input, message);
         assert.deepEqual(yield* reply, {
           jsonrpc: "2.0",
           id: "outer-1",
           result: { result: { tools: [] } },
         });
+        assert.equal(calls, 1);
 
         yield* Queue.offer(
           input,
