@@ -1,5 +1,5 @@
-import { McpAttachmentInput } from "../attachment/input.ts";
 import {
+  McpAttachmentInput,
   clampedPositiveInt,
   GitRefName,
   NonNegativeInt,

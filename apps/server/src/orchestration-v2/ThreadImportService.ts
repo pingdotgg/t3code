@@ -64,6 +64,12 @@ export type ThreadImportError =
   | ThreadImportOtherLinkError
   | ThreadImportProjectMismatchError;
 
+export interface ImportedHistoryClaim {
+  readonly messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>;
+  readonly undo: Effect.Effect<void>;
+  readonly commit: Effect.Effect<void>;
+}
+
 /** A checkout an import prepared for its thread. */
 export interface ImportedWorkspace {
   readonly worktreePath: string;
@@ -87,6 +93,7 @@ export class ThreadImportService extends Context.Service<
         readonly runtimeMode: RuntimeMode;
         readonly interactionMode: ProviderInteractionMode;
         readonly linkOrigin: OrchestrationV2LinkOrigin | undefined;
+        readonly claimHistory?: (threadId: ThreadId) => Effect.Effect<ImportedHistoryClaim, E>;
         /** Prepares the thread's checkout, only when this import creates the thread. */
         readonly workspace?: (threadId: ThreadId) => Effect.Effect<ImportedWorkspace, E>;
       },
@@ -117,7 +124,7 @@ const make = Effect.gen(function* () {
 
   const historyEvents = (
     threadId: ThreadId,
-    messages: OrchestratorMcpThreadImportInput["messages"],
+    messages: ReadonlyArray<ImportedHistory.ImportedHistoryMessage>,
   ): ReadonlyArray<OrchestrationV2DomainEvent> =>
     messages.flatMap((message, index) =>
       ImportedHistory.importedMessageEvents({
@@ -139,9 +146,18 @@ const make = Effect.gen(function* () {
           .getThreadShell(threadId)
           .pipe(Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })));
         let landed = existing;
-        let workspace: ImportedWorkspace | undefined;
+        let commit = Effect.void;
         if (existing === null) {
-          workspace = input.workspace === undefined ? undefined : yield* input.workspace(threadId);
+          const workspace =
+            input.workspace === undefined ? undefined : yield* input.workspace(threadId);
+          const history =
+            input.claimHistory === undefined
+              ? undefined
+              : yield* input
+                  .claimHistory(threadId)
+                  .pipe(Effect.onError(() => workspace?.undo ?? Effect.void));
+          const undo = Effect.andThen(history?.undo ?? Effect.void, workspace?.undo ?? Effect.void);
+          commit = Effect.andThen(history?.commit ?? Effect.void, workspace?.commit ?? Effect.void);
           const now = yield* DateTime.now;
           const thread: OrchestrationV2AppThread = {
             createdBy: "agent",
@@ -192,7 +208,7 @@ const make = Effect.gen(function* () {
                   occurredAt: now,
                   payload: thread,
                 },
-                ...historyEvents(threadId, input.messages),
+                ...historyEvents(threadId, history?.messages ?? input.messages),
               ],
             })
             .pipe(
@@ -208,15 +224,11 @@ const make = Effect.gen(function* () {
                 ),
               ),
               // The checkout was made for a thread that now does not exist.
-              Effect.tapError(() => workspace?.undo ?? Effect.void),
+              Effect.tapError(() => undo),
               // An interrupt can land after the write committed; the thread then owns the checkout.
               Effect.onInterrupt(() =>
                 threads.getThreadShell(threadId).pipe(
-                  Effect.flatMap((written) =>
-                    written === null
-                      ? (workspace?.undo ?? Effect.void)
-                      : (workspace?.commit ?? Effect.void),
-                  ),
+                  Effect.flatMap((written) => (written === null ? undo : commit)),
                   // A lookup that fails says nothing about the write: keep the checkout.
                   Effect.ignore,
                 ),
@@ -236,9 +248,7 @@ const make = Effect.gen(function* () {
             return yield* new ThreadImportOtherLinkError({ threadId });
           }
         }
-        if (workspace?.commit !== undefined) {
-          yield* workspace.commit;
-        }
+        yield* commit;
         return landed === null;
       }),
     );

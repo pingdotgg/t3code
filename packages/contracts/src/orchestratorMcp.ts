@@ -1,7 +1,18 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SchemaTransformation from "effect/SchemaTransformation";
+import * as Struct from "effect/Struct";
 
+import {
+  AgentChatFileAttachment,
+  ChatImageAttachment,
+  PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+} from "./chatAttachment.ts";
+import {
+  COMPOSER_CONTEXT_MAX_RECORDS,
+  ComposerContextId,
+  COMPOSER_CONTEXT_LABEL_MAX_CHARS,
+} from "./composerContext.ts";
 import { AuthMcpClientAccess } from "./auth.ts";
 import {
   ContextTransferId,
@@ -780,6 +791,12 @@ export const OrchestratorMcpProviderCapability = Schema.Struct({
 });
 export type OrchestratorMcpProviderCapability = typeof OrchestratorMcpProviderCapability.Type;
 
+// Keep screenshot provenance in app metadata; its recursive tree breaks model tool schemas.
+export const McpAttachmentInput = Schema.Union([
+  ChatImageAttachment.mapFields(Struct.omit(["source"])),
+  AgentChatFileAttachment,
+]);
+
 /** One message of a conversation moved here from another environment. */
 export const OrchestratorMcpImportedMessage = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
@@ -829,6 +846,24 @@ export const OrchestratorMcpThreadImportInput = Schema.Struct({
         commit: TrimmedNonEmptyString.check(Schema.isMaxLength(64)),
       }),
     ).check(Schema.isMaxLength(MAX_HANDOFF_SUBAGENT_BRANCHES)),
+  ),
+  // Top-level so an older receiver refuses the move instead of dropping the uploads.
+  messageAttachments: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        messageIndex: NonNegativeInt,
+        attachments: Schema.Array(McpAttachmentInput).check(
+          Schema.isMaxLength(PROVIDER_SEND_TURN_MAX_ATTACHMENTS),
+        ),
+        references: Schema.Array(
+          Schema.Struct({
+            attachmentIndex: NonNegativeInt,
+            contextId: ComposerContextId,
+            label: Schema.String.check(Schema.isMaxLength(COMPOSER_CONTEXT_LABEL_MAX_CHARS)),
+          }),
+        ).check(Schema.isMaxLength(COMPOSER_CONTEXT_MAX_RECORDS)),
+      }),
+    ).check(Schema.isMaxLength(2_000)),
   ),
   messages: Schema.Array(OrchestratorMcpImportedMessage).check(Schema.isMaxLength(2_000)),
   /** Sent as the thread's first message here, so its agent picks up where it left off. */

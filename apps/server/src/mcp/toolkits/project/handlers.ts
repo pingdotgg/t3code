@@ -856,6 +856,12 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
         return yield* imports
           .importThread({
             ...moved,
+            ...(input.messageAttachments?.length
+              ? {
+                  claimHistory: (threadId: ThreadId) =>
+                    handoffs.claimHistory(threadId, input, uploadOwner),
+                }
+              : {}),
             projectId,
             ...(scope.threadGroups === true && group !== undefined ? { group } : {}),
             ...(worktreePath === undefined ? {} : { worktreePath }),
@@ -868,7 +874,7 @@ export const layer = McpToolAccess.toLayer(ProjectToolkit, {
             Effect.mapError(
               (error) =>
                 new OrchestratorMcpFailure({
-                  // Only workspace preparation runs after the locked lookup found no imported thread.
+                  // Workspace and attachment preparation run after the locked lookup found no imported thread.
                   code:
                     error._tag === "OrchestratorMcpFailure"
                       ? "thread_not_found"

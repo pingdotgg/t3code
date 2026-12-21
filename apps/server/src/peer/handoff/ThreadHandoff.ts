@@ -1,5 +1,9 @@
 import {
+  AgentAttachmentCreateUploadUrlInput,
+  ChatAttachmentId,
   CommandId,
+  McpAttachmentInput,
+  type OrchestratorMcpThreadImportInput,
   type EnvironmentId,
   isMovedThreadId,
   linkOriginIsFenced,
@@ -28,12 +32,15 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as HttpBody from "effect/http/HttpBody";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import * as ServerConfig from "../../config.ts";
 import { runtimeModeRank } from "../../mcp/delegatedTaskModes.ts";
 import type * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";
 import { AttachmentToolkit } from "../../mcp/toolkits/attachment/tools.ts";
@@ -134,6 +141,11 @@ const STILL_FENCED =
 const SUBAGENTS_STILL_WORK =
   "Background subagents are still working in this thread. Move it once they finish, or stop them and move it: it brings their reports and, where it can, the files they changed so far.";
 
+type MessageAttachments = NonNullable<
+  OrchestratorMcpThreadImportInput["messageAttachments"]
+>[number];
+const decodeAttachment = Schema.decodeUnknownOption(McpAttachmentInput);
+const decodeUpload = Schema.decodeUnknownOption(AgentAttachmentCreateUploadUrlInput);
 const MAX_SUBAGENTS_CARRIED = 500;
 const MAX_SUBAGENT_REPORT_CHARS = 8_000;
 const MAX_SUBAGENT_REPORTS_CHARS = 150_000;
@@ -179,11 +191,13 @@ const isLegacyWorkspaceRefusal = (message: string) =>
 const fromRemote = (cause: OrchestratorMcpFailure) =>
   new ThreadHandoffError({
     reason: "failed",
-    message: refusesArgument(cause, "scratch")
-      ? "Update T3 Code on the other machine before moving a No project thread."
-      : refusesArgument(cause, "subagentBranches")
-        ? "Update T3 Code on the other machine before moving a thread with subagent branches."
-        : cause.message,
+    message: refusesArgument(cause, "messageAttachments")
+      ? "Update T3 Code on the other machine before moving a thread with attachments."
+      : refusesArgument(cause, "scratch")
+        ? "Update T3 Code on the other machine before moving a No project thread."
+        : refusesArgument(cause, "subagentBranches")
+          ? "Update T3 Code on the other machine before moving a thread with subagent branches."
+          : cause.message,
     cause,
   });
 
@@ -234,6 +248,7 @@ const make = Effect.gen(function* () {
   const taskFolders = yield* TaskFolders.TaskFolders;
   const httpClient = yield* HttpClient.HttpClient;
   const fileSystem = yield* FileSystem.FileSystem;
+  const { attachmentsDir } = yield* ServerConfig.ServerConfig;
   const path = yield* Path.Path;
   const random = yield* SecureRandom.SecureRandom;
   const hereId = yield* ServerEnvironment.ServerEnvironment.pipe(
@@ -535,6 +550,13 @@ const make = Effect.gen(function* () {
                 createdAt: DateTime.formatIso(now),
               }));
               const messages: Array<OrchestratorMcpImportedMessage> = [];
+              const originals = new Map<
+                OrchestratorMcpImportedMessage,
+                {
+                  attachments: (typeof records.messages)[number]["attachments"];
+                  references: MessageAttachments["references"];
+                }
+              >();
               let bytes = chunks.reduce(
                 (sum, message) => sum + Buffer.byteLength(JSON.stringify(message)) + 1,
                 0,
@@ -545,7 +567,8 @@ const make = Effect.gen(function* () {
                   message.streaming ||
                   message.notification !== undefined ||
                   message.delegatedCompletion !== undefined ||
-                  message.text.trim() === ""
+                  (message.text.trim() === "" &&
+                    !(message.role === "user" && message.attachments.length))
                 )
                   continue;
                 const imported = {
@@ -554,6 +577,23 @@ const make = Effect.gen(function* () {
                   createdAt: DateTime.formatIso(message.createdAt),
                 };
                 bytes += Buffer.byteLength(JSON.stringify(imported)) + 1;
+                if (message.role === "user" && message.attachments.length) {
+                  const references =
+                    message.context?.records.flatMap((record) => {
+                      if (!("attachmentId" in record)) return [];
+                      const attachmentIndex = message.attachments.findIndex(
+                        (file) => file.id === record.attachmentId,
+                      );
+                      return attachmentIndex < 0
+                        ? []
+                        : [{ attachmentIndex, contextId: record.contextId, label: record.label }];
+                    }) ?? [];
+                  const files = { attachments: message.attachments, references };
+                  // Reserve room for the group index and pending IDs, not the image bytes.
+                  bytes +=
+                    Buffer.byteLength(JSON.stringify(files)) + 32 + 56 * files.attachments.length;
+                  originals.set(imported, files);
+                }
                 if (bytes > 4 * 1024 * 1024) break;
                 messages.push(imported);
               }
@@ -563,7 +603,7 @@ const make = Effect.gen(function* () {
                 const assistant = messages.findIndex((message) => message.role === "assistant");
                 messages.splice(Math.max(user, assistant) + 1, 0, ...chunks);
               }
-              return messages.reverse();
+              return { messages: messages.reverse(), originals };
             }),
           ),
         ),
@@ -577,20 +617,21 @@ const make = Effect.gen(function* () {
         ),
       );
 
-  /** Uploads the bundle there through its signed upload route. */
   const upload = Effect.fn("ThreadHandoff.upload")(function* (
     scope: McpInvocationContext.McpThreadInvocationScope,
     environmentId: EnvironmentId,
     packed: Pick<HandoffGit.HandoffPackage, "bundlePath" | "bundleBytes"> & {
       readonly snapshot?: string;
+      readonly attachment?: typeof AgentAttachmentCreateUploadUrlInput.Type;
     },
     beforeSend?: (attachmentId: string) => Effect.Effect<void, ThreadHandoffError>,
   ) {
     const mimeType =
-      packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle";
+      packed.attachment?.mimeType ??
+      (packed.snapshot === undefined ? "application/x-tar" : "application/x-git-bundle");
     const prepared = yield* forwarding
       .call(scope, AttachmentToolkit.tools.t3_attachment_prepare_upload, environmentId, {
-        upload: {
+        upload: packed.attachment ?? {
           type: "file",
           name:
             packed.snapshot === undefined
@@ -613,7 +654,9 @@ const make = Effect.gen(function* () {
         (cause) =>
           new ThreadHandoffError({
             reason: "failed",
-            message: "The bundle could not be read.",
+            message: packed.attachment
+              ? `Attachment “${packed.attachment.name}” could not be read.`
+              : "The bundle could not be read.",
             cause,
           }),
       ),
@@ -646,6 +689,42 @@ const make = Effect.gen(function* () {
       });
     }
     return prepared.attachmentId;
+  });
+
+  const uploadHistory = Effect.fn("ThreadHandoff.uploadHistory")(function* (
+    scope: McpInvocationContext.McpThreadInvocationScope,
+    environmentId: EnvironmentId,
+    history: Effect.Success<ReturnType<typeof conversation>>,
+  ) {
+    const messageAttachments: Array<MessageAttachments> = [];
+    for (const [messageIndex, message] of history.messages.entries()) {
+      const original = history.originals.get(message);
+      if (!original) continue;
+      const attachments = yield* Effect.forEach(original.attachments, (attachment) =>
+        Effect.gen(function* () {
+          const file = resolveAttachmentPath({ attachmentsDir, attachment });
+          const metadata = decodeAttachment(attachment);
+          const uploadInput = decodeUpload(attachment);
+          if (!file || Option.isNone(metadata) || Option.isNone(uploadInput)) {
+            return yield* new ThreadHandoffError({
+              reason: "refused",
+              message: `Attachment “${attachment.name}” cannot be moved. The thread is still here.`,
+            });
+          }
+          const id = yield* upload(scope, environmentId, {
+            bundlePath: file,
+            bundleBytes: attachment.sizeBytes,
+            attachment: uploadInput.value,
+          });
+          return { ...metadata.value, id: ChatAttachmentId.make(id) };
+        }),
+      );
+      messageAttachments.push({ messageIndex, attachments, references: original.references });
+    }
+    return {
+      messages: history.messages,
+      ...(messageAttachments.length ? { messageAttachments } : {}),
+    };
   });
 
   type Departing = Extract<OrchestrationV2ThreadHandoff, { state: "departing" }>;
@@ -856,7 +935,11 @@ const make = Effect.gen(function* () {
         modelSelection: thread.modelSelection,
         runtimeMode: yield* modeWithinLink(handoff.environmentId, thread.runtimeMode),
         interactionMode: thread.interactionMode,
-        messages: yield* conversation(threadId, subagentReports(subagents, extras)),
+        ...(yield* uploadHistory(
+          scope,
+          handoff.environmentId,
+          yield* conversation(threadId, subagentReports(subagents, extras)),
+        )),
         continuationPrompt: continuation.slice(0, 120_000 - lfsNotice.length) + lfsNotice,
         ...(subagentBranches.length === 0 ? {} : { subagentBranches }),
         ...(bundle === undefined ? {} : { bundle }),

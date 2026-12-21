@@ -154,6 +154,7 @@ export const servePeer = <E, R, E2 = never, R2 = never>(
     return {
       url,
       auth,
+      attachmentsDir: Context.get(authContext, ServerConfig.ServerConfig).attachmentsDir,
       settings: Context.get(authContext, ServerSettings.ServerSettingsService),
       descriptor,
       bearers,

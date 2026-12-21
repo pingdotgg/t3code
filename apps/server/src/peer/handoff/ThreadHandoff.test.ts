@@ -2,6 +2,8 @@ import { NodeHttpServer } from "@effect/platform-node";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  ChatAttachmentId,
+  ComposerContextId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -31,6 +33,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { FetchHttpClient } from "effect/http";
 
+import { createAttachmentId, resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ATTACHMENT_UPLOAD_ROUTE_PREFIX } from "../../assets/AttachmentUpload.ts";
 import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as ServerSecretStore from "../../auth/ServerSecretStore.ts";
@@ -433,6 +436,7 @@ const makeLaptop = (
     return {
       links: Context.get(linking, PeerLinks.PeerLinks),
       sink: Context.get(core, EventSink.EventSinkV2),
+      attachmentsDir: Context.get(core, ServerConfig.ServerConfig).attachmentsDir,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
       threads: Context.get(core, ThreadManagement.ThreadManagementService),
       handoff: Context.get(here, ThreadHandoff.ThreadHandoff),
@@ -570,6 +574,56 @@ it.live.each([
         yield* linkTo(a.links, b, "full-access");
         yield* seedThread(a, laptopRepo);
 
+        const images = [
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=",
+        ].map((png) => Buffer.from(png, "base64"));
+        const attachments = yield* Effect.forEach(images, (bytes, index) =>
+          Effect.gen(function* () {
+            const attachment = {
+              type: "image" as const,
+              id: ChatAttachmentId.make(createAttachmentId(threadId, "png")!),
+              name: `screen-${index}.png`,
+              mimeType: "image/png",
+              sizeBytes: bytes.length,
+            };
+            yield* fileSystem.writeFile(
+              resolveAttachmentPath({ attachmentsDir: a.attachmentsDir, attachment })!,
+              bytes,
+            );
+            return attachment;
+          }),
+        );
+        const second = attachments[1]!;
+        const text = "Compare ![after](t3-context://v1/image/after) with the first screen";
+        yield* a.orchestrator.dispatch({
+          type: "message.dispatch",
+          createdBy: "user",
+          creationSource: "web",
+          commandId: CommandId.make("command:screens"),
+          threadId,
+          messageId: MessageId.make("message:screens"),
+          text,
+          attachments,
+          context: {
+            version: 1,
+            records: [
+              {
+                version: 1,
+                kind: "image",
+                contextId: ComposerContextId.make("after"),
+                label: "after",
+                attachmentId: second.id,
+                name: second.name,
+                mimeType: second.mimeType,
+                sizeBytes: second.sizeBytes,
+              },
+            ],
+          },
+          dispatchMode: { type: "start_immediately" },
+        });
+        yield* idle(a.orchestrator, threadId);
+
         // The thread's work on the laptop: an unpushed commit, then uncommitted edits.
         yield* git(laptopRepo, ["checkout", "--quiet", "-b", "fix/login"]);
         yield* fileSystem.writeFileString(
@@ -615,6 +669,23 @@ it.live.each([
         expect(there.messages.some((message) => message.text.includes("LAPTOP_QUESTION"))).toBe(
           true,
         );
+        const imported = there.messages.find((message) => message.text === text)!;
+        expect(imported.attachments.map((file) => file.name)).toEqual([
+          "screen-0.png",
+          "screen-1.png",
+        ]);
+        for (const [index, attachment] of imported.attachments.entries()) {
+          const file = resolveAttachmentPath({ attachmentsDir: b.attachmentsDir, attachment })!;
+          expect(Buffer.from(yield* fileSystem.readFile(file))).toEqual(images[index]);
+        }
+        expect(imported.context?.records).toMatchObject([
+          { contextId: "after", attachmentId: imported.attachments[1]!.id },
+        ]);
+        expect(
+          there.turnItems.find(
+            (item) => item.type === "user_message" && item.messageId === imported.id,
+          ),
+        ).toMatchObject({ attachments: imported.attachments, context: imported.context });
         const [firstTurn] = yield* Ref.get(boxTurns);
         expect(firstTurn?.text).toContain("LAPTOP_QUESTION");
         expect(firstTurn?.text).toContain("Continue where it left off.");
