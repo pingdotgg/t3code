@@ -137,6 +137,8 @@ export function UsageCustomWindow({
   }
 
   const selected = draft.start.day ?? draft.end.day;
+  // A clock moved back can leave a saved window in the future.
+  const usableRecent = recent.filter((entry) => !customUsageBoundsError(entry, now.getTime()));
   return (
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger
@@ -156,10 +158,10 @@ export function UsageCustomWindow({
             <XIcon aria-hidden />
           </PopoverClose>
         </div>
-        {open && recent.length > 0 && (
+        {open && usableRecent.length > 0 && (
           <RecentWindows
             bounds={bounds}
-            recent={recent}
+            recent={usableRecent}
             onSelect={(entry) => {
               onSave(entry);
               setOpen(false);
