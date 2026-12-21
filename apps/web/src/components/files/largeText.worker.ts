@@ -94,6 +94,11 @@ async function page(index: number) {
   reply({ type: "page", index, rows });
 }
 
+// A connection can drop before the response or partway through its body.
+function unavailable(): never {
+  throw new PreviewError({ code: "document-unavailable" });
+}
+
 function decodeUtf16Chunk(decoder: TextDecoder, bytes?: Uint8Array<ArrayBuffer>) {
   try {
     return decoder.decode(bytes, { stream: bytes !== undefined });
@@ -111,7 +116,7 @@ async function* textChunks(
   const parts: Uint8Array<ArrayBuffer>[] = [];
   let length = 0;
   while (length < FILE_TEXT_SAMPLE_BYTES) {
-    const next = await reader.read();
+    const next = await reader.read().catch(unavailable);
     if (next.done) break;
     parts.push(next.value);
     length += next.value.length;
@@ -134,7 +139,7 @@ async function* textChunks(
       const text = decodeUtf16Chunk(decoder, chunk);
       if (text) yield encoder.encode(text);
     } else if (chunk.length) yield chunk;
-    const next = await reader.read();
+    const next = await reader.read().catch(unavailable);
     if (next.done) break;
     chunk = next.value;
   }
@@ -154,7 +159,7 @@ async function open(input: Extract<TextPreviewRequest, { type: "open" }>) {
         : await fetch(input.src!, {
             headers: input.allowLargeFile ? {} : { Range: `bytes=0-${limit}` },
             cache: "no-store",
-          });
+          }).catch(unavailable);
   if (!response.ok) void response.body?.cancel().catch(() => undefined);
   if (response.status === 416 && response.headers.get("content-range") === "bytes */0") {
     response = new Response(new Blob([]));

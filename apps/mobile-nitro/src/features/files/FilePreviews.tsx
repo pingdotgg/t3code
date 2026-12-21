@@ -151,12 +151,15 @@ export function SystemFilePreview(props: { readonly url: string | null; readonly
           }
           cached.current = null;
         }
-        const response = await platformFetch(url, { signal: controller.signal });
-        if (!response.ok)
+        // A connection can drop before the response or partway through its body.
+        const loadFailed = (): never => {
           throw new Error(m(msg("The file could not be loaded. Reconnect and try again.")));
+        };
+        const response = await platformFetch(url, { signal: controller.signal }).catch(loadFailed);
+        if (!response.ok) loadFailed();
         const bytes = await readBoundedResponseBytes(response, SYSTEM_VIEWER_MAX_BYTES, () =>
           controller.abort(),
-        );
+        ).catch(loadFailed);
         if (bytes === null) {
           setState({ error: m(msg("This file is too large to preview.")) });
           return;

@@ -33,6 +33,7 @@ async function readBody(
   response: Response,
   limit: number,
   tooLarge: () => PreviewError,
+  signal: AbortSignal | undefined,
   onChunk?: (bytes: number) => void,
 ) {
   const reader = response.body?.getReader();
@@ -41,7 +42,10 @@ async function readBody(
   let size = 0;
   try {
     while (true) {
-      const { value, done } = await reader.read();
+      const { value, done } = await reader.read().catch(() => {
+        signal?.throwIfAborted();
+        throw new PreviewError({ code: "document-unavailable" });
+      });
       if (done) break;
       size += value.length;
       onChunk?.(value.length);
@@ -78,7 +82,7 @@ export async function httpByteSource(
   if (probe.status === 206) {
     const size = Number(probe.headers.get("content-range")?.split("/")[1]);
     if (!Number.isSafeInteger(size) || size < SECTOR) throw damaged();
-    const tail = await readBody(probe, SECTOR, damaged);
+    const tail = await readBody(probe, SECTOR, damaged, signal);
     return {
       size,
       async read(offset, length, readSignal) {
@@ -98,7 +102,7 @@ export async function httpByteSource(
             await response.body?.cancel();
             throw failed();
           }
-          const bytes = await readBody(response, length, failed, (count) => {
+          const bytes = await readBody(response, length, failed, requestSignal, (count) => {
             received += count;
           });
           if (bytes.length !== length) throw failed();
@@ -121,6 +125,7 @@ export async function httpByteSource(
       probe,
       fullDownloadLimit,
       () => new PreviewError({ code: "document-too-large" }),
+      signal,
     ),
   );
 }

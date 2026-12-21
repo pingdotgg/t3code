@@ -54,13 +54,16 @@ class AttachmentTextError extends Schema.TaggedError<AttachmentTextError>()("Att
 }) {}
 
 async function readAttachmentText(url: string, ranged: boolean, signal: AbortSignal) {
+  // A connection can drop before the response or partway through its body.
+  const loadFailed = (): never => {
+    throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
+  };
   const response = await fetch(url, {
     signal,
     ...(ranged ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } } : {}),
-  });
-  if (!response.ok)
-    throw new Error(mNow(msg("The file could not be loaded. Reconnect and try again.")));
-  return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer()));
+  }).catch(loadFailed);
+  if (!response.ok) loadFailed();
+  return decodeFilePreviewText(new Uint8Array(await response.arrayBuffer().catch(loadFailed)));
 }
 
 const attachmentTextAtom = Atom.family((key: { readonly url: string; readonly ranged: boolean }) =>

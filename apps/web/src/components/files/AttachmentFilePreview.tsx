@@ -5,7 +5,10 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
-import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
+import {
+  filePreviewTransportError,
+  readFilePreviewResponse,
+} from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Cause from "effect/Cause";
@@ -323,6 +326,8 @@ export function AttachmentFilePreview(props: {
               ? { headers: { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } }
               : {}),
             cache: revision === 0 ? "default" : "reload",
+          }).catch(() => {
+            throw filePreviewTransportError(controller.signal);
           });
       const result = await readFilePreviewResponse(response, controller.signal);
       if (!controller.signal.aborted) setContent(result);

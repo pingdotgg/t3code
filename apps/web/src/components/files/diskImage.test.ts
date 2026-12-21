@@ -2,9 +2,9 @@
 import * as NodeBuffer from "node:buffer";
 import * as NodeFS from "node:fs";
 import * as NodeZlib from "node:zlib";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 
-import { bytesSource, listDiskImage } from "./diskImage";
+import { bytesSource, httpByteSource, listDiskImage } from "./diskImage";
 
 // `hdiutil create -fs HFS+ -format UDZO`: Demo.app, an Applications symlink and a dot folder.
 const fixture = new Uint8Array(
@@ -84,4 +84,19 @@ describe("listDiskImage", () => {
       new TextDecoder().decode(await listing.readFile("Demo.app/Contents/MacOS/Demo", 1024)),
     ).toBe("#!/bin/sh\necho demo\n");
   });
+});
+
+it("reports a download that breaks mid-stream as unavailable", async () => {
+  const body = new ReadableStream<Uint8Array>({
+    start: (controller) => controller.enqueue(new Uint8Array(512)),
+    pull: (controller) => controller.error(new TypeError("network error")),
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    await expect(httpByteSource("/demo.dmg", 1024 * 1024)).rejects.toMatchObject({
+      code: "document-unavailable",
+    });
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

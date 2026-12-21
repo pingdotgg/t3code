@@ -116,7 +116,8 @@ final class PdfHostView: UIView, PDFViewDelegate {
           return
         }
         guard let data, error == nil else {
-          self.onError?.callAndForget(error?.localizedDescription ?? "Could not download PDF.")
+          // Empty: the screen shows its translated load error, not the transport's message.
+          self.onError?.callAndForget("")
           return
         }
         self.openDocument(data: data, password: password, initialPage: initialPage)

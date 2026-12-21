@@ -12,7 +12,10 @@ import * as Dialog from "../components/ui/Dialog";
 import { msg, useMessages } from "gt-react-native";
 import { filePreviewDelimiter, parseDelimitedPreview } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId } from "@t3tools/contracts";
-import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
+import {
+  filePreviewTransportError,
+  readFilePreviewResponse,
+} from "@t3tools/client-runtime/file-preview";
 import {
   isFilePreviewDecodeError,
   filePreviewKind,
@@ -66,6 +69,8 @@ async function readAttachmentText(key: AttachmentTextKey, signal: AbortSignal) {
       ...(key.sizeBytes > 0 ? { Range: `bytes=0-${FILE_TEXT_PREVIEW_MAX_BYTES}` } : {}),
       ...(key.revision > 0 ? { "Cache-Control": "no-cache" } : {}),
     },
+  }).catch(() => {
+    throw filePreviewTransportError(signal);
   });
   return readFilePreviewResponse(response, signal);
 }

@@ -13,7 +13,12 @@ const MAX_FONT_BYTES = 10 * 1024 * 1024;
 
 async function readFont(src: string, signal: AbortSignal) {
   const m = await getMessages();
-  const response = await fetch(src, { signal });
+  // A connection can drop before the response or partway through its body.
+  const failed = (): never => {
+    signal.throwIfAborted();
+    throw new Error(m(msg("The font could not be loaded.")));
+  };
+  const response = await fetch(src, { signal }).catch(failed);
   if (!response.ok) throw new Error(m(msg("The font could not be loaded.")));
   if (Number(response.headers.get("content-length")) > MAX_FONT_BYTES)
     throw new Error(m(msg("Font previews are limited to 10 MB.")));
@@ -23,14 +28,14 @@ async function readFont(src: string, signal: AbortSignal) {
   let length = 0;
   try {
     while (true) {
-      const { done, value } = await reader.read();
+      const { done, value } = await reader.read().catch(failed);
       if (done) break;
       length += value.length;
       if (length > MAX_FONT_BYTES) throw new Error(m(msg("Font previews are limited to 10 MB.")));
       chunks.push(value);
     }
   } finally {
-    await reader.cancel();
+    await reader.cancel().catch(() => undefined);
   }
   const blob = new Blob(chunks);
   await new FontFace("file-preview", await blob.arrayBuffer()).load();

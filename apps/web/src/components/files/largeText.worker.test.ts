@@ -197,6 +197,37 @@ it("cancels the body of a rejected download", async () => {
   }
 });
 
+it.each([
+  ["while sampling the encoding", 100],
+  ["after the first rows", 4096],
+])("reports a download that breaks %s as unavailable", async (_name, bytes) => {
+  const body = new ReadableStream<Uint8Array>({
+    start: (controller) => controller.enqueue(new TextEncoder().encode("line\n".repeat(bytes / 5))),
+    pull: (controller) => controller.error(new TypeError("network error")),
+  });
+  vi.stubGlobal("fetch", async () => new Response(body));
+  try {
+    await expect(openWorker({ src: "/notes.txt", delimiter: null })).rejects.toThrow(
+      "document-unavailable",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reports a download that cannot connect as unavailable", async () => {
+  vi.stubGlobal("fetch", async () => {
+    throw new TypeError("Failed to fetch");
+  });
+  try {
+    await expect(openWorker({ src: "/notes.txt", delimiter: null })).rejects.toThrow(
+      "document-unavailable",
+    );
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
 it("indexes quoted CSV transitions across split chunks and keeps NUL vs length precedence", async () => {
   const encoder = new TextEncoder();
   const stream = (parts: Uint8Array[]) =>
