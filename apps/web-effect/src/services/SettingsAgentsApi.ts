@@ -868,6 +868,13 @@ const make = Effect.gen(function* () {
         (cause) => new SettingsAgentsRequestError({ operation: "configureDevices", cause }),
       ),
     );
+    // The server saves the switches as settings and streams them apart from this reply.
+    yield* serverConfig.settled(
+      (settings) =>
+        (input.enabled === undefined || settings.enableDeviceSupport === input.enabled) &&
+        (input.agentAccessEnabled === undefined ||
+          settings.enableAgentDeviceAccess === input.agentAccessEnabled),
+    );
   });
 
   const sourceControl = Effect.gen(function* () {

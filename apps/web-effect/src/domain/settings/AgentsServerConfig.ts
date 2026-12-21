@@ -54,6 +54,11 @@ export interface AgentsServerConfig {
    * pushes the change separately from the reply, and the query a save invalidates reads this.
    */
   readonly saved: <E>(save: Effect.Effect<ServerSettings, E>) => Effect.Effect<void, E>;
+  /**
+   * Waits briefly for the followed config to carry a change a request made on the server's side,
+   * such as the device hub's switch, which arrives apart from the request's reply.
+   */
+  readonly settled: (carries: (settings: ServerSettings) => boolean) => Effect.Effect<void>;
 }
 
 export const makeAgentsServerConfig = <E>(
@@ -70,6 +75,13 @@ export const makeAgentsServerConfig = <E>(
   );
   return {
     current,
+    settled: (carries) =>
+      config.pipe(
+        Stream.filter((next) => carries(next.settings)),
+        Stream.runHead,
+        Effect.timeoutOption("1 second"),
+        Effect.ignore,
+      ),
     saved: Effect.fn("AgentsServerConfig.saved")(function* <SaveError>(
       save: Effect.Effect<ServerSettings, SaveError>,
     ) {
