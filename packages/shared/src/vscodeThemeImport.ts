@@ -538,6 +538,24 @@ export function pairVsCodeThemes(
     groups.set(key, group);
   });
 
+  // Exact spellings pair first; a lone variant then pairs across letter case only when
+  // exactly one opposite lone variant folds to the same name.
+  const lone = new Map<string, Array<[string, Group]>>();
+  for (const entry of groups) {
+    const [key, group] = entry;
+    if (group.light.length + group.dark.length !== 1) continue;
+    const folded = key.toLowerCase();
+    lone.set(folded, [...(lone.get(folded) ?? []), entry]);
+  }
+  for (const entries of lone.values()) {
+    const [first, second] = entries;
+    if (!first || !second || entries.length !== 2) continue;
+    if (first[1].light.length === second[1].light.length) continue;
+    first[1].light.push(...second[1].light);
+    first[1].dark.push(...second[1].dark);
+    groups.delete(second[0]);
+  }
+
   const paired: Array<{ theme: ThemeDefinition; order: number }> = [];
   for (const [key, group] of groups) {
     const [light] = group.light;
