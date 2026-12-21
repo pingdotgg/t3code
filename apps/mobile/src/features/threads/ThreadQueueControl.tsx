@@ -13,6 +13,7 @@ import {
 import { queuedRunMoves } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   resolveUserMessagePresentation,
+  queuedVoiceRecordings,
   withoutVoiceReferences,
 } from "@t3tools/client-runtime/user-message";
 import {
@@ -47,6 +48,7 @@ import { scopedThreadKey } from "../../lib/scopedEntities";
 import { useAssetUrl } from "../../state/assets";
 import { armAgentAwarenessLiveActivityForLocalWork } from "../agent-awareness/remoteRegistration";
 import { useMissingWorkspace } from "./useThreadWorkspace";
+import { ThreadInlineFilePreview } from "./ThreadInlineFilePreview";
 import { useQuietThreadShell } from "../../state/entities";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentServerConfigsAtom, serverEnvironment } from "../../state/server";
@@ -336,6 +338,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });
+        const recordings = queuedVoiceRecordings(attachments);
         const title =
           controls.displayText || (attachments.length > 0 ? gt`Attachments` : gt`Queued message`);
         return (
@@ -345,6 +348,19 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
               background={theme["--color-sheet"]}
               onRemove={() => void act(run.id, "remove")}
             >
+              {recordings.map(({ file, duration }) => (
+                <View key={file.id} className="mx-5 pt-2">
+                  <ThreadInlineFilePreview
+                    draft
+                    source={{
+                      kind: "document",
+                      environmentId: target.environmentId,
+                      resource: queueAttachmentResource(file),
+                    }}
+                    voiceDuration={duration}
+                  />
+                </View>
+              ))}
               <View className="mx-5 flex-row items-center border-b border-border">
                 <Menu
                   accessibilityLabel={gt`Actions for queued message ${{ number: index + 1 }}`}
@@ -399,7 +415,9 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
                   >
                     <QueueAttachmentThumbnails
                       environmentId={target.environmentId}
-                      attachments={attachments}
+                      attachments={attachments.filter(
+                        (attachment) => !recordings.some(({ file }) => file === attachment),
+                      )}
                       onPressPreview={setPreviewFile}
                     />
                     <View className="min-w-0 flex-1 gap-0.5">

@@ -47,6 +47,7 @@ export interface ChatImageAttachment extends ContractChatImageAttachment {
 }
 
 export interface ChatFileAttachment extends ContractChatFileAttachment {
+  readonly voiceFile?: File;
   readonly previewUrl?: string;
   readonly downloadable?: boolean;
   readonly htmlRender?: boolean;

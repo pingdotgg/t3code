@@ -1,6 +1,7 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
 import { deriveThreadTitleSeed } from "@t3tools/client-runtime/operations";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
+import { voiceMessageDuration } from "@t3tools/shared/speech";
 import { mSource, getMessages, msg, plural, part } from "gt-react";
 import type { MessageResolver } from "../i18n/messages";
 import {
@@ -1652,6 +1653,9 @@ export function optimisticMessageAttachments(
           mimeType: attachment.mimeType,
           sizeBytes: attachment.sizeBytes,
           downloadable: false,
+          ...(attachment.file && voiceMessageDuration(attachment) !== null
+            ? { voiceFile: attachment.file }
+            : {}),
           // The send path tracks and revokes this blob with the image previews.
           ...(attachment.file && isVideoAttachment(attachment) && typeof URL !== "undefined"
             ? { previewUrl: URL.createObjectURL(attachment.file) }
