@@ -40,7 +40,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import type * as GitVcsDriver from "./GitVcsDriver.ts";
+import * as GitVcsDriver from "./GitVcsDriver.ts";
 import { VcsAutomaticFetchInterval } from "./VcsAutomaticFetchInterval.ts";
 
 const VCS_STATUS_REFRESH_FAILURE_BASE_DELAY = Duration.seconds(30);
@@ -209,6 +209,8 @@ interface CachedValue<T> {
 
 interface CachedRemoteStatus extends CachedValue<VcsStatusRemoteResult | null> {
   readonly branch: string | null;
+  /** `value` has the counts of a late fetch, `fingerprint` is what the last read found. */
+  readonly late?: true;
 }
 
 interface CachedLocalStatus extends CachedValue<VcsStatusLocalResult> {
@@ -394,9 +396,9 @@ export const make = Effect.gen(function* () {
     const activity = pollerActivity.get(cwd);
     if (activity) activity.changes += 1;
   };
-  const publishChange = (cwd: string, event: VcsStatusStreamEvent) =>
+  const publishChange = (cwd: string, event: VcsStatusStreamEvent, isActivity = true) =>
     Effect.suspend(() => {
-      noteActivity(cwd);
+      if (isActivity) noteActivity(cwd);
       return PubSub.publish(changesPubSub, { cwd, revision: ++statusRevision, event });
     });
   const branchChangesPubSub = yield* Effect.acquireRelease(
@@ -581,16 +583,20 @@ export const make = Effect.gen(function* () {
   const updateCachedRemoteStatus = Effect.fn("VcsStatusBroadcaster.updateCachedRemoteStatus")(
     function* (cwd: string, remote: CachedRemoteStatus | null, options?: { publish?: boolean }) {
       upstreamReads.delete(cwd);
-      const [changed, value] = yield* Ref.modify(cacheRef, (cache) => {
+      const [changed, late, value] = yield* Ref.modify(cacheRef, (cache) => {
         const previous = cache.get(cwd) ?? { local: null, remote: null };
         const next = remote?.branch === previous.local?.value.refName ? remote : null;
         return [
-          [previous.remote?.fingerprint !== next?.fingerprint, next?.value ?? null],
+          [
+            previous.remote?.fingerprint !== next?.fingerprint,
+            previous.remote?.late,
+            next?.value ?? null,
+          ],
           retainCachedStatus(cache, cwd, { ...previous, remote: next }),
         ] as const;
       });
-      if (options?.publish && changed) {
-        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value });
+      if (options?.publish && (changed || late)) {
+        yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value }, changed);
       }
       return value;
     },
@@ -988,6 +994,38 @@ export const make = Effect.gen(function* () {
       );
     });
 
+  // A fetch can outlast the poll that started it. This shows what it brought when it lands, not
+  // after the next poll, which can be five minutes away. It keeps the fingerprint and is no
+  // activity, so that poll still finds the change and every fetch keeps its time.
+  const publishLateFetch = Effect.fnUntraced(
+    function* (cwd: string, fetch: Fiber.Fiber<void, unknown>) {
+      yield* Fiber.await(fetch);
+      const before = (yield* getCachedStatus(cwd))?.remote;
+      if (!before?.value?.hasUpstream) return;
+      // Read without the lock, which the next poll would have to wait for.
+      const divergence = yield* workflow.upstreamDivergence(cwd);
+      if (divergence?.refName !== before.branch) return;
+      const { aheadCount, behindCount } = divergence;
+      if (aheadCount === before.value.aheadCount && behindCount === before.value.behindCount)
+        return;
+      const value = { ...before.value, aheadCount, behindCount };
+      yield* withRemoteWriteLock(
+        cwd,
+        Effect.gen(function* () {
+          const shown = yield* Ref.modify(cacheRef, (cache) => {
+            const cached = cache.get(cwd);
+            // Something newer may be there by now, and the next poll settles it.
+            if (cached?.remote !== before) return [false, cache] as const;
+            const remote = { ...before, value, late: true } as const;
+            return [true, retainCachedStatus(cache, cwd, { ...cached, remote })] as const;
+          });
+          if (shown) yield* publishChange(cwd, { _tag: "remoteUpdated", remote: value }, false);
+        }),
+      );
+    },
+    Effect.ignoreCause({ log: true }),
+  );
+
   // A subscription owns this loop; keep each poll's spans out of a never-ending parent span.
   const makeRemoteRefreshLoop = Effect.fnUntraced(function* (
     cwd: string,
@@ -1000,6 +1038,8 @@ export const make = Effect.gen(function* () {
     // `ticks` counts intervals since the last poll; `activity` is pollerActivity when it ended.
     const idleRef = yield* Ref.make({ streak: 0, ticks: 0, activity: 0 });
     const activity = { changes: 0 };
+    let lateFetch: Fiber.Fiber<void, unknown> | undefined;
+    let awaitedFetch: typeof lateFetch;
     const refreshRemoteStatusIfEnabled = Effect.gen(function* () {
       const configuredInterval = yield* automaticFetchInterval;
       const activeInterval = Duration.isZero(configuredInterval)
@@ -1048,7 +1088,17 @@ export const make = Effect.gen(function* () {
         refreshUpstream: !Duration.isZero(configuredInterval),
         policyCwds: [...demandCwds.keys()],
         inputsAtLocalRead: inputsAtLocalReadRef,
-      }).pipe(Effect.exit);
+      }).pipe(
+        Effect.provideService(GitVcsDriver.OnLateStatusFetch, (fetch) => {
+          lateFetch = fetch;
+        }),
+        Effect.exit,
+      );
+      // One fetch can outlast several polls.
+      if (lateFetch && lateFetch !== awaitedFetch) {
+        awaitedFetch = lateFetch;
+        yield* Effect.forkChild(publishLateFetch(cwd, lateFetch));
+      }
       const changes = activity.changes;
       if (Exit.isSuccess(exit)) {
         yield* Ref.set(needsInitialRefreshRef, false);

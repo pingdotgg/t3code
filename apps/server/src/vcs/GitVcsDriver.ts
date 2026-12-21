@@ -384,6 +384,14 @@ export const AwaitStatusFetch = Context.Reference<boolean>("t3/vcs/AwaitStatusFe
 });
 
 /**
+ * Set by a reader that wants to read again when a slow status fetch lands. Called with that fetch
+ * when its status read gave up waiting.
+ */
+export const OnLateStatusFetch = Context.Reference<
+  (fetch: Fiber.Fiber<void, GitCommandError>) => void
+>("t3/vcs/OnLateStatusFetch", { defaultValue: () => () => {} });
+
+/**
  * The hooks Git would run for a push from a checkout, and a digest of what the named files hold.
  * What those files go on to run is not part of it.
  */

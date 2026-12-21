@@ -164,6 +164,9 @@ function layerTestFor(state: {
   refSnapshot?: string | null;
   worktreeStamp?: string | null;
   recheckPollStamp?: Effect.Effect<string | null>;
+  lateFetch?: Fiber.Fiber<void> | undefined;
+  divergenceReads?: number;
+  finishDivergenceRead?: Effect.Effect<void>;
   digestReads?: Array<string | undefined>;
   remoteStatusError?: GitManagerError;
   backgroundWorkEnabled?: boolean;
@@ -249,6 +252,12 @@ function layerTestFor(state: {
                       aheadOfDefaultCount: 0,
                     },
                   },
+            ).pipe(
+              Effect.tap(() =>
+                Effect.map(GitVcsDriver.OnLateStatusFetch, (onLateStatusFetch) => {
+                  if (state.lateFetch) onLateStatusFetch(state.lateFetch);
+                }),
+              ),
             ),
           readRefSnapshot: (_cwd, refs) =>
             Effect.sync(() => {
@@ -261,6 +270,7 @@ function layerTestFor(state: {
             }),
           upstreamDivergence: () =>
             Effect.sync(() => {
+              state.divergenceReads = (state.divergenceReads ?? 0) + 1;
               const refName = state.currentLocalStatus.refName;
               if (!state.currentRemoteStatus?.hasUpstream || refName === null) return null;
               const { aheadCount, behindCount } = state.currentRemoteStatus;
@@ -281,7 +291,7 @@ function layerTestFor(state: {
                   aheadOfDefaultCount: aheadCount,
                 },
               };
-            }),
+            }).pipe(Effect.tap(() => state.finishDivergenceRead ?? Effect.void)),
           remoteStatus: (_input, options) =>
             Effect.suspend(() => {
               return (state.beforeRemoteStatus ?? Effect.void).pipe(
@@ -1198,10 +1208,12 @@ describe("VcsStatusBroadcaster", () => {
       const broadcaster = yield* VcsStatusBroadcaster.VcsStatusBroadcaster;
       yield* broadcaster.getStatus({ cwd: "/repo" });
       const subscribed = yield* Deferred.make<void>();
+      const shown: Array<number | undefined> = [];
       yield* broadcaster.streamStatus({ cwd: "/repo" }).pipe(
-        Stream.runForEach((event) =>
-          event._tag === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void,
-        ),
+        Stream.runForEach((event) => {
+          if (event._tag === "remoteUpdated") shown.push(event.remote?.behindCount);
+          return event._tag === "snapshot" ? Deferred.succeed(subscribed, undefined) : Effect.void;
+        }),
         Effect.forkScoped,
       );
       yield* Deferred.await(subscribed);
@@ -1224,6 +1236,53 @@ describe("VcsStatusBroadcaster", () => {
       state.currentLocalStatus = { ...baseLocalStatus, hasWorkingTreeChanges: true };
       yield* broadcaster.refreshLocalStatus("/repo");
       assert.deepStrictEqual(yield* pollsOverTicks(3), [true, true, false]);
+
+      // One fetch outlasts two polls. What it brought shows once, when it lands, and no poll moves:
+      // the one that would have found it still does, and starts the interval over.
+      const lateFetch = Effect.fnUntraced(function* () {
+        const landed = yield* Deferred.make<void>();
+        state.lateFetch = yield* Effect.forkChild(Deferred.await(landed));
+        return Effect.suspend(() => {
+          state.lateFetch = undefined;
+          return Deferred.succeed(landed, undefined);
+        });
+      });
+      const settle = TestClock.adjust("1 millis");
+      const landFirst = yield* lateFetch();
+      assert.deepStrictEqual(yield* pollsOverTicks(5), [true, false, false, false, true]);
+      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 1 };
+      state.divergenceReads = 0;
+      shown.length = 0;
+      yield* landFirst;
+      yield* settle;
+      assert.deepStrictEqual([shown, state.divergenceReads], [[1], 1]);
+      const quiet = Array(7).fill(false);
+      assert.deepStrictEqual(yield* pollsOverTicks(10), [...quiet, true, true, false]);
+
+      // A poll overtakes the count read of a late fetch. It finds more, and the read does not undo it.
+      const landSecond = yield* lateFetch();
+      assert.deepStrictEqual(yield* pollsOverTicks(1), [true]);
+      const readDone = yield* Deferred.make<void>();
+      state.finishDivergenceRead = Deferred.await(readDone);
+      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 2 };
+      yield* landSecond;
+      yield* settle;
+      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 3 };
+      assert.deepStrictEqual(yield* pollsOverTicks(4), [false, false, false, true]);
+      yield* Deferred.succeed(readDone, undefined);
+      assert.deepStrictEqual(yield* pollsOverTicks(3), [true, false, true]);
+      assert.deepStrictEqual(shown, [1, 1, 3]);
+
+      // A pull takes the early count back at once, and is no reason to poll sooner.
+      const landThird = yield* lateFetch();
+      assert.deepStrictEqual(yield* pollsOverTicks(4), [false, false, false, true]);
+      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 4 };
+      yield* landThird;
+      yield* settle;
+      state.currentRemoteStatus = { ...baseRemoteStatus, behindCount: 3 };
+      yield* broadcaster.refreshLocalStatus("/repo");
+      assert.deepStrictEqual(yield* pollsOverTicks(8), [...quiet, true]);
+      assert.deepStrictEqual(shown, [1, 1, 3, 4, 3]);
     }).pipe(Effect.provide(layerTestFor(state)), Effect.scoped);
   });
 

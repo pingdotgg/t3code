@@ -1415,7 +1415,13 @@ describe("pullCurrentBranch", () => {
           },
         });
         yield* Effect.gen(function* () {
-          yield* driver.statusDetailsRemote(cwd).pipe(Effect.forkChild);
+          const late = yield* Deferred.make<Fiber.Fiber<void, GitCommandError>>();
+          yield* driver.statusDetailsRemote(cwd).pipe(
+            Effect.provideService(GitVcsDriver.OnLateStatusFetch, (fetch) => {
+              Deferred.doneUnsafe(late, Effect.succeed(fetch));
+            }),
+            Effect.forkChild,
+          );
           yield* Deferred.await(fetchStarted);
           const pull = yield* driver
             .pullCurrentBranch(cwd)
@@ -1423,7 +1429,11 @@ describe("pullCurrentBranch", () => {
           yield* Deferred.await(pullResolvedCommonDir);
           assert.isFalse(yield* Deferred.isDone(pullStarted));
           assert.isUndefined(pull.pollUnsafe());
+          // The status read gives up here, and hands on the fetch it did not wait for.
+          yield* TestClock.adjust("5 seconds");
+          const lateFetch = yield* Deferred.await(late);
           yield* Deferred.succeed(releaseFetch, undefined);
+          yield* Fiber.join(lateFetch);
           const result = yield* Fiber.join(pull);
           assert.equal(result.status, "pulled");
           assert.equal(yield* git(cwd, ["rev-parse", "HEAD"]), remoteHead);
