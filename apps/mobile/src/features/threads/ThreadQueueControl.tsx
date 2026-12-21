@@ -56,7 +56,9 @@ import { appAtomRegistry } from "../../state/atom-registry";
 import {
   beginQueuedRunEdit,
   getQueuedRunEdit,
+  isQueuedRunEditSaving,
   useQueuedRunEdit,
+  useQueuedRunEditSaving,
 } from "../../state/queued-run-edit";
 import { environmentThreadDetails, threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -156,6 +158,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
   const workspaceMissing = useMissingWorkspace(threadShell) !== null;
   const threadKey = scopedThreadKey(target.environmentId, target.threadId);
   const editing = useQueuedRunEdit(threadKey);
+  const isSavingEdit = useQueuedRunEditSaving(threadKey);
   const pendingRequests = useAtomValue(environmentThreadDetails.pendingRequestsAtom(target));
   const editBlockedReason = queuedRunEditBlockedReason(
     {
@@ -198,7 +201,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
     const index = queuedRuns.findIndex(({ run }) => run.id === runId);
     if (index < 0) return;
     if (action === "edit") {
-      if (editBlockedReason !== null) return;
+      if (editBlockedReason !== null || isSavingEdit || isQueuedRunEditSaving(threadKey)) return;
       const entry = queuedRuns[index]!;
       void Haptics.selectionAsync();
       // The editor opens only once the server holds the message, so the queue cannot send the
@@ -208,6 +211,14 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
         input: { threadId: target.threadId, runId, held: true },
       });
       if (hold._tag !== "Success" || !hold.value) return;
+      // A save that started meanwhile keeps its edit; this hold must not outlive the refusal.
+      if (isQueuedRunEditSaving(threadKey)) {
+        void holdForEdit({
+          ...target,
+          input: { threadId: target.threadId, runId, held: false },
+        });
+        return;
+      }
       const previous = getQueuedRunEdit(threadKey);
       // Released after the new hold: releasing first could let the queue start the new message.
       if (previous !== null && previous.runId !== runId) {
@@ -349,6 +360,7 @@ export function ThreadQueueSheet({ route }: StaticScreenProps<QueueTarget>) {
           canSendNow: !workspaceMissing && workflow?.canSendNow === true,
           editBlocked: editBlockedReason !== null,
           isEditing: editing?.runId === run.id,
+          isSavingEdit,
           isGuestMessage: context?.guest !== undefined,
           text: withoutVoiceReferences(text, context, attachments),
         });

@@ -46,6 +46,7 @@ import {
 } from "lucide-react";
 import { Radio as RadioPrimitive } from "@base-ui/react/radio";
 import { RadioGroup } from "~/components/ui/radio-group";
+import { Skeleton } from "~/components/ui/skeleton";
 import { Spinner } from "~/components/ui/spinner";
 import { Toggle, ToggleGroup } from "~/components/ui/toggle-group";
 import { cn } from "~/lib/utils";
@@ -1028,10 +1029,15 @@ function CheckoutGitActionsControl({
     AuthSourceControlWriteScope,
   );
   const canOperateThread = useEnvironmentScope(activeEnvironmentId, AuthOrchestrationOperateScope);
-  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(activeEnvironmentId));
+  const configAtom = serverEnvironment.configValueAtom(activeEnvironmentId);
+  const availableEditors = useAtomValue(configAtom, (config) => config?.availableEditors);
+  const offeredSourceControlProviders = useAtomValue(
+    configAtom,
+    (config) => config?.settings.offeredSourceControlProviders,
+  );
   const openInPreferredEditor = useOpenInPreferredEditor(
     activeEnvironmentId,
-    serverConfig?.availableEditors ?? [],
+    availableEditors ?? [],
   );
   const threadToastData = activeThreadRef ? { threadRef: activeThreadRef } : undefined;
   const canCreateFeatureBranch = canWriteSourceControl && (branchFollower?.canFollow() ?? true);
@@ -1829,32 +1835,42 @@ function CheckoutGitActionsControl({
                   {changesBaseLabel}
                 </SharedTooltipTrigger>
               ) : null}
-              <span
-                role="group"
-                aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
-                className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
-              >
+              {resolvedChangesTotals ? (
                 <span
-                  aria-hidden="true"
-                  className={
-                    changesTotals.insertions
-                      ? "text-diff-addition-foreground"
-                      : "text-muted-foreground"
-                  }
+                  role="group"
+                  aria-label={gt`${{ additions: changesTotals.insertions }} additions, ${{ deletions: changesTotals.deletions }} deletions`}
+                  className="ml-auto flex shrink-0 items-baseline gap-2 ps-2 font-mono tabular-nums"
                 >
-                  +{formatDiffTotal(changesTotals.insertions)}
+                  <span
+                    aria-hidden="true"
+                    className={
+                      changesTotals.insertions
+                        ? "text-diff-addition-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    +{formatDiffTotal(changesTotals.insertions)}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className={
+                      changesTotals.deletions
+                        ? "text-diff-deletion-foreground"
+                        : "text-muted-foreground"
+                    }
+                  >
+                    -{formatDiffTotal(changesTotals.deletions)}
+                  </span>
                 </span>
-                <span
-                  aria-hidden="true"
-                  className={
-                    changesTotals.deletions
-                      ? "text-diff-deletion-foreground"
-                      : "text-muted-foreground"
-                  }
-                >
-                  -{formatDiffTotal(changesTotals.deletions)}
+              ) : gitStatusError ? null : (
+                <span className="ml-auto flex shrink-0 items-center gap-2 self-center ps-2">
+                  <Skeleton shape="pill" className="h-3 w-5" />
+                  <Skeleton shape="pill" className="h-3 w-5" />
+                  <span className="sr-only">
+                    <T>Loading totals</T>
+                  </span>
                 </span>
-              </span>
+              )}
             </span>
           </TooltipTrigger>
           {changesBreakdown && (changesTotals.insertions > 0 || changesTotals.deletions > 0) ? (
@@ -1977,6 +1993,17 @@ function CheckoutGitActionsControl({
                         <div className="space-y-1 p-1">
                           {allFiles.map((file) => {
                             const isExcluded = excludedFiles.has(file.path);
+                            const toggleExcluded = () => {
+                              setExcludedFiles((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(file.path)) {
+                                  next.delete(file.path);
+                                } else {
+                                  next.add(file.path);
+                                }
+                                return next;
+                              });
+                            };
                             return (
                               <div
                                 key={file.path}
@@ -1985,31 +2012,33 @@ function CheckoutGitActionsControl({
                                 {isEditingFiles && (
                                   <Checkbox
                                     aria-label={gt`Include ${{ path: file.path }}`}
-                                    checked={!excludedFiles.has(file.path)}
-                                    onCheckedChange={() => {
-                                      setExcludedFiles((prev) => {
-                                        const next = new Set(prev);
-                                        if (next.has(file.path)) {
-                                          next.delete(file.path);
-                                        } else {
-                                          next.add(file.path);
-                                        }
-                                        return next;
-                                      });
-                                    }}
+                                    checked={!isExcluded}
+                                    onCheckedChange={toggleExcluded}
                                   />
                                 )}
                                 <button
                                   type="button"
                                   className="flex min-w-0 flex-1 items-center justify-between gap-3 text-left enabled:cursor-pointer"
-                                  disabled={!canOperateThread || workingTreeRoot === null}
-                                  aria-label={gt`Open ${{ path: file.path }} in editor`}
+                                  disabled={
+                                    !isEditingFiles &&
+                                    (!canOperateThread || workingTreeRoot === null)
+                                  }
+                                  aria-label={
+                                    isEditingFiles
+                                      ? gt`Include ${{ path: file.path }}`
+                                      : gt`Open ${{ path: file.path }} in editor`
+                                  }
+                                  aria-pressed={isEditingFiles ? !isExcluded : undefined}
                                   aria-description={
                                     isExcluded
                                       ? undefined
                                       : gt`${{ additions: file.insertions }} additions, ${{ deletions: file.deletions }} deletions`
                                   }
-                                  onClick={() => openChangedFileInEditor(file.path)}
+                                  onClick={() =>
+                                    isEditingFiles
+                                      ? toggleExcluded()
+                                      : openChangedFileInEditor(file.path)
+                                  }
                                 >
                                   <StartTruncatedPath
                                     path={file.path}
@@ -2112,7 +2141,7 @@ function CheckoutGitActionsControl({
           environmentId={activeEnvironmentId}
           threadRef={activeThreadRef}
           gitCwd={gitCwd}
-          offeredProviders={serverConfig?.settings.offeredSourceControlProviders}
+          offeredProviders={offeredSourceControlProviders}
         />
       ) : null}
 

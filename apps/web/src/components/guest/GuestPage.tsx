@@ -1,3 +1,5 @@
+import { APP_DISPLAY_NAME } from "~/branding";
+import { useBroadcastModeEnabled } from "~/hooks/useBroadcastMode";
 import {
   GUEST_MESSAGE_MAX_LENGTH,
   GUEST_HISTORY_ROUTE,
@@ -47,6 +49,7 @@ import { PierreEntryIcon } from "../chat/PierreEntryIcon";
 import { GuestMessageName, guestBubbleClassName } from "../chat/guestMessageStyle";
 import type { MessagesTimelineHistoryControls } from "../chat/MessagesTimeline";
 import { ReadOnlyThreadTimeline } from "../chat/ReadOnlyThreadTimeline";
+import { OwnerMessageAuthorContext } from "../chat/TimelineRowParts";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 import { getDisplayModelName, getTriggerDisplayModelName } from "../chat/providerIconUtils";
 import type { TimelineRow } from "../chat/timelineRowContext";
@@ -142,7 +145,7 @@ async function fetchGuestHistoryPage(
   const failed = m(msg("Could not load earlier turns. Try again."));
   try {
     const response = await fetch(
-      `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&cursor=${encodeURIComponent(cursor)}&compactIds=1`,
+      `${GUEST_HISTORY_ROUTE}?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&cursor=${encodeURIComponent(cursor)}&compactIds=1&compactItemBodies=1`,
     );
     const json: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -200,19 +203,19 @@ export function GuestPage() {
   const gt = useGT();
   const [{ credential, shareId }] = useState(takeGuestEntry);
   // A browser that already joined this share goes straight back in, even from the spent link.
-  // Sessions are per share, so one for another link never stands in for this one.
-  const [access, setAccess] = useState<GuestAccess>(shareId === null ? "none" : "checking");
+  // Without an invite credential in the hash, skip `/session` and let `/stream` validate directly.
+  const [access, setAccess] = useState<GuestAccess>(
+    shareId === null ? "none" : credential === null ? "session" : "checking",
+  );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- fetches whether this browser already has a guest session and ignores the answer after cleanup
   useEffect(() => {
-    if (shareId === null) return;
+    if (shareId === null || credential === null) return;
     let live = true;
     void fetch(`${GUEST_ROUTE_PREFIX}/session?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}`)
       .then(
-        (response): GuestAccess =>
-          response.ok ? "session" : credential !== null ? "name" : "none",
-        // Offline: an invite still needs the name form; without one, the stream reports what
-        // it finds once the network is back.
-        (): GuestAccess => (credential !== null ? "name" : "session"),
+        (response): GuestAccess => (response.ok ? "session" : "name"),
+        // Offline: an invite still needs the name form.
+        (): GuestAccess => "name",
       )
       .then((next) => {
         if (live) setAccess(next);
@@ -311,6 +314,7 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
       cursor = result.nextCursor;
     }
   };
+  const onLoadEarlier = useStableCallback(() => void loadEarlier());
   const historyControls: MessagesTimelineHistoryControls | undefined =
     historyCursor === null
       ? undefined
@@ -318,18 +322,19 @@ function GuestSession({ shareId }: { readonly shareId: string }) {
           hasMoreHistory: true,
           loading: loadingHistory,
           error: historyError,
-          onLoadEarlier: () => void loadEarlier(),
+          onLoadEarlier,
         };
 
+  const broadcasting = useBroadcastModeEnabled();
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- sets document.title to the shared thread's title
   useEffect(() => {
-    if (stream.view) document.title = stream.view.title;
-  }, [stream.view]);
+    if (stream.view) document.title = broadcasting ? APP_DISPLAY_NAME : stream.view.title;
+  }, [broadcasting, stream.view]);
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- opens the guest EventSource stream and closes it on cleanup
   useEffect(() => {
     const source = new EventSource(
-      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1`,
+      `${GUEST_ROUTE_PREFIX}/stream?${GUEST_SHARE_PARAM}=${encodeURIComponent(shareId)}&compactTurnItems=1&dedupeBodies=1&compactIds=1&textDeltas=1&compactItemBodies=1&pruneOffWindowMessages=1`,
     );
     source.addEventListener("message", (message) => {
       const event = parseGuestStreamEvent(message.data);
@@ -449,6 +454,7 @@ function GuestThread({
   readonly awaitingRowIds: GuestStreamState["awaitingRowIds"];
   readonly historyControls: MessagesTimelineHistoryControls | undefined;
 }) {
+  const gt = useGT();
   // Files load through the guest route.
   const [attachmentUrls] = useState(() => createGuestAttachmentUrls(shareId));
   // Expanded rows read detail and command output through the guest routes.
@@ -463,7 +469,9 @@ function GuestThread({
     ),
   );
   return (
-    <>
+    <OwnerMessageAuthorContext
+      value={gt({ context: "author of the thread owner's messages, on the guest page" })`Owner`}
+    >
       <header className="flex shrink-0 items-center gap-3 border-b border-border px-4 py-2.5">
         <h1 className="min-w-0 flex-1 truncate text-sm font-medium" dir={textDirection(title)}>
           {title}
@@ -501,7 +509,7 @@ function GuestThread({
           )}
         </ReadOnlyThreadTimeline>
       </HostImageUrlContext>
-    </>
+    </OwnerMessageAuthorContext>
   );
 }
 

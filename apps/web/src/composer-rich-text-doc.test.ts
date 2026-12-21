@@ -4,6 +4,7 @@ import { TaskList } from "@tiptap/extension-task-list";
 import { Node as ProseMirrorNode } from "@tiptap/pm/model";
 import { EditorState, TextSelection } from "@tiptap/pm/state";
 import { describe, expect, it, onTestFinished } from "vite-plus/test";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { collapseExpandedComposerCursor, pastedPathQueryLength } from "./composer-logic";
 
 import {
@@ -27,7 +28,7 @@ import {
   skillChipReplacements,
   stepCaretAcrossStyledEdge,
   surroundSelectionWithMark,
-} from "./composer-rich-text-doc";
+} from "@t3tools/client-runtime/composer-editor/rich-text-doc";
 
 function stubAtom(name: string, attrs: Record<string, { default: unknown }>) {
   return Node.create({
@@ -188,6 +189,50 @@ describe("literal editor answers", () => {
 });
 
 describe("composer rich text document model", () => {
+  it("maps cursors from the serialized doc's own context references", () => {
+    const chip = (id: string) => `[${id}](t3-context://v1/thread/${id})`;
+    const source = [
+      `Intro ${chip("a")} @src/a.ts $skill`,
+      "```ts",
+      `const link = "${chip("in-fence")}";`,
+      "```",
+      `Between ${chip("b")} ${chip("a")} [${chip("c")}]`,
+      "~~~",
+      "still code",
+      "~~~",
+      `After ${chip("d")}`,
+      "```",
+      `unfinished ${chip("e")}`,
+    ].join("\n");
+    const doc = ProseMirrorNode.fromJSON(
+      schema,
+      buildDocJson(source, (name) => ({ label: name, description: null })),
+    );
+    const map = serializeEditorDoc(doc);
+    expect(map.contextReferences).toEqual(collectComposerContextReferences(map.value));
+    expect(map.contextIds).toEqual(["a", "b", "c", "d", "e"]);
+    for (let offset = 0; offset <= map.value.length; offset += 1) {
+      expect(collapseExpandedComposerCursor(map.value, offset, false, map.contextReferences)).toBe(
+        collapseExpandedComposerCursor(map.value, offset),
+      );
+    }
+  });
+
+  it("rebases reused marked runs and chips when editing preceding text", () => {
+    const source = "First line\n> **review** $check and *iterative* notes\n\nNext line";
+    const docFrom = (value: string) =>
+      ProseMirrorNode.fromJSON(
+        schema,
+        buildDocJson(value, (name) => ({ label: name, description: null })),
+      );
+    const doc = docFrom(source);
+    serializeEditorDoc(doc);
+    const editor = EditorState.create({ schema, doc });
+    const changed = editor.apply(editor.tr.insertText("Extra ", 1)).doc;
+    expect(changed.child(1)).toBe(doc.child(1));
+    expect(serializeEditorDoc(changed)).toEqual(serializeEditorDoc(docFrom("Extra " + source)));
+  });
+
   it("rebuilds every skill chip when one sits inside italic or strikethrough", () => {
     for (const value of [
       "Plain $review ok, italic *$review is new*, strike $review end",
