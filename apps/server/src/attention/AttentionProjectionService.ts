@@ -1,5 +1,6 @@
 import { type AttentionItem, ThreadId } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
@@ -104,7 +105,16 @@ function truncateText(value: string, maxChars: number): string {
   return `${normalized.slice(0, Math.max(1, maxChars - 1))}…`;
 }
 
-function compareAttentionNewestFirst(a: AttentionItem, b: AttentionItem): number {
+function attentionPriority(kind: AttentionItem["kind"]): number {
+  if (kind === "pending_user_input") return 0;
+  if (kind === "pending_mcp_approval") return 1;
+  if (kind === "stretch_paused") return 2;
+  return 3;
+}
+
+function compareAttention(a: AttentionItem, b: AttentionItem): number {
+  const priority = attentionPriority(a.kind) - attentionPriority(b.kind);
+  if (priority !== 0) return priority;
   const aMs = Date.parse(a.createdAt);
   const bMs = Date.parse(b.createdAt);
   if (Number.isFinite(aMs) && Number.isFinite(bMs) && aMs !== bMs) {
@@ -173,6 +183,7 @@ const make = Effect.gen(function* () {
       ),
     );
 
+    const now = DateTime.formatIso(yield* DateTime.now);
     const pendingApprovals = yield* sql<McpApprovalRow>`
         SELECT
           a.approval_id AS approval_id,
@@ -198,6 +209,7 @@ const make = Effect.gen(function* () {
         LEFT JOIN orchestration_v2_projection_threads AS t
           ON t.thread_id = a.thread_id
         WHERE a.status = 'pending'
+          AND a.expires_at > ${now}
         ORDER BY a.created_at DESC, a.approval_id ASC
         LIMIT ${limit}
       `.pipe(
@@ -437,7 +449,7 @@ const make = Effect.gen(function* () {
       });
     }
 
-    items.sort(compareAttentionNewestFirst);
+    items.sort(compareAttention);
     return items.slice(0, limit);
   });
 

@@ -97,7 +97,7 @@ const seedRun = Effect.fnUntraced(function* (input: {
 
 describe("AttentionProjectionService", () => {
   it.effect(
-    "surfaces finished failed subagent, pending user input, pending MCP approval, paused stretch, and auto-disabled schedule sorted newest first",
+    "keeps pending decisions ahead of pauses and recent failures before applying the limit",
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
@@ -287,16 +287,21 @@ describe("AttentionProjectionService", () => {
           )
         `;
 
+        const limited = yield* attention.listAttentionItems({ limit: 2 });
+        assert.deepStrictEqual(
+          limited.map((item) => item.kind),
+          ["pending_user_input", "pending_mcp_approval"],
+        );
         const items = yield* attention.listAttentionItems();
 
         assert.strictEqual(items.length, 5);
         assert.deepStrictEqual(
           items.map((item) => item.kind),
           [
-            "schedule_auto_disabled",
-            "stretch_paused",
-            "pending_mcp_approval",
             "pending_user_input",
+            "pending_mcp_approval",
+            "stretch_paused",
+            "schedule_auto_disabled",
             "failed_subagent",
           ],
         );
@@ -316,6 +321,9 @@ describe("AttentionProjectionService", () => {
         assert.strictEqual(failedSubagentItem.severity, "danger");
         assert.include(failedSubagentItem.detail, "provider_error");
         assert.include(failedSubagentItem.detail, "context_length_exceeded");
+        yield* sql`UPDATE mcp_approvals SET expires_at = '1970-01-01T00:00:00.000Z'`;
+        const afterExpiry = yield* attention.listAttentionItems();
+        assert.isFalse(afterExpiry.some((item) => item.kind === "pending_mcp_approval"));
         const failedPayload = decodeJsonRecord(failedSubagentItem.actionPayloadJson ?? "{}");
         assert.strictEqual(failedPayload.failureClass, "provider_error");
         assert.strictEqual(failedPayload.failureCode, "context_length_exceeded");

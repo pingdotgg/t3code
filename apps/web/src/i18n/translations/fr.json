@@ -10321,7 +10321,7 @@
   "9d110fa1465c7b03": "Assigned projects",
   "81198102b891d72c": "No projects in this environment yet.",
   "c6e1d4f94545dc5a": "Archiver",
-  "4fc630d6b2bf647f": "Restore",
+  "4fc630d6b2bf647f": "Restaurer",
   "6d9005cd66f9fbf1": "Confirm delete",
   "aba29e77e52bca46": "Supprimer",
   "8ba121c2c5b79207": "Create Bot",
@@ -18028,226 +18028,137 @@
   "82af9c66caf2f40c": "Point de terminaison HTTPS",
   "3f48a92617b7e6ce": "Épinglés",
   "f505b62311ba6476": "Autres environnements",
-  "b3de789ffd3aa47a": "Agent Control Plane",
-  "2e6c8bbf82c2f407": "No environment connected.",
-  "fec442abf12bb993": "Connect an environment to inspect agent attention, MCP approvals, profiles, usage observatory, and provenance memory.",
+  "f9b2b1de6e5fba04": "Autorisé",
+  "0f423413f13e65cf": "Simulation autorisée",
+  "9c3dbc6f7042f4bc": "Refusé",
+  "699cbcbac2f4c670": "Exécuté",
+  "b3de789ffd3aa47a": "Pilotage des agents",
+  "2e6c8bbf82c2f407": "Aucun environnement connecté.",
+  "16039c3eb485fadd": "Connectez un environnement pour consulter l’activité des agents.",
+  "84935cc1727e803a": ["Impossible de charger ", ["label"]],
+  "a3ad5e87bc5d3116": ["Chargement de ", ["label"], "…"],
+  "6d9e35f578d63286": "Utilisateur",
+  "7fb67bd2033ffe8f": "Tâche planifiée",
+  "976cd3d3c8b09688": "Client externe",
+  "958e416e95908873": "Environnement lié",
+  "5f669cbff2d3e139": "Arguments masqués",
+  "f1298b41206c5b45": "Fil introuvable. Vérifiez l’identifiant et la machine.",
+  "46112fd002da2ab2": "Consommation du fil",
+  "e24c48264412f331": "Choisissez un fil pour voir les jetons et le coût estimé, sous-agents compris.",
+  "262c0d01ba0b1c2f": "Recherchez un titre ou collez l’ID du fil racine",
+  "4291fba09a93985e": "Titre ou ID du fil",
+  "6b80df774d02ec30": "Fils correspondants",
+  "4f46e7ff1e98cfd0": "Fils récents",
+  "0899e92869f142b6": "Total des jetons",
+  "0e01074cc43f8d7d": "Coût estimé",
   "48d5785b03c617fe": "Automatic continuity paused",
   "54cbeff4e6255218": "Automatic continuity resumed",
   "c8488994dac1fb05": "Could not update continuity settings",
-  "9d468da2100dd80c": "Stretch continued",
-  "40d6186a0020ebf0": "Stretch already continued",
-  "f5a7d0bf7f408f01": "Could not continue stretch",
-  "bfdc114913c0659a": "Approval executed",
-  "2c756137e7cf44b0": "Refused at execution by live policy",
-  "6cde92d37f44ede3": "Approval recorded",
-  "d4981e1d3f3d5a4c": "Approval denied",
-  "dad6b23882e461f1": "Could not submit approval decision",
-  "ba751615cdab88fc": "Enter a root thread ID",
-  "59ac1736d6a6c5de": "Could not load thread tree usage",
-  "d761cb9f1d490d7d": "Title and body are required",
-  "a2e8ccdf78ab637b": "Memory note saved",
-  "14b7df4c939f4784": "Could not save memory note",
-  "9c85db94e05f4084": "Memory retracted",
-  "f3a86dd019c7f796": "Could not retract memory",
-  "61adcc55a3fece0c": "Memory restored",
-  "791f871339baef06": "Could not restore memory",
+  "3f855ee6723e085b": "Reprise possible",
+  "9d468da2100dd80c": "Exécution reprise",
+  "40d6186a0020ebf0": "Exécution déjà reprise",
+  "f5a7d0bf7f408f01": "Impossible de reprendre l’exécution",
+  "bfdc114913c0659a": "Action approuvée et exécutée",
+  "2c756137e7cf44b0": "Exécution refusée par la règle en vigueur",
+  "3a1e89fac7e26493": "Historique des outils",
+  "a7e15aa1ba53c823": "Nom de l’outil",
+  "6cde92d37f44ede3": "Approbation enregistrée",
+  "d4981e1d3f3d5a4c": "Demande refusée",
+  "dad6b23882e461f1": "Impossible d’envoyer la décision",
+  "95e03139e813f6bc": "Vous pouvez refuser la demande, mais pas l’exécuter.",
+  "d761cb9f1d490d7d": "Le titre et le texte sont obligatoires",
+  "a2e8ccdf78ab637b": "Note enregistrée en mémoire",
+  "14b7df4c939f4784": "Impossible d’enregistrer la note",
+  "9c85db94e05f4084": "Note retirée",
+  "f3a86dd019c7f796": "Impossible de retirer la note",
+  "61adcc55a3fece0c": "Note restaurée",
+  "791f871339baef06": "Impossible de restaurer la note",
+  "d985565aaebede7b": "Tous les projets (global)",
+  "396716b9d4cc1d0f": "Enregistrer dans",
   "07dc86e4e3ce8130": "Thread continuity",
-  "fadf13deddf78b48": "Halts new pilot admissions immediately without changing existing worktrees or history.",
-  "37a1609bb4b7ed69": "Pending MCP Approvals",
-  "1c1d4ef38935f760": "Optional review note",
-  "df9786e099289143": "MCP Audit Trail",
-  "e4c4c2614c34f06d": "Filter by tool name (e.g. mn_worktree_delete)",
-  "7eaf9750e1e1aacb": "Filter audit by tool name",
-  "138788302b2dbbc7": "Filter by thread ID",
-  "09c487011519cd33": "Filter audit by thread ID",
-  "fef927c900e71440": "Thread Tree Usage Observatory",
-  "6ba1c8ecc10ba5c2": "Root thread ID",
-  "f8a2f6e0d706681d": "Agent Profiles",
-  "a1b878998787424e": "Provider Governance Capabilities",
-  "d58f9f82084038dd": "Add Owner Memory Note",
-  "8093e49109da3967": "Short title (e.g. Deploy target rules)",
-  "e9cf43def1fbb480": "Memory note title",
-  "77c50a1f69298ad2": "Write durable project context. Secrets and tokens are rejected automatically.",
-  "2cc852902fa3bbb6": "Memory note body",
-  "25d3ed7318620411": "Memory project scope",
-  "0aceaec518f56b60": "Provenance Memory Store",
-  "3c9debac2f565ea0": "Search memory notes",
-  "590e17e8f63fd8d6": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " attention items"
-  ],
-  "df4d75aad7ae671f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " pending approvals"
-  ],
-  "12469ec077d28877": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " agent profiles"
-  ],
-  "9f5e8c7638f22425": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " memory notes"
-  ],
-  "3a758dc339527dde": "Some control plane data could not be loaded",
-  "449481926f7a3c08": [
-    "Check your access scopes on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " or refresh to retry."
-  ],
-  "64ad7a4e26665b06": [
-    "Attention (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "db0ec2782779111b": [
-    "Approvals & Audit (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "b57276a23d68d598": [
-    "Observatory & Profiles (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
-  "11decf7f23a1a9cb": [
-    "Memory (",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ")"
-  ],
+  "5e275683ed1d0dc4": "Observation seule",
+  "0325345a208bc875": "Actif",
+  "d846be4162ffc6c2": "Bloque les nouvelles reprises automatiques sur cette machine. Les fils en cours continuent.",
+  "3d9938bbaff34281": "Cette machine surveille les fils. La pause prendra effet si la reprise automatique est activée.",
+  "de07e3151627b330": "Des fils requièrent votre attention",
+  "4f63b4353aab2c8a": "Aucune demande en attente",
+  "c1a4a27439ba57d8": "Ouvrez le tableau de continuité pour les examiner.",
+  "22c0d8c3d36f673b": "Les questions, les demandes d’autorisation et les exécutions en pause apparaissent ici.",
+  "58a56cb3f0905132": "Afficher plus",
+  "df1fb90eb9a77fbf": "Tâches planifiées",
+  "1c1d4ef38935f760": "Commentaire facultatif",
+  "7eaf9750e1e1aacb": "Filtrer le journal par outil",
+  "09c487011519cd33": "Filtrer le journal par ID de fil",
+  "1aa38b4d51f73676": "Journal d’audit",
+  "510c4e53878712c8": "Aucun appel ne correspond à ces filtres.",
+  "df78c676d8824f5b": "Aucun appel d’outil enregistré pour le moment.",
+  "e9cf43def1fbb480": "Titre de la note",
+  "77c50a1f69298ad2": "Notez le contexte durable du projet. Les secrets et jetons sont rejetés automatiquement.",
+  "2cc852902fa3bbb6": "Contenu de la note",
+  "25d3ed7318620411": "Projet des notes",
+  "8291edd601f8134e": "Projet indisponible",
+  "c9c2f5bd817ad329": "Notes en mémoire",
+  "fde198404424e79e": "Type de note",
+  "b8280dcc9dac7ca8": "Titre",
+  "3c9debac2f565ea0": "Rechercher des notes",
+  "518d4bff7819f03e": "Afficher les notes retirées",
+  "b812c47e5f0c89ca": "Aucune note trouvée",
+  "57fd6c6b8ceae8eb": "Enregistrez les décisions, les faits et les préférences pour les prochaines exécutions.",
+  "4e3fc0fd5484575f": "Ajouter une note",
+  "a1564880da862109": "Enregistrer dans",
   "78d83393d689e746": "Open board",
-  "0d887f8d1ea399b8": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " can resume"
-  ],
-  "93e2b58cdbe4cc7b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " need you"
-  ],
-  "60d0b30642b6a0bc": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " waiting"
-  ],
-  "75f16d657263dc00": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " running"
-  ],
-  "1b6aa78f72b9dab7": "Attention inbox is clear",
-  "895353dad79b082b": "Paused stretches, pending MCP approvals, and auto-disabled routines surface here.",
-  "44c232d1a9a3f7d3": [
-    "Thread: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "b2078675d7eb4749": "Continue stretch",
-  "21b1182895e9b1a9": "No pending approvals",
-  "449857f3a668ae5e": "High-impact MCP tool calls gated by policy will pause here for review before execution.",
+  "8ab5eb6aa1f4a1cf": "Fait",
+  "e6a26e148e451b3e": "Décision",
+  "4b809238e23ca1f6": "Préférence",
+  "c76878d80e0b0727": "Leçon",
+  "82e51b23022c7c0d": "Propriétaire",
+  "c2413979fd912514": "Vérifié par un test",
+  "c9cd9ffc94a4b93c": "Non fiable",
+  "b2078675d7eb4749": "Reprendre",
+  "cc56385c4822c684": "Expirée",
   "5827fc8628c435a6": [
-    "Expires ",
+    "Expire le ",
     {
       "i": 1,
       "v": "v"
     }
   ],
-  "3b5c5ae41777fc89": "Why requested",
-  "1c5e7932dcf14fbe": "Risk / Counter-argument",
-  "4ed4f1c8e34802f3": "Redacted arguments preview",
-  "4a5ffe16106c8e40": "Approve & Execute",
+  "3b5c5ae41777fc89": "Motif",
+  "9bc51ce3a6a91f42": "Risque",
+  "a4041294c608e5de": "Examiner la demande",
+  "4a5ffe16106c8e40": "Approuver et exécuter",
   "09e409a914e00842": "Filtrer",
-  "93166628da740141": "No matching audit entries",
-  "db59c113f0d37b1c": "Governed MCP tool invocations are recorded here before execution.",
-  "8f6230667e3ad810": "Inspect tree",
+  "4f113bb0bc732b3d": "Effacer",
+  "982f5f4f2b183068": "Filtres actifs",
+  "3e9ac26310c6dfdc": "Règle",
+  "8513ed4c91b1f0ba": "Affichage de 50 résultats maximum.",
+  "e5d11939e8e67ec9": "À vérifier",
+  "d7fd5405856262ab": "Boîte de réception",
+  "8fcf5af51bd8eade": "Autorisations d’outils",
+  "7f421d9c537271f8": [
+    "Limite de ",
+    ["limit"],
+    " éléments par liste. Il peut y en avoir d’autres."
+  ],
+  "aa4c4a02bda432b0": "Problèmes récents",
+  "05131f793a2bbaf4": "Vous ne pouvez pas consulter la consommation.",
+  "3741836e4eed5d42": "Recherche incomplète. Vous pouvez saisir l’ID du fil.",
+  "82d19e72f239570e": "Aucun fil correspondant",
+  "7de6cc7b1fe0d9e6": "Fils",
+  "78fd6b4fbfd33603": "Sous-agents",
   "b451c905bf8d6b42": "Les données d’utilisation de certains tours sont absentes ou incomplètes.",
-  "7cd4b099507f217d": "Entrée hors cache",
-  "7ea263c6ab5847e8": "Entrée en cache",
-  "2508291fa7a57e1f": "Output / Reasoning",
-  "735b90450b209541": "Estimated USD",
-  "a580c0edb4e6f60b": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " threads (",
-    {
-      "i": 2,
-      "v": "v"
-    },
-    " subagents)"
-  ],
+  "7d43b169865117a9": "Aucun profil d’agent",
   "e69e34d4f44d4136": "Intégrées",
-  "94106a5e154e5168": [
-    "Sandbox: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "a20dcaf6c76305a7": [
-    "Network: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "30098cf83ea3bfca": [
-    "Subagent bounds: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
-  "6bb82148b1197bac": "Fact",
-  "c5d1771a84191f08": "Decision",
-  "68196abfc18026cb": "Preference",
-  "cb74ae783fe753d1": "Lesson",
-  "b674186b6c83c493": "All projects (global)",
-  "36c6e69999cac2ae": "Save owner note",
+  "74e10e966c378336": "Bac à sable",
+  "484c4258081a66fc": "Groupes d’outils",
+  "298ff7a5cf4e2568": "Indisponible",
+  "36c6e69999cac2ae": "Enregistrer la note du propriétaire",
   "d05f56d2129e990b": "Rechercher",
-  "cbd22b01b0edb0ea": "Show retracted",
-  "14dc9a3b2127a4fd": "No memory entries found",
-  "581bb45e9459f3db": "Add an owner note above or toggle retracted entries to inspect history.",
-  "f42b4be78f7bc99c": "Retracted",
-  "bf64be111f929813": "Retract",
+  "cbd22b01b0edb0ea": "Afficher les notes retirées",
+  "2f8fef2eb0af5981": "Inclut les notes globales.",
+  "1e622c67e33d9d66": "Projet indisponible",
+  "f42b4be78f7bc99c": "Retirée",
+  "bf64be111f929813": "Retirer",
   "7925ae502ce5cf55": "valeur",
   "ed9c8f4da4edf8e3": "Valeur du choix",
   "05464c1206795a4e": "Libellé du choix",
@@ -19963,6 +19874,13 @@
   "8b83001866770bbc": [["name"], " (removed)"],
   "d756b352c0ab8b98": "Incompatible",
   "cefb1c0307768675": "Non pris en charge",
+  "6baed3f72fae8556": "Profils des agents",
+  "a8af0ec09fd6c01c": "Capacités des fournisseurs",
+  "5737875718619901": "Bac à sable",
+  "b104fc8450dff9f5": "Isolation réseau",
+  "a019422c81b14bde": "Limites des sous-agents",
+  "6842ee6a5b76ebac": "Chercher par ID",
+  "0fdc2e47bbace99d": "Voir la consommation",
   "bd07ccc79ad985fc": "Prise en charge limitée",
   "99bf362c59c64097": [["status"], ", voir les détails"],
   "2e8d6bb7d3ab294e": ["Sélectionner ", ["provider"]],
@@ -24058,7 +23976,7 @@
   "057b5e3a90013be0": "Diffs et pull requests",
   "6cc80e231e32f6d3": "Raccourcis clavier",
   "c304410ff9abd392": "Inference",
-  "af36b7fe2e8d5d9b": "Control plane",
+  "af36b7fe2e8d5d9b": "Pilotage",
   "c1d65ff684515b18": "Tâches planifiées",
   "6d094f19f872ffda": "Outils",
   "d539069ef50b4453": "Gestion de versions et tickets",
@@ -24229,7 +24147,7 @@
   "dd06fe97a78e17c3": "mlx lora dora fine-tuning training local model adapter fuse gguf apple silicon gpu loss chart eval",
   "796e7139ee9208f9": "Training datasets",
   "11d4af03a9cc2a44": "sft dpo curated threads dataset builder secret redaction audit jsonl training storage directory",
-  "438b6c707559b0f7": "control plane attention inbox stretch budget mcp approvals audit agent profiles explorer reviewer sandbox observatory memory provenance undo",
+  "15aad3e0d6cc8ba8": "panneau de contrôle attention boîte de réception budget stretch mcp approbations",
   "dc6216835af673b6": "system prompt instructions orchestration subagents delegate_task preview device_open mcp tool descriptions compiled preview overrides",
   "455c3cbda2f8e95d": "agent rules curated default prompt instructions upstream strict mode reset overrides",
   "c7d523a8080278d1": "Fournisseurs d’utilisation",
@@ -25209,6 +25127,10 @@
   "49d64133cd934a93": "Coût par jour",
   "1970dd579f8318a4": "Tokens traités",
   "30337227be32fc13": "Entrée en cache",
+  "d3258321044cc575": "Création du cache",
+  "943f9282ef644966": "Sortie / Raisonnement",
+  "8b1043da9b164f49": "Pris en charge",
+  "19f5400af7eb10ec": "Partiel",
   "75c9bfc379dc7215": "Entrée hors cache",
   "4d2f2a8680252882": "Sortie",
   "3871b65032981a52": "Économies de cache",
