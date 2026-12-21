@@ -473,7 +473,14 @@ export function createTerminalSession(
       const phase = terminalWritePhase(index, chunks.length);
       const result = await runAtomCommand(registry, atoms.write, {
         environmentId,
-        input: { threadId, terminalId, data: chunk, ...(phase ? { plainWrite: phase } : {}) },
+        input: {
+          threadId,
+          terminalId,
+          data: chunk,
+          ...(phase ? { plainWrite: phase } : {}),
+          // The script waits for the shell's prompt; a startup program would take it otherwise.
+          ...(index === 0 ? { afterShellStartup: true } : {}),
+        },
       });
       if (result._tag === "Success") continue;
       // A split write the server may have started must be closed, or later input waits behind it.

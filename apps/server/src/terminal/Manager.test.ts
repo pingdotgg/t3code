@@ -247,6 +247,7 @@ interface CreateManagerOptions {
   > | null;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  shellReadsInput?: (process: PtyAdapter.PtyProcess, quiet: boolean) => Effect.Effect<boolean>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -302,6 +303,9 @@ const createManager = (
         // Fixture pids are not real processes; default to a shell idle at its prompt.
         foregroundProcessGroup: options.foregroundProcessGroup ?? ((pid) => Effect.succeed(pid)),
         ...(options.canonicalInput !== undefined ? { canonicalInput: options.canonicalInput } : {}),
+        ...(options.shellReadsInput !== undefined
+          ? { shellReadsInput: options.shellReadsInput }
+          : {}),
         ...(options.subprocessPollIntervalMs !== undefined
           ? { subprocessPollIntervalMs: options.subprocessPollIntervalMs }
           : {}),
@@ -1010,6 +1014,90 @@ it.layer(
       expect(process.writes).toEqual(["first", "last", "guarded"]);
     }).pipe(Effect.provide(TestClock.layer())),
   );
+
+  it.effect.each(["line editor", "quiet", "slow startup", "interrupt", "close"] as const)(
+    "holds a script until the shell reads commands, while keys still reach a startup prompt (%s)",
+    (outcome) =>
+      Effect.gen(function* () {
+        // Whether the shell, and not a program its startup files run, would read input now.
+        let shellReads = false;
+        const { manager, ptyAdapter } = yield* createManager(5, {
+          shellReadsInput: () => Effect.sync(() => shellReads),
+        });
+        yield* manager.open(openInput());
+        const target = { threadId: "thread-1", terminalId: DEFAULT_TERMINAL_ID };
+        const shell = ptyAdapter.processes[0]!;
+        shell.onKill = () => shell.emitExit({ exitCode: 0, signal: 0 });
+        const script = yield* manager
+          .write({ ...target, data: "dev\r", afterShellStartup: true })
+          .pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* manager.write({ ...target, data: "y\r" });
+        expect(shell.writes).toEqual(["y\r"]);
+        if (outcome === "interrupt" || outcome === "close") {
+          yield* outcome === "close"
+            ? manager.close(target)
+            : manager.write({ ...target, data: "\x03" });
+          const error = yield* Fiber.join(script).pipe(Effect.flip);
+          expect(error._tag).toBe(
+            outcome === "close" ? "TerminalNotRunningError" : "TerminalWriteError",
+          );
+          expect(shell.writes).toEqual(outcome === "close" ? ["y\r"] : ["y\r", "\x03"]);
+          return;
+        }
+        // A waiting script keeps an otherwise idle terminal open.
+        yield* manager.closeIdle(target);
+        if (outcome === "line editor") {
+          // The startup program's own prompt turns bracketed paste on; the shell's does later.
+          shell.emitData("Install? \x1b[?20");
+          shell.emitData("04h");
+          yield* TestClock.adjust("10 seconds");
+          expect(shell.writes).toEqual(["y\r"]);
+          shellReads = true;
+          shell.emitData("\x1b[?2004l$ \x1b[?2004h");
+        } else {
+          // Longer than any deadline: the terminal's own buffer kept the script before.
+          if (outcome === "slow startup") yield* TestClock.adjust("5 minutes");
+          expect(shell.writes).toEqual(["y\r"]);
+          shellReads = true;
+          shell.emitData("$ ");
+          yield* TestClock.adjust("2 seconds");
+          expect(shell.writes).toEqual(["y\r"]);
+          yield* TestClock.adjust("2 seconds");
+        }
+        yield* Fiber.join(script);
+        expect(shell.writes).toEqual(["y\r", "dev\r"]);
+      }).pipe(Effect.provide([TestClock.layer(), layerWithHostPlatform("linux")])),
+  );
+
+  it("finds the programs that would read a new shell's input in place of the shell", () => {
+    const readers = (rows: ReadonlyArray<string>) =>
+      TerminalManager.terminalInputReaders(rows.join("\n"), 100);
+    // Job control: the prompt's process leads the foreground group.
+    expect(
+      readers([" 100 100 200 -bash", " 200 200 200 bash -c read -e -p Install? x", " 7 7 7 vim"]),
+    ).toEqual({
+      lineEditor: true,
+      sharesShellGroup: false,
+      readers: [{ pid: 200, shellCommand: true }],
+    });
+    // No job control in bash startup files: the child shares the shell's group.
+    expect(
+      readers([" 100 100 100 /bin/bash", " 200 100 100 bash -c read x", " 201 100 100 sleep 9"]),
+    ).toEqual({
+      lineEditor: true,
+      sharesShellGroup: true,
+      readers: [
+        { pid: 200, shellCommand: true },
+        { pid: 201, shellCommand: false },
+      ],
+    });
+    // A background job has its own group, and the shell holds the terminal.
+    expect(readers([" 100 100 100 dash", " 200 200 100 sleep 300"])).toEqual({
+      lineEditor: false,
+      sharesShellGroup: true,
+      readers: [],
+    });
+  });
 
   it.effect.each(["raw", "close", "deadline"] as const)(
     "holds a new shell's overlong command until its terminal leaves canonical mode (%s)",

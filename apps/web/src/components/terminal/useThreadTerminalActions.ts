@@ -138,7 +138,7 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     });
   };
 
-  /** Splits input longer than one `terminal.write`, queued behind input typed into the drawer. */
+  /** Runs a script: splits input longer than one `terminal.write`, queued behind typed input. */
   const writeToTerminal = async (terminalId: string, data: string, onBlocked: () => void) => {
     if (!threadRef || !canWrite()) return null;
     const { environmentId, threadId } = threadRef;
@@ -146,12 +146,19 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     await terminalInputWriter(JSON.stringify([environmentId, threadId, terminalId]))(
       data,
       async (chunk, framing) => {
+        const phase = framing?.plainWrite ?? framing?.bracketedPaste;
         const result = await writeTerminal({
           environmentId,
-          input: { threadId, terminalId, data: chunk, ...framing },
+          input: {
+            threadId,
+            terminalId,
+            data: chunk,
+            ...framing,
+            // The script waits for the shell's prompt; a startup program would take it otherwise.
+            ...(phase === undefined || phase === "start" ? { afterShellStartup: true } : {}),
+          },
         });
         if (framing?.plainWrite === "abort" && isLegacyPlainWriteAbort(result)) return true;
-        const phase = framing?.plainWrite ?? framing?.bracketedPaste;
         if (phase === undefined || phase === "end" || result._tag === "Failure") {
           results.push(result);
         }

@@ -1091,6 +1091,90 @@ function deriveSubprocessInspectResult(
   };
 }
 
+// Line editors (zsh, fish, nu, bash 5.1+) turn bracketed paste on while they read a command.
+const BRACKETED_PASTE_ON = "\x1b[?2004h";
+const BRACKETED_PASTE_OFF = "\x1b[?2004l";
+
+/** One shell process until it first reads commands. */
+interface ShellStartup {
+  lineEditor: boolean;
+  /** The end of the last output, where a bracketed paste toggle may be split. */
+  carry: string;
+  /** Output and typed input so far, and a signal done by the next of either or by exit. */
+  activity: number;
+  changed: Deferred.Deferred<void>;
+  /** Shared by the scripts waiting; `cancelled` when Ctrl+C or Ctrl+D dropped them. */
+  ready: Deferred.Deferred<"ready" | "cancelled" | "exited"> | null;
+  watch: Fiber.Fiber<unknown> | null;
+  waiting: number;
+}
+
+/**
+ * The foreground programs that would read input in place of the shell, from
+ * `ps -ax -o pid=,pgid=,tpgid=,args=`. Bash startup files run without job control, so their
+ * programs share the shell's group; only those with the terminal on stdin read it.
+ */
+export function terminalInputReaders(
+  processTable: string,
+  terminalPid: number,
+):
+  | {
+      /** The shell edits its own command line, so it reads raw while it waits for a command. */
+      readonly lineEditor: boolean;
+      readonly sharesShellGroup: boolean;
+      readonly readers: ReadonlyArray<TerminalReader>;
+    }
+  | undefined {
+  const rows = processTable.split("\n").flatMap((line) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(-?\d+)\s+(.*)$/.exec(line);
+    return match
+      ? [
+          {
+            pid: Number(match[1]),
+            group: Number(match[2]),
+            foreground: Number(match[3]),
+            args: match[4]!,
+          },
+        ]
+      : [];
+  });
+  const shell = rows.find((row) => row.pid === terminalPid);
+  if (!shell) return undefined;
+  const sharesShellGroup = shell.foreground === shell.group;
+  const members = rows.filter((row) => row.group === shell.foreground && row.pid !== terminalPid);
+  // Only a job's leader holds the terminal for it; the rest are its helpers.
+  const leader = members.find((row) => row.pid === shell.foreground);
+  return {
+    lineEditor:
+      /^-?(bash|zsh|fish|nu)$/.test(commandBasename(shell.args)) &&
+      !/\s--noediting\b/.test(shell.args),
+    sharesShellGroup,
+    readers: (sharesShellGroup || !leader ? members : [leader]).map(({ pid, args }) => ({
+      pid,
+      shellCommand: runsShellCommand(args),
+    })),
+  };
+}
+
+interface TerminalReader {
+  readonly pid: number;
+  /** A shell running a command or a script, which is a program and not a prompt. */
+  readonly shellCommand: boolean;
+}
+
+function commandBasename(args: string): string {
+  const command = args.trim().split(/\s+/, 1)[0] ?? "";
+  return command.split("/").at(-1) ?? command;
+}
+
+function runsShellCommand(args: string): boolean {
+  const rest = args.trim().split(/\s+/).slice(1);
+  return (
+    INTERACTIVE_SHELL_NAMES.has(commandBasename(args).replace(/^-/, "")) &&
+    rest.some((arg) => !arg.startsWith("-") || /^-\w*c|^--commands?$/.test(arg))
+  );
+}
+
 // Field 8 of /proc/<pid>/stat is the tty's foreground process group; comm (field 2) may hold spaces or parens.
 function parseProcStatForegroundProcessGroup(stat: string): number | null {
   const tpgid = Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[5]);
@@ -2155,6 +2239,8 @@ interface TerminalManagerOptions {
   >;
   foregroundProcessGroup?: (terminalPid: number) => Effect.Effect<number | null>;
   canonicalInput?: (process: PtyAdapter.PtyProcess) => Effect.Effect<boolean | undefined>;
+  /** Whether the shell itself would read input written now; `quiet` once the terminal has been silent. */
+  shellReadsInput?: (process: PtyAdapter.PtyProcess, quiet: boolean) => Effect.Effect<boolean>;
   subprocessPollIntervalMs?: number;
   processKillGraceMs?: number;
   maxRetainedInactiveSessions?: number;
@@ -2441,6 +2527,73 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               }),
               Effect.orElseSucceed(() => undefined),
             ));
+  // The path each process has on stdin; one that cannot be told is left out.
+  const processStdins = (processIds: ReadonlyArray<number>) =>
+    platform === "linux"
+      ? Effect.forEach(processIds, (pid) =>
+          fileSystem.readLink(`/proc/${pid}/fd/0`).pipe(
+            Effect.map((stdin) => [pid, stdin] as const),
+            // A process that exited reads nothing; one that cannot be inspected (sudo) may.
+            Effect.catch((error) =>
+              Effect.succeed(error.reason._tag === "NotFound" ? ([pid, ""] as const) : null),
+            ),
+          ),
+        ).pipe(Effect.map((entries) => new Map(entries.filter((entry) => entry !== null))))
+      : processRunner
+          .run({
+            command: "lsof",
+            args: ["-a", "-d", "0", "-Fn", "-p", processIds.join(",")],
+            timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+            timeoutBehavior: "timedOutResult",
+          })
+          .pipe(
+            Effect.map((result) => {
+              const stdins = new Map<number, string>();
+              let pid = 0;
+              for (const line of result.timedOut ? [] : result.stdout.split("\n")) {
+                if (line.startsWith("p")) pid = Number(line.slice(1));
+                else if (line.startsWith("n")) stdins.set(pid, line.slice(1));
+              }
+              return stdins;
+            }),
+            Effect.orElseSucceed(() => new Map<number, string>()),
+          );
+  // A failed query counts as the shell reading, which writes when main always did.
+  const shellReadsInput =
+    options.shellReadsInput ??
+    ((process: PtyAdapter.PtyProcess, quiet: boolean) =>
+      Effect.gen(function* () {
+        const table = yield* processRunner.run({
+          command: posixPsCommand ?? "ps",
+          args: ["-ax", "-o", "pid=,pgid=,tpgid=,args="],
+          timeout: CLOSE_IDLE_QUERY_TIMEOUT.posix,
+          maxOutputBytes: 4_194_304,
+          outputMode: "truncate",
+          timeoutBehavior: "timedOutResult",
+        });
+        if (table.code !== 0 || table.timedOut || table.stdoutTruncated) return true;
+        const found = terminalInputReaders(table.stdout, process.pid);
+        if (found === undefined) return true;
+        let readers = found.readers;
+        if (found.sharesShellGroup && readers.length > 0) {
+          const stdins = yield* processStdins([process.pid, ...readers.map(({ pid }) => pid)]);
+          const terminal = stdins.get(process.pid);
+          readers = readers.filter(({ pid }) => {
+            const stdin = stdins.get(pid);
+            return stdin === undefined || terminal === undefined || stdin === terminal;
+          });
+        }
+        // A line editor that is not reading raw is still in its startup files, where a builtin
+        // such as bash's `read` would take the script as its answer.
+        if (readers.length === 0) {
+          return !quiet || !found.lineEditor || (yield* canonicalInput(process)) !== true;
+        }
+        // Something the startup files left in front for good, such as tmux, ssh or a nested
+        // shell, takes the terminal raw and passes input on. A program reading whole lines is
+        // asking a question, and so is a shell that runs a command.
+        if (!quiet || readers.some((reader) => reader.shellCommand)) return false;
+        return (yield* canonicalInput(process)) !== true;
+      }).pipe(Effect.orElseSucceed(() => true)));
   const customSubprocessInspector = options.subprocessInspector;
   const acquireSubprocessInspector = (
     fallbackTimeout: Duration.Input,
@@ -2658,6 +2811,76 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       Effect.forkIn(workerScope),
     );
     return raw;
+  });
+
+  // `true` once the shell has read commands, which is when a script may be typed into it.
+  const shellStartups = new WeakMap<PtyAdapter.PtyProcess, ShellStartup | true>();
+  // A shell that announces no line editor counts as reading after this long without activity.
+  const shellQuietWait = "3 seconds";
+  const scriptAwaitsShell = (process: PtyAdapter.PtyProcess | null) => {
+    const startup = process === null ? undefined : shellStartups.get(process);
+    return startup !== undefined && startup !== true && startup.waiting > 0;
+  };
+
+  const trackShellStartup = (process: PtyAdapter.PtyProcess, data: string) => {
+    const startup = shellStartups.get(process);
+    if (startup === undefined || startup === true) return;
+    const text = startup.carry + data;
+    startup.carry = text.slice(-(BRACKETED_PASTE_ON.length - 1));
+    const on = text.lastIndexOf(BRACKETED_PASTE_ON);
+    const off = text.lastIndexOf(BRACKETED_PASTE_OFF);
+    if (on !== off) startup.lineEditor = on > off;
+    startup.activity += 1;
+    Deferred.doneUnsafe(startup.changed, Effect.void);
+  };
+
+  // A startup program (fastfetch, an rc-file prompt) can flush or answer itself with input sent
+  // before the shell reads commands. There is no deadline: a slow startup file keeps the script
+  // waiting, as the terminal's own input buffer did before.
+  const watchShellStartup = Effect.fnUntraced(function* (
+    session: TerminalSessionState,
+    process: PtyAdapter.PtyProcess,
+    startup: ShellStartup,
+  ) {
+    const ready = Deferred.makeUnsafe<"ready" | "cancelled" | "exited">();
+    startup.ready = ready;
+    let exited = false;
+    const live = () => !exited && session.process === process && session.status === "running";
+    const stopExit = process.onExit(() => {
+      exited = true;
+      Deferred.doneUnsafe(startup.changed, Effect.void);
+    });
+    startup.watch = yield* Effect.gen(function* () {
+      while (live()) {
+        const changed = Deferred.makeUnsafe<void>();
+        startup.changed = changed;
+        const mark = startup.activity;
+        // The toggle can be a startup program's own, so it only says when to look.
+        if (startup.lineEditor) {
+          if ((yield* shellReadsInput(process, false)) && startup.lineEditor) return;
+          yield* Effect.sleep(rawInputProbeSpacing);
+        }
+        const woken = yield* Deferred.await(changed).pipe(Effect.timeoutOption(shellQuietWait));
+        if (Option.isSome(woken) || startup.activity !== mark) continue;
+        if ((yield* shellReadsInput(process, true)) && startup.activity === mark) return;
+      }
+    }).pipe(
+      Effect.onExit((exit) =>
+        Effect.sync(() => {
+          stopExit();
+          if (startup.ready === ready) {
+            startup.ready = null;
+            startup.watch = null;
+          }
+          const result = !live() ? "exited" : Exit.isSuccess(exit) ? "ready" : "cancelled";
+          if (result === "ready") shellStartups.set(process, true);
+          Deferred.doneUnsafe(ready, Effect.succeed(result));
+        }),
+      ),
+      // An interrupt before the first step would skip the exit handler above.
+      Effect.forkIn(workerScope, { startImmediately: true }),
+    );
+    return ready;
   });
 
   const publishEvent =
@@ -3716,7 +3939,19 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
               session.status = "running";
               liveHistories.set(session.history, Deferred.makeUnsafe<void>());
               // onExit may replay an exit immediately; accept it before subscribing.
+              if (platform !== "win32") {
+                shellStartups.set(spawnResult.process, {
+                  lineEditor: false,
+                  carry: "",
+                  activity: 0,
+                  changed: Deferred.makeUnsafe<void>(),
+                  ready: null,
+                  watch: null,
+                  waiting: 0,
+                });
+              }
               session.unsubscribeData = spawnResult.process.onData((data) => {
+                trackShellStartup(spawnResult.process, data);
                 if (!enqueueProcessEvent(session, processPid, { type: "output", data })) {
                   return;
                 }
@@ -4806,6 +5041,38 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
       return releasePaste(process);
     }
 
+    const startup = shellStartups.get(process);
+    if (startup !== undefined && startup !== true) {
+      if (input.afterShellStartup) {
+        startup.waiting += 1;
+        const ready = yield* Deferred.await(
+          startup.ready ?? (yield* watchShellStartup(session, process, startup)),
+        ).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              startup.waiting -= 1;
+              // Nothing is left to write once every sender has gone, so stop asking.
+              return startup.waiting === 0 && startup.watch
+                ? Fiber.interrupt(startup.watch)
+                : Effect.void;
+            }),
+          ),
+        );
+        if (ready === "exited" || session.process !== process || session.status !== "running") {
+          return yield* new TerminalNotRunningError({ threadId: input.threadId, terminalId });
+        }
+        if (ready === "cancelled") {
+          return yield* writeError("Input cancelled before the shell was ready");
+        }
+      } else if (!input.reply) {
+        // An answer to a startup prompt restarts the quiet wait.
+        startup.activity += 1;
+        Deferred.doneUnsafe(startup.changed, Effect.void);
+        // Ctrl+C or Ctrl+D drops the scripts still waiting and reaches the terminal at once.
+        if (startup.watch && /[\x03\x04]/.test(input.data)) yield* Fiber.interrupt(startup.watch);
+      }
+    }
+
     // A command can reach a new shell before its line editor reads raw. Only a line the kernel
     // would cut waits for that, so a startup prompt can still be answered.
     let heldLine:
@@ -5105,6 +5372,7 @@ export const makeWithOptions = Effect.fn("TerminalManager.makeWithOptions")(func
             inspector(session.pid, session.shell).pipe(
               Effect.flatMap((result) =>
                 result.hasRunningSubprocess ||
+                scriptAwaitsShell(session.process) ||
                 terminalActivityMark(session) !== marks.get(session.terminalId)
                   ? Effect.void
                   : closeSession(input.threadId, session.terminalId, false),

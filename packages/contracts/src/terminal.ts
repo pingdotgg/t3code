@@ -293,6 +293,9 @@ export const TERMINAL_BRACKETED_PASTE_END = "\x1b[201~";
 export const TerminalWriteInput = Schema.Struct({
   ...TerminalSessionInput.fields,
   data: Schema.String.check(Schema.isMaxLength(TERMINAL_WRITE_MAX_LENGTH)),
+  // A script waits until the shell reads commands; keystrokes go straight through so they can
+  // answer a startup prompt. Older servers ignore it and write at once.
+  afterShellStartup: Schema.optionalKey(Schema.Boolean),
   // Older servers ignore the phase and still receive the bracket markers in data.
   bracketedPaste: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
   plainWrite: Schema.optionalKey(Schema.Literals(["start", "continue", "end", "abort"])),
