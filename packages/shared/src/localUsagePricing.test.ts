@@ -155,3 +155,55 @@ it("keeps a priced entry's bare name when aliases of it point at other prices", 
   expect(priceOf(rates, "kimi-latest")).toBe(200);
   expect(priceOf(rates, "azure_ai/kimi-latest")).toBe(300);
 });
+
+it("prices a bare name at the maker's alias_of rate over a reseller's price", () => {
+  const resellers = { "fireworks_ai/routers/kimi-latest": perToken(2) };
+  const makers = {
+    "moonshot/kimi-latest": { alias_of: "moonshot/kimi-k3" },
+    "moonshot/kimi-k3": perToken(3),
+    short: { alias_of: "kimi-latest" },
+    "moonshot/direct-model": perToken(5),
+    "zai/direct-model": { alias_of: "moonshot/kimi-k3" },
+  };
+  for (const document of [
+    { ...resellers, ...makers },
+    { ...makers, ...resellers },
+  ]) {
+    const rates = parseRateTable(document);
+    expect(priceOf(rates, "kimi-latest")).toBe(300);
+    expect(priceOf(rates, "short")).toBe(300);
+    expect(priceOf(rates, "direct-model")).toBe(500);
+  }
+});
+
+it("keeps a reseller's price where the makers' aliases disagree", () => {
+  const rates = parseRateTable({
+    "fireworks_ai/kimi-latest": perToken(5),
+    "fireworks_ai/kimi-k3": perToken(2),
+    "moonshot/kimi-v3": perToken(3),
+    "moonshot/kimi-k3": { alias_of: "moonshot/kimi-v3" },
+    "moonshot/kimi-latest": { alias_of: "kimi-k3" },
+    "zai/kimi-latest": { alias_of: "fireworks_ai/kimi-k3" },
+    short: { alias_of: "kimi-latest" },
+  });
+  expect(priceOf(rates, "kimi-k3")).toBe(300);
+  expect(priceOf(rates, "kimi-latest")).toBe(500);
+  expect(priceOf(rates, "short")).toBe(500);
+});
+
+it("keeps resellers' prices where the makers' aliases depend on each other", () => {
+  const circular = {
+    "fireworks_ai/kimi-latest": perToken(5),
+    "fireworks_ai/kimi-k3": perToken(2),
+    "moonshot/kimi-k3": { alias_of: "kimi-latest" },
+    "moonshot/kimi-latest": { alias_of: "kimi-k3" },
+    "zai/kimi-latest": { alias_of: "fireworks_ai/kimi-k3" },
+    short: { alias_of: "kimi-latest" },
+  };
+  for (const document of [circular, { ...circular, "reseller/unrelated": perToken(7) }]) {
+    const rates = parseRateTable(document);
+    expect(priceOf(rates, "kimi-latest")).toBe(500);
+    expect(priceOf(rates, "kimi-k3")).toBe(200);
+    expect(priceOf(rates, "short")).toBe(500);
+  }
+});
