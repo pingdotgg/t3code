@@ -19,7 +19,7 @@ import {
   RELAY_LINK_PROOF_TYP,
   verifyRelayJwt,
 } from "@t3tools/shared/relayJwt";
-import { and, eq, gt, inArray, lt, lte, notInArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, lte, notInArray, or, sql } from "drizzle-orm";
 import * as Arr from "effect/Array";
 import * as Context from "effect/Context";
 import * as Signature from "effect/crypto/Signature";
@@ -211,14 +211,26 @@ export const layerStore = Layer.effect(
         return yield* db.$client
           .withTransaction(
             Effect.gen(function* () {
-              // Recipient then key, always in this order: the pending quota and one key's retries
-              // both serialize without deadlocks.
+              // Serialize the recipient's quota and the key's retries, in that order.
               yield* db.execute(
                 sql`select pg_advisory_xact_lock(1, hashtext(${row.addressDigest}))`,
               );
               yield* db.execute(
                 sql`select pg_advisory_xact_lock(2, hashtext(${`${row.environmentId}:${row.hostKeyThumbprint}`}))`,
               );
+              const pendingForAddress = and(
+                eq(t.addressDigest, row.addressDigest),
+                eq(t.status, "pending"),
+                gt(t.expiresAt, now),
+              );
+              // Two keys can swap recipients. Lock both sets in the same order before changing
+              // either one, including expired rows still covered by the active-key index.
+              yield* db
+                .select({ requestId: t.requestId })
+                .from(t)
+                .where(or(forKey, pendingForAddress))
+                .orderBy(t.requestId)
+                .for("update");
               // Frees the active-key unique index from rows that expired before the cron ran.
               yield* db
                 .update(t)
@@ -259,15 +271,8 @@ export const layerStore = Layer.effect(
               const pending = yield* db
                 .select({ requestId: t.requestId, networkDigest: t.networkDigest })
                 .from(t)
-                .where(
-                  and(
-                    eq(t.addressDigest, row.addressDigest),
-                    eq(t.status, "pending"),
-                    gt(t.expiresAt, now),
-                  ),
-                )
-                .orderBy(t.createdAt, t.requestId)
-                .for("update");
+                .where(pendingForAddress)
+                .orderBy(t.createdAt, t.requestId);
               if (pending.length >= MAX_PENDING_PER_ADDRESS) {
                 // Pre-migration requests share one group. Each group is oldest first.
                 const groups = Arr.groupBy(pending, (request) => request.networkDigest ?? "legacy");
