@@ -1,7 +1,10 @@
 import * as NodeEvents from "node:events";
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- FileSystem.symlink cannot request a directory junction on Windows.
+import * as NodeFSP from "node:fs/promises";
 
 import { it as effectIt } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodePath from "@effect/platform-node/NodePath";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type {
   DesktopPreviewFindResultEvent,
@@ -11,6 +14,7 @@ import type {
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { parseKeybindingShortcut } from "@t3tools/shared/keybindings";
+import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as Cause from "effect/Cause";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Deferred from "effect/Deferred";
@@ -220,7 +224,7 @@ const managerLayer = (
         ? layerFileSystem
         : Layer.succeed(FileSystem.FileSystem, artifacts.fileSystem),
     ),
-    Layer.provideMerge(Path.layer),
+    Layer.provideMerge(artifacts === undefined ? Path.layer : NodePath.layer),
     Layer.provideMerge(NodeCrypto.layer),
     Layer.provideMerge(Layer.succeed(HostProcess.Platform, platform)),
   );
@@ -2525,24 +2529,31 @@ describe("PreviewManager", () => {
       ),
     );
 
-    effectIt.effect("refuses a saved capture replaced by a symlink or another file", () =>
+    effectIt.effect.skipIf(!symlinksSupported)(
+      "refuses a symlink to the saved capture itself",
+      () =>
+        withArtifactManager((manager, dir, fs) =>
+          Effect.gen(function* () {
+            // The link points at the saved file itself, so only refusing the link can reject it.
+            const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
+            yield* fs.rename(linked.path, `${dir}/saved-capture`);
+            yield* fs.symlink(`${dir}/saved-capture`, linked.path);
+            expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
+              _tag: "PreviewArtifactUnavailableError",
+            });
+          }),
+        ),
+    );
+
+    effectIt.effect("refuses a different file of the same size at the saved path", () =>
       withArtifactManager((manager, dir, fs) =>
         Effect.gen(function* () {
+          const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
           const outside = `${dir}/outside`;
           yield* fs.makeDirectory(outside);
-          // The link points at the saved file itself, so only refusing the link can reject it.
-          const linked = yield* manager.saveRecording("tab_a", "video/webm", new Uint8Array([1]));
-          yield* fs.rename(linked.path, `${dir}/saved-capture`);
-          yield* fs.symlink(`${dir}/saved-capture`, linked.path);
-          expect(yield* failureOf(manager.readArtifact(linked.id, 1024))).toMatchObject({
-            _tag: "PreviewArtifactUnavailableError",
-          });
-
-          const moved = yield* manager.saveRecording("tab_b", "video/webm", new Uint8Array([2]));
-          const name = moved.path.slice(moved.path.lastIndexOf("/") + 1);
-          yield* fs.writeFileString(`${outside}/${name}`, "secret");
           yield* fs.rename(`${dir}/artifacts`, `${dir}/artifacts-old`);
-          yield* fs.symlink(outside, `${dir}/artifacts`);
+          yield* Effect.promise(() => NodeFSP.symlink(outside, `${dir}/artifacts`, "junction"));
+          yield* fs.writeFile(moved.path, new Uint8Array([3]));
           expect(yield* failureOf(manager.readArtifact(moved.id, 1024))).toMatchObject({
             _tag: "PreviewArtifactUnavailableError",
           });
