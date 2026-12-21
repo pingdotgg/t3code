@@ -322,6 +322,7 @@ function scanFences(
   let segStart = openFence === null ? rangeStart : rangeEnd;
   let nextCommentOpen = -2;
   let nextCommentClose = -2;
+  let nextBacktick = -2;
   for (let lineStart = rangeStart; lineStart < rangeEnd;) {
     const nl = text.indexOf("\n", lineStart);
     const lineEnd = nl === -1 || nl > rangeEnd ? rangeEnd : nl;
@@ -358,9 +359,11 @@ function scanFences(
         nextCommentOpen = text.indexOf("<!--", scanFrom);
       }
       if (nextCommentOpen !== -1 && nextCommentOpen < lineEnd) {
-        let nextTick = text.indexOf("`", scanFrom);
+        if (nextBacktick !== -1 && nextBacktick < scanFrom) {
+          nextBacktick = text.indexOf("`", scanFrom);
+        }
         const lineClosers =
-          nextTick !== -1 && nextTick < lineEnd
+          nextBacktick !== -1 && nextBacktick < lineEnd
             ? indexCodeClosers(text.slice(scanFrom, lineEnd))
             : undefined;
         let pos = scanFrom;
@@ -369,14 +372,14 @@ function scanFences(
             nextCommentOpen = text.indexOf("<!--", pos);
           }
           if (nextCommentOpen === -1 || nextCommentOpen >= lineEnd) break;
-          if (lineClosers !== undefined && nextTick !== -1 && nextTick < pos) {
-            nextTick = text.indexOf("`", pos);
+          if (lineClosers !== undefined && nextBacktick !== -1 && nextBacktick < pos) {
+            nextBacktick = text.indexOf("`", pos);
           }
-          if (lineClosers !== undefined && nextTick !== -1 && nextTick < nextCommentOpen) {
-            let tickEnd = nextTick + 1;
+          if (lineClosers !== undefined && nextBacktick !== -1 && nextBacktick < nextCommentOpen) {
+            let tickEnd = nextBacktick + 1;
             while (tickEnd < lineEnd && text.charCodeAt(tickEnd) === 96) tickEnd++;
-            const closer = lineClosers.get(nextTick - scanFrom);
-            pos = closer !== undefined ? scanFrom + closer + (tickEnd - nextTick) : tickEnd;
+            const closer = lineClosers.get(nextBacktick - scanFrom);
+            pos = closer !== undefined ? scanFrom + closer + (tickEnd - nextBacktick) : tickEnd;
             continue;
           }
           pos = nextCommentOpen;
