@@ -1881,6 +1881,7 @@ export const layer: Layer.Layer<
         providerMessage: promptMessage,
         manualResume,
         session,
+        turnItems: projection.turnItems,
       }).pipe(Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore));
       // Part of the user text, so every way a turn starts carries it, after the user's own words.
       const userText =

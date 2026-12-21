@@ -1,6 +1,7 @@
 import {
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2RunAttempt,
+  type OrchestrationV2TurnItem,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type { ProviderAdapterSessionRuntime } from "@t3tools/provider-core/server/ProviderAdapter";
@@ -19,6 +20,7 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
     readonly providerMessage: OrchestrationV2ConversationMessage;
     readonly manualResume: boolean;
     readonly session: ProviderAdapterSessionRuntime;
+    readonly turnItems?: ReadonlyArray<OrchestrationV2TurnItem>;
   }) {
     const { attempt, providerMessage } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -53,7 +55,29 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             )
             .toSorted((a, b) => a.ordinal - b.ordinal)
         : [];
-    const promptMessages = [...carriedSteers, providerMessage];
+    const initialSteers =
+      attempt.reason === "initial" &&
+      !input.manualResume &&
+      !isSlashCommandMessage(providerMessage) &&
+      !isProviderCommand(providerMessage)
+        ? (input.turnItems ?? [])
+            .flatMap((item) =>
+              item.type === "user_message" &&
+              item.runId === attempt.runId &&
+              item.nodeId === attempt.rootNodeId &&
+              item.providerThreadId === attempt.providerThreadId &&
+              item.providerTurnId === null &&
+              item.status === "completed" &&
+              item.messageId !== providerMessage.id &&
+              !item.textOmitted &&
+              !isSlashCommandMessage({ role: "user", text: item.text }) &&
+              (item.inputIntent === "steer" || item.inputIntent === "promoted_queued_to_steer")
+                ? [withMessageReferences(item, input.session, false)]
+                : [],
+            )
+            .toSorted((a, b) => a.ordinal - b.ordinal)
+        : [];
+    const promptMessages = [...carriedSteers, providerMessage, ...initialSteers];
     const promptText = promptMessages
       .map((part, index) => {
         const text = withMessageSenderNote(
@@ -63,10 +87,13 @@ export const restartSteerPrompt = Effect.fn("ProviderTurnStartService.restartSte
             records: part.context?.records ?? [],
           }),
         );
-        return part.createdBy === "user" && promptMessages[index - 1]?.createdBy === "agent"
+        return text.length > 0 &&
+          part.createdBy === "user" &&
+          promptMessages[index - 1]?.createdBy === "agent"
           ? `User message:\n${text}`
           : text;
       })
+      .filter((part) => part.length > 0)
       .join("\n\n");
     const promptAttachments = promptMessages.flatMap((part) => part.attachments);
     return {
