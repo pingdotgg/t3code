@@ -3182,66 +3182,78 @@ describe("AntigravityAdapter runtime mode ceiling", () => {
 
 // regression: #39917 a runtime replacing a dead agent must resume rather than dropping the model list
 describe("AntigravityAdapter runtime restart", () => {
-  it.effect("keeps agy alive for a late swarm permission request after a failed prompt", () =>
-    Effect.gen(function* () {
-      const profile = yield* makeAgyProfile("t3-agy-wake-");
-      yield* profile.seedSwarmWorker("worker-1", "Write", "working", [
-        tStep(0, "SYSTEM_MESSAGE", "Write"),
-      ]);
-      const promptRuntimes: Array<number> = [];
-      const agy = yield* openAgyHarness({
-        profileDirectory: profile.dir,
-        runtime: (index) => ({
-          onPrompt: Effect.fn("swarmWake.onPrompt")(function* () {
-            promptRuntimes.push(index);
-            if (index === 0) {
-              yield* profile.appendStep(15, 3, "Working");
-              yield* profile.appendStep(17, 3, "Error 404, Message: Not found, Status: NOT_FOUND");
-            }
-            return END_TURN;
+  it.effect.each(["permission", "message"] as const)(
+    "keeps agy alive when a swarm worker wakes it with a %s after a failed prompt",
+    (wakeBy) =>
+      Effect.gen(function* () {
+        const profile = yield* makeAgyProfile("t3-agy-wake-");
+        yield* profile.seedSwarmWorker("worker-1", "Write", "working", [
+          tStep(0, "SYSTEM_MESSAGE", "Write"),
+        ]);
+        const promptRuntimes: Array<number> = [];
+        const agy = yield* openAgyHarness({
+          profileDirectory: profile.dir,
+          runtime: (index) => ({
+            onPrompt: Effect.fn("swarmWake.onPrompt")(function* () {
+              promptRuntimes.push(index);
+              if (index === 0) {
+                yield* profile.appendStep(15, 3, "Working");
+                yield* profile.appendStep(
+                  17,
+                  3,
+                  "Error 404, Message: Not found, Status: NOT_FOUND",
+                );
+              }
+              return END_TURN;
+            }),
           }),
-        }),
-      });
-      assert.equal((yield* agy.thread.turn("write")).terminal.status, "failed");
-      assert.deepEqual(promptRuntimes, [0, 0]);
+        });
+        assert.equal((yield* agy.thread.turn("write")).terminal.status, "failed");
+        assert.deepEqual(promptRuntimes, [0, 0]);
 
-      const permission = yield* agy
-        .controller()
-        .requestPermission({
-          sessionId: SESSION_ID,
-          toolCall: {
-            toolCallId: "worker-read",
-            kind: "read",
-            title: "Read README.md",
-            status: "pending",
-          },
-          options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
-        })
-        .pipe(Effect.forkScoped());
-      yield* Queue.take(agy.offered);
-      yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
-      yield* agy.thread.resume();
-      const wake = yield* agy.thread.startTurn("wake", agy.continuation);
-      assert.equal(agy.spawnCount(), 1, "the live worker owns the request");
-      assert.isUndefined(
-        agy.harness.eventsOf("provider_session.updated").at(-1)?.providerSession.startupPhase,
-      );
-      assert.deepEqual(yield* Fiber.join(permission), {
-        outcome: { outcome: "selected", optionId: "allow" },
-      });
-      assert.equal(agy.harness.subagents().at(-1)?.status, "running");
-      yield* profile.writeMembers("worker-1", "mentions");
-      yield* agy.send(u.msg("Done."));
-      yield* agy.send(AGY_USAGE);
-      yield* TestClock.adjust("5 seconds");
-      yield* Queue.take(agy.scheduledFinalizes);
-      yield* TestClock.adjust("3 seconds");
-      assert.equal((yield* wake.awaitTerminal()).status, "completed");
-      assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
+        const permission =
+          wakeBy === "permission"
+            ? yield* agy
+                .controller()
+                .requestPermission({
+                  sessionId: SESSION_ID,
+                  toolCall: {
+                    toolCallId: "worker-read",
+                    kind: "read",
+                    title: "Read README.md",
+                    status: "pending",
+                  },
+                  options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }],
+                })
+                .pipe(Effect.forkScoped())
+            : undefined;
+        if (wakeBy === "message") yield* agy.send(u.msg("author reported back."));
+        yield* Queue.take(agy.offered);
+        yield* agy.offers[0]!.dispatchIfCurrent!(Effect.void);
+        yield* agy.thread.resume();
+        const wake = yield* agy.thread.startTurn("wake", agy.continuation);
+        assert.equal(agy.spawnCount(), 1, "the live process owns the workers");
+        assert.isUndefined(
+          agy.harness.eventsOf("provider_session.updated").at(-1)?.providerSession.startupPhase,
+        );
+        if (permission !== undefined) {
+          assert.deepEqual(yield* Fiber.join(permission), {
+            outcome: { outcome: "selected", optionId: "allow" },
+          });
+        }
+        assert.equal(agy.harness.subagents().at(-1)?.status, "running");
+        yield* profile.writeMembers("worker-1", "mentions");
+        yield* agy.send(u.msg("Done."));
+        yield* agy.send(AGY_USAGE);
+        yield* TestClock.adjust("5 seconds");
+        yield* Queue.take(agy.scheduledFinalizes);
+        yield* TestClock.adjust("3 seconds");
+        assert.equal((yield* wake.awaitTerminal()).status, "completed");
+        assert.equal(agy.harness.subagents().at(-1)?.status, "idle");
 
-      assert.equal((yield* agy.thread.turn("next")).terminal.status, "completed");
-      assert.deepEqual(promptRuntimes, [0, 0, 1]);
-    }).pipe(Effect.provide(layerSession)),
+        assert.equal((yield* agy.thread.turn("next")).terminal.status, "completed");
+        assert.deepEqual(promptRuntimes, [0, 0, 1]);
+      }).pipe(Effect.provide(layerSession)),
   );
 
   const threadAfterExit = Effect.fn("threadAfterExit")(function* (omits: "load" | "first-resume") {

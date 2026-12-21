@@ -12571,12 +12571,11 @@ export const makeAcpAdapter = Effect.fn("makeAcpAdapter")(function* (options: Ac
         ) {
           const restartRequired = yield* Ref.get(runtimeRestartRequired);
           if (!restartRequired) return false;
-          // Only the process that asked can receive the answer. A detached request wakes
-          // the same session without sending a prompt. Keep the restart for the next send.
+          // A continuation sends no prompt, and this process still owns the detached workers
+          // and their pending requests. Keep the restart for the next send.
           if (
             restartRequired === "prompt-failure" &&
             wakeSessionId === (yield* Ref.get(activeSessionId)) &&
-            agentRequests.size > 0 &&
             (yield* Ref.get(continuationRequested))
           ) {
             return false;
