@@ -874,6 +874,52 @@ describe("HostResources pressure on Linux", () => {
     ),
   );
 
+  // Native Linux systemd service without an agents slice or cgroup memory cap: transient service
+  // memory PSI spikes must still check host MemAvailable.
+  it.effect("does not report low memory for an unconstrained systemd service with free RAM", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("none");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.high": ["max\n"],
+          "/sys/fs/cgroup/system.slice/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/memory.high": ["max\n"],
+        }),
+      ),
+    ),
+  );
+
+  it.effect("still reports low memory when an ancestor cgroup memory limit is nearly full", () =>
+    Effect.gen(function* () {
+      expect((yield* (yield* HostResources.HostResources).readPressure).memory).toBe("severe");
+    }).pipe(
+      Effect.provide(
+        linuxHost({
+          "/proc/self/cgroup": ["0::/system.slice/t3code.service\n"],
+          "/proc/pressure/cpu": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/pressure/io": ["some avg10=0.00 avg60=0.00\nfull avg10=0.00 avg60=0.00\n"],
+          "/proc/meminfo": ["MemTotal: 62914560 kB\nMemAvailable: 37748736 kB\n"],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.pressure": [
+            "some avg10=14.00 avg60=6.40\nfull avg10=11.70 avg60=6.30\n",
+          ],
+          "/sys/fs/cgroup/system.slice/t3code.service/memory.max": ["max\n"],
+          "/sys/fs/cgroup/system.slice/memory.max": [`${8 * GiB}\n`],
+          "/sys/fs/cgroup/system.slice/memory.current": [`${7.8 * GiB}\n`],
+          "/sys/fs/cgroup/system.slice/memory.stat": [`inactive_file ${0.1 * GiB}\n`],
+        }),
+      ),
+    ),
+  );
+
   // systemd's hybrid layout mounts cgroup v2, and so the slice's PSI, beside the v1 controllers.
   it.effect("grades the agents' memory pressure, not the host's, on a hybrid cgroup host", () =>
     Effect.gen(function* () {
