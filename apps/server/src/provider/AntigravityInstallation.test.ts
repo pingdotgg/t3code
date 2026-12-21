@@ -19,6 +19,7 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import { HttpClient, HttpClientError, HttpClientResponse } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
@@ -1390,13 +1391,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
     () =>
       Effect.gen(function* () {
         let externalSpawns = 0;
-        const trackingSpawner = ChildProcessSpawner.make(() => {
+        const trackingSpawner = ChildProcessSpawner.make((command) => {
+          // Locking the active release on Windows at startup may run icacls.
+          if (command._tag === "StandardCommand" && command.command.endsWith("icacls.exe")) {
+            return Effect.fail(
+              PlatformError.systemError({
+                _tag: "Unknown",
+                module: "ChildProcess",
+                method: "spawn",
+                description: "icacls is not run in this test",
+              }),
+            );
+          }
           externalSpawns += 1;
           return Effect.die("remove() must not spawn external CLIs while checking protected paths");
         });
-        // The first startup can run icacls. Neither a restart nor removal should need it again.
-        const { fs, path, baseDir } = yield* makeHarness({ previous: true });
-        const { installation } = yield* makeHarness({ baseDir, spawner: trackingSpawner });
+        const { installation, fs, path, baseDir } = yield* makeHarness({
+          previous: true,
+          spawner: trackingSpawner,
+        });
         const managed = yield* installation.resolve();
         const externalDirectory = path.join(baseDir, "external");
         const profileDirectory = path.join(baseDir, "providers", "antigravity", "profile");
@@ -1491,24 +1504,18 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("Antigravity inst
         const releaseDir = installed.managedVersionDirectory!;
         const recordPath = path.join(releaseDir, ".install-complete.json");
 
+        // Read the ACL instead of trying a write: a session with backup privileges enabled
+        // (an elevated SSH login) bypasses it for Node's file APIs.
         const expectWindowsStagingBlocked = Effect.gen(function* () {
-          const stage = yield* fs
-            .writeFileString(path.join(releaseDir, ".new"), "update", { flag: "wx" })
-            .pipe(Effect.result);
-          expect(stage).toMatchObject({
-            _tag: "Failure",
-            failure: { reason: { _tag: "PermissionDenied" } },
-          });
-          const stagingDir = yield* fs
-            .makeDirectory(path.join(releaseDir, "auto-update-staging"))
-            .pipe(Effect.result);
-          expect(stagingDir).toMatchObject({
-            _tag: "Failure",
-            failure: { reason: { _tag: "PermissionDenied" } },
-          });
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const acl = yield* spawner.string(ChildProcess.make("icacls.exe", [releaseDir]));
+          expect(acl.match(/\(DENY\)\(WD,AD\)/g)).toHaveLength(1);
         });
 
         if (hostPlatform === "win32") {
+          yield* expectWindowsStagingBlocked;
+          // Startup re-locks without stacking duplicate rules.
+          yield* makeHarness({ baseDir, native: true });
           yield* expectWindowsStagingBlocked;
         } else {
           expect((yield* fs.stat(releaseDir)).mode & 0o777).toBe(0o500);

@@ -493,24 +493,33 @@ export const makeAntigravityInstallation = Effect.fn("AntigravityInstallation.ma
       }
       yield* ensureLockHeld;
       if (platform === "win32") {
-        // Probe first: access(W_OK) ignores Windows ACLs and repeated /deny adds duplicate rules.
+        // Probe first to skip icacls on restart: access(W_OK) ignores Windows ACLs.
         const probe = path.join(directory, `.check-${yield* random.uuidV4()}`);
         const cleanup = fs.remove(probe).pipe(retryWhileWindowsHoldsHandles, Effect.ignore);
         const writable = yield* fs
           .writeFileString(probe, "", { flag: "wx" })
           .pipe(Effect.andThen(cleanup), Effect.isSuccess, Effect.uninterruptible);
         if (!writable) return;
+        // A process with backup privileges enabled passes the probe even when locked, and
+        // /deny appends a rule each time, so drop the old rule before adding it again.
+        const icacls = (args: ReadonlyArray<string>) =>
+          spawner
+            .exitCode(
+              ChildProcess.make(
+                windowsSystem32Path(environment, "icacls.exe"),
+                [directory, ...args, "/L", "/Q"],
+                { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
+              ),
+            )
+            .pipe(
+              Effect.timeout("5 seconds"),
+              Effect.orElseSucceed(() => null),
+            );
+        yield* ensureLockHeld;
+        yield* icacls(["/remove:d", "*S-1-1-0"]);
         yield* ensureLockHeld;
         // Deny Everyone creating files/folders here only; T3 swaps releases from the parent.
-        const icacls = ChildProcess.make(
-          windowsSystem32Path(environment, "icacls.exe"),
-          [directory, "/deny", "*S-1-1-0:(WD,AD)", "/L", "/Q"],
-          { stdin: "ignore", stdout: "ignore", stderr: "ignore" },
-        );
-        const status = yield* spawner.exitCode(icacls).pipe(
-          Effect.timeout("5 seconds"),
-          Effect.orElseSucceed(() => null),
-        );
+        const status = yield* icacls(["/deny", "*S-1-1-0:(WD,AD)"]);
         if (status !== 0) {
           yield* Effect.logDebug("Could not lock Antigravity release on Windows.", { status });
         }
