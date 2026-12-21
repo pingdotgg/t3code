@@ -21,4 +21,11 @@ describe("filterNitroLicenses", () => {
     expect(keys("  okhttp   apache ")).toEqual(["okhttp"]);
     expect(keys("okhttp mit")).toEqual([]);
   });
+
+  it("folds case and accents the way the other searches do", () => {
+    const keys = (query: string) =>
+      filterNitroLicenses(NITRO_LICENSES, query, m).map((entry) => entry.key);
+    // A Turkish keyboard types İ for a capital i.
+    expect(keys("GİTHUB.COM/SQUARE/ÓKHTTP")).toEqual(["okhttp"]);
+  });
 });
