@@ -86,7 +86,10 @@ export interface PlayHost extends FakeServerOptions {
   /** Where the server is reached; `http://<environment id>.test` unless set. */
   readonly origin?: string;
   readonly serverConfig?: FakeHostOptions["serverConfig"];
-  /** Replaces the default capabilities: uploads, fresh context, worktree bootstrap, voice, peer links. */
+  /**
+   * Replaces the default capabilities: uploads, fresh context, worktree bootstrap, voice, peer links,
+   * side chats.
+   */
   readonly capabilities?: FakeHostOptions["capabilities"];
   /**
    * Sets the server's session and transport before the Play mounts, such as a session that needs
@@ -121,6 +124,7 @@ const DEFAULT_CAPABILITIES = {
   voiceTranscription: true,
   cloudVoiceTranscription: true,
   peerLinks: true,
+  sideChats: true,
 } satisfies FakeHostOptions["capabilities"];
 
 export interface PlayAppOptions {

@@ -212,6 +212,12 @@ export const install = (
               id: command.targetThreadId,
               projectId: source?.projectId ?? "proj-1",
               title: command.title ?? "Side chat",
+              lineage: {
+                rootThreadId: source?.lineage.rootThreadId ?? command.sourceThreadId,
+                parentThreadId: command.sourceThreadId,
+                relationshipToParent: "fork",
+                ...(command.sideChat === true ? { sideChat: true } : {}),
+              },
             }),
           );
         }

@@ -1,12 +1,24 @@
 import { ProviderInstanceId, RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import { HtmlLocator, HtmlScene } from "effect/ui/html/testing";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import { Html } from "effect/ui/html";
+import { HtmlLocator, HtmlPlay, HtmlScene } from "effect/ui/html/testing";
 import { Locator, Story } from "effect/ui/testing";
 
 import { snapshotFromDetail, ThreadRow, type WorkEntry } from "../../domain/thread/timeline.ts";
 import { I18n } from "../../i18n/I18n.ts";
-import { ThreadTimeline, ThreadTimelineEvents, ThreadTimelineMessage } from "./ThreadTimeline.ts";
+import * as LayersFixtures from "../../services/layers.test-fixtures.ts";
+import { Confirmations } from "../../ui/Confirmations.ts";
+import { ImageLightbox } from "../../ui/ImageLightbox.ts";
+import { Toast } from "../../ui/index.ts";
+import {
+  ThreadTimeline,
+  ThreadTimelineEvents,
+  ThreadTimelineMessage,
+  ThreadTimelineProps,
+} from "./ThreadTimeline.ts";
 import { TimelineRowEvents } from "./TimelineRow.ts";
 import { PrefetchEarlierHistory, TrackTimelineNavigation } from "./mounts.ts";
 import { FollowReadAloudTimeline } from "./ReadAloud.ts";
@@ -551,3 +563,69 @@ describe("ThreadTimeline", () => {
     assert.strictEqual(open.subagents.get("d")?.disclosure?.count, 4);
   });
 });
+
+// The timeline takes its footer as a slot, which only a parent can fill.
+const HostedTimeline = Html.component({
+  name: "HostedTimeline",
+  props: ThreadTimelineProps,
+  model: Schema.Null,
+  message: Schema.Never,
+}).make({
+  init: () => null,
+  update: ($) => $.model,
+  view: (h) =>
+    I18n(h, {
+      props: {},
+      view: () =>
+        Toast.Provider(h, {
+          children: [
+            Toast.ScopedOwner(h, {
+              props: { scope: null },
+              view: () => ThreadTimeline(h, { props: h.props, slots: { footer: null } }),
+            }),
+          ],
+        }),
+    }),
+});
+
+// A row's state is gone when the virtual list remounts it, so the timeline holds what the reader
+// chose for a cited plan.
+it.effect("keeps a cited plan the reader collapsed collapsed when its row remounts", () =>
+  Effect.gen(function* () {
+    const plan = ThreadRow.ProposedPlan({
+      id: "plan-1",
+      foldId: null,
+      markdown: ["# Plan", ...Array.from({ length: 30 }, (_, index) => `- step ${index + 1}`)].join(
+        "\n",
+      ),
+      streaming: false,
+      status: "proposed",
+    });
+    const withRows = (shown: ReadonlyArray<ThreadRow>) => ({
+      ...props,
+      rows: shown,
+      scrollRequest: { rowId: null, nonce: 0 },
+      citation: { rowId: plan.id, nonce: 1 },
+    });
+    const play = yield* HtmlPlay.make(HostedTimeline, withRows([plan]));
+    const collapse = HtmlLocator.role("button", { name: "Collapse plan" });
+    const expand = HtmlLocator.role("button", { name: "Expand plan" });
+
+    // The citation opens the plan, and the reader closes it again.
+    yield* play.click(collapse);
+    yield* play.expect(expand).toExist();
+
+    play.root.setProps(withRows([]));
+    yield* play.expect(expand).toBeAbsent();
+    play.root.setProps(withRows([plan]));
+    yield* play.expect(expand).toExist();
+    yield* play.expect(collapse).toBeAbsent();
+  }).pipe(
+    Effect.provide(
+      LayersFixtures.makeTestWith(
+        { url: "/" },
+        Layer.merge(Confirmations.layer, ImageLightbox.layer),
+      ),
+    ),
+  ),
+);
