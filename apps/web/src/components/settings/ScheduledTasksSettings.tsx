@@ -39,6 +39,7 @@ import {
   parseWebhookFilterDrafts,
   removeWebhookFilterDraft,
   WEBHOOK_FILTER_OPS,
+  webhookFilterDraftsChanged,
   type WebhookFilterDraft,
   cannotInheritWebhookSettings,
 } from "@t3tools/client-runtime/scheduled-task-webhook";
@@ -1724,15 +1725,21 @@ function ScheduledTaskEditorForm({
       );
       return;
     }
-    const parsedFilters = parseWebhookFilterDrafts(draft.filters, m);
-    if (draft.scheduleMode === "webhook" && "error" in parsedFilters) {
-      reportFailure(gt("Invalid filter"), parsedFilters.error);
-      return;
-    }
-    const schedule = scheduleFromDraft(
-      draft,
-      cannotInheritWebhookSettings(task?.schedule.type, liveTask?.schedule.type),
+    const sendWebhookSettings = cannotInheritWebhookSettings(
+      task?.schedule.type,
+      liveTask?.schedule.type,
     );
+    if (
+      draft.scheduleMode === "webhook" &&
+      (sendWebhookSettings || webhookFilterDraftsChanged(draft.savedFilters, draft.filters))
+    ) {
+      const parsedFilters = parseWebhookFilterDrafts(draft.filters, m);
+      if ("error" in parsedFilters) {
+        reportFailure(gt("Invalid filter"), parsedFilters.error);
+        return;
+      }
+    }
+    const schedule = scheduleFromDraft(draft, sendWebhookSettings);
     if (schedule === null) {
       for (const error of scheduleDraftErrors(draft)) reportFailure(error.title, error.description);
       return;
