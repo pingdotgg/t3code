@@ -8107,19 +8107,19 @@
   "bc8ab792af1d656f": "Auf deinem Computer ausführen:",
   "0ba14e4e920cfa00": "Oder lade die Desktop-App herunter",
   "0e79b7a6508a6286": "Dann",
-  "363b9991fa23d36b": [
+  "c8a74c98c38d62ff": [
     "Überspringe die Installation, wenn du ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     " bereits hast. Wenn",
     " ",
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     " nach der Installation nicht gefunden wird, füge den Ordner, den das Installationsprogramm nennt, zu deinem PATH hinzu."
   ],
@@ -8553,7 +8553,7 @@
   "ec8df24926ead85a": ["Update von ", ["serverLabel"], " fehlgeschlagen"],
   "29a18fcd5f9d57b0": [["serverLabel"], " aktualisiert"],
   "4b827101f8a6eebf": ["Desktop-App mit ", ["version"], " neu gestartet."],
-  "a3bb3a0a88263cca": ["Mit t3@", ["version"], " neu verbunden."],
+  "e60ea5f3d292d744": ["Mit mn@", ["version"], " neu verbunden."],
   "90d7f42565532a9d": "Die Zwischenablage-API ist beim Kopieren des Update-Befehls nicht verfügbar.",
   "a44c52a5872e5f6a": "Der Update-Befehl konnte nicht in die Zwischenablage kopiert werden.",
   "d301890d58e8e79d": "Die Zwischenablage-API ist beim Kopieren des Neustart-Befehls nicht verfügbar.",
@@ -8565,19 +8565,19 @@
   ],
   "fcd997c4fbc229c5": "Update-Befehl kopiert",
   "8b21f11b7c0996f8": "Neustart-Befehl kopiert",
-  "9aebed060b7e8b35": [
+  "54bb84bbf1dfbcc7": [
     "Führe `",
     ["command"],
     "` auf ",
     ["serverLabel"],
-    " aus und starte t3 dann mit deinen üblichen Optionen neu."
+    " aus und starte mn dann mit deinen üblichen Optionen neu."
   ],
-  "966bdcf0e0beaf09": [
-    "Stoppe t3 auf ",
+  "56a61249460785c9": [
+    "Stoppe mn auf ",
     ["serverLabel"],
     " und starte es dann mit `",
     ["command"],
-    "` und demselben Unterbefehl und denselben Optionen neu. Ein installierter t3-Befehl wird dadurch nicht aktualisiert."
+    "` und demselben Unterbefehl und denselben Optionen neu. Ein installierter mn-Befehl wird dadurch nicht aktualisiert."
   ],
   "bb3c0629dd10fa7b": "Update-Befehl konnte nicht kopiert werden",
   "218fe49ba13e97fe": [
@@ -10095,8 +10095,8 @@
   "1b97c33e42a717f1": "Die Umgebung des Entwurfs ist für die Transkriptbereinigung nicht verfügbar.",
   "1db011556ef33d67": "Das ursprüngliche Transkript wurde eingefügt.",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
-  "148bdf408bc16284": "Der t3-Befehl ist nicht verfügbar.",
-  "1fd1fd941607f813": "Der Status des t3-Befehls konnte nicht geladen werden.",
+  "039f232677df2484": "Der mn-Befehl ist nicht verfügbar.",
+  "a1cd6eb298233683": "Der Status des mn-Befehls konnte nicht geladen werden.",
   "9b0bc9933df21dd0": "Netzwerkzugriff des Desktops ist nicht verfügbar.",
   "cd762e21e23327b2": "Der Freigabestatus des Desktop-Servers konnte nicht geladen werden.",
   "fdc822182cb2f080": "Die angebotenen Desktop-Endpunkte konnten nicht geladen werden.",
@@ -10232,13 +10232,13 @@
   ],
   "c54cc9c75db9dc58": "Genehmige nur eine Anmeldung, die du gerade selbst gestartet hast.",
   "e9f4b93c4ec30453": "Anmeldecode",
-  "d53fc597040684e4": [
+  "3872d09d0827e7b1": [
     "Hol dir einen über „mncode in einer anderen App verwenden (MCP)“, Einstellungen → Freigabe & Zugriff oder",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "mn auth pairing create"
     },
     " auf diesem Rechner."
   ],
@@ -13240,7 +13240,7 @@
   "c246e33dafd359cc": "Hinzufügen",
   "6e9c8c936d00accd": "Autorisierungsanfrage",
   "574d77de110f6229": "Dieser Verbindungslink ist unvollständig",
-  "44a4ac4b96c80f53": "Dem Link fehlt die Autorisierungsanfrage. Führe `t3 connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
+  "db7ccb6462601a71": "Dem Link fehlt die Autorisierungsanfrage. Führe `mn connect` in deinem Terminal erneut aus und öffne die neu ausgegebene URL.",
   "07f8d431b51259fc": "Browser-Autorisierung",
   "4875506ed308b0d1": "Dein Terminal wird verbunden",
   "6084be29b65f4722": "Weiterleitung zur Autorisierung von OpenConnect für deine CLI…",
@@ -14953,7 +14953,7 @@
     "in diesem Terminal aus."
   ],
   "9d9b9624c7bd95df": "Andere Ordner",
-  "cf0f6af764c149e2": [
+  "c7f774677a1bd143": [
     "Zu ",
     {
       "i": 1,
@@ -14964,16 +14964,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     " zu verwenden."
   ],
-  "aa11fcec9c893353": [
+  "55e91c2dc2e5eed9": [
     "Verwende ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     " in jedem Terminal. Fügt eine Zeile zu",
     " ",
@@ -17298,10 +17298,10 @@
   "5cfe84c84ebab779": ["Mit ", ["environment"], " verbinden"],
   "92d06a062c5b5236": "Umgebung hinzufügen",
   "57523972fdd8efe5": "Kopple diesen Rechner erneut über eine andere Adresse, etwa seinen Tailscale-Namen. Er wird den vorhandenen Routen hinzugefügt, statt einen zweiten Rechner anzulegen.",
-  "063bcb497a48e505": [
+  "091192faaa62da0c": [
     "Erstelle auf ",
     ["environment"],
-    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `t3 auth pairing create`, und gib ihn hier ein."
+    " einen Kopplungscode, in dessen Einstellungen → Freigabe & Zugriff oder mit `mn auth pairing create`, und gib ihn hier ein."
   ],
   "b8202934a70c3f04": "Eine weitere Umgebung mit diesem Client koppeln.",
   "6376c778fad07067": "Gib einen Backend-Host und einen Kopplungscode ein.",
@@ -17949,16 +17949,16 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "t3 konnte nicht installiert werden",
-  "53d25c6a8148e181": "t3 konnte nicht entfernt werden",
-  "c5e4d388ae5d901d": "t3 konnte nicht zu PATH hinzugefügt werden",
-  "0cc61951e16d9d0e": [
-    "Ein anderes t3 unter ",
+  "58ee71f99fae7ae3": "mn konnte nicht installiert werden",
+  "e57d235973320574": "mn konnte nicht entfernt werden",
+  "5b4fc2498f9667aa": "mn konnte nicht zu PATH hinzugefügt werden",
+  "00bdc6245073adbf": [
+    "Ein anderes mn unter ",
     ["path"],
     " wird in einem neuen Terminal zuerst ausgeführt. Entferne es, um das von mncode zu verwenden."
   ],
-  "f1a78ae0c6c6f842": [
-    "Die CLI von mncode als `t3` in jedem Terminal in WSL (",
+  "9136a6746261b6ca": [
+    "Die CLI von mncode als `mn` in jedem Terminal in WSL (",
     ["distro"],
     ") ausführen."
   ],
@@ -17969,14 +17969,14 @@
     ["path"],
     " installiert. Öffne ein neues WSL-Terminal, um es zu verwenden."
   ],
-  "b5de56eab5cea1d8": [
+  "60cc3e8e2b6f3917": [
     "In WSL (",
     ["distro"],
     ") unter ",
     ["path"],
-    " installiert, das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+    " installiert, das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `mn` auszuführen."
   ],
-  "57d1e00825b488bd": "Die CLI von mncode als `t3` in jedem Terminal ausführen.",
+  "8a6edc9fc7b48ae4": "Die CLI von mncode als `mn` in jedem Terminal ausführen.",
   "497204e7b2dfae2d": [
     "Installiert unter ",
     ["path"],
@@ -17990,13 +17990,13 @@
     " zu PATH hinzugefügt. Öffne ein neues Terminal, um es zu verwenden."
   ],
   "0f4950bf5da43e32": ["Installiert unter ", ["path"], ", das noch nicht in deinem PATH ist."],
-  "06d1d1d6663b2bf2": [
+  "2fd5faa643b7a67d": [
     "Installiert unter ",
     ["path"],
-    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `t3` auszuführen."
+    ", das noch nicht in deinem PATH ist. Füge den Ordner zu deinem PATH hinzu, um `mn` auszuführen."
   ],
-  "9fcba6ab75be131d": "Entfernen",
-  "5a7141d30e272792": "Installieren",
+  "179eb87a664faa88": "Entfernen",
+  "ebb86622a119cb9c": "Installieren",
   "73076e4b1abe7154": "OpenRouter-Modell",
   "3dd684fce2f7fd48": "Transkriptionsmodelle durchsuchen",
   "d6a83a50104ff552": "Diese Änderung konnte nicht gespeichert werden. Prüfe deine Verbindung und versuche es erneut.",
@@ -19795,7 +19795,7 @@
     ["target"],
     " verknüpft und holt daher den Kopplungscode. Kein Code zum Einfügen nötig."
   ],
-  "d7417ba9f3a49bf5": "Unter „Freigabe & Zugriff“ dort oder mit t3 pair",
+  "f9ae95236b1bf0d7": "Unter „Freigabe & Zugriff“ dort oder mit mn pair",
   "6cb06b0b48367329": ["Auch ", ["target"], " zurück mit ", ["source"], " verknüpfen"],
   "0af6c0790a164197": [
     "Agenten auf ",
@@ -20949,8 +20949,8 @@
   "9a6cce72a8ab8efe": "OpenConnect ist aktiv, aber andere Geräte erreichen diese Umgebung nicht.",
   "93bd20f6adbe1eb1": "OpenConnect ist aktiv. Die Erreichbarkeit wurde noch nicht geprüft.",
   "6258f445341b5006": "OpenConnect ist nicht synchron. Diese Umgebung ist nur zum Veröffentlichen der Agentenaktivität verknüpft, daher können sich andere Geräte nicht verbinden. Schalte OpenConnect ein, um das zu reparieren.",
-  "ffdff97aced3efa4": "Diese Umgebung wurde aus OpenConnect entfernt. Führe `t3 connect link` auf dem Host aus, um sie erneut zu verknüpfen.",
-  "c5c3ae0cea944007": "Führe `t3 connect link` auf dem Host aus und starte mncode dort neu.",
+  "f79849df15cdffea": "Diese Umgebung wurde aus OpenConnect entfernt. Führe `mn connect link` auf dem Host aus, um sie erneut zu verknüpfen.",
+  "1b066c5327644289": "Führe `mn connect link` auf dem Host aus und starte mncode dort neu.",
   "6e2e0ba1e1976ebf": "Melde dich an, um Aktivität an mobile Benachrichtigungen und Live-Aktivitäten zu senden.",
   "2b6e798036f18b77": "Aktivität ohne OpenConnect an mobile Benachrichtigungen und Live-Aktivitäten senden.",
   "d7034d415686736e": "Agentenaktivität an mobile Clients veröffentlichen",
@@ -24233,7 +24233,7 @@
   "87826b0c9c56666e": "tool-aufrufe ausblenden befehle bearbeitungen suchen arbeitsprotokoll aktivität ruhiger chat zen nur endgültige antworten",
   "c5fe746ec731243f": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe ansagen vorlesen nachrichten aktivität schritte",
   "6a6e92b79568d715": "barrierefreiheit a11y screenreader nvda jaws voiceover orca sprachausgabe fenstertitel tab-titel alt tab taskleiste thread status reihenfolge arbeitet genehmigung",
-  "88a0f175a2ee5030": "beta teilen gast einladen link teammitglied zuschauen t3 connect tunnel",
+  "9beb9df6969209b4": "beta teilen gast einladen link teammitglied zuschauen mn connect t3 tunnel",
   "250a9fc4b7e8bbda": "beta workflow dauerhafte läufe automatisierung schritte zeitplan webhook ordner",
   "ad9c3407cab83d7a": "workflow verlauf aufbewahrung löschen alte übersprungene läufe webhook history retention skipped runs",
   "ab8f35e31aabf233": "beta komprimieren komprimierung kontext kontextfenster zusammenfassen pause compact codex claude pi opencode",
@@ -24307,8 +24307,8 @@
   "d503b7b5c884e329": "generierte thread-titel prompt benutzerdefiniert stil benennung umbenennen neu generieren",
   "4a586e2689f2d497": "info nach updates suchen herunterladen installieren upgrade version",
   "44d8a71d6a8af6ff": "release-kanal stabil latest nightly vorabversion",
-  "57e546f4a6e5972e": "t3-Befehl",
-  "53950e7deed2d40e": "cli terminal shell pfad installieren kommandozeile",
+  "e5accaa201a33bf8": "mn-Befehl",
+  "f270d7d47aec9571": "cli terminal shell pfad installieren kommandozeile t3",
   "91b2507cf21becbe": "Mobile App",
   "9fd00997254ee3c0": "telefon tablet iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Willkommensseite",
@@ -24397,7 +24397,7 @@
   "c9830652a255727f": "verbindungen server backend lokal remote zugriff administrativ berechtigungen bereich kopplungslinks qr-code autorisierte clients sitzungen widerrufen endpunkt",
   "1c1929d5704758d3": "Verknüpfte Umgebungen",
   "7a08bf5ecf7df3eb": "verknüpfen peer anderer rechner vps agenten dort arbeiten übergabe kopplungscode",
-  "e20f0878193be8ee": "hinzufügen koppeln backend host code ssh konfiguration agent tunnel gespeichert t3 connect",
+  "9021e818fe6e89b9": "hinzufügen koppeln backend host code ssh konfiguration agent tunnel gespeichert mn connect t3",
   "4bfcc5874edbfbc4": "Lastverteilung",
   "71d313d6073a3f20": "automatisch rechner umgebung ressourcen cpu speicher kapazität präferenz gewichtung gemeinsame projekte",
   "27c0cd860622936f": "Pull-Request-Freigabe",

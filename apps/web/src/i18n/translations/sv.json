@@ -7979,19 +7979,19 @@
   "bc8ab792af1d656f": "Kör på din dator:",
   "0ba14e4e920cfa00": "Eller ladda ned skrivbordsappen",
   "0e79b7a6508a6286": "Sedan",
-  "363b9991fa23d36b": [
+  "c8a74c98c38d62ff": [
     "Hoppa över installationen om du redan har ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     ". Om",
     " ",
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     " inte hittas efter installationen, lägg till mappen som installationsprogrammet anger i din PATH."
   ],
@@ -8431,7 +8431,7 @@
   "ec8df24926ead85a": ["Uppdateringen av ", ["serverLabel"], " misslyckades"],
   "29a18fcd5f9d57b0": [["serverLabel"], " uppdaterad"],
   "4b827101f8a6eebf": ["Skrivbordsappen startades om med ", ["version"], "."],
-  "a3bb3a0a88263cca": ["Återansluten med t3@", ["version"], "."],
+  "e60ea5f3d292d744": ["Återansluten med mn@", ["version"], "."],
   "90d7f42565532a9d": "Urklipps-API:t är inte tillgängligt vid kopiering av uppdateringskommandot.",
   "a44c52a5872e5f6a": "Kunde inte kopiera uppdateringskommandot till urklipp.",
   "d301890d58e8e79d": "Urklipps-API:t är inte tillgängligt vid kopiering av omstartskommandot.",
@@ -8443,19 +8443,19 @@
   ],
   "fcd997c4fbc229c5": "Uppdateringskommandot kopierades",
   "8b21f11b7c0996f8": "Omstartskommandot kopierades",
-  "9aebed060b7e8b35": [
+  "54bb84bbf1dfbcc7": [
     "Kör `",
     ["command"],
     "` på ",
     ["serverLabel"],
-    " och starta sedan om t3 med dina vanliga alternativ."
+    " och starta sedan om mn med dina vanliga alternativ."
   ],
-  "966bdcf0e0beaf09": [
-    "Stoppa t3 på ",
+  "56a61249460785c9": [
+    "Stoppa mn på ",
     ["serverLabel"],
     " och starta sedan om med `",
     ["command"],
-    "` med samma underkommando och alternativ. Det här uppdaterar inte ett installerat t3-kommando."
+    "` med samma underkommando och alternativ. Det här uppdaterar inte ett installerat mn-kommando."
   ],
   "bb3c0629dd10fa7b": "Kunde inte kopiera uppdateringskommandot",
   "218fe49ba13e97fe": [
@@ -9973,8 +9973,8 @@
   "1b97c33e42a717f1": "Utkastets miljö är inte tillgänglig för att städa transkriptionen.",
   "1db011556ef33d67": "Den ursprungliga transkriptionen lades till.",
   "6efe47ed9a984825": "Det gick inte att städa transkriptionen",
-  "148bdf408bc16284": "Kommandot t3 är inte tillgängligt.",
-  "1fd1fd941607f813": "Det gick inte att läsa in statusen för kommandot t3.",
+  "039f232677df2484": "Kommandot mn är inte tillgängligt.",
+  "a1cd6eb298233683": "Det gick inte att läsa in statusen för kommandot mn.",
   "9b0bc9933df21dd0": "Skrivbordsappens nätverksåtkomst är inte tillgänglig.",
   "cd762e21e23327b2": "Det gick inte att läsa in skrivbordsserverns exponeringsstatus.",
   "fdc822182cb2f080": "Det gick inte att läsa in skrivbordsappens annonserade slutpunkter.",
@@ -10110,13 +10110,13 @@
   ],
   "c54cc9c75db9dc58": "Godkänn bara en inloggning som du själv precis har startat.",
   "e9f4b93c4ec30453": "Inloggningskod",
-  "d53fc597040684e4": [
+  "3872d09d0827e7b1": [
     "Hämta en från Använd mncode i en annan app (MCP), Inställningar → Delning och åtkomst eller",
     " ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3 auth pairing create"
+      "c": "mn auth pairing create"
     },
     " på den här datorn."
   ],
@@ -13076,7 +13076,7 @@
   "c246e33dafd359cc": "Lägg till",
   "6e9c8c936d00accd": "Auktoriseringsbegäran",
   "574d77de110f6229": "Den här anslutningslänken är ofullständig",
-  "44a4ac4b96c80f53": "Länken saknar sin auktoriseringsbegäran. Kör `t3 connect` igen i terminalen och öppna den nyutskrivna URL:en.",
+  "db7ccb6462601a71": "Länken saknar sin auktoriseringsbegäran. Kör `mn connect` igen i terminalen och öppna den nyutskrivna URL:en.",
   "07f8d431b51259fc": "Auktorisering i webbläsaren",
   "4875506ed308b0d1": "Ansluter din terminal",
   "6084be29b65f4722": "Omdirigerar för att auktorisera OpenConnect för ditt CLI…",
@@ -14760,7 +14760,7 @@
     "i den här terminalen."
   ],
   "9d9b9624c7bd95df": "Andra mappar",
-  "cf0f6af764c149e2": [
+  "c7f774677a1bd143": [
     "Tillagd i ",
     {
       "i": 1,
@@ -14771,16 +14771,16 @@
     {
       "t": "code",
       "i": 2,
-      "c": "t3"
+      "c": "mn"
     },
     "."
   ],
-  "aa11fcec9c893353": [
+  "55e91c2dc2e5eed9": [
     "Använd ",
     {
       "t": "code",
       "i": 1,
-      "c": "t3"
+      "c": "mn"
     },
     " från valfri terminal. Lägger till en rad i",
     " ",
@@ -17163,10 +17163,10 @@
   "5cfe84c84ebab779": ["Anslut till ", ["environment"]],
   "92d06a062c5b5236": "Lägg till miljö",
   "57523972fdd8efe5": "Parkoppla den här datorn igen via en annan adress, till exempel dess Tailscale-namn. Den ansluter till de befintliga rutterna i stället för att lägga till en andra dator.",
-  "063bcb497a48e505": [
+  "091192faaa62da0c": [
     "Skapa en parkopplingskod på ",
     ["environment"],
-    ", i dess Inställningar → Delning och åtkomst eller med `t3 auth pairing create`, och ange den här."
+    ", i dess Inställningar → Delning och åtkomst eller med `mn auth pairing create`, och ange den här."
   ],
   "b8202934a70c3f04": "Parkoppla en annan miljö med den här klienten.",
   "6376c778fad07067": "Ange en backend-värd och en parkopplingskod.",
@@ -17804,15 +17804,15 @@
       "v": "v"
     }
   ],
-  "e2965944edd98775": "Kunde inte installera t3",
-  "53d25c6a8148e181": "Kunde inte ta bort t3",
-  "c5e4d388ae5d901d": "Kunde inte lägga till t3 i PATH",
-  "0cc61951e16d9d0e": [
-    "En annan t3 i ",
+  "58ee71f99fae7ae3": "Kunde inte installera mn",
+  "e57d235973320574": "Kunde inte ta bort mn",
+  "5b4fc2498f9667aa": "Kunde inte lägga till mn i PATH",
+  "00bdc6245073adbf": [
+    "En annan mn i ",
     ["path"],
     " körs först i en ny terminal. Ta bort den för att använda mncodes."
   ],
-  "f1a78ae0c6c6f842": ["Kör mncodes CLI som `t3` från valfri terminal i WSL (", ["distro"], ")."],
+  "9136a6746261b6ca": ["Kör mncodes CLI som `mn` från valfri terminal i WSL (", ["distro"], ")."],
   "985671631c3dd1db": [
     "Installerad i WSL (",
     ["distro"],
@@ -17820,14 +17820,14 @@
     ["path"],
     ". Öppna en ny WSL-terminal för att använda den."
   ],
-  "b5de56eab5cea1d8": [
+  "60cc3e8e2b6f3917": [
     "Installerad i WSL (",
     ["distro"],
     ") i ",
     ["path"],
-    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`."
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `mn`."
   ],
-  "57d1e00825b488bd": "Kör mncodes CLI som `t3` från valfri terminal.",
+  "8a6edc9fc7b48ae4": "Kör mncodes CLI som `mn` från valfri terminal.",
   "497204e7b2dfae2d": ["Installerad i ", ["path"], ". Öppna en ny terminal för att använda den."],
   "08a21c563e58a6e1": [
     "Installerad i ",
@@ -17837,13 +17837,13 @@
     ". Öppna en ny terminal för att använda den."
   ],
   "0f4950bf5da43e32": ["Installerad i ", ["path"], ", som inte finns i din PATH än."],
-  "06d1d1d6663b2bf2": [
+  "2fd5faa643b7a67d": [
     "Installerad i ",
     ["path"],
-    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `t3`."
+    ", som inte finns i din PATH än. Lägg till mappen i din PATH för att köra `mn`."
   ],
-  "9fcba6ab75be131d": "Ta bort",
-  "5a7141d30e272792": "Installera",
+  "179eb87a664faa88": "Ta bort",
+  "ebb86622a119cb9c": "Installera",
   "73076e4b1abe7154": "OpenRouter-modell",
   "3dd684fce2f7fd48": "Sök transkriberingsmodeller",
   "d6a83a50104ff552": "Kunde inte spara ändringen. Kontrollera anslutningen och försök igen.",
@@ -19623,7 +19623,7 @@
     ["target"],
     " med full åtkomst och hämtar därför parkopplingskoden. Ingen kod att klistra in."
   ],
-  "d7417ba9f3a49bf5": "Från Delning och åtkomst där, eller t3 pair",
+  "f9ae95236b1bf0d7": "Från Delning och åtkomst där, eller mn pair",
   "6cb06b0b48367329": ["Länka även ", ["target"], " tillbaka till ", ["source"]],
   "0af6c0790a164197": ["Agenter på ", ["target"], " kan då också arbeta på ", ["source"], "."],
   "390b19792f7b1601": [
@@ -20775,8 +20775,8 @@
   "9a6cce72a8ab8efe": "OpenConnect är på, men andra enheter kan inte nå den här miljön.",
   "93bd20f6adbe1eb1": "OpenConnect är på. Nåbarheten har inte kontrollerats än.",
   "6258f445341b5006": "OpenConnect är inte synkroniserat. Miljön är bara länkad för att publicera agentaktivitet, så andra enheter kan inte ansluta. Slå på OpenConnect för att reparera det.",
-  "ffdff97aced3efa4": "Miljön togs bort från OpenConnect. Kör `t3 connect link` på värden för att länka den igen.",
-  "c5c3ae0cea944007": "Kör `t3 connect link` på värden och starta sedan om mncode där.",
+  "f79849df15cdffea": "Miljön togs bort från OpenConnect. Kör `mn connect link` på värden för att länka den igen.",
+  "1b066c5327644289": "Kör `mn connect link` på värden och starta sedan om mncode där.",
   "6e2e0ba1e1976ebf": "Logga in för att skicka aktivitet till mobilaviseringar och liveaktiviteter.",
   "2b6e798036f18b77": "Skicka aktivitet till mobilaviseringar och liveaktiviteter utan OpenConnect.",
   "d7034d415686736e": "Publicera agentaktivitet till mobilklienter",
@@ -24051,7 +24051,7 @@
   "87826b0c9c56666e": "dölj verktygsanrop kommandon redigeringar sökningar arbetslogg aktivitet tyst chatt zen bara slutliga svar",
   "c5fe746ec731243f": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren tal meddela läs upp meddelanden aktivitet steg",
   "6a6e92b79568d715": "tillgänglighet a11y skärmläsare nvda jaws voiceover orca skärmläsaren fönstertitel fliktitel alt tab aktivitetsfält trådstatus ordning arbetar godkännande",
-  "88a0f175a2ee5030": "beta dela gäst bjud in länk kollega titta t3 connect tunnel",
+  "9beb9df6969209b4": "beta dela gäst bjud in länk kollega titta mn connect t3 tunnel",
   "250a9fc4b7e8bbda": "beta arbetsflöde workflow beständiga körningar automatisering steg schema webhook mapp",
   "ad9c3407cab83d7a": "arbetsflöde historik lagring ta bort gamla överhoppade körningar webhook workflow history retention skipped runs",
   "ab8f35e31aabf233": "beta komprimera komprimering kontext kontextfönster sammanfatta paus codex claude pi opencode",
@@ -24125,8 +24125,8 @@
   "d503b7b5c884e329": "genererade trådtitlar prompt anpassad stil namngivning byt namn generera om",
   "4a586e2689f2d497": "om sök efter uppdateringar ladda ner installera uppgradera version",
   "44d8a71d6a8af6ff": "versionskanal stabil latest nightly förhandsversion",
-  "57e546f4a6e5972e": "Kommandot t3",
-  "53950e7deed2d40e": "cli terminal skal sökväg installera kommandorad",
+  "e5accaa201a33bf8": "Kommandot mn",
+  "f270d7d47aec9571": "cli terminal skal sökväg installera kommandorad t3",
   "91b2507cf21becbe": "Mobilapp",
   "9fd00997254ee3c0": "telefon surfplatta iPhone iPad iOS Android App Store Google Play QR",
   "85f5f7c3376675f8": "Välkomstsida",
@@ -24215,7 +24215,7 @@
   "c9830652a255727f": "anslutningar server backend lokal fjärråtkomst administrativa behörigheter omfång parkopplingslänkar qr-kod auktoriserade klienter sessioner återkalla slutpunkt",
   "1c1929d5704758d3": "Länkade miljöer",
   "7a08bf5ecf7df3eb": "länka peer annan dator vps agenter arbetar där överlämning parkopplingskod",
-  "e20f0878193be8ee": "lägg till parkoppla backend värd kod ssh-konfiguration agent tunnel sparad t3 connect",
+  "9021e818fe6e89b9": "lägg till parkoppla backend värd kod ssh-konfiguration agent tunnel sparad mn connect t3",
   "4bfcc5874edbfbc4": "Lastbalansering",
   "71d313d6073a3f20": "automatisk dator miljö resurser cpu minne kapacitet preferens vikt delade projekt",
   "27c0cd860622936f": "Delning av pull requests",

@@ -671,7 +671,7 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Guest links"),
     to: "/settings/labs",
     scope: "environment-defaults",
-    searchTerms: [msg("beta share guest invite link teammate watch t3 connect tunnel")],
+    searchTerms: [msg("beta share guest invite link teammate watch mn connect t3 tunnel")],
   },
   {
     id: "workflows-beta",
@@ -1196,9 +1196,9 @@ const SETTINGS_SEARCH_ITEMS = [
   },
   {
     id: "cli-command",
-    title: msg("t3 command"),
+    title: msg("mn command"),
     to: "/settings/about",
-    searchTerms: [msg("cli terminal shell path install command line")],
+    searchTerms: [msg("cli terminal shell path install command line t3")],
     desktopOnly: true,
   },
   {
@@ -1811,7 +1811,7 @@ const SETTINGS_SEARCH_ITEMS = [
     id: "remote-environments",
     title: msg("Environments"),
     to: "/settings/connections",
-    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved t3 connect")],
+    searchTerms: [msg("add pair backend host code ssh config agent tunnel saved mn connect t3")],
   },
   {
     id: "load-balancing",

@@ -295,7 +295,6 @@ const setupServer = Effect.fn(function* (streamConfig: boolean | "empty" | "fail
       pid: process.pid,
       port: address.port,
       origin: `http://127.0.0.1:${address.port}`,
-      // After this test process started, so the start-time proof keeps it live.
       startedAt: "2100-01-01T00:00:00.000Z",
     }),
   );

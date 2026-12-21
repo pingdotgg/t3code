@@ -71,7 +71,7 @@ function recoveryHint(error: RelayProtectedError): string {
     case "RelayEnvironmentLinkLimitExceededError":
       return "Unlink an unused environment in OpenConnect, then restart mncode on this machine.";
     case "RelayAuthInvalidError":
-      return "Run `t3 connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `t3 connect logout`, then run `t3 connect` again. Restart mncode after signing in.";
+      return "Run `mn connect login` to check this machine's authorization. If the stored credential was revoked, sign out with `mn connect logout`, then run `mn connect` again. Restart mncode after signing in.";
     case "RelayEnvironmentLinkProofInvalidError":
       if (error.reason === "environment_key_mismatch") {
         return "OpenConnect already has this environment linked with a different key. Unlink it in OpenConnect, then restart mncode on this machine.";

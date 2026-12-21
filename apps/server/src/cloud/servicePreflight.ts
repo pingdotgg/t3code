@@ -91,13 +91,13 @@ export function runServicePreflight(input: {
     return {
       status: "blocked",
       version,
-      // A stale `t3` earlier on PATH (an old npm/nvm global) makes `t3 service install`
+      // A stale `mn` earlier on PATH (an old npm/nvm global) makes `mn service install`
       // reinstall itself and report success, so name the exact install and the path check.
       reason: [
-        `The installed service launcher speaks protocol ${launcherProtocol}, but t3@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
+        `The installed service launcher speaks protocol ${launcherProtocol}, but mn@${version} requires protocol ${SERVICE_LAUNCHER_PROTOCOL}.`,
         `On the server machine, install this exact CLI: \`${installCommand}\`.`,
-        `Check that \`t3 --version\` prints ${version} and that \`which -a t3\` lists no older t3 (such as an npm or nvm install) first, then run \`~/.local/bin/t3 service install\` (the installer's default path).`,
-        "Updating the desktop app does not update this CLI, and `t3 service update` only repairs the service with whichever CLI runs it.",
+        `Check that \`mn --version\` prints ${version} and that \`which -a mn\` lists no older mn (such as an npm or nvm install) first, then run \`~/.local/bin/mn service install\` (the installer's default path).`,
+        "Updating the desktop app does not update this CLI, and `mn service update` only repairs the service with whichever CLI runs it.",
       ].join(" "),
     };
   }

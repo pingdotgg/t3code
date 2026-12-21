@@ -37,7 +37,7 @@ export const trialUnderLauncher = Effect.fn("cli.service_preflight.trial")(funct
   const path = yield* Path.Path;
   const baseDir = path.dirname(path.dirname(databasePath));
   return {
-    updateCommand: `t3 update --yes --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`,
+    updateCommand: `mn update --yes --base-dir ${hostShellWord(yield* HostProcess.Platform, baseDir)}`,
     launcherVersion:
       launcherProtocol === 3
         ? yield* installedLauncherVersion().pipe(Effect.provide(ProcessRunner.layer))

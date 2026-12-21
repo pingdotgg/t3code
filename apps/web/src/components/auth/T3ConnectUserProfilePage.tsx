@@ -320,7 +320,7 @@ export function T3ConnectUserProfilePage() {
                 account.
               </T>
             </p>
-            <CommandBlock command="t3 connect" className="mt-3" />
+            <CommandBlock command="mn connect" className="mt-3" />
           </div>
         </div>
       </div>

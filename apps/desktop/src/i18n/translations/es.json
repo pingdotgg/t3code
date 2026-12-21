@@ -33,9 +33,9 @@
   "d53a7074ae423b9b": "mncode usará el backend de Windows en este inicio y volverá a intentar WSL la próxima vez que se abra la app.",
   "1d2cdba7f33a334f": "No se pudo iniciar el backend de WSL",
   "6d213dec810a3789": "Se usa el backend de Windows para que mncode pueda abrirse. Vuelve a activar el backend de WSL en Ajustes > Compartir y acceso cuando la distro de WSL esté arreglada.",
-  "79527743bf9d359a": "Otro servidor de mncode, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `--base-dir` con el directorio de mncode del servicio a cada comando. Después vuelve a abrir mncode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
-  "82118468cea9cd50": [
-    "Otro servidor de mncode, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `t3 update`. Si el lanzador antiguo no puede actualizarse, ejecuta `t3 service uninstall` y, si quieres, reinstálalo con `t3 service install` desde una CLI actual. Usa `npx t3@latest` si falta `t3` o está desactualizado, y pasa `",
+  "d96f89ee0f97e87c": "Otro servidor de mncode, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `mn update`. Si el lanzador antiguo no puede actualizarse, ejecuta `mn service uninstall` y, si quieres, reinstálalo con `mn service install` desde una CLI actual. Usa `npx t3@latest` si falta `mn` o está desactualizado, y pasa `--base-dir` con el directorio de mncode del servicio a cada comando. Después vuelve a abrir mncode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución.",
+  "2adca8f75ff0e731": [
+    "Otro servidor de mncode, como el servicio en segundo plano, está usando este directorio de datos, o hay configurado un servicio en segundo plano antiguo para él. Detén ese servidor o prueba `mn update`. Si el lanzador antiguo no puede actualizarse, ejecuta `mn service uninstall` y, si quieres, reinstálalo con `mn service install` desde una CLI actual. Usa `npx t3@latest` si falta `mn` o está desactualizado, y pasa `",
     ["flag"],
     "` a cada comando. Después vuelve a abrir mncode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
@@ -59,8 +59,8 @@
     ["command"],
     "` y vuelve a abrir mncode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "d23a4429ed01dd93": [
-    "Otro servidor de mncode (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de mncode (PID ",
+  "a0323fc11a1bdebc": [
+    "Otro servidor de mncode (por ejemplo, `mn serve` o uno iniciado por SSH) está usando este directorio de mncode (PID ",
     ["pid"],
     ", puerto ",
     ["port"],
@@ -68,8 +68,8 @@
     ["version"],
     "). Si lo inició por SSH una app de mncode en otra máquina, esa app lo reinicia: quita o desconecta allí ese entorno SSH, o cierra esa app. Después detén el servidor y vuelve a abrir mncode. También puedes definir otro T3CODE_HOME y emparejarte con el servidor en ejecución."
   ],
-  "f31e8448432229f1": [
-    "Otro servidor de mncode (por ejemplo, `t3 serve` o uno iniciado por SSH) está usando este directorio de mncode (PID ",
+  "3dbf02c9772a4ebd": [
+    "Otro servidor de mncode (por ejemplo, `mn serve` o uno iniciado por SSH) está usando este directorio de mncode (PID ",
     ["pid"],
     ", puerto ",
     ["port"],

@@ -29,9 +29,9 @@
   "d53a7074ae423b9b": "Przy tym uruchomieniu mncode użyje backendu Windows i spróbuje ponownie z WSL przy następnym starcie aplikacji.",
   "1d2cdba7f33a334f": "Nie udało się uruchomić backendu WSL",
   "6d213dec810a3789": "Przechodzimy na backend Windows, aby mncode mógł się otworzyć. Po naprawieniu dystrybucji WSL włącz ponownie backend WSL w Ustawienia > Udostępnianie i dostęp.",
-  "79527743bf9d359a": "Inny serwer mncode, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym mncode usługi. Następnie otwórz mncode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
-  "82118468cea9cd50": [
-    "Inny serwer mncode, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `t3 update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `t3 service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `t3 service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `t3` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",
+  "d96f89ee0f97e87c": "Inny serwer mncode, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `mn update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `mn service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `mn service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `mn` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `--base-dir` z katalogiem domowym mncode usługi. Następnie otwórz mncode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem.",
+  "2adca8f75ff0e731": [
+    "Inny serwer mncode, na przykład usługa w tle, korzysta z tego katalogu danych albo jest dla niego skonfigurowana starsza usługa w tle. Zatrzymaj ten serwer lub wykonaj `mn update`. Jeśli starszy program uruchamiający nie może się zaktualizować, wykonaj `mn service uninstall`, a opcjonalnie zainstaluj ponownie poleceniem `mn service install` z aktualnego interfejsu CLI. Użyj `npx t3@latest`, jeśli polecenie `mn` nie istnieje lub jest nieaktualne, i do każdego polecenia przekaż `",
     ["flag"],
     "`. Następnie otwórz mncode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
@@ -55,8 +55,8 @@
     ["command"],
     "`, a następnie otwórz mncode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "d23a4429ed01dd93": [
-    "Inny serwer mncode (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego mncode (PID ",
+  "a0323fc11a1bdebc": [
+    "Inny serwer mncode (na przykład `mn serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego mncode (PID ",
     ["pid"],
     ", port ",
     ["port"],
@@ -64,8 +64,8 @@
     ["version"],
     "). Jeśli aplikacja mncode na innym komputerze uruchomiła go przez SSH, ta aplikacja zrestartuje go ponownie: usuń lub rozłącz tam to środowisko SSH albo zamknij tę aplikację. Następnie zatrzymaj serwer i otwórz mncode ponownie. Możesz też ustawić oddzielne T3CODE_HOME i sparować się z uruchomionym serwerem."
   ],
-  "f31e8448432229f1": [
-    "Inny serwer mncode (na przykład `t3 serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego mncode (PID ",
+  "3dbf02c9772a4ebd": [
+    "Inny serwer mncode (na przykład `mn serve` albo serwer uruchomiony przez SSH) korzysta z tego katalogu domowego mncode (PID ",
     ["pid"],
     ", port ",
     ["port"],
