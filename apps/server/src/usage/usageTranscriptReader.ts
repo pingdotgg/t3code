@@ -348,25 +348,77 @@ async function guardMatches(
   }
 }
 
-// Without this, a cut-off frame after a complete one decodes as the first frame
-// alone. @types/node's ZstdOptions does not list the option yet.
-const ZSTD_DECOMPRESS_OPTIONS: NodeZlib.ZstdOptions & { readonly rejectGarbageAfterEnd: boolean } =
-  {
-    rejectGarbageAfterEnd: true,
-  };
+const ZSTD_FRAME_MAGIC = 0xfd2fb528;
+const ZSTD_SKIPPABLE_MAGIC = 0x184d2a50;
+const ZSTD_DICTIONARY_ID_BYTES = [0, 1, 2, 4] as const;
+const ZSTD_CONTENT_SIZE_BYTES = [0, 2, 4, 8] as const;
+
+async function readExactly(
+  handle: NodeFSP.FileHandle,
+  length: number,
+  position: number,
+): Promise<Buffer> {
+  const buffer = Buffer.alloc(length);
+  const { bytesRead } = await handle.read(buffer, 0, length, position);
+  if (bytesRead !== length) throw new Error("Truncated zstd frame");
+  return buffer;
+}
+
+/**
+ * Walks one frame's headers (RFC 8878 section 3.1) to find where it ends. Node's
+ * decoder before 24.22 stops after the first frame and accepts a truncated one.
+ */
+async function readZstdFrame(
+  handle: NodeFSP.FileHandle,
+  offset: number,
+  fileSize: number,
+): Promise<{ readonly end: number; readonly skippable: boolean }> {
+  const magic = (await readExactly(handle, 4, offset)).readUInt32LE(0);
+  if ((magic & 0xfffffff0) === ZSTD_SKIPPABLE_MAGIC) {
+    const end = offset + 8 + (await readExactly(handle, 4, offset + 4)).readUInt32LE(0);
+    if (end > fileSize) throw new Error("Truncated zstd frame");
+    return { end, skippable: true };
+  }
+  if (magic !== ZSTD_FRAME_MAGIC) throw new Error("Invalid zstd frame");
+  const descriptor = (await readExactly(handle, 1, offset + 4))[0]!;
+  if ((descriptor & 0x08) !== 0) throw new Error("Invalid zstd frame");
+  const singleSegment = (descriptor & 0x20) !== 0;
+  const contentSizeFlag = descriptor >> 6;
+  let position =
+    offset +
+    5 +
+    (singleSegment ? 0 : 1) +
+    ZSTD_DICTIONARY_ID_BYTES[descriptor & 0x03]! +
+    (contentSizeFlag === 0 && singleSegment ? 1 : ZSTD_CONTENT_SIZE_BYTES[contentSizeFlag]!);
+  for (let last = false; !last;) {
+    const header = (await readExactly(handle, 3, position)).readUIntLE(0, 3);
+    const type = (header >> 1) & 0x03;
+    if (type === 3) throw new Error("Invalid zstd block");
+    last = (header & 0x01) !== 0;
+    position += 3 + (type === 1 ? 1 : header >>> 3);
+  }
+  if ((descriptor & 0x04) !== 0) position += 4;
+  if (position > fileSize) throw new Error("Truncated zstd frame");
+  return { end: position, skippable: false };
+}
 
 // `.compose()` does not reliably hand decoder errors to the iterator, and an unhandled
 // one crashes the server. The awaited pipeline owns every error; finally destroys all.
-async function* readCompressedChunks(
+async function* decodeZstdFrame(
   handle: NodeFSP.FileHandle,
   start: number,
+  end: number,
 ): AsyncGenerator<Buffer> {
-  const file = handle.createReadStream({
-    start,
-    autoClose: false,
-    highWaterMark: READ_CHUNK_BYTES,
-  });
-  const decompressor = NodeZlib.createZstdDecompress(ZSTD_DECOMPRESS_OPTIONS);
+  // A FileHandle read stream closes the handle when destroyed, even without autoClose.
+  async function* file() {
+    for (let position = start; position < end;) {
+      const length = Math.min(READ_CHUNK_BYTES, end - position);
+      const chunk = await readExactly(handle, length, position);
+      position += length;
+      yield chunk;
+    }
+  }
+  const decompressor = NodeZlib.createZstdDecompress();
   const output = new NodeStream.PassThrough({ highWaterMark: READ_CHUNK_BYTES });
   const completion = NodeStreamPromises.pipeline(file, decompressor, output).then(
     () => undefined,
@@ -379,10 +431,21 @@ async function* readCompressedChunks(
     const failure = await completion;
     if (failure !== undefined) throw failure;
   } finally {
-    file.destroy();
     decompressor.destroy();
     output.destroy();
     await completion;
+  }
+}
+
+async function* readCompressedChunks(
+  handle: NodeFSP.FileHandle,
+  start: number,
+): AsyncGenerator<Buffer> {
+  const { size } = await handle.stat();
+  for (let offset = start; offset < size;) {
+    const frame = await readZstdFrame(handle, offset, size);
+    if (!frame.skippable) yield* decodeZstdFrame(handle, offset, frame.end);
+    offset = frame.end;
   }
 }
 

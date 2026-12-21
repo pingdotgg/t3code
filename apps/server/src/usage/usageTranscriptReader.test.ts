@@ -386,6 +386,25 @@ describe("readTranscriptRecords resume", () => {
       ),
     );
   });
+
+  it("walks multi-block zstd frames with a content checksum", async () => {
+    const lines = Array.from({ length: 4000 }, (_, index) => claudeLine(index + 10, index % 97));
+    const checksummed = NodeZlib.zstdCompressSync(lines.join(""), {
+      params: { [NodeZlib.constants.ZSTD_c_checksumFlag]: 1 },
+    });
+    const path = NodePath.join(dir, "blocks.jsonl.zst");
+
+    await NodeFSP.writeFile(
+      path,
+      Buffer.concat([checksummed, NodeZlib.zstdCompressSync(claudeLine(2, 7))]),
+    );
+    const parsed = await readTranscriptRecords(path, TEST_FORMATS.claude);
+    assert.strictEqual(parsed?.records.length, 4001);
+    assert.strictEqual(parsed?.records.at(-1)?.totals.outputTokens, 7);
+
+    await NodeFSP.writeFile(path, checksummed.subarray(0, -1));
+    assert.isNull(await readTranscriptRecords(path, TEST_FORMATS.claude));
+  });
 });
 
 describe("readPhysicalSourceId", () => {
