@@ -145,6 +145,24 @@ describe("active order", () => {
     assert.deepStrictEqual(order, ["dropped", "returned"]);
   });
 
+  it("reuses the sorted Settled shelf while other threads stream, as apps/web (#61397)", () => {
+    const older = thread("idle", "older", { settled: true, settledAt: "2026-12-01T00:00:00.000Z" });
+    const newer = thread("idle", "newer", { settled: true, settledAt: "2026-12-02T00:00:00.000Z" });
+    const partition = (working: ReturnType<typeof thread>) =>
+      partitionThreads({
+        threads: [older, working, newer],
+        projectScope: [],
+        workingShelf: false,
+        now: "2026-12-07T00:00:00.000Z",
+      });
+    const first = partition(thread("running", "streaming"));
+    assert.deepStrictEqual(
+      first.settled.map((row) => row.id),
+      ["newer", "older"],
+    );
+    assert.strictEqual(partition(thread("running", "streaming")).settled, first.settled);
+  });
+
   it("lists thread groups above ungrouped threads in Active and Snoozed, as apps/web (#51400)", () => {
     const group = { id: "g1", name: "Launch" };
     const keyed = (id: string, key: string, fields: object = {}) =>
