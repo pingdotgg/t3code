@@ -70,21 +70,16 @@ export function matchingScopedModel(
   return local;
 }
 
-// Only subscription probes that identify both the user and the workspace can
+// Only accounts the provider declares as subscriptions, with a known workspace,
 // establish that two different local instance IDs refer to the same account.
-function subscriptionEmail({ driver, auth }: ServerProvider) {
-  if (auth.status !== "authenticated" || auth.endpoint || !auth.workspaceId?.trim())
+function subscriptionEmail({ auth }: ServerProvider) {
+  if (
+    auth.status !== "authenticated" ||
+    auth.subscriptionAccount !== true ||
+    auth.endpoint ||
+    !auth.workspaceId?.trim()
+  )
     return undefined;
-  if (driver === "codex") {
-    if (auth.type !== "chatgpt" && auth.type !== "chatgptAuthTokens") return undefined;
-  } else if (driver === "claudeAgent") {
-    const plan = auth.type?.toLowerCase().replace(/[\s_-]+/g, "");
-    if (
-      !plan ||
-      !/^(?:claude)?(?:free|pro|max(?:plan|5x?|20x?)?|team|enterprise)(?:subscription)?$/.test(plan)
-    )
-      return undefined;
-  } else return undefined;
   return auth.email?.trim().toLowerCase() || undefined;
 }
 
@@ -112,9 +107,10 @@ function matchingProviderInstance(
     provider.auth.type === source.auth.type &&
     provider.auth.workspaceId === source.auth.workspaceId &&
     subscriptionEmail(provider) === email;
-  // A verified account conflict overrides the usual preference for the same ID.
-  if (exact && (!subscriptionEmail(exact) || matches(exact))) return exact;
+  if (exact && matches(exact)) return exact;
   const candidates = to.providers.filter(matches);
+  // Without a verified alternative, keep the same-ID slot unless it is a different verified account.
+  if (candidates.length === 0) return exact && !subscriptionEmail(exact) ? exact : undefined;
   const match = candidates.length === 1 ? candidates[0] : undefined;
   return match && currentDriver(match, to) ? match : undefined;
 }

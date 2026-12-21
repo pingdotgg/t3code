@@ -922,6 +922,7 @@ describe("model selections across environments", () => {
       type: "chatgpt",
       email: "work@example.com",
       workspaceId: "team",
+      subscriptionAccount: true,
     },
     checkedAt: "2026-01-01T00:00:00.000Z",
     models: [{ slug: "gpt-6-luna", name: "Luna", isCustom: false, capabilities: {} }],
@@ -1142,37 +1143,39 @@ describe("model selections across environments", () => {
     expect(plan.serverWrites[1]?.patch.defaultModelSelection).toEqual(onServer);
   });
 
-  it("only translates verified subscription accounts across IDs", () => {
-    const plan = (
-      driver: string,
-      type: string,
-      target: ServerProvider = remote,
-      workspaceId = "team",
-    ) => {
-      const account = (entry: ServerProvider) => ({
-        ...entry,
-        driver: ProviderDriverKind.make(driver),
-        auth: { ...entry.auth, type, workspaceId },
-      });
-      const from = account(local);
-      const to = account(target);
-      const targets = [
-        environment("Laptop", { settings: accountSettings(from) }),
-        environment("Server", { settings: accountSettings(to) }),
-      ];
-      return planScopedSettingsPatch(
+  it("only translates accounts the provider declares as subscriptions", () => {
+    const { subscriptionAccount: _declared, ...undeclared } = local.auth;
+    const from = { ...local, auth: undeclared };
+    const to = { ...remote, auth: { ...undeclared, email: remote.auth.email } };
+    const plan = planScopedSettingsPatch(
+      all,
+      configured,
+      { defaultModelSelection: selection },
+      options([to], from),
+    );
+    expect(plan.serverWrites).toEqual([]);
+  });
+
+  it("prefers the verified account over an unverified slot with the same ID", () => {
+    const disabled = { ...local, enabled: false, auth: { status: "unknown" as const } };
+    const apiKey = { ...local, auth: { status: "authenticated" as const, type: "apiKey" } };
+    for (const slot of [disabled, apiKey]) {
+      const settings = {
+        ...remoteSettings,
+        providerInstances: {
+          ...remoteSettings.providerInstances,
+          [local.instanceId]: { driver: local.driver, enabled: slot.enabled },
+        },
+      };
+      const targets = [configured[0]!, environment("Server", { settings })];
+      const plan = planScopedSettingsPatch(
         all,
         targets,
         { defaultModelSelection: selection },
-        options([to], from),
-      ).serverWrites;
-    };
-    expect(plan("claudeAgent", "pro")[1]?.patch.defaultModelSelection).toEqual(onServer);
-    expect(plan("claudeAgent", "pro", remote, "")).toEqual([]);
-    expect(plan("claudeAgent", "apiKey")).toEqual([]);
-    expect(plan("codex", "apiKey")).toEqual([]);
-    expect(plan("cursor", "pro")).toEqual([]);
-    expect(plan("cursor", "pro", local)).toHaveLength(2);
+        options([slot, remote]),
+      );
+      expect(plan.serverWrites[1]?.patch.defaultModelSelection).toEqual(onServer);
+    }
   });
 
   it("rejects a stale catalog after the local ID changes drivers", () => {
