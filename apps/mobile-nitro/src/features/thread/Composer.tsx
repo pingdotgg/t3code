@@ -1707,11 +1707,12 @@ export const Composer = memo(function Composer(props: {
             : []),
         ];
         if (actions.length === 0) return;
+        // Cancel first: Android gives the last button its own slot, so Open and Remove both show.
         const action = await showAlert(member.title, "", [
-          ...actions,
           { title: m(msg("Cancel")), style: "cancel" },
+          ...actions,
         ]);
-        const chosen = actions[action];
+        const chosen = actions[action - 1];
         if (chosen === undefined) return;
         if (chosen.style === "destructive") {
           removeMember(member.contextId);
