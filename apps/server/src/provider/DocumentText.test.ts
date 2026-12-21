@@ -857,6 +857,7 @@ describe("DocumentText", () => {
           evalue: "bad value",
           traceback: [cursorStyle + "Check\u001b_Ga=T;\nfoo\u001b\\ input\n", canceled],
         },
+        { output_type: "error", ename: "", evalue: "kernel reset", traceback: [] },
         { output_type: "stream", name: "stdout", text: "\u001b[32mExisting green text\u001b[0m" },
       ];
       NodeFS.writeFileSync(
@@ -872,11 +873,11 @@ describe("DocumentText", () => {
           ],
         }),
       );
-      const previous = path + "-v9.txt";
+      const previous = path + "-v10.txt";
       const current = extractedTextPath(path);
       NodeFS.writeFileSync(previous, "Build passed\nLatency: .3 ms\nReport ready\n");
       const expected =
-        "Output:\nBuild passed\nLatency: 42.3 ms\nReport ready\nFAIL: 42 tests\nValueError: bad value\nCheck input\nFAIL: 42 tests\nExisting green text";
+        "Output:\nBuild passed\nLatency: 42.3 ms\nReport ready\nFAIL: 42 tests\nValueError: bad value\nCheck input\nFAIL: 42 tests\nkernel reset\nExisting green text";
       expect(yield* Effect.promise(() => extractDocumentText(path, ".ipynb"))).toContain(expected);
       expect(yield* documents.ensure(path)).toBe(current);
       expect(NodeFS.readFileSync(current, "utf8")).toContain(expected);
