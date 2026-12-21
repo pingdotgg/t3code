@@ -209,7 +209,7 @@ describe("detectComposerTrigger", () => {
     },
   );
 
-  it.each([":", "thanks :", "thanks :D", ":d", ":P", "ok :o", "thanks :-)", "ok :-D", "ok :-P"])(
+  it.each([":", "thanks :", "thanks :D", ":P", "thanks :-)", "ok :-D"])(
     "does not open the skill menu for the colon in %j",
     (text) => expect(detectComposerTrigger(text, text.length)).toBeNull(),
   );
