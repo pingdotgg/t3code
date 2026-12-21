@@ -433,6 +433,9 @@ export const make = Effect.gen(function* () {
       yield* Queue.offer(readinessChanges, undefined);
       return true;
     }
+    if (fallback?.automaticIpv4 && !previous.automaticIpv4) {
+      yield* rollBackIpv4("previous connector exited");
+    }
     yield* Ref.update(activeRef, (current) => (current === previous ? fallback : current));
     return false;
   });
