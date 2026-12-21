@@ -193,17 +193,28 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         )
       : -1;
     if (activeIndex > 0 && options?.resumeTime) {
-      const better = yield* Effect.raceAll(
-        checks.slice(0, activeIndex).map((check, index) =>
-          Fiber.join(check).pipe(
-            Effect.filterOrFail((result) => result === "answered"),
-            Effect.as(index),
-          ),
+      const preferred = checks.slice(0, activeIndex);
+      const answers = preferred.map((check, index) =>
+        Fiber.join(check).pipe(
+          Effect.filterOrFail((result) => result === "answered"),
+          Effect.as(index),
         ),
-      ).pipe(
-        Effect.orElseSucceed(() => undefined),
-        Effect.forkChild,
       );
+      const better = yield* Effect.gen(function* () {
+        // All checks are already running. Only addresses with equal priority
+        // can win on latency alone.
+        for (let start = 0; start < activeIndex;) {
+          let end = start + 1;
+          if (routeOrder === "responsive") {
+            const kind = connectionRouteKind(routes[start]!);
+            while (end < activeIndex && connectionRouteKind(routes[end]!) === kind) end++;
+          }
+          const winner = yield* Effect.raceAll(answers.slice(start, end)).pipe(Effect.option);
+          if (Option.isSome(winner)) return winner.value;
+          start = end;
+        }
+        return undefined;
+      }).pipe(Effect.forkChild);
       const resumedAt = yield* Effect.raceAllFirst([
         options.resumeTime,
         Fiber.join(better).pipe(Effect.asVoid),
@@ -214,24 +225,35 @@ const connectOverRoutes = Effect.fn("ConnectionDriver.connectOverRoutes")(functi
         const dial = yield* attemptInTier(routes[activeIndex]!, provisional).pipe(
           Effect.forkIn(provisional),
         );
+        // At the deadline take the best answer so far, even if the tunnel
+        // is still opening. With no answers, let the next live route win.
+        const elapsed = (yield* Clock.monotonicTimeNanos) - resumedAt;
+        const remaining =
+          Duration.toNanosUnsafe(Duration.millis(ROUTE_CHECK_HEAD_START_MS)) - elapsed;
+        const winner = yield* Fiber.join(better).pipe(
+          Effect.timeoutOrElse({
+            duration: Duration.nanos(remaining > 0n ? remaining : 0n),
+            orElse: () => {
+              const index = preferred.findIndex((check) => {
+                const exit = check.pollUnsafe();
+                return exit && Exit.isSuccess(exit) && exit.value === "answered";
+              });
+              if (index >= 0) return Effect.succeed(index);
+              return Effect.raceFirst(
+                Fiber.join(dial).pipe(Effect.as(undefined)),
+                Effect.raceAll(answers).pipe(Effect.orElseSucceed(() => undefined)),
+              );
+            },
+          }),
+          Effect.forkChild,
+        );
         let first =
-          (yield* Effect.raceFirst(Fiber.join(dial), Fiber.join(better))) ??
+          (yield* Effect.raceFirst(Fiber.join(dial), Fiber.join(winner))) ??
           (yield* Fiber.join(dial));
         if (typeof first !== "number" && first._tag === "Success") {
-          // A fast tunnel can finish just before a reachable LAN answers. Bound
-          // that wait from resume, including the probe's head start on short wakes.
-          const elapsed = (yield* Clock.monotonicTimeNanos) - resumedAt;
-          const remaining =
-            Duration.toNanosUnsafe(Duration.millis(ROUTE_CHECK_HEAD_START_MS)) - elapsed;
-          const preferred = yield* Fiber.join(better).pipe(
-            Effect.timeoutOrElse({
-              duration: Duration.nanos(remaining > 0n ? remaining : 0n),
-              orElse: () => Effect.undefined,
-            }),
-          );
-          if (preferred === undefined)
-            return { ...first.success, refusedRouteIds, attemptedRouteIds };
-          first = preferred;
+          const index = yield* Fiber.join(winner);
+          if (index === undefined) return { ...first.success, refusedRouteIds, attemptedRouteIds };
+          first = index;
         }
         // A half-open socket may take a second to close. Do not make LAN wait for it.
         yield* Scope.close(provisional, Exit.void).pipe(

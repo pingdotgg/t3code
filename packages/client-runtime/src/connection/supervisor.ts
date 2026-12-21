@@ -1673,7 +1673,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     ]);
 
     if (establishment._tag === "Interrupted") {
-      if (establishment.redial) yield* startReplacement(establishment.redial, Effect.never);
+      if (establishment.redial) {
+        // Detach from any pending token exchange before the next dial can join it.
+        // The scope finalizer still owns socket cleanup.
+        adopting?.interruptUnsafe();
+        yield* startReplacement(establishment.redial, Effect.never);
+      }
       return {
         _tag: "Interrupted",
         established: false,
@@ -1837,6 +1842,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           const next = yield* Queue.take(signals);
           switch (next._tag) {
             case "Wakeup":
+              if (
+                next.reason === "network-changed" &&
+                lastLive &&
+                target._tag !== "PrimaryConnectionTarget"
+              ) {
+                yield* startReplacement(lastLive, Effect.never);
+              }
               return ConnectionWakeups.resetsRetryBackoff(next.reason);
             case "ConnectRequested":
             case "DisconnectRequested":
