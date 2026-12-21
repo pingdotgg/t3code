@@ -58,7 +58,37 @@ export function makeHttp1Dispatcher(
       });
 }
 
-const PROXY_ENV_NAMES = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] as const;
+const isSupportedAutomaticProxyUrl = (value: string): boolean => {
+  try {
+    const url = new URL(value);
+    // ProxyAgent / Pool only accepts http: or https: origins without path, query, or fragment.
+    return (
+      (url.protocol === "http:" || url.protocol === "https:") &&
+      url.pathname === "/" &&
+      url.search === "" &&
+      url.hash === ""
+    );
+  } catch {
+    return false;
+  }
+};
+
+const automaticProxyOptions = (
+  env: NodeJS.ProcessEnv,
+): Undici.EnvHttpProxyAgent.Options | undefined => {
+  if (env.NODE_USE_ENV_PROXY !== undefined) return undefined;
+  const httpProxy = firstNonEmpty(env.http_proxy, env.HTTP_PROXY);
+  const httpsProxy = firstNonEmpty(env.https_proxy, env.HTTPS_PROXY);
+  if (httpProxy === undefined && httpsProxy === undefined) return undefined;
+  if (httpProxy !== undefined && !isSupportedAutomaticProxyUrl(httpProxy)) return undefined;
+  if (httpsProxy !== undefined && !isSupportedAutomaticProxyUrl(httpsProxy)) return undefined;
+  return {
+    httpProxy: httpProxy ?? "",
+    httpsProxy: httpsProxy ?? "",
+    // A proxy the user never opted Node into must not swallow local server and preview probes.
+    noProxy: firstNonEmpty(env.no_proxy, env.NO_PROXY) ?? AUTOMATIC_NO_PROXY_DEFAULT,
+  };
+};
 
 /**
  * Whether outbound fetch should use the proxy the environment names. Node wires
@@ -66,15 +96,7 @@ const PROXY_ENV_NAMES = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy
  * the user's call and wins over this default.
  */
 export const shouldUseEnvProxy = (env: NodeJS.ProcessEnv): boolean =>
-  env.NODE_USE_ENV_PROXY === undefined &&
-  PROXY_ENV_NAMES.some((name) => (env[name]?.trim() ?? "") !== "");
-
-const automaticProxyOptions = (env: NodeJS.ProcessEnv): Undici.EnvHttpProxyAgent.Options => ({
-  httpProxy: firstNonEmpty(env.http_proxy, env.HTTP_PROXY) ?? "",
-  httpsProxy: firstNonEmpty(env.https_proxy, env.HTTPS_PROXY) ?? "",
-  // A proxy the user never opted Node into must not swallow local server and preview probes.
-  noProxy: firstNonEmpty(env.no_proxy, env.NO_PROXY) ?? AUTOMATIC_NO_PROXY_DEFAULT,
-});
+  automaticProxyOptions(env) !== undefined;
 
 /**
  * Preserves the EnvHttpProxyAgent installed by --use-env-proxy / NODE_USE_ENV_PROXY,
@@ -86,14 +108,23 @@ export function installHttp1FetchDispatcher(env: NodeJS.ProcessEnv = process.env
   // Node's agent comes from its internal undici copy, so `instanceof` against the npm class is false.
   const nodeUsesEnvProxy =
     current !== automaticDispatcher && current.constructor.name === "EnvHttpProxyAgent";
-  const autoProxy =
-    !nodeUsesEnvProxy && shouldUseEnvProxy(env) ? automaticProxyOptions(env) : undefined;
-  const dispatcher =
-    nodeUsesEnvProxy || autoProxy !== undefined
-      ? makeHttp1Dispatcher(undici, {}, autoProxy ?? {})
-      : new undici.Agent({ allowH2: false });
-  automaticDispatcher = autoProxy === undefined ? undefined : dispatcher;
-  automaticProxy = autoProxy;
+  const autoProxy = nodeUsesEnvProxy ? undefined : automaticProxyOptions(env);
+  let dispatcher: Undici.Dispatcher;
+  let installedAutoProxy: Undici.EnvHttpProxyAgent.Options | undefined;
+  if (nodeUsesEnvProxy) {
+    dispatcher = makeHttp1Dispatcher(undici, {}, {});
+  } else if (autoProxy !== undefined) {
+    try {
+      dispatcher = makeHttp1Dispatcher(undici, {}, autoProxy);
+      installedAutoProxy = autoProxy;
+    } catch {
+      dispatcher = new undici.Agent({ allowH2: false });
+    }
+  } else {
+    dispatcher = new undici.Agent({ allowH2: false });
+  }
+  automaticDispatcher = installedAutoProxy === undefined ? undefined : dispatcher;
+  automaticProxy = installedAutoProxy;
   undici.setGlobalDispatcher(dispatcher);
 }
 
