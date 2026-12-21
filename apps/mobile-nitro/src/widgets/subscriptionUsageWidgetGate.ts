@@ -25,7 +25,12 @@ export function createWidgetPresenceTracker(
     },
     refresh: async () => {
       const check = ++latestCheck;
-      const next = await checkInstalled().catch(() => true);
+      let next = installed;
+      try {
+        next = await checkInstalled();
+      } catch {
+        next = true;
+      }
       if (check === latestCheck && next !== installed) {
         installed = next;
         for (const listener of listeners) listener();
@@ -101,9 +106,14 @@ export function installGatedSubscriptionUsageRefresh<Id>(deps: {
     void check.then(settled, settled);
   };
 
+  let initializing = true;
   const unsubscribes = [
-    deps.subscribeCatalog(update),
-    deps.subscribeEnvironments(update),
+    deps.subscribeCatalog(() => {
+      if (!initializing) update();
+    }),
+    deps.subscribeEnvironments(() => {
+      if (!initializing) update();
+    }),
     deps.subscribeAppState(() => {
       if (disposed) return;
       const active = deps.isAppActive();
@@ -118,6 +128,7 @@ export function installGatedSubscriptionUsageRefresh<Id>(deps: {
     }),
     deps.widgetPresence.subscribe(sync),
   ];
+  initializing = false;
   if (wasActive) checkPresence();
   else sync();
 

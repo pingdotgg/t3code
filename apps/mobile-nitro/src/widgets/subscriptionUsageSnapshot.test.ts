@@ -148,4 +148,86 @@ describe("installGatedSubscriptionUsageRefresh", () => {
       vi.useRealTimers();
     }
   });
+
+  it("treats synchronous throws and async rejections from the widget check as installed", async () => {
+    let mode: "false" | "true" | "throw" | "reject" = "false";
+    const tracker = createWidgetPresenceTracker(() => {
+      if (mode === "throw") throw new Error("native bridge unavailable");
+      if (mode === "reject") return Promise.reject(new Error("widget host unavailable"));
+      return Promise.resolve(mode === "true");
+    });
+
+    expect(await tracker.refresh()).toBe(false);
+    expect(tracker.getSnapshot()).toBe(false);
+
+    mode = "throw";
+    const refreshEnvironment = vi.fn(async (_id: string) => undefined);
+    const stop = installGatedSubscriptionUsageRefresh({
+      isAppActive: () => true,
+      isCatalogReady: () => true,
+      getRefreshableEnvironments: () => ["env"],
+      refreshEnvironment,
+      subscribeCatalog: () => () => {},
+      subscribeEnvironments: () => () => {},
+      subscribeAppState: () => () => {},
+      startInterval: () => () => {},
+      widgetPresence: tracker,
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tracker.getSnapshot()).toBe(true);
+    expect(refreshEnvironment).toHaveBeenCalledTimes(1);
+    stop();
+
+    mode = "false";
+    expect(await tracker.refresh()).toBe(false);
+    mode = "reject";
+    expect(await tracker.refresh()).toBe(true);
+    mode = "true";
+    expect(await tracker.refresh()).toBe(true);
+  });
+
+  it("ignores synchronous catalog and environment callbacks during startup initialization", async () => {
+    let resolveCheck!: (installed: boolean) => void;
+    let first = true;
+    const tracker = createWidgetPresenceTracker(() => {
+      if (first) {
+        first = false;
+        return Promise.resolve(true);
+      }
+      return new Promise<boolean>((resolve) => {
+        resolveCheck = resolve;
+      });
+    });
+
+    expect(await tracker.refresh()).toBe(true);
+
+    const refreshEnvironment = vi.fn(async (_id: string) => undefined);
+    const stop = installGatedSubscriptionUsageRefresh({
+      isAppActive: () => true,
+      isCatalogReady: () => true,
+      getRefreshableEnvironments: () => ["env"],
+      refreshEnvironment,
+      subscribeCatalog: (onChange) => {
+        onChange();
+        return () => {};
+      },
+      subscribeEnvironments: (onChange) => {
+        onChange();
+        return () => {};
+      },
+      subscribeAppState: () => () => {},
+      startInterval: () => () => {},
+      widgetPresence: tracker,
+    });
+
+    expect(refreshEnvironment).toHaveBeenCalledTimes(0);
+
+    resolveCheck(false);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(tracker.getSnapshot()).toBe(false);
+    expect(refreshEnvironment).toHaveBeenCalledTimes(0);
+    stop();
+  });
 });
