@@ -67,7 +67,7 @@ const BARE_CHAR = String.raw`(?:[\p{L}\p{M}\p{N}._$+@-]|(?<=[\p{L}\p{N}])’(?=[
 // A failed recipe names it in brackets, e.g. `make: *** [Makefile:2: all] Error 1`; a sub-make's
 // `make[1]:` names a makefile in the folder it entered, so it stays unlinked.
 const MAKE_FILE = String.raw`(?:GNUmakefile|[Mm]akefile|${BARE_CHAR}+\.mk):\d+`;
-const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: (?:\*{3}|warning: (?:overriding|ignoring old) recipe for target) )|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
+const MAKE_LOCATION = String.raw`(?:^${MAKE_FILE}(?=: (?:\*{3} |warning: (?:overriding|ignoring old) recipe for target '.+'\s*$))|(?<=^g?make: (?:\*{3} )?\[)${MAKE_FILE}(?=: ))`;
 // Perl's `die` and `warn` name a script or module without a slash, e.g. `Died at app.pl line 3.`, and a
 // Carp frame ends at the line, e.g. `main::f() called at app.pl line 3`.
 const PERL_LOCATION = String.raw`(?<=\bat )${BARE_CHAR}+\.(?:p[lm]|t)(?= line \d+(?:[.,]|$))`;
