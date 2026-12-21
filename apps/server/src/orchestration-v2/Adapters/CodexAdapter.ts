@@ -1684,7 +1684,7 @@ interface DeferredCodexRootTerminal {
 
 interface CodexSubagentThreadContext {
   parentContext: ActiveCodexTurnContext;
-  readonly providerThread: OrchestrationV2ProviderThread;
+  providerThread: OrchestrationV2ProviderThread;
   readonly childThread: OrchestrationV2AppThread;
   readonly subagentNodeId: OrchestrationV2ExecutionNode["id"];
   readonly childRootNodeId: OrchestrationV2ExecutionNode["id"];
@@ -4237,7 +4237,33 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                 input.reasoningEffort,
               );
             }
-            if (registeredSubagents.has(input.nativeThreadId)) {
+            const registered = registeredSubagents.get(input.nativeThreadId);
+            if (registered !== undefined) {
+              // Codex can report a v1 child's activity before its spawn item.
+              if (
+                input.modelSwitch === true &&
+                registered.providerThread.nativeMetadata?.subagentModelSwitch !== true
+              ) {
+                registered.providerThread = {
+                  ...registered.providerThread,
+                  nativeMetadata: {
+                    ...registered.providerThread.nativeMetadata,
+                    subagentModelSwitch: true,
+                  },
+                  updatedAt: yield* DateTime.now,
+                };
+                const running = Array.from((yield* Ref.get(activeTurns)).values()).some(
+                  (turn) => turn.subagent === registered,
+                );
+                yield* emitProviderEvent({
+                  type: "provider_thread.updated",
+                  driver: CODEX_PROVIDER,
+                  providerThread: {
+                    ...registered.providerThread,
+                    status: running ? "active" : "idle",
+                  },
+                });
+              }
               return;
             }
 
@@ -8339,7 +8365,7 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   type: "provider_thread.updated",
                   driver: CODEX_PROVIDER,
                   providerThread: {
-                    ...input.context.providerThread,
+                    ...input.context.subagent.providerThread,
                     status: "idle",
                     updatedAt: input.completedAt,
                   },
@@ -10239,15 +10265,17 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
               const models =
                 adapterOptions.models === undefined ? [] : yield* adapterOptions.models;
               // `thread/settings/update` has no Cyber Access field, so a change would be lost.
+              // A child may inherit a program it does not report, so only a recorded one matches.
               const program = getModelSelectionStringOptionValue(
                 modelSelection,
                 "cyberAccessProgram",
               );
               const child = (yield* Ref.get(subagentThreads)).get(threadId)?.childThread;
-              const currentProgram =
-                getModelSelectionStringOptionValue(child?.modelSelection, "cyberAccessProgram") ??
-                codexCyberAccess(models, modelSelection.model)?.defaultProgram;
-              if (program !== undefined && program !== currentProgram) {
+              if (
+                program !== undefined &&
+                program !==
+                  getModelSelectionStringOptionValue(child?.modelSelection, "cyberAccessProgram")
+              ) {
                 return yield* new ProviderAdapter.ProviderAdapterProtocolError({
                   driver: CODEX_PROVIDER,
                   detail: "Codex cannot change Cyber Access on a running subagent.",
@@ -10260,7 +10288,8 @@ export const makeCodexAdapter = Effect.fn("makeCodexAdapter")(function* (
                   threadId,
                   model: modelSelection.model,
                   ...(effort === undefined ? {} : { effort }),
-                  ...(serviceTier === undefined ? {} : { serviceTier }),
+                  // Omitted, Codex would keep the child's previous tier (Fast included).
+                  serviceTier: serviceTier ?? null,
                 })
                 .pipe(withAppServerDeadline("thread/settings/update"));
             },

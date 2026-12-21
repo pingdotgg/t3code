@@ -20,10 +20,12 @@ export function SubagentModelControls(props: {
   readonly threadRef: ScopedThreadRef;
   readonly provider: ProviderInstanceEntry;
   readonly modelSelection: ModelSelection;
+  /** What the provider reports it runs, for options the saved selection leaves unset. */
+  readonly reportedModelSelection: ModelSelection | null;
   /** The catalog slug for the model; providers can report a dated id or an alias. */
   readonly model: string;
 }) {
-  const { ref, provider, modelSelection, model, threadRef } = props;
+  const { ref, provider, modelSelection, reportedModelSelection, model, threadRef } = props;
   const settings = useEnvironmentSettings(threadRef.environmentId);
   const saveThreadModel = useSaveThreadModel();
   const [open, setOpen] = useState(false);
@@ -67,9 +69,11 @@ export function SubagentModelControls(props: {
       />
       <TraitsPicker
         provider={provider.driverKind}
+        instanceId={provider.instanceId}
         models={provider.models}
         model={model}
         modelOptions={modelSelection.options ?? []}
+        reportedModelSelection={reportedModelSelection}
         allowPromptInjectedEffort={false}
         disabled={saving}
         onModelOptionsChange={(options) =>

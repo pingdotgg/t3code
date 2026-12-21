@@ -4485,6 +4485,10 @@ export default function ChatView(props: ChatViewProps) {
                                 effortLabel={providerSubagentEffortLabel}
                                 status={providerSubagentStatus}
                                 onOpenParent={parentThreadLink?.open ?? null}
+                                modelFixedByProvider={
+                                  serverProjection !== null &&
+                                  !subagentModelCanChange(serverProjection)
+                                }
                                 modelControls={
                                   canOperateThread &&
                                   activeThread !== undefined &&
@@ -4496,6 +4500,7 @@ export default function ChatView(props: ChatViewProps) {
                                       threadRef={scopeThreadRef(environmentId, activeThread.id)}
                                       provider={selectedProviderEntry}
                                       modelSelection={activeThread.modelSelection}
+                                      reportedModelSelection={reportedModelSelection}
                                       model={
                                         providerSubagentModelSlug ??
                                         activeThread.modelSelection.model

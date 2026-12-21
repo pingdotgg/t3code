@@ -6224,13 +6224,12 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
           source === "spawn" ? "high" : undefined,
         );
         // Codex refuses client input to the v2 subagents that only report activity.
-        if (source === "activity") {
-          assert.isFalse(
-            harness
-              .eventsOf("provider_thread.updated")
-              .some((e) => e.providerThread.nativeMetadata?.subagentModelSwitch === true),
-          );
-        }
+        assert.equal(
+          harness
+            .eventsOf("provider_thread.updated")
+            .some((e) => e.providerThread.nativeMetadata?.subagentModelSwitch === true),
+          source !== "activity",
+        );
         if (source !== "activity") {
           const completed = harness.subagents().find((s) => s.status === "completed");
           assert.equal(
@@ -6290,6 +6289,7 @@ describe("CodexAdapter subagents, rollback, fork & unconfirmed Stop", () => {
         threadId: childThreadId,
         model: "gpt-5.5",
         effort: "low",
+        serviceTier: null,
       });
       const refused = yield* apply("refused").pipe(Effect.flip);
       assert.include(refused.message, "Codex did not change this subagent's model.");

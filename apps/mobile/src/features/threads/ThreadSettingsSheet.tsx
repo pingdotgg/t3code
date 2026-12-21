@@ -1326,12 +1326,18 @@ export function ExistingThreadSettingsRouteScreen({
     threadAllowsProviderSwitch({ thread: selectedThread, projection: structure?.projection })
       ? undefined
       : modelSelection.instanceId;
-  const modelOptions = buildModelOptions(
+  const offeredModelOptions = buildModelOptions(
     serverConfig,
     modelSelection,
     lockedProviderInstanceId,
     selectedThread.projectId,
   );
+  // The lock admits compatible instances, but a provider-run subagent stays on its own.
+  const modelOptions = isProviderSubagent
+    ? offeredModelOptions.filter(
+        (option) => option.selection.instanceId === selectedThread.modelSelection.instanceId,
+      )
+    : offeredModelOptions;
   const updateModelSelection = (selection: ModelSelection) =>
     selectThreadModel(route.params, selection, m);
 

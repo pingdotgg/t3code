@@ -27,6 +27,8 @@ export function ProviderSubagentBar(props: {
   readonly onOpenParent: (() => void) | null;
   /** Set when the provider lets a person change this subagent's model; it replaces the label. */
   readonly modelControls?: ReactNode;
+  /** Without controls, whether the provider is the reason rather than missing permission. */
+  readonly modelFixedByProvider: boolean;
   readonly actions?: ReactNode;
 }) {
   const { status } = props;
@@ -81,20 +83,26 @@ export function ProviderSubagentBar(props: {
                 iconClassName="size-4"
               />
             ) : null}
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <span className="min-w-0 truncate font-medium text-foreground">
-                    {props.modelLabel}
-                  </span>
-                }
-              />
-              <TooltipPopup>
-                <T>
-                  The provider chose this model when the subagent started, and it cannot change.
-                </T>
-              </TooltipPopup>
-            </Tooltip>
+            {props.modelFixedByProvider ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="min-w-0 truncate font-medium text-foreground">
+                      {props.modelLabel}
+                    </span>
+                  }
+                />
+                <TooltipPopup>
+                  <T>
+                    The provider chose this model when the subagent started, and it cannot change.
+                  </T>
+                </TooltipPopup>
+              </Tooltip>
+            ) : (
+              <span className="min-w-0 truncate font-medium text-foreground">
+                {props.modelLabel}
+              </span>
+            )}
             {props.effortLabel === null ? null : (
               <span className="shrink-0 text-muted-foreground">{props.effortLabel}</span>
             )}

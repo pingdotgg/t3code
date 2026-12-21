@@ -180,6 +180,8 @@ interface ActiveTurn {
   missedEvents: boolean;
   steps: number;
   readonly models: Set<string>;
+  // A subagent can switch models mid-turn, so each step's window follows the model it ran on.
+  stepModel: string | undefined;
   lastStep: Tokens | undefined;
   before: string | null | undefined;
   compaction: { readonly nativeId: string; readonly startedAt: DateTime.Utc } | undefined;
@@ -1839,6 +1841,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       missedEvents: false,
       steps: 0,
       models: new Set(),
+      stepModel: undefined,
       lastStep: undefined,
       before: undefined,
       compaction: undefined,
@@ -2600,7 +2603,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       if (turn === undefined) return;
       const directory = directoryOf(turn.input.runtimePolicy.cwd);
       const lastStep = turn.lastStep;
-      let window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+      let window = windowOf(
+        turn.input.runtimePolicy.cwd,
+        turn.stepModel ?? turn.input.modelSelection.model,
+      );
       // Await any cold-start catalog refresh before clearing state.active so interruption keeps the turn recoverable.
       const waitedForModels =
         lastStep !== undefined &&
@@ -2615,7 +2621,10 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.heldEnd = terminal;
           return;
         }
-        window = windowOf(turn.input.runtimePolicy.cwd, turn.input.modelSelection.model);
+        window = windowOf(
+          turn.input.runtimePolicy.cwd,
+          turn.stepModel ?? turn.input.modelSelection.model,
+        );
       }
       const promptDropped = terminal.status === "interrupted" && turn.unsent;
       state.active = undefined;
@@ -3263,7 +3272,8 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           return yield* emitCompaction(state, turn, "failed");
         case "session.step.started":
           turn.startedSteps += 1;
-          turn.models.add(`${event.data.model.providerID}/${event.data.model.id}`);
+          turn.stepModel = `${event.data.model.providerID}/${event.data.model.id}`;
+          turn.models.add(turn.stepModel);
           return;
         case "session.step.ended":
         case "session.step.failed": {
@@ -3278,7 +3288,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           turn.usage.reasoning += tokens.reasoning;
           const stepWindow = windowOf(
             turn.input.runtimePolicy.cwd,
-            turn.input.modelSelection.model,
+            turn.stepModel ?? turn.input.modelSelection.model,
           );
           if (stepWindow === undefined) {
             yield* startModelRefresh(directoryOf(turn.input.runtimePolicy.cwd));
@@ -6000,8 +6010,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
       applySubagentModelSelection: Effect.fn("OpenCode2Adapter.applySubagentModelSelection")(
         function* ({ providerThread, modelSelection }) {
           const sessionId = yield* sessionIdOf(providerThread);
-          const child = threads.get(sessionId);
-          const directory = child?.directory ?? session.cwd;
+          const directory = threads.get(sessionId)?.directory ?? session.cwd;
           yield* readModelsOnce(directory);
           const model = listedModelRef(modelSelection, directory);
           if (model === undefined) {
@@ -6013,15 +6022,21 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           yield* client.session
             .switchModel({ sessionID: Session.ID.make(sessionId), model })
             .pipe(Effect.timeout(REQUEST_REPLY_TIMEOUT));
-          if (child === undefined) return;
-          child.model = model;
-          for (const call of callsAttachedTo(child)) {
-            call.model = modelSelection.model;
-            yield* emitSubagent(call);
-          }
+          // Only the state update takes the lock: parent and sibling events wait on it.
+          yield* lock.withPermit(
+            Effect.gen(function* () {
+              const child = threads.get(sessionId);
+              if (child === undefined) return;
+              child.model = model;
+              for (const call of callsAttachedTo(child)) {
+                call.model = modelSelection.model;
+                yield* emitSubagent(call);
+              }
+            }),
+          );
         },
         (effect) =>
-          lock.withPermit(effect).pipe(
+          effect.pipe(
             Effect.mapError((cause) =>
               isProviderAdapterError(cause)
                 ? cause
