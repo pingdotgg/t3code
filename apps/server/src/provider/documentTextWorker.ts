@@ -7,6 +7,7 @@ import { characterEntities } from "character-entities";
 import { SaxesParser, type SaxesTagPlain } from "saxes";
 import * as Yauzl from "yauzl";
 import { notebookOutputGroups, notebookStreamText } from "@t3tools/shared/notebookOutput";
+import { rtfDropDownChoices } from "@t3tools/shared/rtfFormField";
 import { terminalOutputPlainText } from "@t3tools/shared/terminalOutput";
 
 const MAX_INPUT = 16 * 1024 * 1024;
@@ -2075,10 +2076,13 @@ function xml(
       const mark = (node.attrs["current-state"] ?? node.attrs.state) === "checked" ? "☒" : "☐";
       odtControls.set(node.attrs.id, `${mark} ${node.attrs.label ?? ""}`.trimEnd());
     }
-    // A list box shows its selected options and a combo box its current text; a cleared field shows nothing.
+    // A list box shows its selected options and a combo box or text field its current text; a cleared field shows nothing.
     if (
       extension === ".odt" &&
-      (node.name === "option" || node.name === "listbox" || node.name === "combobox") &&
+      (node.name === "option" ||
+        node.name === "listbox" ||
+        node.name === "combobox" ||
+        node.name === "text") &&
       namespaceOf(tag.name, [...stack, node]) === ODF_FORM_NS
     ) {
       if (node.name === "option" && parent.name === "listbox") {
@@ -3465,6 +3469,8 @@ function* rtfParts(
   const characterStyle = /\*[\r\n]*\\cs-?\d/y;
   const characterStyles = new Map<number, RtfCharacterStyle>();
   let footnoteDepth: number | undefined;
+  const dropDownChoice = rtfDropDownChoices(source);
+  let shownEntry: number | undefined;
   // Read ordinary printable ASCII as one span, but leave RTF syntax and encoded bytes
   // to the decoder. A multibyte code page may use an ASCII byte as its trailing byte.
   const plainAscii = /[\u0020-\u005b\u005d-\u007a|~]+/y;
@@ -3557,8 +3563,10 @@ function* rtfParts(
           if (button && field && !hidden(field)) {
             state.skip = false;
             i += button[0].length;
-          }
+          } else if (field && !hidden(field)) shownEntry = dropDownChoice(i + 1);
         }
+        // A drop-down form field with no cached result shows the entry its instruction picks.
+        if (control === "ffl" && i + 1 === shownEntry) state.skip = false;
         if (control === "stylesheet") state.stylesheet = true;
         else if (control === "cs" && Number.isSafeInteger(value)) {
           if (state.stylesheet) {

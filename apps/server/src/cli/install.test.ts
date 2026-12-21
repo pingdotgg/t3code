@@ -199,6 +199,54 @@ it.layer(NodeServices.layer)("t3 install", (it) => {
       );
       yield* windows(installCli());
       assert.equal(yield* fs.readFileString(shim), `@echo off\r\n"${executable}" %*`);
+      // A junction to binDir on PATH is still this install; another t3 still shadows it.
+      const binJunction = path.join(root, "bin-junction");
+      yield* fs.symlink(path.join(root, "bin"), binJunction);
+      const otherWinBin = path.join(root, "other-win-bin");
+      yield* fs.makeDirectory(otherWinBin);
+      yield* fs.writeFileString(path.join(otherWinBin, "t3.exe"), "");
+      const windowsOnPath = (PATH: string) =>
+        provide(installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")), { PATH });
+      const viaJunction = yield* windowsOnPath(`${binJunction};${otherWinBin}`);
+      assert.isTrue(viaJunction.onPath);
+      assert.isUndefined(viaJunction.shadowedBy);
+      const viaJunctionCased = yield* provide(
+        installCli().pipe(
+          Effect.provideService(HostProcess.Platform, "win32"),
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            realPath: (target) =>
+              target === path.join(binJunction, "t3.cmd")
+                ? fs.realPath(target).pipe(Effect.map((real) => real.toUpperCase()))
+                : fs.realPath(target),
+          }),
+        ),
+        { PATH: `${binJunction};${otherWinBin}` },
+      );
+      assert.isTrue(viaJunctionCased.onPath);
+      assert.isUndefined(viaJunctionCased.shadowedBy);
+      const shadowedWin = yield* windowsOnPath(`${otherWinBin};${binJunction}`);
+      assert.isFalse(shadowedWin.onPath);
+      assert.equal(shadowedWin.shadowedBy, path.join(otherWinBin, "t3.exe"));
+      // A higher-precedence t3.exe in binDir (direct or junctioned) still shadows t3.cmd.
+      const directBinDir = path.join(root, "bin");
+      const sameDirExe = path.join(directBinDir, "t3.exe");
+      yield* fs.writeFileString(sameDirExe, "");
+      for (const candidateDir of [binJunction, directBinDir]) {
+        const shadowedSameDir = yield* windowsOnPath(`${candidateDir};${otherWinBin}`);
+        assert.isFalse(shadowedSameDir.onPath);
+        assert.equal(shadowedSameDir.shadowedBy, path.join(candidateDir, "t3.exe"));
+        const cmdFirst = yield* provide(
+          installCli().pipe(Effect.provideService(HostProcess.Platform, "win32")),
+          { PATH: `${candidateDir};${otherWinBin}`, PATHEXT: ".CMD;.EXE" },
+        );
+        assert.isTrue(cmdFirst.onPath);
+        assert.isUndefined(cmdFirst.shadowedBy);
+      }
+      yield* fs.remove(sameDirExe);
+      const directNoExe = yield* windowsOnPath(`${directBinDir};${otherWinBin}`);
+      assert.isTrue(directNoExe.onPath);
+      assert.isUndefined(directNoExe.shadowedBy);
       const unrunnable = yield* windows(
         installCli().pipe(
           Effect.provideService(

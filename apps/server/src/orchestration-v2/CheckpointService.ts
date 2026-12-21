@@ -569,7 +569,7 @@ export const layer: Layer.Layer<
             cwd: input.scope.cwd,
             checkpointRef,
           });
-          const shared = input.ordinalWithinScope > 0 && input.thread?.worktreePath === null;
+          const shared = input.ordinalWithinScope > 0 && input.thread !== undefined;
           const copied =
             !exists &&
             input.sourceOrdinalWithinScope !== undefined &&
