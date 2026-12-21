@@ -412,6 +412,18 @@ describe("Spec: Connection Lifecycle, Routing, Wakeups, and Registry", () => {
       ),
     );
 
+    it.effect("refreshes a settled read if the tunnel went silent before a LAN move", () =>
+      run(
+        ...moving,
+        Story.Host.setProbeBehavior(box, { mode: "silent" }),
+        ...onLan,
+        Story.Host.setProbeBehavior(box, { mode: "ok" }),
+        Story.advance("3 seconds"),
+        Story.PullRequests.expectHostStats(box, { detailByNumber: { 1: 2, 2: 2 } }),
+        Story.PullRequests.releaseHostGate(box, "detail"),
+      ),
+    );
+
     it.effect("closes both sockets on sign-out", () =>
       run(
         ...moving,

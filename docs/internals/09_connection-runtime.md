@@ -99,11 +99,14 @@ active connections stay manageable without extending the credential's lifetime.
 - A preferred LAN address can answer a host check before a healthy tunnel answers its probe.
   Keep the fallback and probe running during the upgrade. A proxy can allow HTTP but
   silently drop the upgrade. Limit that wait and cool down a failed route before redialing.
-- A move between live routes keeps successful reads. If the old probe fails or misses
-  its deadline, refresh reads made before the switch. A later switch can finish first,
-  so keep track of which socket served each read. Give requests, including commands that
-  stream progress, time to finish. Retry pending or failed reads on the new socket, even
-  when the old transport fails before the new session is published. Subscriptions, activity
-  reports and HTTP origin checks follow the physical socket and never hold up a move.
+  A brief offline report can cancel a good upgrade, so cancellation alone must not delay the next check.
+- Every switch needs evidence that the old socket was live. Start a probe at the switch
+  if none is running. If it fails or misses its deadline, refresh reads made before the
+  switch. A later switch can finish first, so track which socket served each read.
+  Retry pending or failed reads on the new socket.
+- After the probe succeeds, keep the old socket only to deliver outstanding replies,
+  including the last frame of a long command. A later close does not invalidate reads.
+  A T3 Connect account change must close these sockets even if the active route is now LAN.
+  Subscriptions, activity reports and HTTP origin checks follow the physical socket.
 - Durable subscriptions follow replacement sessions automatically. Reconnection never auto-replays
   mutations—retry and idempotency belong to each operation.

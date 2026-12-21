@@ -1214,8 +1214,9 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           if (ConnectionWakeups.resetsRetryBackoff(next.reason)) {
             wokeDuringSetup = true;
           }
-          if (next.reason === "credentials-changed" && usesRelay) {
+          if (next.reason === "credentials-changed") {
             yield* FiberSet.clear(retiring);
+            if (!usesRelay) break;
             yield* logManagedRelayAccountChange;
             return { resetRetry: false };
           }
@@ -1234,9 +1235,10 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     if (next._tag === "DisconnectRequested") {
       return true;
     }
-    // Only a session over T3 Connect holds the old account's credential.
-    if (next._tag === "Wakeup" && next.reason === "credentials-changed" && isRelayLease(lease)) {
+    // A previous tunnel can still be finishing a command after a move to LAN.
+    if (next._tag === "Wakeup" && next.reason === "credentials-changed") {
       yield* FiberSet.clear(retiring);
+      if (!isRelayLease(lease)) return false;
       yield* logManagedRelayAccountChange;
       return true;
     }
@@ -1360,45 +1362,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     );
   });
 
-  // A checked route can fail at upgrade. Keep the live lease and its streams
-  // until the new socket is ready and outstanding requests have had time to finish.
-  const moveToRoute = Effect.fnUntraced(function* (lease: ConnectedLease, routeId: string) {
-    if (!(yield* canUseCheckedRoute(routeId))) return false;
-    yield* Ref.set(replacementSynchronizedRoutes, 0);
-    return yield* Effect.acquireUseRelease(
-      Effect.forkIn(connectReplacement({ onlyRouteId: routeId }), supervisorScope),
-      (dial) =>
-        Effect.gen(function* () {
-          const ready = Effect.gen(function* () {
-            const result = yield* Fiber.await(dial).pipe(
-              Effect.timeoutOption(establishmentTimeout),
-            );
-            if (Option.isNone(result) || Exit.isFailure(result.value)) return null;
-            if (lease.session.awaitIdle) {
-              yield* lease.session.awaitIdle.pipe(Effect.timeoutOption("5 seconds"));
-            }
-            return result.value.value;
-          });
-          // Leave any new wake or disconnect for the monitor.
-          const result = yield* Effect.raceFirst(
-            ready,
-            Queue.peek(signals).pipe(Effect.as(undefined)),
-          );
-          if (result === undefined || !(yield* canUseCheckedRoute(routeId))) return false;
-          if (!result || result.closed.pollUnsafe()) {
-            yield* coolDownRoute(routeId);
-            return false;
-          }
-          RpcSession.continueQueries(lease.session, result.lease.session);
-          replacement = dial;
-          replacementReady = true;
-          return true;
-        }),
-      // The supervisor's scope may already be closing on sign-out.
-      (dial) => (replacement === dial ? Effect.void : closeReplacement(dial)),
-    );
-  });
-
   // Returning to the app, an explicit retry, and the network reporting offline
   // all probe the live session instead of replacing it, so a healthy socket is
   // not torn down (the offline report is often wrong, for example for a
@@ -1466,28 +1429,65 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       else yield* cancelPreferred;
       replacement = dial;
       replacementReady = true;
-      const remaining = pending && pending.deadline - (yield* Clock.monotonicTimeNanos);
+      const remaining = pending
+        ? pending.deadline - (yield* Clock.monotonicTimeNanos)
+        : Duration.toNanosUnsafe(REMOTE_SILENT_SOCKET_AFTER);
       // Once the probe deadline has passed, publish a fresh query session.
-      if (remaining !== undefined && remaining <= 0n) return true;
+      if (remaining <= 0n) return true;
       const invalidate = RpcSession.continueQueries(lease.session, ready.value.lease.session);
       if (invalidate) {
+        const probe = pending?.fiber ?? (yield* Effect.forkScoped(lease.session.probe));
         finishHandover = Effect.gen(function* () {
-          if (pending && remaining !== undefined) {
-            const response = yield* Fiber.await(pending.fiber).pipe(
-              Effect.timeoutOption(Duration.nanos(remaining)),
-            );
-            if (Option.isNone(response) || Exit.isFailure(response.value)) return yield* invalidate;
-          }
+          const response = yield* Fiber.join(probe).pipe(
+            Effect.raceFirst(lease.session.closed),
+            Effect.timeout(Duration.nanos(remaining)),
+            Effect.exit,
+          );
+          if (Exit.isFailure(response)) return yield* invalidate;
+          // Once confirmed, losing the old socket can only affect its running commands.
           if (lease.session.awaitIdle)
-            yield* lease.session.awaitIdle.pipe(Effect.timeoutOption("5 seconds"));
-        }).pipe(
-          Effect.raceFirst(
-            lease.session.closed.pipe(Effect.catch(() => (pending ? invalidate : Effect.void))),
-          ),
-        );
+            yield* lease.session.awaitIdle.pipe(
+              Effect.raceFirst(Effect.ignore(lease.session.closed)),
+              Effect.timeoutOption("5 minutes"),
+            );
+        });
       }
       return true;
     });
+    // A checked route can fail at upgrade. Keep the live lease and its streams
+    // until the new socket is ready. Give pending reads a chance to finish before replaying them.
+    const moveToRoute = Effect.fnUntraced(function* (routeId: string) {
+      if (!(yield* canUseCheckedRoute(routeId))) return false;
+      yield* Ref.set(replacementSynchronizedRoutes, 0);
+      return yield* Effect.acquireUseRelease(
+        Effect.forkIn(connectReplacement({ onlyRouteId: routeId }), supervisorScope),
+        (dial) =>
+          Effect.gen(function* () {
+            const ready = Effect.gen(function* () {
+              const result = yield* Fiber.await(dial).pipe(
+                Effect.timeoutOption(establishmentTimeout),
+              );
+              if (Option.isNone(result) || Exit.isFailure(result.value)) return null;
+              if (lease.session.awaitIdle) {
+                yield* lease.session.awaitIdle.pipe(Effect.timeoutOption("5 seconds"));
+              }
+              return result.value.value;
+            });
+            // Leave any new wake or disconnect for the monitor.
+            const result = yield* Effect.raceFirst(
+              ready,
+              Queue.peek(signals).pipe(Effect.as(undefined)),
+            );
+            if (result === undefined || !(yield* canUseCheckedRoute(routeId))) return false;
+            if (result && (yield* takeOver(dial))) return true;
+            yield* coolDownRoute(routeId);
+            return false;
+          }),
+        // The supervisor's scope may already be closing on sign-out.
+        (dial) => (replacement === dial ? Effect.void : closeReplacement(dial)),
+      );
+    });
+
     const preferredReady = Effect.suspend(() =>
       preferred
         ? Fiber.join(preferred.ready).pipe(Effect.as({ _tag: "PreferredReady" as const }))
@@ -1496,11 +1496,13 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     const takePreferred = Effect.fnUntraced(function* (pending?: PendingProbe) {
       if (!preferred) return false;
       const { dial, routeId } = preferred;
-      if ((yield* canUseCheckedRoute(routeId)) && (yield* takeOver(dial, pending))) {
-        preferred = undefined;
-        return true;
+      if (yield* canUseCheckedRoute(routeId)) {
+        if (yield* takeOver(dial, pending)) {
+          preferred = undefined;
+          return true;
+        }
+        yield* coolDownRoute(routeId);
       }
-      yield* coolDownRoute(routeId);
       yield* cancelPreferred;
       return false;
     });
@@ -1514,7 +1516,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
         if (
           !preferred &&
           next.generation === lease.generation &&
-          (yield* moveToRoute(lease, next.routeId))
+          (yield* moveToRoute(next.routeId))
         )
           return true;
         continue;
@@ -2010,6 +2012,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
           const next = yield* Queue.take(signals);
           switch (next._tag) {
             case "Wakeup": {
+              if (next.reason === "credentials-changed") yield* FiberSet.clear(retiring);
               // A cold check can stall on a pooled HTTP connection from the old network.
               const previous = lastLive;
               if (
