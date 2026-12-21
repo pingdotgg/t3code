@@ -2266,6 +2266,17 @@ describe("extractTerminalLinks", () => {
     expect(extractTerminalLinks(line, "/w").map((link) => link.text)).toEqual([text]);
   });
 
+  it("reads no Node error header from a sentence that holds a second path", () => {
+    expect(extractTerminalLinks("/usr/bin/node is at /w/a.js:1").map((link) => link.text)).toEqual([
+      "/usr/bin/node",
+      "/w/a.js:1",
+    ]);
+    expect(extractTerminalLinks("see /x/my dir/a.js:3").map((link) => link.text)).toEqual([
+      "/x/my",
+      "dir/a.js:3",
+    ]);
+  });
+
   it("reads no Node error header from a spaced row the viewport cuts off", () => {
     expect(
       extractTerminalLinks("/w/my dir/a.js:1", undefined, true).map((link) => link.text),
