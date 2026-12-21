@@ -185,8 +185,20 @@ function openedWrappers(line: string): number {
   return opened;
 }
 
+// Every opener below starts with one of these after at most three spaces, so prose skips them.
+const CLOSER_MARKERS = new Set(["`", "~", "<", "$", "\\"]);
+const NON_PARAGRAPH_MARKERS = new Set([...CLOSER_MARKERS, "#", ">", "-", "*", "_"]);
+const THEMATIC_MARKERS = new Set(["-", "*", "_"]);
+
+function markerAfterIndent(text: string): string {
+  let i = 0;
+  while (i < 3 && text.charCodeAt(i) === 32) i++;
+  return text.charAt(i);
+}
+
 /** Whether `text` opens a block that ends a paragraph and is not one itself. */
 function opensNonParagraph(text: string, math: boolean): boolean {
+  if (!NON_PARAGRAPH_MARKERS.has(markerAfterIndent(text))) return false;
   return (
     ATX_HEADING.test(text) ||
     THEMATIC_BREAK.test(text) ||
@@ -199,9 +211,11 @@ function opensNonParagraph(text: string, math: boolean): boolean {
 
 /** Null means the block ends on this line. Undefined means no block opens. */
 function blockCloser(line: string, math: boolean): ((line: string) => boolean) | null | undefined {
+  if (!CLOSER_MARKERS.has(markerAfterIndent(line))) return undefined;
   const fence = FENCE_OPEN.exec(line)?.[1];
   if (fence) {
     return (next) => {
+      if (markerAfterIndent(next) !== fence[0]) return false;
       const match = FENCE_OPEN.exec(next);
       const closer = match?.[1];
       return (
@@ -1252,7 +1266,15 @@ function splitMarkdownBlocks(
     const line = knownLines && first ? sourceLine.replace(/^\uFEFF/, "") : sourceLine;
     const chars = lineStarts[lineIndex]! - lineStarts[chunkStartLine]!;
     const blank = BLANK_LINE.test(line);
-    const whitespace = /^[ \t]*/.exec(line)![0];
+    let whitespaceEnd = 0;
+    for (let code = line.charCodeAt(0); code === 32 || code === 9;) {
+      code = line.charCodeAt(++whitespaceEnd);
+    }
+    const whitespace = line.slice(0, whitespaceEnd);
+    const lineMarker = markerAfterIndent(line);
+    const atxHeading = lineMarker === "#" && ATX_HEADING.test(line);
+    const thematicBreak = THEMATIC_MARKERS.has(lineMarker) && THEMATIC_BREAK.test(line);
+    const quoteLine = lineMarker === ">";
     const indent = indentationColumn(whitespace);
     const afterEmptyListItem =
       emptyListItem && !blank && indent < (nestedListIndents.at(-1) ?? listContentIndent);
@@ -1287,9 +1309,10 @@ function splitMarkdownBlocks(
     let setextHeading = false;
 
     // A block at the margin after a blank line closes every quote and list.
+    // The first line may have lost a BOM, so test the raw line before the second.
     if (
       lineIndex > 0 &&
-      BLANK_LINE.test(sourceLines[lineIndex - 1]!) &&
+      (knownLines && lineIndex === 1 ? BLANK_LINE.test(sourceLines[0]!) : afterBlankLine) &&
       /^[^\s>]/.test(line) &&
       !CONTAINER_MARKERS.test(line)
     ) {
@@ -1347,7 +1370,7 @@ function splitMarkdownBlocks(
           containedFootnoteEnd = -1;
         }
       } else if (inFootnoteDef) {
-        if (BLANK_LINE.test(line)) {
+        if (blank) {
           pendingFootnoteBlanks.push(line);
           handledAsFootnote = true;
         } else if (pendingFootnoteBlanks.length > 0) {
@@ -1399,7 +1422,7 @@ function splitMarkdownBlocks(
         if (cutPoint && openWrappers === 0) flush(lineIndex);
         else if (cutPoint) heldCut = lineIndex;
 
-        if (isBodyLine !== null && !BLANK_LINE.test(line)) {
+        if (isBodyLine !== null && !blank) {
           if (!(inList ? BODY_CODE_INDENT : FOOTNOTE_CONTINUATION_INDENT).test(line)) {
             inIndentedCode = false;
             inList = LIST_ITEM_START.test(line) || (inList && !afterBlankLine);
@@ -1494,7 +1517,6 @@ function splitMarkdownBlocks(
           handledAsFootnote = true;
         } else {
           const afterStandaloneBlock = afterHeading && openedStandaloneBlock && dedented;
-          const thematicBreak = THEMATIC_BREAK.test(line);
           // Find the item this line can continue without dropping deeper items on lazy prose.
           let survivingItems = dedented ? 0 : nestedListIndents.length;
           for (let start = 0; start < survivingItems;) {
@@ -1506,7 +1528,7 @@ function splitMarkdownBlocks(
             ? 0
             : (nestedListIndents[survivingItems - 1] ?? listContentIndent);
           const canStartBlock = indent - contentColumn <= 3;
-          const content = canStartBlock ? line.slice(whitespace.length) : "";
+          const content = canStartBlock ? line.slice(whitespaceEnd) : "";
           const staysInContainer =
             listContentIndent === Infinity ||
             (!dedented && survivingItems === nestedListIndents.length);
@@ -1532,13 +1554,13 @@ function splitMarkdownBlocks(
           const item = thematicBreak ? null : LIST_ITEM.exec(content);
           const marker = item?.[1];
           let itemContent = item ? content.slice(item[0].length) : "";
-          const itemIsEmpty = BLANK_LINE.test(itemContent);
+          const itemIsEmpty = item !== null && BLANK_LINE.test(itemContent);
           const opensItem: boolean =
             item !== null &&
             (!paragraphOpen ||
               (dedented && listContentIndent !== Infinity) ||
               survivingItems < nestedListIndents.length ||
-              (afterQuote && !BLOCK_QUOTE.test(line)) ||
+              (afterQuote && !quoteLine) ||
               (!itemIsEmpty && (!/^\d/.test(marker!) || /^1[.)]$/.test(marker!))));
           if (
             survivingItems < nestedListIndents.length &&
@@ -1605,6 +1627,7 @@ function splitMarkdownBlocks(
               : "";
           const listCloser =
             fenceIndent &&
+            CLOSER_MARKERS.has(markerAfterIndent(fenceContent)) &&
             (FENCE_OPEN.test(fenceContent) ||
               TEXT_SPANNING_BLOCKS.some(([open]) => open.test(fenceContent)))
               ? blockCloser(fenceContent, math)
@@ -1626,24 +1649,21 @@ function splitMarkdownBlocks(
             : listCloser
               ? (next: string) => listCloser(next.slice(fenceIndent))
               : blockCloser(line, math);
+          // An undefined closer means this line holds no fence or spanning opener.
           openedStandaloneBlock =
             Boolean(listCloser) ||
-            (FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
-            TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line));
+            (closer !== undefined &&
+              ((FENCE_OPEN.test(line) && (dedented || /^ ?[`~]/.test(line))) ||
+                TEXT_SPANNING_BLOCKS.some(([open]) => open.test(line))));
           closes = closer ?? null;
           displayMathStart =
             !indentedCode && !listCloser && closes !== null && DISPLAY_MATH_OPEN.test(line)
               ? lineIndex
               : -1;
           closedBlock = closer === null;
-          if (
-            closer === null ||
-            setextHeading ||
-            ATX_HEADING.test(line) ||
-            THEMATIC_BREAK.test(line)
-          ) {
+          if (closer === null || setextHeading || atxHeading || thematicBreak) {
             resetFlow(lineIndex + 1);
-          } else if (closer === undefined && HTML_STANDALONE_TAG.test(line)) {
+          } else if (closer === undefined && lineMarker === "<" && HTML_STANDALONE_TAG.test(line)) {
             // Type-7 HTML cannot interrupt prose. Keep ambiguous tags beyond the parse
             // budget with their following lines, as a cut could expose literal HTML as Markdown.
             if (htmlStarts === undefined && lineIndex > flowStart) {
@@ -1713,7 +1733,7 @@ function splitMarkdownBlocks(
               afterBlankLine ||
               lineIndex === definitionEnd + 1 ||
               afterHeading ||
-              (afterClosedQuoteLeaf && !BLOCK_QUOTE.test(line)) ||
+              (afterClosedQuoteLeaf && !quoteLine) ||
               interruptedFootnote)
           ) {
             let definition = pendingDefinitions?.get(lineIndex);
@@ -1749,10 +1769,9 @@ function splitMarkdownBlocks(
               : !opensNonParagraph(line, math));
           inTable = continuesTable && paragraphOpen && !item;
           // Later `>` lines continue the quote's paragraph; only the first one interrupts.
-          const opensQuote = BLOCK_QUOTE.test(line) && !afterQuote;
-          afterQuote =
-            BLOCK_QUOTE.test(line) || (afterQuote && paragraphOpen && !(item && opensItem));
-          const quoted = QUOTE_MARKERS.exec(line)?.[0];
+          const opensQuote = quoteLine && !afterQuote;
+          afterQuote = quoteLine || (afterQuote && paragraphOpen && !(item && opensItem));
+          const quoted = quoteLine ? QUOTE_MARKERS.exec(line)![0] : undefined;
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
           const depth = quoted?.split(">").length ?? 0;
           const inQuotedFence = quotedFence?.depth === depth;
@@ -1790,7 +1809,7 @@ function splitMarkdownBlocks(
           const lazyQuoteLine =
             quoted === undefined &&
             afterQuote &&
-            !BLANK_LINE.test(line) &&
+            !blank &&
             !LIST_ITEM.test(line) &&
             !opensNonParagraph(line, math);
           quotedList =
@@ -1824,12 +1843,12 @@ function splitMarkdownBlocks(
             !isDefinition &&
             !containedFootnote &&
             !skippedContainedFootnote &&
-            !BLANK_LINE.test(line) &&
-            !QUOTED_BLANK_LINE.test(line) &&
+            !blank &&
+            !(quoteLine && QUOTED_BLANK_LINE.test(line)) &&
             (!isSpanningBlockOpen(line, math) || INLINE_MATH_LINE.test(line))
           ) {
             isBodyLine[lineIndex] =
-              ATX_HEADING.test(line) || thematicBreak || setextHeading
+              atxHeading || thematicBreak || setextHeading
                 ? 2
                 : (item && opensItem) || opensQuote
                   ? 3
@@ -1870,10 +1889,7 @@ function splitMarkdownBlocks(
     afterHeading =
       !handledAsFootnote &&
       closes === null &&
-      (openedStandaloneBlock ||
-        setextHeading ||
-        ATX_HEADING.test(line) ||
-        THEMATIC_BREAK.test(line));
+      (openedStandaloneBlock || setextHeading || atxHeading || thematicBreak);
   }
   if (inFootnoteDef) finishFootnoteDef();
   flush(sourceLines.length);
