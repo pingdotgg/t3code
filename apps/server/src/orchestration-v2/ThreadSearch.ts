@@ -309,7 +309,13 @@ function hasSimpleGraphemesAround(text: string, index: number): boolean {
  * Marks pair over the whole paragraphs around the range, because the excerpt can hold only
  * one end of a span.
  */
-function sliceWithoutMarks(text: string, start: number, end: number, html: boolean): string {
+function sliceWithoutMarks(
+  text: string,
+  start: number,
+  end: number,
+  html: boolean,
+  matchStart: number,
+): string {
   // Only delimiters overlapping this slice can remove characters from it.
   const excerpt = text.slice(start, end);
   if (!(html ? /[*`<>]/ : /[*`]/).test(excerpt)) return excerpt;
@@ -336,17 +342,21 @@ function sliceWithoutMarks(text: string, start: number, end: number, html: boole
     }
   }
   const hidden = new Set<number>();
-  let fenced: ReadonlyArray<readonly [number, number]> | undefined;
+  const fenced = html ? fencedCode(text, to) : [];
+  let fence = 0;
   let opener: number | undefined;
   for (let index = 0; index < marks.length; index++) {
     const { at, mark } = marks[index]!;
     if (mark.startsWith("\n")) {
       opener = undefined;
     } else if (mark.startsWith("<")) {
-      fenced ??= fencedCode(text, to);
-      if (html && !fenced.some(([open, close]) => from + at > open && from + at < close)) {
-        hidden.add(index);
-      }
+      const position = from + at;
+      while (fence < fenced.length && fenced[fence]![1] <= position) fence++;
+      const inFence = fence < fenced.length && fenced[fence]![0] < position;
+      // A tag holding the match stays, so the match shows; so does a tag escaped with a backslash.
+      const holdsMatch = position <= matchStart && matchStart < position + mark.length;
+      const escaped = /(?:^|[^\\])(?:\\\\)*\\$/.test(context.slice(Math.max(0, at - 32), at));
+      if (html && !inFence && !holdsMatch && !escaped) hidden.add(index);
     } else if (mark.startsWith("`")) {
       const closer = codeClosers.get(index);
       if (closer !== undefined) {
@@ -431,7 +441,7 @@ export function buildSearchSnippet(
       if (lastRaw) rawEnd = start + lastRaw.index + lastRaw.segment.length;
     }
   }
-  const shown = sliceWithoutMarks(text, start, rawEnd, source === "assistant")
+  const shown = sliceWithoutMarks(text, start, rawEnd, source === "assistant", matchStart)
     .replace(/\s+/g, " ")
     .trim();
   // Stop between grapheme clusters: half a flag or a joined emoji draws as another character.

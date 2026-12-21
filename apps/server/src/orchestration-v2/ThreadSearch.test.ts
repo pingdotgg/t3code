@@ -1280,6 +1280,15 @@ it("hides inline HTML tags in snippets, as the thread shows the text", () => {
     ),
     "html <div> <kbd>Ctrl</kbd> </div>",
   );
+  // A tag that holds the match, or one escaped with a backslash, shows as written.
+  assert.equal(
+    ThreadSearch.buildSearchSnippet('<img alt="Latency" src="plot.png">', 10, "assistant"),
+    '<img alt="Latency" src="plot.png">',
+  );
+  assert.equal(
+    ThreadSearch.buildSearchSnippet("Use \\<div> in the example", 6, "assistant"),
+    "Use \\<div> in the example",
+  );
   assert.equal(
     ThreadSearch.buildSearchSnippet("Why does the <div> collapse with a <br> in it?", 0, "user"),
     "Why does the <div> collapse with a <br> in it?",
