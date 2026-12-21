@@ -4,12 +4,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test"
 
 import { toastManager } from "../components/ui/toast";
 import {
+  type ComposerFileAttachment,
   type ComposerImageAttachment,
   DraftId,
+  queuedRunEditDraftId,
   useComposerDraftStore,
 } from "../composerDraftStore";
 import { useThreadUndoNotice } from "../hooks/showThreadUndoNotice";
+import { questionAttachmentDraftId } from "../questionAttachments";
 import { releaseDraftAttachments } from "./attachmentUploadQueue";
+import { releaseComposerDraftUploads, releaseProjectDraftUploads } from "./composerDraftUploads";
 import { discardComposerDraft, discardComposerDraftContent } from "./discardComposerDraft";
 
 vi.mock("./attachmentUploadQueue", () => ({ releaseDraftAttachments: vi.fn() }));
@@ -131,5 +135,94 @@ describe("discardComposerDraftContent", () => {
     expect(releaseDraftAttachments).toHaveBeenCalledWith([preview.image]);
     expect(useThreadUndoNotice.getState().notice).toBeNull();
     await expect(fetch(preview.image.previewUrl)).rejects.toThrow();
+  });
+});
+
+function fileAttachment(name: string, uploadedAttachmentId?: string): ComposerFileAttachment {
+  return {
+    type: "file",
+    id: name,
+    name,
+    mimeType: "audio/webm",
+    sizeBytes: 12,
+    file: new File(["voice bytes"], name, { type: "audio/webm" }),
+    ...(uploadedAttachmentId ? { uploadedAttachmentId, uploadEnvironmentId: environmentId } : {}),
+  };
+}
+
+describe("composerDraftUploads", () => {
+  it("releases main, queued-edit, and question draft uploads for a deleted thread only", () => {
+    using mainImg = imagePreview("main.png");
+    using editImg = imagePreview("edit.png");
+    using qImg = imagePreview("question.png");
+    using siblingImg = imagePreview("sibling.png");
+    using otherEnvImg = imagePreview("other-env.png");
+    const editVoice = fileAttachment("voice-edit.webm", "upload-edit");
+    const qVoice = fileAttachment("voice-q.webm", "upload-q");
+    const otherEnv = EnvironmentId.make("environment-remote");
+    const siblingThread = scopeThreadRef(environmentId, ThreadId.make("thread-1:child"));
+    const otherEnvThread = scopeThreadRef(otherEnv, threadRef.threadId);
+    const editKey = queuedRunEditDraftId(threadRef, "run:1");
+    const questionKey = questionAttachmentDraftId(environmentId, threadRef.threadId, "req:1", "q1");
+    const store = useComposerDraftStore.getState();
+    store.addImage(threadRef, mainImg.image);
+    store.addImage(editKey, editImg.image);
+    store.addFiles(editKey, [editVoice]);
+    store.addImages(questionKey, [qImg.image]);
+    store.addFiles(questionKey, [qVoice]);
+    store.addImages(queuedRunEditDraftId(siblingThread, "run-1"), [siblingImg.image]);
+    store.addImages(queuedRunEditDraftId(otherEnvThread, "run-1"), [otherEnvImg.image]);
+    store.addImages(questionAttachmentDraftId(otherEnv, threadRef.threadId, "req-1", "q1"), [
+      otherEnvImg.image,
+    ]);
+
+    releaseComposerDraftUploads(threadRef);
+
+    const released = vi
+      .mocked(releaseDraftAttachments)
+      .mock.calls.flatMap(([attachments]) => attachments.map((a) => a.id));
+    expect(released.toSorted()).toEqual(
+      ["main.png", "edit.png", "voice-edit.webm", "question.png", "voice-q.webm"].toSorted(),
+    );
+  });
+
+  it("releases draft-session, thread, queued-edit, and question uploads once on project deletion", () => {
+    using sessionImg = imagePreview("session.png");
+    using sessionQImg = imagePreview("session-question.png");
+    using threadImg = imagePreview("thread.png");
+    using editImg = imagePreview("proj-edit.png");
+    using qImg = imagePreview("proj-question.png");
+    using otherProjImg = imagePreview("other-proj.png");
+    const otherProjectRef = scopeProjectRef(environmentId, ProjectId.make("project-2"));
+    const otherDraftId = DraftId.make("draft-2");
+    const store = useComposerDraftStore.getState();
+    store.setProjectDraftThreadId(projectRef, draftId);
+    store.setProjectDraftThreadId(otherProjectRef, otherDraftId);
+    const sessionThreadId = store.getDraftSession(draftId)!.threadId;
+    store.addImages(draftId, [sessionImg.image]);
+    store.addImages(questionAttachmentDraftId(environmentId, sessionThreadId, "r0", "q0"), [
+      sessionQImg.image,
+    ]);
+    store.addImages(threadRef, [threadImg.image]);
+    store.addImages(queuedRunEditDraftId(threadRef, "run-2"), [editImg.image]);
+    store.addImages(questionAttachmentDraftId(environmentId, threadRef.threadId, "r2", "q2"), [
+      qImg.image,
+    ]);
+    store.addImages(otherDraftId, [otherProjImg.image]);
+
+    releaseProjectDraftUploads(projectRef, [threadRef, threadRef]);
+
+    const released = vi
+      .mocked(releaseDraftAttachments)
+      .mock.calls.flatMap(([attachments]) => attachments.map((a) => a.id));
+    expect(released.toSorted()).toEqual(
+      [
+        "session.png",
+        "session-question.png",
+        "thread.png",
+        "proj-edit.png",
+        "proj-question.png",
+      ].toSorted(),
+    );
   });
 });
