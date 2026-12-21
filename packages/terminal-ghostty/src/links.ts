@@ -1010,7 +1010,7 @@ function extractUnframedLinks(
     ? PERL_SPACED_LOCATION_PATTERN.exec(separatedLine)
     : null;
   const kshSpacedFile =
-    continues || !separatedLine.includes("]: ") || separatedLine.includes("\\ ")
+    continues || !separatedLine.includes("]: ")
       ? null
       : KSH_SPACED_LOCATION_PATTERN.exec(separatedLine);
   const checkbashismsFile = separatedLine.startsWith("possible bashism in ")
@@ -1050,7 +1050,9 @@ function extractUnframedLinks(
     (hadolintFile?.[0].includes(" ") ? hadolintFile : null) ??
     (rakuSpacedFile?.[0].includes(" ") ? rakuSpacedFile : null) ??
     (perlSpacedFile?.[0].includes(" ") ? perlSpacedFile : null) ??
-    (kshSpacedFile?.[0].includes(" ") ? kshSpacedFile : null) ??
+    (kshSpacedFile?.[0].includes(" ") && !kshSpacedFile[0].includes("\\ ")
+      ? kshSpacedFile
+      : null) ??
     (checkbashismsFile?.[0].includes(" ") ? checkbashismsFile : null) ??
     (groovyFile?.[0].includes(" ") ? groovyFile : null) ??
     (dashScript?.[0].includes(" ") ? dashScript : null) ??

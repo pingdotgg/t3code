@@ -2268,6 +2268,9 @@ describe("extractTerminalLinks", () => {
         fallback: { text: "./scripts/deploy.ksh:4", end: 28 },
       },
     ]);
+    expect(extractTerminalLinks("./my dir/deploy.ksh[4]: a\\ b")[0]?.text).toBe(
+      "./my dir/deploy.ksh[4]",
+    );
     expect(extractTerminalLinks("./my\\ dir/deploy.ksh[4]: foo")).toEqual([
       {
         kind: "path",
