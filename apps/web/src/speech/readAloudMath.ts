@@ -19,7 +19,7 @@ let engine: Promise<typeof import("speech-rule-engine/mjs/common/system.js")> | 
 let engineLocale = "";
 let queue: Promise<void> = Promise.resolve();
 
-export function resolveMathLocale(locale: string) {
+function resolveMathLocale(locale: string) {
   const language = (locale.split("-")[0] ?? "").toLowerCase();
   return language !== "base" && Object.hasOwn(RULES, language) ? language : "en";
 }
