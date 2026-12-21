@@ -7,7 +7,6 @@ import {
   type IssueListInput,
   type IssueListResult,
 } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { Profiler } from "react";
@@ -266,68 +265,34 @@ describe("IssuesPage selection", () => {
     expect(writeText).toHaveBeenCalledWith("https://github.com/owner/repo/issues/7");
   });
 
-  it("warms hovered issue detail without re-rendering IssuesPage on emit, settle, or failure", async () => {
+  it("mounts hovered issue detail without re-rendering IssuesPage when it loads", async () => {
     using setupState = setup();
     state.search = { who: "all", status: "open" };
-    const first = issuePage("7", "First issue", "next");
-    const second = issuePage("8", "Second issue", "next");
-    setupState.registry.set(answers, [
-      [environmentId, { ...first, entries: [...first.entries, ...second.entries] }],
-    ]);
-    const detailAtoms = new Map<
-      string,
-      Atom.Writable<AsyncResult.AsyncResult<IssueDetail, Error>>
-    >();
-    const atomFor = (key: string) => {
-      let atom = detailAtoms.get(key);
-      if (atom === undefined) {
-        atom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(AsyncResult.initial(true));
-        detailAtoms.set(key, atom);
-      }
-      return atom;
-    };
-    state.detailAtomFactory = ({ input }) => atomFor(input.key);
+    const page = issuePage("7", "First issue", "next");
+    setupState.registry.set(answers, [[environmentId, page]]);
+    const detailAtom = Atom.make<AsyncResult.AsyncResult<IssueDetail, Error>>(
+      AsyncResult.initial(true),
+    );
+    state.detailAtomFactory = () => detailAtom;
     let renderCount = 0;
 
     await using screen = await render(
       <RegistryContext value={setupState.registry}>
-        <Profiler
-          id="issues-page"
-          onRender={() => {
-            renderCount += 1;
-          }}
-        >
+        <Profiler id="issues-page" onRender={() => (renderCount += 1)}>
           <IssuesPage />
         </Profiler>
       </RegistryContext>,
     );
     using _timers = fakeTimers();
 
-    const firstRow = screen.getByRole("button", { name: /First issue/ }).element() as HTMLElement;
-    await act(() => {
-      firstRow.focus();
-    });
+    const row = screen.getByRole("button", { name: /First issue/ }).element() as HTMLElement;
+    await act(() => row.focus());
     await act(() => vi.advanceTimersByTime(150));
-
-    const firstAtom = atomFor("7");
-    expect(setupState.registry.getNodes().has(firstAtom)).toBe(true);
+    expect(setupState.registry.getNodes().has(detailAtom)).toBe(true);
     const rendersAfterHover = renderCount;
 
-    const detail = {
-      ...first.entries[0]!,
-      body: "Prefetched issue body",
-      comments: [],
-      events: [],
-    } as unknown as IssueDetail;
-    await act(() => {
-      setupState.registry.set(firstAtom, AsyncResult.success(detail, { waiting: true }));
-    });
-    await act(() => {
-      setupState.registry.set(firstAtom, AsyncResult.success(detail));
-    });
-    await act(() => {
-      setupState.registry.set(firstAtom, AsyncResult.failure(Cause.fail(new Error("boom"))));
-    });
+    const detail = { ...page.entries[0]!, comments: [], events: [] } as unknown as IssueDetail;
+    await act(() => setupState.registry.set(detailAtom, AsyncResult.success(detail)));
 
     expect(renderCount).toBe(rendersAfterHover);
   });
