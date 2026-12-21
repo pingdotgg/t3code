@@ -22515,7 +22515,7 @@
   "d3d4ee48c1a1c271": "Nie udało się anulować pobierania",
   "61dcc4eb4e4ea337": "Nie udało się usunąć modelu",
   "fcd0d677469f083a": "Nie udało się użyć modelu z tej ścieżki",
-  "bf891ecb23f4db40": "Żaden plik pod tą ścieżką nie pasuje do obsługiwanego modelu z katalogu.",
+  "9f3a92c32c642cc5": "Żaden plik pod tą ścieżką nie pasuje do obsługiwanego modelu z katalogu lub ten model jest już zainstalowany.",
   "f604a0ac7b8d5637": "Ścieżka do pliku lub folderu modelu już obecnego w tym środowisku",
   "18cdcfdb859e8bde": "Już pobrane gdzie indziej? Wklej ścieżkę pliku lub folderu modelu",
   "798b900ac3d8496c": "Oczekiwanie na połączenie środowiska",

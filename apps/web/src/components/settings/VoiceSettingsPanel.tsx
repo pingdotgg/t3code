@@ -784,7 +784,7 @@ function useVoiceModels(prepared: PreparedConnection | null) {
     label: string,
     work: () => Promise<unknown>,
     downloadId?: string,
-    notFoundMessage?: string,
+    formatError?: (error: unknown) => string | undefined,
   ) => {
     if (!prepared || !canManage) return;
     const current = epoch.current;
@@ -797,13 +797,11 @@ function useVoiceModels(prepared: PreparedConnection | null) {
         toastManager.add({
           type: "error",
           title: label,
-          description: isSpeechModelBusyError(error)
-            ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
-            : notFoundMessage && isSpeechModelNotFoundError(error)
-              ? notFoundMessage
-              : error instanceof Error
-                ? (thrownErrorMessage(error, m) ?? error.message)
-                : String(error),
+          description:
+            formatError?.(error) ??
+            (error instanceof Error
+              ? (thrownErrorMessage(error, m) ?? error.message)
+              : String(error)),
           ...(speechModelDownloadErrorDetail(error) !== undefined
             ? { data: { fullDescription: true } }
             : {}),
@@ -1285,7 +1283,12 @@ function SpeechModelBrowser(props: {
                 setExistingPath("");
               },
               undefined,
-              gt`No file at that path matches a supported catalog model.`,
+              (error) =>
+                isSpeechModelBusyError(error)
+                  ? gt`Only one model can be downloaded or changed at a time. Wait for the current one to finish, then try again.`
+                  : isSpeechModelNotFoundError(error)
+                    ? gt`No file at that path matches a supported catalog model, or that model is already installed.`
+                    : undefined,
             );
           }}
         >
