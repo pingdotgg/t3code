@@ -763,6 +763,7 @@ describe("extractTerminalLinks", () => {
     ],
     ["/tmp/my dir/a.py:1:0: W0611: Unused import os (unused-import)", "/tmp/my dir/a.py:1:0"],
     ["C:\\my dir\\a.py:1:0: C0114: Missing module docstring", "C:\\my dir\\a.py:1:0"],
+    ["my file.py:3:4: E0602: Undefined variable 'x' (undefined-variable)", "my file.py:3:4"],
   ])("opens the spaced file of the pylint message %j at its position", (line, text) => {
     const [link] = extractTerminalLinks(line);
     expect(link && { text: link.text, start: link.start, end: link.end }).toEqual({
@@ -1514,6 +1515,7 @@ describe("extractTerminalLinks", () => {
       "my dir/src/main.rs:12:5",
       ["dir/src/main.rs:12:5"],
     ],
+    ["thread 'main' panicked at my file.rs:6:9:", "my file.rs:6:9", ["file.rs:6:9"]],
   ])(
     "opens the spaced Rust source of the panic %j, with its bare paths as fallbacks",
     (line, text, inner) => {

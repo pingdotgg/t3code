@@ -160,8 +160,10 @@ function diagnosticPath(line: string, continues: boolean): LinkCandidate | undef
     if (!name.includes(" ")) {
       if (hasDirectory && before.charAt(start - 1) !== ":" && !position.startsWith("(")) return;
     } else {
-      const summary = start > 0 && !after;
-      const message = /^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after);
+      // A field-led location may end the row with a colon, as a Rust panic's `at my file.rs:6:9:`.
+      const summary = start > 0 && (after === "" || after === ":");
+      const message =
+        /^(?:: (?:error|warning)\b| - | [A-Z]+\d+)/iu.test(after) || /^: [A-Z]+\d+: /u.test(after);
       if (!hasDirectory && !position.startsWith("(") && !summary && !message) return;
       if (after && !start && !ROOT.test(name) && !/^(?::| - | (?:[A-Z]+\d+|at |in ))/u.test(after))
         return;
