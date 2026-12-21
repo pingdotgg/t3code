@@ -1488,8 +1488,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const serviceScope = yield* Effect.scope;
   // Keyed by worktree path: a refresh writes beside the index, so removal stops it first.
   const indexRefreshes = yield* FiberMap.make<string>();
-  // Worktree path -> stamp of a drive-mount index that a background refresh left unchanged.
-  const freshDriveIndexes = new Map<string, string>();
+  // Drive-mount index path -> its stamp when a refresh failed. Retrying the same index would
+  // re-read the whole checkout on every poll.
+  const failedDriveRefreshes = new Map<string, string>();
   const automaticFetchInterval = yield* VcsAutomaticFetchInterval;
   // WSL Git reading an index Git for Windows wrote on a drive mount sees every inode, owner and
   // ctime differ and re-reads every file, which can outlast a status poll.
@@ -4596,6 +4597,8 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   };
 
   const INDEX_REFRESH_SLOW_READ_MS = 200;
+  // Only stat calls already take seconds over a drive mount, so wait until a read nears its timeout.
+  const DRIVE_INDEX_REFRESH_SLOW_READ_MS = 20_000;
   // Once an index is refreshed, repeating copy + `update-index --refresh` while `.git/index` is
   // unchanged is a no-op unless a slow clean filter re-hashes a newly touched file. Waiting for
   // the next whole second avoids whole-second ctime ambiguity on builds that ignore ctime nsec.
@@ -5006,35 +5009,40 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
             : fileSystem.remove(directory, { recursive: true, force: true }).pipe(Effect.ignore),
       );
     // On a drive mount the refresh runs in the background, since rehashing a Windows-written index
-    // can outlast the poll. Until it lands, reads compare only size and whole-second mtime. A refresh
-    // that leaves the index unchanged proves it fresh, so later reads use the full check without one.
+    // can outlast the poll. Until one succeeds, reads compare only size and whole-second mtime.
     const onWindowsDrive =
       indexPath !== undefined && options?.fullStatCheck !== true && (yield* isOnWindowsDrive(cwd));
     const driveIndexReady = Effect.fnUntraced(function* (indexFile: string) {
-      const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
       const currentStamp = readIndexStamp(cwd, indexFile).pipe(
         Effect.orElseSucceed(() => undefined),
       );
-      const stamp = yield* currentStamp;
-      if (stamp !== undefined && freshDriveIndexes.get(key) === stamp) return true;
-      const running = yield* FiberMap.get(indexRefreshes, key);
-      const refresh = Option.isSome(running)
-        ? running.value
-        : yield* FiberMap.run(
-            indexRefreshes,
-            key,
-            withPrivateLfs((env) =>
-              saveIndexRefresh(cwd, indexFile, env, false, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
-            ).pipe(
-              Effect.andThen(currentStamp),
-              Effect.map((after) => {
-                if (stamp !== undefined && after === stamp) freshDriveIndexes.set(key, stamp);
-              }),
-            ),
-          );
-      return Option.isSome(
-        yield* Fiber.await(refresh).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_WAIT)),
+      const isRefreshed = Effect.map(
+        currentStamp,
+        (current) => current !== undefined && refreshedIndexKeys.get(indexFile)?.key === current,
       );
+      if (yield* isRefreshed) return true;
+      const stamp = yield* currentStamp;
+      if (stamp === undefined || failedDriveRefreshes.get(indexFile) === stamp) return false;
+      const key = path.resolve(repositoryPaths?.worktreeRoot ?? cwd);
+      yield* FiberMap.run(
+        indexRefreshes,
+        key,
+        withPrivateLfs((env) =>
+          saveIndexRefresh(cwd, indexFile, env, false, WORKTREE_INDEX_REFRESH_TIMEOUT_MS),
+        ).pipe(
+          Effect.andThen(isRefreshed),
+          Effect.map((refreshed) => {
+            if (refreshed) failedDriveRefreshes.delete(indexFile);
+            else failedDriveRefreshes.set(indexFile, stamp);
+          }),
+        ),
+        { onlyIfMissing: true },
+      );
+      const running = yield* FiberMap.get(indexRefreshes, key);
+      if (Option.isSome(running)) {
+        yield* Fiber.await(running.value).pipe(Effect.timeoutOption(DRIVE_INDEX_REFRESH_WAIT));
+      }
+      return yield* isRefreshed;
     });
     const relaxStatCheck =
       onWindowsDrive && !(yield* driveIndexReady(path.resolve(cwd, indexPath)));
@@ -5042,13 +5050,22 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // Each reader re-hashes every stat-stale file itself, so the refresh saves the hashes first.
     // diff-index does not read status output, so both spawn together; a non-repository discards it.
     const resolvedIndexPath = indexPath ? path.resolve(cwd, indexPath) : undefined;
+    const slowReadMs = onWindowsDrive
+      ? DRIVE_INDEX_REFRESH_SLOW_READ_MS
+      : INDEX_REFRESH_SLOW_READ_MS;
+    const refreshOnNextRead = () => {
+      // A relaxed read did not use the saved stats, so it says nothing about them.
+      if (resolvedIndexPath !== undefined && !relaxStatCheck) {
+        refreshedIndexKeys.delete(resolvedIndexPath);
+      }
+    };
     const [[statusResult, numstatResult, skippedRefresh, args], [hasPrimaryRemote, defaultBranch]] =
       yield* withPrivateLfs((env) =>
         Effect.all(
           [
             (resolvedIndexPath && !onWindowsDrive
               ? saveIndexRefresh(cwd, resolvedIndexPath, env, indexRefreshReusable)
-              : Effect.succeed(false)
+              : Effect.succeed(onWindowsDrive)
             ).pipe(
               Effect.flatMap((skippedRefresh) =>
                 Effect.gen(function* () {
@@ -5080,10 +5097,9 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
                       Effect.gen(function* () {
                         if (
                           skippedRefresh &&
-                          resolvedIndexPath !== undefined &&
-                          (yield* Clock.currentTimeMillis) - startedAt >= INDEX_REFRESH_SLOW_READ_MS
+                          (yield* Clock.currentTimeMillis) - startedAt >= slowReadMs
                         ) {
-                          refreshedIndexKeys.delete(resolvedIndexPath);
+                          refreshOnNextRead();
                         }
                       }),
                     ),
@@ -5275,7 +5291,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
         entry.deletions === 0 &&
         !changedFilesWithoutNumstat.has(entry.path)
       ) {
-        if (resolvedIndexPath !== undefined) refreshedIndexKeys.delete(resolvedIndexPath);
+        refreshOnNextRead();
         continue;
       }
       const stat = fileStatMap.get(entry.path) ?? { insertions: 0, deletions: 0 };
@@ -11329,7 +11345,6 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     // in removeLinkedWorktree, and the leftover cleanup below on one directory.
     const target = path.resolve(input.cwd, input.path);
     yield* FiberMap.remove(indexRefreshes, target);
-    freshDriveIndexes.delete(target);
     const result = yield* removeLinkedWorktree({
       operation: "GitVcsDriver.removeWorktree",
       cwd: input.cwd,
