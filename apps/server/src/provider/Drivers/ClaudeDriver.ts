@@ -343,6 +343,8 @@ export const ClaudeDriver: ProviderDriver<ClaudeSettings, ClaudeDriverEnv, Path.
     const checkUsageLimits = Effect.gen(function* () {
       if (!effectiveConfig.enabled) return undefined;
       const current = yield* readCurrentSnapshot;
+      // A usage-only refresh must respect the route selected by the full probe.
+      if (current?.auth.type === "customEndpoint") return undefined;
       const version = current?.version ?? undefined;
       const checkedAt = DateTime.formatIso(yield* DateTime.now);
       const probed = yield* probeClaudeCapabilities(
