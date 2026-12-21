@@ -1,25 +1,26 @@
 import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { expect, it, vi } from "vite-plus/test";
 
-const state = vi.hoisted(() => ({ reads: [] as Array<unknown> }));
+const state = vi.hoisted(() => ({ reads: [] as Array<string>, mounted: new Set<string>() }));
 vi.mock(import("~/state/pullRequests"), async (original) => {
   const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const detail = Atom.family((key: string) =>
+    Atom.make((get) => {
+      state.reads.push(key);
+      state.mounted.add(key);
+      get.addFinalizer(() => state.mounted.delete(key));
+    }).pipe(Atom.setIdleTTL(0)),
+  );
   return {
     ...actual,
     pullRequestEnvironment: {
       ...actual.pullRequestEnvironment,
-      detail: ((target: unknown) => target) as never,
-      activity: ((target: unknown) => ({ activity: target })) as never,
+      detail: ((target: unknown) => detail(JSON.stringify(target))) as never,
+      activity: ((target: unknown) => detail(JSON.stringify({ activity: target }))) as never,
     },
   };
 });
-vi.mock(import("~/state/query"), async (original) => ({
-  ...(await original()),
-  useEnvironmentQuery: ((target: unknown) => {
-    if (target !== null || state.reads.length > 0) state.reads.push(target);
-    return {};
-  }) as never,
-}));
 
 import { act, fakeTimers, render } from "../../../test/render";
 import { usePullRequestIntentPrefetch } from "./usePullRequestIntentPrefetch";
@@ -79,9 +80,11 @@ it("reads only the panel's detail once intent rests on a row for 150 ms", async 
     environmentId,
     input: { ...reference, allowStale: false },
   });
-  expect(state.reads.length).toBeGreaterThan(0);
-  expect(state.reads.every((read) => JSON.stringify(read) === expectedDetail)).toBe(true);
+  expect(state.reads).toEqual([expectedDetail]);
+  expect([...state.mounted]).toEqual([expectedDetail]);
 
   await act(() => leave.click());
-  expect(state.reads.at(-1)).toBeNull();
+  await act(() => vi.advanceTimersByTime(1_000));
+  expect(state.reads).toEqual([expectedDetail]);
+  expect([...state.mounted]).toEqual([]);
 });
