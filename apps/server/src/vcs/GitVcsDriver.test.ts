@@ -374,6 +374,7 @@ it.effect.each(["interrupt", "timeout", "success"] as const)(
 
 it.effect.each([
   { filesystem: "XFS", mounted: "xfs", method: "writeout-only" },
+  { filesystem: "XFS after a lost write", mounted: "xfs", method: "writeout-only", lost: true },
   { filesystem: "ext4", mounted: "ext4", journal: "736\n", method: "writeout-only" },
   { filesystem: "ext4 without a journal", mounted: "ext4", journal: "<none>\n", method: "fsync" },
   // btrfs, ZFS, overlay and network folders have no block device number of their own.
@@ -384,7 +385,7 @@ it.effect.each([
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const liveProcess = yield* VcsProcess.VcsProcess;
-      const methods = new Map<string, string | undefined>();
+      const steps: Array<string> = [];
       const driver = yield* GitVcsDriver.makeVcsDriverShape().pipe(
         Effect.provideService(HostProcess.Platform, "linux"),
         Effect.provideService(FileSystem.FileSystem, {
@@ -408,8 +409,11 @@ it.effect.each([
           run: (input) => {
             const command = input.args.find((arg) => /^(?:add|[a-z]+-(?:tree|ref))$/.test(arg));
             const flush = input.args.findLast((arg) => arg.startsWith("core.fsyncMethod="));
-            if (command && flush) methods.set(command, flush.split("=")[1]);
-            return liveProcess.run(input);
+            if (command && flush) steps.push(`${command} ${flush.split("=")[1]}`);
+            if (!("lost" in scenario) || steps.length > 1) return liveProcess.run(input);
+            // Git falls back to this after a lost write, and only its trace tells.
+            const args = input.args.map((arg) => (arg === flush ? "core.fsyncMethod=fsync" : arg));
+            return liveProcess.run({ ...input, args });
           },
         }),
       );
@@ -418,12 +422,13 @@ it.effect.each([
 
       yield* driver.checkpoints.captureCheckpoint({ cwd, checkpointRef });
 
-      assert.deepStrictEqual(Object.fromEntries(methods), {
-        add: method,
-        "write-tree": method,
-        "commit-tree": "fsync",
-        "update-ref": "fsync",
-      });
+      assert.deepStrictEqual(steps, [
+        `add ${method}`,
+        `write-tree ${method}`,
+        ...("lost" in scenario ? ["add fsync", "write-tree fsync"] : []),
+        "commit-tree fsync",
+        "update-ref fsync",
+      ]);
     }).pipe(Effect.scoped, Effect.provide(layerGitContract)),
 );
 
