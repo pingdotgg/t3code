@@ -11,6 +11,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { saveMobilePreferences } from "../../state/preferences";
 import { useAtomValue } from "@effect/atom-react";
 import { clampFileAttachmentUploadBytes } from "@t3tools/client-runtime/state/attachments";
+import { isPromptSuggestionSwipe } from "@t3tools/client-runtime/composer-editor/prompt-suggestion";
 import { pastedTextDisposition, replaceTextSelection } from "@t3tools/client-runtime/text-paste";
 import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId, MessageId } from "@t3tools/contracts/baseSchemas";
@@ -41,6 +42,7 @@ import {
   type RefObject,
 } from "react";
 import { Keyboard, Platform, View } from "react-native";
+import { GestureDetector, usePanGesture } from "react-native-gesture-handler";
 import { composerImageGallery } from "../../lib/composerImageGallery";
 import { filePreviewGallery } from "../../lib/filePreviewGallery";
 import { FilePreviewModal, type FilePreviewSource } from "../../components/ui/FilePreviewModal";
@@ -311,7 +313,6 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
   const fallbackInputRef = useRef<ComposerEditorHandle>(null);
   const inputRef = props.editorRef ?? fallbackInputRef;
   const { rowRef, rowHeight } = props;
-  const acceptedSuggestionRef = useRef<string | null>(null);
   const [isFocused, setIsFocused] = useState(false);
   const settingsRoutePresentedRef = useRef(false);
   const settingsSheetPresentation = useThreadSettingsSheetPresentation({
@@ -650,9 +651,41 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
     stripAttachments.some((attachment) => voiceMessageDuration(attachment) !== null) ||
     queuedEditAttachments.some((attachment) => voiceMessageDuration(attachment) !== null);
   const offeredPromptSuggestion =
-    draftMessage.length === 0 ? (props.promptSuggestion ?? null) : null;
+    draftMessage.length === 0 && !isEditorLocked && !props.hidden
+      ? (props.promptSuggestion ?? null)
+      : null;
+  const swipeStart = useRef<{ key: string; suggestion: string | null } | null>(null);
+  const suggestionSwipe = usePanGesture({
+    enabled: offeredPromptSuggestion !== null,
+    runOnJS: true,
+    maxPointers: 1,
+    activeOffsetX: 12,
+    failOffsetY: [-12, 12],
+    onBegin: () => {
+      swipeStart.current = { key: composerDraftKey, suggestion: offeredPromptSuggestion };
+    },
+    onDeactivate: (event) => {
+      if (
+        event.canceled ||
+        !isPromptSuggestionSwipe(event.translationX, event.translationY) ||
+        offeredPromptSuggestion === null ||
+        swipeStart.current?.key !== composerDraftKey ||
+        swipeStart.current.suggestion !== offeredPromptSuggestion ||
+        !ownsActiveDraft() ||
+        getComposerDraftSnapshot(composerDraftKey).text !== ""
+      )
+        return;
+      const end = offeredPromptSuggestion.length;
+      const caret = { start: end, end };
+      props.onChangeDraftMessage(offeredPromptSuggestion);
+      rememberComposerDraftSelection(composerDraftKey, offeredPromptSuggestion, caret);
+      composerMenu.onSelectionChange(caret);
+      inputRef.current?.focus();
+    },
+  });
   const editorPlaceholder = offeredPromptSuggestion ?? props.placeholder;
-  const editorPlaceholderHint = offeredPromptSuggestion === null ? undefined : gt`Space to use`;
+  const editorPlaceholderHint =
+    offeredPromptSuggestion === null ? undefined : gt`Swipe right to fill`;
   const { usesLargeControls, paddingVertical: surfacePaddingVertical } = useComposerChrome();
   const showsCommandMenu =
     !isEditorLocked &&
@@ -1162,161 +1195,141 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 ]}
               ></Animated.View>
               {/* TalkBack orders siblings by position; outside this row the editor reads after Send. */}
-              <Animated.View style={compactEditor.editorStyle}>
-                <ComposerEditor
-                  hidden={props.hidden}
-                  draftKey={composerDraftKey}
-                  environmentId={props.environmentId}
-                  onOpenMention={(path) => {
-                    Keyboard.dismiss();
-                    if (props.isDraft) {
-                      navigation.navigate("NewTaskFile", {
-                        environmentId: String(props.environmentId),
-                        cwd: props.projectCwd ?? undefined,
-                        path: fileRoutePathSegments(path),
+              <GestureDetector gesture={suggestionSwipe}>
+                <Animated.View style={compactEditor.editorStyle}>
+                  <ComposerEditor
+                    hidden={props.hidden}
+                    draftKey={composerDraftKey}
+                    environmentId={props.environmentId}
+                    onOpenMention={(path) => {
+                      Keyboard.dismiss();
+                      if (props.isDraft) {
+                        navigation.navigate("NewTaskFile", {
+                          environmentId: String(props.environmentId),
+                          cwd: props.projectCwd ?? undefined,
+                          path: fileRoutePathSegments(path),
+                        });
+                      } else {
+                        navigation.navigate("ThreadFile", {
+                          environmentId: String(props.environmentId),
+                          threadId: String(props.selectedThread.id),
+                          path: fileRoutePathSegments(path),
+                        });
+                      }
+                    }}
+                    onOpenAttachment={openDraftDocument}
+                    chipsInert={!isExpanded}
+                    onInertChipPress={() => inputRef.current?.focus()}
+                    ref={inputRef}
+                    multiline
+                    value={draftMessage}
+                    // The save uses a draft snapshot; further typing would be discarded on success.
+                    readOnly={isEditorLocked}
+                    onContextPasteStart={nativePasteSubmit.beginContextPaste}
+                    acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
+                    skills={composerMenu.skills}
+                    selection={composerMenu.selection}
+                    dictationEdit={voiceInput.dictationEdit}
+                    onChangeText={(text) => {
+                      perfProbe?.key();
+                      // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
+                      if (composerLocked || !ownsActiveDraft()) return;
+                      const previous = getComposerDraftSnapshot(composerDraftKey).text;
+                      props.onChangeDraftMessage(text);
+                      offerToSecurePastedKeys(previous, text);
+                    }}
+                    onSelectionChange={composerMenu.onSelectionChange}
+                    onPasteImages={(uris) => {
+                      if (isEditorLocked) return;
+                      void nativePasteSubmit.pasteImages(uris);
+                    }}
+                    onPasteImagesPending={nativePasteSubmit.imagesPending}
+                    onPasteText={(paste) => {
+                      if (composerLocked || !ownsActiveDraft()) return;
+                      const insertPaste = () => {
+                        const insertion = replaceTextSelection({
+                          value: paste.value,
+                          selection: paste.selection,
+                          text: paste.text,
+                        });
+                        const selection = { start: insertion.cursor, end: insertion.cursor };
+                        props.onChangeDraftMessage(insertion.value);
+                        composerMenu.onSelectionChange(selection);
+                      };
+                      const capabilities = props.serverConfig?.environment.capabilities;
+                      const advertisedMax = capabilities?.fileAttachments?.maxUploadBytes;
+                      const maxBytes =
+                        advertisedMax === undefined
+                          ? null
+                          : clampFileAttachmentUploadBytes(advertisedMax);
+                      const wouldExceedInputLimit =
+                        paste.value.length -
+                          Math.max(0, paste.selection.end - paste.selection.start) +
+                          paste.text.length >
+                        PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+                      const retained = getComposerDraftAfterSelection(composerDraftKey, {
+                        text: paste.value,
+                        ...paste.selection,
                       });
-                    } else {
-                      navigation.navigate("ThreadFile", {
-                        environmentId: String(props.environmentId),
-                        threadId: String(props.selectedThread.id),
-                        path: fileRoutePathSegments(path),
-                      });
-                    }
-                  }}
-                  onOpenAttachment={openDraftDocument}
-                  chipsInert={!isExpanded}
-                  onInertChipPress={() => inputRef.current?.focus()}
-                  ref={inputRef}
-                  multiline
-                  value={draftMessage}
-                  // The save uses a draft snapshot; further typing would be discarded on success.
-                  readOnly={isEditorLocked}
-                  onContextPasteStart={nativePasteSubmit.beginContextPaste}
-                  acceptPendingContextPaste={voiceInput.sendPending && !composerLocked}
-                  skills={composerMenu.skills}
-                  selection={composerMenu.selection}
-                  dictationEdit={voiceInput.dictationEdit}
-                  onChangeText={(text) => {
-                    perfProbe?.key();
-                    // Native readOnly blocks new input. Events already accepted before a queued send still belong to this draft.
-                    if (composerLocked || !ownsActiveDraft()) return;
-                    // Mobile has no Tab key; a leading space has no other use in an empty draft.
-                    if (offeredPromptSuggestion !== null && (text === " " || text === "\u3000")) {
-                      const end = offeredPromptSuggestion.length;
-                      props.onChangeDraftMessage(offeredPromptSuggestion);
-                      // The typed space's caret is reported next and would be paired with the suggestion.
-                      acceptedSuggestionRef.current = offeredPromptSuggestion;
-                      // UIKit places its caret after the typed space once this edit returns.
-                      requestAnimationFrame(() =>
-                        inputRef.current?.setSelection({ start: end, end }),
-                      );
-                      return;
-                    }
-                    const previous = getComposerDraftSnapshot(composerDraftKey).text;
-                    props.onChangeDraftMessage(text);
-                    offerToSecurePastedKeys(previous, text);
-                  }}
-                  onSelectionChange={(selection) => {
-                    const accepted = acceptedSuggestionRef.current;
-                    acceptedSuggestionRef.current = null;
-                    if (accepted === null) {
-                      composerMenu.onSelectionChange(selection);
-                      return;
-                    }
-                    const caret = { start: accepted.length, end: accepted.length };
-                    rememberComposerDraftSelection(composerDraftKey, accepted, caret);
-                    composerMenu.onSelectionChange(caret);
-                  }}
-                  onPasteImages={(uris) => {
-                    if (isEditorLocked) return;
-                    void nativePasteSubmit.pasteImages(uris);
-                  }}
-                  onPasteImagesPending={nativePasteSubmit.imagesPending}
-                  onPasteText={(paste) => {
-                    if (composerLocked || !ownsActiveDraft()) return;
-                    const insertPaste = () => {
-                      const insertion = replaceTextSelection({
-                        value: paste.value,
-                        selection: paste.selection,
-                        text: paste.text,
-                      });
-                      const selection = { start: insertion.cursor, end: insertion.cursor };
-                      props.onChangeDraftMessage(insertion.value);
-                      composerMenu.onSelectionChange(selection);
-                    };
-                    const capabilities = props.serverConfig?.environment.capabilities;
-                    const advertisedMax = capabilities?.fileAttachments?.maxUploadBytes;
-                    const maxBytes =
-                      advertisedMax === undefined
-                        ? null
-                        : clampFileAttachmentUploadBytes(advertisedMax);
-                    const wouldExceedInputLimit =
-                      paste.value.length -
-                        Math.max(0, paste.selection.end - paste.selection.start) +
-                        paste.text.length >
-                      PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
-                    const retained = getComposerDraftAfterSelection(composerDraftKey, {
-                      text: paste.value,
-                      ...paste.selection,
-                    });
-                    const keptCount =
-                      queuedEdit === null
-                        ? 0
-                        : keptQueuedEditAttachments(queuedEdit.edit, retained.context).length;
-                    const canAttach =
-                      maxBytes !== null &&
-                      retained.attachments.length + keptCount <
-                        PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
-                      new TextEncoder().encode(paste.text).byteLength <= maxBytes;
-                    if (
-                      pastedTextDisposition({
-                        text: paste.text,
-                        wouldExceedInputLimit,
-                        canAttach: true,
-                      }) === "attachment"
-                    ) {
-                      if (!canAttach && !wouldExceedInputLimit) {
-                        insertPaste();
+                      const keptCount =
+                        queuedEdit === null
+                          ? 0
+                          : keptQueuedEditAttachments(queuedEdit.edit, retained.context).length;
+                      const canAttach =
+                        maxBytes !== null &&
+                        retained.attachments.length + keptCount <
+                          PROVIDER_SEND_TURN_MAX_ATTACHMENTS &&
+                        new TextEncoder().encode(paste.text).byteLength <= maxBytes;
+                      if (
+                        pastedTextDisposition({
+                          text: paste.text,
+                          wouldExceedInputLimit,
+                          canAttach: true,
+                        }) === "attachment"
+                      ) {
+                        if (!canAttach && !wouldExceedInputLimit) {
+                          insertPaste();
+                          return;
+                        }
+                        const finish = nativePasteSubmit.beginTextPaste();
+                        if (canAttach) {
+                          void props.onNativePasteText(paste).then(finish, () => finish(false));
+                        } else {
+                          finish(false);
+                          Dialog.alert(
+                            gt`Pasted text is too large for this message`,
+                            gt`Remove some text or an attachment, then paste again.`,
+                          );
+                        }
                         return;
                       }
-                      const finish = nativePasteSubmit.beginTextPaste();
-                      if (canAttach) {
-                        void props.onNativePasteText(paste).then(finish, () => finish(false));
-                      } else {
-                        finish(false);
-                        Dialog.alert(
-                          gt`Pasted text is too large for this message`,
-                          gt`Remove some text or an attachment, then paste again.`,
-                        );
-                      }
-                      return;
+                      insertPaste();
+                    }}
+                    placeholder={editorPlaceholder}
+                    placeholderHint={editorPlaceholderHint}
+                    onFocus={handleFocus}
+                    onBlur={handleBlur}
+                    onSubmit={(alternate) =>
+                      void submitDraft(
+                        alternate && sendPresentation.alternate !== null
+                          ? sendPresentation.alternate
+                          : undefined,
+                      )
                     }
-                    insertPaste();
-                  }}
-                  placeholder={editorPlaceholder}
-                  placeholderHint={editorPlaceholderHint}
-                  onFocus={handleFocus}
-                  onBlur={handleBlur}
-                  onSubmit={(alternate) =>
-                    void submitDraft(
-                      alternate && sendPresentation.alternate !== null
-                        ? sendPresentation.alternate
-                        : undefined,
-                    )
-                  }
-                  submitTitle={sendPresentation.label}
-                  alternateSubmitTitle={
-                    sendPresentation.alternate === null
-                      ? sendPresentation.label
-                      : messages(FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate])
-                  }
-                  {...compactEditor.editorProps}
-                  textStyle={{
-                    ...bodyText,
-                    color: foregroundColor,
-                  }}
-                />
-              </Animated.View>
+                    submitTitle={sendPresentation.label}
+                    alternateSubmitTitle={
+                      sendPresentation.alternate === null
+                        ? sendPresentation.label
+                        : messages(FOLLOW_UP_ACTION_LABEL[sendPresentation.alternate])
+                    }
+                    {...compactEditor.editorProps}
+                    textStyle={{
+                      ...bodyText,
+                      color: foregroundColor,
+                    }}
+                  />
+                </Animated.View>
+              </GestureDetector>
               {!showAttachmentStrip && stripAttachments.length > 0 ? (
                 <View className="h-[44px] shrink-0 flex-row items-center gap-1 pl-1">
                   {stripAttachments.slice(0, compactAttachmentLimit).map((attachment) => (

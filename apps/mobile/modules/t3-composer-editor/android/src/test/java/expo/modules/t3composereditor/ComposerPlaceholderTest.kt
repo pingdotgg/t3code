@@ -52,10 +52,10 @@ class ComposerPlaceholderTest {
 
   @Test
   fun hintedPlaceholderWrapsWhole() {
-    editor.placeholderHint = "Space to use"
+    editor.placeholderHint = "Swipe right to fill"
     measureAt((editor.paint.measureText(placeholder) / 2).toInt())
 
-    assertEquals("$placeholder\u2002Space to use", editor.hint.toString())
+    assertEquals("$placeholder\u2002Swipe right to fill", editor.hint.toString())
     assertTrue(editor.wrappedHintLayout()!!.lineCount > 1)
   }
 
