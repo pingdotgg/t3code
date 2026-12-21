@@ -251,6 +251,8 @@ export interface EventSinkV2Shape {
     readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
     readonly cancelUnsettledEffects?: EffectCancellation;
+    /** The thread sequence before an activity observation read the row it will replace. */
+    readonly expectedActivitySequence?: number;
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
   }) => Effect.Effect<
@@ -1200,19 +1202,29 @@ const layerBase: Layer.Layer<
             }
           }
 
+          // Queued provider writes can land after planning and before this transaction. A sample
+          // must not replace a newer thread or revive a subagent that just finished.
+          const activitySequence =
+            input.expectedActivitySequence === undefined
+              ? undefined
+              : yield* eventStore.latestSequence({ threadId: input.threadId });
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
               ? input.events
               : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
           );
-          const storedEvents = yield* eventStore.append({
-            commandId: input.commandId,
-            events: normalized,
-          });
+          const storedEvents =
+            activitySequence !== input.expectedActivitySequence
+              ? []
+              : yield* eventStore.append({
+                  commandId: input.commandId,
+                  events: normalized,
+                });
           // A Stop that changes nothing can still queue the stop of its delegated tasks.
           const sequence =
             storedEvents.at(-1)?.sequence ??
+            activitySequence ??
             (input.effects.length === 0
               ? undefined
               : yield* eventStore.latestSequence({ threadId: input.threadId }));

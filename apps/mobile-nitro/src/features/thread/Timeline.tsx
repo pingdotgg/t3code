@@ -1,3 +1,5 @@
+import { threadWorkEvidence } from "@t3tools/client-runtime/state/delegated-task-evidence";
+import { ThreadWorkActivityLine } from "./ThreadWorkActivityLine.tsx";
 import { useAtomValue } from "@effect/atom-react";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import {
@@ -969,6 +971,18 @@ function Chevron(props: {
   );
 }
 
+function RunFoldActivity() {
+  const { threadRef } = useActions();
+  const shell = useAtomValue(environmentThreadShells.quietThreadShellAtom(threadRef));
+  const evidence = threadWorkEvidence(shell?.source);
+  if (!evidence) return null;
+  return (
+    <View layout={{ paddingLeft: 8, paddingRight: 8, paddingBottom: 6 }}>
+      <ThreadWorkActivityLine evidence={evidence} environmentId={threadRef.environmentId} />
+    </View>
+  );
+}
+
 const RunFold = memo(function RunFold(props: {
   readonly entry: Extract<ThreadFeedEntry, { type: "run-fold" }>;
   readonly foldLoadFailed?: boolean;
@@ -1067,6 +1081,7 @@ const RunFold = memo(function RunFold(props: {
           </>
         ) : null}
       </View>
+      {working && !entry.agentsOnly ? <RunFoldActivity /> : null}
       {loading ? (
         <View layout={RUN_FOLD_SKELETON_OUTER}>
           {RUN_FOLD_SKELETON_BARS.map((barLayout) => (

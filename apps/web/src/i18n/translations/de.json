@@ -3717,6 +3717,7 @@
   "b20c254fc4f4c948": "Führt einen Subagenten aus",
   "70e182db5b885c48": "Wartet auf einen Befehl",
   "fa2df246a03a7c18": "Führt einen Befehl aus",
+  "f65f3bee24798a3c": "Reagiert nicht auf Stopp",
   "026237597d7cf82d": "Wartet auf einen Monitor",
   "40dd065b753f5977": "Führt einen Monitor aus",
   "e108919aa88baf5d": "Wartet auf eine Hintergrundaufgabe",

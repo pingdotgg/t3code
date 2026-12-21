@@ -9,8 +9,10 @@ import {
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2ThreadShell,
   type OrchestrationV2TurnItem,
+  OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   RunAttemptId,
   RunId,
@@ -40,6 +42,7 @@ import type * as McpInvocationContext from "./McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "./McpToolAccess.testkit.ts";
 import * as OrchestratorMcpService from "./OrchestratorMcpService.ts";
 
+const encodeThreadList = Schema.encodeEffect(OrchestratorMcpThreadListResult);
 const encodeThreadRead = Schema.encodeEffect(OrchestratorMcpThreadReadResult);
 const environmentId = EnvironmentId.make("environment-mcp-orchestrator-detail");
 const environmentDescriptor = descriptorOf(environmentId, "MCP activity test");
@@ -1449,6 +1452,211 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
         const records = dispatched.filter((command) => command.type === "secret_request.record");
         expect(records.map((command) => command.secretStatus)).toEqual(["pending", "cancelled"]);
         expect(records.every((command) => command.nodeId === originalRoot)).toBe(true);
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("lists and reads quiet progress only for the caller's active delegated child", () =>
+    Effect.gen(function* () {
+      const progressAt = DateTime.subtract(yield* DateTime.now, { seconds: 202 });
+      const parent = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const child = makeShell({
+        threadId: childThreadId,
+        title: "Worker",
+        activeRunId,
+        lineage: { parentThreadId, relationshipToParent: "subagent", rootThreadId: parentThreadId },
+      });
+      const caller = makeProjection(parent, {
+        subagents: [
+          {
+            id: taskId,
+            threadId: parentThreadId,
+            childThreadId,
+            runId: null,
+            parentNodeId: NodeId.make("node:parent"),
+            origin: "app_owned",
+            createdBy: "agent",
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId: parentInstanceId,
+            providerThreadId: null,
+            nativeTaskRef: null,
+            prompt: "Check",
+            title: null,
+            model: null,
+            status: "running",
+            result: null,
+            startedAt: now,
+            completedAt: null,
+            updatedAt: now,
+            lastProgressAt: progressAt,
+            activity: {
+              state: "quiet",
+              evidence: { kind: "unknown" },
+              progressSource: "command_output",
+              since: progressAt,
+            },
+          },
+        ],
+      });
+      const worker = makeProjection(child);
+      const layer = layerService({
+        getThreadRecords: (id) => Effect.succeed(id === parentThreadId ? caller : worker),
+        getProjectThreadRecords: () => Effect.succeed(worker),
+        getThreadShell: () => Effect.succeed(child),
+        getRunCount: () => Effect.succeed(0),
+        getTimelinePage: () =>
+          Effect.succeed({ items: [], totalItems: 0, hasMore: false, hasEarlier: false }),
+        listProjectThreads: () => Effect.succeed([parent, child]),
+        getShellSnapshot: () => Effect.succeed(makeShellSnapshot([parent, child])),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const progress = {
+          taskId,
+          lastProgressAt: DateTime.formatIso(progressAt),
+          secondsSinceProgress: 202,
+          activity: {
+            state: "quiet",
+            evidence: { kind: "unknown" },
+            progressSource: "command_output",
+            since: DateTime.formatIso(progressAt),
+          },
+        };
+        const listed = yield* service.listThreads(makeScope(), {});
+        expect(listed.threads[0]).not.toHaveProperty("delegatedTask");
+        expect(listed.threads[1]).toMatchObject({ status: "running", delegatedTask: progress });
+        const detail = yield* service.readThread(makeScope(), { threadId: childThreadId });
+        expect((yield* encodeThreadRead(detail)).thread).toMatchObject({ delegatedTask: progress });
+        const other = makeScope();
+        const outside = yield* service.listThreads(
+          { ...other, thread: { ...other.thread!, threadId: childThreadId } },
+          {},
+        );
+        expect(outside.threads[1]).not.toHaveProperty("delegatedTask");
+      }).pipe(Effect.provide(layer));
+    }),
+  );
+
+  it.effect("keeps thread activity readable when optional delegate progress is unavailable", () =>
+    Effect.gen(function* () {
+      const at = DateTime.formatIso(now);
+      const live = { activityRunStatus: "running", activityRunStartedAt: now } as const;
+      const quiet = {
+        startedAt: at,
+        state: "quiet",
+        since: at,
+        lastProgressAt: at,
+      } as const;
+      const parent: OrchestrationV2ThreadShell = {
+        ...makeShell({ threadId: parentThreadId, title: "Parent", activeRunId }),
+        ...live,
+        workActivity: {
+          ...quiet,
+          runId: activeRunId,
+          reason: "command",
+          evidence: { kind: "command_process", firstSeenAt: at, sampledAt: at },
+        },
+      };
+      const lineage = {
+        parentThreadId,
+        relationshipToParent: "subagent",
+        rootThreadId: parentThreadId,
+      } as const;
+      const childRunId = RunId.make("run-child");
+      const child: OrchestrationV2ThreadShell = {
+        ...makeShell({
+          threadId: childThreadId,
+          title: "Worker",
+          activeRunId: childRunId,
+          lineage,
+        }),
+        ...live,
+        workActivity: { ...quiet, runId: childRunId, evidence: { kind: "unknown" } },
+      };
+      const native: OrchestrationV2ThreadShell = {
+        ...makeShell({
+          threadId: ThreadId.make("provider-child"),
+          title: "Native",
+          creationSource: "provider",
+          lineage,
+        }),
+        ...live,
+        workActivity: {
+          ...quiet,
+          runId: null,
+          reason: "command",
+          evidence: { kind: "command_record" },
+        },
+      };
+      const other = makeShell({ threadId: ThreadId.make("another-thread"), title: "Next page" });
+      const threads = [parent, child, native, other];
+      const caller = makeProjection(parent);
+      const worker = makeProjection(child);
+      const row = makeTimelineRow({
+        position: 0,
+        visibility: "local",
+        sourceThreadId: childThreadId,
+        sourceItemId: TurnItemId.make("worker-item"),
+        runId: childRunId,
+        title: null,
+        content: "Work log",
+      });
+      const layer = layerService({
+        getThreadRecords: (id, _fields, filter) =>
+          filter?.subagentChildThreadIds !== undefined
+            ? Effect.fail(
+                new Orchestrator.OrchestratorProjectionError({
+                  threadId: id,
+                  cause: "progress unavailable",
+                }),
+              )
+            : Effect.succeed(id === parentThreadId ? caller : worker),
+        getProjectThreadRecords: ({ threadId }) =>
+          Effect.succeed(threadId === native.id ? makeProjection(native) : worker),
+        getThreadShell: (id) => Effect.succeed(id === native.id ? native : child),
+        getRunCount: () => Effect.succeed(0),
+        getTimelinePage: (id) => {
+          const items = id === childThreadId ? [row] : [];
+          return Effect.succeed({
+            items,
+            totalItems: items.length,
+            hasMore: false,
+            hasEarlier: false,
+          });
+        },
+        listProjectThreads: () => Effect.succeed(threads),
+        getShellSnapshot: () => Effect.succeed(makeShellSnapshot(threads)),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const listed = yield* service.listThreads(makeScope(), { limit: 3 });
+        const page = yield* encodeThreadList(listed);
+        expect(page.nextCursor).toBe(3);
+        expect(page.threads.map((thread) => thread.workActivity)).toEqual([
+          parent.workActivity,
+          child.workActivity,
+          native.workActivity,
+        ]);
+        expect(page.threads[0]).not.toHaveProperty("delegatedTask");
+        expect(page.threads[1]?.delegatedTask).toEqual({ unavailable: true });
+        expect(page.threads[2]).not.toHaveProperty("delegatedTask");
+        const provider = yield* encodeThreadRead(
+          yield* service.readThread(makeScope(), { threadId: native.id }),
+        );
+        expect(provider.thread).toMatchObject({
+          readOnly: true,
+          activeRunId: null,
+          workActivity: native.workActivity,
+        });
+        expect(provider.thread).not.toHaveProperty("delegatedTask");
+        const detail = yield* service.readThread(makeScope(), {
+          threadId: childThreadId,
+          view: "activity",
+        });
+        const read = yield* encodeThreadRead(detail);
+        expect(read.thread.delegatedTask).toEqual({ unavailable: true });
+        expect(read.thread.workActivity).toEqual(child.workActivity);
+        expect(read.items[0]?.text).toContain("Work log");
       }).pipe(Effect.provide(layer));
     }),
   );

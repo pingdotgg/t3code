@@ -1,3 +1,5 @@
+import { subagentWorkEvidence } from "@t3tools/client-runtime/state/delegated-task-evidence";
+import { ThreadWorkActivityLine } from "./ThreadWorkActivityLine";
 import { useAtomValue } from "@effect/atom-react";
 import { textDirection } from "~/textDirection";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -236,6 +238,7 @@ function SubagentRowLayout(props: {
   readonly titleBadge?: ReactNode;
   readonly trailing?: ReactNode;
   readonly meta?: ReactNode;
+  readonly activity?: ReactNode;
   readonly updatedAt?: string | null;
   readonly tooltip?: ReactNode;
   readonly triggerProps?: Record<string, unknown> | null;
@@ -282,6 +285,7 @@ function SubagentRowLayout(props: {
             ) : null}
           </span>
         ) : null}
+        {props.activity}
       </span>
     </>
   );
@@ -493,6 +497,7 @@ function SubagentRowItem(props: {
       ? childShell.branch
       : null;
   const failed = status === "failed";
+  const evidence = subagentWorkEvidence(row);
   const attentionKind = childShell === null ? null : subagentRequest(childShell);
   const attention =
     attentionKind === "approval"
@@ -688,6 +693,14 @@ function SubagentRowItem(props: {
                 </span>
               ) : null}
             </>
+          ) : null
+        }
+        activity={
+          evidence ? (
+            <ThreadWorkActivityLine
+              evidence={evidence}
+              environmentId={ctx.threadRef.environmentId}
+            />
           ) : null
         }
         updatedAt={!active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}

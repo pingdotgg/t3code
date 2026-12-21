@@ -8,6 +8,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import { ProviderProcessRoots } from "@t3tools/shared/ProviderProcessRoots";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import {
@@ -258,6 +259,7 @@ describe("AcpClientTerminals", () => {
         });
         const terminals = yield* makeAcpClientTerminals({
           defaultCwd: process.cwd(),
+          environmentForSession: () => ({ T3CODE_THREAD_ID: "terminal-owner" }),
           ...(forceKillAfter === undefined ? {} : { forceKillAfter }),
         }).pipe(
           Effect.provideService(
@@ -273,8 +275,12 @@ describe("AcpClientTerminals", () => {
         const terminal = yield* terminals.create({
           sessionId: "session",
           command: "ignores-SIGTERM",
+          env: [{ name: "T3CODE_THREAD_ID", value: "different-thread" }],
         });
         const request = { sessionId: "session", ...terminal };
+        const roots = yield* ProviderProcessRoots;
+        expect(roots.commandsOf("terminal-owner")).toEqual([1]);
+        expect(roots.commandsOf("different-thread")).toEqual([]);
         const killing = yield* terminals.kill(request).pipe(Effect.forkChild);
         const waiting = yield* terminals.waitForExit(request).pipe(Effect.forkChild);
 
@@ -286,6 +292,7 @@ describe("AcpClientTerminals", () => {
         expect(yield* child.isRunning).toBe(false);
         yield* Fiber.join(killing);
         expect(yield* Fiber.join(waiting)).toEqual({ exitCode: 137, signal: null });
+        expect(roots.commandsOf("terminal-owner")).toEqual([]);
       }),
   );
 

@@ -1,3 +1,5 @@
+import { threadWorkEvidence } from "@t3tools/client-runtime/state/delegated-task-evidence";
+import { ThreadWorkActivityLine } from "./ThreadWorkActivityLine";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
@@ -364,6 +366,7 @@ import {
   resolveThreadLink,
   useEnvironmentPreviewTunnelOff,
   useLiveThreadLinkLabels,
+  useQuietThreadShell,
   useQuietThreadShellSelector,
 } from "../../state/entities";
 import { useThreadChipIcons } from "./useThreadChipIcons";
@@ -1993,14 +1996,17 @@ function compactionLabel(
 
 function RunFoldWorking(props: {
   environmentId: EnvironmentId;
+  threadId: ThreadId;
   startedAt: string;
   rowSizing: ReturnType<typeof deriveThreadWorkLogSizing>;
 }) {
+  const shell = useQuietThreadShell(scopeThreadRef(props.environmentId, props.threadId));
+  const evidence = threadWorkEvidence(shell?.source);
   const nowMs = toServerClock(props.environmentId, useVisibleSecondClock(true));
   const seconds = Math.floor((nowMs - Date.parse(props.startedAt)) / 1_000);
   const gt = useGT();
   const messages = useMessages();
-  return (
+  const timer = (
     <Text
       key={props.rowSizing.textSizeKey}
       numberOfLines={1}
@@ -2010,6 +2016,13 @@ function RunFoldWorking(props: {
         duration: seconds > 0 ? formatDuration(seconds * 1_000, messages) : gt`${{ seconds: 0 }}s`,
       }}`}
     </Text>
+  );
+  if (!evidence) return timer;
+  return (
+    <View className="min-w-0 shrink gap-0.5 py-1">
+      {timer}
+      <ThreadWorkActivityLine evidence={evidence} environmentId={props.environmentId} />
+    </View>
   );
 }
 
@@ -2075,6 +2088,7 @@ function RunFoldButton({
         {entry.workingSince ? (
           <RunFoldWorking
             environmentId={environmentId}
+            threadId={threadId}
             startedAt={entry.workingSince}
             rowSizing={rowSizing}
           />
@@ -2374,6 +2388,7 @@ function renderFeedEntry(
           <View className="min-h-11 min-w-0 flex-1 flex-row items-center">
             <RunFoldWorking
               environmentId={props.environmentId}
+              threadId={props.threadId}
               startedAt={entry.workingSince}
               rowSizing={props.workRowSizing}
             />

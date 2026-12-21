@@ -45,8 +45,11 @@ import {
   OrchestrationV2DelegatedFrom,
   OrchestrationV2FileOperation,
   OrchestrationV2RunStatus,
+  OrchestrationV2ThreadWorkActivity,
   OrchestrationV2TurnItemStatus,
   OrchestrationV2DelegatedTaskActivityReason,
+  OrchestrationV2DelegatedTaskEvidence,
+  OrchestrationV2DelegatedTaskProgressSource,
   OrchestrationV2DelegatedTaskActivityState,
   isProviderNativeSubagentThread,
 } from "./orchestrationV2.ts";
@@ -274,14 +277,38 @@ const OrchestratorMcpExecutedModel = Schema.NullOr(Schema.String).annotate({
 
 /** Optional: linked environments on older versions omit it. */
 const OrchestratorMcpDelegatedTaskActivity = Schema.Struct({
+  evidence: Schema.optional(OrchestrationV2DelegatedTaskEvidence),
+  progressSource: Schema.optional(OrchestrationV2DelegatedTaskProgressSource),
   state: OrchestrationV2DelegatedTaskActivityState,
   reason: Schema.optional(OrchestrationV2DelegatedTaskActivityReason),
   label: Schema.optional(Schema.String),
   since: IsoDateTime,
 }).annotate({
   description:
-    "active: recent progress. waiting: blocked on `reason` (`label` names it). quiet: no progress since `since` for longer than the stall threshold; inspect before acting.",
+    "Activity measures recency. A quiet turn can have a live command. Only command_process confirms a process at sampledAt. A command_record is unverified. Silence never establishes provider failure.",
 });
+
+const delegatedTaskProgressFields = {
+  lastProgressAt: Schema.optional(IsoDateTime),
+  secondsSinceProgress: Schema.optional(NonNegativeInt).annotate({
+    description:
+      "Seconds since the last recorded event, output or process activity. A running turn can be quiet.",
+  }),
+  activity: Schema.optional(OrchestratorMcpDelegatedTaskActivity),
+};
+
+// Only a supervising thread receives its own open task's progress.
+const ThreadDelegatedTask = Schema.optional(
+  Schema.Union([
+    Schema.Struct({
+      taskId: NodeId,
+      ...delegatedTaskProgressFields,
+    }),
+    Schema.Struct({ unavailable: Schema.Literal(true) }).annotate({
+      description: "The progress lookup failed. The thread itself is still readable.",
+    }),
+  ]),
+);
 
 export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   taskId: NodeId,
@@ -298,7 +325,10 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
     description:
       "starting means the child's provider has not started its turn yet, so no work has begun.",
   }),
-  workState: Schema.Literals(["working", "waiting_for_children", "result_available"]),
+  workState: Schema.Literals(["working", "waiting_for_children", "result_available"]).annotate({
+    description:
+      "Completion lifecycle. A working task is still open. Check activity for evidence of progress.",
+  }),
   hasPendingChildRuns: Schema.Boolean,
   latestTerminalRunId: Schema.NullOr(RunId),
   latestTerminalStatus: Schema.NullOr(OrchestratorMcpTerminalDelegatedTaskStatus),
@@ -322,10 +352,7 @@ export const OrchestratorMcpDelegateTaskResult = Schema.Struct({
   waitTimedOut: Schema.Boolean.annotate({
     description: "True only on the timed-out wait call. The child keeps running.",
   }),
-  lastProgressAt: Schema.optional(IsoDateTime).annotate({
-    description: "Latest evidence the child made progress: an event or command output.",
-  }),
-  activity: Schema.optional(OrchestratorMcpDelegatedTaskActivity),
+  ...delegatedTaskProgressFields,
   next: Schema.optional(OrchestratorMcpRunningTaskNext),
 });
 export type OrchestratorMcpDelegateTaskResult = typeof OrchestratorMcpDelegateTaskResult.Type;
@@ -472,6 +499,8 @@ export const OrchestratorMcpThreadBackgroundTask = Schema.Struct({
 export type OrchestratorMcpThreadBackgroundTask = typeof OrchestratorMcpThreadBackgroundTask.Type;
 
 export const OrchestratorMcpThreadListItem = Schema.Struct({
+  workActivity: Schema.optional(OrchestrationV2ThreadWorkActivity),
+  delegatedTask: ThreadDelegatedTask,
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,
@@ -542,6 +571,8 @@ export const OrchestratorMcpThreadReadInput = Schema.Struct({
 export type OrchestratorMcpThreadReadInput = typeof OrchestratorMcpThreadReadInput.Type;
 
 export const OrchestratorMcpThreadDetail = Schema.Struct({
+  workActivity: Schema.optional(OrchestrationV2ThreadWorkActivity),
+  delegatedTask: ThreadDelegatedTask,
   threadId: ThreadId,
   projectId: ProjectId,
   title: Schema.String,

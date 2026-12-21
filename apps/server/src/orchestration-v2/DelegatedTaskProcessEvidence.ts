@@ -31,18 +31,16 @@ export interface ProcessRow {
 }
 
 export interface ProcessEvidence {
+  readonly atMs: number;
   /** The last time the process tree used meaningful CPU, when it has been seen to. */
   readonly progressAtMs: number | undefined;
-  /** The newest leaf descendant that started after the first sample, likely the running command. */
+  /** The newest leaf of a registered command or a thread-marked tool process. */
   readonly command: { readonly label: string; readonly sinceMs: number } | undefined;
 }
 
 export interface ProcessSample extends ProcessEvidence {
-  readonly atMs: number;
   readonly cpuByPid: ReadonlyMap<number, number>;
   readonly firstSeenByPid: ReadonlyMap<number, number>;
-  /** Processes in the first sample: the provider's own helpers, such as MCP servers. */
-  readonly baselinePids: ReadonlySet<number>;
 }
 
 /** Parses `ps` cumulative CPU time: `[DD-][[HH:]MM:]SS[.cc]`. */
@@ -184,23 +182,19 @@ const truncate = (text: string) =>
   text.length > LABEL_CHARS ? `${text.slice(0, LABEL_CHARS - 1)}…` : text;
 
 /**
- * Compares a tree with the previous sample. New CPU time spent by any process, including one
- * that appeared since, counts as progress when it reaches MIN_CPU_SHARE of a core. `baseline`
- * names the first sample's own helper processes, which never label a command; by default that
- * is the whole first tree.
+ * CPU usage across the provider tree is activity. Only processes attributed to a tool
+ * can identify a command. Providers start helpers throughout a turn, even after a command exits.
  */
 export function advanceProcessSample(
   previous: ProcessSample | undefined,
   tree: ReadonlyArray<ProcessRow>,
-  rootPids: ReadonlyArray<number>,
+  commands: ReadonlyArray<ProcessRow>,
   nowMs: number,
-  baseline?: ReadonlySet<number>,
 ): ProcessSample {
   const cpuByPid = new Map(tree.map((row) => [row.pid, row.cpuMs]));
   const firstSeenByPid = new Map(
-    tree.map((row) => [row.pid, previous?.firstSeenByPid.get(row.pid) ?? nowMs]),
+    commands.map((row) => [row.pid, previous?.firstSeenByPid.get(row.pid) ?? nowMs]),
   );
-  const baselinePids = previous?.baselinePids ?? baseline ?? new Set(cpuByPid.keys());
   let progressAtMs = previous?.progressAtMs;
   if (previous !== undefined) {
     let usedMs = 0;
@@ -209,11 +203,10 @@ export function advanceProcessSample(
     }
     if (usedMs > 0 && usedMs >= MIN_CPU_SHARE * (nowMs - previous.atMs)) progressAtMs = nowMs;
   }
-  const parents = new Set(tree.map((row) => row.ppid));
-  const roots = new Set(rootPids);
+  const parents = new Set(commands.map((row) => row.ppid));
   let newest: ProcessRow | undefined;
-  for (const row of tree) {
-    if (roots.has(row.pid) || baselinePids.has(row.pid) || parents.has(row.pid)) continue;
+  for (const row of commands) {
+    if (parents.has(row.pid)) continue;
     if (row.command === "") continue;
     const seen = firstSeenByPid.get(row.pid)!;
     const best = newest === undefined ? undefined : firstSeenByPid.get(newest.pid)!;
@@ -225,7 +218,6 @@ export function advanceProcessSample(
     atMs: nowMs,
     cpuByPid,
     firstSeenByPid,
-    baselinePids,
     progressAtMs,
     command:
       newest === undefined
@@ -389,23 +381,18 @@ const make = Effect.gen(function* () {
     if (rootPids.length === 0 && commandPids.length === 0 && !attributable) return undefined;
     const previous = samples.get(threadId);
     if (previous?.seq === current.seq) return previous;
-    const providerTree = processTree(current.rows, rootPids);
-    const tree = new Map(
-      [
-        ...providerTree,
-        ...processTree(current.rows, commandPids),
-        ...(current.variables === undefined
-          ? []
-          : markedTree(current.rows, sharedRoots, current.variables, roots.allShared(), threadId)),
-      ].map((row) => [row.pid, row]),
-    );
+    const commands = [
+      ...processTree(current.rows, commandPids),
+      ...(current.variables === undefined
+        ? []
+        : markedTree(current.rows, sharedRoots, current.variables, roots.allShared(), threadId)),
+    ];
     const next = {
       ...advanceProcessSample(
         previous,
-        [...tree.values()],
-        rootPids,
+        [...processTree(current.rows, rootPids), ...commands],
+        commands,
         current.atMs,
-        new Set(providerTree.map((row) => row.pid)),
       ),
       seq: current.seq,
     };

@@ -1,3 +1,5 @@
+import { subagentWorkEvidence } from "@t3tools/client-runtime/state/delegated-task-evidence";
+import { ThreadWorkActivityLine } from "./ThreadWorkActivityLine";
 import { useAtomMount, useAtomValue } from "@effect/atom-react";
 import { LegendList } from "@legendapp/list/react-native";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
@@ -620,6 +622,7 @@ function AgentRowBody(props: {
         }
       : null);
   if (displaySubagent === null) return null;
+  const evidence = subagentWorkEvidence(row);
 
   const target: SubagentThreadTarget | null =
     row.subagent !== null
@@ -675,17 +678,24 @@ function AgentRowBody(props: {
         </>
       }
       footer={
-        presentation.detail ? (
-          <Text
-            textRole="label"
-            numberOfLines={3}
-            className={cn(
-              "text-foreground-muted",
-              presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
-            )}
-          >
-            {presentation.detail}
-          </Text>
+        evidence || presentation.detail ? (
+          <>
+            {evidence ? (
+              <ThreadWorkActivityLine evidence={evidence} environmentId={tree.environmentId} />
+            ) : null}
+            {presentation.detail ? (
+              <Text
+                textRole="label"
+                numberOfLines={3}
+                className={cn(
+                  "text-foreground-muted",
+                  presentation.tone === "failed" && SUBAGENT_TONE_TEXT_CLASS.failed,
+                )}
+              >
+                {presentation.detail}
+              </Text>
+            ) : null}
+          </>
         ) : null
       }
       onPress={target === null ? undefined : () => tree.onOpen(target, displaySubagent.title)}
