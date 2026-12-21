@@ -767,6 +767,11 @@ function ScheduledTaskEditor(props: {
       );
       return;
     }
+    const currentWorktree = scheduledTaskWorktreeDefaults(
+      currentDraft,
+      appAtomRegistry.get(serverEnvironment.configValueAtom(currentEnvId))?.settings,
+      currentDraft.projectId,
+    );
     const input: ScheduledTaskUpsertInput = {
       ...(task === null ? {} : { id: task.id, requireExisting: true }),
       title: currentDraft.title.trim(),
@@ -792,8 +797,11 @@ function ScheduledTaskEditor(props: {
             ? { type: "existing_worktree", worktreePath: currentDraft.checkoutPath.trim() }
             : {
                 type: "worktree",
-                baseRef: worktreeBaseRef,
-                startFromOrigin: worktree.startFromOrigin,
+                baseRef: scheduledTaskWorktreeBaseRef(
+                  currentWorktree.baseRef,
+                  automaticBaseRefs.branches,
+                ),
+                startFromOrigin: currentWorktree.startFromOrigin,
               },
       runtimeMode:
         clampManagedRuntimeMode(config?.managedPolicy, currentDraft.runtimeMode) ??
