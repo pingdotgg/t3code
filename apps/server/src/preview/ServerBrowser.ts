@@ -96,6 +96,7 @@ import {
 } from "./ServerBrowserContexts.ts";
 import { BrowserControlInterrupted, SessionControl } from "./SessionControl.ts";
 import { installPdfDocumentNavigation, isPdfAssetUrl } from "./PdfDocumentNavigation.ts";
+import { rawAsset } from "../rawAsset.ts";
 
 type ServerBrowserContextsLike = Pick<
   ServerBrowserContexts,
@@ -188,22 +189,7 @@ const awaitViewer = async (tab: ServerTab, timeoutMs: number) => {
   clearTimeout(timer);
 };
 
-const EDITABLE_AT_POINT_SCRIPT = `(x, y) => {
-  let element = document.elementFromPoint(x, y);
-  while (element && element.shadowRoot) {
-    const inner = element.shadowRoot.elementFromPoint(x, y);
-    if (!inner || inner === element) break;
-    element = inner;
-  }
-  if (element && element.tagName === "LABEL" && element.control) element = element.control;
-  if (!element) return false;
-  if (element.tagName === "IFRAME" || element.tagName === "FRAME") return true;
-  if (element.isContentEditable) return true;
-  if (element.tagName === "TEXTAREA") return !element.disabled && !element.readOnly;
-  if (element.tagName !== "INPUT") return false;
-  const nonText = ["button", "checkbox", "color", "file", "hidden", "image", "radio", "range", "reset", "submit"];
-  return !nonText.includes(element.type) && !element.disabled && !element.readOnly;
-}`;
+const EDITABLE_AT_POINT_SCRIPT = rawAsset("preview/editableAtPoint.raw.js");
 // Larger selects keep the real press: their options would not fit the 8 MB viewer socket bound.
 const SELECT_MENU_OPTION_LIMIT = 10_000;
 const SELECT_MENU_LABEL_LIMIT = 150;
@@ -212,88 +198,10 @@ const SELECT_MENU_LABEL_LIMIT = 150;
  * handlers, then is cancelled after them; `pressed` records whether the page cancelled it first.
  * Returns null where the native popup should open, including selects in frames.
  */
-const GUARD_SELECT_AT_POINT_SCRIPT = `(x, y, optionLimit) => {
-  let element = document.elementFromPoint(x, y);
-  while (element && element.shadowRoot) {
-    const inner = element.shadowRoot.elementFromPoint(x, y);
-    if (!inner || inner === element) break;
-    element = inner;
-  }
-  if (element && element.tagName === "OPTION") element = element.closest("select");
-  if (!element || element.tagName !== "SELECT") return null;
-  if (element.multiple || element.size > 1 || element.matches(":disabled")) return null;
-  // A customizable select draws its picker in the page, where the stream already shows it.
-  if (
-    getComputedStyle(element).appearance === "base-select" &&
-    getComputedStyle(element, "::picker(select)").appearance === "base-select"
-  )
-    return null;
-  if (element.options.length > optionLimit) return null;
-  const state = { select: element, pressed: false, cancelled: false };
-  let settled = false;
-  const settle = (event) => {
-    if (settled || !event.composedPath().includes(element)) return;
-    settled = true;
-    state.pressed = !event.defaultPrevented;
-    Event.prototype.preventDefault.call(event);
-    if (state.pressed) element.focus({ preventScroll: true });
-  };
-  // A page that stops the press keeps it from the bubbling guard, so stopping it settles it;
-  // the page may still cancel it afterwards, which cancelled records.
-  const watch = (event) => {
-    event.preventDefault = function () {
-      if (this.composedPath().includes(element)) state.cancelled = true;
-      return Event.prototype.preventDefault.call(this);
-    };
-    for (const name of ["stopPropagation", "stopImmediatePropagation"]) {
-      const stop = event[name];
-      event[name] = function () {
-        settle(this);
-        return stop.call(this);
-      };
-    }
-  };
-  addEventListener("mousedown", watch, true);
-  addEventListener("mousedown", settle);
-  state.stop = () => {
-    removeEventListener("mousedown", watch, true);
-    removeEventListener("mousedown", settle);
-  };
-  return state;
-}`;
+const GUARD_SELECT_AT_POINT_SCRIPT = rawAsset("preview/guardSelectAtPoint.raw.js");
 /** Describes a pressed select in viewport CSS px and keeps the offered options. */
-const OFFER_SELECT_MENU_SCRIPT = `function (labelLimit, optionLimit) {
-  const select = this.select;
-  // Page handlers ran in between: they may have added options or removed the select.
-  if (!this.pressed || this.cancelled || !select.isConnected || !select.ownerDocument.defaultView) return null;
-  if (select.options.length > optionLimit) return null;
-  const { left, top, width, height } = select.getBoundingClientRect();
-  const view = select.ownerDocument.defaultView;
-  const shown = (element) => !element.hidden && view.getComputedStyle(element).display !== "none";
-  this.offered = Array.from(select.options).filter(
-    (option) => shown(option) && (option.parentElement.tagName !== "OPTGROUP" || shown(option.parentElement)),
-  );
-  return {
-    options: this.offered.map((option) => ({
-      label: option.label.slice(0, labelLimit).replace(/[\\uD800-\\uDBFF]$/u, ""),
-      disabled: option.matches(":disabled"),
-    })),
-    selectedIndex: this.offered.indexOf(select.options[select.selectedIndex]),
-    x: left,
-    y: top,
-    width,
-    height,
-  };
-}`;
-const CHOOSE_SELECT_OPTION_SCRIPT = `function (index) {
-  const { select, offered } = this;
-  const option = offered && offered[index];
-  if (!option || !option.isConnected || !select.ownerDocument.defaultView || option.closest("select") !== select) return;
-  if (option.matches(":disabled") || select.matches(":disabled") || option.selected) return;
-  option.selected = true;
-  select.dispatchEvent(new Event("input", { bubbles: true, composed: true }));
-  select.dispatchEvent(new Event("change", { bubbles: true }));
-}`;
+const OFFER_SELECT_MENU_SCRIPT = rawAsset("preview/offerSelectMenu.raw.js");
+const CHOOSE_SELECT_OPTION_SCRIPT = rawAsset("preview/chooseSelectOption.raw.js");
 const UNATTACHED_FILL_VIEWPORT = { width: 1280, height: 800 } as const;
 const NAVIGATION_TIMEOUT_MS = 15_000;
 // Status reads run in the renderer; a busy page must not hold a status past the broker's grace.
@@ -691,90 +599,17 @@ const editingCommand = (key: string, modifiers: number) => {
 
 const TITLE_WORLD = "t3-preview-title";
 const TITLE_BINDING = "__t3PreviewTitleChanged";
+const titleTemplate = rawAsset("preview/titleChange.raw.js");
 // Observe root replacement without subscribing to body subtree mutations.
-const titleChange = (reported: string) => `void new Promise((resolve) => {
-  const truncate = (title) => {
-    const cut = title.slice(0, ${PREVIEW_TITLE_MAX_LENGTH}).replace(/[\\uD800-\\uDBFF]$/u, '');
-    const indicators = /\\p{RI}+$/u.exec(cut)?.[0].length ?? 0;
-    return indicators % 4 === 2 && /^\\p{RI}/u.test(title.slice(cut.length)) ? cut.slice(0, -2) : cut;
-  };
-  const changed = () => truncate(document.title) !== ${JSON.stringify(reported)};
-  if (changed()) return resolve();
-  let head;
-  let root;
-  let title;
-  const observer = new MutationObserver(() => {
-    if (changed()) {
-      observer.disconnect();
-      resolve();
-    } else if (head !== document.head || root !== document.documentElement || title !== document.querySelector('title')) {
-      observe();
-    }
-  });
-  const observe = () => {
-    observer.disconnect();
-    observer.observe(document, { childList: true });
-    root = document.documentElement;
-    head = document.head;
-    title = document.querySelector('title');
-    if (root) observer.observe(root, { childList: true });
-    if (head) observer.observe(head, { subtree: true, childList: true, characterData: true });
-    if (title && !head?.contains(title)) {
-      observer.observe(title, { subtree: true, childList: true, characterData: true });
-      for (let ancestor = title.parentElement; ancestor; ancestor = ancestor.parentElement) {
-        observer.observe(ancestor, { childList: true });
-      }
-    }
-  };
-  observe();
-}).then(() => ${TITLE_BINDING}(""))`;
+const titleChange = (reported: string) =>
+  titleTemplate
+    .replace("__limit__", String(PREVIEW_TITLE_MAX_LENGTH))
+    .replace("__binding__", TITLE_BINDING)
+    .replace("__reported__", () => JSON.stringify(reported));
 
-const CLIPBOARD_TEXT_LIMIT = 1024 * 1024;
 const CLIPBOARD_WORLD = "t3-preview-clipboard";
 // Chromium shares its clipboard across contexts; capture real copy/cut keys in a page-inaccessible world instead.
-const CLIPBOARD_SCRIPT = `(() => {
-  let keying = false;
-  // One entry per copy or cut key, oldest first, so a later key cannot overwrite an unread copy.
-  const copies = [];
-  // The same Ctrl or Cmd + C or X that editingCommand sends as copy or cut.
-  addEventListener("keydown", (event) => {
-    if (!event.isTrusted || event.altKey || event.ctrlKey === event.metaKey) return;
-    const key = event.key.toLowerCase();
-    if (key !== "c" && key !== "x") return;
-    keying = true;
-    copies.push({ at: Date.now(), text: "" });
-    setTimeout(() => { keying = false; });
-  }, true);
-  const selection = () => {
-    let field = document.activeElement;
-    while (field?.shadowRoot?.activeElement) field = field.shadowRoot.activeElement;
-    if ((field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) && field.selectionStart !== null)
-      return field.value.slice(field.selectionStart, field.selectionEnd ?? field.selectionStart);
-    return String(document.getSelection() ?? "");
-  };
-  const record = (text) => {
-    const copy = copies.at(-1);
-    if (copy) copy.text = String(text ?? "").slice(0, ${CLIPBOARD_TEXT_LIMIT});
-  };
-  // Capturing at window runs before page handlers can stop the event, and
-  // before cut removes the selection.
-  const snapshot = (event) => {
-    if (keying && event.isTrusted) record(selection());
-  };
-  // Bubbling back to window picks up text a page handler set instead.
-  const replace = (event) => {
-    if (keying && event.isTrusted && event.defaultPrevented) record(event.clipboardData?.getData("text/plain"));
-  };
-  for (const type of ["copy", "cut"]) {
-    addEventListener(type, snapshot, true);
-    addEventListener(type, replace);
-  }
-  // A key's copy was keyed between its dispatch and acknowledgement; older copies are stale.
-  globalThis.takeCopy = (since, until) => {
-    while (copies.length > 0 && copies[0].at < since) copies.shift();
-    return copies[0] && copies[0].at <= until ? copies.shift().text : "";
-  };
-})();`;
+const CLIPBOARD_SCRIPT = rawAsset("preview/previewClipboard.raw.js");
 
 const make = Effect.gen(function* () {
   const config = yield* ServerConfig.ServerConfig;
